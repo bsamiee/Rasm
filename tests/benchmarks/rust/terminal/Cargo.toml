@@ -1,0 +1,77 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-terminal"
+edition.workspace = true
+description       = "Console output, terminal frame diffing and key binding benchmarks"
+publish           = false
+autobenches       = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+[[bin]]
+name  = "terminal-console-fixture"
+path  = "console_fixture.rs"
+test  = false
+bench = false
+
+[[bin]]
+name  = "terminal-tui-fixture"
+path  = "tui_fixture.rs"
+test  = false
+bench = false
+
+[[bench]]
+name    = "console"
+path    = "console.rs"
+harness = false
+
+[[bench]]
+name    = "tui"
+path    = "tui.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+clap               = { workspace = true }
+crossterm          = { workspace = true }
+futures            = { workspace = true }
+rasm-bench         = { path = "../../../support/rust/bench" }
+rasm-console       = { workspace = true }
+rasm-telemetry     = { workspace = true, features = ["process"] }
+rasm-tui           = { workspace = true }
+ratatui            = { workspace = true }
+serde              = { workspace = true }
+sysexits           = { workspace = true }
+tokio              = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[target."cfg(unix)".dependencies]
+nix = { workspace = true, features = ["process", "term", "poll", "fs"] }
+
+[dev-dependencies]
+criterion = { workspace = true }
+tempfile  = { workspace = true }
+thiserror = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

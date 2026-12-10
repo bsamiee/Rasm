@@ -1,6 +1,8 @@
-public import CoreText
+public import CoreFoundation
+private import CoreText
 internal import Foundation
 public import SwiftUI
+private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -149,6 +151,8 @@ public struct Typography: Codable, Hashable, Sendable {
 
     // --- [FONTS]
 
+    private static let validatedFontCache = Mutex<[String: (matches: Bool, fixedPitch: Bool)]>([:])
+
     public var largeTitle: Font { font(for: .largeTitle) }
     public var title: Font { font(for: .title) }
     public var title2: Font { font(for: .title2) }
@@ -174,7 +178,7 @@ public struct Typography: Codable, Hashable, Sendable {
         let selected: Font =
             switch choice {
                 case .custom(let name):
-                    validatedFont(named: name, size: role.defaultPointSize, requireFixedPitch: role == .code)
+                    Self.validatedFont(named: name, for: role)
                         .map { validated in Font.custom(validated, size: role.defaultPointSize, relativeTo: style) }
                         ?? semantic
                 case .system:
@@ -191,13 +195,20 @@ public struct Typography: Codable, Hashable, Sendable {
         return CTFontGetCapHeight(resolved.ctFont)
     }
 
-    private func validatedFont(named postScriptName: String, size: CGFloat, requireFixedPitch: Bool) -> String? {
+    private static func validatedFont(named postScriptName: String, for role: Role) -> String? {
         guard !postScriptName.isEmpty else { return nil }
-        let descriptor = CTFontDescriptorCreateWithNameAndSize(postScriptName as CFString, size)
-        let candidate = CTFontCreateWithFontDescriptor(descriptor, size, nil)
-        let actualName = CTFontCopyPostScriptName(candidate) as String
-        guard actualName == postScriptName, !requireFixedPitch || CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace) else { return nil }
-        return actualName
+        let validation =
+            validatedFontCache.withLock { cache in cache[postScriptName] }
+            ?? {
+                let candidate = CTFontCreateWithName(postScriptName as CFString, 0, nil)
+                let result = (
+                    matches: CTFontCopyPostScriptName(candidate) as String == postScriptName,
+                    fixedPitch: CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace),
+                )
+                validatedFontCache.withLock { cache in cache[postScriptName] = result }
+                return result
+            }()
+        return validation.matches && (role != .code || validation.fixedPitch) ? postScriptName : nil
     }
 }
 

@@ -18,7 +18,6 @@ path = "main.rs"
 approx               = { workspace = true }
 color                = { workspace = true }
 enum-map             = { workspace = true }
-insta                = { workspace = true }
 kurbo                = { workspace = true }
 linesweeper          = { workspace = true }
 manifold-rust        = { workspace = true }
@@ -29,7 +28,6 @@ proptest             = { workspace = true }
 rasm-drawing         = { workspace = true }
 rasm-drawing-views   = { workspace = true }
 rasm-mesh            = { workspace = true }
-rasm-testing         = { workspace = true }
 rstest               = { workspace = true }
 thiserror            = { workspace = true }
 typed_floats         = { workspace = true }

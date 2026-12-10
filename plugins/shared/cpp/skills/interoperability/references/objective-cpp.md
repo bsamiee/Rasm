@@ -7,26 +7,33 @@ Covers Objective-C++26 sources under ARC, Swift concurrency audit headers, `@obj
 Objective-C++ entries open `@autoreleasepool` around `boundary`, so unwinding drains the pool, and pass errors out as `+1` `CFErrorRef`:
 
 ```objcpp
-template <typename Work>
-auto pooled(Work work) noexcept -> document_status {
+template <std::invocable Work>
+auto pooled(Work&& work) noexcept -> document_status {
     @autoreleasepool {
-        return boundary(std::move(work));
+        return boundary(std::forward<Work>(work));
     }
 }
 
 extern "C" auto document_create(const char* path, document** out, CFErrorRef* error) noexcept -> document_status {
     return pooled([&] {
-        NSError* failure = nil;
-        NSURL* const url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
-        NSData* const data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&failure];
-        *error = (__bridge_retained CFErrorRef)(data == nil ? failure : nil);
-        return require(data != nil, document_status_unreadable).transform([&] { *out = std::make_unique<document>(data).release(); });
+        if (error != nullptr) {
+            *error = nullptr;
+        }
+        return require(path != nullptr && out != nullptr, document_status_invalid_argument).and_then([&] {
+            NSError* failure = nil;
+            NSURL* const url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+            NSData* const data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&failure];
+            if (error != nullptr && data == nil) {
+                *error = (__bridge_retained CFErrorRef)failure;
+            }
+            return require(data != nil, document_status_unreadable).transform([&] { *out = std::make_unique<document>(data).release(); });
+        });
     });
 }
 ```
 
 - `__bridge_retained` gives the caller a reference to release, as an `NSError*` written out drains with the pool
-- Objects autoreleased on a .NET thread or `std::jthread` without an enclosing `@autoreleasepool` live until thread exit
+- Apple SDKs require an active autorelease pool on threads calling APIs that autorelease objects, or memory can leak
 - `OBJC_DEBUG_MISSING_POOLS=YES` logs autoreleases outside active pools
 - `<AutoreleasePoolSupport>true</AutoreleasePoolSupport>` drains a pool after each .NET thread pool work item
 
@@ -38,13 +45,17 @@ Blocks capture C++ references and raw `this` pointers without moving ownership, 
 template <std::invocable Work>
 auto run_on(dispatch_queue_t queue, Work work) -> void {
     dispatch_async_f(queue, std::make_unique<Work>(std::move(work)).release(), [](void* context) {
-        std::invoke(std::move(*std::unique_ptr<Work>{static_cast<Work*>(context)}));
+        contain([&] {
+            auto held = std::unique_ptr<Work>{static_cast<Work*>(context)};
+            std::invoke(std::move(*held));
+        });
     });
 }
 ```
 
-- `run_on` compiles in `.cpp` units and takes move-only lambdas, which blocks refuse to copy
-- `__block` and `std::shared_ptr` captures keep the posting thread as an owner, risking destruction on the posting thread instead of the worker
+- `run_on` compiles in `.cpp` and takes move-only lambdas, as copied blocks require copyable C++ captures
+- `contain` applies the owning library's exception policy at the dispatch callback
+- `__block` and `std::shared_ptr` captures can retain owners on either thread, so they do not guarantee destruction on the worker
 
 ## [03]-[EXCEPTIONS]
 
@@ -66,7 +77,8 @@ __attribute__((objc_runtime_visible))
 extern "C" bool remote_symbol_probe() __asm__("_RemotePrivateProbe") __attribute__((weak_import));
 
 auto renderer_scale(float width) noexcept -> float {
-    return [RemoteRenderer instancesRespondToSelector:@selector(scaleForWidth:)] ? [[RemoteRenderer shared] scaleForWidth:width] : 1.0F;
+    RemoteRenderer* const renderer = [RemoteRenderer respondsToSelector:@selector(shared)] ? [RemoteRenderer shared] : nil;
+    return [renderer respondsToSelector:@selector(scaleForWidth:)] ? [renderer scaleForWidth:width] : 1.0F;
 }
 
 auto probe() noexcept -> bool { return remote_symbol_probe != nullptr && remote_symbol_probe(); }
@@ -117,6 +129,6 @@ NS_HEADER_AUDIT_END(nullability, sendability)
 Swift can implement a class an Objective-C header declares, and classes holding C++ ivars follow the runtime's teardown order:
 - `@objc @implementation extension <Class>` in Swift implements a header's `@interface` or category, so Objective-C++ callers keep the header
 - Objective-C++ runs `-dealloc` body code first and invokes `.cxx_destruct` afterward to destroy C++ ivars and release strong ObjC ivars
-- C++ ivar destructors read their own members alone, as `self` and its Objective-C ivars are already released
-- Destroy C++ observers explicitly in `-dealloc` before `.cxx_destruct` when background threads hold unretained pointers
+- C++ ivar destructors read their own members alone; ARC leaves their ordering relative to other ivars unspecified
+- Stop and join observer work before ivar destruction, without explicitly invoking an ivar destructor that will run again
 - Multi-plug-in Objective-C++ dylibs sharing one host register runtime-unique responder classes via `objc_allocateClassPair` + UUID suffix

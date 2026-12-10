@@ -1,13 +1,11 @@
 """Film characteristic curves: C0/C1 continuity, monotonicity, black-point and saturation controls, and LUT accuracy."""
 
-from expression import Error
 import numpy as np
 import PyOpenColorIO
-import pytest
 
+from rasm.testing import refused, settled
 from rasm_imaging import converted, Film, FilmStock, Lattice, Logarithmic
-from rasm_records import Fault, Reason
-from rasm_testing import settled
+from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -47,11 +45,7 @@ def test_film_refuses_equal_black_and_white_density_without_explicit_black_point
     """When black and white print densities coincide and black_point is None, development refuses OUTSIDE."""
     collapsed = Film(low=50.0, negative=FilmStock(exposure=-50.0, density=0.01), positive=FilmStock(exposure=-50.0), black_point=None)
     sample = np.array([[0.18, 0.18, 0.18]], dtype=np.float32)
-    match collapsed.developed(sample):
-        case Error((Fault(reason=Reason.OUTSIDE),)):
-            pass
-        case other:
-            pytest.fail(f"Expected OUTSIDE fault when black == white density, got {other!r}")
+    assert len(refused(collapsed.developed(sample), Reason.OUTSIDE)) == 1
 
     with_floor = Film(low=50.0, negative=FilmStock(exposure=-50.0, density=0.01), positive=FilmStock(exposure=-50.0), black_point=0.0)
     assert np.all(np.isfinite(settled(with_floor.developed(sample))))

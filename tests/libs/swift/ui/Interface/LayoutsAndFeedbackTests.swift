@@ -1,13 +1,13 @@
-import AppKit
-import Appearance
-import CoreText
-import CustomDump
-import Foundation
-import Interface
-import SnapshotTestSupport
-import SnapshotTesting
-import SwiftUI
-import Testing
+internal import AppKit
+internal import Appearance
+internal import CoreText
+internal import CustomDump
+internal import Foundation
+internal import Interface
+internal import SnapshotTestSupport
+internal import SnapshotTesting
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,16 +37,20 @@ struct LayoutsAndFeedbackTests {
 
     @MainActor
     @Test
-    func alignedColumnLayoutSolvesMultiRowWidthsWithoutLoops() {
-        let grid = AlignedColumnLayout(columns: 2, horizontalSpacing: 12, verticalSpacing: 6) {
-            Text(verbatim: "Short")
-                .alignedColumn(0, alignment: .leading, sizing: .fit)
-            Text(verbatim: "Value A")
-                .alignedColumn(1, alignment: .trailing, sizing: .flexible)
-            Text(verbatim: "Much Longer Label")
-                .alignedColumn(0, alignment: .leading, sizing: .fit)
-            Text(verbatim: "B")
-                .alignedColumn(1, alignment: .trailing, sizing: .flexible)
+    func alignedColumnsShareWidthsAcrossIndependentRows() {
+        let grid = VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text(verbatim: "Short")
+                    .alignedColumn(0, alignment: .leading, sizing: .fit)
+                Text(verbatim: "Value A")
+                    .alignedColumn(1, alignment: .trailing, sizing: .flexible)
+            }
+            HStack(spacing: 12) {
+                Text(verbatim: "Much Longer Label")
+                    .alignedColumn(0, alignment: .leading, sizing: .fit)
+                Text(verbatim: "B")
+                    .alignedColumn(1, alignment: .trailing, sizing: .flexible)
+            }
         }
         .alignedColumnGroup()
 

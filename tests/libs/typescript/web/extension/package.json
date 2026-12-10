@@ -1,0 +1,15 @@
+{
+    "name": "@rasm/test-web-extension",
+    "private": true,
+    "description": "MV3 extension builds and browser content UI behavior",
+    "type": "module",
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@playwright/test": "catalog:",
+        "@rasm/web-extension": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

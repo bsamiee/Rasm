@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using Rasm.Geometry;
 using Rasm.Rhino.Document.Units;
 using Rhino.Geometry.Morphs;
-using SuperLinq;
 
 namespace Rasm.Rhino.Modeling;
 
@@ -51,27 +50,24 @@ file sealed class PointSpaceMorph(Func<Point3d, Point3d> map) : SpaceMorph {
 
     // --- [STATE]
 
-    private readonly Func<Point3d, Point3d> _mapping = map;
-    private Error? _failure;
+    private readonly Atom<Fin<Unit>> _outcome = Atom(Fin.Succ(unit));
 
     // --- [POINTS]
 
-    internal static Func<Point3d, Point3d> Direct(SpaceMorph morph) => morph is PointSpaceMorph managed ? managed._mapping : morph.MorphPoint;
+    internal Func<Point3d, Point3d> Map { get; } = map;
 
     public override Point3d MorphPoint(Point3d point) =>
-        Volatile.Read(ref _failure) is not null ? point : Try.lift(() => _mapping(point)).Run().IfFail(error => {
-            Interlocked.CompareExchange(ref _failure, error, comparand: null);
+        Try.lift(() => _outcome.Value.IsFail ? point : Map(point)).Run().IfFail(error => {
+            _outcome.Swap(held => held.Bind(Fin<Unit> (_) => error));
             return point;
         });
 
     // --- [MORPHS]
 
-    internal bool Applied(Func<bool> apply) {
-        Volatile.Write(ref _failure, null);
-        bool accepted = apply();
-        Interlocked.Exchange(ref _failure, value: null)?.Throw();
-        return accepted;
-    }
+    internal static Fin<bool> Applied(SpaceMorph morph, Func<bool> apply) =>
+        morph is PointSpaceMorph { _outcome: var outcome }
+            ? outcome.Swap(static _ => unit).Map(_ => apply()).Bind(accepted => outcome.Value.Map(_ => accepted))
+            : apply();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -81,55 +77,50 @@ public static class Morphs {
     // --- [GEOMETRY]
 
     public static IO<Seq<T>> Morph<T>(Tolerances tolerances, Seq<T> targets, MorphKind kind, bool preserveStructure, bool quickPreview) where T : GeometryBase =>
-        Morpher(kind, tolerances, preserveStructure, quickPreview).Bind(morpher => Products.Each(targets
-            .Map((target, index) => Morphed(target, index, morpher.Apply, preserveStructure))));
+        Configured(kind, tolerances, preserveStructure, quickPreview).Bind(morph => Products.Each(targets
+            .Map((target, index) => Morphed(target, index, morph, preserveStructure)))).Bracket();
 
     public static IO<Seq<Plane>> Morph(Tolerances tolerances, Seq<Plane> planes, MorphKind kind, bool quickPreview) =>
-        (from morpher in Morpher(kind, tolerances, preserveStructure: false, quickPreview)
-         from space in IO.lift(morpher.Space.ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
-         from morphed in IO.lift(Products.Each(planes, (plane, index) => Fault.Unless(
-             space is PointSpaceMorph managed ? managed.Applied(() => managed.Morph(ref plane)) : space.Morph(ref plane), RhinoReason.Declined, plane, index).Map(_ => plane)))
+        (from morph in Configured(kind, tolerances, preserveStructure: false, quickPreview)
+         from space in IO.lift(morph.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
+         from morphed in IO.lift(Products.Each(planes, (plane, index) => PointSpaceMorph.Applied(space, () => space.Morph(ref plane))
+             .Bind(accepted => Fault.Unless(accepted, RhinoReason.Declined, plane, index)).Map(_ => plane)))
          select morphed).Bracket();
 
     public static IO<Seq<Point3d>> MorphPoint(Tolerances tolerances, Seq<Point3d> points, MorphKind kind) =>
-        Space(kind, tolerances).Bind(space => IO.lift(() => points.Map(PointSpaceMorph.Direct(space)).Strict())).Bracket();
+        Mapped(kind, tolerances).Bind(map => IO.lift(() => points.Map(map).Strict())).Bracket();
 
-    private static IO<T> Morphed<T>(T target, int index, Func<GeometryBase, bool> apply, bool preserveStructure) where T : GeometryBase =>
-        target is Surface surface and not Extrusion && !preserveStructure
-            ? Transformations.Successor<T>(
-                from brep in Products.Of(surface.ToBrep)
-                from moved in Moved(brep, index, apply)
-                from face in Products.Of<GeometryBase>(brep.Faces[0].DuplicateSurface)
-                select face)
-            : from copy in Products.Copied(target)
-              from deformable in Transformations.Deformable(copy, Some(index))
-              from moved in Moved(deformable, index, apply)
-              select deformable;
+    private static IO<T> Morphed<T>(T target, int index, Either<MorphControl, SpaceMorph> morph, bool preserveStructure) where T : GeometryBase =>
+        target switch {
+            Surface surface and not Extrusion when !preserveStructure => Transformations.Successor<T>(Products.Of(surface.ToBrep)
+                .Bind(brep => Moved(brep, index, morph))
+                .Bind(static brep => Products.Of<GeometryBase>(brep.Faces[0].DuplicateSurface))),
+            _ => Products.Copied(target)
+                .Bind(copy => Transformations.Deformable(copy, index))
+                .Bind(deformable => Moved(deformable, index, morph)),
+        };
 
-    private static IO<Unit> Moved(GeometryBase subject, int index, Func<GeometryBase, bool> apply) =>
-        IO.lift(Fin<Unit> () => apply(subject)
-            ? subject.IsValidWithLog(out string log) ? unit : Fault.Of(RhinoReason.Invalid, subject.ObjectType, index, Error.New(log))
-            : Fault.Of(RhinoReason.Declined, subject.ObjectType, index));
+    private static IO<T> Moved<T>(T subject, int index, Either<MorphControl, SpaceMorph> morph) where T : GeometryBase =>
+        IO.lift(() => morph.Match(
+                Left: control => control.Morph(subject),
+                Right: space => PointSpaceMorph.Applied(space, () => space.Morph(subject)))
+            .Bind(accepted => Fault.Unless(accepted, RhinoReason.Declined, subject.ObjectType, index))
+            .Bind(Fin<T> (_) => subject.IsValidWithLog(out string log) ? subject : Fault.Of(RhinoReason.Invalid, subject.ObjectType, index, Error.New(log))));
 
     // --- [MORPHERS]
 
-    private static IO<(Func<GeometryBase, bool> Apply, Option<SpaceMorph> Space)> Morpher(MorphKind kind, Tolerances tolerances, bool preserveStructure, bool quickPreview) =>
+    private static IO<Either<MorphControl, SpaceMorph>> Configured(MorphKind kind, Tolerances tolerances, bool preserveStructure, bool quickPreview) =>
         from morph in Made(kind, tolerances)
+        let settings = (tolerances.Absolute, quickPreview, preserveStructure)
         from configured in morph.Match(
-            Left: control => Products.Changed(() => control.SpaceMorphTolerance, value => control.SpaceMorphTolerance = value, tolerances.Absolute)
-                >> Products.Changed(() => control.QuickPreview, value => control.QuickPreview = value, quickPreview)
-                >> Products.Changed(() => control.PreserveStructure, value => control.PreserveStructure = value, preserveStructure),
-            Right: space => Products.Changed(() => space.Tolerance, value => space.Tolerance = value, tolerances.Absolute)
-                >> Products.Changed(() => space.QuickPreview, value => space.QuickPreview = value, quickPreview)
-                >> Products.Changed(() => space.PreserveStructure, value => space.PreserveStructure = value, preserveStructure))
-        select (Apply: morph.Match(
-            Left: static Func<GeometryBase, bool> (control) => control.Morph,
-            Right: static Func<GeometryBase, bool> (space) => space is PointSpaceMorph managed ? geometry => managed.Applied(() => managed.Morph(geometry)) : space.Morph), Space: morph.ToOption());
+            Left: control => Products.Changed(() => (control.SpaceMorphTolerance, control.QuickPreview, control.PreserveStructure), value => (control.SpaceMorphTolerance, control.QuickPreview, control.PreserveStructure) = value, settings),
+            Right: space => Products.Changed(() => (space.Tolerance, space.QuickPreview, space.PreserveStructure), value => (space.Tolerance, space.QuickPreview, space.PreserveStructure) = value, settings))
+        select morph;
 
-    private static IO<SpaceMorph> Space(MorphKind kind, Tolerances tolerances) =>
-        Made(kind, tolerances).Bind(morph => morph.Match(
-            Left: _ => IO.fail<SpaceMorph>(Fault.Of(RhinoReason.Unsupported, kind)),
-            Right: IO.pure));
+    private static IO<Func<Point3d, Point3d>> Mapped(MorphKind kind, Tolerances tolerances) =>
+        from morph in Made(kind, tolerances)
+        from space in IO.lift(morph.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
+        select space is PointSpaceMorph managed ? managed.Map : space.MorphPoint;
 
     private static IO<Either<MorphControl, SpaceMorph>> Made(MorphKind kind, Tolerances tolerances) =>
         kind.Switch(
@@ -139,25 +130,18 @@ public static class Morphs {
             maelstrom: static (_, of) => Hosted(() => new MaelstromSpaceMorph(of.Plane, of.Radius0, of.Radius1, of.Angle), static morph => morph.IsValid),
             splop: static (_, of) => Hosted(() => new SplopSpaceMorph(of.Plane, of.Surface, of.Parameter, Conversions.Unset(of.Scale), Conversions.Unset(of.Angle)), static morph => morph.IsValid),
             sporph: static (_, of) => Hosted(
-                () => of.Parameters.Case is (Point2d source, Point2d target)
-                    ? new SporphSpaceMorph(of.Source, of.Target, source, target) { ConstrainNormal = Conversions.Unset(of.ConstrainNormal) }
-                    : new SporphSpaceMorph(of.Source, of.Target) { ConstrainNormal = Conversions.Unset(of.ConstrainNormal) },
+                () => of.Parameters.IfNone((Point2d.Unset, Point2d.Unset)) switch {
+                    var (source, target) => new SporphSpaceMorph(of.Source, of.Target, source, target) { ConstrainNormal = Conversions.Unset(of.ConstrainNormal) },
+                },
                 static morph => morph.IsValid),
             stretchToLength: static (_, of) => Hosted(() => new StretchSpaceMorph(of.Start, of.End, of.Length), static morph => morph.IsValid),
             stretchToPoint: static (_, of) => Hosted(() => new StretchSpaceMorph(of.Start, of.End, of.NewEnd), static morph => morph.IsValid),
             taper: static (_, of) => Hosted(() => new TaperSpaceMorph(of.Start, of.End, of.StartRadius, of.EndRadius, of.Flat, of.Infinite), static morph => morph.IsValid),
             space: static (_, of) => IO.pure(Right<MorphControl, SpaceMorph>(of.Morph)),
             cage: static (_, of) => Hosted(() => new MeshCageMorph(of.Reference, of.Target), static morph => morph.IsValid),
-            curves: static (_, of) =>
-                from control in use(() => new MorphControl(of.Origin, of.Target))
-                from valid in Products.Accepted(() => control.IsValid)
-                select Left<MorphControl, SpaceMorph>(control),
+            curves: static (held, of) => use(() => new MorphControl(of.Origin, of.Target)).Bind(control => Made(new MorphKind.Control(control), held)),
             control: static (_, of) => Products.Accepted(() => of.Source.IsValid).Map(_ => Left<MorphControl, SpaceMorph>(of.Source)),
-            sequence: static (held, of) => Products.Each(toSeq(SuperEnumerable.TraverseDepthFirst<MorphKind>(of,
-                    static part => part is MorphKind.Sequence sequence ? sequence.Parts : Seq<MorphKind>())
-                    .Where(static part => part is not MorphKind.Sequence))
-                .Map(part => Space(part, held)))
-                .Map(static chain => chain.Map(PointSpaceMorph.Direct).Strict())
+            sequence: static (held, of) => Products.Each(of.Parts.Map(part => Mapped(part, held)))
                 .Map(static chain => Right<MorphControl, SpaceMorph>(new PointSpaceMorph(point => chain.Fold(point, static (at, part) => part(at))))),
             point: static (_, of) => IO.pure(Right<MorphControl, SpaceMorph>(new PointSpaceMorph(of.Map))),
             lattice: static (_, of) =>
@@ -175,19 +159,17 @@ public static class Morphs {
                 select Right<MorphControl, SpaceMorph>(new PointSpaceMorph(point => Flowed(of, parameters, length, source, target, point))));
 
     private static Point3d Flowed(MorphKind.Along of, double[] parameters, double length, Seq<Station> source, Seq<Station> target, Point3d point) =>
-        length > 0d && of.Source.Path.ClosestPoint(point, out double t)
-            ? (Station: System.Array.BinarySearch(parameters, t) switch { >= 0 and var exact => exact, var insert => Math.Max(~insert - 1, 0) }, Normalized: of.Source.Path.GetLength(new Interval(of.Source.Path.Domain.T0, t)) / length) switch {
-                var at => of.Target.Path.NormalizedLengthParameter(at.Normalized, out double onTarget)
-                    ? of.Placement.At(Transported(of.Source.Path, source[at.Station].Frame, t), Transported(of.Target.Path, target[at.Station].Frame, onTarget), at.Normalized) * point
-                    : point,
-            }
+        length > 0d
+        && of.Source.Path.ClosestPoint(point, out double t)
+        && of.Source.Path.GetLength(new Interval(of.Source.Path.Domain.T0, t)) / length is var normalized
+        && of.Target.Path.NormalizedLengthParameter(normalized, out double onTarget)
+        && System.Array.BinarySearch(parameters, t) switch { >= 0 and var exact => exact, var insert => Math.Max(~insert - 1, 0) } is var station
+            ? of.Placement.At(Transported(of.Source.Path, source[station].Frame, t), Transported(of.Target.Path, target[station].Frame, onTarget), normalized) * point
             : point;
 
     private static Plane Transported(Curve path, Plane frame, double t) =>
         path.TangentAt(t) switch {
-            var tangent => (frame.XAxis - (frame.XAxis * tangent * tangent)) switch {
-                var side => new Plane(path.PointAt(t), side, Vector3d.CrossProduct(tangent, side)),
-            },
+            var tangent => new Plane(path.PointAt(t), frame.XAxis - (frame.XAxis * tangent * tangent), Vector3d.CrossProduct(tangent, frame.XAxis)),
         };
 
     private static IO<Either<MorphControl, SpaceMorph>> Hosted<TMorph>(Func<TMorph> create, Func<TMorph, bool> valid, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)

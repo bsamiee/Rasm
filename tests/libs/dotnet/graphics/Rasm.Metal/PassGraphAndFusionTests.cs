@@ -17,7 +17,7 @@ public sealed class PassGraphAndFusionTests {
     // --- [FUSION_AND_CSE]
 
     [TestMethod]
-    public void PassGraphFusesSingleReaderChainsDeduplicatesCseAndRespectsMultiReaderAndSecondaryGuards() {
+    public void PassGraphFusesSingleReaderChainsAndDeduplicatesCse() {
         PassGraph graph = new(static _ => 1);
         PixelPass frame = new PixelPass.Frame();
         PixelPass scaleA = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(2f)));
@@ -40,8 +40,7 @@ public sealed class PassGraphAndFusionTests {
     }
 
     [TestMethod]
-    public void StructuralHashIsHashMapOrderIndependentAndDistinguishesSignedZeroes() {
-        PixelExtent extent = PixelExtent.Validated(4, 4).ThrowIfFail();
+    public void StructuralHashDistinguishesSignedZeroesAndIdentifiesDenoiseFrame() {
         PixelPass frame = new PixelPass.Frame();
 
         PassGraph g1 = new(static _ => 1);
@@ -59,7 +58,6 @@ public sealed class PassGraphAndFusionTests {
         Seq<Node> identified = denoiseGraph.Identified(denoised);
         Assert.HasCount(1, identified);
         Assert.IsInstanceOfType<Work.Frame>(identified[0].Work);
-        Assert.AreEqual(extent, extent);
     }
 
     [TestMethod]
@@ -77,12 +75,12 @@ public sealed class PassGraphAndFusionTests {
 
         PixelFrame rendered = PassEncoder.Rendered(unpremul, extent).Run();
         Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
-        for (int i = 0; i < straight.Length; i++) {
-            Assert.AreEqual(straight[i].X * 2f, actual[i].X, 1e-4f);
-            Assert.AreEqual(straight[i].Y * 2f, actual[i].Y, 1e-4f);
-            Assert.AreEqual(straight[i].Z * 2f, actual[i].Z, 1e-4f);
-            Assert.AreEqual(straight[i].W, actual[i].W, 1e-4f);
-        }
+        toSeq(straight).Zip(toSeq(actual)).Iter(static pair => {
+            Assert.AreEqual(pair.First.X * 2f, pair.Second.X, 1e-4f);
+            Assert.AreEqual(pair.First.Y * 2f, pair.Second.Y, 1e-4f);
+            Assert.AreEqual(pair.First.Z * 2f, pair.Second.Z, 1e-4f);
+            Assert.AreEqual(pair.First.W, pair.Second.W, 1e-4f);
+        });
     }
 
     [TestMethod]

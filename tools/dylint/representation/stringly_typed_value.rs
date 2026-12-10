@@ -14,7 +14,7 @@ use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxBuildHasher, FxHashMap, FxHashSet, FxIndexMap, FxIndexSet};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
-use rustc_hir::{BinOpKind, Expr, ExprKind, LetStmt, MatchSource, Node, PatKind, UnOp};
+use rustc_hir::{BinOpKind, Expr, ExprKind, LetStmt, MatchSource, Node, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, AdtDef, Ty, TyCtxt};
 use rustc_span::{Span, Spanned, Symbol};
@@ -54,13 +54,10 @@ impl Pass {
     fn write<'tcx>(&mut self, cx: &LateContext<'tcx>, written: Place, value: Option<&'tcx Expr<'tcx>>) {
         if value.is_none_or(|value| is_text(cx, cx.typeck_results().expr_ty(value))) {
             let closed = self.written.entry(written).or_insert_with(|| Some(FxIndexSet::default()));
-            if let Some(tags) = closed
-                && let Some(tag) = value.and_then(|value| tag(cx, value))
-            {
-                tags.insert(tag);
-            } else {
-                *closed = None;
-            }
+            *closed = closed.take().and_then(|mut tags| {
+                tags.insert(tag(cx, value?)?);
+                Some(tags)
+            });
         }
     }
 }
@@ -84,6 +81,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let authored = || (!expanded_externally(cx, expr.span) || matching_root_macro_call(cx, expr.span, sym::matches_macro).is_some()) && !in_test(cx.tcx, expr.hir_id);
         let operand = |inner: &'tcx Expr<'tcx>| {
             if let ExprKind::AddrOf(_, _, operand) | ExprKind::Unary(UnOp::Deref, operand) = inner.kind { Some(operand) } else { None }
+        };
+        let record = |(sites, stated): &mut (Vec<Span>, FxIndexSet<Symbol>), site: Span, tags: Vec<Symbol>| {
+            sites.push(site);
+            stated.extend(tags);
         };
         let decoded = |body: &'tcx Expr<'tcx>| {
             let value = peel_hir_expr_while(peel_blocks(body), |inner| match inner.kind {
@@ -112,33 +113,32 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             items.iter().map(|item| if let ExprKind::Lit(literal) = peel_blocks(item).kind { literal.node.str() } else { None }).collect::<Option<Vec<_>>>()
         };
 
+        let literals = |pat: &'tcx Pat<'tcx>| {
+            let mut tags = Vec::new();
+            pat.walk_short(|inner| match inner.kind {
+                PatKind::Expr(stated) => ConstEvalCtxt::new(cx)
+                    .eval_pat_expr(stated)
+                    .and_then(|constant| if let Constant::Str(text) = constant { Some(Symbol::intern(&text)) } else { None })
+                    .map(|tag| tags.push(tag))
+                    .is_some(),
+                PatKind::Or(_) | PatKind::Ref(..) | PatKind::Deref(_) => true,
+                _ => false,
+            })
+            .then_some(tags)
+        };
+
         let compared = match expr.kind {
             ExprKind::Match(scrutinee, arms, MatchSource::Normal) if is_text(cx, typeck.expr_ty(scrutinee)) => {
-                let tagged = arms
-                    .iter()
-                    .filter_map(|arm| {
-                        let mut tags = Vec::new();
-                        let literal = arm.pat.walk_short(|pat| match pat.kind {
-                            PatKind::Expr(stated) if let Some(Constant::Str(text)) = ConstEvalCtxt::new(cx).eval_pat_expr(stated) => {
-                                tags.push(Symbol::intern(&text));
-                                true
-                            }
-                            PatKind::Or(_) | PatKind::Ref(..) | PatKind::Deref(_) => true,
-                            _ => false,
-                        });
-                        literal.then_some((tags, arm.body))
-                    })
-                    .collect::<Vec<_>>();
-                (!tagged.iter().all(|(_, body)| decoded(body))).then(|| (scrutinee, tagged.into_iter().flat_map(|(tags, _)| tags).collect()))
+                let tagged = arms.iter().filter_map(|arm| Some((literals(arm.pat)?, arm.body))).collect::<Vec<_>>();
+                tagged.iter().any(|(_, body)| !decoded(body)).then(|| (scrutinee, tagged.into_iter().flat_map(|(tags, _)| tags).collect()))
             }
-            ExprKind::Binary(Spanned { node: BinOpKind::Eq | BinOpKind::Ne, .. }, left, right) =>
-                [(left, right), (right, left)].into_iter().filter(|(subject, _)| is_text(cx, typeck.expr_ty(subject))).find_map(|(subject, other)| Some((subject, vec![tag(cx, other)?]))).filter(
-                    |_| {
-                        !iter::successors(get_parent_expr(cx, expr), |outer| get_parent_expr(cx, outer))
-                            .find(|outer| !matches!(outer.kind, ExprKind::DropTemps(_)))
-                            .is_some_and(|outer| matches!(outer.kind, ExprKind::If(_, then, _) if decoded(then)))
-                    },
-                ),
+            ExprKind::Binary(Spanned { node: BinOpKind::Eq | BinOpKind::Ne, .. }, left, right)
+                if let Some((subject, literal)) =
+                    [(left, right), (right, left)].into_iter().filter(|(subject, _)| is_text(cx, typeck.expr_ty(subject))).find_map(|(subject, other)| Some((subject, tag(cx, other)?)))
+                    && !iter::successors(get_parent_expr(cx, expr), |outer| get_parent_expr(cx, outer))
+                        .find(|outer| !matches!(outer.kind, ExprKind::DropTemps(_)))
+                        .is_some_and(|outer| matches!(outer.kind, ExprKind::If(_, then, _) if decoded(then))) =>
+                Some((subject, vec![literal])),
             ExprKind::MethodCall(segment, receiver, [subject], _) if segment.ident.name == sym::contains && method_owner().is_some_and(Ty::is_slice) && is_text(cx, typeck.expr_ty(subject)) =>
                 listed(receiver).filter(|tags| !tags.is_empty()).map(|tags| (subject, tags)),
             _ => None,
@@ -148,11 +148,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         {
             let value = peel_hir_expr_while(subject, |inner| text_view(cx, inner));
             match place(cx, value) {
-                Some(held) => {
-                    let (sites, stated) = self.branches.entry(held).or_default();
-                    sites.push(expr.span.source_callsite());
-                    stated.extend(tags);
-                }
+                Some(held) => record(self.branches.entry(held).or_default(), expr.span.source_callsite(), tags),
                 None if let ExprKind::Match(..) | ExprKind::Binary(..) = expr.kind
                     && let Some(callee) = fn_def_id(cx, value)
                     && (self.interned.contains(&callee)
@@ -181,18 +177,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && (matches!(expr.kind, ExprKind::Index(..)) || method_owner().and_then(Ty::ty_adt_def) == Some(*keyed))
             && is_text(cx, args.type_at(0))
             && let Some(held) = place(cx, peel_hir_expr_while(collection, operand))
-            && let Some(literals) = tag(cx, key).map(|literal| vec![literal]).or_else(|| {
-                let binding = peel_hir_expr_while(key, operand).res_local_id()?;
-                let [(_, Node::Param(_)), (_, Node::Expr(_)), (_, Node::Expr(Expr { kind: ExprKind::MethodCall(_, list, ..), .. }))] = cx.tcx.hir_parent_iter(binding).next_array()? else {
-                    return None;
-                };
-                listed(list)
+            && let Some(literals) = tag(cx, key).map(|literal| vec![literal]).or_else(|| match cx.tcx.hir_parent_iter(peel_hir_expr_while(key, operand).res_local_id()?).next_chunk() {
+                Ok([(_, Node::Param(_)), (_, Node::Expr(_)), (_, Node::Expr(Expr { kind: ExprKind::MethodCall(_, list, ..), .. }))]) => listed(list),
+                _ => None,
             })
             && authored()
         {
-            let (sites, keys) = self.keyed.entry(held).or_default();
-            sites.push(key.span);
-            keys.extend(literals);
+            record(self.keyed.entry(held).or_default(), key.span, literals);
         }
 
         let built = constructed(typeck, expr)
@@ -218,15 +209,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {
-        if let PatKind::Binding(_, binding, _, None) = local.pat.kind
-            && local.init.is_some()
-        {
-            self.write(cx, Place::Local(binding), local.init);
+        if let LetStmt { pat: &Pat { kind: PatKind::Binding(_, binding, _, None), .. }, init: init @ Some(_), .. } = *local {
+            self.write(cx, Place::Local(binding), init);
         }
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
-        for (held, (sites, mut tags)) in self.branches.drain(..) {
+        let branched = self.branches.drain(..).filter_map(|(held, (sites, mut tags))| {
             let (kind, owner) = match held {
                 Place::Field(item) | Place::Static(item) => (Some(cx.tcx.def_descr(item.to_def_id())), Some(item)),
                 Place::Parameter(binding) => (None, Some(cx.tcx.hir_enclosing_body_owner(binding))),
@@ -234,21 +223,24 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             };
             let closable = owner.is_none_or(|owner| cx.tcx.def_kind(owner) != DefKind::Closure && associated_trait(cx.tcx, owner.to_def_id()).is_none() && !exported(cx, owner));
             tags.extend(self.written.get(&held).filter(|_| closable).into_iter().flatten().flatten());
-            if tags.len() > 1 {
+            (tags.len() > 1).then(|| {
                 let name = held.name(cx);
-                let message = format!("{}`{name}` holds one of `\"{}\"` as text", kind.map_or_default(|kind| format!("{kind} ")), tags.iter().format("\"`, `\""));
-                span_lint_hir_and_then(cx, STRINGLY_TYPED_VALUE, held.hir_id(cx), held.span(cx), message, |diag| {
-                    diag.span_note(sites, "branched on here");
-                    diag.help(format!("rebuild the branches over the value `{name}` stands for, read from the type, member, or host stating it"));
-                });
-            }
-        }
-        for (held, (sites, keys)) in self.keyed.drain(..).filter(|(_, (_, keys))| keys.len() > 1) {
+                let subject = format!("`{name}`");
+                let message = format!("{} holds one of `\"{}\"` as text", iter::chain(kind, [subject.as_str()]).format(" "), tags.iter().format("\"`, `\""));
+                let help = format!("rebuild the branches over the value `{name}` stands for, read from the type, member, or host stating it");
+                (held, message, sites, "branched on here", help)
+            })
+        });
+        let addressed = self.keyed.drain(..).filter(|(_, (_, keys))| keys.len() > 1).map(|(held, (sites, keys))| {
             let name = held.name(cx);
             let message = format!("text-keyed `{name}` is addressed by fixed keys `\"{}\"`", keys.iter().format("\"`, `\""));
+            let help = format!("replace `{name}` with a struct holding a field per key, or key it by the value each key stands for");
+            (held, message, sites, "addressed here", help)
+        });
+        for (held, message, sites, note, help) in branched.chain(addressed) {
             span_lint_hir_and_then(cx, STRINGLY_TYPED_VALUE, held.hir_id(cx), held.span(cx), message, |diag| {
-                diag.span_note(sites, "addressed here");
-                diag.help(format!("replace `{name}` with a struct holding a field per key, or key it by the value each key stands for"));
+                diag.span_note(sites, note);
+                diag.help(help);
             });
         }
     }

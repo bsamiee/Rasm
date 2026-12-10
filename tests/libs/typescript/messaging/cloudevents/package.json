@@ -1,0 +1,14 @@
+{
+    "name": "@rasm/test-cloudevents",
+    "private": true,
+    "description": "@rasm/cloudevents conformance and interoperability suites",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/cloudevents": "workspace:*",
+        "@types/node": "catalog:",
+        "cloudevents": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

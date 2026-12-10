@@ -1,12 +1,12 @@
-import CryptoKit
-import Darwin
-import Dispatch
+internal import CryptoKit
+internal import Darwin
+internal import Dispatch
 internal import Files
 public import Foundation
 internal import Logging
-import Synchronization
-import System
-import UniformTypeIdentifiers
+internal import Synchronization
+internal import System
+internal import UniformTypeIdentifiers
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -102,7 +102,7 @@ public actor ThemeStore {
     }
 
     private struct Observation {
-        var subscribers: [UUID: AsyncThrowingStream<Catalog, any Error>.Continuation] = [:]
+        var subscribers: [UUID: AsyncStream<Result<Catalog, ThemeError>>.Continuation] = [:]
         var watcher: (id: UUID, task: Task<Void, Never>)?
     }
 
@@ -256,10 +256,14 @@ public actor ThemeStore {
 
     // --- [OBSERVATION]
 
-    public func updates() throws(ThemeError) -> AsyncThrowingStream<Catalog, any Error> {
+    public func updates() throws(ThemeError) -> AsyncStream<Result<Catalog, ThemeError>> {
         let current = try read()
         let id = UUID()
-        let (updates, continuation) = AsyncThrowingStream<Catalog, any Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (updates, continuation) = AsyncStream<Result<Catalog, ThemeError>>.makeStream(bufferingPolicy: .bufferingNewest(2))
+        continuation.yield(.success(current))
+        continuation.onTermination = { [weak self] _ in
+            self?.removeSubscriber(id)
+        }
         let needsWatcher = observation.withLock { state in
             state.subscribers[id] = continuation
             return state.watcher == nil
@@ -272,29 +276,23 @@ public actor ThemeStore {
                 throw error
             }
         }
-        continuation.onTermination = { [weak self] _ in
-            self?.removeSubscriber(id)
-        }
-        continuation.yield(current)
         return updates
     }
 
     private func startWatcher() throws(ThemeError) {
         let parent = directory.deletingLastPathComponent()
         try Self.withFile(parent) { try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true) }
-        let watcherID = UUID()
-        let task = Task { [weak store = self] in
-            for await delivery in FileEvent.events(of: [parent], latency: .milliseconds(150)) {
-                guard !Task.isCancelled, let store, await store.processDelivery(delivery, parent: parent, from: watcherID) else { return }
+        observation.withLock { state in
+            guard !state.subscribers.isEmpty, state.watcher == nil else { return }
+            let watcherID = UUID()
+            let task = Task { [weak store = self] in
+                for await delivery in FileEvent.events(of: [parent], latency: .milliseconds(150)) {
+                    guard !Task.isCancelled, let store, await store.processDelivery(delivery, parent: parent, from: watcherID) else { return }
+                }
+                store?.finishUpdates(watcherID)
             }
-            store?.finishUpdates(watcherID)
-        }
-        let cancelled = observation.withLock { state -> Bool in
-            guard !state.subscribers.isEmpty, state.watcher == nil else { return true }
             state.watcher = (watcherID, task)
-            return false
         }
-        if cancelled { task.cancel() }
     }
 
     private func processDelivery(_ delivery: Result<FileEvent.Delivery, FileError>, parent: URL, from watcher: UUID) -> Bool {
@@ -350,7 +348,10 @@ public actor ThemeStore {
             return active
         }
         active.watcher?.task.cancel()
-        for continuation in active.subscribers.values { continuation.finish(throwing: error) }
+        for continuation in active.subscribers.values {
+            if let error { continuation.yield(.failure(error)) }
+            continuation.finish()
+        }
     }
 
     // --- [RECONCILIATION]
@@ -436,7 +437,7 @@ public actor ThemeStore {
             reserved: Set(candidates.keys),
         )
         let subscribers = observation.withLock { state in Array(state.subscribers.values) }
-        for continuation in subscribers { continuation.yield(catalog) }
+        for continuation in subscribers { continuation.yield(.success(catalog)) }
     }
 
     private func index(_ file: URL, at status: Result<Stat, Errno>, previous: IndexedFile?, reloadBytes: Bool) -> IndexedFile {
@@ -509,20 +510,21 @@ public actor ThemeStore {
         let coordinator = NSFileCoordinator()
         var coordinationError: NSError?
         var outcome: Result<Value, ThemeError>?
-        if let file {
-            unsafe coordinator.coordinate(
-                writingItemAt: directory,
-                options: [],
-                writingItemAt: file,
-                options: options,
-                error: &coordinationError,
-            ) { directory, file in
-                outcome = Result { () throws(ThemeError) in try operation(directory, file) }
-            }
-        } else {
-            unsafe coordinator.coordinate(writingItemAt: directory, error: &coordinationError) { directory in
-                outcome = Result { () throws(ThemeError) in try operation(directory, nil) }
-            }
+        switch file {
+            case let file?:
+                unsafe coordinator.coordinate(
+                    writingItemAt: directory,
+                    options: [],
+                    writingItemAt: file,
+                    options: options,
+                    error: &coordinationError,
+                ) { directory, file in
+                    outcome = Result { () throws(ThemeError) in try operation(directory, file) }
+                }
+            case nil:
+                unsafe coordinator.coordinate(writingItemAt: directory, error: &coordinationError) { directory in
+                    outcome = Result { () throws(ThemeError) in try operation(directory, nil) }
+                }
         }
         guard let outcome else {
             throw ThemeError(file: file ?? directory, reason: .coordination(directory: directory, file: file, cause: coordinationError))
@@ -641,6 +643,10 @@ public actor ThemeStore {
             return try descriptor.closing {
                 let info = normalized(try descriptor.stat())
                 guard info.type == .regular else { throw ThemeError(file: file, reason: .notRegularFile(file)) }
+                let flags = fcntl(descriptor.rawValue, F_GETFL)
+                guard flags != -1, fcntl(descriptor.rawValue, F_SETFL, flags & ~O_NONBLOCK) != -1 else {
+                    throw Errno(rawValue: errno)
+                }
                 return try read(descriptor, info)
             }
         }
@@ -655,15 +661,19 @@ public actor ThemeStore {
         guard info.size <= limit else { throw ThemeError(file: file, reason: .oversizedFile(file, bytes: info.size)) }
         let capacity = min(max(Int(info.size), 0) + 1, limit + 1)
         var buffer = Data(count: capacity)
-        func readChunks(offset: Int) throws -> Int {
-            guard offset < capacity else { return offset }
-            let chunkRead = try unsafe buffer.withUnsafeMutableBytes { rawBuffer -> Int in
-                let slice = unsafe UnsafeMutableRawBufferPointer(rebasing: rawBuffer[offset..<capacity])
-                return try unsafe descriptor.read(into: slice)
+        var offset = 0
+        while offset < capacity {
+            let count = try unsafe buffer.withUnsafeMutableBytes { bytes -> Int in
+                let slice = unsafe UnsafeMutableRawBufferPointer(rebasing: bytes[offset..<capacity])
+                do {
+                    return try unsafe descriptor.read(into: slice, retryOnInterrupt: true)
+                } catch let error as Errno where error == .wouldBlock {
+                    return try unsafe descriptor.read(into: slice, retryOnInterrupt: true)
+                }
             }
-            return chunkRead == 0 ? offset : try readChunks(offset: offset + chunkRead)
+            guard count > 0 else { break }
+            offset += count
         }
-        let offset = try readChunks(offset: 0)
         guard offset <= limit else {
             throw ThemeError(file: file, reason: .oversizedFile(file, bytes: Int64(offset)))
         }

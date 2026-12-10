@@ -1,4 +1,3 @@
-@unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 internal import Foundation
 public import KeyLayout
@@ -17,6 +16,7 @@ public enum TapEventKind: Equatable, Hashable, Sendable {
     case otherMouseDown
     case otherMouseDragged
     case otherMouseUp
+    case systemGesture(rawType: UInt32, subtype: Int64)
     case tapDisabledByTimeout
     case tapDisabledByUserInput
 }
@@ -65,6 +65,7 @@ public struct EventTapPolicy: Equatable, Sendable {
     public let escapeCancelsTrigger: Bool
     public let cascadeDisableLimit: Int
     public let cascadeDisableWindow: Duration
+    public let systemGestureHoldDuration: Duration
 
     public static let `default` = Self()
     public static let maxDoubleTapInterval: Duration = .milliseconds(400)
@@ -80,6 +81,7 @@ public struct EventTapPolicy: Equatable, Sendable {
         escapeCancelsTrigger: Bool = true,
         cascadeDisableLimit: Int = 5,
         cascadeDisableWindow: Duration = .seconds(2),
+        systemGestureHoldDuration: Duration = .milliseconds(40),
     ) {
         self.tapLocation = tapLocation
         self.triggerModifier = triggerModifier
@@ -91,6 +93,7 @@ public struct EventTapPolicy: Equatable, Sendable {
         self.escapeCancelsTrigger = escapeCancelsTrigger
         self.cascadeDisableLimit = max(1, cascadeDisableLimit)
         self.cascadeDisableWindow = max(.zero, cascadeDisableWindow)
+        self.systemGestureHoldDuration = max(.zero, systemGestureHoldDuration)
     }
 }
 
@@ -117,12 +120,19 @@ public struct TapRouterState: Equatable, Sendable {
     public var modalLayerActive = false
     public var disableTimestamps: [Duration] = []
     public var isCascadeTripped = false
+    public var systemGestureFilter: SystemGestureFilter
 
     public var isTriggered: Bool {
         modifierHeld || mouseButtonHeld
     }
 
-    public init() {}
+    public init(systemGestureHoldDuration: Duration = .milliseconds(40)) {
+        self.systemGestureFilter = SystemGestureFilter(holdDuration: systemGestureHoldDuration)
+    }
+
+    public mutating func recordAppGesture(at timestamp: Duration) {
+        systemGestureFilter.recordAppGesture(at: timestamp)
+    }
 
     public mutating func rearm() {
         disableTimestamps.removeAll()
@@ -176,6 +186,8 @@ public struct TapRouterState: Equatable, Sendable {
                     (handleMiddleMouseDragged(sample, policy: policy), true)
                 case .otherMouseUp where mouseButtonHeld && sample.buttonNumber == policy.middleClickButtonNumber:
                     (handleMiddleMouseUp(sample), true)
+                case .systemGesture(let rawType, let subtype):
+                    ([], systemGestureFilter.shouldSuppressSystemEvent(rawType: rawType, subtype: subtype, at: sample.timestamp))
                 case .keyDown where policy.escapeCancelsTrigger && isTriggered && sample.keyCode == escapeKeyCode:
                     (cancelActiveTriggers(at: sample.location, policy: policy), true)
                 case .keyDown where policy.interceptKeyChordsWhileTriggered && isTriggered:
@@ -337,50 +349,29 @@ package struct EventTapClient: Sendable {
 
     package static let live = Self(
         start: { location, mask, handler throws(DesktopInputError) in
-            try LiveCGEventTapRegistry.start(location: location, mask: mask, handler: handler)
+            try LiveEventTapRegistry.start(location: location, mask: mask, handler: handler)
         },
         isSecureInputActive: {
             isSecureInputEnabled()
         },
         reenable: {
-            LiveCGEventTapRegistry.reenable()
+            LiveEventTapRegistry.reenable()
         },
     )
 }
 
-private enum LiveCGEventTapRegistry {
-    private struct Registration: Sendable {
-        var port: CFMachPort?
-        let handler: @Sendable (TapEventSample) -> Bool
-    }
-
+private enum LiveEventTapRegistry {
     private struct RegistryState: Sendable {
         var nextToken: UInt = 1
-        var registrations: [UInt: Registration] = [:]
-    }
-
-    private final class RunLoopSourceBox: Sendable {
-        private let source: Mutex<RunLoopSource?>
-
-        init(_ source: consuming RunLoopSource) {
-            self.source = Mutex(source)
-        }
-
-        func invalidate() {
-            source.withLock { slot in
-                slot = nil
-            }
-        }
+        var taps: [UInt: EventTap] = [:]
     }
 
     private static let state = Mutex(RegistryState())
 
     static func reenable() {
-        let ports = state.withLock { current in
-            current.registrations.values.compactMap(\.port)
-        }
-        for port in ports {
-            CGEvent.tapEnable(tap: port, enable: true)
+        let activeTaps = state.withLock { current in Array(current.taps.values) }
+        for tap in activeTaps {
+            tap.setEnabled(true)
         }
     }
 
@@ -389,84 +380,30 @@ private enum LiveCGEventTapRegistry {
         mask: CGEventMask,
         handler: @escaping @Sendable (TapEventSample) -> Bool,
     ) throws(DesktopInputError) -> @Sendable () -> Void {
-        let token = state.withLock { current in
-            let assigned = current.nextToken
-            current.nextToken &+= 1
-            current.registrations[assigned] = Registration(port: nil, handler: handler)
-            return assigned
-        }
-        let context = unsafe UnsafeMutableRawPointer(bitPattern: token)
-        guard
-            let port = unsafe CGEvent.tapCreate(
-                tap: location,
-                place: .headInsertEventTap,
-                options: .defaultTap,
+        do throws(WindowServerError) {
+            let tap = try EventTap(
+                location: location,
                 eventsOfInterest: mask,
-                callback: cgEventTapTrampoline,
-                userInfo: context,
-            )
-        else {
-            _ = state.withLock { current in current.registrations.removeValue(forKey: token) }
-            throw DesktopInputError(subject: "CGEventTapCreate", reason: .eventTapCreationFailed)
-        }
-        let dedicatedLoop = spawnDedicatedRunLoop()
-        guard let source = RunLoopSource(port: port, runLoop: dedicatedLoop ?? CFRunLoopGetMain()) else {
-            CFMachPortInvalidate(port)
-            if let dedicatedLoop {
-                CFRunLoopStop(dedicatedLoop)
+                threadName: "rasm.desktopinput.eventtap",
+            ) { type, event in
+                guard let sample = sampleFromCGEvent(type: type, event: event) else {
+                    return .passThrough
+                }
+                return handler(sample) ? .swallow : .passThrough
             }
-            _ = state.withLock { current in current.registrations.removeValue(forKey: token) }
-            throw DesktopInputError(subject: "CFMachPortCreateRunLoopSource", reason: .eventTapCreationFailed)
-        }
-        state.withLock { current in
-            current.registrations[token]?.port = port
-        }
-        CGEvent.tapEnable(tap: port, enable: true)
-        let sourceBox = RunLoopSourceBox(source)
-        return { @Sendable in
-            sourceBox.invalidate()
-            if let dedicatedLoop {
-                CFRunLoopStop(dedicatedLoop)
+            let token = state.withLock { current in
+                let assigned = current.nextToken
+                current.nextToken &+= 1
+                current.taps[assigned] = tap
+                return assigned
             }
-            _ = state.withLock { current in current.registrations.removeValue(forKey: token) }
-        }
-    }
-
-    @unsafe
-    static func dispatch(type: CGEventType, event: CGEvent, context: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
-        guard let context = unsafe context else { return unsafe Unmanaged.passUnretained(event) }
-        let token = UInt(bitPattern: context)
-        let entry = state.withLock { current in current.registrations[token] }
-        guard let entry, let sample = sampleFromCGEvent(type: type, event: event) else {
-            return unsafe Unmanaged.passUnretained(event)
-        }
-        let swallowed = entry.handler(sample)
-        return swallowed ? nil : unsafe Unmanaged.passUnretained(event)
-    }
-
-    private static func spawnDedicatedRunLoop() -> CFRunLoop? {
-        let ready = DispatchSemaphore(value: 0)
-        let captured = Mutex<CFRunLoop?>(nil)
-        let thread = Thread {
-            guard let loop = CFRunLoopGetCurrent() else {
-                ready.signal()
-                return
+            return { @Sendable in
+                let removed = state.withLock { current in current.taps.removeValue(forKey: token) }
+                removed?.invalidate()
             }
-            var sourceContext = unsafe CFRunLoopSourceContext()
-            let keepAlive = unsafe CFRunLoopSourceCreate(nil, 0, &sourceContext).map { source in
-                RunLoopSource(source: source, runLoop: loop)
-            }
-            captured.withLock { slot in slot = loop }
-            ready.signal()
-            withExtendedLifetime(keepAlive) {
-                CFRunLoopRun()
-            }
+        } catch {
+            throw DesktopInputError(subject: error.subject, reason: .eventTapCreationFailed)
         }
-        thread.name = "rasm.desktopinput.eventtap"
-        thread.qualityOfService = .userInteractive
-        thread.start()
-        ready.wait()
-        return captured.withLock { $0 }
     }
 }
 
@@ -474,7 +411,7 @@ public final class EventTapRouter: Sendable {
     // --- [STATE]
 
     private struct RouterState: Sendable {
-        var machine = TapRouterState()
+        var machine: TapRouterState
         var stopTap: (@Sendable () -> Void)?
     }
 
@@ -483,7 +420,7 @@ public final class EventTapRouter: Sendable {
     public let policy: EventTapPolicy
     public let latestSamples = LatestSampleMailbox<TapEventSample>()
     private let client: EventTapClient
-    private let state = Mutex(RouterState())
+    private let state: Mutex<RouterState>
     private let broadcaster = InputEventBroadcaster()
 
     // --- [INITIALIZATION]
@@ -495,6 +432,7 @@ public final class EventTapRouter: Sendable {
     package init(client: EventTapClient, policy: EventTapPolicy = .default) {
         self.policy = policy
         self.client = client
+        self.state = Mutex(RouterState(machine: TapRouterState(systemGestureHoldDuration: policy.systemGestureHoldDuration)))
     }
 
     deinit {
@@ -533,6 +471,12 @@ public final class EventTapRouter: Sendable {
             current.machine.rearm()
         }
         client.reenable()
+    }
+
+    public func recordAppGesture(at timestamp: Duration) {
+        state.withLock { current in
+            current.machine.recordAppGesture(at: timestamp)
+        }
     }
 
     public func setModalLayerActive(_ active: Bool) {
@@ -583,43 +527,51 @@ public final class EventTapRouter: Sendable {
                 .leftMouseDragged,
                 .leftMouseUp,
             ] + modifierEvents + mouseTriggerEvents
-        return types.reduce(CGEventMask(0)) { combined, eventType in
+        let baseMask = types.reduce(CGEventMask(0)) { combined, eventType in
             combined | (CGEventMask(1) << eventType.rawValue)
         }
+        let gestureMask: CGEventMask =
+            policy.systemGestureHoldDuration > .zero ? (CGEventMask(1) << SystemGestureFilter.gestureEventRawValue) : 0
+        return baseMask | gestureMask
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private let cgEventTapTrampoline: @convention(c) (CGEventTapProxy, CGEventType, CGEvent, UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? = {
-    _,
-    type,
-    event,
-    userInfo in
-    unsafe LiveCGEventTapRegistry.dispatch(type: type, event: event, context: userInfo)
-}
-
 private func sampleFromCGEvent(type: CGEventType, event: CGEvent) -> TapEventSample? {
     let kind: TapEventKind? =
-        switch type {
-            case .flagsChanged: .flagsChanged
-            case .keyDown: .keyDown
-            case .keyUp: .keyUp
-            case .leftMouseDown: .leftMouseDown
-            case .leftMouseDragged: .leftMouseDragged
-            case .leftMouseUp: .leftMouseUp
-            case .otherMouseDown: .otherMouseDown
-            case .otherMouseDragged: .otherMouseDragged
-            case .otherMouseUp: .otherMouseUp
-            case .tapDisabledByTimeout: .tapDisabledByTimeout
-            case .tapDisabledByUserInput: .tapDisabledByUserInput
-            default: nil
+        if type.rawValue == SystemGestureFilter.gestureEventRawValue {
+            .systemGesture(
+                rawType: type.rawValue,
+                subtype: WindowServerEventConstants.compoundSubtypeField.map(event.getIntegerValueField) ?? 0,
+            )
+        } else {
+            switch type {
+                case .flagsChanged: .flagsChanged
+                case .keyDown: .keyDown
+                case .keyUp: .keyUp
+                case .leftMouseDown: .leftMouseDown
+                case .leftMouseDragged: .leftMouseDragged
+                case .leftMouseUp: .leftMouseUp
+                case .otherMouseDown: .otherMouseDown
+                case .otherMouseDragged: .otherMouseDragged
+                case .otherMouseUp: .otherMouseUp
+                case .tapDisabledByTimeout: .tapDisabledByTimeout
+                case .tapDisabledByUserInput: .tapDisabledByUserInput
+                default: nil
+            }
         }
     guard let kind else { return nil }
     let flags = event.flags
     let modifiers = Set(Modifier.allCases.filter { modifier in flags.contains(modifier.key.logicalFlag) })
     let rawCode = event.getIntegerValueField(.keyboardEventKeycode)
-    let keyCode: CGKeyCode? = (kind == .keyDown || kind == .keyUp || kind == .flagsChanged) ? CGKeyCode(exactly: rawCode) : nil
+    let keyCode: CGKeyCode? =
+        switch kind {
+            case .keyDown, .keyUp, .flagsChanged: CGKeyCode(exactly: rawCode)
+            case .leftMouseDown, .leftMouseDragged, .leftMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp,
+                .systemGesture, .tapDisabledByTimeout, .tapDisabledByUserInput:
+                nil
+        }
     let delta = CGVector(
         dx: event.getDoubleValueField(.mouseEventDeltaX),
         dy: event.getDoubleValueField(.mouseEventDeltaY),

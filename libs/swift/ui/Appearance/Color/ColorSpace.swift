@@ -1,6 +1,5 @@
 public import CoreGraphics
 internal import Foundation
-public import SwiftUI
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,6 +12,11 @@ public enum ColorGamut: String, CaseIterable, Codable, CodingKeyRepresentable, H
     case proPhoto
 
     public static let d65Gamuts: [Self] = [.sRGB, .displayP3, .rec2020, .a98RGB]
+}
+
+public enum SchemeContrast: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
+    case standard
+    case high
 }
 
 public enum ContrastAlgorithm: String, CaseIterable, Codable, Hashable, Sendable {
@@ -31,7 +35,7 @@ public enum HueInterpolation: String, CaseIterable, Codable, Hashable, Sendable 
     case longer
     case increasing
     case decreasing
-    case raw
+    case unconstrained
 }
 
 public enum MixColorSpace: String, CaseIterable, Codable, Hashable, Sendable {
@@ -133,11 +137,11 @@ public struct ContrastRequirement: Codable, Hashable, Sendable {
         ].compactMap(\.self)
     }
 
-    package func promoted(for contrast: ColorSchemeContrast) -> Self {
+    public func promoted(for contrast: SchemeContrast) -> Self {
         switch (contrast, self) {
-            case (.increased, .ui): .large
-            case (.increased, .large): .text
-            case (.increased, .text): .body
+            case (.high, .ui): .large
+            case (.high, .large): .text
+            case (.high, .text): .body
             default: self
         }
     }
@@ -204,14 +208,6 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         self.init(gamut: gamut, linear: gamut.decodeTransfer(encoded), alpha: alpha)
     }
 
-    public init(resolved: Color.Resolved) {
-        self.init(
-            gamut: .sRGB,
-            linear: SIMD3(Double(resolved.linearRed), Double(resolved.linearGreen), Double(resolved.linearBlue)),
-            alpha: Double(resolved.opacity),
-        )
-    }
-
     public init?(cgColor: CGColor) {
         guard let space = extendedLinearDisplayP3Space,
             let converted = cgColor.converted(to: space, intent: .relativeColorimetric, options: nil),
@@ -236,11 +232,11 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
                 case 8: body
                 default: nil
             }
-        guard let digits, let raw = UInt32(digits, radix: 16) else { return nil }
-        let red = Double((raw >> 24) & 0xFF) / 255.0
-        let green = Double((raw >> 16) & 0xFF) / 255.0
-        let blue = Double((raw >> 8) & 0xFF) / 255.0
-        let opacity = Double(raw & 0xFF) / 255.0
+        guard let digits, let packed = UInt32(digits, radix: 16) else { return nil }
+        let red = Double((packed >> 24) & 0xFF) / 255.0
+        let green = Double((packed >> 16) & 0xFF) / 255.0
+        let blue = Double((packed >> 8) & 0xFF) / 255.0
+        let opacity = Double(packed & 0xFF) / 255.0
         self.init(gamut: .sRGB, encoded: SIMD3(red, green, blue), alpha: opacity)
     }
 
@@ -248,6 +244,14 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
 
     public var luminance: Double {
         max(xyz.y, 0)
+    }
+
+    public static func relativeLuminance(linearSRGB: SIMD3<Double>) -> Double {
+        simd_dot(linearSRGB, SIMD3(0.2126, 0.7152, 0.0722))
+    }
+
+    public static func prefersLightForeground(linearSRGB: SIMD3<Double>) -> Bool {
+        relativeLuminance(linearSRGB: linearSRGB) <= 0.179
     }
 
     public var oklab: SIMD3<Double> {
@@ -260,11 +264,11 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         let lab = oklab
         let chroma = hypot(lab.y, lab.z)
         let isAchromatic = chroma <= powerlessThreshold
-        let rawHue = atan2(lab.z, lab.y) * 180.0 / .pi
+        let unwrappedHue = atan2(lab.z, lab.y) * 180.0 / .pi
         return OKLCHColor(
             lightness: lab.x,
             chroma: isAchromatic ? 0 : chroma,
-            hue: isAchromatic ? nil : constrainAngle(rawHue),
+            hue: isAchromatic ? nil : constrainAngle(unwrappedHue),
             alpha: alpha,
         )
     }
@@ -280,21 +284,6 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     public var linearDisplayP3SIMD4: SIMD4<Float> {
         let p3 = linear(.displayP3)
         return SIMD4(Float(p3.x), Float(p3.y), Float(p3.z), Float(alpha))
-    }
-
-    public var resolved: Color.Resolved {
-        let rgb = linear(.sRGB)
-        return Color.Resolved(
-            colorSpace: .sRGBLinear,
-            red: Float(rgb.x),
-            green: Float(rgb.y),
-            blue: Float(rgb.z),
-            opacity: Float(alpha),
-        )
-    }
-
-    public var swiftUIColor: Color {
-        Color(resolved)
     }
 
     public var cgColor: CGColor {
@@ -344,23 +333,25 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     public func withOKLCH(
         lightness: ((Double) -> Double)? = nil,
         chroma: ((Double) -> Double)? = nil,
-        hue: ((Double) -> Double)? = nil,
+        hue: ((Double?) -> Double?)? = nil,
         in gamut: ColorGamut? = nil,
     ) -> Self {
         let lch = oklch
         let targetGamut = gamut ?? self.gamut ?? .sRGB
-        let rawL: Double = lightness?(lch.lightness) ?? lch.lightness
-        let rawC: Double = chroma?(lch.chroma) ?? lch.chroma
-        let targetL = min(max(rawL, 0.0), 1.0)
-        let targetC = max(0.0, rawC)
-        let targetH: Double? = lch.hue.map { angle in constrainAngle(hue?(angle) ?? angle) }
+        let targetLightness = lightness?(lch.lightness) ?? lch.lightness
+        let targetChroma = chroma?(lch.chroma) ?? lch.chroma
+        let targetL = targetLightness.isFinite ? min(max(targetLightness, 0.0), 1.0) : 0.0
+        let resolvedHue: Double? = hue.map { transform in transform(lch.hue) } ?? lch.hue
+        let targetH: Double? =
+            targetChroma.isFinite && targetChroma > powerlessThreshold
+            ? resolvedHue.flatMap { angle in angle.isFinite ? constrainAngle(angle) : nil }
+            : nil
+        let targetC = targetH == nil ? 0.0 : targetChroma
         let candidate = Self(oklchLightness: targetL, chroma: targetC, hue: targetH, alpha: alpha)
         guard !candidate.inGamut(targetGamut, epsilon: 0) else { return candidate }
-        guard let numericHue = targetH, targetC > 0 else {
-            return Self(oklchLightness: targetL, chroma: 0, hue: nil, alpha: alpha)
-        }
-        let mappedC = targetGamut.bisectChroma(lightness: targetL, hue: numericHue, high: targetC)
-        let clipped = simd_clamp(Self(oklchLightness: targetL, chroma: mappedC, hue: numericHue, alpha: alpha).linear(targetGamut), SIMD3.zero, SIMD3.one)
+        let mappedC = targetH.map { angle in targetGamut.bisectChroma(lightness: targetL, hue: angle, high: targetC) } ?? 0.0
+        let mapped = Self(oklchLightness: targetL, chroma: mappedC, hue: targetH, alpha: alpha)
+        let clipped = simd_clamp(mapped.linear(targetGamut), SIMD3.zero, SIMD3.one)
         return Self(gamut: targetGamut, linear: clipped, alpha: alpha)
     }
 
@@ -403,10 +394,10 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
                 let l2 = premultiplied ? end.lightness * other.alpha : end.lightness
                 let c1 = premultiplied ? start.chroma * alpha : start.chroma
                 let c2 = premultiplied ? end.chroma * other.alpha : end.chroma
-                let rawL = l1 + (l2 - l1) * t
-                let rawC = c1 + (c2 - c1) * t
-                let l = premultiplied && mixedAlpha > 0 ? rawL / mixedAlpha : rawL
-                let c = premultiplied && mixedAlpha > 0 ? rawC / mixedAlpha : rawC
+                let targetLightness = l1 + (l2 - l1) * t
+                let targetChroma = c1 + (c2 - c1) * t
+                let l = premultiplied && mixedAlpha > 0 ? targetLightness / mixedAlpha : targetLightness
+                let c = premultiplied && mixedAlpha > 0 ? targetChroma / mixedAlpha : targetChroma
                 let h = interpolateHue(start.hue, end.hue, ratio: t, mode: hueMode)
                 return Self(oklchLightness: l, chroma: c, hue: h, alpha: mixedAlpha)
         }
@@ -444,9 +435,9 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
             case .apca:
                 let bgY = viewedBackground.apcaSoftY
                 let fgY = viewedForeground.apcaSoftY
-                let raw = (bgY > fgY ? pow(bgY, 0.56) - pow(fgY, 0.57) : pow(bgY, 0.65) - pow(fgY, 0.62)) * 1.14
-                let offset = raw > 0 ? raw - 0.027 : raw + 0.027
-                return abs(bgY - fgY) < 0.0005 || abs(raw) < 0.1 ? 0 : offset * 100.0
+                let response = (bgY > fgY ? pow(bgY, 0.56) - pow(fgY, 0.57) : pow(bgY, 0.65) - pow(fgY, 0.62)) * 1.14
+                let offset = response > 0 ? response - 0.027 : response + 0.027
+                return abs(bgY - fgY) < 0.0005 || abs(response) < 0.1 ? 0 : offset * 100.0
         }
     }
 
@@ -544,8 +535,8 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         func linearize(_ channel: Double) -> Double {
             (channel < 0 ? -1.0 : 1.0) * pow(abs(channel), 2.4)
         }
-        let rawY = linearize(srgb.x) * 0.2126729 + linearize(srgb.y) * 0.7151522 + linearize(srgb.z) * 0.072175
-        return rawY >= 0.022 ? rawY : rawY + pow(0.022 - rawY, 1.414)
+        let luminanceY = linearize(srgb.x) * 0.2126729 + linearize(srgb.y) * 0.7151522 + linearize(srgb.z) * 0.072175
+        return luminanceY >= 0.022 ? luminanceY : luminanceY + pow(0.022 - luminanceY, 1.414)
     }
 
     private var cieLab: SIMD3<Double> {
@@ -576,8 +567,8 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         let cDash2 = hypot(aDash2, lab2.z)
         func hueDegrees(_ b: Double, _ aDash: Double) -> Double {
             guard aDash != 0 || b != 0 else { return 0 }
-            let raw = atan2(b, aDash)
-            return (raw < 0 ? raw + 2.0 * .pi : raw) * 180.0 / .pi
+            let radians = atan2(b, aDash)
+            return (radians < 0 ? radians + 2.0 * .pi : radians) * 180.0 / .pi
         }
         let h1 = hueDegrees(lab1.z, aDash1)
         let h2 = hueDegrees(lab2.z, aDash2)
@@ -978,8 +969,8 @@ public func constrainAngle(_ angle: Double) -> Double {
 
 public func interpolateHue(_ start: Double?, _ end: Double?, ratio: Double, mode: HueInterpolation) -> Double? {
     guard let first = start, let second = end else { return start ?? end }
-    let a = constrainAngle(first)
-    let b = constrainAngle(second)
+    let a = mode == .unconstrained ? first : constrainAngle(first)
+    let b = mode == .unconstrained ? second : constrainAngle(second)
     let (adjustedA, adjustedB): (Double, Double) =
         switch (mode, b - a) {
             case (.shorter, let delta) where delta > 180.0: (a + 360.0, b)

@@ -26,7 +26,7 @@ auto build_frame_plan(ex::scheduler auto pool, const Scene_delta& delta) -> ex::
 }
 ```
 
-Execute at the boundary shell with `ex::sync_wait(ex::write_env(build_frame_plan(pool, delta), ex::prop{get_render_config, config}))`.
+Execute at the boundary shell with `ex::sync_wait(ex::write_env(build_frame_plan(pool, delta), ex::prop{get_render_config, config}))`, which returns an empty optional on stop and throws on error.
 
 Select sender adaptors by completion channel and scheduler transition:
 
@@ -38,11 +38,12 @@ Select sender adaptors by completion channel and scheduler transition:
 |  [04]   | Start work on target scheduler         | `starts_on(sched, work)`                                 |
 |  [05]   | Move downstream completion scheduler   | `continues_on(work, sched)`                              |
 |  [06]   | Run on scheduler and return to caller  | `on(sched, work)`                                        |
-|  [07]   | Parallel indexed execution             | `bulk(par, count, fn)` or `bulk_chunked(par, count, fn)` |
+|  [07]   | Parallel indices or subranges          | `bulk(par, count, fn)` or `bulk_chunked(par, count, fn)` |
 |  [08]   | Convert stop into value or error       | `stopped_as_optional`, `stopped_as_error(err)`           |
 
 - Own dynamically spawned work inside a `counting_scope`, calling `spawn(work, scope.get_token())` and joining with `scope.join()` before destruction
-- Handle errors before `spawn`, as scope tokens refuse senders that can complete with unhandled errors
+- Handle errors and consume values before `spawn`, as its receiver accepts only empty value and stopped completions
+- Call `scope.request_stop()` to cancel associated work and `scope.close()` to stop accepting new associations before joining
 - Write sequential asynchronous flows as coroutines returning `task<T, Env>`, using `co_await` for values and `co_yield with_error{err}` for failures
 
 ## [03]-[CANCELLATION]
@@ -50,28 +51,31 @@ Select sender adaptors by completion channel and scheduler transition:
 `std::jthread` owns each thread, requesting stop and joining at destruction, and a `std::stop_callback` inside its body ends a blocking OS wait as stop arrives:
 
 ```cpp
-auto serve(int socket, std::invocable<std::span<const std::byte>> auto on_packet) -> std::jthread {
-    return std::jthread{[=](std::stop_token token) {
+using Read_result = std::expected<std::span<const std::byte>, std::error_code>;
+
+auto receive_once(int socket, auto complete) -> std::jthread
+    requires std::is_nothrow_invocable_v<const decltype(complete)&, Read_result>
+{
+    return std::jthread{[socket, complete = std::move(complete)](std::stop_token token) {
         const std::stop_callback interrupt{token, [=] { ::shutdown(socket, SHUT_RDWR); }};
         std::array<std::byte, 2'048> packet;
-        const auto receive = [&](int source) { return std::span{packet}.first(std::max(::recv(source, packet.data(), packet.size(), 0), 0L)); };
-        std::ranges::for_each(std::views::repeat(socket)
-                                  | std::views::transform(receive)
-                                  | std::views::cache_latest
-                                  | std::views::take_while(std::not_fn<std::ranges::empty>()),
-                              on_packet);
+        const auto count = ::recv(socket, packet.data(), packet.size(), 0);
+        complete(count < 0 ? Read_result{std::unexpected{std::error_code{errno, std::generic_category()}}}
+                           : Read_result{std::span<const std::byte>{packet}.first(static_cast<std::size_t>(count))});
     }};
 }
 ```
 
-- Wait for shared state through `std::condition_variable_any::wait(lock, token, ready)`, which returns once stop is requested
+- Keep the connected stream socket open until the thread joins, and use its received span only inside the nonthrowing completion callback
+- Wait through `std::condition_variable_any::wait(lock, token, ready)`, which returns the predicate's result after readiness or cancellation
 - Forward an external `std::stop_token` into a worker via `std::stop_callback link{external, [&] { worker.request_stop(); }};` in caller scope
 
 ## [04]-[ATOMICS_AND_SNAPSHOTS]
 
-Every atomic call names its `std::memory_order`, and shared state publishes as whole snapshots:
-- Hold at most one mutex per locked call; acquire distinct mutexes together in one `std::scoped_lock` to eliminate lock-order inversion
-- Publish immutable snapshots via `immer::atom<Snapshot>`, where `load()` copies a pointer under a spinlock and `update(fn)` retries on a lost race
+Atomic calls accepting a memory order name it, and shared state publishes as whole snapshots:
+- Acquire distinct mutexes together in one `std::scoped_lock` to avoid nested lock acquisition and lock-order inversion
+- Publish snapshots via `immer::atom<Snapshot>`, with spinlocked loads under its default threaded policy
+- Keep `update(fn)` pure, as it can repeat after a competing update
 - Reclaim read-mostly lock-free nodes through `<rcu>` (`std::rcu_obj_base`, `std::rcu_domain`) or `<hazard_pointer>` (`std::hazard_pointer_obj_base`)
 - Use `std::atomic<T>::wait` and `notify_one` / `notify_all` for low-contention state transitions in place of spin loops
 
@@ -92,4 +96,4 @@ auto publish_visible(immer::atom<Scene_snapshot>& state, std::span<const Mesh_id
 }
 ```
 
-Rvalue `push_back` reuses nodes no published snapshot shares, so each update copies a shared node once.
+Rvalue `push_back` can reuse nodes no published snapshot shares.

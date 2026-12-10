@@ -36,6 +36,7 @@ const CONFIGS = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const OptionalStrings = Schema.Array(Schema.String).pipe(Schema.optionalKey);
+const BenchProfile = Schema.Literals(['timing', 'alloc', 'counters', 'paired']);
 
 const Metadata = <S extends Schema.Decoder<string>>(WorkspacePath: S) =>
     Schema.Struct({
@@ -46,7 +47,7 @@ const Metadata = <S extends Schema.Decoder<string>>(WorkspacePath: S) =>
                 manifest_path: WorkspacePath,
                 readme: Schema.NullOr(Schema.String),
                 publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
-                dependencies: Schema.Array(Schema.Struct({ path: Schema.optionalKey(WorkspacePath) })),
+                dependencies: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.optionalKey(WorkspacePath) })),
                 targets: Schema.Array(Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, src_path: WorkspacePath, test: Schema.Boolean, doctest: Schema.Boolean })),
                 metadata: Schema.NullOr(
                     Schema.Struct({
@@ -54,6 +55,7 @@ const Metadata = <S extends Schema.Decoder<string>>(WorkspacePath: S) =>
                         nx: Schema.optionalKey(
                             Schema.Struct({
                                 ...Struct.Record(['implicitDependencies', 'platforms', 'tags'], OptionalStrings),
+                                host: Schema.optionalKey(Schema.NonEmptyString),
                                 targets: Schema.optionalKey(
                                     Schema.Record(
                                         Schema.String,
@@ -101,7 +103,7 @@ const uplifts = ({ kind, crate_types }: { readonly kind: readonly string[]; read
 const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${MANIFEST}`,
-    options: Schema.Struct({ moduleFilesEnvPrefix: Schema.optionalKey(Schema.NonEmptyString) }),
+    options: Schema.Struct(Struct.Record(['moduleFilesEnvPrefix', 'benchOutputPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString))),
     technology: 'rust',
     versionActions: true,
     dependencies: true,
@@ -165,6 +167,17 @@ const plugin = Plugin({
                         const versioned = crate.version !== '0.0.0' || crate.publish === null;
                         const registry = crate.publish !== null && Predicate.isTupleOf(crate.publish, 1) && crate.publish[0] !== 'crates-io' ? crate.publish[0] : undefined;
                         const folders = Array.dedupe(crate.targets.map(({ src_path }) => posix.dirname(src_path)));
+                        const nx = { implicitDependencies: [], platforms: [], tags: [], targets: {}, ...crate.metadata?.nx };
+                        const benchmarks = crate.targets
+                            .filter(({ kind }) => kind.includes('bench'))
+                            .map(({ name }) => ({
+                                name,
+                                profile: Option.getOrElse(Schema.decodeUnknownOption(BenchProfile)(name), () => 'timing' as const),
+                            }));
+                        const durable = benchmarks.some(({ profile: mode }) => mode !== 'timing') || crate.dependencies.some(({ name }) => ['criterion', 'tango-bench', 'rasm-bench-support'].includes(name));
+                        const benchProfiles = Array.dedupe(benchmarks.map(Struct.get('profile')));
+                        const preferred = BenchProfile.literals.find((mode) => benchProfiles.includes(mode));
+                        const tags = Array.dedupe([...nx.tags, ...(durable && benchmarks.length > 0 ? [nx.host === undefined ? 'bench:headless' : 'bench:host'] : [])]);
                         return {
                             ...crate,
                             root,
@@ -173,7 +186,9 @@ const plugin = Plugin({
                             kinds,
                             versioned,
                             registry,
-                            nx: { implicitDependencies: [], platforms: [], tags: [], targets: {}, ...crate.metadata?.nx },
+                            nx: { ...nx, tags },
+                            bench: { benchmarks, durable, preferred, benchProfiles },
+                            projectMetadata: { ...(nx.platforms.length > 0 && { platforms: nx.platforms }), ...Struct.pick(nx, ['host']) },
                             pathDependencies: crate.dependencies.flatMap(({ path = [] }) => path),
                             features: [...(kinds.has('example') ? [...(built.some((kind) => kind !== 'bin') ? ['--lib'] : []), '--bins', '--tests', '--benches'] : ['--all-targets']), '--all-features'],
                             releaseProfile: kinds.has('bin') && profiles.includes('dist') ? 'dist' : 'release',
@@ -333,7 +348,43 @@ const plugin = Plugin({
                                     const nextested = nextest.length > 0 && tested;
                                     const packed = versioned && linked.every((other) => other.publish?.length !== 0) ? artifacts.map((artifact) => paths.fileset(posix.join(artifact, 'package', `${name}-${version}.crate`))) : [];
                                     const inputs = [...SOURCES, ...Array.take(nearest(CONFIGS.clippy, clippyDirs[0] ?? root), 1).map((at) => paths.fileset(at)), ...lintInputs];
+                                    const { benchmarks, durable, preferred, benchProfiles } = crate.bench;
                                     const rows = [
+                                        ...Array.match(benchmarks, {
+                                            onEmpty: () => [],
+                                            onNonEmpty: (targets) => [
+                                                {
+                                                    name: targetName('bench'),
+                                                    target: durable
+                                                        ? ({
+                                                              executor: executor('bench'),
+                                                              options: {
+                                                                  cwd,
+                                                                  package: name,
+                                                                  targets,
+                                                                  profile: preferred,
+                                                                  outputDir: context.resolveOutput(options.benchOutputPath ?? '.artifacts/rust/bench/{projectName}', root, String.kebabToSnake(name)),
+                                                                  baselinesDir: context.resolveOutput(options.baselinesPath ?? 'tests/benchmarks/baselines', root),
+                                                                  ledgerPath: context.resolveOutput(options.ledgerPath ?? 'tests/benchmarks/ledger/decision.tsv', root),
+                                                              },
+                                                              cache: false,
+                                                              parallelism: false,
+                                                              inputs: SOURCES,
+                                                              configurations: {
+                                                                  ...Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]),
+                                                                  ...(preferred !== 'paired' && { update: { updateBaseline: true } }),
+                                                                  ...Record.fromIterableWith(
+                                                                      benchProfiles.filter((mode) => mode !== 'paired'),
+                                                                      (mode) => [`update-${mode}`, { profile: mode, updateBaseline: true }],
+                                                                  ),
+                                                                  ...(benchProfiles.includes('timing') && { smoke: { profile: 'smoke' } }),
+                                                                  ...(benchProfiles.includes('paired') && { 'paired-baseline': { profile: 'paired-baseline' } }),
+                                                              },
+                                                          } satisfies TargetConfiguration)
+                                                        : cargoTarget('bench', { ...selected, commands: [{ args: ['bench', '--locked', '--benches'] }] }, { cache: false, parallelism: false }),
+                                                },
+                                            ],
+                                        }),
                                         ...(built.length > 0
                                             ? [
                                                   {
@@ -410,11 +461,11 @@ const plugin = Plugin({
                                         root,
                                         {
                                             name: String.kebabToSnake(name),
-                                            ...(nx.platforms.length > 0 && { metadata: { platforms: nx.platforms } }),
+                                            metadata: crate.projectMetadata,
                                             namedInputs: { default: [...(getNamedInputs(join(workspaceRoot, root), context)['default'] ?? crate.read), ...namedInputs] },
                                             implicitDependencies: [...nx.implicitDependencies.filter(Predicate.not(isForeignProject)), ...Array.dedupe(Array.intersection(crate.pathDependencies, [...configFiles.map(posix.dirname), ...roots])).map(paths.projectAt)],
                                             ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, lock, ...(registry !== undefined && { registry }) } } } }),
-                                            ...(nx.tags.length > 0 && { tags: [...nx.tags] }),
+                                            ...(nx.tags.length > 0 && { tags: nx.tags }),
                                             clean:
                                                 root === cwd
                                                     ? clean

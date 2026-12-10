@@ -1,0 +1,105 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-numerics"
+edition.workspace = true
+description       = "Numerical analysis, simulation, optimization, regression, signal and statistical benchmarks"
+publish           = false
+autobenches       = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+[[bench]]
+name    = "numerical_analysis"
+path    = "benches/numerical_analysis.rs"
+harness = false
+
+[[bench]]
+name    = "optimization"
+path    = "benches/optimization.rs"
+harness = false
+
+[[bench]]
+name    = "regression"
+path    = "benches/regression.rs"
+harness = false
+
+[[bench]]
+name    = "signal_processing"
+path    = "benches/signal_processing.rs"
+harness = false
+
+[[bench]]
+name    = "stats"
+path    = "benches/stats.rs"
+harness = false
+
+[[bench]]
+name    = "dynamic_simulation"
+path    = "benches/dynamic_simulation.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "benches/alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "benches/counters.rs"
+harness = false
+
+[[bench]]
+name    = "paired"
+path    = "benches/paired.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+approx                  = { workspace = true }
+average                 = { workspace = true }
+clap                    = { workspace = true }
+clarabel                = { workspace = true }
+criterion               = { workspace = true }
+datasketches            = { workspace = true }
+diffsol                 = { workspace = true }
+good_lp                 = { workspace = true }
+nalgebra                = { workspace = true }
+ndarray                 = { workspace = true }
+ndarray-conv            = { workspace = true }
+nlopt                   = { workspace = true }
+nonempty-collections    = { workspace = true }
+num-complex             = { workspace = true }
+num-dual                = { workspace = true }
+petgraph                = { workspace = true }
+rasm-bench              = { path = "../../../support/rust/bench" }
+rasm-dynamic-simulation = { workspace = true }
+rasm-numerical-analysis = { workspace = true }
+rasm-optimization       = { workspace = true, features = ["conic", "linear", "nonlinear"] }
+rasm-regression         = { workspace = true }
+rasm-signal-processing  = { workspace = true }
+rasm-stats              = { workspace = true }
+rayon                   = { workspace = true }
+typed_floats            = { workspace = true }
+uom                     = { workspace = true }
+
+[dev-dependencies]
+tango-bench = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+clarabel = { workspace = true, features = ["sdp-netlib"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+clarabel = { workspace = true, features = ["sdp-accelerate"] }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

@@ -1,11 +1,10 @@
-import Accessibility
-import Appearance
+internal import Accessibility
 public import CasePaths
-import Concurrency
+internal import Concurrency
 public import Foundation
 public import Motion
-import Observation
-import OrderedCollections
+internal import Observation
+internal import OrderedCollections
 public import SwiftUI
 private import Synchronization
 public import Windowing
@@ -31,15 +30,6 @@ public enum OverlayControllerEvent: Equatable, Sendable {
     case invalidated
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private enum DialogLayout {
-    static let confirmWidth: ClosedRange<CGFloat> = 280...420
-    static let promptWidth: ClosedRange<CGFloat> = 300...440
-    static let choiceWidth: ClosedRange<CGFloat> = 280...460
-    static let choiceMaxHeight: CGFloat = 320
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor
@@ -50,10 +40,11 @@ public final class OverlayPresentationContext: Identifiable {
     public let placement: OverlayPlacement
     public let allowsInteractiveDismissal: Bool
     public let requiresTwoStageEscape: Bool
+    public let hasCloseVeto: Bool
     public internal(set) var phase: OverlayLifecyclePhase
     public internal(set) var isEscapeArmed = false
 
-    @ObservationIgnored private let onDismiss: @MainActor () -> Void
+    @ObservationIgnored private let onDismiss: @MainActor (OverlayCloseReason) -> Void
     @ObservationIgnored private let onDismissUnlessBeingReplaced: @MainActor () -> Void
     @ObservationIgnored private let onReadingHeld: @MainActor (Bool) -> Void
     @ObservationIgnored private let onDisarmEscape: @MainActor () -> Void
@@ -64,8 +55,9 @@ public final class OverlayPresentationContext: Identifiable {
         placement: OverlayPlacement,
         allowsInteractiveDismissal: Bool,
         requiresTwoStageEscape: Bool,
+        hasCloseVeto: Bool,
         phase: OverlayLifecyclePhase,
-        onDismiss: @escaping @MainActor () -> Void,
+        onDismiss: @escaping @MainActor (OverlayCloseReason) -> Void,
         onDismissUnlessBeingReplaced: @escaping @MainActor () -> Void,
         onReadingHeld: @escaping @MainActor (Bool) -> Void,
         onDisarmEscape: @escaping @MainActor () -> Void,
@@ -75,6 +67,7 @@ public final class OverlayPresentationContext: Identifiable {
         self.placement = placement
         self.allowsInteractiveDismissal = allowsInteractiveDismissal
         self.requiresTwoStageEscape = requiresTwoStageEscape
+        self.hasCloseVeto = hasCloseVeto
         self.phase = phase
         self.onDismiss = onDismiss
         self.onDismissUnlessBeingReplaced = onDismissUnlessBeingReplaced
@@ -82,8 +75,8 @@ public final class OverlayPresentationContext: Identifiable {
         self.onDisarmEscape = onDisarmEscape
     }
 
-    public func dismiss() {
-        onDismiss()
+    public func dismiss(reason: OverlayCloseReason = .programmatic) {
+        onDismiss(reason)
     }
 
     public func dismissUnlessBeingReplaced() {
@@ -150,12 +143,13 @@ public final class OverlayHandle<Output: Sendable>: Identifiable {
 
     fileprivate func resolveOutcome(_ reason: OverlayEndReason) {
         let outcome = resolvedOutcome ?? .ended(reason)
-        if case .finished = committedState {
-            _ = presentation.resolve(.endedBeforePresentation(outcome))
-            _ = finish.resolve(outcome)
-        } else {
-            committedState = .finished(reason)
-            withMutation(keyPath: \.state) {}
+        switch committedState {
+            case .finished:
+                _ = presentation.resolve(.endedBeforePresentation(outcome))
+                _ = finish.resolve(outcome)
+            case .queued, .presenting, .presented, .awaitingCloseVeto, .dismissing:
+                committedState = .finished(reason)
+                withMutation(keyPath: \.state) {}
         }
     }
 
@@ -271,6 +265,7 @@ public final class OverlayController {
     @ObservationIgnored private var wakeup: (deadline: OverlayInstant, task: Task<Void, Never>)?
     @ObservationIgnored private var sleepGateTask: Task<Void, Never>?
     @ObservationIgnored private var vetoTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var pendingEvents: ArraySlice<OverlayEvent>?
     @ObservationIgnored private let broadcast = OverlayEventBroadcast()
 
     public init(
@@ -400,8 +395,6 @@ public final class OverlayController {
         sleepGateTask?.cancel()
         sleepGateTask = nil
         dispatch(.invalidate(now: clock.now))
-        broadcast.yield(.invalidated)
-        broadcast.finishAll()
     }
 
     public func snapshot() -> OverlaySnapshot {
@@ -443,7 +436,7 @@ public final class OverlayController {
         @ContentBuilder content: @escaping @MainActor (OverlayHandle<Output>) -> Content,
     ) -> OverlayHandle<Output> {
         let mode: OverlayReplacementMode? = previous.map { target in .required(target.id) }
-        return submit(descriptor, replacement: mode, refreshSource: nil, content: content)
+        return submit(descriptor, replacement: mode, content: content)
     }
 
     @discardableResult
@@ -453,7 +446,7 @@ public final class OverlayController {
         @ContentBuilder content: @escaping @MainActor () -> Content,
     ) -> OverlayHandle<Void> {
         let mode: OverlayReplacementMode? = previous.map { target in .required(target.id) }
-        return submit(descriptor, replacement: mode, refreshSource: nil) { _ in content() }
+        return submit(descriptor, replacement: mode) { _ in content() }
     }
 
     public func presentValue<Output: Sendable, Content: View>(
@@ -475,6 +468,7 @@ public final class OverlayController {
             lane: configuration.lane,
             interaction: .modal(),
             requiresTwoStageEscape: configuration.requiresTwoStageEscape,
+            closeVeto: configuration.closeVeto,
         )
         let outcome = try await presentValue(descriptor) { handle in
             ConfirmDialogCard(configuration: configuration, handle: handle)
@@ -486,6 +480,8 @@ public final class OverlayController {
         let descriptor = OverlayDescriptor<String>(
             lane: configuration.lane,
             interaction: .modal(),
+            requiresTwoStageEscape: configuration.requiresTwoStageEscape,
+            closeVeto: configuration.closeVeto,
         )
         let outcome = try await presentValue(descriptor) { handle in
             PromptDialogCard(configuration: configuration, handle: handle)
@@ -524,9 +520,8 @@ public final class OverlayController {
     public func acquireSurfaceLease(lane: OverlayLane, priority: Int = 0) -> SurfaceLease {
         let leaseID = UUID()
         dispatch(.acquireLease(id: leaseID, lane: lane, priority: priority, now: clock.now))
-        broadcast.yield(.leaseAcquired(id: leaseID, lane: lane, priority: priority))
         return SurfaceLease(lane: lane, priority: priority, id: leaseID) { [weak self] id in
-            self?.releaseLease(id: id, lane: lane)
+            self?.releaseLease(id: id)
         }
     }
 
@@ -535,10 +530,9 @@ public final class OverlayController {
     }
 
     @discardableResult
-    func submit<Output: Sendable, Content: View>(
+    private func submit<Output: Sendable, Content: View>(
         _ descriptor: OverlayDescriptor<Output>,
         replacement: OverlayReplacementMode?,
-        refreshSource: (@MainActor (OverlayInstallation) -> OverlayRefreshResult)?,
         @ContentBuilder content: @escaping @MainActor (OverlayHandle<Output>) -> Content,
     ) -> OverlayHandle<Output> {
         let handle = OverlayHandle<Output>(lane: descriptor.lane, controller: self)
@@ -548,8 +542,9 @@ public final class OverlayController {
             placement: descriptor.layout.placement,
             allowsInteractiveDismissal: descriptor.allowsInteractiveDismissal,
             requiresTwoStageEscape: descriptor.requiresTwoStageEscape,
+            hasCloseVeto: descriptor.closeVeto != nil,
             phase: .queued,
-            onDismiss: { [weak self] in self?.dismiss(id: handle.id, reason: .programmatic) },
+            onDismiss: { [weak self] reason in self?.dismiss(id: handle.id, reason: reason) },
             onDismissUnlessBeingReplaced: { [weak self] in self?.dismissUnlessBeingReplaced(id: handle.id) },
             onReadingHeld: { [weak self] held in self?.setReadingHeld(held, for: handle.id) },
             onDisarmEscape: { [weak self] in self?.disarmEscape(id: handle.id) },
@@ -567,7 +562,6 @@ public final class OverlayController {
             requiresTwoStageEscape: descriptor.requiresTwoStageEscape,
             panelProfileOverride: descriptor.panelProfileOverride,
             context: context,
-            refreshSource: refreshSource,
             closeVeto: descriptor.closeVeto,
         ) {
             content(handle)
@@ -602,7 +596,6 @@ public final class OverlayController {
             hasCloseVeto: descriptor.closeVeto != nil,
             announcement: descriptor.announcement,
             replacement: replacement,
-            hasRefreshSource: refreshSource != nil,
         )
         dispatch(.submit(request, now: clock.now))
         return handle
@@ -612,9 +605,6 @@ public final class OverlayController {
 
     func attach(_ mountID: UUID, active: Bool, clickThrough: Bool = false) {
         dispatch(.attach(mountID: mountID, isActive: active, clickThrough: clickThrough, now: clock.now))
-        if reducerState.mountID == mountID {
-            broadcast.yield(.attached(mountID: mountID))
-        }
     }
 
     func setActive(_ active: Bool, clickThrough: Bool, mountID: UUID) {
@@ -622,31 +612,17 @@ public final class OverlayController {
     }
 
     func detach(_ mountID: UUID) {
-        let wasAttached = reducerState.mountID == mountID
         dispatch(.detach(mountID: mountID, now: clock.now))
-        if wasAttached {
-            broadcast.yield(.detached(mountID: mountID))
-        }
     }
 
-    func prepare(_ entry: OverlayEntry, mountID: UUID) -> Bool {
-        guard reducerState.mountID == mountID,
-            reducerState.activationID != nil,
-            let slotEntry = reducerState.entry(id: entry.id),
-            slotEntry.phase.isLive
-        else { return false }
-        if slotEntry.isInstalled { return true }
-        guard let refreshSource = entry.refreshSource else { return true }
-        let result = refreshSource(slotEntry.installation)
-        dispatch(.refreshResolved(id: entry.id, result: result, now: clock.now))
-        return switch result {
-            case .current: true
-            case .deferred, .withdrawn: false
-        }
+    func canInstall(_ entry: OverlayEntry, mountID: UUID) -> Bool {
+        reducerState.mountID == mountID
+            && reducerState.activationID != nil
+            && reducerState.entry(id: entry.id)?.phase.isLive == true
     }
 
     func install(_ entry: OverlayEntry, mountID: UUID) {
-        guard prepare(entry, mountID: mountID) else { return }
+        guard canInstall(entry, mountID: mountID) else { return }
         dispatch(.install(id: entry.id, mountID: mountID, now: clock.now))
     }
 
@@ -690,20 +666,50 @@ public final class OverlayController {
         dispatch(.readingHeldChanged(id: id, isHeld: isHeld, now: clock.now))
     }
 
-    func sourceDidChange(for id: UUID) {
-        dispatch(.sourceChanged(id: id, now: clock.now))
-    }
-
-    private func releaseLease(id: UUID, lane: OverlayLane) {
-        guard reducerState.leases[id] != nil else { return }
+    private func releaseLease(id: UUID) {
         dispatch(.releaseLease(id: id, now: clock.now))
-        broadcast.yield(.leaseReleased(id: id, lane: lane))
     }
 
     // --- [EFFECT_RUNTIME]
 
     private func dispatch(_ event: OverlayEvent) {
-        let effects = OverlayReducer.reduce(&reducerState, event: event)
+        if pendingEvents != nil {
+            pendingEvents?.append(event)
+            return
+        }
+        pendingEvents = [event]
+        defer { pendingEvents = nil }
+        while let next = pendingEvents?.popFirst() {
+            let previousMount = reducerState.mountID
+            let wasInvalidated = reducerState.isInvalidated
+            let releasedLease: OverlayLeaseRecord? =
+                switch next {
+                    case .releaseLease(let id, _): reducerState.leases[id]
+                    default: nil
+                }
+            let effects = OverlayReducer.reduce(&reducerState, event: next)
+            perform(effects)
+            switch next {
+                case .attach(let id, _, _, _) where reducerState.mountID == id && previousMount != id:
+                    broadcast.yield(.attached(mountID: id))
+                case .detach(let id, _) where previousMount == id:
+                    broadcast.yield(.detached(mountID: id))
+                case .acquireLease(let id, let lane, let priority, _) where reducerState.leases[id] != nil:
+                    broadcast.yield(.leaseAcquired(id: id, lane: lane, priority: priority))
+                case .releaseLease:
+                    if let releasedLease {
+                        broadcast.yield(.leaseReleased(id: releasedLease.id, lane: releasedLease.lane))
+                    }
+                case .invalidate where !wasInvalidated:
+                    broadcast.yield(.invalidated)
+                    broadcast.finishAll()
+                default:
+                    break
+            }
+        }
+    }
+
+    private func perform(_ effects: [OverlayEffect]) {
         for effect in effects {
             switch effect {
                 case .publishPhase(let id, let phase):
@@ -728,9 +734,8 @@ public final class OverlayController {
                 case .publishCanvas:
                     canvasVersion &+= 1
                     withMutation(keyPath: \.canvasVersion) {}
-                case .refreshSource(let id, let installation):
-                    let result = registrations[id]?.entry.refreshSource?(installation) ?? .current(disablesAnimations: false)
-                    dispatch(.refreshResolved(id: id, result: result, now: clock.now))
+                case .publishEscapeArmed(let id, let isArmed):
+                    registrations[id]?.entry.context.isEscapeArmed = isArmed
                 case .presentBackend(let id, let backend, let placement):
                     presentPanelBackend(id: id, backend: backend, placement: placement)
                 case .dismissBackend(let id, let animated):
@@ -744,16 +749,6 @@ public final class OverlayController {
                     scheduleWakeup(at: deadline)
                 case .evaluateCloseVeto(let id, let reason):
                     startCloseVeto(id: id, reason: reason)
-            }
-        }
-        syncEscapeArmedStates()
-    }
-
-    private func syncEscapeArmedStates() {
-        for (id, registration) in registrations {
-            let armed = reducerState.entry(id: id)?.isEscapeArmed ?? false
-            if registration.entry.context.isEscapeArmed != armed {
-                registration.entry.context.isEscapeArmed = armed
             }
         }
     }
@@ -855,167 +850,12 @@ public final class OverlayController {
             case .headless(_, let onDismiss):
                 onDismiss?(id, animated)
             case .live:
-                if let panel = panels.removeValue(forKey: id) {
-                    panel.onDismiss = nil
-                    panel.dismiss(reason: .programmatic, animated: animated)
+                guard let panel = panels[id] else { return }
+                panel.onDismiss = { [weak self, weak panel] _ in
+                    guard let self, let panel, panels[id] === panel else { return }
+                    panels.removeValue(forKey: id)
                 }
+                panel.dismiss(reason: .programmatic, animated: animated)
         }
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-private struct OverlayEntryHostView: View {
-    let entry: OverlayEntry
-    weak var controller: OverlayController?
-
-    var body: some View {
-        entry.renderedContent
-            .environment(\.overlayContext, entry.context)
-            .environment(controller)
-    }
-}
-
-private struct ConfirmDialogCard: View {
-    @Environment(\.theme) private var theme
-    let configuration: OverlayConfirmConfiguration
-    let handle: OverlayHandle<Bool>
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.md) {
-            Text(configuration.title)
-                .font(.headline)
-            if let message = configuration.message {
-                Text(message)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: theme.spacing.sm) {
-                Spacer(minLength: 0)
-                Button(configuration.cancelLabel, role: .cancel) {
-                    handle.complete(false)
-                }
-                .keyboardShortcut(configuration.requiresTwoStageEscape ? nil : .cancelAction)
-                Button(configuration.confirmLabel, role: configuration.isDestructive ? .destructive : nil) {
-                    handle.complete(true)
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(theme.spacing.lg)
-        .frame(minWidth: DialogLayout.confirmWidth.lowerBound, maxWidth: DialogLayout.confirmWidth.upperBound)
-        .surface(.panel)
-    }
-}
-
-private struct PromptDialogCard: View {
-    @Environment(\.theme) private var theme
-    let configuration: OverlayPromptConfiguration
-    let handle: OverlayHandle<String>
-    @State private var text: String
-
-    init(configuration: OverlayPromptConfiguration, handle: OverlayHandle<String>) {
-        self.configuration = configuration
-        self.handle = handle
-        _text = State(initialValue: configuration.initialText)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.md) {
-            Text(configuration.title)
-                .font(.headline)
-            if let message = configuration.message {
-                Text(message)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-            }
-            TextField(
-                text: $text,
-                prompt: configuration.placeholder.map { label in Text(label) },
-            ) {
-                Text(configuration.title)
-            }
-            .textFieldStyle(.bordered)
-            .textInputBorderShape(.roundedRectangle)
-            .onSubmit {
-                handle.complete(text)
-            }
-            HStack(spacing: theme.spacing.sm) {
-                Spacer(minLength: 0)
-                Button(configuration.cancelLabel, role: .cancel) {
-                    handle.dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                Button(configuration.submitLabel) {
-                    handle.complete(text)
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(theme.spacing.lg)
-        .frame(minWidth: DialogLayout.promptWidth.lowerBound, maxWidth: DialogLayout.promptWidth.upperBound)
-        .surface(.panel)
-    }
-}
-
-private struct ChoiceDialogCard<Item: Identifiable & Sendable, Row: View>: View {
-    @Environment(\.theme) private var theme
-    let configuration: OverlayChoiceConfiguration<Item>
-    let handle: OverlayHandle<Item>
-    let row: @MainActor (Item) -> Row
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: theme.spacing.sm) {
-            Text(configuration.title)
-                .font(.headline)
-                .padding(.horizontal, theme.spacing.sm)
-                .padding(.top, theme.spacing.sm)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: theme.spacing.xs) {
-                    ForEach(configuration.items) { item in
-                        Button {
-                            handle.complete(item)
-                        } label: {
-                            row(item)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, theme.spacing.sm)
-            }
-            .frame(maxHeight: DialogLayout.choiceMaxHeight)
-        }
-        .padding(.bottom, theme.spacing.sm)
-        .frame(minWidth: DialogLayout.choiceWidth.lowerBound, maxWidth: DialogLayout.choiceWidth.upperBound)
-        .surface(.panel)
-    }
-}
-
-private struct OverlayHUDCard: View {
-    @Environment(\.theme) private var theme
-    let configuration: OverlayHUDConfiguration
-
-    var body: some View {
-        HStack(spacing: theme.spacing.sm) {
-            if let systemImage = configuration.systemImage {
-                Image(systemName: systemImage)
-                    .imageScale(.large)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                Text(configuration.title)
-                    .font(.headline)
-                if let subtitle = configuration.subtitle {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(.horizontal, theme.spacing.md)
-        .padding(.vertical, theme.spacing.sm)
-        .surface(.panel, in: Capsule())
     }
 }

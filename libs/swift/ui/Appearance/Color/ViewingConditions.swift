@@ -134,6 +134,11 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
     public let surround: Double
     public let glare: Double
     public let adaptation: AdaptationMode
+    private let environment: CAMEnvironment
+
+    private enum CodingKeys: String, CodingKey {
+        case white, adapting, background, surround, glare, adaptation
+    }
 
     public init(
         white: PerceptualColor,
@@ -149,6 +154,13 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         self.surround = surround >= 0 && surround.isFinite ? surround : 0.0
         self.glare = glare.isFinite ? min(max(glare, 0), 1) : 0.0
         self.adaptation = adaptation
+        self.environment = CAMEnvironment(
+            white: self.white,
+            adapting: self.adapting,
+            background: self.background,
+            surround: self.surround,
+            adaptation: self.adaptation,
+        )
     }
 
     public init(
@@ -170,23 +182,46 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         )
     }
 
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            white: values.decode(PerceptualColor.self, forKey: .white),
+            adapting: values.decode(Double.self, forKey: .adapting),
+            background: values.decode(Double.self, forKey: .background),
+            surround: values.decode(Double.self, forKey: .surround),
+            glare: values.decode(Double.self, forKey: .glare),
+            adaptation: values.decode(AdaptationMode.self, forKey: .adaptation),
+        )
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        (lhs.white, lhs.adapting, lhs.background, lhs.surround, lhs.glare, lhs.adaptation) == (rhs.white, rhs.adapting, rhs.background, rhs.surround, rhs.glare, rhs.adaptation)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(white)
+        hasher.combine(adapting)
+        hasher.combine(background)
+        hasher.combine(surround)
+        hasher.combine(glare)
+        hasher.combine(adaptation)
+    }
+
     // --- [CORRELATES]
 
     public func correlates(of color: PerceptualColor, model: CAMModel = .cam16) -> CAMCorrelates {
-        let env = CAMEnvironment(conditions: self)
         let xyz100 = color.xyz * 100.0
         return switch model {
-            case .cam16: env.forwardCAM16(xyz100)
-            case .hellwig2022: env.forwardHellwig2022(xyz100)
+            case .cam16: environment.forwardCAM16(xyz100)
+            case .hellwig2022: environment.forwardHellwig2022(xyz100)
         }
     }
 
     public func color(from input: CAMInput, model: CAMModel = .cam16) -> PerceptualColor {
-        let env = CAMEnvironment(conditions: self)
         let xyz100: SIMD3<Double> =
             switch model {
-                case .cam16: env.inverseCAM16(input)
-                case .hellwig2022: env.inverseHellwig2022(input)
+                case .cam16: environment.inverseCAM16(input)
+                case .hellwig2022: environment.inverseHellwig2022(input)
             }
         return PerceptualColor(xyz: xyz100 / 100.0, alpha: 1.0)
     }
@@ -280,31 +315,27 @@ public struct SightModel: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private struct CAMEnvironment {
-    let refWhite: SIMD3<Double>
-    let la: Double
-    let yb: Double
+private struct CAMEnvironment: Sendable {
     let c: Double
     let nc: Double
     let fl: Double
     let flRoot: Double
-    let n: Double
+    let chromaFactor: Double
     let z: Double
     let nbb: Double
     let ncb: Double
     let dRgb: SIMD3<Double>
     let dRgbInv: SIMD3<Double>
-    let aw: Double
+    let whiteResponse: Double
+    let achromaticWhite: Double
 
-    init(conditions: ViewingConditions) {
-        let whiteXYZ = conditions.white.xyz
-        self.refWhite = whiteXYZ
-        let xyzW = whiteXYZ * 100.0
-        self.la = conditions.adapting
+    init(white: PerceptualColor, adapting: Double, background: Double, surround: Double, adaptation: AdaptationMode) {
+        let xyzW = white.xyz * 100.0
+        let la = adapting
         let yw = xyzW.y
-        self.yb = conditions.background * yw
+        let yb = background * yw
         let surroundKind: SurroundKind =
-            switch conditions.surround {
+            switch surround {
                 case 0: .dark
                 case ..<0.2: .dim
                 default: .average
@@ -318,14 +349,14 @@ private struct CAMEnvironment {
         self.fl = flValue
         self.flRoot = pow(flValue, 0.25)
         let nValue = yb / max(yw, 1e-12)
-        self.n = nValue
+        self.chromaFactor = pow(1.64 - pow(0.29, nValue), 0.73)
         self.z = 1.48 + sqrt(nValue)
         let nbbValue = 0.725 * pow(max(nValue, 1e-12), -0.2)
         self.nbb = nbbValue
         self.ncb = nbbValue
         let rgbW = cat16Matrix * xyzW
         let d: Double =
-            switch conditions.adaptation {
+            switch adaptation {
                 case .discounted: 1.0
                 case .partial: max(min(coeff.f * (1.0 - (1.0 / 3.6) * exp((-la - 42.0) / 92.0)), 1.0), 0.0)
             }
@@ -337,7 +368,8 @@ private struct CAMEnvironment {
         self.dRgb = dRgbValue
         self.dRgbInv = 1.0 / dRgbValue
         let rgbAW = adaptCAM(rgbW * dRgbValue, fl: flValue)
-        self.aw = nbbValue * (2.0 * rgbAW.x + rgbAW.y + 0.05 * rgbAW.z)
+        self.whiteResponse = 2.0 * rgbAW.x + rgbAW.y + 0.05 * rgbAW.z
+        self.achromaticWhite = nbbValue * whiteResponse
     }
 
     func forwardCAM16(_ xyz100: SIMD3<Double>) -> CAMCorrelates {
@@ -350,15 +382,15 @@ private struct CAMEnvironment {
         let et = 0.25 * (cos(normalizedRad + 2.0) + 3.8)
         let denom = rgbA.x + rgbA.y + 1.05 * rgbA.z + 0.305
         let t = denom == 0 ? 0.0 : (5e4 / 13.0) * nc * ncb * et * hypot(a, b) / denom
-        let alpha = signedPow(t, 0.9) * pow(1.64 - pow(0.29, n), 0.73)
+        let alpha = signedPow(t, 0.9) * chromaFactor
         let achromatic = nbb * (2.0 * rgbA.x + rgbA.y + 0.05 * rgbA.z)
-        let jRoot = signedPow(achromatic / aw, 0.5 * c * z)
+        let jRoot = signedPow(achromatic / achromaticWhite, 0.5 * c * z)
         let j = 100.0 * signedPow(jRoot, 2.0)
-        let q = (4.0 / c) * jRoot * (aw + 4.0) * flRoot
+        let q = (4.0 / c) * jRoot * (achromaticWhite + 4.0) * flRoot
         let chroma = alpha * jRoot
         let colorfulness = chroma * flRoot
         let h = constrainAngle(normalizedRad * 180.0 / .pi)
-        let saturation = 50.0 * signedPow((c * alpha) / (aw + 4.0), 0.5)
+        let saturation = 50.0 * signedPow((c * alpha) / (achromaticWhite + 4.0), 0.5)
         return CAMCorrelates(
             j: j,
             c: chroma,
@@ -388,18 +420,18 @@ private struct CAMEnvironment {
         let jRoot: Double =
             switch input.lightness {
                 case .j(let j): signedPow(j, 0.5) * 0.1
-                case .q(let q): (0.25 * c * q) / ((aw + 4.0) * flRoot)
+                case .q(let q): (0.25 * c * q) / ((achromaticWhite + 4.0) * flRoot)
             }
         guard jRoot > 0 else { return .zero }
         let alpha: Double =
             switch input.chroma {
                 case .c(let chroma): chroma / jRoot
                 case .m(let colorfulness): colorfulness / flRoot / jRoot
-                case .s(let saturation): (0.0004 * saturation * saturation * (aw + 4.0)) / c
+                case .s(let saturation): (0.0004 * saturation * saturation * (achromaticWhite + 4.0)) / c
             }
-        let t = signedPow(alpha * pow(1.64 - pow(0.29, n), -0.73), 10.0 / 9.0)
+        let t = signedPow(alpha / chromaFactor, 10.0 / 9.0)
         let et = 0.25 * (cos(hRad + 2.0) + 3.8)
-        let achromatic = aw * signedPow(jRoot, 2.0 / c / z)
+        let achromatic = achromaticWhite * signedPow(jRoot, 2.0 / c / z)
         let p1 = (5e4 / 13.0) * nc * ncb * et
         let p2 = achromatic / nbb
         let denom = 23.0 * p1 + t * (11.0 * cosH + 108.0 * sinH)
@@ -409,15 +441,11 @@ private struct CAMEnvironment {
     }
 
     func forwardHellwig2022(_ xyz100: SIMD3<Double>) -> CAMCorrelates {
-        func achromatic(_ rgbA: SIMD3<Double>) -> Double {
-            2.0 * rgbA.x + rgbA.y + 0.05 * rgbA.z
-        }
-        let whiteResponse = achromatic(adaptCAM((cat16Matrix * (refWhite * 100.0)) * dRgb, fl: fl))
         let rgbA = adaptCAM((cat16Matrix * xyz100) * dRgb, fl: fl)
         let a = rgbA.x - 12.0 * rgbA.y / 11.0 + rgbA.z / 11.0
         let b = (rgbA.x + rgbA.y - 2.0 * rgbA.z) / 9.0
         let hr = atan2(b, a)
-        let j = 100.0 * signedPow(achromatic(rgbA) / whiteResponse, c * z)
+        let j = 100.0 * signedPow((2.0 * rgbA.x + rgbA.y + 0.05 * rgbA.z) / whiteResponse, c * z)
         let m = 43.0 * nc * hellwigEccentricity(hr) * hypot(a, b)
         let h = constrainAngle(hr * 180.0 / .pi)
         let q = (2.0 / c) * (j / 100.0) * whiteResponse
@@ -435,8 +463,6 @@ private struct CAMEnvironment {
     }
 
     func inverseHellwig2022(_ input: CAMInput) -> SIMD3<Double> {
-        let whiteRGB = adaptCAM((cat16Matrix * (refWhite * 100.0)) * dRgb, fl: fl)
-        let whiteResponse = 2.0 * whiteRGB.x + whiteRGB.y + 0.05 * whiteRGB.z
         let j: Double =
             switch input.lightness {
                 case .j(let j): j

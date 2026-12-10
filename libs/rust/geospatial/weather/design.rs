@@ -254,8 +254,9 @@ where S: AsRef<Place> {
     let temperature = |value: Option<f64>| value.map(ThermodynamicTemperature::new::<kelvin>);
     let velocity = |value: Option<f64>| value.map(Velocity::new::<meter_per_second>);
     let prevailing = |share: f64| {
-        let toward = window(&dry, share, band).iter().filter_map(|&(_, sample)| sample.1.wind_direction.map(heading)).sum::<Vector2<f64>>();
-        (toward.norm() > 0.0).then(|| bearing(toward))
+        let (toward, count) =
+            window(&dry, share, band).iter().filter_map(|&(_, sample)| sample.1.wind_direction.map(heading)).fold((Vector2::zeros(), 0_usize), |(sum, count), direction| (sum + direction, count + 1));
+        (toward.norm() > f64::EPSILON * nalgebra::convert::<usize, f64>(count)).then(|| bearing(toward))
     };
     let monthly = samples.iter().into_group_map_by(|sample| sample.0.month());
     let (coldest, hottest) = monthly

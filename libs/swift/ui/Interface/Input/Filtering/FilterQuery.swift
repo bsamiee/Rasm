@@ -1,5 +1,6 @@
 public import CasePaths
 public import Foundation
+internal import Search
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,8 +10,8 @@ public enum FilterConjunction: String, CaseIterable, Codable, Hashable, Sendable
 
     public var label: LocalizedStringResource {
         switch self {
-            case .all: LocalizedStringResource("Match All", bundle: #bundle)
-            case .any: LocalizedStringResource("Match Any", bundle: #bundle)
+            case .all: LocalizedStringResource("Match All", bundle: .module)
+            case .any: LocalizedStringResource("Match Any", bundle: .module)
         }
     }
 }
@@ -25,12 +26,12 @@ public enum TextFilterOperator: String, CaseIterable, Codable, Hashable, Sendabl
 
     public var label: LocalizedStringResource {
         switch self {
-            case .contains: LocalizedStringResource("contains", bundle: #bundle)
-            case .doesNotContain: LocalizedStringResource("does not contain", bundle: #bundle)
-            case .equals: LocalizedStringResource("is", bundle: #bundle)
-            case .startsWith: LocalizedStringResource("starts with", bundle: #bundle)
-            case .endsWith: LocalizedStringResource("ends with", bundle: #bundle)
-            case .isEmpty: LocalizedStringResource("is empty", bundle: #bundle)
+            case .contains: LocalizedStringResource("contains", bundle: .module)
+            case .doesNotContain: LocalizedStringResource("does not contain", bundle: .module)
+            case .equals: LocalizedStringResource("is", bundle: .module)
+            case .startsWith: LocalizedStringResource("starts with", bundle: .module)
+            case .endsWith: LocalizedStringResource("ends with", bundle: .module)
+            case .isEmpty: LocalizedStringResource("is empty", bundle: .module)
         }
     }
 }
@@ -45,12 +46,12 @@ public enum NumericFilterOperator: String, CaseIterable, Codable, Hashable, Send
 
     public var label: LocalizedStringResource {
         switch self {
-            case .equal: LocalizedStringResource("is", bundle: #bundle)
-            case .notEqual: LocalizedStringResource("is not", bundle: #bundle)
-            case .lessThan: LocalizedStringResource("is less than", bundle: #bundle)
-            case .lessThanOrEqual: LocalizedStringResource("is at most", bundle: #bundle)
-            case .greaterThan: LocalizedStringResource("is greater than", bundle: #bundle)
-            case .greaterThanOrEqual: LocalizedStringResource("is at least", bundle: #bundle)
+            case .equal: LocalizedStringResource("is", bundle: .module)
+            case .notEqual: LocalizedStringResource("is not", bundle: .module)
+            case .lessThan: LocalizedStringResource("is less than", bundle: .module)
+            case .lessThanOrEqual: LocalizedStringResource("is at most", bundle: .module)
+            case .greaterThan: LocalizedStringResource("is greater than", bundle: .module)
+            case .greaterThanOrEqual: LocalizedStringResource("is at least", bundle: .module)
         }
     }
 }
@@ -62,9 +63,9 @@ public enum DateFilterOperator: String, CaseIterable, Codable, Hashable, Sendabl
 
     public var label: LocalizedStringResource {
         switch self {
-            case .onDay: LocalizedStringResource("is on", bundle: #bundle)
-            case .before: LocalizedStringResource("is before", bundle: #bundle)
-            case .after: LocalizedStringResource("is after", bundle: #bundle)
+            case .onDay: LocalizedStringResource("is on", bundle: .module)
+            case .before: LocalizedStringResource("is before", bundle: .module)
+            case .after: LocalizedStringResource("is after", bundle: .module)
         }
     }
 }
@@ -75,8 +76,8 @@ public enum ChoiceFilterOperator: String, CaseIterable, Codable, Hashable, Senda
 
     public var label: LocalizedStringResource {
         switch self {
-            case .isAnyOf: LocalizedStringResource("is", bundle: #bundle)
-            case .isNoneOf: LocalizedStringResource("is not", bundle: #bundle)
+            case .isAnyOf: LocalizedStringResource("is", bundle: .module)
+            case .isNoneOf: LocalizedStringResource("is not", bundle: .module)
         }
     }
 }
@@ -95,11 +96,11 @@ public enum FilterCondition: Codable, Equatable, Hashable, Sendable {
         switch self {
             case .text(let op, _): op.label
             case .number(let op, _): op.label
-            case .numberRange: LocalizedStringResource("is between", bundle: #bundle)
+            case .numberRange: LocalizedStringResource("is between", bundle: .module)
             case .date(let op, _): op.label
-            case .dateRange: LocalizedStringResource("is between", bundle: #bundle)
+            case .dateRange: LocalizedStringResource("is between", bundle: .module)
             case .choice(let op, _): op.label
-            case .flag: LocalizedStringResource("is", bundle: #bundle)
+            case .flag: LocalizedStringResource("is", bundle: .module)
         }
     }
 
@@ -112,13 +113,15 @@ public enum FilterCondition: Codable, Equatable, Hashable, Sendable {
             case .number(_, let value):
                 value.formatted(.number.precision(.fractionLength(0...2)))
             case .numberRange(let range):
-                "\(range.lowerBound.formatted(.number.precision(.fractionLength(0...2)))) – \(range.upperBound.formatted(.number.precision(.fractionLength(0...2))))"
+                [range.lowerBound, range.upperBound]
+                    .map { value in value.formatted(.number.precision(.fractionLength(0...2))) }
+                    .formatted(.list(type: .and))
             case .date(_, let date):
                 date.formatted(date: .abbreviated, time: .omitted)
             case .dateRange(let range):
-                "\(range.lowerBound.formatted(date: .abbreviated, time: .omitted)) – \(range.upperBound.formatted(date: .abbreviated, time: .omitted))"
+                Date.IntervalFormatStyle(date: .abbreviated, time: .omitted).format(range.lowerBound..<range.upperBound)
             case .choice(_, let selected):
-                selected.sorted().map { id in choiceTitles[id] ?? id }.joined(separator: ", ")
+                selected.sorted().map { id in choiceTitles[id] ?? id }.formatted(.list(type: .and))
             case .flag(let expected):
                 String(localized: expected ? "True" : "False", bundle: .module)
         }
@@ -217,7 +220,7 @@ public struct FilterQuery<FieldID: Hashable & Sendable>: Equatable, Hashable, Se
     }
 
     public var isEmpty: Bool {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && activeCriteria.isEmpty
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && criteria.isEmpty
     }
 
     public var activeCriteria: [FilterCriterion<FieldID>] {
@@ -309,13 +312,8 @@ public enum FilterEvaluator: Sendable {
         calendar: Calendar = .current,
         locale: Locale = .current,
     ) -> Bool {
-        let trimmedSearch = query.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedSearch.isEmpty {
-            let haystack = searchableText(record)
-            guard haystack.range(of: trimmedSearch, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) != nil else {
-                return false
-            }
-        }
+        let matcher = SearchMatcher(query.searchText, locale: locale)
+        guard matcher.isEmpty || matcher.score(title: searchableText(record)) != nil else { return false }
         let active = query.activeCriteria
         guard !active.isEmpty else { return true }
         let evaluate: (FilterCriterion<FieldID>) -> Bool = { criterion in

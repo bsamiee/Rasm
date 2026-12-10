@@ -14,7 +14,7 @@ dependencies = [
     "msgspec",         # Probe glyphs given anchors through `structs.replace`
     "pytest",          # Parameters and assertions over each original face
     "rasm-records",    # Reason enum matched on boundary refusals
-    "rasm-testing",    # Outcome unwrapping that fails a test with its faults' text
+    "rasm-testing[fonts]", # Outcome assertions and shared probe font builder
     "rasm-typography", # Library under test: outlines, rules, and requirements over the set's originals
 
     # --- [FONTS]

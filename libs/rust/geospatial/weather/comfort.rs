@@ -27,6 +27,7 @@ use uom::si::ratio::ratio;
 use uom::si::temperature_interval;
 use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use uom::si::velocity::meter_per_second;
+use uom::typenum::P4;
 
 use crate::{Hour, Hours, Refusal, WeatherError, atmospheric, cos_zenith, humidity, measure, position, positive, quantity, refused, stefan_boltzmann, temperature};
 
@@ -111,14 +112,15 @@ pub enum Index {
 pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Ratio, pressure: Pressure) -> Result<Option<Psychrometrics>, WeatherError> {
     const DRY_AIR_HEAT: f64 = 1.006;
     const VAPOUR_HEAT: f64 = 1.86;
+    const LATENT_HEAT: f64 = 2501.0;
     const DRY_AIR_MOLAR_MASS: MolarMass = measure(28.965_46e-3);
     let (tdb, options) = (temperature(dry_bulb), PsyTaRhOptions { p_atm: atmospheric(pressure) });
-    let PsychrometricValues { p_sat: saturation_pressure, p_vap: vapour_pressure, hr, h: enthalpy, .. } = psy_ta_rh(tdb, humidity(relative_humidity), options);
+    let PsychrometricValues { p_sat: saturation_pressure, p_vap: vapour_pressure, hr, .. } = psy_ta_rh(tdb, humidity(relative_humidity), options);
     let (air, hr) = (tdb.as_celsius(), hr.as_kilograms_per_kilogram());
     let inside = air > LOWEST && positive(pressure) && (0.0..=1.0).contains(&relative_humidity.get::<ratio>()) && (0.0..f64::INFINITY).contains(&hr);
     refused((!inside).then_some(Refusal::Psychrometric { dry_bulb, relative_humidity, pressure }))?;
     let balance = |wet_bulb: f64| {
-        let (latent, recovered, condensate): (f64, f64, f64) = if wet_bulb >= 0.0 { (2501.0, 2.326, 4.186) } else { (2830.0, 0.24, 2.1) };
+        let (latent, recovered, condensate): (f64, f64, f64) = if wet_bulb >= 0.0 { (LATENT_HEAT, 2.326, 4.186) } else { (2830.0, 0.24, 2.1) };
         let saturated = psy_ta_rh(Temperature::from_celsius(wet_bulb), thermalcomfort::Humidity::from_ratio(1.0), options).hr.as_kilograms_per_kilogram();
         DRY_AIR_HEAT.mul_add(wet_bulb - air, recovered.mul_add(-wet_bulb, latent) * saturated) / condensate.mul_add(-wet_bulb, VAPOUR_HEAT.mul_add(air, latent)) - hr
     };
@@ -130,7 +132,7 @@ pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Rat
         humidity_ratio: Ratio::new::<ratio>(hr),
         wet_bulb: ThermodynamicTemperature::new::<degree_celsius>(wet_bulb),
         dew_point,
-        enthalpy: AvailableEnergy::new::<joule_per_kilogram>(enthalpy.as_joules_per_kilogram()),
+        enthalpy: AvailableEnergy::new::<joule_per_kilogram>(1000.0 * DRY_AIR_HEAT.mul_add(air, hr * VAPOUR_HEAT.mul_add(air, LATENT_HEAT))),
         specific_volume: MolarHeatCapacity::new::<molar_gas_constant>(1.0) / DRY_AIR_MOLAR_MASS * dry_bulb / (pressure - vapour_pressure),
     }))
 }
@@ -160,8 +162,8 @@ where F: Fn(f64) -> f64 {
 pub fn outdoor(hours: &Hours<Sun>, mut exposure: impl FnMut(&Hour, SolarPosition) -> Exposure) -> impl Iterator<Item = Result<(&Hour, Option<Conditions>), WeatherError>> {
     let conditions = |hour: &Hour, sun: SolarPosition, Exposure { facing, transmittance, sky_view, sunlit, surfaces, air_speed, options }: Exposure| -> Option<Conditions> {
         let dry_bulb = hour.dry_bulb?;
-        let (surfaces, transmittance, half_sky) = (surfaces.unwrap_or(dry_bulb).get::<kelvin>(), transmittance.get::<ratio>(), 0.5 * sky_view.get::<ratio>());
-        let sky = (hour.infrared? / stefan_boltzmann()).sqrt().sqrt().get::<temperature_interval::kelvin>();
+        let (surfaces, transmittance, half_sky) = (surfaces.unwrap_or(dry_bulb), transmittance.get::<ratio>(), 0.5 * sky_view.get::<ratio>());
+        let longwave = (hour.infrared? * half_sky / stefan_boltzmann() + surfaces.powi(P4::new()) * (1.0 - half_sky)).sqrt().sqrt().get::<temperature_interval::kelvin>();
         let solar = if sun.is_sun_up() {
             let (direct, diffuse) = (hour.direct_irradiance?, hour.diffuse_irradiance?);
             let (sine, cosine) = (Angle::new::<degree>(sun.azimuth()) - facing).sin_cos();
@@ -191,7 +193,7 @@ pub fn outdoor(hours: &Hours<Sun>, mut exposure: impl FnMut(&Hour, SolarPosition
         };
         Some(Conditions {
             dry_bulb,
-            mean_radiant: Some(half_sky.mul_add(sky - surfaces, surfaces + solar)).filter(|radiant: &f64| radiant.is_finite()).map(ThermodynamicTemperature::new::<kelvin>)?,
+            mean_radiant: Some(longwave + solar).filter(|radiant: &f64| radiant.is_finite()).map(ThermodynamicTemperature::new::<kelvin>)?,
             air_speed,
             relative_humidity: hour.relative_humidity?,
             pressure: hour.pressure,

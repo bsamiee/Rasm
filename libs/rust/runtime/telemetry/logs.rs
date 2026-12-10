@@ -3,18 +3,21 @@ use core::fmt;
 use std::backtrace::Backtrace;
 use std::error::Report;
 use std::process;
+use std::sync::{Arc, OnceLock};
 
 use opentelemetry::logs::Severity;
 use opentelemetry::trace::TraceContextExt as _;
 use opentelemetry::{Context, Key};
 use opentelemetry_semantic_conventions::attribute::{CODE_FILE_PATH, CODE_LINE_NUMBER, EXCEPTION_STACKTRACE, PROCESS_PID, SERVICE_NAME, SERVICE_VERSION};
 use serde_json::{Map, Value};
+use tracing::dispatcher::WeakDispatch;
 use tracing::field::{self, Field, Visit};
-use tracing::{Event, Level, Subscriber};
+use tracing::{Dispatch, Event, Level, Subscriber};
 use tracing_log::NormalizeEvent as _;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::time::{FormatTime as _, SystemTime};
-use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
+use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
+use tracing_subscriber::Layer;
 use tracing_subscriber::registry::LookupSpan;
 
 use crate::PANIC;
@@ -70,14 +73,35 @@ impl Json {
         let service = [SERVICE_NAME, SERVICE_VERSION].into_iter().filter_map(|name| Some((name.to_owned(), Value::from(resource(&Key::from_static_str(name))?.as_str().into_owned()))));
         Self { resource: Value::Object(service.chain([(PROCESS_PID.to_owned(), Value::from(process::id()))]).collect()) }
     }
+
+    pub fn layer<S, W>(&self, writer: W) -> impl Layer<S> + Send + Sync + 'static + use<S, W>
+    where
+        S: Subscriber + for<'span> LookupSpan<'span>,
+        W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
+    {
+        let located = Located { json: self.clone(), dispatch: Arc::new(OnceLock::new()) };
+        located.clone().and_then(tracing_subscriber::fmt::layer().event_format(located).with_writer(writer))
+    }
 }
 
-impl<S, N> FormatEvent<S, N> for Json
+#[derive(Clone, Debug)]
+struct Located {
+    json: Json,
+    dispatch: Arc<OnceLock<WeakDispatch>>,
+}
+
+impl<S: Subscriber> Layer<S> for Located {
+    fn on_register_dispatch(&self, subscriber: &Dispatch) {
+        drop(self.dispatch.set(subscriber.downgrade()));
+    }
+}
+
+impl<S, N> FormatEvent<S, N> for Located
 where
     S: Subscriber + for<'span> LookupSpan<'span>,
     N: for<'writer> FormatFields<'writer> + 'static,
 {
-    fn format_event(&self, _: &FmtContext<'_, S, N>, mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
+    fn format_event(&self, ctx: &FmtContext<'_, S, N>, mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
         let (normalized, mut fields, mut timestamp) = (event.normalized_metadata(), Fields::default(), String::new());
         let metadata = normalized.as_ref().unwrap_or_else(|| event.metadata());
         event.record(&mut fields);
@@ -94,11 +118,13 @@ where
             let located = [(CODE_FILE_PATH, metadata.file().map(Value::from)), (CODE_LINE_NUMBER, metadata.line().map(Value::from))];
             fields.attributes.extend(located.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))));
         }
-        let ids = Context::map_current(|context| {
-            let span = context.span();
-            let held = span.span_context();
-            held.is_valid().then(|| [held.trace_id().to_string(), held.span_id().to_string(), format!("{:02x}", held.trace_flags())].map(Value::from))
-        });
+        let context = ctx
+            .parent_span()
+            .and_then(|parent| tracing_opentelemetry::get_otel_context(&parent.id(), &self.dispatch.get()?.upgrade()?))
+            .unwrap_or_else(Context::current);
+        let span = context.span();
+        let held = span.span_context();
+        let ids = held.is_valid().then(|| [held.trace_id().to_string(), held.span_id().to_string(), format!("{:02x}", held.trace_flags())].map(Value::from));
         let [trace_id, span_id, trace_flags] = ids.map_or([const { None }; 3], |ids| ids.map(Some));
         let record = [
             ("timestamp", Some(Value::from(timestamp))),
@@ -110,7 +136,7 @@ where
             ("span_id", span_id),
             ("trace_flags", trace_flags),
             ("attributes", Some(fields.attributes).filter(|attributes| !attributes.is_empty()).map(Value::Object)),
-            ("resource", Some(self.resource.clone())),
+            ("resource", Some(self.json.resource.clone())),
         ];
         writeln!(writer, "{}", Value::Object(record.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect()))
     }

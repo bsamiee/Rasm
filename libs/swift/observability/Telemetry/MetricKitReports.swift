@@ -1,8 +1,8 @@
-import Encoding
-import Foundation
+internal import Encoding
+internal import Foundation
 package import Logging
-import MetricKit
-import OTelSemanticConventions
+internal import MetricKit
+internal import OTelSemanticConventions
 package import ServiceLifecycle
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -25,50 +25,48 @@ package struct MetricKitReports: Service {
 
     func log(_ reports: some AsyncSequence<MetricReport, Never>) async {
         await log(reports) { report in
-            let results = report.intervalEntries.flatMap(\.values) + report.stateEntries.flatMap(\.values)
-            let hitches: [(hitchSeconds: Double, animationSeconds: Double, ratioMsPerSecond: Double)] = results.compactMap { result in
+            let results = (report.intervalEntries.map(\.values) + report.stateEntries.map(\.values)).joined()
+            let empty: (hitch: (seconds: Double, animation: Double, ratio: Double)?, count: Int, names: [String]) = (nil, 0, [])
+            let totals = results.reduce(into: empty) { totals, result in
+                let sample: (seconds: Double, animation: Double, ratio: Double)
                 switch result {
                     case .hitchTime(let metric):
-                        (
+                        sample = (
                             metric.totalHitchTime.converted(to: .seconds).value,
                             metric.totalAnimationTime.converted(to: .seconds).value,
                             metric.ratio.converted(to: .baseUnit()).value,
                         )
-                    case .signpostInterval(let metric) where metric.totalHitchTime != nil || metric.totalAnimationTime != nil || metric.hitchTimeRatio != nil:
-                        (
+                    case .signpostInterval(let metric):
+                        totals.count += metric.totalCount
+                        totals.names.append("\(metric.signpostCategory).\(metric.signpostName)")
+                        guard metric.totalHitchTime != nil || metric.totalAnimationTime != nil || metric.hitchTimeRatio != nil else { return }
+                        sample = (
                             metric.totalHitchTime?.converted(to: .seconds).value ?? 0,
                             metric.totalAnimationTime?.converted(to: .seconds).value ?? 0,
                             metric.hitchTimeRatio?.converted(to: .baseUnit()).value ?? 0,
                         )
-                    default: nil
+                    default: return
                 }
+                totals.hitch = totals.hitch.map { prior in (prior.seconds + sample.seconds, prior.animation + sample.animation, max(prior.ratio, sample.ratio)) } ?? sample
             }
-            let signposts: [SignpostIntervalMetric] = results.compactMap { result in
-                switch result {
-                    case .signpostInterval(let metric): metric
-                    default: nil
-                }
-            }
-            let totalHitchSeconds = hitches.reduce(0.0) { total, sample in total + sample.hitchSeconds }
-            let totalAnimationSeconds = hitches.reduce(0.0) { total, sample in total + sample.animationSeconds }
             let hitchMetadata: Logging.Logger.Metadata =
-                hitches.isEmpty
-                ? [:]
-                : [
-                    "hitch.total_ms": .stringConvertible(totalHitchSeconds * 1000),
-                    "hitch.animation_ms": .stringConvertible(totalAnimationSeconds * 1000),
-                    "hitch.max_ratio_ms_per_s": .stringConvertible(hitches.map(\.ratioMsPerSecond).max() ?? 0),
-                ]
+                totals.hitch.map { hitch in
+                    [
+                        "hitch.total_ms": .stringConvertible(hitch.seconds * 1000),
+                        "hitch.animation_ms": .stringConvertible(hitch.animation * 1000),
+                        "hitch.max_ratio_ms_per_s": .stringConvertible(hitch.ratio),
+                    ]
+                } ?? [:]
             let signpostMetadata: Logging.Logger.Metadata =
-                signposts.isEmpty
+                totals.names.isEmpty
                 ? [:]
                 : [
-                    "signpost.interval_count": .stringConvertible(signposts.count),
-                    "signpost.total_count": .stringConvertible(signposts.reduce(0) { total, metric in total + metric.totalCount }),
-                    "signpost.names": "\(signposts.map { metric in "\(metric.signpostCategory).\(metric.signpostName)" }.joined(separator: ", "), privacy: .public)",
+                    "signpost.interval_count": .stringConvertible(totals.names.count),
+                    "signpost.total_count": .stringConvertible(totals.count),
+                    "signpost.names": "\(totals.names.joined(separator: ", "), privacy: .public)",
                 ]
             let extra = hitchMetadata.merging(signpostMetadata) { _, added in added }
-            let level: Logging.Logger.Level = totalHitchSeconds > 0 ? .warning : .notice
+            let level: Logging.Logger.Level = (totals.hitch?.seconds ?? 0) > 0 ? .warning : .notice
             return (level, "Metrics reported by MetricKit", report.environment?.latestApplicationVersion, nil, extra)
         }
     }
@@ -118,9 +116,11 @@ package struct MetricKitReports: Service {
             ]
             .compactMapValues(\.self)
             let fields = base.merging(extra) { _, added in added }
-            switch Result(catching: { try encoder.encode(report) }) {
-                case .success(let body): logger.log(level: level, message, metadata: fields.merging(["report": .string(String(decoding: body, as: UTF8.self))]) { _, body in body })
-                case .failure(let failure): logger.log(level: level, message, error: failure, metadata: fields)
+            do {
+                let body = try encoder.encode(report)
+                logger.log(level: level, message, metadata: fields.merging(["report": .string(String(decoding: body, as: UTF8.self))]) { _, body in body })
+            } catch {
+                logger.log(level: level, message, error: error, metadata: fields)
             }
         }
     }

@@ -1,57 +1,49 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { assert, describe, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
-import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Effect, HashMap, Stream } from 'effect';
+import { Effect, FileSystem, Path } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FIXTURES = fileURLToPath(new URL('fixtures/', import.meta.url));
 const INDESIGN = { url: pathToFileURL(`${FIXTURES}Applications/Adobe InDesign 2027 (Beta)/Adobe InDesign 2027 (Beta).app/`) };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const declared = readInDesignShortcuts(INDESIGN).pipe(Effect.provide(layer));
-const stated = (tool: string) => Effect.map(declared, ({ rows }) => rows.find(([key]) => key === tool)?.[1]);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(readInDesignShortcuts, () => {
-    it.effect.each([
-        { tool: '24350', action: 'kPageToolActionID 0x5F00 + 30', expected: { shortcut: { key: 'p', modifiers: ['shift'] } } },
-        { tool: '22786', action: 'kGoBackActionID 0x5900 + 2', expected: { shortcut: { key: 'pageUp', modifiers: ['command'] } } },
-        { tool: '11024', action: 'kClearFillStrokeToolActionID 0x2b00 + 16', expected: { shortcut: { key: '/', modifiers: [] } } },
-        { tool: '272', action: 'kClearActionID 0x100 + 16', expected: { shortcut: { key: 'forwardDelete', modifiers: [] } } },
-        { tool: '24331', action: 'kShowFrameEdgeActionID 0x5f00 + 11', expected: { shortcut: { key: 'h', modifiers: ['control', 'command'] } } },
-        { tool: '118822', action: 'kPointerToolActionID 0x1d000 + 38', expected: { shortcut: { key: 'v', modifiers: [] } } },
-    ] as const)('states $action from Default set in default context', ({ tool, expected }) =>
-        Effect.map(stated(tool), (held) => {
-            assert.deepStrictEqual(held, expected);
-        }),
-    );
+it.effect('reads default-context bindings in file order, preserving alternate keyboard bindings for the same action', () =>
+    Effect.gen(function* () {
+        const { rows } = yield* readInDesignShortcuts(INDESIGN);
+        assert.deepStrictEqual(rows, [
+            ['24350', { shortcut: { key: 'p', modifiers: ['shift'] } }],
+            ['22786', { shortcut: { key: 'pageUp', modifiers: ['command'] } }],
+            ['11024', { shortcut: { key: '/', modifiers: [] } }],
+            ['11024', { shortcut: { key: 0x4b, modifiers: [] } }],
+            ['272', { shortcut: { key: 'forwardDelete', modifiers: [] } }],
+            ['272', { shortcut: { key: 'forwardDelete', modifiers: ['command'] } }],
+            ['24331', { shortcut: { key: 'h', modifiers: ['control', 'command'] } }],
+            ['118822', { shortcut: { key: 'v', modifiers: [] } }],
+        ]);
+    }).pipe(Effect.provide(layer)),
+);
 
-    it.effect('leaves out action bound strictly in text context', () =>
-        Effect.map(stated('42248'), (held) => {
-            assert.isUndefined(held);
-        }),
-    );
+it.effect('rejects malformed action identifiers in a discovered default shortcut set', () =>
+    Effect.gen(function* () {
+        const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const root = yield* files.makeTempDirectoryScoped();
+        const preset = path.join(root, 'Presets', 'InDesign Shortcut Sets', 'en_US');
+        yield* files.makeDirectory(preset, { recursive: true });
+        yield* files.writeFileString(path.join(preset, 'Default.indk'), '<shortcut-set><shortcut><action-id value="not an id"/><context>DefaultContext</context><string>Cmd+A</string></shortcut></shortcut-set>');
+        const url = yield* path.toFileUrl(path.join(root, 'InDesign.app'));
+        assert.strictEqual((yield* Effect.flip(readInDesignShortcuts({ url })))._tag, 'SchemaError');
+    }).pipe(Effect.provide(layer)),
+);
 
-    it.effect('leaves toolbar description whole where shortcuts key none of its tools', () =>
-        Effect.gen(function* () {
-            const [described, { rows }] = yield* Effect.all([
-                InterfaceDescription.fromToolbar({
-                    current: Effect.succeed({ id: 'SELECTION_TOOL', label: 'Selection Tool' }),
-                    listed: Effect.succeed([
-                        { id: 'SELECTION_TOOL', label: 'SELECTION_TOOL' },
-                        { id: 'PEN_TOOL', label: 'PEN_TOOL' },
-                    ]),
-                    select: () => Effect.void,
-                    changes: Stream.empty,
-                }).describe({}),
-                declared,
-            ]);
-            assert.deepStrictEqual(InterfaceDescription.applyTools(described, { tools: HashMap.fromIterable(rows) }), described);
-        }),
-    );
-});
+it.effect('reports an absent preset folder instead of inventing bindings', () =>
+    Effect.gen(function* () {
+        const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const root = yield* files.makeTempDirectoryScoped();
+        const url = yield* path.toFileUrl(path.join(root, 'Missing.app'));
+        assert.deepStrictEqual(yield* readInDesignShortcuts({ url }), { rows: [] });
+    }).pipe(Effect.provide(layer)),
+);

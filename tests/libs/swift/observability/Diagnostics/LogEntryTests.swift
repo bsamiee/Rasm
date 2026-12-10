@@ -1,11 +1,12 @@
-import CustomDump
-import Encoding
-import Foundation
-import OSLog
-import Processes
-import Testing
+internal import CustomDump
+internal import Encoding
+internal import Foundation
+internal import OSLog
+internal import Processes
+internal import System
+internal import Testing
 
-@testable import Diagnostics
+@testable internal import Diagnostics
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -43,6 +44,17 @@ struct LogEntryTests {
         let entries = try await LogEntry.history(of: .process(ProcessInstance.current()), since: .distantPast, limit: 10, containing: token)
         expectNoDifference(entries.map(\.level), [.fault, .error])
         expectNoDifference(entries.map(\.composedMessage), ["fault \(token)", "error \(token)"])
+    }
+
+    @Test
+    func signatureLookupFailureIsPropagatedOnlyForDefaultScope() async throws {
+        let own: LogEntry.Source = try .process(ProcessInstance.current())
+        let rejected = DiagnosticError(subject: "signature-lookup", reason: .system(.permissionDenied))
+        let lookup: @Sendable (FilePath) throws(DiagnosticError) -> CodeSignatureInfo? = { _ throws(DiagnosticError) in throw rejected }
+        await #expect(throws: rejected) {
+            try await LogEntry.history(of: own, since: .now, limit: 1, codeSignature: lookup)
+        }
+        _ = try await LogEntry.history(of: own, since: .now, limit: 1, levels: [.fault], codeSignature: lookup)
     }
 
     @Test

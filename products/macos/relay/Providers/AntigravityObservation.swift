@@ -1,10 +1,10 @@
-import CryptoKit
-import Encoding
-import Files
-import Foundation
-import System
+internal import CryptoKit
+internal import Encoding
+internal import Files
+internal import Foundation
+internal import System
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
 nonisolated struct AntigravityObservation: Sendable {
     // --- [STATE]
@@ -28,7 +28,7 @@ nonisolated struct AntigravityObservation: Sendable {
 
     @concurrent func track(_ identity: AccountIdentity) async throws(AccountError) {
         try withTrackingLock { () throws(AccountError) in
-            try createPrivateDirectory(registration(for: identity))
+            try registration(for: identity).createDirectory(permissions: .ownerReadWriteExecute)
             try statusLine.install(helper: helper, directory: directory)
         }
     }
@@ -63,8 +63,8 @@ nonisolated struct AntigravityObservation: Sendable {
     }
 
     private func withTrackingLock(_ operation: () throws(AccountError) -> Void) throws(AccountError) {
-        try createPrivateDirectory(directory)
-        let path = FilePath(directory.appending(path: ".tracking.lock").path(percentEncoded: false))
+        try directory.createDirectory(permissions: .ownerReadWriteExecute)
+        let path = directory.appending(path: ".tracking.lock").filePath
         do {
             try FileDescriptor.open(path, .writeOnly, options: [.create, .exclusiveLock, .closeOnExec, .noFollow], permissions: .ownerReadWrite).closeAfter(operation)
         } catch let failure as AccountError {
@@ -118,16 +118,16 @@ private nonisolated struct StatusLineSettings {
 
     func install(helper: URL, directory: URL) throws(AccountError) {
         let before = try file.contents()
-        var settings = try fields(in: before)
-        let raw = settings["statusLine"]
+        let settings = try fields(in: before)
+        let originalLine = settings["statusLine"]
         let (object, flag): ([String: JSONValue]?, Bool?) =
-            switch raw {
+            switch originalLine {
                 case nil, .null: (nil, nil)
                 case .object(let fields): (fields, nil)
                 case .bool(let value): (nil, value)
                 case .integer, .unsignedInteger, .number, .string, .array: throw refused(.antigravityInvalidStatusLine)
             }
-        var line = object ?? [:]
+        let line = object ?? [:]
         let current: String? =
             switch line["command"] {
                 case nil, .null: nil
@@ -148,7 +148,7 @@ private nonisolated struct StatusLineSettings {
             } else if let object {
                 .object(object.filter { name, _ in name == "command" || name == "stack_with_default" })
             } else {
-                raw
+                originalLine
             }
         let oldCommand: String? =
             if case .object(let saved) = original, case .string(let value) = saved["command"], !value.isEmpty {
@@ -165,11 +165,10 @@ private nonisolated struct StatusLineSettings {
             } else {
                 "if [ -x \(program) ]; then \(source) exec \(program) \(target); else exec /bin/cat >/dev/null; fi"
             }
-        if oldCommand == nil, prior == nil { line["stack_with_default"] = .bool(true) }
         guard current != command else { return }
-        line["command"] = .string(command)
-        settings["statusLine"] = .object(line)
-        let next = try encode(.object(settings))
+        let updates: [String: JSONValue] = oldCommand == nil && prior == nil ? ["stack_with_default": .bool(true), "command": .string(command)] : ["command": .string(command)]
+        let updated = line.merging(updates) { _, new in new }
+        let next = try encode(.object(settings.merging(["statusLine": .object(updated)]) { _, new in new }))
         let originalData = try original.map { value throws(AccountError) in try encode(value) }
         let saved = try JSONEncoder().encode(Receipt(command: command, previousCommand: prior == nil ? nil : current, original: originalData), subject: receipt.lastPathComponent)
         try saved.writeAtomically(to: receipt, permissions: .ownerReadWrite)
@@ -179,18 +178,17 @@ private nonisolated struct StatusLineSettings {
     func restore() throws(AccountError) {
         guard let old = try savedReceipt() else { return }
         let before = try file.contents()
-        var settings = try fields(in: before)
-        if case .object(var line) = settings["statusLine"], case .string(let command) = line["command"], old.owns(command) {
+        let settings = try fields(in: before)
+        if case .object(let line) = settings["statusLine"], case .string(let command) = line["command"], old.owns(command) {
             let original = try old.original.map { bytes throws(AccountError) in try decode(bytes) }
             let options: [String: JSONValue] =
                 if case .object(let saved) = original { saved } else { [:] }
-            line["command"] = options["command"]
             let hadCommand = if case .string(let value) = options["command"] { !value.isEmpty } else { false }
-            if !hadCommand, line["stack_with_default"] == .bool(true) {
-                line["stack_with_default"] = options["stack_with_default"]
-            }
-            settings["statusLine"] = line.isEmpty ? original : .object(line)
-            try replace(before, with: encode(.object(settings)))
+            let restoredKeys = Set(["command"] + (!hadCommand && line["stack_with_default"] == .bool(true) ? ["stack_with_default"] : []))
+            let restored = line.filter { key, _ in !restoredKeys.contains(key) }.merging(options.filter { key, _ in restoredKeys.contains(key) }) { _, old in old }
+            let restoredLine = restored.isEmpty ? original : .object(restored)
+            let updated = settings.filter { key, _ in key != "statusLine" }.merging(restoredLine.map { ["statusLine": $0] } ?? [:]) { _, old in old }
+            try replace(before, with: encode(.object(updated)))
         }
         try receipt.remove()
     }
@@ -202,11 +200,11 @@ private nonisolated struct StatusLineSettings {
     // --- [TRANSFER]
 
     private func replace(_ expected: Data?, with replacement: Data) throws(AccountError) {
-        try createPrivateDirectory(file.deletingLastPathComponent())
+        try file.deletingLastPathComponent().createDirectory(permissions: .ownerReadWriteExecute)
         guard try file.contents() == expected else { throw refused(.antigravitySettingsChanged(nil)) }
-        let target = FilePath(file.path(percentEncoded: false))
+        let target = file.filePath
         let temporary = file.deletingLastPathComponent().appending(path: ".relay-settings-\(UUID().uuidString).json")
-        let staged = FilePath(temporary.path(percentEncoded: false))
+        let staged = temporary.filePath
         let mode = try permissions(of: target, present: expected != nil)
         try replacement.writeAtomically(to: temporary, permissions: mode)
         var preserve = false
@@ -233,7 +231,7 @@ private nonisolated struct StatusLineSettings {
         }) {
             preserve = false
         }
-        throw refused(.antigravitySettingsChanged(preserve ? temporary : nil))
+        throw refused(.antigravitySettingsChanged(temporary))
     }
 
     private func permissions(of path: FilePath, present: Bool) throws(AccountError) -> FilePermissions {
@@ -263,11 +261,5 @@ private nonisolated struct StatusLineSettings {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-private nonisolated func createPrivateDirectory(_ url: URL) throws(AccountError) {
-    do { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: Int(FilePermissions.ownerReadWriteExecute.rawValue)]) } catch {
-        throw AccountError(subject: url.lastPathComponent, reason: .filesystem(error as NSError))
-    }
-}
 
 private nonisolated func shellWord(_ value: String) -> String { "'\(value.replacing("'", with: "'\\''"))'" }

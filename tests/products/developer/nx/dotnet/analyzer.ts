@@ -28,6 +28,7 @@ const test = it
                 frameworks: [],
                 test: false,
                 testHost: null,
+                benchHost: null,
                 benchmarks: [],
                 packable: false,
                 publishable: false,

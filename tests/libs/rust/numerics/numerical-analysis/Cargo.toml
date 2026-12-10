@@ -19,7 +19,6 @@ approx                  = { workspace = true }
 nalgebra                = { workspace = true }
 ndarray                 = { workspace = true }
 nonempty-collections    = { workspace = true }
-num-complex             = { workspace = true }
 num-dual                = { workspace = true }
 proptest                = { workspace = true }
 rasm-numerical-analysis = { workspace = true }

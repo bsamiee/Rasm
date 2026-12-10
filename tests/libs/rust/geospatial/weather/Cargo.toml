@@ -15,12 +15,26 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx       = { workspace = true }
-proptest     = { workspace = true }
-rasm-testing = { workspace = true }
-rasm-weather = { workspace = true }
-rstest       = { workspace = true }
-thiserror    = { workspace = true }
+approx               = { workspace = true }
+bounded-integer      = { workspace = true }
+csv                  = { workspace = true }
+itertools            = { workspace = true }
+jiff                 = { workspace = true }
+nalgebra             = { workspace = true }
+ndarray              = { workspace = true }
+nonempty-collections = { workspace = true }
+parry3d-f64          = { workspace = true }
+proptest             = { workspace = true }
+rasm-proximity       = { workspace = true }
+rasm-site            = { workspace = true }
+rasm-solar-geometry  = { workspace = true, features = ["proximity"] }
+rasm-weather         = { workspace = true }
+rstest               = { workspace = true }
+strict-num           = { workspace = true }
+thermalcomfort       = { workspace = true }
+thiserror            = { workspace = true }
+typed_floats         = { workspace = true }
+uom                  = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

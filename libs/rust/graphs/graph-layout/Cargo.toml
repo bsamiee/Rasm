@@ -29,7 +29,7 @@ uom                  = { workspace = true }
 dugong               = { workspace = true }
 manatee              = { workspace = true }
 petgraph             = { workspace = true }
-petgraph-graphml     = { workspace = true }
+quick-xml            = { workspace = true }
 kurbo                = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

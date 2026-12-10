@@ -67,7 +67,17 @@ pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPos
         let peak = residual.row_iter().map(|force| force.norm_l2()).try_fold(0.0_f64, |peak, norm| norm.is_finite().then_some(peak.max(norm)));
         match peak {
             None => ControlFlow::Break(Err(FormError::Diverged { step })),
-            Some(peak) if peak <= tolerance.get() => ControlFlow::Break(Ok(form(network, free.as_ref(), spans.as_ref(), densities.as_view(), (residual, reactions)))),
+            Some(peak) if peak <= tolerance.get() => {
+                let settled = form(network, free.as_ref(), spans.as_ref(), densities.as_view(), (residual, reactions));
+                let finite = settled
+                    .lengths
+                    .iter()
+                    .chain(settled.forces.iter())
+                    .chain(settled.reactions.iter().flatten())
+                    .chain(settled.positions.iter().flat_map(|point| point.coords.iter()))
+                    .all(|value| value.is_finite());
+                ControlFlow::Break(finite.then_some(settled).ok_or(FormError::Diverged { step }))
+            }
             Some(peak) => ControlFlow::Continue((residual, densities, peak)),
         }
     };

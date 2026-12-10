@@ -1,0 +1,335 @@
+{
+    "name": "@rasm/bench-nx",
+    "private": true,
+    "description": "Nx 24.2 workspace, plugin, daemon, cache, affected, batch-runner, conformance, and in-process microbenchmark suites",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts",
+        "#/*.json": "./*.json"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@nx/conformance": "catalog:",
+        "@nx/devkit": "catalog:",
+        "@rasm/conformance": "workspace:*",
+        "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "tags": [
+            "bench:headless"
+        ],
+        "metadata": {
+            "technologies": [
+                "nx"
+            ]
+        },
+        "targets": {
+            "bench": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            },
+            "bench--graph": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts --suite graph"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            },
+            "bench--plugins": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts --suite plugins"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            },
+            "bench--daemon-hasher": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts --suite daemon-hasher"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            },
+            "bench--cache": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts --suite cache"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            },
+            "bench--affected": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts --suite affected"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            },
+            "bench--runner": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts --suite runner"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            },
+            "bench--conformance": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts --suite conformance"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            },
+            "bench--micro": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts --suite micro"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            },
+            "bench--sensitivity": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts --suite sensitivity"
+                },
+                "configurations": {
+                    "ci": {
+                        "args": [
+                            "--mode=ci"
+                        ]
+                    },
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            }
+        }
+    }
+}

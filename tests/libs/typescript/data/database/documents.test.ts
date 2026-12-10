@@ -5,7 +5,7 @@ import { Pglite } from '@rasm/database/dialects/postgres/pglite';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
-import { Context, Effect, Formatter, Layer, Option, Schema, SchemaGetter, SchemaTransformation, Stream, Struct } from 'effect';
+import { Context, Effect, Formatter, Layer, Option, Schema, SchemaGetter, Stream, Struct } from 'effect';
 import { SqlClient, SqlResolver } from 'effect/sql';
 import { Store } from '#/reconciling';
 
@@ -13,13 +13,10 @@ import { Store } from '#/reconciling';
 
 const Current = Schema.Struct({ version: Schema.Literal(2), title: Schema.String, tags: Schema.Array(Schema.String) });
 const Legacy = Schema.Struct({ version: Schema.Literal(1), name: Schema.String }).pipe(
-    Schema.decodeTo(
-        Current,
-        SchemaTransformation.transform({
-            decode: ({ name }) => ({ version: 2 as const, title: name, tags: [] }),
-            encode: SchemaGetter.forbiddenEncoding,
-        }),
-    ),
+    Schema.decodeTo(Current, {
+        decode: SchemaGetter.transform(({ name }: { readonly name: string }) => ({ version: 2 as const, title: name, tags: [] })),
+        encode: SchemaGetter.forbiddenEncoding,
+    }),
 );
 const docs = Table.make('docs', { id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Current) }, { documents: { payload: [Legacy.pipe(Schema.fromJsonString)] } });
 
@@ -59,17 +56,33 @@ const documentSuite = (methods: Vitest.MethodsNonLive<Engine | SqlClient.SqlClie
     );
 
     methods.effect(
-        'upgrades legacy rows and retires unparseable rows through Table.get and Table.resolver',
+        'upgrades legacy rows and retires unparseable rows through Table.get',
         Effect.fnUntraced(function* () {
             yield* seedLegacy();
-            const resolver = Table.resolver(docs);
-            const [gotV1, gotBad, resolvedV2] = yield* Effect.all([Table.get(docs, { id: 'v1' }), Table.get(docs, { id: 'bad' }), SqlResolver.request({ id: 'v2' }, resolver)], { concurrency: 'unbounded' });
+            const gotV1 = yield* Table.get(docs, { id: 'v1' });
+            const gotBad = yield* Table.get(docs, { id: 'bad' });
             const stored = yield* rawRows;
             assert.deepStrictEqual(gotV1, Option.some({ id: 'v1', label: 'old', payload: { version: 2, title: 'Alpha', tags: [] } }));
             assert.deepStrictEqual(gotBad, Option.none());
-            assert.deepStrictEqual(resolvedV2, { id: 'v2', label: 'now', payload: { version: 2, title: 'Beta', tags: ['live'] } });
             assert.deepStrictEqual(stored.map(Struct.get('id')), ['v1', 'v2']);
             assert.deepStrictEqual(parsePayload(stored[0]?.['payload']), { version: 2, title: 'Alpha', tags: [] });
+        }),
+    );
+    methods.effect(
+        'upgrades and persists a legacy row when requested directly through Table.resolver',
+        Effect.fnUntraced(function* () {
+            yield* seedLegacy();
+            const resolver = Table.resolver(docs);
+            const [legacy, current] = yield* Effect.all([SqlResolver.request({ id: 'v1' }, resolver), SqlResolver.request({ id: 'v2' }, resolver)], { concurrency: 'unbounded' });
+            const stored = yield* rawRows;
+            assert.deepStrictEqual(
+                [legacy, current],
+                [
+                    { id: 'v1', label: 'old', payload: { version: 2, title: 'Alpha', tags: [] } },
+                    { id: 'v2', label: 'now', payload: { version: 2, title: 'Beta', tags: ['live'] } },
+                ],
+            );
+            assert.deepStrictEqual(parsePayload(stored.find((row) => row['id'] === 'v1')?.['payload']), { version: 2, title: 'Alpha', tags: [] });
         }),
     );
 

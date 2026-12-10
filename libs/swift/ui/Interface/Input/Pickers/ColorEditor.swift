@@ -1,6 +1,8 @@
+internal import Algorithms
 internal import AppKit
 public import Appearance
 public import Foundation
+internal import Interaction
 internal import Pointer
 public import SwiftUI
 
@@ -10,16 +12,15 @@ public enum ColorEditorGamut: String, CaseIterable, Hashable, Sendable {
     case displayP3
     case sRGB
 
-    private var traits: (gamut: ColorGamut, label: String, maxChroma: Double) {
+    private var traits: (gamut: ColorGamut, label: String) {
         switch self {
-            case .displayP3: (.displayP3, "Display P3", 0.40)
-            case .sRGB: (.sRGB, "sRGB", 0.33)
+            case .displayP3: (.displayP3, "Display P3")
+            case .sRGB: (.sRGB, "sRGB")
         }
     }
 
     public var gamut: ColorGamut { traits.gamut }
     public var label: String { traits.label }
-    var maxChroma: Double { traits.maxChroma }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -40,7 +41,12 @@ public struct ColorEditor: View {
     @State private var hexDraft = ""
     @State private var hexValidation: FieldValidation = .valid
     @State private var isSampling = false
-    @State private var planeSize = CGSize(width: 200, height: 140)
+    @State private var planeOrigin: PerceptualColor?
+    @State private var hueSession: (color: PerceptualColor, hue: Double)?
+    @State private var readoutSession: (color: PerceptualColor, point: ScrubSession<SIMD2<Double>>)?
+    @FocusState private var planeFocused: Bool
+    @FocusState private var readoutFocused: Bool
+    @Environment(\.layoutDirection) private var layoutDirection
 
     public init(
         _ title: LocalizedStringResource,
@@ -81,10 +87,6 @@ public struct ColorEditor: View {
         oklch.hue ?? retainedHue
     }
 
-    private var maxChroma: Double {
-        selectedGamut.maxChroma
-    }
-
     // --- [BODY]
 
     public var body: some View {
@@ -112,6 +114,21 @@ public struct ColorEditor: View {
             hexDraft = updated.hexString
             hexValidation = .valid
         }
+        .task(id: isSampling) {
+            guard isSampling else { return }
+            let sampler = NSColorSampler()
+            let sampled = await sampler.sample()
+            guard !Task.isCancelled else { return }
+            isSampling = false
+            if let sampled, let perceptual = PerceptualColor(cgColor: sampled.cgColor) {
+                color = supportsOpacity ? perceptual : perceptual.withAlpha(1)
+            }
+        }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled { isSampling = false }
+        }
+        .onDisappear { isSampling = false }
+        .trackFocusModality()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(title))
     }
@@ -131,23 +148,30 @@ public struct ColorEditor: View {
                     .font(theme.typography.caption2)
                     .monospacedDigit()
                     .foregroundStyle(theme.colors.secondary)
+                    .planarValueScrubbing(x: planeBinding(\.x), y: planeBinding(\.y), xScale: chromaScale, yScale: Self.unitScale) { editing in
+                        readoutSession = editing ? (color, ScrubSession(origin: SIMD2(chromaScale.clamp(oklch.chroma), oklch.lightness))) : nil
+                    }
+                    .focusVisibleRing(isFocused: readoutFocused)
+                    .focusable(isEnabled)
+                    .focused($readoutFocused)
+                    .focusEffectDisabled()
             }
 
             Spacer(minLength: 0)
 
             if let contrastBackdrop {
                 let ratio = color.contrast(against: contrastBackdrop, algorithm: .wcag21)
-                Text(verbatim: "\(ratio.formatted(.number.precision(.fractionLength(2))))×")
+                Text("\(ratio, format: .number.precision(.fractionLength(2))):1", bundle: .module)
                     .font(theme.typography.caption)
                     .monospacedDigit()
-                    .foregroundStyle(ratio >= 4.5 ? theme.colors.success : theme.colors.warning)
+                    .foregroundStyle(ContrastRequirement.text.wcag21.map { ratio >= $0 } == true ? theme.colors.success : theme.colors.warning)
                     .padding(.horizontal, theme.spacing.xs)
                     .padding(.vertical, 2)
                     .surface(.selection(strength: .hover), in: theme.radii.concentricShape(tier: .pill))
             }
 
             Button {
-                sampleScreenColor()
+                isSampling = true
             } label: {
                 Image(systemName: "eyedropper")
                     .font(theme.typography.callout)
@@ -169,63 +193,115 @@ public struct ColorEditor: View {
 
     // --- [PLANE_AND_SLIDERS]
 
+    private var chromaScale: NumericScale {
+        guard let scale = NumericScale(in: 0...selectedGamut.gamut.oogChroma, snaps: false) else { preconditionFailure("Invalid gamut chroma domain") }
+        return scale
+    }
+
+    private static let unitScale: NumericScale = {
+        guard let scale = NumericScale(in: 0...1, snaps: false) else { preconditionFailure("Invalid unit domain") }
+        return scale
+    }()
+
+    private static let hueScale: NumericScale = {
+        guard let scale = NumericScale(in: 0...360, snaps: false) else { preconditionFailure("Invalid hue domain") }
+        return scale
+    }()
+
+    private var readoutPoint: SIMD2<Double> {
+        readoutSession?.point.current ?? SIMD2(oklch.chroma, oklch.lightness)
+    }
+
+    private func planeBinding(_ channel: WritableKeyPath<SIMD2<Double>, Double>) -> Binding<Double> {
+        Binding(
+            get: { readoutPoint[keyPath: channel] },
+            set: { updated in
+                var point = readoutPoint
+                point[keyPath: channel] = updated
+                readoutSession?.point.update(point)
+                if let session = readoutSession, point == session.point.origin {
+                    color = session.color
+                } else {
+                    updatePlane(lightness: point.y, chroma: point.x)
+                }
+            },
+        )
+    }
+
     private var lightnessChromaPlane: some View {
-        let planeShape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.radii.concentricShape(tier: .control)
         let hue = effectiveHue
         let gamut = selectedGamut.gamut
-        let normalizedX = min(max(oklch.chroma / maxChroma, 0), 1)
-        let normalizedY = min(max(1 - oklch.lightness, 0), 1)
+        let columns = 28
+        let rows = 20
+        let points = product(0..<rows, 0..<columns).map { row, column in
+            SIMD2(Float(column) / Float(columns - 1), Float(row) / Float(rows - 1))
+        }
+        let colors = points.map { point in
+            let fraction = layoutDirection == .rightToLeft ? Double(1 - point.x) : Double(point.x)
+            return PerceptualColor(oklchLightness: Double(1 - point.y), chroma: fraction * gamut.oogChroma, hue: hue).gamutMapped(to: gamut).swiftUIColor
+        }
 
-        return ZStack(alignment: .topLeading) {
-            Canvas { context, size in
-                let cols = 28
-                let rows = 20
-                let cellWidth = size.width / CGFloat(cols)
-                let cellHeight = size.height / CGFloat(rows)
-                for row in 0..<rows {
-                    let lightness = 1.0 - (Double(row) + 0.5) / Double(rows)
-                    for col in 0..<cols {
-                        let chroma = ((Double(col) + 0.5) / Double(cols)) * maxChroma
-                        let sample = PerceptualColor(oklchLightness: lightness, chroma: chroma, hue: hue).gamutMapped(to: gamut)
-                        let rect = CGRect(
-                            x: CGFloat(col) * cellWidth,
-                            y: CGFloat(row) * cellHeight,
-                            width: cellWidth + 0.5,
-                            height: cellHeight + 0.5,
+        return GeometryReader { proxy in
+            let size = proxy.size
+            let geometry = SliderTrackGeometry(width: size.width, thumbDiameter: 0, layoutDirection: layoutDirection)
+            ZStack {
+                shape.fill(MeshGradient(width: columns, height: rows, points: points, colors: colors))
+                    .hairlineBorder(theme.colors.border, in: shape)
+
+                Circle()
+                    .fill(color.withAlpha(1).swiftUIColor)
+                    .frame(width: 14, height: 14)
+                    .hairlineBorder(theme.colors.foreground(theme.colors.primary, on: AdaptiveColor(uniform: color.withAlpha(1))), in: Circle(), widthMultiplier: 2)
+                    .shadow(radius: 2)
+                    .position(x: geometry.position(at: chromaScale.fraction(oklch.chroma) ?? 0), y: CGFloat(1 - oklch.lightness) * size.height)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(.rect)
+            .pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true), isEnabled: isEnabled) { transition in
+                switch (transition.phase, transition.sample) {
+                    case (.active, let sample?), (.ended, let sample?):
+                        guard size.width > 0, size.height > 0 else { return }
+                        if planeOrigin == nil {
+                            planeOrigin = color
+                            planeFocused = true
+                        }
+                        updatePlane(
+                            lightness: Self.unitScale.clamp(1 - Double(sample.location.y / size.height)),
+                            chroma: geometry.fraction(at: sample.location.x) * gamut.oogChroma,
                         )
-                        context.fill(Path(rect), with: .color(sample.swiftUIColor))
-                    }
+                        if transition.phase == .ended { planeOrigin = nil }
+                    case (.cancelled, _):
+                        if let origin = planeOrigin.take() { color = origin }
+                    case (.ended, nil): planeOrigin = nil
+                    case (.idle, _), (.pending, _), (.active, nil): break
                 }
             }
-            .clipShape(planeShape)
-            .hairlineBorder(theme.colors.border, in: planeShape)
-
-            Circle()
-                .fill(color.withAlpha(1).swiftUIColor)
-                .frame(width: 14, height: 14)
-                .overlay {
-                    Circle().strokeBorder(Color.white, lineWidth: 2)
+            .cursorStyle(.rectSelection)
+            .focusVisibleRing(isFocused: planeFocused)
+            .focusable(isEnabled)
+            .focused($planeFocused)
+            .focusEffectDisabled()
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                guard isEnabled, let delta = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) else {
+                    return .ignored
                 }
-                .shadow(radius: 2)
-                .position(x: CGFloat(normalizedX) * planeSize.width, y: CGFloat(normalizedY) * planeSize.height)
-                .allowsHitTesting(false)
+                updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: delta.y), chroma: chromaScale.advance(oklch.chroma, steps: delta.x))
+                return .handled
+            }
+            .accessibilityLabel(Text("Lightness and chroma", bundle: .module))
+            .accessibilityValue(Text(verbatim: formattedOKLCH))
+            .accessibilityAdjustableAction { direction in
+                guard isEnabled else { return }
+                switch direction {
+                    case .increment: updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: 1), chroma: oklch.chroma)
+                    case .decrement: updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: -1), chroma: oklch.chroma)
+                    @unknown default: break
+                }
+            }
+            .environment(\.layoutDirection, .leftToRight)
         }
         .frame(height: 136)
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            if size.width > 0, size.height > 0 {
-                planeSize = size
-            }
-        }
-        .pointerDrag(
-            Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true),
-            isEnabled: isEnabled,
-        ) { transition in
-            guard case .active = transition.phase, let sample = transition.sample else { return }
-            updateLightnessChroma(at: sample.location)
-        }
-        .cursorStyle(.rectSelection)
     }
 
     private var hueSlider: some View {
@@ -233,68 +309,66 @@ public struct ColorEditor: View {
             get: { effectiveHue },
             set: { updated in
                 retainedHue = updated
-                color = PerceptualColor(
-                    oklchLightness: oklch.lightness,
-                    chroma: max(oklch.chroma, 0.04),
-                    hue: updated,
-                    alpha: color.alpha,
-                ).gamutMapped(to: selectedGamut.gamut)
+                if let session = hueSession, session.hue == updated {
+                    color = session.color
+                } else {
+                    let origin = hueSession?.color.oklch ?? oklch
+                    color = PerceptualColor(oklchLightness: origin.lightness, chroma: max(origin.chroma, 0.04), hue: updated, alpha: supportsOpacity ? color.alpha : 1).gamutMapped(
+                        to: selectedGamut.gamut
+                    )
+                }
             },
         )
         let hueStops = (0...12).map { step -> SwiftUI.Gradient.Stop in
-            let angle = Double(step) * 30.0
-            let sample = PerceptualColor(oklchLightness: 0.72, chroma: 0.22, hue: angle).gamutMapped(to: selectedGamut.gamut)
-            return SwiftUI.Gradient.Stop(color: sample.swiftUIColor, location: CGFloat(step) / 12.0)
+            let sample = PerceptualColor(oklchLightness: 0.72, chroma: 0.22, hue: Double(step) * 30).gamutMapped(to: selectedGamut.gamut)
+            return SwiftUI.Gradient.Stop(color: sample.swiftUIColor, location: CGFloat(step) / 12)
         }
-
-        return HStack(spacing: theme.spacing.xs) {
-            Text("Hue", bundle: .module)
-                .font(theme.typography.caption)
-                .foregroundStyle(theme.colors.secondary)
-                .frame(width: 52, alignment: .leading)
-
-            Slider(value: hueBinding, in: 0...360)
-                .background {
-                    Capsule()
-                        .fill(LinearGradient(stops: hueStops, startPoint: .leading, endPoint: .trailing))
-                        .frame(height: 6)
-                }
-                .accessibilityLabel(Text("Hue", bundle: .module))
+        return channelSlider(
+            Text("Hue", bundle: .module),
+            value: hueBinding,
+            scale: Self.hueScale,
+            onEditingChanged: { editing in
+                hueSession = editing ? (color, effectiveHue) : nil
+            },
+        ) {
+            Capsule().fill(LinearGradient(stops: hueStops, startPoint: layoutDirection == .rightToLeft ? .trailing : .leading, endPoint: layoutDirection == .rightToLeft ? .leading : .trailing))
         }
     }
 
     private var opacitySlider: some View {
-        let opacityBinding = Binding<Double>(
-            get: { color.alpha },
-            set: { updated in color = color.withAlpha(updated) },
-        )
-        return HStack(spacing: theme.spacing.xs) {
-            Text("Opacity", bundle: .module)
+        channelSlider(Text("Opacity", bundle: .module), value: Binding(get: { color.alpha }, set: { color = color.withAlpha($0) }), scale: Self.unitScale) {
+            ColorCheckerboard()
+                .overlay(
+                    LinearGradient(
+                        colors: [color.withAlpha(0).swiftUIColor, color.withAlpha(1).swiftUIColor],
+                        startPoint: layoutDirection == .rightToLeft ? .trailing : .leading,
+                        endPoint: layoutDirection == .rightToLeft ? .leading : .trailing,
+                    )
+                )
+                .clipShape(Capsule())
+        }
+    }
+
+    private func channelSlider<Track: View>(
+        _ label: Text,
+        value: Binding<Double>,
+        scale: NumericScale,
+        onEditingChanged: (@MainActor (Bool) -> Void)? = nil,
+        @ContentBuilder track: () -> Track,
+    ) -> some View {
+        HStack(spacing: theme.spacing.xs) {
+            label
                 .font(theme.typography.caption)
                 .foregroundStyle(theme.colors.secondary)
                 .frame(width: 52, alignment: .leading)
-
-            Slider(value: opacityBinding, in: 0...1)
-                .background {
-                    ColorCheckerboard()
-                        .overlay {
-                            LinearGradient(
-                                colors: [color.withAlpha(0).swiftUIColor, color.withAlpha(1).swiftUIColor],
-                                startPoint: .leading,
-                                endPoint: .trailing,
-                            )
-                        }
-                        .clipShape(Capsule())
-                        .frame(height: 6)
-                }
-                .accessibilityLabel(Text("Opacity", bundle: .module))
+            TrackSlider(mode: .single(value), scale: scale, track: track(), title: label, onEditingChanged: onEditingChanged)
         }
     }
 
     private var hexAndGamutRow: some View {
         HStack(spacing: theme.spacing.xs) {
             FieldControl(
-                LocalizedStringResource("Hex Color", bundle: #bundle),
+                LocalizedStringResource("Hex Color", bundle: .module),
                 text: $hexDraft,
                 mode: .plain(prompt: Text(verbatim: "#RRGGBB")),
                 validation: hexValidation,
@@ -315,24 +389,8 @@ public struct ColorEditor: View {
     }
 
     private var swatchStrip: some View {
-        HStack(spacing: theme.spacing.xs) {
-            ForEach(Array(swatches.enumerated()), id: \.offset) { _, swatch in
-                let isCurrent = color == swatch
-                Button {
-                    color = supportsOpacity ? swatch : swatch.withAlpha(1)
-                } label: {
-                    swatchPreview(color: swatch)
-                        .frame(width: 20, height: 20)
-                        .hairlineBorder(
-                            isCurrent ? theme.colors.accent : theme.colors.border,
-                            in: theme.radii.concentricShape(tier: .control),
-                            widthMultiplier: isCurrent ? 2 : 1,
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: swatch.hexString))
-                .accessibilityAddTraits(isCurrent ? .isSelected : [])
-            }
+        ColorSwatchStrip(swatches: swatches.map { swatch in .init(color: supportsOpacity ? swatch : swatch.withAlpha(1)) }, selected: .init(color: color), swatchSize: 20) { swatch in
+            color = supportsOpacity ? swatch.color : swatch.color.withAlpha(1)
         }
     }
 
@@ -346,18 +404,9 @@ public struct ColorEditor: View {
 
     // --- [ACTIONS]
 
-    private func updateLightnessChroma(at location: CGPoint) {
-        guard planeSize.width > 0, planeSize.height > 0 else { return }
-        let normalizedX = min(max(Double(location.x / planeSize.width), 0), 1)
-        let normalizedY = min(max(Double(location.y / planeSize.height), 0), 1)
-        let lightness = 1.0 - normalizedY
-        let chroma = normalizedX * maxChroma
-        color = PerceptualColor(
-            oklchLightness: lightness,
-            chroma: chroma,
-            hue: effectiveHue,
-            alpha: supportsOpacity ? color.alpha : 1,
-        ).gamutMapped(to: selectedGamut.gamut)
+    private func updatePlane(lightness: Double, chroma: Double) {
+        color = PerceptualColor(oklchLightness: lightness, chroma: chroma, hue: effectiveHue, alpha: supportsOpacity ? color.alpha : 1)
+            .gamutMapped(to: selectedGamut.gamut)
     }
 
     private func commitHexDraft() {
@@ -372,23 +421,13 @@ public struct ColorEditor: View {
         hexValidation = .valid
         color = supportsOpacity ? parsed : parsed.withAlpha(1)
     }
-
-    private func sampleScreenColor() {
-        guard !isSampling else { return }
-        isSampling = true
-        Task { @MainActor in
-            defer { isSampling = false }
-            let sampler = NSColorSampler()
-            guard let sampled = await sampler.sample(),
-                let perceptual = PerceptualColor(cgColor: sampled.cgColor)
-            else { return }
-            color = supportsOpacity ? perceptual : perceptual.withAlpha(1)
-        }
-    }
 }
 
 public struct ColorCheckerboard: View {
     public let tileSize: CGFloat
+    @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     public init(tileSize: CGFloat = 5) {
         self.tileSize = max(2, tileSize)
@@ -398,8 +437,9 @@ public struct ColorCheckerboard: View {
         Canvas { context, size in
             let cols = Int(ceil(size.width / tileSize))
             let rows = Int(ceil(size.height / tileSize))
-            let light = Color(white: 0.88)
-            let dark = Color(white: 0.68)
+            let palette = theme.colors.resolved(for: colorScheme, contrast: contrast)
+            let light = palette[.canvas].swiftUIColor
+            let dark = palette[.border].swiftUIColor
             for row in 0..<rows {
                 for col in 0..<cols {
                     let rect = CGRect(
@@ -413,5 +453,85 @@ public struct ColorCheckerboard: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+public struct ColorSwatchStrip: View {
+    public struct Swatch: Hashable, Sendable {
+        public let color: PerceptualColor
+        public let weight: Double?
+
+        public init(color: PerceptualColor, weight: Double? = nil) {
+            self.color = color
+            self.weight = weight
+        }
+    }
+
+    private let swatches: [Swatch]
+    private let selected: Swatch?
+    private let swatchSize: CGFloat
+    private let showsWeights: Bool
+    private let onSelect: (@MainActor (Swatch) -> Void)?
+
+    @Environment(\.theme) private var theme
+    @FocusState private var focusedSwatch: Int?
+
+    public init(swatches: [Swatch], selected: Swatch? = nil, swatchSize: CGFloat = 24, showsWeights: Bool = false, onSelect: (@MainActor (Swatch) -> Void)? = nil) {
+        self.swatches = swatches
+        self.selected = selected
+        self.swatchSize = swatchSize.isFinite ? max(12, swatchSize) : 24
+        self.showsWeights = showsWeights
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
+        HStack(spacing: theme.spacing.xs) {
+            ForEach(swatches.enumerated(), id: \.offset) { index, swatch in
+                if let onSelect {
+                    Button {
+                        onSelect(swatch)
+                    } label: {
+                        tile(swatch)
+                            .focusVisibleRing(isFocused: focusedSwatch == index)
+                    }
+                    .buttonStyle(.plain)
+                    .focused($focusedSwatch, equals: index)
+                    .focusEffectDisabled()
+                } else {
+                    tile(swatch)
+                }
+            }
+        }
+        .trackFocusModality()
+    }
+
+    private func tile(_ swatch: Swatch) -> some View {
+        let isSelected = selected == swatch
+        let shape = theme.radii.concentricShape(tier: .control)
+        let format = FloatingPointFormatStyle<Double>.Percent().precision(.fractionLength(0))
+        return VStack(spacing: theme.spacing.xs) {
+            ColorCheckerboard()
+                .overlay(swatch.color.swiftUIColor)
+                .overlay {
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(theme.typography.caption2.weight(.bold))
+                            .foregroundStyle(theme.colors.foreground(theme.colors.primary, on: AdaptiveColor(uniform: swatch.color)))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: swatchSize, height: swatchSize)
+                .clipShape(shape)
+                .hairlineBorder(isSelected ? theme.colors.accent : theme.colors.border, in: shape, widthMultiplier: isSelected ? 2 : 1)
+            if showsWeights, let weight = swatch.weight {
+                Text(weight, format: format)
+                    .font(theme.typography.caption2.monospacedDigit())
+                    .foregroundStyle(theme.colors.secondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: swatch.color.hexString))
+        .accessibilityValue(swatch.weight.map { Text($0, format: format) } ?? Text(verbatim: ""))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

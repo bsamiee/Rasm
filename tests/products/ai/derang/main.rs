@@ -52,8 +52,20 @@ enum TestError {
     ParsePid(#[from] ParseIntError),
     #[error(transparent)]
     Sysinfo(#[from] sysinfo::Error),
-    #[error("{0}")]
-    Missing(&'static str),
+    #[error("statement {statement} absent from {}", file.display())]
+    Statement { file: PathBuf, statement: &'static str },
+    #[error("evaluate result absent")]
+    EvaluateResult,
+    #[error("child stdin absent")]
+    ChildStdin,
+    #[error("child stdout absent")]
+    ChildStdout,
+    #[error("inspector address absent")]
+    InspectorAddress,
+    #[error("paced output line absent")]
+    PacedOutput,
+    #[error("session id absent")]
+    SessionId,
     #[error("{language}: closed server left processes: {left:?}")]
     Leftover { language: Language, left: NEVec<(Pid, Option<PathBuf>)> },
 }
@@ -121,7 +133,7 @@ impl Fixture {
 
     async fn location(&self) -> Result<String, TestError> {
         let text = fs_err::tokio::read_to_string(&self.file).await?;
-        let index = text.lines().position(|line| line.trim() == self.statement).ok_or(TestError::Missing("statement line"))?;
+        let index = text.lines().position(|line| line.trim() == self.statement).ok_or_else(|| TestError::Statement { file: self.file.clone(), statement: self.statement })?;
         Ok(format!("{}:{}", self.file.display(), index + 1))
     }
 }
@@ -146,7 +158,7 @@ impl Agent {
 
     async fn evaluated(&self, session: &str) -> Result<String, TestError> {
         let answer = self.call("evaluate", json!({ "session": session, "expression": "value * 10" })).await?;
-        answer.facts("result").first().copied().map(str::to_owned).ok_or(TestError::Missing("evaluate result"))
+        answer.facts("result").first().copied().map(str::to_owned).ok_or(TestError::EvaluateResult)
     }
 }
 
@@ -163,8 +175,8 @@ impl Paced {
         let mut command = Command::new(argv[0]);
         command.args(&argv[1..]).env("TMPDIR", folder).current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
         let mut child = command.spawn()?;
-        let stdin = child.stdin.take().ok_or(TestError::Missing("child stdin"))?;
-        let mut lines = BufReader::new(child.stdout.take().ok_or(TestError::Missing("child stdout"))?).lines();
+        let stdin = child.stdin.take().ok_or(TestError::ChildStdin)?;
+        let mut lines = BufReader::new(child.stdout.take().ok_or(TestError::ChildStdout)?).lines();
         let inspector = match fixture.language {
             Language::Javascript => Some(written(&mut lines).await?),
             Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift => None,
@@ -172,7 +184,7 @@ impl Paced {
         let pid = written(&mut lines).await?;
         let target = match inspector {
             None => json!({ "pid": pid.parse::<u32>()? }),
-            Some(url) => json!({ "address": url.split('/').nth(2).ok_or(TestError::Missing("inspector address"))? }),
+            Some(url) => json!({ "address": url.split('/').nth(2).ok_or(TestError::InspectorAddress)? }),
         };
         Ok(Self { child, stdin, lines, target })
     }
@@ -186,9 +198,7 @@ impl Paced {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn written(lines: &mut Lines<BufReader<ChildStdout>>) -> Result<String, TestError> {
-    time::timeout(Duration::from_mins(1), lines.next_line()).await??.ok_or(TestError::Missing("paced output line"))
-}
+async fn written(lines: &mut Lines<BufReader<ChildStdout>>) -> Result<String, TestError> { time::timeout(Duration::from_mins(1), lines.next_line()).await??.ok_or(TestError::PacedOutput) }
 
 async fn scoped(language: Language, test: impl AsyncFnOnce(&Path, &Fixture) -> Result<(), TestError>) -> Result<(), Scope> {
     const ENDING: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
@@ -221,7 +231,7 @@ async fn launched_program_stops_at_its_statement_continues_and_restarts(#[case] 
     scoped(language, async |folder, fixture| {
         let (agent, location) = (Agent::started(folder).await?, fixture.location().await?);
         let launched = agent.call("session", fixture.session("launch", json!({ "program": fixture.program, "cwd": folder, "wait_seconds": 60 }))).await?;
-        let session = launched.facts("session").first().copied().map(str::to_owned).ok_or(TestError::Missing("session id"))?;
+        let session = launched.facts("session").first().copied().map(str::to_owned).ok_or(TestError::SessionId)?;
         let stopped = |answer: &Answer| answer.facts("frame 0").contains(&location.as_str());
         assert!(stopped(&launched), "{location}:\n{}", launched.0);
         assert_eq!(agent.evaluated(&session).await?, "0", "the first pass counts from 0");
@@ -250,7 +260,7 @@ async fn attached_program_under_its_own_tmpdir_stops_and_runs_on_once_detached(#
     scoped(language, async |folder, fixture| {
         let (agent, location, mut paced) = (Agent::started(folder).await?, fixture.location().await?, Paced::started(fixture, folder).await?);
         let attached = agent.call("session", fixture.session("attach", paced.target.clone())).await?;
-        let session = attached.facts("session").first().copied().map(str::to_owned).ok_or(TestError::Missing("session id"))?;
+        let session = attached.facts("session").first().copied().map(str::to_owned).ok_or(TestError::SessionId)?;
         paced.step().await?;
         let stopped = agent.call("resume", json!({ "session": session, "action": "wait", "wait_seconds": 60 })).await?;
         assert!(stopped.facts("frame 0").contains(&location.as_str()), "{location}:\n{}", stopped.0);

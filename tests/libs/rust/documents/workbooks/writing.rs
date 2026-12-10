@@ -1,11 +1,12 @@
-use core::assert_matches;
+use core::{assert_matches, mem};
 
 use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Range, Reader as _};
 use jiff::{SignedDuration, civil};
 use proptest::prelude::*;
 use proptest::property_test;
 use rasm_workbooks::{Value, WorkbooksError, open, value, writing};
-use rust_xlsxwriter::Workbook;
+use rstest::rstest;
+use rust_xlsxwriter::{Workbook, XlsxError};
 
 use crate::Failure;
 
@@ -57,8 +58,7 @@ fn writing_block_refuses_overflowing_coordinates_and_keeps_sheet_unchanged_on_mi
 
     let mut book = Workbook::new();
     let sheet = book.add_worksheet();
-    assert_matches!(writing::block(sheet, (u32::MAX, 0), &overflow_block), Err(WorkbooksError::Coordinate { .. }));
-    assert_matches!(writing::block(sheet, (1_048_575, 0), &overflow_block), Err(WorkbooksError::Write { cell: (1_048_576, 0), .. }));
+    assert_matches!(writing::block(sheet, (u32::MAX, 0), &overflow_block), Err(WorkbooksError::Coordinate { cell: (4_294_967_296, 0), .. }));
 
     let mut invalid_block = Range::new((0, 0), (1, 0));
     invalid_block.set_value((0, 0), Data::String("should-not-commit".to_owned()));
@@ -69,7 +69,7 @@ fn writing_block_refuses_overflowing_coordinates_and_keeps_sheet_unchanged_on_mi
     assert_matches!(writing::block(atomic_sheet, (0, 0), &invalid_block), Err(WorkbooksError::Moment { cell: (1, 0), .. }));
     let mut reopened = open(atomic_book.save_to_buffer()?, None)?;
     let name = reopened.sheet_names().first().cloned().ok_or(Failure::Missing("sheet"))?;
-    assert!(reopened.worksheet_range(&name)?.is_empty(), "pre-validated mid-block failure must write zero cells");
+    assert_eq!(reopened.worksheet_range(&name)?, Range::empty());
     Ok(())
 }
 
@@ -84,35 +84,73 @@ fn cell_strategy() -> impl Strategy<Value = Data> {
 
 #[property_test]
 fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
-    #[strategy = 1_usize..5] height: usize,
-    #[strategy = 1_usize..5] width: usize,
+    #[strategy = 1_u32..5] height: u32,
+    #[strategy = 1_u32..5] width: u32,
     #[strategy = 0_u32..8] row_origin: u32,
     #[strategy = 0_u16..8] col_origin: u16,
-    #[strategy = prop::collection::vec(cell_strategy(), 25)] pool: Vec<Data>,
+    #[strategy = prop::collection::vec(cell_strategy(), 16)] pool: Vec<Data>,
 ) -> Result<(), TestCaseError> {
-    let mut block = Range::new((0, 0), (u32::try_from(height - 1).unwrap_or(0), u32::try_from(width - 1).unwrap_or(0)));
-    for row in 0..height {
-        for col in 0..width {
-            block.set_value((u32::try_from(row).unwrap_or(0), u32::try_from(col).unwrap_or(0)), pool[row * width + col].clone());
-        }
+    let cells = (0..height).flat_map(|row| (0..width).map(move |column| (row, column))).zip(&pool);
+    let mut block = Range::new((7, 9), (6 + height, 8 + width));
+    for ((row, column), cell) in cells.clone() {
+        block.set_value((7 + row, 9 + column), cell.clone());
     }
     let mut book = Workbook::new();
-    let sheet = book.add_worksheet();
-    writing::block(sheet, (row_origin, col_origin), &block).map_err(|error| TestCaseError::fail(error.to_string()))?;
+    writing::block(book.add_worksheet(), (row_origin, col_origin), &block).map_err(|error| TestCaseError::fail(error.to_string()))?;
     let bytes = book.save_to_buffer().map_err(|error| TestCaseError::fail(error.to_string()))?;
     let mut reopened = open(bytes, None).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let name = reopened.sheet_names().first().cloned().ok_or_else(|| TestCaseError::fail("missing sheet"))?;
-    let loaded = reopened.worksheet_range(&name).map_err(|error| TestCaseError::fail(error.to_string()))?;
-    for row in 0..height {
-        for col in 0..width {
-            let target = (row_origin + u32::try_from(row).unwrap_or(0), u32::from(col_origin) + u32::try_from(col).unwrap_or(0));
-            let got = loaded.get_value(target).ok_or_else(|| TestCaseError::fail(format!("missing cell {target:?}")))?;
-            match (&pool[row * width + col], got) {
-                (Data::Int(expected), Data::Float(actual)) => approx::assert_abs_diff_eq!(*actual, f64::from(i32::try_from(*expected).unwrap_or(0)), epsilon = 1e-9),
-                (Data::Float(expected), Data::Float(actual)) => approx::assert_abs_diff_eq!(*actual, *expected, epsilon = 1e-9),
-                (expected, actual) => prop_assert_eq!(actual, expected),
+    let loaded = reopened.worksheet_range_at(0).ok_or_else(|| TestCaseError::fail("missing sheet"))?.map_err(|error| TestCaseError::fail(error.to_string()))?;
+    for ((row, column), expected) in cells {
+        let target = (row_origin + row, u32::from(col_origin) + column);
+        let actual = loaded.get_value(target).ok_or_else(|| TestCaseError::fail(format!("missing cell ({}, {})", target.0, target.1)))?;
+        match (expected, actual) {
+            (Data::Int(expected), Data::Float(actual)) => {
+                let integer = i32::try_from(*expected).map_err(|error| TestCaseError::fail(error.to_string()))?;
+                prop_assert_eq!(actual.to_bits(), f64::from(integer).to_bits(), "cell ({}, {})", target.0, target.1);
             }
+            (Data::Float(expected), Data::Float(actual)) => prop_assert!((actual - expected).abs() < 1.0e-9, "cell ({}, {}): {} != {}", target.0, target.1, actual, expected),
+            (expected, actual) => prop_assert_eq!(actual, expected, "cell ({}, {})", target.0, target.1),
         }
     }
+    Ok(())
+}
+
+#[rstest]
+#[case::row((1_048_575, 3), (1, 0), (1_048_576, 3))]
+#[case::column((7, 16_383), (0, 1), (7, 16_384))]
+fn writing_block_does_not_commit_earlier_cells_when_later_cell_exceeds_excel_limits(#[case] origin: (u32, u16), #[case] end: (u32, u32), #[case] refused: (u32, u32)) -> Result<(), Failure> {
+    let mut block = Range::new((0, 0), end);
+    block.set_value((0, 0), Data::Int(9));
+    block.set_value(end, Data::Int(12));
+    let mut workbook = Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.write(origin.0, origin.1, "untouched")?;
+    assert_matches!(writing::block(sheet, origin, &block), Err(WorkbooksError::Write { cell, source: XlsxError::RowColumnLimitError }) if cell == refused);
+
+    let mut reopened = open(workbook.save_to_buffer()?, None)?;
+    let range = reopened.worksheet_range_at(0).ok_or(Failure::Missing("sheet"))??;
+    let at = (origin.0, u32::from(origin.1));
+    let mut expected = Range::new(at, at);
+    expected.set_value(at, Data::String("untouched".to_owned()));
+    assert_eq!(range, expected);
+    Ok(())
+}
+
+#[rstest]
+#[case::before_excel_epoch(Data::DateTimeIso("-000001-01-01T00:00:00".to_owned()), XlsxError::DateTimeRangeError(String::new()))]
+#[case::oversized_utf16(Data::String("😀".repeat(16_384)), XlsxError::MaxStringLengthExceeded)]
+fn writing_block_is_atomic_when_a_later_cell_is_not_encodable_in_excel(#[case] unsupported: Data, #[case] expected_error: XlsxError) -> Result<(), Failure> {
+    let mut block = Range::new((0, 0), (1, 0));
+    block.set_value((0, 0), Data::String("changed".to_owned()));
+    block.set_value((1, 0), unsupported);
+    let mut workbook = Workbook::new();
+    let sheet = workbook.add_worksheet();
+    sheet.write(2, 4, "original")?;
+    assert_matches!(writing::block(sheet, (2, 4), &block), Err(WorkbooksError::Write { cell: (3, 4), source }) if mem::discriminant(&source) == mem::discriminant(&expected_error));
+    let mut reopened = open(workbook.save_to_buffer()?, None)?;
+    let range = reopened.worksheet_range_at(0).ok_or(Failure::Missing("sheet"))??;
+    let mut expected = Range::new((2, 4), (2, 4));
+    expected.set_value((2, 4), Data::String("original".to_owned()));
+    assert_eq!(range, expected);
     Ok(())
 }

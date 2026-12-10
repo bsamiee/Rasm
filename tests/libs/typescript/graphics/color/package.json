@@ -6,6 +6,7 @@
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@rasm/color": "workspace:*",
+        "@texel/color": "catalog:",
         "@types/node": "catalog:",
         "color-space": "catalog:",
         "colorjs.io": "catalog:",

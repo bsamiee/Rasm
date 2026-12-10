@@ -1,5 +1,5 @@
-import { ops, PDF, PdfDict, PdfNumber, rgb } from '@libpdf/core';
 import { assert, describe, it } from '@effect/vitest';
+import { ops, PDF, PdfDict, PdfNumber, rgb } from '@libpdf/core';
 import { Comparison } from '@rasm/pdf/comparison';
 import { Inspection } from '@rasm/pdf/content/inspection';
 import { OptionalContent } from '@rasm/pdf/content/optional-content';
@@ -28,13 +28,13 @@ const buildPaintedPdf = Effect.promise(() => {
     return pdf.save();
 });
 
-const encodeTinyPng = Effect.sync(() => {
-    const pixmap = new Pixmap(ColorSpace.DeviceRGB, [0, 0, 20, 10], false);
-    pixmap.clear(180);
-    const png = pixmap.asPNG();
-    pixmap.destroy();
-    return png;
-});
+const encodeTinyPng = Document.acquire(() => new Pixmap(ColorSpace.DeviceRGB, [0, 0, 20, 10], false), 'test pixmap').pipe(
+    Effect.map((pixmap) => {
+        pixmap.clear(180);
+        return pixmap.asPNG();
+    }),
+    Effect.scoped,
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ describe('mupdf nullable strokeState patch guard and Inspection inventory', () =
         'accepts null strokeState in Path.getBounds and Text.getBounds for fill bounds vs expanded stroke bounds',
         Effect.fnUntraced(function* () {
             const mupdf = yield* Document.mupdf;
-            const path = new Path();
+            const path = yield* Document.acquire(() => new Path(), 'test path');
             path.moveTo(10, 20);
             path.lineTo(110, 20);
             path.lineTo(110, 70);
@@ -51,19 +51,17 @@ describe('mupdf nullable strokeState patch guard and Inspection inventory', () =
             path.closePath();
 
             const fillBounds = path.getBounds(null, Matrix.identity);
-            const strokeState = new StrokeState({ lineWidth: 10, miterLimit: 10 });
+            const strokeState = yield* Document.acquire(() => new StrokeState({ lineCap: 'Butt', lineJoin: 'Miter', lineWidth: 10, miterLimit: 10 }), 'test stroke state');
             const strokeBounds = path.getBounds(strokeState, Matrix.identity);
-            path.destroy();
 
             assert.deepStrictEqual(fillBounds, [10, 20, 110, 70]);
             assert.deepStrictEqual(strokeBounds, [5, 15, 115, 75]);
 
-            const text = new mupdf.Text();
-            const font = new Font('Helvetica');
+            const text = yield* Document.acquire(() => new mupdf.Text(), 'test text');
+            const font = yield* Document.acquire(() => new Font('Helvetica'), 'test font');
             text.showString(font, [12, 0, 0, -12, 50, 100], 'Hi');
             const textFillBounds = text.getBounds(null, Matrix.identity);
             const textStrokeBounds = text.getBounds(strokeState, Matrix.identity);
-            text.destroy();
 
             assert.isAbove(textFillBounds[2] - textFillBounds[0], 0);
             assert.isBelow(textStrokeBounds[0], textFillBounds[0]);
@@ -94,18 +92,8 @@ describe('mupdf nullable strokeState patch guard and Inspection inventory', () =
                         extGState.put('GSOverprint', doc.addObject({ Type: 'ExtGState', OP: true, op: true, OPM: 1 }));
                         resources.put('ExtGState', extGState);
                         const colorSpace = resources.get('ColorSpace').isDictionary() ? resources.get('ColorSpace') : doc.newDictionary();
-                        colorSpace.put('CSSpot', [
-                            doc.newName('Separation'),
-                            doc.newName('PantoneRed'),
-                            doc.newName('DeviceCMYK'),
-                            { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [0, 1, 1, 0], N: 1 },
-                        ]);
-                        colorSpace.put('CSAll', [
-                            doc.newName('Separation'),
-                            doc.newName('All'),
-                            doc.newName('DeviceCMYK'),
-                            { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [1, 1, 1, 1], N: 1 },
-                        ]);
+                        colorSpace.put('CSSpot', [doc.newName('Separation'), doc.newName('PantoneRed'), doc.newName('DeviceCMYK'), { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [0, 1, 1, 0], N: 1 }]);
+                        colorSpace.put('CSAll', [doc.newName('Separation'), doc.newName('All'), doc.newName('DeviceCMYK'), { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [1, 1, 1, 1], N: 1 }]);
                         resources.put('ColorSpace', colorSpace);
                     }),
                 ),
@@ -121,7 +109,11 @@ describe('mupdf nullable strokeState patch guard and Inspection inventory', () =
             assert.strictEqual(inv.hairlines(0.5).length, 1);
             const thinnestWidth = Option.map(inv.thinnest(), ({ width }) => width);
             assert.isTrue(Option.isSome(thinnestWidth));
-            assert.closeTo(Option.getOrElse(thinnestWidth, () => -1), 0.2, 1e-4);
+            assert.closeTo(
+                Option.getOrElse(thinnestWidth, () => -1),
+                0.2,
+                1e-4,
+            );
 
             assert.isTrue(inv.transparent());
             assert.closeTo(inv.transparency.alpha, 0.5, 1e-3);
@@ -154,19 +146,29 @@ describe('Raster colorspaces, premultiplied-to-straight LUT, and encoding', () =
         { colorSpace: 'CMYK' as const, alpha: false, components: 4 },
         { colorSpace: 'Lab' as const, alpha: false, components: 3 },
     ])(
-        'renders $colorSpace (alpha=$alpha) with $components components',
+        'renders $colorSpace (alpha=$alpha) with $components components at 144 DPI',
         Effect.fnUntraced(function* ({ colorSpace, alpha, components }) {
             const bytes = yield* Fixtures.singlePage('Color test', { width: 72, height: 72 });
             const info = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) => Raster.render({ document: doc, index: 0 }, { resolution: 72, colorSpace, alpha })),
-                Effect.map((pixmap) => ({
-                    width: pixmap.getWidth(),
-                    height: pixmap.getHeight(),
-                    components: pixmap.getNumberOfComponents(),
-                })),
+                Effect.flatMap((doc) => Raster.render({ document: doc, index: 0 }, { resolution: 144, colorSpace, alpha })),
+                Effect.flatMap((pixmap) =>
+                    Effect.acquireRelease(
+                        Effect.sync(() => pixmap.getColorSpace()),
+                        (space) => Effect.sync(() => space?.destroy()),
+                    ).pipe(
+                        Effect.map((space) => ({
+                            width: pixmap.getWidth(),
+                            height: pixmap.getHeight(),
+                            components: pixmap.getNumberOfComponents(),
+                            space: space?.getType(),
+                            alpha: pixmap.getAlpha() !== 0,
+                            resolution: [pixmap.getXResolution(), pixmap.getYResolution()],
+                        })),
+                    ),
+                ),
                 Effect.scoped,
             );
-            assert.deepStrictEqual(info, { width: 72, height: 72, components });
+            assert.deepStrictEqual(info, { width: 144, height: 144, components, space: colorSpace, alpha, resolution: [144, 144] });
         }),
     );
 
@@ -234,23 +236,21 @@ describe('Text extraction, Geometric XY-cut ordering, and Layout.search', () => 
                     width: 600,
                     height: 300,
                     lines: [
-                        { text: 'RightColumnTop', x: 360, y: 220, size: 12 },
-                        { text: 'RightColumnBottom', x: 360, y: 190, size: 12 },
+                        { text: 'RightColumnTop', x: 360, y: 214, size: 12 },
+                        { text: 'RightColumnBottom', x: 360, y: 196, size: 12 },
                         { text: 'LeftColumnTop', x: 40, y: 220, size: 12 },
-                        { text: 'LeftColumnBottom', x: 40, y: 190, size: 12 },
+                        { text: 'LeftColumnBottom', x: 40, y: 202, size: 12 },
                     ],
                 },
             ]);
             const [contentLayout, geometricLayout] = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) =>
-                    Effect.all([Text.extract({ document: doc, index: 0 }, { order: 'Content' }), Text.extract({ document: doc, index: 0 }, { order: 'Geometric' })]),
-                ),
+                Effect.flatMap((doc) => Effect.all([Text.extract({ document: doc, index: 0 }, { order: 'Content' }), Text.extract({ document: doc, index: 0 }, { order: 'Geometric' })])),
                 Effect.scoped,
             );
             const contentText = contentLayout.text();
             const geometricText = geometricLayout.text();
-            assert.isBelow(contentText.indexOf('RightColumnTop'), contentText.indexOf('LeftColumnTop'));
-            assert.isBelow(geometricText.indexOf('LeftColumnTop'), geometricText.indexOf('RightColumnTop'));
+            assert.deepStrictEqual(contentText.match(/(?:Right|Left)Column(?:Top|Bottom)/gu), ['RightColumnTop', 'RightColumnBottom', 'LeftColumnTop', 'LeftColumnBottom']);
+            assert.deepStrictEqual(geometricText.match(/(?:Right|Left)Column(?:Top|Bottom)/gu), ['LeftColumnTop', 'LeftColumnBottom', 'RightColumnTop', 'RightColumnBottom']);
         }),
     );
 
@@ -369,8 +369,14 @@ describe('OptionalContent lifecycle and Comparison diffs', () => {
             );
 
             assert.deepStrictEqual(result.sameText, []);
+            assert.deepStrictEqual(
+                result.diffText.filter(Comparison.Change.guards.Replaced).map(({ before, after }) => ({
+                    before: before.map(({ page, words }) => ({ page, words: words.map(({ text }) => text) })),
+                    after: after.map(({ page, words }) => ({ page, words: words.map(({ text }) => text) })),
+                })),
+                [{ before: [{ page: 0, words: ['Beta'] }], after: [{ page: 0, words: ['Delta'] }] }],
+            );
             assert.strictEqual(result.diffText.length, 1);
-            assert.strictEqual(result.diffText[0]?._tag, 'Replaced');
 
             const samePage = result.samePixels.find(Comparison.PageDifference.guards.Compared);
             assert.isDefined(samePage);
@@ -400,8 +406,9 @@ describe('OptionalContent lifecycle and Comparison diffs', () => {
                     width: 200,
                     height: 100,
                     draw: (page) => {
-                        page.drawOperators([ops.beginMarkedContentProps('P', PdfDict.of({ MCID: PdfNumber.of(0) })), ops.endMarkedContent()]);
+                        page.drawOperators([ops.beginMarkedContentProps('P', PdfDict.of({ MCID: PdfNumber.of(0) }))]);
                         page.drawText('TaggedCheck', { x: 20, y: 50, size: 12, color: rgb(0, 0, 0) });
+                        page.drawOperators([ops.endMarkedContent()]);
                     },
                 },
             ]);

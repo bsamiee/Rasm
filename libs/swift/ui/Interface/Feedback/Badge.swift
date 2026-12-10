@@ -14,25 +14,15 @@ public enum BadgeTone: Hashable, Sendable {
     case destructive
     case custom(AdaptiveColor)
 
-    func adaptiveColor(in palette: Palette) -> AdaptiveColor {
+    func traits(in palette: Palette) -> (color: AdaptiveColor, symbol: String?) {
         switch self {
-            case .neutral: palette.secondary
-            case .accent: palette.accent
-            case .info: palette.info
-            case .success: palette.success
-            case .warning: palette.warning
-            case .destructive: palette.destructive
-            case .custom(let color): color
-        }
-    }
-
-    var differentiationSymbol: String? {
-        switch self {
-            case .neutral, .accent, .custom: nil
-            case .info: "info.circle.fill"
-            case .success: "checkmark.circle.fill"
-            case .warning: "exclamationmark.triangle.fill"
-            case .destructive: "xmark.octagon.fill"
+            case .neutral: (palette.secondary, nil)
+            case .accent: (palette.accent, nil)
+            case .info: (palette.info, "info.circle.fill")
+            case .success: (palette.success, "checkmark.circle.fill")
+            case .warning: (palette.warning, "exclamationmark.triangle.fill")
+            case .destructive: (palette.destructive, "xmark.octagon.fill")
+            case .custom(let color): (color, nil)
         }
     }
 }
@@ -82,14 +72,23 @@ public struct Badge<Leading: View, Trailing: View>: View {
     }
 
     public var body: some View {
-        let baseColor = tone.adaptiveColor(in: theme.colors)
+        let (baseColor, symbol) = tone.traits(in: theme.colors)
         let metrics = sizeMetrics
         let shape = Capsule()
         let foreground = resolvedForeground(baseColor: baseColor)
 
         HStack(spacing: metrics.spacing) {
             if showsStatusDot {
-                statusMarker(color: baseColor, diameter: metrics.dotSize)
+                Group {
+                    if differentiateWithoutColor, let symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: metrics.dotSize + 3))
+                            .foregroundStyle(baseColor)
+                    } else {
+                        Circle().fill(baseColor).frame(width: metrics.dotSize, height: metrics.dotSize)
+                    }
+                }
+                .accessibilityHidden(true)
             }
             leading
             title
@@ -110,9 +109,15 @@ public struct Badge<Leading: View, Trailing: View>: View {
         .opacity(isEnabled ? 1.0 : 0.45)
         .padding(.horizontal, metrics.horizontalPadding)
         .padding(.vertical, metrics.verticalPadding)
-        .background { backgroundFill(baseColor: baseColor, shape: shape) }
+        .background {
+            switch appearance {
+                case .filled: shape.fill(baseColor)
+                case .subtle: shape.fill(subtleWash)
+                case .outline: Color.clear
+                case .glass: Color.clear.surface(.control(interactivity: .passive), in: shape)
+            }
+        }
         .hairlineBorder(borderStyle(baseColor: baseColor), in: shape, widthMultiplier: borderMultiplier)
-        .modifier(BadgeGlassModifier(enabled: appearance == .glass, shape: shape))
         .selectionCue(isSelected, in: shape)
         .accessibilityElement(children: onRemove == nil ? .combine : .contain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -128,24 +133,12 @@ public struct Badge<Leading: View, Trailing: View>: View {
         }
     }
 
-    private func resolvedForeground(baseColor: AdaptiveColor) -> AnyShapeStyle {
+    private func resolvedForeground(baseColor: AdaptiveColor) -> SwiftUI.Color {
         switch appearance {
             case .filled:
-                AnyShapeStyle(theme.colors.foreground(theme.colors.primary, on: baseColor))
+                SwiftUI.Color(theme.colors.foreground(theme.colors.primary, on: baseColor))
             case .subtle, .outline, .glass:
-                AnyShapeStyle(tone == .neutral ? theme.colors.primary : baseColor)
-        }
-    }
-
-    @ViewBuilder
-    private func backgroundFill(baseColor: AdaptiveColor, shape: Capsule) -> some View {
-        switch appearance {
-            case .filled:
-                shape.fill(baseColor)
-            case .subtle:
-                shape.fill(subtleWash)
-            case .outline, .glass:
-                Color.clear
+                (tone == .neutral ? theme.colors.primary : baseColor).swiftUIColor
         }
     }
 
@@ -171,38 +164,10 @@ public struct Badge<Leading: View, Trailing: View>: View {
     }
 
     private var borderMultiplier: CGFloat {
-        switch (appearance, differentiateWithoutColor) {
-            case (.outline, _): 1.25
-            case (.subtle, true): 1.0
-            case (.subtle, false), (.filled, _), (.glass, _): 0.0
-        }
-    }
-
-    @ViewBuilder
-    private func statusMarker(color: AdaptiveColor, diameter: CGFloat) -> some View {
-        if differentiateWithoutColor, let symbol = tone.differentiationSymbol {
-            Image(systemName: symbol)
-                .font(.system(size: diameter + 3))
-                .foregroundStyle(color)
-                .accessibilityHidden(true)
-        } else {
-            Circle()
-                .fill(color)
-                .frame(width: diameter, height: diameter)
-                .accessibilityHidden(true)
-        }
-    }
-}
-
-private struct BadgeGlassModifier: ViewModifier {
-    let enabled: Bool
-    let shape: Capsule
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.surface(.control(isInteractive: false), in: shape)
-        } else {
-            content
+        switch (appearance, isSelected, differentiateWithoutColor) {
+            case (_, true, _), (.outline, false, _): 1.25
+            case (.subtle, false, true): 1.0
+            case (.subtle, false, false), (.filled, false, _), (.glass, false, _): 0.0
         }
     }
 }

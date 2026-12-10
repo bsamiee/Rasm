@@ -1,7 +1,6 @@
 internal import Algorithms
-internal import AppKit
 internal import Appearance
-internal import Foundation
+internal import Darwin
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -44,7 +43,6 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
     private let onSelect: @MainActor (ID) -> Void
 
     @Environment(\.theme) private var theme
-    @Environment(\.layoutDirection) private var layoutDirection
 
     public init(
         _ items: [BreadcrumbItem<ID>],
@@ -66,160 +64,114 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
     }
 
     private func crumbView(_ item: BreadcrumbItem<ID>, isCurrent: Bool) -> some View {
-        HStack(spacing: theme.spacing.xs) {
-            if item.siblings.count > 1 {
-                BreadcrumbJumpButton(
-                    selectedID: item.id,
-                    options: item.siblings,
-                    isCurrent: isCurrent,
-                    onSelect: onSelect,
-                )
+        let siblings =
+            item.siblings.contains { sibling in sibling.id == item.id }
+            ? item.siblings
+            : [BreadcrumbOption(id: item.id, title: item.title, systemImage: item.systemImage)] + item.siblings
+
+        return HStack(spacing: theme.spacing.xs) {
+            if siblings.count > 1 {
+                Menu {
+                    Picker(selection: Binding(get: { item.id }, set: onSelect)) {
+                        ForEach(siblings) { option in
+                            Group {
+                                if let symbol = option.systemImage {
+                                    Label(option.title, systemImage: symbol)
+                                } else {
+                                    Text(option.title)
+                                }
+                            }
+                            .tag(option.id)
+                        }
+                    } label: {
+                        Text(item.title)
+                    }
+                } label: {
+                    crumbLabel(item)
+                }
+                .menuStyle(.borderlessButton)
             } else {
                 Button {
                     onSelect(item.id)
                 } label: {
-                    HStack(spacing: theme.spacing.xxs) {
-                        if let systemImage = item.systemImage {
-                            Image(systemName: systemImage)
-                                .accessibilityHidden(true)
-                        }
-                        Text(item.title)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .font(isCurrent ? theme.typography.headline : theme.typography.callout)
-                    .foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary)
+                    crumbLabel(item)
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(isCurrent ? .isSelected : [])
             }
 
             if !isCurrent {
-                Image(systemName: layoutDirection == .rightToLeft ? "chevron.left" : "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(theme.typography.caption2)
                     .foregroundStyle(theme.colors.muted)
                     .accessibilityHidden(true)
             }
         }
+        .font(isCurrent ? theme.typography.headline : theme.typography.callout)
+        .foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+
+    private func crumbLabel(_ item: BreadcrumbItem<ID>) -> some View {
+        HStack(spacing: theme.spacing.xxs) {
+            if let systemImage = item.systemImage {
+                Image(systemName: systemImage)
+                    .accessibilityHidden(true)
+            }
+            Text(item.title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
     }
 }
 
 private struct BreadcrumbCompressionLayout: Layout {
-    struct CacheData: Sendable {
-        var idealSizes: [CGSize] = []
-    }
-
     let spacing: CGFloat
 
-    func makeCache(subviews: Subviews) -> CacheData {
-        CacheData(idealSizes: subviews.map { subview in subview.sizeThatFits(.unspecified) })
+    func makeCache(subviews: Subviews) -> [CGSize] {
+        subviews.map { subview in subview.sizeThatFits(.unspecified) }
     }
 
-    func updateCache(_ cache: inout CacheData, subviews: Subviews) {
-        cache.idealSizes = subviews.map { subview in subview.sizeThatFits(.unspecified) }
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache: inout [CGSize]) -> CGSize {
+        let (widths, gap) = allocation(availableWidth: proposal.width, idealWidths: cache.map(\.width))
+        return CGSize(width: widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * gap, height: cache.map(\.height).max() ?? 0)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize {
-        guard !subviews.isEmpty else { return .zero }
-        if cache.idealSizes.count != subviews.count {
-            updateCache(&cache, subviews: subviews)
-        }
-        let widths = allocatedWidths(availableWidth: proposal.width, idealWidths: cache.idealSizes.map(\.width))
-        let totalWidth = widths.reduce(0, +) + CGFloat(max(0, subviews.count - 1)) * spacing
-        let height = cache.idealSizes.reduce(CGFloat.zero) { tallest, size in max(tallest, size.height) }
-        return CGSize(width: totalWidth, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
-        guard !subviews.isEmpty else { return }
-        if cache.idealSizes.count != subviews.count {
-            updateCache(&cache, subviews: subviews)
-        }
-        let widths = allocatedWidths(availableWidth: proposal.width ?? bounds.width, idealWidths: cache.idealSizes.map(\.width))
-        let xPositions = widths.reductions(bounds.minX) { currentX, width in currentX + width + spacing }
-        for ((subview, width), currentX) in zip(zip(subviews, widths), xPositions) {
-            let fitted = subview.sizeThatFits(ProposedViewSize(width: width, height: bounds.height))
-            let yOffset = max(0, (bounds.height - fitted.height) * 0.5)
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
+        let (widths, gap) = allocation(availableWidth: bounds.width, idealWidths: cache.map(\.width))
+        let xPositions = widths.reductions(bounds.minX) { x, width in x + width + gap }
+        for ((subview, width), x) in zip(zip(subviews, widths), xPositions) {
             subview.place(
-                at: CGPoint(x: currentX, y: bounds.minY + yOffset),
-                anchor: .topLeading,
+                at: CGPoint(x: x, y: bounds.midY),
+                anchor: .leading,
                 proposal: ProposedViewSize(width: width, height: bounds.height),
             )
         }
     }
 
-    private func allocatedWidths(availableWidth: CGFloat?, idealWidths: [CGFloat]) -> [CGFloat] {
-        guard let availableWidth, availableWidth.isFinite, !idealWidths.isEmpty else { return idealWidths }
-        let totalSpacing = CGFloat(max(0, idealWidths.count - 1)) * spacing
-        let budget = max(0, availableWidth - totalSpacing)
+    private func allocation(availableWidth: CGFloat?, idealWidths: [CGFloat]) -> (widths: [CGFloat], gap: CGFloat) {
+        guard let availableWidth, availableWidth.isFinite, !idealWidths.isEmpty else { return (idealWidths, spacing) }
+        let gaps = CGFloat(max(0, idealWidths.count - 1))
+        let gap = gaps > 0 ? min(spacing, max(0, availableWidth) / gaps) : 0
+        let budget = max(0, availableWidth - gaps * gap)
         let idealTotal = idealWidths.reduce(0, +)
-        guard idealTotal > budget, idealTotal > 0 else { return idealWidths }
+        guard idealTotal > budget, idealTotal > 0 else { return (idealWidths, gap) }
 
         let count = idealWidths.count
         let scale = min(1, max(0, budget / idealTotal))
         let compressed: [CGFloat] = idealWidths.enumerated().map { index, width in
             let progress = count > 1 ? Double(index) / Double(count - 1) : 1.0
             let weight = pow(Double(scale), 5.0 * (1.0 - progress))
-            return max(24, width * CGFloat(weight))
+            return max(min(24, width), width * CGFloat(weight))
         }
         let compressedTotal = compressed.reduce(0, +)
-        guard compressedTotal > budget, compressedTotal > 0 else { return compressed }
-        let normalization = budget / compressedTotal
-        return compressed.map { width in width * normalization }
-    }
-}
-
-private struct BreadcrumbJumpButton<ID: Hashable & Sendable>: NSViewRepresentable {
-    @MainActor
-    final class Coordinator: NSObject {
-        var options: [BreadcrumbOption<ID>]
-        var onSelect: @MainActor (ID) -> Void
-
-        init(options: [BreadcrumbOption<ID>], onSelect: @escaping @MainActor (ID) -> Void) {
-            self.options = options
-            self.onSelect = onSelect
-        }
-
-        @objc func selectionChanged(_ sender: NSPopUpButton) {
-            let index = sender.indexOfSelectedItem
-            guard options.indices.contains(index) else { return }
-            onSelect(options[index].id)
-        }
-    }
-
-    let selectedID: ID
-    let options: [BreadcrumbOption<ID>]
-    let isCurrent: Bool
-    let onSelect: @MainActor (ID) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(options: options, onSelect: onSelect)
-    }
-
-    func makeNSView(context: Context) -> NSPopUpButton {
-        let button = NSPopUpButton(frame: .zero, pullsDown: false)
-        button.isBordered = false
-        button.controlSize = .small
-        button.target = context.coordinator
-        button.action = #selector(Coordinator.selectionChanged(_:))
-        sync(button, coordinator: context.coordinator)
-        return button
-    }
-
-    func updateNSView(_ button: NSPopUpButton, context: Context) {
-        sync(button, coordinator: context.coordinator)
-    }
-
-    private func sync(_ button: NSPopUpButton, coordinator: Coordinator) {
-        coordinator.options = options
-        coordinator.onSelect = onSelect
-        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: isCurrent ? .semibold : .regular)
-        button.removeAllItems()
-        for option in options {
-            button.addItem(withTitle: option.title)
-        }
-        if let selectedIndex = options.firstIndex(where: { option in option.id == selectedID }) {
-            button.selectItem(at: selectedIndex)
-        }
+        let widths =
+            if compressedTotal > budget {
+                compressed.map { $0 * budget / compressedTotal }
+            } else {
+                zip(compressed, idealWidths).map { width, ideal in
+                    width + (ideal - width) * (budget - compressedTotal) / (idealTotal - compressedTotal)
+                }
+            }
+        return (widths, gap)
     }
 }

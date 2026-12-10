@@ -196,7 +196,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
             .accessibilityElement(children: .combine)
             .accessibilityValue(
                 Text(
-                    "\(Text("\(offset + 1) of \(total)", bundle: .module)): \(Text(traits.label))",
+                    "\(Text("\(Text(offset + 1, format: .number)) of \(Text(total, format: .number))", bundle: .module)): \(Text(traits.label))",
                     bundle: .module,
                 )
             )

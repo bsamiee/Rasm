@@ -1,6 +1,6 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, ErrorReporter, Formatter, type LogLevel, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, String } from 'effect';
+import { Array, ErrorReporter, Formatter, Function, flow, type LogLevel, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,34 +9,19 @@ type CauseSchema = Schema.Codec<CauseValue, unknown>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CASES = {
-    NotOpen: {},
-    Absent: {},
-    Undelivered: {},
-    NoChangeSeen: {},
-    UnansweredMayHaveRun: {},
-    NoBackingStore: {},
-    FrontElsewhere: {},
-    AlreadyRunning: {},
-    Cancelled: {},
-    Ended: {},
-    Reported: { code: Schema.String, module: Schema.optionalKey(Schema.String) },
-} as const;
-const ACTIONABLE = Record.keys(CASES).filter((tag): tag is Exclude<keyof typeof CASES, 'Reported'> => tag !== 'Reported');
-const ACTIONABLE_BY_REASON: Record<string, (typeof ACTIONABLE)[number]> = Record.fromEntries(ACTIONABLE.map((tag) => [String.uncapitalize(tag), tag]));
-const SEVERITY = {
+const ACTIONABLE = {
     NotOpen: 'Info',
     Absent: 'Info',
-    NoChangeSeen: 'Info',
-    AlreadyRunning: 'Info',
-    Cancelled: 'Info',
     Undelivered: 'Warn',
+    NoChangeSeen: 'Info',
     UnansweredMayHaveRun: 'Warn',
     NoBackingStore: 'Warn',
     FrontElsewhere: 'Warn',
-    Reported: 'Warn',
+    AlreadyRunning: 'Info',
+    Cancelled: 'Info',
     Ended: 'Error',
-} as const satisfies Record<keyof typeof CASES, LogLevel.Severity>;
+} as const satisfies Record<string, LogLevel.Severity>;
+const ACTIONABLE_BY_REASON: Record<string, keyof typeof ACTIONABLE> = Record.mapEntries(ACTIONABLE, (_, tag) => [String.uncapitalize(tag), tag]);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -44,9 +29,9 @@ class ForeignError extends Schema.Error<ForeignError, { readonly brand: unique s
     domain: Schema.String,
     message: Schema.String,
     recoverySuggestion: Schema.optionalKey(Schema.String),
+    cause: Schema.optionalKey(Schema.Never).pipe(Schema.decodeTo(Schema.optionalKey(Schema.Unknown), { decode: SchemaGetter.passthroughSubtype(), encode: SchemaGetter.omit() })),
 }) {
-    static readonly of = ({ name, message, recoverySuggestion, cause }: { readonly name: string; readonly message: string; readonly recoverySuggestion?: string; readonly cause?: CauseValue }): ForeignError =>
-        attachCause(ForeignError.make({ domain: name, message, ...(recoverySuggestion === undefined ? {} : { recoverySuggestion }) }), cause);
+    static readonly of = ({ name, ...fields }: Pick<ForeignError, 'name' | 'message' | 'recoverySuggestion' | 'cause'>): ForeignError => ForeignError.make({ domain: name, ...fields });
 
     override get name(): string {
         return this.domain;
@@ -54,140 +39,105 @@ class ForeignError extends Schema.Error<ForeignError, { readonly brand: unique s
 }
 
 class AutomationError extends Schema.TaggedError<AutomationError, { readonly brand: unique symbol }>()('AutomationError', {
-    ...ReasonError.schemaFields(CASES),
-    reason: ReasonError.schemaFields(CASES).reason.pipe(Schema.check(Schema.makeFilter((reason) => !(reason._tag === 'Reported' && ((reason.module === undefined && Record.has(ACTIONABLE_BY_REASON, reason.code)) || reason.module === 'AutomationError')), { expected: 'non-colliding AutomationError reason' }))),
+    ...Struct.evolve(ReasonError.schemaFields({ ...Record.map(ACTIONABLE, () => ({})), Reported: { code: Schema.String, module: Schema.optionalKey(Schema.String) } }), {
+        reason: (reason) => reason.check(Schema.makeFilter(reason.matchOrElse({ Reported: ({ code, module }) => (module === undefined ? !Record.has(ACTIONABLE_BY_REASON, code) : module !== 'AutomationError') }, Function.constTrue), { expected: 'non-colliding AutomationError reason' })),
+    }),
+    ...Struct.pick(ForeignError.fields, ['recoverySuggestion', 'cause']),
     values: Schema.Array(Schema.String),
-    recoverySuggestion: Schema.optionalKey(Schema.String),
 }) {
     // --- [CONSTRUCTORS]
 
     static readonly of = (
         reason: AutomationError['reason'],
         subject: string,
-        options?: {
-            readonly values?: readonly string[];
-            readonly recoverySuggestion?: string;
-            readonly cause?: unknown;
-            readonly message?: string;
-        },
-    ): AutomationError =>
-        attachCause(
-            AutomationError.make({
-                reason,
-                subject,
-                values: options?.values ?? [],
-                ...(options?.recoverySuggestion === undefined ? {} : { recoverySuggestion: options.recoverySuggestion }),
-                message: options?.message ?? [subject, String.noCase(reason._tag === 'Reported' ? reason.code : reason._tag), ...(options?.values !== undefined && Array.isReadonlyArrayNonEmpty(options.values) ? [options.values.join(', ')] : [])].join(' '),
-            }),
-            options?.cause,
+        { values = [], message = [subject, String.noCase(reason._tag === 'Reported' ? reason.code : reason._tag), ...Array.match(values, { onEmpty: Array.empty, onNonEmpty: (all) => [all.join(', ')] })].join(' '), ...rest }: Partial<Pick<AutomationError, 'values' | 'message' | 'recoverySuggestion' | 'cause'>> = {},
+    ): AutomationError => AutomationError.make({ reason, subject, values, message, ...rest });
+    static readonly normalize = (cause: unknown): CauseValue =>
+        Match.value(cause).pipe(
+            Match.when(Schema.is(AutomationError.Thrown), (error) => error),
+            Match.when(Predicate.isError, (error) =>
+                ForeignError.of({
+                    ...Record.map({ name: error.name, message: error.message }, (text: unknown) => (Predicate.isString(text) ? text : Formatter.format(text))),
+                    ...('recoverySuggestion' in error && Predicate.isString(error.recoverySuggestion) ? { recoverySuggestion: error.recoverySuggestion } : {}),
+                    ...('cause' in error ? { cause: error.cause } : {}),
+                }),
+            ),
+            Match.orElse((defect) => ForeignError.of({ name: 'Defect', message: Formatter.format(defect) })),
         );
-    static readonly normalize = (cause: unknown): CauseValue => normalizeCause(cause, 0);
 
     // --- [SCHEMAS]
 
-    static readonly #tag = AutomationError.fields._tag.schema.literal;
-    static readonly #makeStated = (causeSchema?: CauseSchema, causeDepth = 1) =>
-        Schema.Struct({
-            _tag: Schema.String.pipe(Schema.refine((tag): tag is string => tag !== 'SearchError', { expected: 'non-SearchError module tag' })),
-            subject: Schema.String,
+    static readonly #searchLeaf: Schema.Codec<SearchError, unknown> = Schema.Unknown.check(Schema.makeFilter(Predicate.not(Predicate.hasProperty('cause')), { expected: 'search error leaf without cause' })).pipe(Schema.decodeTo(SearchError));
+    static readonly #wire = (below?: CauseSchema) => {
+        const cause = UndefinedOr.match(below, {
+            onUndefined: () => ForeignError.fields.cause,
+            onDefined: (thrown) =>
+                Schema.optionalKey(thrown).pipe(
+                    Schema.decodeTo(Schema.optionalKey(Schema.Unknown), {
+                        decode: SchemaGetter.passthroughSubtype(),
+                        encode: SchemaGetter.transformOptional(flow(Option.filter(Predicate.isNotUndefined), Option.map(AutomationError.normalize))),
+                    }),
+                ),
+        });
+        const Stated = Schema.Struct({
+            ...AutomationError.fields,
+            _tag: Schema.String.check(Schema.makeFilter((tag) => tag !== SearchError.identifier, { expected: 'non-SearchError module tag' })),
             reason: Schema.String,
-            values: Schema.Array(Schema.String),
-            message: Schema.String,
-            recoverySuggestion: Schema.optionalKey(Schema.String),
-            cause: (causeSchema ?? Schema.Never).pipe(Schema.optionalKey),
+            cause,
         }).pipe(
-            Schema.decodeTo(
-                Schema.instanceOf(AutomationError),
-                SchemaTransformation.transform({
-                    decode: ({ _tag, subject, reason, values, message, recoverySuggestion, cause }) =>
-                        AutomationError.of(
-                            Option.match(_tag === AutomationError.#tag ? Record.get(ACTIONABLE_BY_REASON, reason) : Option.none(), {
-                                onSome: (matched) => ({ _tag: matched }),
-                                onNone: () => ({ _tag: 'Reported', code: reason, ...(_tag === AutomationError.#tag ? {} : { module: _tag }) }),
-                            }),
-                            subject,
-                            {
-                                values,
-                                message,
-                                ...(recoverySuggestion === undefined ? {} : { recoverySuggestion }),
-                                ...(cause === undefined ? {} : { cause }),
-                            },
-                        ),
-                    encode: ({ reason, subject, values, message, recoverySuggestion, cause }) => ({
-                        _tag: reason._tag === 'Reported' && reason.module !== undefined ? reason.module : AutomationError.#tag,
-                        subject,
-                        reason: reason._tag === 'Reported' ? reason.code : String.uncapitalize(reason._tag),
-                        values,
-                        message,
-                        ...(recoverySuggestion === undefined ? {} : { recoverySuggestion }),
-                        ...(causeSchema !== undefined && cause !== undefined ? { cause: normalizeCause(cause, causeDepth) } : {}),
+            Schema.decodeTo(Schema.instanceOf(AutomationError), {
+                decode: SchemaGetter.transform(({ _tag, reason, ...fields }) =>
+                    AutomationError.make({
+                        ...fields,
+                        reason: _tag === AutomationError.identifier ? Option.match(Record.get(ACTIONABLE_BY_REASON, reason), { onNone: () => ({ _tag: 'Reported', code: reason }), onSome: (known) => ({ _tag: known }) }) : { _tag: 'Reported', code: reason, module: _tag },
                     }),
-                }),
-            ),
+                ),
+                encode: SchemaGetter.transform((error) => ({
+                    ...Struct.pick(error, ['subject', 'values', 'recoverySuggestion']),
+                    message: error.message,
+                    cause: error.cause,
+                    ...AutomationError.fields.reason.matchOrElse(error.reason, { Reported: ({ code, module = AutomationError.identifier }) => ({ _tag: module, reason: code }) }, ({ _tag }) => ({ _tag: AutomationError.identifier, reason: String.uncapitalize(_tag) })),
+                })),
+            }),
         );
-    static readonly #makeForeign = (causeSchema?: CauseSchema, causeDepth = 1) =>
-        Schema.Unknown.pipe(
-            Schema.refine((input): input is unknown => !(Predicate.isObject(input) && Record.has(input, '_tag')), { expected: 'foreign error without _tag' }),
-            Schema.decodeTo(
-                Schema.Struct({
-                    name: Schema.String,
-                    message: Schema.String,
-                    recoverySuggestion: Schema.optionalKey(Schema.String),
-                    cause: (causeSchema ?? Schema.Never).pipe(Schema.optionalKey),
-                }),
-            ),
-            Schema.decodeTo(
-                Schema.instanceOf(ForeignError),
-                SchemaTransformation.transform({
-                    decode: ForeignError.of,
-                    encode: ({ domain, message, recoverySuggestion, cause }) => ({
-                        name: domain,
-                        message,
-                        ...(recoverySuggestion === undefined ? {} : { recoverySuggestion }),
-                        ...(causeSchema !== undefined && cause !== undefined ? { cause: normalizeCause(cause, causeDepth) } : {}),
-                    }),
-                }),
-            ),
+        const Foreign = Schema.Unknown.check(Schema.makeFilter(Predicate.not(Predicate.hasProperty('_tag')), { expected: 'foreign error without _tag' })).pipe(
+            Schema.decodeTo(Schema.Struct({ ...Struct.renameKeys(ForeignError.fields, { domain: 'name' }), cause })),
+            Schema.decodeTo(Schema.instanceOf(ForeignError), {
+                decode: SchemaGetter.transform(ForeignError.of),
+                encode: SchemaGetter.transform((error) => ({ ...Struct.pick(error, ['recoverySuggestion']), name: error.domain, message: error.message, cause: error.cause })),
+            }),
         );
-    static readonly #searchLeaf: Schema.Codec<SearchError, unknown> = Schema.Unknown.pipe(
-        Schema.refine((input): input is unknown => !(Predicate.isObject(input) && Record.has(input, 'cause')), { expected: 'search error leaf without cause' }),
-        Schema.decodeTo(SearchError),
-    );
-    static readonly #causeLeaf: CauseSchema = Schema.Union([AutomationError.#searchLeaf, AutomationError.#makeStated(), AutomationError.#makeForeign()]);
-    static readonly #causeNode: CauseSchema = Schema.Union([AutomationError.#searchLeaf, AutomationError.#makeStated(AutomationError.#causeLeaf, 2), AutomationError.#makeForeign(AutomationError.#causeLeaf, 2)]);
-    static readonly Stated = AutomationError.#makeStated(AutomationError.#causeNode, 1);
-    static readonly Foreign = AutomationError.#makeForeign(AutomationError.#causeNode, 1);
+        return { Stated, Foreign, Thrown: Schema.Union([AutomationError.#searchLeaf, Stated, Foreign]) };
+    };
+    static readonly #root = AutomationError.#wire(AutomationError.#wire(AutomationError.#wire().Thrown).Thrown);
+    static readonly Stated = AutomationError.#root.Stated;
+    static readonly Foreign = AutomationError.#root.Foreign;
     static readonly ForeignError = ForeignError;
-    static readonly Thrown: CauseSchema = Schema.Union([AutomationError.#searchLeaf, AutomationError.Stated, AutomationError.Foreign]);
-    static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], CauseValue>, unknown, A['DecodingServices'], A['EncodingServices']> & { readonly success: A } => {
-        const result = Schema.toType(Schema.Result(value, AutomationError.Thrown));
-        return Object.assign(
+    static readonly Thrown: CauseSchema = AutomationError.#root.Thrown;
+    static readonly Result = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], CauseValue>, unknown, A['DecodingServices'], A['EncodingServices']> & { readonly success: A } =>
+        Object.assign(
             Schema.Union([
                 Schema.Unknown.pipe(
                     Schema.refine(isErrorEnvelope, { expected: 'single-key $error envelope' }),
                     Schema.decodeTo(Schema.Struct({ $error: AutomationError.Thrown })),
-                    Schema.decodeTo(result, {
+                    Schema.decodeTo(Schema.toType(Schema.Result(Schema.Never, AutomationError.Thrown)), {
                         decode: SchemaGetter.transform(({ $error }) => Result.fail($error)),
-                        encode: SchemaGetter.transformEffect((held, options) => Result.match(held, { onFailure: ($error) => Effect.succeed({ $error }), onSuccess: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'failure result' }, held, options)) })),
+                        encode: SchemaGetter.transform((failed) => ({ $error: Result.merge(failed) })),
                     }),
                 ),
                 Schema.toEncoded(value).pipe(
                     Schema.refine((candidate): candidate is A['Encoded'] => !isErrorEnvelope(candidate), { expected: 'non-$error encoded value' }),
                     Schema.decodeTo(value),
-                    Schema.decodeTo(result, {
-                        decode: SchemaGetter.transform(Result.succeed),
-                        encode: SchemaGetter.transformEffect((held, options) => Result.match(held, { onSuccess: Effect.succeed, onFailure: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'success result' }, held, options)) })),
-                    }),
+                    Schema.decodeTo(Schema.toType(Schema.Result(value, Schema.Never)), { decode: SchemaGetter.transform(Result.succeed), encode: SchemaGetter.transform(Result.merge) }),
                 ),
             ]),
             { success: value },
         );
-    };
 
     // --- [REPORTING]
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
-        return SEVERITY[this.reason._tag];
+        return this.reason._tag === 'Reported' ? 'Warn' : ACTIONABLE[this.reason._tag];
     }
 
     override get [ErrorReporter.ignore](): boolean {
@@ -202,27 +152,6 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isErrorEnvelope = (input: unknown): input is { readonly $error: unknown } => Predicate.isObject(input) && Record.keys(input).length === 1 && Record.has(input, '$error');
-
-const readErrorText = (value: unknown) => (Predicate.isString(value) ? value : Formatter.format(value));
-
-const attachCause = <E extends Error>(error: E, cause: unknown): E => (cause === undefined ? error : Object.defineProperty(error, 'cause', { value: cause, configurable: true, writable: true }));
-
-const normalizeCause = (cause: unknown, depth: number): CauseValue =>
-    Match.value(cause).pipe(
-        Match.when(Schema.is(AutomationError), (error) => error),
-        Match.when(Schema.is(SearchError), (error) => error),
-        Match.when(Schema.is(ForeignError), (error) => error),
-        Match.when(Error.isError, (error) => {
-            const recoverySuggestion = 'recoverySuggestion' in error && Predicate.isString(error.recoverySuggestion) ? error.recoverySuggestion : undefined;
-            return ForeignError.of({
-                name: readErrorText(error.name),
-                message: readErrorText(error.message),
-                ...(recoverySuggestion === undefined ? {} : { recoverySuggestion }),
-                ...(depth < 2 && error.cause !== undefined ? { cause: normalizeCause(error.cause, depth + 1) } : {}),
-            });
-        }),
-        Match.orElse((defect) => ForeignError.of({ name: 'Defect', message: Formatter.format(defect) })),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

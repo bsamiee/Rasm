@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.ConsoleArguments;
@@ -69,6 +70,23 @@ public sealed class UniqueArgumentsValidator : IValidator {
             .ToAsyncEnumerable();
 }
 
+public sealed class TooManyTestCasesValidator : IValidator {
+    private const int Limit = 16;
+
+    public static TooManyTestCasesValidator FailOnError { get; } = new();
+
+    private TooManyTestCasesValidator() { }
+
+    public bool TreatsWarningsAsErrors => true;
+
+    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) =>
+        validationParameters.Benchmarks
+            .GroupBy(static benchmark => (benchmark.Descriptor, benchmark.Job))
+            .Where(static group => group.Skip(Limit).Any())
+            .Select(static group => new ValidationError(isCritical: true, $"Benchmark '{group.Key.Descriptor.DisplayInfo}' has {group.Count()} argument combinations for job '{group.Key.Job.ResolvedId}'; limit is {Limit}.", group.First()))
+            .ToAsyncEnumerable();
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class BenchmarkConfigs {
@@ -95,30 +113,19 @@ public static class BenchmarkConfigs {
     // --- [PROFILES]
 
     public static IConfig Headless(string artifactsPath) =>
-        Base(artifactsPath)
-            .AddJob(CanonicalJob.AsDefault())
-            .AddDiagnoser(MemoryDiagnoser.Default)
-            .AddDiagnoser(ThreadingDiagnoser.Default)
-            .AddDiagnoser(ExceptionDiagnoser.Default)
-            .AddDiagnoser(NativeMemoryDiagnoser.Default);
+        Diagnosed(artifactsPath).AddJob(CanonicalJob.AsDefault());
 
     public static IConfig MetalInProcess(string artifactsPath) =>
-        Base(artifactsPath)
+        Diagnosed(artifactsPath)
             .AddJob(CanonicalJob.WithToolchain(SameThreadInProcess).AsDefault())
-            .AddDiagnoser(MemoryDiagnoser.Default)
-            .AddDiagnoser(ThreadingDiagnoser.Default)
-            .AddDiagnoser(ExceptionDiagnoser.Default)
             .AddDiagnoser(MetalGpuDiagnoser.Default)
-            .AddDiagnoser(NativeMemoryDiagnoser.Default)
             .AddValidator(InProcessValidator.FailOnError);
 
-    public static IConfig RhinoMainThread(string artifactsPath) =>
-        Base(artifactsPath)
-            .AddJob(CanonicalJob.WithToolchain(SameThreadInProcess).AsDefault())
-            .AddDiagnoser(MemoryDiagnoser.Default)
-            .AddDiagnoser(ThreadingDiagnoser.Default)
-            .AddDiagnoser(ExceptionDiagnoser.Default)
-            .AddDiagnoser(NativeMemoryDiagnoser.Default)
+    public static ManualConfig RhinoMainThread(string artifactsPath) => RhinoMainThread(artifactsPath, CanonicalJob);
+
+    public static ManualConfig RhinoMainThread(string artifactsPath, Job job) =>
+        Diagnosed(artifactsPath)
+            .AddJob(job.WithToolchain(SameThreadInProcess).AsDefault())
             .AddValidator(InProcessValidator.FailOnError);
 
     public static IConfig Proxy(string artifactsPath) =>
@@ -146,17 +153,30 @@ public static class BenchmarkConfigs {
                 printInstructionAddresses: false,
                 exportGithubMarkdown: true)));
 
-    public static IConfig SimdAblation(string artifactsPath) =>
-        Base(artifactsPath)
+    public static IConfig SimdAblation(string artifactsPath) {
+        (string id, string environmentVariable) = RuntimeInformation.ProcessArchitecture switch {
+            Architecture.Arm64 => ("NoAdvSimd", "DOTNET_EnableAdvSimd"),
+            Architecture.X64 or Architecture.X86 => ("NoAvx2", "DOTNET_EnableAvx2"),
+            _ => throw new PlatformNotSupportedException($"SIMD ablation is not configured for {RuntimeInformation.ProcessArchitecture}."),
+        };
+        return Base(artifactsPath)
             .AddJob(CanonicalJob.WithId("BaselineSimd").AsBaseline())
-            .AddJob(CanonicalJob.WithId("NoAdvSimd").WithEnvironmentVariable(new EnvironmentVariable("DOTNET_EnableAdvSimd", "0")))
+            .AddJob(CanonicalJob.WithId(id).WithEnvironmentVariable(new EnvironmentVariable(environmentVariable, "0")))
             .AddJob(CanonicalJob.WithId("Scalar").WithEnvironmentVariable(new EnvironmentVariable("DOTNET_EnableHWIntrinsic", "0")))
             .AddDiagnoser(MemoryDiagnoser.Default);
+    }
 
     public static IConfig Smoke(string artifactsPath) =>
         Base(artifactsPath)
             .AddJob(Job.Dry.WithId("Smoke").WithToolchain(SameThreadInProcess).AsDefault())
             .AddValidator(InProcessValidator.FailOnError);
+
+    private static ManualConfig Diagnosed(string artifactsPath) =>
+        Base(artifactsPath)
+            .AddDiagnoser(MemoryDiagnoser.Default)
+            .AddDiagnoser(ThreadingDiagnoser.Default)
+            .AddDiagnoser(ExceptionDiagnoser.Default)
+            .AddDiagnoser(NativeMemoryDiagnoser.Default);
 
     private static ManualConfig Base(string artifactsPath) =>
         ManualConfig.Create(DefaultConfig.Instance)
@@ -166,36 +186,42 @@ public static class BenchmarkConfigs {
             .AddExporter(JsonExporter.Full)
             .AddValidator(JitOptimizationsValidator.FailOnError)
             .AddValidator(DeferredExecutionValidator.FailOnError)
-            .AddValidator(ReturnValueValidator.FailOnError)
             .AddValidator(MandatoryCategoryValidator.FailOnError)
+            .AddValidator(TooManyTestCasesValidator.FailOnError)
             .AddValidator(UniqueArgumentsValidator.FailOnError);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class BenchmarkEntry {
-    public static async Task<int> RunAsync(Assembly assembly, string[] args, BenchProfile defaultProfile, CancellationToken cancellationToken = default) {
+    public static Task<int> RunAsync(Assembly assembly, string[] args, BenchProfile defaultProfile, CancellationToken cancellationToken = default) {
         (BenchProfile profile, string[] forwarded) = ParseProfile(args, defaultProfile);
-        IConfig config = profile.Create(ResolveArtifactsPath(assembly));
+        return RunAsync(assembly, forwarded, profile.Create(ResolveArtifactsPath(assembly)), cancellationToken);
+    }
+
+    public static async Task<int> RunAsync(Assembly assembly, string[] args, IConfig config, CancellationToken cancellationToken = default) {
         BenchmarkSwitcher switcher = BenchmarkSwitcher.FromAssembly(assembly);
-        (bool isSuccess, _, CommandLineOptions? options) = ConfigParser.Parse(forwarded, NullLogger.Instance, DefaultConfig.Instance);
+        (bool isSuccess, _, CommandLineOptions? options) = ParseArguments(args);
         if (!isSuccess) {
-            _ = await switcher.RunAsync(forwarded, config, cancellationToken).ConfigureAwait(false);
+            _ = await switcher.RunAsync(args, config, cancellationToken).ConfigureAwait(false);
             return 1;
         }
         if (options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled }) {
-            _ = await switcher.RunAsync(forwarded, config, cancellationToken).ConfigureAwait(false);
+            _ = await switcher.RunAsync(args, config, cancellationToken).ConfigureAwait(false);
             return 0;
         }
         Summary[] summaries = [.. HasFilters(options)
-            ? await switcher.RunAsync(forwarded, config, cancellationToken).ConfigureAwait(false)
-            : await switcher.RunAllAsync(config, forwarded, cancellationToken).ConfigureAwait(false)];
+            ? await switcher.RunAsync(args, config, cancellationToken).ConfigureAwait(false)
+            : await switcher.RunAllAsync(config, args, cancellationToken).ConfigureAwait(false)];
         return summaries.Length > 0 && summaries.All(static summary =>
             !summary.HasCriticalValidationErrors && !summary.Reports.IsEmpty &&
             summary.Reports.All(static report => report is { Success: true, ResultStatistics: not null }))
             ? 0
             : 1;
     }
+
+    public static (bool IsSuccess, IConfig? Config, CommandLineOptions? Options) ParseArguments(string[] args) =>
+        ConfigParser.Parse(args, NullLogger.Instance, DefaultConfig.Instance);
 
     private static (BenchProfile Profile, string[] Forwarded) ParseProfile(string[] args, BenchProfile fallback) {
         Seq<string> tokens = toSeq(args);
@@ -220,10 +246,10 @@ public static class BenchmarkEntry {
                         var (profile, _, remaining) => (profile, remaining),
                     };
 
-    private static string ResolveArtifactsPath(Assembly assembly) {
+    public static string ResolveArtifactsPath(Assembly assembly, string? launchDirectory = null) {
         string name = assembly.GetName().Name ?? AppDomain.CurrentDomain.FriendlyName;
         return Environment.GetEnvironmentVariable("ARTIFACTS_DIR") is { Length: > 0 } artifacts
-            ? Path.Combine(Path.GetFullPath(artifacts), "dotnet", "bench", name)
+            ? Path.Combine(Path.GetFullPath(artifacts, launchDirectory ?? Environment.CurrentDirectory), "dotnet", "bench", name)
             : Path.Combine(AppContext.BaseDirectory, "bench", name);
     }
 

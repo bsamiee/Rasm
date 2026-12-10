@@ -2,7 +2,7 @@
 #error "tests/benchmarks/cpp/metal/denoise/main.mm requires Objective-C ARC (-fobjc-arc)"
 #endif
 
-#import <Metal/MTLBlitCommandEncoder.h>
+#import <Foundation/NSObject.h>
 #import <Metal/MTLBuffer.h>
 #import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLCommandQueue.h>
@@ -18,10 +18,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -36,13 +38,85 @@
 #include "bench/runner.hpp"
 #include "metal/bridge.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+using Command_buffers = std::vector<id<MTLCommandBuffer> _Nonnull>;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@interface RASMDenoiseTimingQueue : NSObject
+- (instancetype _Nonnull)initWithQueue:(id<MTLCommandQueue> _Nonnull)queue;
+- (id<MTLDevice> _Nonnull)device;
+- (id<MTLCommandBuffer> _Nullable)commandBuffer;
+- (id<MTLCommandBuffer> _Nullable)commandBufferWithDescriptor:(MTLCommandBufferDescriptor* _Nonnull)descriptor;
+- (id<MTLCommandBuffer> _Nullable)commandBufferWithUnretainedReferences;
+@property (nonatomic, readonly) id<MTLCommandQueue> _Nonnull underlyingQueue;
+@property (nonatomic, readonly) Command_buffers* _Nonnull commands;
+@end
+
+@implementation RASMDenoiseTimingQueue {
+    id<MTLCommandQueue> _underlyingQueue;
+    Command_buffers _commandStorage;
+}
+
+- (instancetype)initWithQueue:(id<MTLCommandQueue>)queue {
+    self = [super init];
+    if (self != nil) {
+        _underlyingQueue = queue;
+        _commands = &_commandStorage;
+    }
+    return self;
+}
+
+- (id<MTLDevice>)device {
+    return [[self underlyingQueue] device];
+}
+
+- (id<MTLCommandBuffer>)commandBuffer {
+    const id<MTLCommandBuffer> _Nullable command = [[self underlyingQueue] commandBuffer];
+    if (command != nil) {
+        [self commands]->push_back(static_cast<id<MTLCommandBuffer> _Nonnull>(command));
+    }
+    return command;
+}
+
+- (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor*)descriptor {
+    const id<MTLCommandBuffer> _Nullable command = [[self underlyingQueue] commandBufferWithDescriptor:descriptor];
+    if (command != nil) {
+        [self commands]->push_back(static_cast<id<MTLCommandBuffer> _Nonnull>(command));
+    }
+    return command;
+}
+
+- (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences {
+    const id<MTLCommandBuffer> _Nullable command = [[self underlyingQueue] commandBufferWithUnretainedReferences];
+    if (command != nil) {
+        [self commands]->push_back(static_cast<id<MTLCommandBuffer> _Nonnull>(command));
+    }
+    return command;
+}
+
+- (id)forwardingTargetForSelector:(SEL)selector {
+    return [[self underlyingQueue] respondsToSelector:selector] ? [self underlyingQueue] : [super forwardingTargetForSelector:selector];
+}
+
+- (BOOL)respondsToSelector:(SEL)selector {
+    return [super respondsToSelector:selector] || [[self underlyingQueue] respondsToSelector:selector];
+}
+
+- (BOOL)conformsToProtocol:(Protocol*)protocol {
+    return [super conformsToProtocol:protocol] || [[self underlyingQueue] conformsToProtocol:protocol];
+}
+
+@end
+
 namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::size_t channels_per_pixel = 4U;
 constexpr std::size_t pixel_stride_bytes = channels_per_pixel * sizeof(float);
-constexpr std::uint32_t scene_seed = 0x51A0'2026U;
+constexpr std::array<std::uint32_t, 2> scene_seeds{0x51A0'2026U, 0xA951'6C4BU};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -58,35 +132,24 @@ using Unique_error = std::unique_ptr<rasm_metal_error, Error_deleter>;
 using Unique_denoiser = std::unique_ptr<rasm_metal_denoiser, Denoiser_deleter>;
 
 struct Frame_buffers {
+    std::uint32_t width;
+    std::uint32_t height;
     std::vector<float> clean_hdr;
-    std::vector<float> noisy_hdr;
-    id<MTLBuffer> _Nonnull image;
+    id<MTLBuffer> _Nonnull color;
+    id<MTLBuffer> _Nonnull output;
     id<MTLBuffer> _Nonnull albedo;
     id<MTLBuffer> _Nonnull normal;
     double initial_mse{0.0};
 };
 
-struct Metal_host {
-    id<MTLDevice> _Nonnull device;
-    id<MTLCommandQueue> _Nonnull queue;
-    id<MTLBuffer> _Nonnull marker;
-};
-
-struct Denoise_fixture {
-    Metal_host host;
-    Unique_denoiser denoiser;
-};
-
-struct Warm_pipeline {
-    Metal_host host;
-    Frame_buffers scene;
-    oidn::DeviceRef device;
-    oidn::FilterRef filter;
-};
-
 struct Gpu_timing {
     double gpu_seconds{0.0};
     double kernel_seconds{0.0};
+};
+
+struct Denoise_timing {
+    double submit_seconds{0.0};
+    Gpu_timing gpu{};
 };
 
 struct Oracle_summary {
@@ -118,25 +181,23 @@ auto check_oidn(oidn::DeviceRef& device, std::string_view fallback) -> std::expe
 
 auto execute_request(rasm_metal_denoiser& denoiser, const rasm_metal_denoise_request& request, std::string_view fallback) -> std::expected<void, std::string> {
     Unique_error error{};
-    return checked_status(rasm_metal_denoiser_execute(&denoiser, &request, std::out_ptr(error)), error, fallback);
-}
-
-auto execute_pair(rasm_metal_denoiser& denoiser, const rasm_metal_denoise_request& first, const rasm_metal_denoise_request& second) -> std::expected<void, std::string> {
-    return execute_request(denoiser, first, "Frame A execute failed").and_then([&] { return execute_request(denoiser, second, "Frame B execute failed"); });
+    const auto status = rasm_metal_denoiser_execute(&denoiser, &request, std::out_ptr(error));
+    return checked_status(status, error, fallback);
 }
 
 auto sync_denoiser(rasm_metal_denoiser& denoiser, std::string_view fallback) -> std::expected<void, std::string> {
     Unique_error error{};
-    return checked_status(rasm_metal_denoiser_sync(&denoiser, std::out_ptr(error)), error, fallback);
+    const auto status = rasm_metal_denoiser_sync(&denoiser, std::out_ptr(error));
+    return checked_status(status, error, fallback);
 }
 
-auto make_request(const Frame_buffers& scene, std::uint32_t width, std::uint32_t height, rasm_metal_denoise_quality quality) noexcept -> rasm_metal_denoise_request {
+auto make_request(const Frame_buffers& scene, rasm_metal_denoise_quality quality) noexcept -> rasm_metal_denoise_request {
     return rasm_metal_denoise_request{
-        .image_buffer = (__bridge void*)scene.image,
+        .image_buffer = (__bridge void*)scene.output,
         .albedo_buffer = (__bridge void*)scene.albedo,
         .normal_buffer = (__bridge void*)scene.normal,
-        .width = width,
-        .height = height,
+        .width = scene.width,
+        .height = scene.height,
         .kind = rasm_metal_denoise_kind_beauty,
         .quality = quality,
         .flags = rasm_metal_denoise_flags_clean_aux,
@@ -155,48 +216,15 @@ auto buffer_const_floats(id<MTLBuffer> _Nonnull buffer, std::size_t count) noexc
 #pragma clang unsafe_buffer_usage end
 }
 
-auto make_metal_host() -> std::expected<Metal_host, std::string> {
+auto make_metal_host() -> std::expected<RASMDenoiseTimingQueue* _Nonnull, std::string> {
     const id<MTLDevice> _Nullable device = MTLCreateSystemDefaultDevice();
-    if (device == nil) {
-        return std::unexpected{std::string{"Metal device unavailable"}};
-    }
-    const auto active_device = static_cast<id<MTLDevice> _Nonnull>(device);
-    const id<MTLCommandQueue> _Nullable queue = [active_device newCommandQueue];
-    const id<MTLBuffer> _Nullable marker = [active_device newBufferWithLength:16U options:MTLResourceStorageModeShared];
-    if (queue == nil || marker == nil) {
-        return std::unexpected{std::string{"Metal command queue or marker unavailable"}};
-    }
-    return Metal_host{
-        .device = active_device,
-        .queue = static_cast<id<MTLCommandQueue> _Nonnull>(queue),
-        .marker = static_cast<id<MTLBuffer> _Nonnull>(marker),
-    };
+    const id<MTLCommandQueue> _Nullable queue = [device newCommandQueue];
+    return queue != nil ? std::expected<RASMDenoiseTimingQueue* _Nonnull, std::string>{[[RASMDenoiseTimingQueue alloc] initWithQueue:static_cast<id<MTLCommandQueue> _Nonnull>(queue)]}
+                        : std::unexpected{std::string{"Metal device or command queue unavailable"}};
 }
 
-auto commit_marker(id<MTLCommandQueue> _Nonnull queue, id<MTLBuffer> _Nonnull marker, std::uint8_t tag) -> std::expected<id<MTLCommandBuffer> _Nonnull, std::string> {
-    const id<MTLCommandBuffer> _Nullable command_buffer = [queue commandBuffer];
-    if (command_buffer == nil) {
-        return std::unexpected{std::string{"Failed to create Metal marker command buffer"}};
-    }
-    const auto active_cb = static_cast<id<MTLCommandBuffer> _Nonnull>(command_buffer);
-    const id<MTLBlitCommandEncoder> _Nullable blit = [active_cb blitCommandEncoder];
-    if (blit == nil) {
-        return std::unexpected{std::string{"Failed to create Metal marker blit encoder"}};
-    }
-    [blit fillBuffer:marker range:NSMakeRange(0U, 4U) value:tag];
-    [blit endEncoding];
-    [active_cb commit];
-    return active_cb;
-}
-
-auto wall_albedo(float uu) noexcept -> std::array<float, 3> {
-    if (uu < 0.22F) {
-        return {0.78F, 0.24F, 0.20F};
-    }
-    if (uu > 0.78F) {
-        return {0.22F, 0.74F, 0.30F};
-    }
-    return {0.68F, 0.66F, 0.62F};
+constexpr auto wall_albedo(float uu) noexcept -> std::array<float, 3> {
+    return uu < 0.22F ? std::array{0.78F, 0.24F, 0.20F} : uu > 0.78F ? std::array{0.22F, 0.74F, 0.30F} : std::array{0.68F, 0.66F, 0.62F};
 }
 
 auto synthesise_pixel(float uu, float vv, rasm::bench::Deterministic_lcg& lcg) noexcept -> Synthetic_pixel {
@@ -228,24 +256,26 @@ auto synthesise_pixel(float uu, float vv, rasm::bench::Deterministic_lcg& lcg) n
     };
 }
 
-auto make_scene_buffers(id<MTLDevice> _Nonnull device, std::size_t width, std::size_t height) -> std::expected<Frame_buffers, std::string> {
-    const std::size_t pixel_count = width * height;
+auto make_scene_buffers(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t height, std::uint32_t seed) -> std::expected<Frame_buffers, std::string> {
+    const std::size_t pixel_count = std::size_t{width} * height;
     const std::size_t float_count = pixel_count * channels_per_pixel;
     const std::size_t byte_count = pixel_count * pixel_stride_bytes;
-    const id<MTLBuffer> _Nullable image = [device newBufferWithLength:byte_count options:MTLResourceStorageModeShared];
+    const id<MTLBuffer> _Nullable color = [device newBufferWithLength:byte_count options:MTLResourceStorageModeShared];
+    const id<MTLBuffer> _Nullable output = [device newBufferWithLength:byte_count options:MTLResourceStorageModeShared];
     const id<MTLBuffer> _Nullable albedo = [device newBufferWithLength:byte_count options:MTLResourceStorageModeShared];
     const id<MTLBuffer> _Nullable normal = [device newBufferWithLength:byte_count options:MTLResourceStorageModeShared];
-    if (image == nil || albedo == nil || normal == nil) {
+    if (color == nil || output == nil || albedo == nil || normal == nil) {
         return std::unexpected{std::string{"Failed to allocate shared Metal HDR/AOV buffers"}};
     }
-    const auto active_image = static_cast<id<MTLBuffer> _Nonnull>(image);
+    const auto active_color = static_cast<id<MTLBuffer> _Nonnull>(color);
+    const auto active_output = static_cast<id<MTLBuffer> _Nonnull>(output);
     const auto active_albedo = static_cast<id<MTLBuffer> _Nonnull>(albedo);
     const auto active_normal = static_cast<id<MTLBuffer> _Nonnull>(normal);
     std::vector<float> clean_hdr(float_count);
-    std::vector<float> noisy_hdr(float_count);
+    const std::span<float> color_out = buffer_floats(active_color, float_count);
     const std::span<float> albedo_out = buffer_floats(active_albedo, float_count);
     const std::span<float> normal_out = buffer_floats(active_normal, float_count);
-    rasm::bench::Deterministic_lcg lcg{scene_seed ^ static_cast<std::uint32_t>((width * 31U) + height)};
+    rasm::bench::Deterministic_lcg lcg{seed ^ ((width * 31U) + height)};
     const float inv_w = width > 1U ? 1.0F / static_cast<float>(width - 1U) : 1.0F;
     const float inv_h = height > 1U ? 1.0F / static_cast<float>(height - 1U) : 1.0F;
     const double sq_err_sum = std::ranges::fold_left(std::views::indices(pixel_count), 0.0, [&](double acc, std::size_t pixel) noexcept {
@@ -256,76 +286,92 @@ auto make_scene_buffers(id<MTLDevice> _Nonnull device, std::size_t width, std::s
         const Synthetic_pixel sample = synthesise_pixel(uu, vv, lcg);
         const std::size_t base = pixel * channels_per_pixel;
         std::ranges::copy(sample.clean, std::span{clean_hdr}.subspan(base, channels_per_pixel).begin());
-        std::ranges::copy(sample.noisy, std::span{noisy_hdr}.subspan(base, channels_per_pixel).begin());
+        std::ranges::copy(sample.noisy, color_out.subspan(base, channels_per_pixel).begin());
         std::ranges::copy(sample.albedo, albedo_out.subspan(base, channels_per_pixel).begin());
         std::ranges::copy(sample.normal, normal_out.subspan(base, channels_per_pixel).begin());
         return acc + sample.sq_err;
     });
-    std::ranges::copy(noisy_hdr, buffer_floats(active_image, float_count).begin());
     return Frame_buffers{
+        .width = width,
+        .height = height,
         .clean_hdr = std::move(clean_hdr),
-        .noisy_hdr = std::move(noisy_hdr),
-        .image = active_image,
+        .color = active_color,
+        .output = active_output,
         .albedo = active_albedo,
         .normal = active_normal,
         .initial_mse = sq_err_sum / static_cast<double>(pixel_count * 3U),
     };
 }
 
-auto make_denoise_fixture() -> std::expected<Denoise_fixture, std::string> {
-    std::expected<Metal_host, std::string> host = make_metal_host();
-    if (!host) {
-        return std::unexpected{std::move(host.error())};
-    }
-    Unique_denoiser denoiser{};
-    Unique_error create_error{};
-    const rasm_metal_status created = rasm_metal_denoiser_create(RASM_METAL_INTERFACE_DIGEST, (__bridge void*)host->queue, std::out_ptr(denoiser), std::out_ptr(create_error));
-    return checked_status(created, create_error, "rasm_metal_denoiser_create failed").and_then([&] -> std::expected<Denoise_fixture, std::string> {
-        return denoiser ? std::expected<Denoise_fixture, std::string>{Denoise_fixture{.host = std::move(*host), .denoiser = std::move(denoiser)}}
-                        : std::unexpected{error_text(create_error, "rasm_metal_denoiser_create returned null denoiser")};
+template <std::size_t Frames>
+auto make_frames(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t height) -> std::expected<std::vector<Frame_buffers>, std::string> {
+    static_assert(Frames > 0U && Frames <= scene_seeds.size());
+    using Result = std::expected<std::vector<Frame_buffers>, std::string>;
+    return std::ranges::fold_left(scene_seeds | std::views::take(Frames), Result{}, [&](Result held, std::uint32_t seed) {
+        return std::move(held).and_then([&](std::vector<Frame_buffers> frames) {
+            return make_scene_buffers(device, width, height, seed).transform([&](Frame_buffers frame) {
+                frames.push_back(std::move(frame));
+                return std::move(frames);
+            });
+        });
     });
 }
 
-template <oidn::Quality Quality>
-auto make_warm_pipeline(std::uint32_t width, std::uint32_t height) -> std::expected<Warm_pipeline, std::string> {
-    std::expected<Metal_host, std::string> host = make_metal_host();
-    if (!host) {
-        return std::unexpected{std::move(host.error())};
-    }
-    std::expected<Frame_buffers, std::string> scene = make_scene_buffers(host->device, width, height);
-    if (!scene) {
-        return std::unexpected{std::move(scene.error())};
-    }
-    oidn::DeviceRef oidn_device = oidn::newMetalDevice(host->queue);
-    if (!oidn_device) {
+auto make_denoiser(RASMDenoiseTimingQueue* _Nonnull queue) -> std::expected<Unique_denoiser, std::string> {
+    Unique_denoiser denoiser{};
+    Unique_error error{};
+    const auto status = rasm_metal_denoiser_create(RASM_METAL_INTERFACE_DIGEST, (__bridge void*)queue, std::out_ptr(denoiser), std::out_ptr(error));
+    return checked_status(status, error, "rasm_metal_denoiser_create failed").and_then([&] -> std::expected<Unique_denoiser, std::string> {
+        return denoiser ? std::expected<Unique_denoiser, std::string>{std::move(denoiser)} : std::unexpected{error_text(error, "rasm_metal_denoiser_create returned null denoiser")};
+    });
+}
+
+auto make_oidn_device(RASMDenoiseTimingQueue* _Nonnull queue) -> std::expected<oidn::DeviceRef, std::string> {
+    oidn::DeviceRef device = oidn::newMetalDevice(static_cast<id>(queue));
+    if (!device) {
         return std::unexpected{std::string{"oidn::newMetalDevice failed"}};
     }
-    oidn_device.commit();
-    oidn::FilterRef filter = oidn_device.newFilter("RT");
-    const oidn::BufferRef color_buf = oidn_device.newBuffer(scene->image);
-    const oidn::BufferRef albedo_buf = oidn_device.newBuffer(scene->albedo);
-    const oidn::BufferRef normal_buf = oidn_device.newBuffer(scene->normal);
-    if (!filter || !color_buf || !albedo_buf || !normal_buf) {
+    device.commit();
+    return check_oidn(device, "OIDN device commit failed").transform([&] { return std::move(device); });
+}
+
+template <oidn::Quality Quality>
+auto make_warm_filter(oidn::DeviceRef& device, const Frame_buffers& scene) -> std::expected<oidn::FilterRef, std::string> {
+    oidn::FilterRef filter = device.newFilter("RT");
+    const oidn::BufferRef color = device.newBuffer(scene.color);
+    const oidn::BufferRef output = device.newBuffer(scene.output);
+    const oidn::BufferRef albedo = device.newBuffer(scene.albedo);
+    const oidn::BufferRef normal = device.newBuffer(scene.normal);
+    if (!filter || !color || !output || !albedo || !normal) {
         return std::unexpected{std::string{"Failed to bind persistent OIDN Metal buffers"}};
     }
-    filter.setImage("color", color_buf, oidn::Format::Float3, width, height, 0U, pixel_stride_bytes);
-    filter.setImage("output", color_buf, oidn::Format::Float3, width, height, 0U, pixel_stride_bytes);
-    filter.setImage("albedo", albedo_buf, oidn::Format::Float3, width, height, 0U, pixel_stride_bytes);
-    filter.setImage("normal", normal_buf, oidn::Format::Float3, width, height, 0U, pixel_stride_bytes);
+    filter.setImage("color", color, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
+    filter.setImage("output", output, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
+    filter.setImage("albedo", albedo, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
+    filter.setImage("normal", normal, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
     filter.set("hdr", true);
     filter.set("cleanAux", true);
     filter.set("quality", Quality);
     filter.commit();
-    filter.executeAsync();
-    oidn_device.sync();
-    return check_oidn(oidn_device, "OIDN warm-reuse warmup failed").transform([&] {
-        return Warm_pipeline{.host = std::move(*host), .scene = std::move(*scene), .device = std::move(oidn_device), .filter = std::move(filter)};
+    return check_oidn(device, "OIDN warm filter commit failed").transform([&] { return std::move(filter); });
+}
+
+template <oidn::Quality Quality>
+auto make_warm_filters(oidn::DeviceRef& device, std::span<const Frame_buffers> frames) -> std::expected<std::vector<oidn::FilterRef>, std::string> {
+    using Result = std::expected<std::vector<oidn::FilterRef>, std::string>;
+    return std::ranges::fold_left(frames, Result{}, [&](Result held, const Frame_buffers& frame) {
+        return std::move(held).and_then([&](std::vector<oidn::FilterRef> filters) {
+            return make_warm_filter<Quality>(device, frame).transform([&](oidn::FilterRef filter) {
+                filters.push_back(std::move(filter));
+                return std::move(filters);
+            });
+        });
     });
 }
 
-auto evaluate_output_oracle(const Frame_buffers& scene, std::size_t pixel_count) noexcept -> Oracle_summary {
-    const std::span<const float> output = buffer_const_floats(scene.image, pixel_count * channels_per_pixel);
-    const std::size_t sample_stride = std::ranges::max(std::size_t{1U}, pixel_count / 4096U);
+auto evaluate_output_oracle(const Frame_buffers& scene) noexcept -> Oracle_summary {
+    const std::size_t pixel_count = scene.clean_hdr.size() / channels_per_pixel;
+    const std::span<const float> output = buffer_const_floats(scene.output, scene.clean_hdr.size());
 
     struct Acc {
         std::uint64_t digest{rasm::bench::digest_seed};
@@ -342,7 +388,7 @@ auto evaluate_output_oracle(const Frame_buffers& scene, std::size_t pixel_count)
         const auto er = static_cast<double>(out_r - scene.clean_hdr[base]);
         const auto eg = static_cast<double>(out_g - scene.clean_hdr[base + 1U]);
         const auto eb = static_cast<double>(out_b - scene.clean_hdr[base + 2U]);
-        const std::uint64_t next_digest = (pixel % sample_stride) == 0U ? rasm::bench::mix_f32(rasm::bench::mix_f32(rasm::bench::mix_f32(acc.digest, out_r), out_g), out_b) : acc.digest;
+        const std::uint64_t next_digest = rasm::bench::mix_f32(rasm::bench::mix_f32(rasm::bench::mix_f32(acc.digest, out_r), out_g), out_b);
         return Acc{
             .digest = next_digest,
             .sq_err = acc.sq_err + (er * er) + (eg * eg) + (eb * eb),
@@ -356,174 +402,174 @@ auto evaluate_output_oracle(const Frame_buffers& scene, std::size_t pixel_count)
     };
 }
 
-template <typename Submit, typename Sync>
-auto measure_gpu_bracket(const Metal_host& host, Submit submit, Sync sync) -> std::expected<Gpu_timing, std::string> {
-    @autoreleasepool {
-        const std::expected<id<MTLCommandBuffer> _Nonnull, std::string> start_cb = commit_marker(host.queue, host.marker, 1U);
-        if (!start_cb) {
-            return std::unexpected{start_cb.error()};
-        }
-        if (const std::expected<void, std::string> submitted = submit(); !submitted) {
-            return std::unexpected{submitted.error()};
-        }
-        if (const std::expected<void, std::string> synced = sync(); !synced) {
-            return std::unexpected{synced.error()};
-        }
-        const std::expected<id<MTLCommandBuffer> _Nonnull, std::string> end_cb = commit_marker(host.queue, host.marker, 2U);
-        if (!end_cb) {
-            return std::unexpected{end_cb.error()};
-        }
-        [*end_cb waitUntilCompleted];
-        if ([*end_cb status] == MTLCommandBufferStatusError) {
-            return std::unexpected{std::string{"Metal marker command buffer failed"}};
-        }
-        const double gpu_start = [*start_cb GPUStartTime];
-        const double gpu_end = [*end_cb GPUEndTime];
-        const double kernel_start = [*start_cb kernelStartTime];
-        const double kernel_end = [*end_cb kernelEndTime];
-        const double gpu_delta = gpu_end > gpu_start ? gpu_end - gpu_start : 0.0;
-        const double kernel_delta = kernel_end > kernel_start ? kernel_end - kernel_start : 0.0;
-        return gpu_delta > 0.0 ? std::expected<Gpu_timing, std::string>{Gpu_timing{.gpu_seconds = gpu_delta, .kernel_seconds = kernel_delta}}
-                               : std::unexpected{std::string{"Metal GPU timestamp returned zero duration"}};
+auto read_gpu_timing(const Command_buffers& commands) -> std::expected<Gpu_timing, std::string> {
+    using Result = std::expected<Gpu_timing, std::string>;
+    if (commands.empty()) {
+        return std::unexpected{std::string{"No OIDN Metal command buffers were submitted"}};
     }
+    return std::ranges::fold_left(commands, Result{}, [](Result held, id<MTLCommandBuffer> _Nonnull command) {
+        return std::move(held).and_then([&](Gpu_timing timing) -> Result {
+            const double gpu_start = [command GPUStartTime];
+            const double gpu_end = [command GPUEndTime];
+            const double kernel_start = [command kernelStartTime];
+            const double kernel_end = [command kernelEndTime];
+            return [command status] == MTLCommandBufferStatusCompleted && gpu_start > 0.0 && gpu_end > gpu_start && kernel_start > 0.0 && kernel_end >= kernel_start
+                       ? Result{Gpu_timing{.gpu_seconds = timing.gpu_seconds + (gpu_end - gpu_start), .kernel_seconds = timing.kernel_seconds + (kernel_end - kernel_start)}}
+                       : std::unexpected{std::string{"OIDN Metal command buffer failed or returned invalid timestamps"}};
+        });
+    });
 }
 
-auto publish_frame_counters(benchmark::State& state, std::size_t pixel_count, std::size_t frames_per_iter, double kernel_seconds) -> void {
+auto reset_in_place(const Frame_buffers& scene) -> void { std::ranges::copy(buffer_const_floats(scene.color, scene.clean_hdr.size()), buffer_floats(scene.output, scene.clean_hdr.size()).begin()); }
+
+auto checked_oracle(const Frame_buffers& frame) -> std::expected<Oracle_summary, std::string> {
+    const auto oracle = evaluate_output_oracle(frame);
+    return oracle.all_finite && oracle.digest != 0U && oracle.denoised_mse < frame.initial_mse * 0.5 ? std::expected<Oracle_summary, std::string>{oracle}
+                                                                                                     : std::unexpected{std::string{"OIDN denoiser oracle failed to improve finite HDR output"}};
+}
+
+auto publish_frame_counters(benchmark::State& state, std::size_t pixel_count, std::size_t frames_per_iter, const Denoise_timing& total, std::string_view submit_counter) -> void {
     const auto total_pixels = static_cast<double>(state.iterations()) * static_cast<double>(pixel_count) * static_cast<double>(frames_per_iter);
     const auto total_bytes = static_cast<std::int64_t>(state.iterations()) * static_cast<std::int64_t>(pixel_count * pixel_stride_bytes * frames_per_iter);
     state.SetBytesProcessed(total_bytes);
     state.SetItemsProcessed(static_cast<std::int64_t>(total_pixels));
     state.SetComplexityN(static_cast<benchmark::ComplexityN>(pixel_count));
     state.counters["mpix_per_sec"] = benchmark::Counter{total_pixels / 1.0e6, benchmark::Counter::kIsRate};
-    state.counters["kernel_submit_ms"] = benchmark::Counter{kernel_seconds * 1.0e3, benchmark::Counter::kDefaults};
+    state.counters["gpu_execute_ms"] = benchmark::Counter{total.gpu.gpu_seconds * 1.0e3, benchmark::Counter::kAvgIterations};
+    state.counters["kernel_submit_ms"] = benchmark::Counter{total.gpu.kernel_seconds * 1.0e3, benchmark::Counter::kAvgIterations};
+    state.counters[std::string{submit_counter}] = benchmark::Counter{total.submit_seconds * 1.0e3, benchmark::Counter::kAvgIterations};
 }
 
-template <typename Step>
-auto run_gpu_timed_loop(benchmark::State& state, Step step) -> double {
-    double last_kernel_seconds = 0.0;
-    const rasm::bench::Pmu_scope pmu{state};
+template <typename Reset, typename Submit, typename Sync>
+auto run_gpu_timed_loop(benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, std::span<const Frame_buffers> frames, Reset reset, Submit submit, Sync sync) -> Denoise_timing {
+    using Clock = std::chrono::steady_clock;
+    Denoise_timing total{};
+    rasm::bench::Pmu_scope pmu{state};
+    auto& commands = *[queue commands];
     while (state.KeepRunning()) {
-        const std::expected<Gpu_timing, std::string> timing = step();
-        if (!timing) {
-            state.SkipWithError(timing.error());
-            break;
+        @autoreleasepool {
+            {
+                const rasm::bench::Scoped_measurement_pause pause{state, pmu};
+                commands.clear();
+                std::ranges::for_each(frames, reset);
+            }
+            const auto start = Clock::now();
+            const auto submitted = std::ranges::fold_left(
+                std::views::indices(frames.size()), std::expected<void, std::string>{}, [&](auto held, std::size_t index) { return std::move(held).and_then([&] { return submit(index); }); });
+            const auto submitted_at = Clock::now();
+            const auto synced = sync();
+            const auto completed_at = Clock::now();
+            const auto measured = submitted.and_then([&] { return synced; }).and_then([&] {
+                const rasm::bench::Scoped_measurement_pause pause{state, pmu};
+                return read_gpu_timing(commands);
+            });
+            if (!measured) {
+                state.SkipWithError(measured.error());
+                break;
+            }
+            const auto elapsed = std::chrono::duration<double>{completed_at - start}.count();
+            state.SetIterationTime(elapsed);
+            total = Denoise_timing{
+                .submit_seconds = total.submit_seconds + std::chrono::duration<double>{submitted_at - start}.count(),
+                .gpu = Gpu_timing{.gpu_seconds = total.gpu.gpu_seconds + measured->gpu_seconds, .kernel_seconds = total.gpu.kernel_seconds + measured->kernel_seconds},
+            };
         }
-        state.SetIterationTime(timing->gpu_seconds);
-        last_kernel_seconds = timing->kernel_seconds;
     }
-    return last_kernel_seconds;
+    return total;
 }
 
-template <rasm_metal_denoise_quality Quality>
+template <typename Reset, typename Submit, typename Sync>
+auto run_denoise_benchmark(
+    benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, std::span<const Frame_buffers> frames, Reset reset, Submit submit, Sync sync, std::string_view submit_counter)
+    -> std::expected<void, std::string> {
+    using Oracles = std::expected<std::vector<Oracle_summary>, std::string>;
+    const auto warmed = std::ranges::fold_left(std::views::indices(frames.size()), Oracles{}, [&](Oracles held, std::size_t index) {
+        return std::move(held).and_then([&](std::vector<Oracle_summary> oracles) {
+            const auto& frame = frames[index];
+            reset(frame);
+            const auto submitted = submit(index);
+            const auto synced = sync();
+            return submitted.and_then([&] { return synced; }).and_then([&] { return checked_oracle(frame); }).and_then([&](Oracle_summary oracle) -> Oracles {
+                if (std::ranges::any_of(oracles, [&](const Oracle_summary& prior) { return prior.digest == oracle.digest; })) {
+                    return std::unexpected{std::string{"Distinct frame inputs produced the same warmup digest"}};
+                }
+                oracles.push_back(oracle);
+                return oracles;
+            });
+        });
+    });
+    return warmed.and_then([&](const std::vector<Oracle_summary>& expected) -> std::expected<void, std::string> {
+        std::ranges::for_each(frames, [](const Frame_buffers& frame) { std::ranges::fill(buffer_floats(frame.output, frame.clean_hdr.size()), std::numeric_limits<float>::quiet_NaN()); });
+        const auto total = run_gpu_timed_loop(state, queue, frames, reset, submit, sync);
+        [queue commands]->clear();
+        if (!state.skipped()) {
+            const bool matched = std::ranges::all_of(std::views::indices(frames.size()), [&](std::size_t index) {
+                return checked_oracle(frames[index]).transform([&](Oracle_summary actual) { return actual.digest == expected[index].digest; }).value_or(false);
+            });
+            rasm::bench::verify_oracle(state, matched, "OIDN output differs from its independently warmed frame");
+            if (!state.skipped()) {
+                publish_frame_counters(state, frames.front().clean_hdr.size() / channels_per_pixel, frames.size(), total, submit_counter);
+            }
+        }
+        return {};
+    });
+}
+
+template <rasm_metal_denoise_quality Quality, std::size_t Frames = 1U>
 auto denoise_cold_commit(benchmark::State& state) -> void {
     @autoreleasepool {
-        std::expected<Denoise_fixture, std::string> fixture = make_denoise_fixture();
-        if (!fixture) {
-            state.SkipWithError(fixture.error());
-            return;
-        }
         const auto width = static_cast<std::uint32_t>(state.range(0));
         const auto height = static_cast<std::uint32_t>(state.range(1));
-        std::expected<Frame_buffers, std::string> scene = make_scene_buffers(fixture->host.device, width, height);
-        if (!scene) {
-            state.SkipWithError(scene.error());
-            return;
-        }
-        const rasm_metal_denoise_request request = make_request(*scene, width, height, Quality);
-        const std::expected<void, std::string> warmed =
-            execute_request(*fixture->denoiser, request, "warmup execute failed").and_then([&] { return sync_denoiser(*fixture->denoiser, "warmup sync failed"); });
-        if (!warmed) {
-            state.SkipWithError(warmed.error());
-            return;
-        }
-        const std::size_t pixel_count = std::size_t{width} * std::size_t{height};
-        const std::span<float> dst = buffer_floats(scene->image, pixel_count * channels_per_pixel);
-        const double kernel_seconds = run_gpu_timed_loop(state, [&] {
-            std::ranges::copy(scene->noisy_hdr, dst.begin());
-            return measure_gpu_bracket(
-                fixture->host,
-                [&] { return execute_request(*fixture->denoiser, request, "rasm_metal_denoiser_execute failed"); },
-                [&] { return sync_denoiser(*fixture->denoiser, "rasm_metal_denoiser_sync failed"); });
+        const auto result = make_metal_host().and_then([&](RASMDenoiseTimingQueue* _Nonnull queue) {
+            return make_denoiser(queue).and_then([&](Unique_denoiser denoiser) {
+                return make_frames<Frames>([queue device], width, height).and_then([&](const std::vector<Frame_buffers>& frames) {
+                    const auto requests = frames | std::views::transform([](const Frame_buffers& frame) { return make_request(frame, Quality); }) | std::ranges::to<std::vector>();
+                    return run_denoise_benchmark(
+                        state,
+                        queue,
+                        frames,
+                        reset_in_place,
+                        [&](std::size_t index) { return execute_request(*denoiser, requests[index], "rasm_metal_denoiser_execute failed"); },
+                        [&] { return sync_denoiser(*denoiser, "rasm_metal_denoiser_sync failed"); },
+                        "cpu_commit_ms");
+                });
+            });
         });
-        if (!state.skipped()) {
-            const Oracle_summary oracle = evaluate_output_oracle(*scene, pixel_count);
-            rasm::bench::verify_oracle(state, oracle.all_finite && oracle.digest != 0U && oracle.denoised_mse < scene->initial_mse * 0.5, "OIDN cold-commit denoiser oracle failed");
-            publish_frame_counters(state, pixel_count, 1U, kernel_seconds);
+        if (!result) {
+            state.SkipWithError(result.error());
         }
     }
 }
 
-template <oidn::Quality Quality>
+template <oidn::Quality Quality, std::size_t Frames = 1U>
 auto denoise_warm_reuse(benchmark::State& state) -> void {
     @autoreleasepool {
         const auto width = static_cast<std::uint32_t>(state.range(0));
         const auto height = static_cast<std::uint32_t>(state.range(1));
-        std::expected<Warm_pipeline, std::string> pipeline = make_warm_pipeline<Quality>(width, height);
-        if (!pipeline) {
-            state.SkipWithError(pipeline.error());
-            return;
-        }
-        const std::size_t pixel_count = std::size_t{width} * std::size_t{height};
-        const std::span<float> dst = buffer_floats(pipeline->scene.image, pixel_count * channels_per_pixel);
-        const double kernel_seconds = run_gpu_timed_loop(state, [&] {
-            std::ranges::copy(pipeline->scene.noisy_hdr, dst.begin());
-            return measure_gpu_bracket(
-                pipeline->host,
-                [&] {
-                    pipeline->filter.executeAsync();
-                    return check_oidn(pipeline->device, "OIDN executeAsync failed");
-                },
-                [&] {
-                    pipeline->device.sync();
-                    return check_oidn(pipeline->device, "OIDN sync failed");
+        const auto result = make_metal_host().and_then([&](RASMDenoiseTimingQueue* _Nonnull queue) {
+            return make_oidn_device(queue).and_then([&](oidn::DeviceRef device) {
+                return make_frames<Frames>([queue device], width, height).and_then([&](const std::vector<Frame_buffers>& frames) {
+                    return make_warm_filters<Quality>(device, frames).and_then([&](std::vector<oidn::FilterRef> filters) {
+                        return run_denoise_benchmark(
+                            state,
+                            queue,
+                            frames,
+                            [](const Frame_buffers&) {},
+                            [&](std::size_t index) {
+                                filters[index].executeAsync();
+                                return check_oidn(device, "OIDN executeAsync failed");
+                            },
+                            [&] {
+                                device.sync();
+                                return check_oidn(device, "OIDN sync failed");
+                            },
+                            "cpu_encode_ms");
+                    });
                 });
+            });
         });
-        if (!state.skipped()) {
-            const Oracle_summary oracle = evaluate_output_oracle(pipeline->scene, pixel_count);
-            rasm::bench::verify_oracle(state, oracle.all_finite && oracle.digest != 0U && oracle.denoised_mse < pipeline->scene.initial_mse * 0.5, "OIDN warm-reuse denoiser oracle failed");
-            publish_frame_counters(state, pixel_count, 1U, kernel_seconds);
-        }
-    }
-}
-
-auto denoise_pipelined_2frame(benchmark::State& state) -> void {
-    @autoreleasepool {
-        std::expected<Denoise_fixture, std::string> fixture = make_denoise_fixture();
-        if (!fixture) {
-            state.SkipWithError(fixture.error());
-            return;
-        }
-        const auto width = static_cast<std::uint32_t>(state.range(0));
-        const auto height = static_cast<std::uint32_t>(state.range(1));
-        std::expected<Frame_buffers, std::string> frame_a = make_scene_buffers(fixture->host.device, width, height);
-        std::expected<Frame_buffers, std::string> frame_b = make_scene_buffers(fixture->host.device, width, height);
-        if (!frame_a || !frame_b) {
-            state.SkipWithError("Failed to allocate pipelined Metal HDR/AOV buffers");
-            return;
-        }
-        const rasm_metal_denoise_request req_a = make_request(*frame_a, width, height, rasm_metal_denoise_quality_fast);
-        const rasm_metal_denoise_request req_b = make_request(*frame_b, width, height, rasm_metal_denoise_quality_fast);
-        const std::expected<void, std::string> warmed =
-            execute_request(*fixture->denoiser, req_a, "pipelined warmup execute failed").and_then([&] { return sync_denoiser(*fixture->denoiser, "pipelined warmup sync failed"); });
-        if (!warmed) {
-            state.SkipWithError(warmed.error());
-            return;
-        }
-        const std::size_t pixel_count = std::size_t{width} * std::size_t{height};
-        const std::span<float> dst_a = buffer_floats(frame_a->image, pixel_count * channels_per_pixel);
-        const std::span<float> dst_b = buffer_floats(frame_b->image, pixel_count * channels_per_pixel);
-        const double kernel_seconds = run_gpu_timed_loop(state, [&] {
-            std::ranges::copy(frame_a->noisy_hdr, dst_a.begin());
-            std::ranges::copy(frame_b->noisy_hdr, dst_b.begin());
-            return measure_gpu_bracket(fixture->host, [&] { return execute_pair(*fixture->denoiser, req_a, req_b); }, [&] { return sync_denoiser(*fixture->denoiser, "Pipelined sync failed"); });
-        });
-        if (!state.skipped()) {
-            const Oracle_summary oracle_a = evaluate_output_oracle(*frame_a, pixel_count);
-            const Oracle_summary oracle_b = evaluate_output_oracle(*frame_b, pixel_count);
-            rasm::bench::verify_oracle(state,
-                                       oracle_a.all_finite && oracle_b.all_finite && oracle_a.digest == oracle_b.digest && oracle_a.denoised_mse < frame_a->initial_mse * 0.5,
-                                       "OIDN 2-frame pipelined oracle mismatch");
-            publish_frame_counters(state, pixel_count, 2U, kernel_seconds);
+        if (!result) {
+            state.SkipWithError(result.error());
         }
     }
 }
@@ -534,7 +580,7 @@ auto denoise_pipelined_2frame(benchmark::State& state) -> void {
 
 auto main(int argc, char** const argv) -> int {
     return rasm::bench::run_main(rasm::bench::command_args(argv, static_cast<std::size_t>(argc)), [] {
-        return std::array<const benchmark::Benchmark*, 5>{
+        return std::array<const benchmark::Benchmark*, 6>{
             benchmark::RegisterBenchmark("Metal/DenoiseColdCommitFast", denoise_cold_commit<rasm_metal_denoise_quality_fast>)
                 ->Args({512, 512})
                 ->Args({1920, 1080})
@@ -563,7 +609,13 @@ auto main(int argc, char** const argv) -> int {
                 ->UseManualTime()
                 ->Unit(benchmark::kMillisecond)
                 ->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("Metal/DenoisePipelined2FrameFast", denoise_pipelined_2frame)
+            benchmark::RegisterBenchmark("Metal/DenoiseColdCommit2FrameFast", denoise_cold_commit<rasm_metal_denoise_quality_fast, 2U>)
+                ->Args({1920, 1080})
+                ->Args({3840, 2160})
+                ->UseManualTime()
+                ->Unit(benchmark::kMillisecond)
+                ->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Metal/DenoisePipelined2FrameFast", denoise_warm_reuse<oidn::Quality::Fast, 2U>)
                 ->Args({1920, 1080})
                 ->Args({3840, 2160})
                 ->UseManualTime()

@@ -1,5 +1,5 @@
 public import CoreGraphics
-import Encoding
+internal import Encoding
 public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -7,6 +7,12 @@ public import Foundation
 public enum StripColumnStyle: String, Hashable, Codable, Sendable {
     case normal
     case tabbed
+}
+
+public enum ColumnAlignment: String, Hashable, Codable, Sendable {
+    case leading
+    case center
+    case onOverflow
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -65,6 +71,18 @@ public struct ViewportState: Hashable, Codable, Sendable {
     }
 }
 
+public struct StripLayoutPolicy: Hashable, Codable, Sendable {
+    public let minimumColumnWidth: Double
+    public let minimumMemberHeight: Double
+
+    public static let standard = Self()
+
+    public init(minimumColumnWidth: Double = 100, minimumMemberHeight: Double = 60) {
+        self.minimumColumnWidth = max(0, minimumColumnWidth)
+        self.minimumMemberHeight = max(0, minimumMemberHeight)
+    }
+}
+
 public struct AxisSolveRequest: Hashable, Sendable {
     public let preferred: Double?
     public let min: Double
@@ -72,10 +90,10 @@ public struct AxisSolveRequest: Hashable, Sendable {
     public let weight: Double
 
     public init(preferred: Double? = nil, min: Double = 100, max: Double = .infinity, weight: Double = 1) {
-        self.preferred = preferred
-        self.min = min
-        self.max = max
-        self.weight = Swift.max(0.01, weight)
+        self.preferred = preferred.flatMap { value in value.isFinite ? value : nil }
+        self.min = min.isFinite ? Swift.max(0, min) : 0
+        self.max = max.isNaN ? .infinity : Swift.max(self.min, max)
+        self.weight = weight.isFinite ? Swift.max(Double.leastNormalMagnitude, weight) : 1
     }
 }
 
@@ -84,22 +102,46 @@ public struct AxisSolveMemo: Hashable, Sendable {
     public let availableSpace: Double
     public let gap: Double
     public let spans: [Double]
+    private let requests: [AxisSolveRequest]?
+    private let style: StripColumnStyle?
 
     public init(revision: UInt64, availableSpace: Double, gap: Double, spans: [Double]) {
         self.revision = revision
         self.availableSpace = availableSpace
         self.gap = gap
         self.spans = spans
+        requests = nil
+        style = nil
+    }
+
+    fileprivate init(
+        revision: UInt64,
+        availableSpace: Double,
+        gap: Double,
+        requests: [AxisSolveRequest],
+        style: StripColumnStyle,
+    ) {
+        self.revision = revision
+        self.availableSpace = availableSpace
+        self.gap = gap
+        self.requests = requests
+        self.style = style
+        spans = StripAxisSolver.solve(requests, availableSpace: availableSpace, gap: gap, isTabbed: style == .tabbed)
+    }
+
+    fileprivate func matches(revision: UInt64, availableSpace: Double, gap: Double, requests: [AxisSolveRequest], style: StripColumnStyle) -> Bool {
+        self.revision == revision && self.availableSpace == availableSpace && self.gap == gap
+            && self.requests == requests && self.style == style
     }
 }
 
 public struct StripColumn<WindowID: Hashable & Sendable>: Hashable, Sendable {
     public let id: UUID
-    public let style: StripColumnStyle
-    public let widthPolicy: ProportionalSize
-    public let members: [WindowID]
-    public let heights: [ProportionalSize]
-    public let activeMemberIndex: Int
+    public fileprivate(set) var style: StripColumnStyle
+    public fileprivate(set) var widthPolicy: ProportionalSize
+    public fileprivate(set) var members: [WindowID]
+    public fileprivate(set) var heights: [ProportionalSize]
+    public fileprivate(set) var activeMemberIndex: Int
 
     public init(
         members: [WindowID],
@@ -113,8 +155,34 @@ public struct StripColumn<WindowID: Hashable & Sendable>: Hashable, Sendable {
         self.style = style
         self.widthPolicy = widthPolicy
         self.members = members
-        self.heights = heights ?? Array(repeating: .fillRemaining, count: members.count)
+        self.heights = members.indices.map { index in
+            heights.flatMap { values in values.indices.contains(index) ? values[index] : nil } ?? .fillRemaining
+        }
         self.activeMemberIndex = min(max(0, activeMemberIndex), max(0, members.count - 1))
+    }
+
+    fileprivate consuming func with(_ edit: (inout Self) -> Void) -> Self {
+        edit(&self)
+        return self
+    }
+
+    fileprivate func removingMembers(at indices: Set<Int>) -> Self {
+        let remaining = members.indices.filter { !indices.contains($0) }
+        let active =
+            remaining.firstIndex(of: activeMemberIndex)
+            ?? min(remaining.count { $0 < activeMemberIndex }, max(0, remaining.count - 1))
+        return Self(
+            members: remaining.map { members[$0] },
+            id: id,
+            style: style,
+            widthPolicy: widthPolicy,
+            heights: remaining.map { heightPolicy(at: $0) },
+            activeMemberIndex: active,
+        )
+    }
+
+    fileprivate func heightPolicy(at index: Int) -> ProportionalSize {
+        heights.indices.contains(index) ? heights[index] : .fillRemaining
     }
 }
 
@@ -155,38 +223,69 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     // --- [LAYOUT]
 
-    public func columnWidths(viewportWidth: Double, gap: Double) -> [Double] {
-        guard !columns.isEmpty else { return [] }
-        return columns.map { column in
+    public func columnWidths(viewportWidth: Double, gap: Double, policy: StripLayoutPolicy = .standard) -> [Double] {
+        columns.map { column in
             switch column.widthPolicy {
-                case .fraction(let ratio): max(100, (viewportWidth - gap) * min(max(0.1, ratio), 1.0))
-                case .points(let pts): max(100, pts)
-                case .fillRemaining: max(100, viewportWidth)
+                case .fraction(let ratio): max(policy.minimumColumnWidth, (viewportWidth - gap) * min(max(0.1, ratio), 1.0))
+                case .points(let pts): max(policy.minimumColumnWidth, pts)
+                case .fillRemaining: max(policy.minimumColumnWidth, viewportWidth)
             }
         }
     }
 
-    public func resolveLayout(in bounds: CGRect, gap: Double = 8, columnGap: Double = 8) -> [WindowID: CGRect] {
-        guard !columns.isEmpty, bounds.width > 0, bounds.height > 0 else { return [:] }
-        let widths = columnWidths(viewportWidth: bounds.width, gap: columnGap)
+    public func resolveLayout(
+        in bounds: CGRect,
+        gap: Double = 8,
+        columnGap: Double = 8,
+        policy: StripLayoutPolicy = .standard,
+    ) -> [WindowID: CGRect] {
+        resolveLayout(in: bounds, reusing: [:], gap: gap, columnGap: columnGap, policy: policy).frames
+    }
+
+    public func resolveLayout(
+        in bounds: CGRect,
+        reusing memo: [UUID: AxisSolveMemo],
+        gap: Double = 8,
+        columnGap: Double = 8,
+        policy: StripLayoutPolicy = .standard,
+    ) -> (frames: [WindowID: CGRect], memo: [UUID: AxisSolveMemo]) {
+        guard !columns.isEmpty, bounds.width > 0, bounds.height > 0 else { return ([:], [:]) }
+        let gap = max(0, gap)
+        let columnGap = max(0, columnGap)
+        let widths = columnWidths(viewportWidth: bounds.width, gap: columnGap, policy: policy)
         let columnOrigins = DisplayFrame.cumulativeOffsets(for: widths, start: bounds.minX - viewport.viewOffset, gap: columnGap)
-        let pairs = zip(columnOrigins, zip(widths, columns)).flatMap { colX, widthAndCol -> [(WindowID, CGRect)] in
-            let (colW, column) = widthAndCol
-            guard !column.members.isEmpty else { return [] }
-            let requests = column.members.indices.map { idx in
-                let policy = column.heights.indices.contains(idx) ? column.heights[idx] : .fillRemaining
-                return AxisSolveRequest(preferred: policy.resolved(available: bounds.height), min: 60, max: bounds.height, weight: 1)
+        let resolved = columns.indices.map { index -> (id: UUID, memo: AxisSolveMemo, frames: [(WindowID, CGRect)]) in
+            let column = columns[index]
+            let requests = column.members.indices.map { memberIndex in
+                let height = column.heightPolicy(at: memberIndex)
+                return AxisSolveRequest(preferred: height.resolved(available: bounds.height), min: policy.minimumMemberHeight, max: bounds.height)
             }
-            let heights = StripAxisSolver.solve(requests, availableSpace: bounds.height, gap: gap, isTabbed: column.style == .tabbed)
-            let yOrigins =
-                column.style == .tabbed
-                ? Array(repeating: bounds.minY, count: column.members.count)
-                : DisplayFrame.cumulativeOffsets(for: heights, start: bounds.minY, gap: gap)
-            return zip(column.members, zip(yOrigins, heights)).map { memberID, yAndH in
-                (memberID, CGRect(x: colX, y: yAndH.0, width: colW, height: yAndH.1))
+            let cached = memo[column.id].flatMap { entry in
+                entry.matches(revision: axisSolveRevision, availableSpace: bounds.height, gap: gap, requests: requests, style: column.style) ? entry : nil
             }
+            let solution =
+                cached
+                ?? AxisSolveMemo(
+                    revision: axisSolveRevision,
+                    availableSpace: bounds.height,
+                    gap: gap,
+                    requests: requests,
+                    style: column.style,
+                )
+            let yOrigins: [Double] =
+                switch column.style {
+                    case .tabbed: Array(repeating: Double(bounds.minY), count: column.members.count)
+                    case .normal: DisplayFrame.cumulativeOffsets(for: solution.spans, start: bounds.minY, gap: gap)
+                }
+            let frames = column.members.indices.map { memberIndex in
+                (column.members[memberIndex], CGRect(x: columnOrigins[index], y: yOrigins[memberIndex], width: widths[index], height: solution.spans[memberIndex]))
+            }
+            return (column.id, solution, frames)
         }
-        return Dictionary(pairs) { _, rhs in rhs }
+        return (
+            Dictionary(resolved.flatMap(\.frames)) { _, rhs in rhs },
+            Dictionary(resolved.map { entry in (entry.id, entry.memo) }) { _, rhs in rhs },
+        )
     }
 
     public func snapPlan(for offset: Double, viewportWidth: Double, gap: Double) -> GestureSnapPlan {
@@ -197,7 +296,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         return GestureSnapPlan(targetColumnIndex: best?.offset ?? 0, targetOffset: best?.element ?? 0)
     }
 
-    public func momentumPlan(velocity: Double, viewportWidth: Double, gap: Double, decelerationRate: Double = 0.998) -> GestureMomentumPlan {
+    public func momentumPlan(velocity: Double, viewportWidth: Double, gap: Double, decelerationRate: Double = StripDynamicsPolicy.standard.decelerationRate) -> GestureMomentumPlan {
         let curve = DecelerationCurve(initialValue: viewport.viewOffset, initialVelocity: velocity, decelerationRate: decelerationRate)
         let predicted = curve.restingValue
         return GestureMomentumPlan(predictedOffset: predicted, snap: snapPlan(for: predicted, viewportWidth: viewportWidth, gap: gap))
@@ -206,26 +305,58 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     // --- [TRANSITIONS]
 
     public func focusingColumn(_ index: Int, viewportWidth: Double, gap: Double, centerActive: Bool = false) -> Self {
+        focusingColumn(index, viewportWidth: viewportWidth, gap: gap, alignment: centerActive ? .center : .onOverflow)
+    }
+
+    public func focusingColumn(
+        _ index: Int,
+        viewportWidth: Double,
+        gap: Double,
+        alignment: ColumnAlignment,
+        policy: StripLayoutPolicy = .standard,
+    ) -> Self {
         guard columns.indices.contains(index) else { return self }
-        let widths = columnWidths(viewportWidth: viewportWidth, gap: gap)
-        let colStart = (0..<index).reduce(0.0) { sum, idx in sum + widths[idx] + gap }
-        let colWidth = widths[index]
-        let targetOffset: Double =
-            switch (centerActive, colStart) {
-                case (true, _): max(0, colStart - max(0, (viewportWidth - colWidth) / 2))
-                case (false, let start) where start < viewport.viewOffset: start
-                case (false, let start) where start + colWidth > viewport.viewOffset + viewportWidth: max(0, start + colWidth - viewportWidth)
-                case (false, _): viewport.viewOffset
+        let widths = columnWidths(viewportWidth: viewportWidth, gap: gap, policy: policy)
+        let start = DisplayFrame.cumulativeOffsets(for: widths, gap: gap)[index]
+        let width = widths[index]
+        let target =
+            switch alignment {
+                case .leading: start
+                case .center: max(0, start - max(0, (viewportWidth - width) / 2))
+                case .onOverflow: min(start, max(viewport.viewOffset, start + width - viewportWidth))
             }
         return Self(
             columns: columns,
-            viewport: ViewportState(activeColumnIndex: index, viewOffset: targetOffset, transition: .spring(target: targetOffset, initialVelocity: 0)),
-            axisSolveRevision: axisSolveRevision + 1,
+            viewport: ViewportState(activeColumnIndex: index, viewOffset: target, transition: .spring(target: target, initialVelocity: 0)),
+            axisSolveRevision: axisSolveRevision,
         )
     }
 
     public func centeringActiveColumn(viewportWidth: Double, gap: Double) -> Self {
-        focusingColumn(viewport.activeColumnIndex, viewportWidth: viewportWidth, gap: gap, centerActive: true)
+        focusingColumn(viewport.activeColumnIndex, viewportWidth: viewportWidth, gap: gap, alignment: .center)
+    }
+
+    public func focusingMember(direction: DisplayDirection) -> Self {
+        let index = viewport.activeColumnIndex
+        guard columns.indices.contains(index) else { return self }
+        let column = columns[index]
+        let nextIndex =
+            switch direction {
+                case .up: max(0, column.activeMemberIndex - 1)
+                case .down: min(max(0, column.members.count - 1), column.activeMemberIndex + 1)
+                case .left, .right: column.activeMemberIndex
+            }
+        guard nextIndex != column.activeMemberIndex else { return self }
+        let updated = column.with { entry in entry.activeMemberIndex = nextIndex }
+        let nextColumns = columns.enumerated().map { offset, entry in offset == index ? updated : entry }
+        return Self(columns: nextColumns, viewport: viewport, axisSolveRevision: axisSolveRevision)
+    }
+
+    public func cyclingColumnWidth(presets: [ProportionalSize]) -> Self {
+        guard columns.indices.contains(viewport.activeColumnIndex), let first = presets.first else { return self }
+        let current = columns[viewport.activeColumnIndex].widthPolicy
+        let next = presets.firstIndex(of: current).map { presets[($0 + 1) % presets.count] } ?? first
+        return next == current ? self : resizingActiveColumn(to: next)
     }
 
     public func insertingColumn(_ column: StripColumn<WindowID>, at index: Int? = nil) -> Self {
@@ -240,20 +371,14 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     public func removingWindow(_ id: WindowID) -> Self {
+        guard columns.contains(where: { column in column.members.contains(id) }) else { return self }
         let nextColumns = columns.compactMap { column -> StripColumn<WindowID>? in
-            let remaining = column.members.filter { member in member != id }
-            guard !remaining.isEmpty else { return nil }
-            let remainingHeights = zip(column.members, column.heights).compactMap { member, height in member == id ? nil : height }
-            return StripColumn(
-                members: remaining,
-                id: column.id,
-                style: column.style,
-                widthPolicy: column.widthPolicy,
-                heights: remainingHeights,
-                activeMemberIndex: min(column.activeMemberIndex, remaining.count - 1),
-            )
+            let indices = Set(column.members.indices.filter { column.members[$0] == id })
+            let remaining = column.removingMembers(at: indices)
+            return remaining.members.isEmpty ? nil : remaining
         }
-        let nextActive = min(viewport.activeColumnIndex, max(0, nextColumns.count - 1))
+        let activeID = columns.indices.contains(viewport.activeColumnIndex) ? columns[viewport.activeColumnIndex].id : nil
+        let nextActive = nextColumns.firstIndex { column in column.id == activeID } ?? min(viewport.activeColumnIndex, max(0, nextColumns.count - 1))
         return Self(
             columns: nextColumns,
             viewport: ViewportState(activeColumnIndex: nextActive, viewOffset: viewport.viewOffset, transition: viewport.transition),
@@ -264,7 +389,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     public func movingActiveColumn(by offset: Int) -> Self {
         let current = viewport.activeColumnIndex
         guard columns.indices.contains(current), offset != 0 else { return self }
-        let target = min(max(0, current + offset), columns.count - 1)
+        let target = current + min(max(-current, offset), columns.count - 1 - current)
         guard target != current else { return self }
         var next = columns
         let moved = next.remove(at: current)
@@ -277,35 +402,11 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     }
 
     public func resizingActiveColumn(to widthPolicy: ProportionalSize) -> Self {
-        let current = viewport.activeColumnIndex
-        guard columns.indices.contains(current) else { return self }
-        var next = columns
-        let existing = next[current]
-        next[current] = StripColumn(
-            members: existing.members,
-            id: existing.id,
-            style: existing.style,
-            widthPolicy: widthPolicy,
-            heights: existing.heights,
-            activeMemberIndex: existing.activeMemberIndex,
-        )
-        return Self(columns: next, viewport: viewport, axisSolveRevision: axisSolveRevision + 1)
+        editingActiveColumn { column in column.widthPolicy = widthPolicy }
     }
 
     public func togglingActiveColumnTabbed() -> Self {
-        let current = viewport.activeColumnIndex
-        guard columns.indices.contains(current) else { return self }
-        var next = columns
-        let existing = next[current]
-        next[current] = StripColumn(
-            members: existing.members,
-            id: existing.id,
-            style: existing.style == .tabbed ? .normal : .tabbed,
-            widthPolicy: existing.widthPolicy,
-            heights: existing.heights,
-            activeMemberIndex: existing.activeMemberIndex,
-        )
-        return Self(columns: next, viewport: viewport, axisSolveRevision: axisSolveRevision + 1)
+        editingActiveColumn { column in column.style = column.style == .tabbed ? .normal : .tabbed }
     }
 
     public func consumingNeighbor(direction: DisplayDirection) -> Self {
@@ -317,75 +418,60 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
             }
         let current = viewport.activeColumnIndex
         guard let delta, columns.indices.contains(current) else { return self }
-        let neighborIdx = current + delta
-        guard columns.indices.contains(neighborIdx), !columns[neighborIdx].members.isEmpty else { return self }
-        let donor = columns[neighborIdx]
+        let neighborIndex = current + delta
+        guard columns.indices.contains(neighborIndex) else { return self }
+        let donor = columns[neighborIndex]
         let movedIndex = donor.activeMemberIndex
-        let movedMember = donor.members[movedIndex]
-        let movedHeight = donor.heights.indices.contains(movedIndex) ? donor.heights[movedIndex] : .fillRemaining
+        guard donor.members.indices.contains(movedIndex) else { return self }
 
-        var next = columns
-        let target = next[current]
-        next[current] = StripColumn(
-            members: target.members + [movedMember],
-            id: target.id,
-            style: target.style,
-            widthPolicy: target.widthPolicy,
-            heights: target.heights + [movedHeight],
-            activeMemberIndex: target.members.count,
-        )
-        var donorMembers = donor.members
-        donorMembers.remove(at: movedIndex)
-        var donorHeights = donor.heights
-        if donorHeights.indices.contains(movedIndex) { donorHeights.remove(at: movedIndex) }
-        var nextActive = current
-        if donorMembers.isEmpty {
-            next.remove(at: neighborIdx)
-            if neighborIdx < current { nextActive -= 1 }
-        } else {
-            next[neighborIdx] = StripColumn(
-                members: donorMembers,
-                id: donor.id,
-                style: donor.style,
-                widthPolicy: donor.widthPolicy,
-                heights: donorHeights,
-                activeMemberIndex: min(movedIndex, donorMembers.count - 1),
-            )
+        let remaining = donor.removingMembers(at: [movedIndex])
+        let receiving = columns[current].with { column in
+            column.activeMemberIndex = column.members.count
+            column.heights = column.members.indices.map { column.heightPolicy(at: $0) } + [donor.heightPolicy(at: movedIndex)]
+            column.members.append(donor.members[movedIndex])
         }
+        let nextColumns: [StripColumn<WindowID>] = columns.enumerated().compactMap { index, column in
+            switch index {
+                case current: receiving
+                case neighborIndex: remaining.members.isEmpty ? nil : remaining
+                default: column
+            }
+        }
+        let nextIndex = remaining.members.isEmpty && neighborIndex < current ? current - 1 : current
         return Self(
-            columns: next,
-            viewport: ViewportState(activeColumnIndex: nextActive, viewOffset: viewport.viewOffset, transition: viewport.transition),
+            columns: nextColumns,
+            viewport: ViewportState(activeColumnIndex: nextIndex, viewOffset: viewport.viewOffset, transition: viewport.transition),
             axisSolveRevision: axisSolveRevision + 1,
         )
     }
 
     public func expellingActiveMember() -> Self {
         let current = viewport.activeColumnIndex
-        guard columns.indices.contains(current), columns[current].members.count > 1 else { return self }
-        let existing = columns[current]
-        let memberIdx = existing.activeMemberIndex
-        let expelledID = existing.members[memberIdx]
-        let expelledHeight = existing.heights.indices.contains(memberIdx) ? existing.heights[memberIdx] : .fillRemaining
-        var remainingMembers = existing.members
-        remainingMembers.remove(at: memberIdx)
-        var remainingHeights = existing.heights
-        if remainingHeights.indices.contains(memberIdx) { remainingHeights.remove(at: memberIdx) }
-        var next = columns
-        next[current] = StripColumn(
-            members: remainingMembers,
-            id: existing.id,
-            style: existing.style,
-            widthPolicy: existing.widthPolicy,
-            heights: remainingHeights,
-            activeMemberIndex: min(memberIdx, remainingMembers.count - 1),
+        guard columns.indices.contains(current) else { return self }
+        let column = columns[current]
+        let memberIndex = column.activeMemberIndex
+        guard column.members.count > 1, column.members.indices.contains(memberIndex) else { return self }
+        let remaining = column.removingMembers(at: [memberIndex])
+        let expelled = StripColumn(
+            members: [column.members[memberIndex]],
+            widthPolicy: column.widthPolicy,
+            heights: [column.heightPolicy(at: memberIndex)],
         )
-        let newColumn = StripColumn(members: [expelledID], widthPolicy: existing.widthPolicy, heights: [expelledHeight])
-        next.insert(newColumn, at: current + 1)
+        let nextColumns = columns.enumerated().flatMap { index, entry in index == current ? [remaining, expelled] : [entry] }
         return Self(
-            columns: next,
+            columns: nextColumns,
             viewport: ViewportState(activeColumnIndex: current + 1, viewOffset: viewport.viewOffset, transition: viewport.transition),
             axisSolveRevision: axisSolveRevision + 1,
         )
+    }
+
+    private func editingActiveColumn(_ edit: (inout StripColumn<WindowID>) -> Void) -> Self {
+        let current = viewport.activeColumnIndex
+        guard columns.indices.contains(current) else { return self }
+        let updated = columns[current].with(edit)
+        guard columns[current] != updated else { return self }
+        let nextColumns = columns.enumerated().map { index, column in index == current ? updated : column }
+        return Self(columns: nextColumns, viewport: viewport, axisSolveRevision: axisSolveRevision + 1)
     }
 }
 
@@ -401,29 +487,23 @@ public enum StripAxisSolver: Sendable {
         isTabbed: Bool,
     ) -> [Double] {
         guard !requests.isEmpty else { return [] }
-        if isTabbed {
-            return Array(repeating: max(1, availableSpace), count: requests.count)
-        }
-        let usable = max(0, availableSpace - gap * Double(max(0, requests.count - 1)))
-        let initial = requests.map { request -> (span: Double, locked: Bool, request: AxisSolveRequest) in
-            if let preferred = request.preferred {
-                let clamped = min(request.max, max(request.min, preferred))
-                return (clamped, true, request)
+        guard !isTabbed else { return Array(repeating: max(1, availableSpace), count: requests.count) }
+        let usable = max(0, availableSpace - max(0, gap) * Double(requests.count - 1))
+        let preferredSpans = requests.map { request in request.preferred.map { min(request.max, max(request.min, $0)) } }
+        let minimumSum = requests.map(\.min).reduce(0, +)
+        let baseline = zip(requests, preferredSpans).map { request, preferred in preferred ?? request.min }
+        guard usable > minimumSum else { return requests.map(\.min) }
+        guard baseline.reduce(0, +) <= usable else {
+            let compressed = zip(requests, baseline).map { request, span in
+                AxisSolveRequest(min: request.min, max: span, weight: span)
             }
-            return (request.min, false, request)
+            return waterFill(compressed, available: usable)
         }
-        let fixedSum = initial.filter(\.locked).reduce(0) { sum, entry in sum + entry.span }
-        let unlocked = initial.enumerated().filter { _, entry in !entry.locked }
-        guard !unlocked.isEmpty else {
-            return rescaleToFit(spans: initial.map(\.span), mins: requests.map(\.min), available: usable)
-        }
-        let remaining = max(0, usable - fixedSum)
-        let distributed = waterFill(
-            remaining: remaining,
-            entries: unlocked.map { idx, entry in (idx: idx, min: entry.request.min, max: entry.request.max, weight: entry.request.weight) },
-            settled: Dictionary(uniqueKeysWithValues: initial.enumerated().map { idx, entry in (idx, entry.span) }),
-        )
-        return requests.indices.map { idx in distributed[idx] ?? requests[idx].min }
+        let flexible = requests.indices.filter { preferredSpans[$0] == nil }
+        let remaining = usable - preferredSpans.compactMap(\.self).reduce(0, +)
+        let distributed = waterFill(flexible.map { requests[$0] }, available: remaining)
+        let spans = Dictionary(uniqueKeysWithValues: zip(flexible, distributed))
+        return requests.indices.map { preferredSpans[$0] ?? spans[$0] ?? requests[$0].min }
     }
 
     public static func packedSecondarySpans(
@@ -432,11 +512,12 @@ public enum StripAxisSolver: Sendable {
         maxes: [Double],
         availableSpace: Double,
         gap: Double,
+        policy: StripLayoutPolicy = .standard,
     ) -> [Double] {
         let requests = weights.indices.map { idx in
             AxisSolveRequest(
                 preferred: nil,
-                min: mins.indices.contains(idx) ? mins[idx] : 60,
+                min: mins.indices.contains(idx) ? mins[idx] : policy.minimumMemberHeight,
                 max: maxes.indices.contains(idx) ? maxes[idx] : .infinity,
                 weight: weights[idx],
             )
@@ -448,41 +529,47 @@ public enum StripAxisSolver: Sendable {
         preferred: [Double?],
         availableSpace: Double,
         gap: Double,
+        policy: StripLayoutPolicy = .standard,
     ) -> [Double] {
-        let requests = preferred.map { value in AxisSolveRequest(preferred: value, min: 60, max: availableSpace, weight: 1) }
+        let requests = preferred.map { value in AxisSolveRequest(preferred: value, min: policy.minimumMemberHeight, max: availableSpace) }
         return solve(requests, availableSpace: availableSpace, gap: gap, isTabbed: false)
     }
 
     // --- [WATER_FILL]
 
-    private static func waterFill(
-        remaining: Double,
-        entries: [(idx: Int, min: Double, max: Double, weight: Double)],
-        settled: [Int: Double],
-    ) -> [Int: Double] {
-        guard !entries.isEmpty else { return settled }
-        let totalWeight = entries.reduce(0) { sum, entry in sum + entry.weight }
-        guard totalWeight > 0 else { return settled }
-        let proposed = entries.map { entry -> (entry: (idx: Int, min: Double, max: Double, weight: Double), span: Double, clamped: Bool) in
-            let share = remaining * (entry.weight / totalWeight)
-            let span = min(entry.max, max(entry.min, share))
-            return (entry, span, span <= entry.min + 1e-6 || span >= entry.max - 1e-6)
+    private static func waterFill(_ requests: [AxisSolveRequest], available: Double) -> [Double] {
+        guard !requests.isEmpty else { return [] }
+        let seed = (
+            remaining: available,
+            active: Array(requests.indices),
+            allocated: [Int: Double](),
+        )
+        let steps = sequence(first: seed) { state in
+            guard !state.active.isEmpty else { return nil }
+            let largestWeight = state.active.map { index in requests[index].weight }.max() ?? 1
+            let totalWeight = state.active.map { index in requests[index].weight / largestWeight }.reduce(0, +)
+            let proposed = state.active.map { index in
+                let request = requests[index]
+                let share = state.remaining * (request.weight / largestWeight / totalWeight)
+                let span = min(request.max, max(request.min, share))
+                return (index: index, share: share, span: span)
+            }
+            let residual = state.remaining - proposed.map(\.span).reduce(0, +)
+            let clamped = proposed.filter { item in
+                switch residual {
+                    case ..<0: item.span > item.share
+                    case 0: true
+                    default: item.span < item.share
+                }
+            }
+            let fixed = clamped.isEmpty ? proposed : clamped
+            let allocated = state.allocated.merging(fixed.map { item in (item.index, item.span) }) { _, rhs in rhs }
+            let active = state.active.filter { allocated[$0] == nil }
+            let remaining = max(0, state.remaining - fixed.map(\.span).reduce(0, +))
+            return (remaining, active, allocated)
         }
-        let newlyClamped = proposed.filter(\.clamped)
-        if newlyClamped.isEmpty || newlyClamped.count == entries.count {
-            return settled.merging(proposed.map { item in (item.entry.idx, item.span) }) { _, rhs in rhs }
-        }
-        let nextSettled = settled.merging(newlyClamped.map { item in (item.entry.idx, item.span) }) { _, rhs in rhs }
-        let consumed = newlyClamped.reduce(0) { sum, item in sum + item.span }
-        let nextEntries = proposed.filter { item in !item.clamped }.map(\.entry)
-        return waterFill(remaining: max(0, remaining - consumed), entries: nextEntries, settled: nextSettled)
-    }
-
-    private static func rescaleToFit(spans: [Double], mins: [Double], available: Double) -> [Double] {
-        let total = spans.reduce(0, +)
-        guard total > available + 0.5, total > 0 else { return spans }
-        let scale = available / total
-        return zip(spans, mins).map { span, minVal in max(minVal, span * scale) }
+        let solution = steps.reduce(seed) { _, step in step }
+        return requests.indices.map { solution.allocated[$0] ?? requests[$0].min }
     }
 }
 

@@ -37,11 +37,12 @@ public struct ResolvedSyntaxTheme: Equatable, Hashable, Sendable {
     public let canvas: PerceptualColor
     public let gutterBackground: PerceptualColor
     public let gutterDivider: PerceptualColor
+    fileprivate let plain: PerceptualColor
     public let foregrounds: [SyntaxRole: PerceptualColor]
     public let highlights: [SyntaxHighlight: PerceptualColor]
 
     public subscript(role: SyntaxRole) -> PerceptualColor {
-        foregrounds[role] ?? .white
+        foregrounds[role] ?? plain
     }
 
     public subscript(highlight: SyntaxHighlight) -> PerceptualColor {
@@ -131,13 +132,14 @@ public struct SyntaxTheme: Equatable, Hashable, Sendable {
             canvas: canvas,
             gutterBackground: base[.surface],
             gutterDivider: base[.borderSubtle],
+            plain: foregrounds[.plain] ?? base[.primary],
             foregrounds: foregrounds,
             highlights: highlights,
         )
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
     @Entry public var syntaxTheme: SyntaxTheme = .default

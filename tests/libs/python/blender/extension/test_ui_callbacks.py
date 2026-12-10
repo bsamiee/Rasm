@@ -7,12 +7,12 @@ from types import ModuleType
 import bpy
 from expression import Ok, Option, Some
 import pytest
-from rasm_blender_testing.plugin import UiPump
 
+from rasm.blender_host.plugin import UiPump
+from rasm.testing import refused, settled
 from rasm_extension.data import Registration, Snapshot, Subscription, Timer
 from rasm_extension.ui import AreaQuery, Canvas, Drawing, DrawingPart, Metrics, Overlay, Rect, Signal
 from rasm_records import Outcome, Reason
-from rasm_testing import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ def _set_frame(value: int) -> None:
     bpy.context.scene.frame_current = value
 
 
-def _callback_bundle() -> tuple[list[int], list[tuple[int, int]], list[int], list[int], Signal, Overlay, Subscription, Timer]:
+def _callback_bundle() -> tuple[list[int], list[tuple[int, int]], list[int], list[int], Signal, Overlay[tuple[int, int]], Subscription, Timer]:
     notified: list[int] = []
     drawn: list[tuple[int, int]] = []
     ticks: list[int] = []
@@ -135,12 +135,14 @@ def test_callbacks_silent_after_unregister(addon: ModuleType, ui_pump: UiPump, t
 
 
 @pytest.mark.blender_ui
-def test_snapshot_copied_and_pasted_roundtrip_via_live_clipboard(scene: bpy.types.Scene) -> None:
+def test_snapshot_copied_and_pasted_roundtrip_via_live_clipboard() -> None:
     """In UI mode, `Snapshot.copied` writes valid JSON to `window_manager.clipboard`, `Snapshot.pasted` applies to matching RNA struct types, and refuses mismatched types."""
     assert bpy.context.window_manager is not None
     src = bpy.data.lights.new("ClipSrc", "AREA")
+    assert isinstance(src, bpy.types.AreaLight)
     src.energy = 123.5
     dst = bpy.data.lights.new("ClipDst", "AREA")
+    assert isinstance(dst, bpy.types.AreaLight)
     dst.energy = 10.0
     wrong = bpy.data.lights.new("ClipWrong", "POINT")
 
@@ -151,4 +153,3 @@ def test_snapshot_copied_and_pasted_roundtrip_via_live_clipboard(scene: bpy.type
     assert len(results) == 1
     assert dst.energy == pytest.approx(123.5)
     refused(Snapshot.pasted(bpy.context.window_manager, (wrong,)), Reason.OUTSIDE)
-    assert scene.frame_current == 1

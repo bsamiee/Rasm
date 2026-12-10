@@ -278,7 +278,7 @@ internal sealed record Scene {
             .IfNone([]);
 
     internal bool Covers(SKPoint at) =>
-        Order.Exists(layout => (layout.HasBackground || layout.View.Painting.Paints)
+        Order.Exists(layout => (layout.HasBackground || layout.View.Paints)
             && Places.Find(layout.Path).Exists(place => place.Local(at).Exists(local => place.Clip.Contains(local) && Holds(layout, place, local, 0f))));
 
     internal Option<Nearest> Nearest(Seq<Key> plot, SKPoint at) =>

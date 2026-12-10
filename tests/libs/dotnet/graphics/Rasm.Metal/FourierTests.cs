@@ -16,25 +16,13 @@ public sealed class FourierTests {
     // --- [SMOOTH_LENGTHS]
 
     [TestMethod]
-    public void FourierLengthReturnsSmallestTwoThreeFiveSmoothNumber() {
-        Assert.AreEqual(1, Fourier.Length(1));
-        Assert.AreEqual(6, Fourier.Length(6));
-        Assert.AreEqual(8, Fourier.Length(7));
-        Assert.AreEqual(9, Fourier.Length(9));
-        Assert.AreEqual(12, Fourier.Length(11));
-        Assert.AreEqual(15, Fourier.Length(13));
-        Assert.AreEqual(25, Fourier.Length(25));
-        for (int n = 1; n <= 128; n++) {
+    public void FourierLengthReturnsSmallestTwoThreeFiveSmoothNumber() =>
+        toSeq(Enumerable.Range(1, 128)).Iter(static n => {
             int length = Fourier.Length(n);
             Assert.IsGreaterThanOrEqualTo(n, length);
-            int reduced = length;
-            foreach (int p in new[] { 2, 3, 5 }) {
-                while (reduced % p is 0)
-                    reduced /= p;
-            }
-            Assert.AreEqual(1, reduced);
-        }
-    }
+            Assert.IsTrue(IsSmooth(length), $"Expected 2-3-5 smooth length for {n}, got {length}");
+            Assert.IsTrue(Enumerable.Range(n, length - n).All(static candidate => !IsSmooth(candidate)), $"Found smaller smooth length than {length} for {n}");
+        });
 
     // --- [RFFT_CONVOLUTION]
 
@@ -58,14 +46,13 @@ public sealed class FourierTests {
         PixelFrame actual = PassEncoder.Rendered(convolved, extent).Run();
         Vector4[] expected = SpatialConvolveCpu(input, width, height, kernel, kernelW, kernelH, border);
 
-        for (int y = 0; y < height; y++)
-            for (int x = 0; x < width; x++) {
-                Vector4 want = expected[(y * width) + x];
-                Vector4 got = actual.View.Span[y, x];
-                Assert.AreEqual(want.X, got.X, 1e-3f, $"Mismatch R at ({x},{y}) for {width}x{height} {borderKey}");
-                Assert.AreEqual(want.Y, got.Y, 1e-3f, $"Mismatch G at ({x},{y}) for {width}x{height} {borderKey}");
-                Assert.AreEqual(want.Z, got.Z, 1e-3f, $"Mismatch B at ({x},{y}) for {width}x{height} {borderKey}");
-            }
+        toSeq(from y in Enumerable.Range(0, height) from x in Enumerable.Range(0, width) select (x, y)).Iter(coord => {
+            Vector4 want = expected[(coord.y * width) + coord.x];
+            Vector4 got = actual.View.Span[coord.y, coord.x];
+            Assert.AreEqual(want.X, got.X, 1e-3f, $"Mismatch R at ({coord.x},{coord.y}) for {width}x{height} {borderKey}");
+            Assert.AreEqual(want.Y, got.Y, 1e-3f, $"Mismatch G at ({coord.x},{coord.y}) for {width}x{height} {borderKey}");
+            Assert.AreEqual(want.Z, got.Z, 1e-3f, $"Mismatch B at ({coord.x},{coord.y}) for {width}x{height} {borderKey}");
+        });
     }
 
     // --- [SPECTRA_AND_PSFS]
@@ -95,21 +82,24 @@ public sealed class FourierTests {
         return [.. Enumerable.Range(0, width * height).Select(i => ConvolvePixel(image, width, height, norm, kw, kh, border, i % width, i / width))];
     }
 
-    private static Vector4 ConvolvePixel(Vector4[] image, int width, int height, Vector4[] norm, int kw, int kh, WrapMode border, int x, int y) {
-        (int rx, int ry, Vector4 acc) = (kw / 2, kh / 2, Vector4.Zero);
-        for (int ky = 0; ky < kh; ky++)
-            for (int kx = 0; kx < kw; kx++)
-                acc += SampleBorder(image, width, height, x + rx - kx, y + ry - ky, border) * norm[(ky * kw) + kx];
-        return acc;
-    }
+    private static bool IsSmooth(int value) => value switch {
+        1 => true,
+        _ when value % 2 is 0 => IsSmooth(value / 2),
+        _ when value % 3 is 0 => IsSmooth(value / 3),
+        _ when value % 5 is 0 => IsSmooth(value / 5),
+        _ => false,
+    };
 
-    private static Vector4 SampleBorder(Vector4[] image, int width, int height, int x, int y, WrapMode border) {
-        if (border == WrapMode.Black)
-            return x >= 0 && x < width && y >= 0 && y < height ? image[(y * width) + x] : Vector4.Zero;
-        int ix = WrapCoord(x, width, border);
-        int iy = WrapCoord(y, height, border);
-        return image[(iy * width) + ix];
-    }
+    private static Vector4 ConvolvePixel(Vector4[] image, int width, int height, Vector4[] norm, int kw, int kh, WrapMode border, int x, int y) =>
+        (from ky in Enumerable.Range(0, kh)
+         from kx in Enumerable.Range(0, kw)
+         select SampleBorder(image, width, height, x + (kw / 2) - kx, y + (kh / 2) - ky, border) * norm[(ky * kw) + kx])
+        .Aggregate(Vector4.Zero, static (acc, term) => acc + term);
+
+    private static Vector4 SampleBorder(Vector4[] image, int width, int height, int x, int y, WrapMode border) =>
+        border == WrapMode.Black
+            ? x >= 0 && x < width && y >= 0 && y < height ? image[(y * width) + x] : Vector4.Zero
+            : image[(WrapCoord(y, height, border) * width) + WrapCoord(x, width, border)];
 
     private static int WrapCoord(int coord, int size, WrapMode border) =>
         border.Map(

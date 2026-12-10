@@ -217,6 +217,17 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "arches": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "Rasm.Rhino": "[0.1.0, )",
+          "Rasm.Rhino.Modeling": "[0.1.0, )",
+          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )"
+        }
+      },
       "rasm.drafting": {
         "type": "Project",
         "dependencies": {
@@ -226,6 +237,18 @@
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
+        }
+      },
+      "rasm.geometry": {
+        "type": "Project",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "HyperJet": "[0.4.0, )",
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "SuperLinq": "[6.5.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
       "rasm.rhino": {
@@ -265,6 +288,22 @@
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "ini-parser-netstandard": "[2.5.3, )"
+        }
+      },
+      "rasm.rhino.modeling": {
+        "type": "Project",
+        "dependencies": {
+          "HyperJet": "[0.4.0, )",
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "NetTopologySuite": "[2.6.0, )",
+          "QuikGraph": "[2.5.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
+          "Rasm.Rhino": "[0.1.0, )",
+          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Silk.NET.Maths": "[2.23.0, )",
+          "SuperLinq": "[6.5.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
       "rasm.telemetry": {
@@ -325,6 +364,12 @@
         "dependencies": {
           "RhinoCommon": "[9.2.26342.13001]"
         }
+      },
+      "HyperJet": {
+        "type": "CentralTransitive",
+        "requested": "[0.4.0, )",
+        "resolved": "0.4.0",
+        "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA+pgfWLpSfNhDs8CY1r+N484V/Wi0zXoQcQmPi+Js0h3DQ=="
       },
       "ini-parser-netstandard": {
         "type": "CentralTransitive",
@@ -531,6 +576,12 @@
         "resolved": "7.1.0-final.1.21458.1",
         "contentHash": "Rhxz4A7By8Q0wEgDqR+mioDsYXGrcYMYPiWE9bSaUKMpG8yAGArhetEQV5Ms6KhKCLdQTlPYLBKPZYoKbAvT/g=="
       },
+      "NetTopologySuite": {
+        "type": "CentralTransitive",
+        "requested": "[2.6.0, )",
+        "resolved": "2.6.0",
+        "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
+      },
       "NLog": {
         "type": "CentralTransitive",
         "requested": "[6.2.2, )",
@@ -641,6 +692,12 @@
         "requested": "[2.5.0, )",
         "resolved": "2.5.0",
         "contentHash": "sG+mrPpXwxlXknRK5VqWUGiOmDACa9X+3ftlkQIMgOZUqxVOQSe0+HIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
+      },
+      "Silk.NET.Maths": {
+        "type": "CentralTransitive",
+        "requested": "[2.23.0, )",
+        "resolved": "2.23.0",
+        "contentHash": "r8PdIVzME8EH0qAgbmRPO87I4GfgR2j8TofT7EMuRJDf1QluoQwnVypDoFJjQ2ZBSRsGYk5unYxxogI05Ogsmw=="
       },
       "SuperLinq": {
         "type": "CentralTransitive",

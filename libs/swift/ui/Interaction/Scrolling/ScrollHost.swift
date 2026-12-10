@@ -1,6 +1,6 @@
 public import AppKit
 internal import Appearance
-import CoreGraphics
+internal import CoreGraphics
 public import Foundation
 public import SwiftUI
 private import Synchronization
@@ -87,28 +87,24 @@ public enum ScrollHostLayout: Sendable {
         )
 
         let verticalFrame: CGRect? =
-            if hasVerticalScroller, scrollerChrome != .hidden, scrollerWidth > 0 {
-                CGRect(
-                    x: side == .leading ? contentBox.minX + indicatorInsets.left : contentBox.maxX - scrollerWidth - indicatorInsets.right,
-                    y: contentBox.minY + indicatorInsets.top,
-                    width: scrollerWidth,
-                    height: max(0, contentBox.height - reservedHeight - indicatorInsets.top - indicatorInsets.bottom),
-                )
-            } else {
-                nil
-            }
+            hasVerticalScroller && scrollerChrome != .hidden && scrollerWidth > 0
+            ? CGRect(
+                x: side == .leading ? contentBox.minX + indicatorInsets.left : contentBox.maxX - scrollerWidth - indicatorInsets.right,
+                y: contentBox.minY + indicatorInsets.top,
+                width: scrollerWidth,
+                height: max(0, contentBox.height - reservedHeight - indicatorInsets.top - indicatorInsets.bottom),
+            )
+            : nil
 
         let horizontalFrame: CGRect? =
-            if hasHorizontalScroller, scrollerChrome != .hidden, scrollerWidth > 0 {
-                CGRect(
-                    x: clipFrame.minX + indicatorInsets.left,
-                    y: contentBox.maxY - scrollerWidth - indicatorInsets.bottom,
-                    width: max(0, clipFrame.width - indicatorInsets.left - indicatorInsets.right),
-                    height: scrollerWidth,
-                )
-            } else {
-                nil
-            }
+            hasHorizontalScroller && scrollerChrome != .hidden && scrollerWidth > 0
+            ? CGRect(
+                x: clipFrame.minX + indicatorInsets.left,
+                y: contentBox.maxY - scrollerWidth - indicatorInsets.bottom,
+                width: max(0, clipFrame.width - indicatorInsets.left - indicatorInsets.right),
+                height: scrollerWidth,
+            )
+            : nil
 
         return (clipFrame, verticalFrame, horizontalFrame)
     }
@@ -140,24 +136,123 @@ public enum ScrollHostLayout: Sendable {
     }
 }
 
+public struct ScrollPrefetchState<Generation: Equatable & Sendable, Cursor: Hashable & Sendable>: Equatable, Sendable {
+    // --- [TYPES]
+
+    public struct Request: Equatable, Sendable {
+        public let attachment: UInt
+        public let generation: Generation
+        public let cursor: Cursor
+
+        public init(attachment: UInt, generation: Generation, cursor: Cursor) {
+            self.attachment = attachment
+            self.generation = generation
+            self.cursor = cursor
+        }
+    }
+
+    // --- [STATE]
+
+    public private(set) var attachment: UInt = 0
+    public private(set) var nearEdges: Set<Edge> = []
+    public private(set) var activeRequest: Request?
+    public private(set) var completedGeneration: Generation?
+    public private(set) var completedCursors: Set<Cursor> = []
+
+    public init() {}
+
+    public var isNear: Bool { !nearEdges.isEmpty }
+
+    // --- [TRANSITIONS]
+
+    public mutating func setNear(_ near: Bool, edge: Edge, attachment: UInt) {
+        guard self.attachment == attachment else { return }
+        switch near {
+            case true: nearEdges.insert(edge)
+            case false: nearEdges.remove(edge)
+        }
+    }
+
+    public mutating func setNearEdges(_ edges: Set<Edge>, attachment: UInt) {
+        guard self.attachment == attachment else { return }
+        nearEdges = edges
+    }
+
+    public func currentRequest(generation: Generation, cursor: Cursor?) -> Request? {
+        cursor.map { value in Request(attachment: attachment, generation: generation, cursor: value) }
+    }
+
+    public func candidate(generation: Generation, cursor: Cursor?, isLoading: Bool) -> Request? {
+        guard let request = currentRequest(generation: generation, cursor: cursor) else { return nil }
+        if request == activeRequest {
+            return request
+        }
+        guard isNear, !isLoading else { return nil }
+        if completedGeneration == generation, completedCursors.contains(request.cursor) {
+            return nil
+        }
+        return request
+    }
+
+    public mutating func canBegin(_ request: Request, current: Request?, isLoading: Bool) -> Bool {
+        guard activeRequest == nil, isNear, current == request, !isLoading else { return false }
+        if completedGeneration != request.generation {
+            completedGeneration = request.generation
+            completedCursors = []
+        }
+        guard !completedCursors.contains(request.cursor) else { return false }
+        activeRequest = request
+        return true
+    }
+
+    public mutating func complete(_ request: Request, current: Request?, succeeded: Bool) -> Bool {
+        if activeRequest == request {
+            activeRequest = nil
+        }
+        guard current == request else { return false }
+        guard succeeded else { return true }
+        switch completedGeneration == request.generation {
+            case true:
+                completedCursors.insert(request.cursor)
+            case false:
+                completedGeneration = request.generation
+                completedCursors = [request.cursor]
+        }
+        return true
+    }
+
+    public mutating func cancel(_ request: Request) {
+        if activeRequest == request {
+            activeRequest = nil
+        }
+    }
+
+    public mutating func invalidateOnDisappear() {
+        attachment &+= 1
+        nearEdges = []
+        activeRequest = nil
+        completedGeneration = nil
+        completedCursors = []
+    }
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class ScrollToken: Sendable {
-    private let generation = Atomic<UInt64>(0)
-    private let pendingTarget = Mutex<ScrollTargetOffset?>(nil)
+    private let request = Mutex<(generation: UInt64, target: ScrollTargetOffset?)>((0, nil))
     private let observers = Mutex<[UUID: @MainActor @Sendable () -> Void]>([:])
 
     public init() {}
 
     public var currentGeneration: UInt64 {
-        generation.load(ordering: .acquiring)
+        request.withLock { pending in pending.generation }
     }
 
     public func scrollTo(_ target: ScrollTargetOffset) {
-        pendingTarget.withLock { slot in
-            slot = target
+        request.withLock { pending in
+            pending.generation &+= 1
+            pending.target = target
         }
-        generation.wrappingAdd(1, ordering: .releasing)
         let activeObservers = observers.withLock { entries in Array(entries.values) }
         guard !activeObservers.isEmpty else { return }
         Task { @MainActor in
@@ -168,10 +263,11 @@ public final class ScrollToken: Sendable {
     }
 
     public func consume(lastObserved: inout UInt64) -> ScrollTargetOffset? {
-        let latest = generation.load(ordering: .acquiring)
-        guard latest != lastObserved else { return nil }
-        lastObserved = latest
-        return pendingTarget.withLock { slot in slot.take() }
+        request.withLock { pending in
+            guard pending.generation != lastObserved else { return nil }
+            lastObserved = pending.generation
+            return pending.target.take()
+        }
     }
 
     func addObserver(_ handler: @escaping @MainActor @Sendable () -> Void) -> UUID {
@@ -272,12 +368,12 @@ public final class OverlayScroller: NSScroller {
     public override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {
         let enclosingStyle = (unsafe superview as? NSScrollView)?.scrollerStyle ?? .legacy
         guard chrome == .system, enclosingStyle == .legacy || isPointerHovered || isLiveScrolling else { return }
-        if let palette, let nsColor = NSColor(cgColor: palette.track.withAlpha(0.35).cgColor) {
-            nsColor.setFill()
-            slotRect.fill()
-        } else {
+        guard let palette, let nsColor = NSColor(cgColor: palette.track.withAlpha(0.35).cgColor) else {
             super.drawKnobSlot(in: slotRect, highlight: flag)
+            return
         }
+        nsColor.setFill()
+        slotRect.fill()
     }
 
     public override func drawKnob() {
@@ -520,16 +616,12 @@ public final class NativeScrollView: NSScrollView {
         }
         if let vFrame = resolved.verticalScrollerFrame {
             overlayVerticalScroller.frame = vFrame
-            overlayVerticalScroller.isHidden = !needsVertical
-        } else {
-            overlayVerticalScroller.isHidden = true
         }
+        overlayVerticalScroller.isHidden = resolved.verticalScrollerFrame == nil || !needsVertical
         if let hFrame = resolved.horizontalScrollerFrame {
             overlayHorizontalScroller.frame = hFrame
-            overlayHorizontalScroller.isHidden = !needsHorizontal
-        } else {
-            overlayHorizontalScroller.isHidden = true
         }
+        overlayHorizontalScroller.isHidden = resolved.horizontalScrollerFrame == nil || !needsHorizontal
     }
 
     private func syncDocumentFrame(to clipSize: CGSize) {
@@ -625,11 +717,12 @@ public final class NativeScrollView: NSScrollView {
     public func attachToken(_ token: ScrollToken?) {
         if observedScrollToken?.token !== token {
             detachScrollToken()
-            if let token {
+            observedScrollToken = token.map { token in
                 let observerID = token.addObserver { [weak self, weak token] in
-                    self?.consumeToken(token)
+                    guard let self, let token, observedScrollToken?.token === token else { return }
+                    consumeToken(token)
                 }
-                observedScrollToken = (token, observerID)
+                return (token, observerID)
             }
         }
         consumeToken(token)
@@ -640,11 +733,12 @@ public final class NativeScrollView: NSScrollView {
             observedScrollToken.token.removeObserver(observedScrollToken.id)
         }
         observedScrollToken = nil
+        lastObservedTokenGeneration = 0
     }
 
     public func consumeToken(_ token: ScrollToken?) {
-        guard let token, let target = token.consume(lastObserved: &lastObservedTokenGeneration),
-            let documentView
+        guard let token, let documentView,
+            let target = token.consume(lastObserved: &lastObservedTokenGeneration)
         else { return }
         let docBounds = documentView.bounds
         let viewportSize = insetClipView.bounds.size
@@ -690,6 +784,60 @@ public final class NativeScrollView: NSScrollView {
         let atStart = visible.minX <= 0.5 && event.scrollingDeltaX > 0
         let atEnd = visible.maxX >= docSize.width - 0.5 && event.scrollingDeltaX < 0
         return !atStart && !atEnd
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ScrollGeometry {
+    public func isNear(_ edge: Edge, within screens: CGFloat, layoutDirection: LayoutDirection = .leftToRight) -> Bool {
+        let visible = visibleRect
+        let (remaining, axisLength): (CGFloat, CGFloat) =
+            switch (edge, layoutDirection) {
+                case (.top, _): (visible.minY, visible.height)
+                case (.bottom, _): (contentSize.height - visible.maxY, visible.height)
+                case (.leading, .leftToRight), (.trailing, .rightToLeft): (visible.minX, visible.width)
+                case (.trailing, .leftToRight), (.leading, .rightToLeft): (contentSize.width - visible.maxX, visible.width)
+                @unknown default: (.infinity, 0)
+            }
+        return axisLength > 0
+            && axisLength.isFinite
+            && remaining.isFinite
+            && screens.isFinite
+            && remaining / axisLength <= max(0, screens)
+    }
+}
+
+extension View {
+    public func scrollPrefetch<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>(
+        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?),
+        toward edge: Edge = .bottom,
+        within screens: CGFloat = 2,
+        isLoading: @escaping @MainActor () -> Bool = { false },
+        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page,
+        apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void,
+    ) -> some View {
+        scrollPrefetch(next: next, toward: [edge], within: screens, isLoading: isLoading, load: load, apply: apply)
+    }
+
+    public func scrollPrefetch<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>(
+        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?),
+        toward edges: Set<Edge>,
+        within screens: CGFloat = 2,
+        isLoading: @escaping @MainActor () -> Bool = { false },
+        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page,
+        apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void,
+    ) -> some View {
+        modifier(
+            ScrollPrefetchModifier(
+                next: next,
+                edges: edges,
+                screens: screens,
+                isLoading: isLoading,
+                load: load,
+                apply: apply,
+            )
+        )
     }
 }
 
@@ -878,5 +1026,92 @@ private struct ScrollHostRepresentable<
             slot = created
             return created
         }
+    }
+}
+
+private struct ScrollPrefetchModifier<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>: ViewModifier {
+    private struct ProximitySnapshot: Equatable, Sendable {
+        let attachment: UInt
+        let nearEdges: Set<Edge>
+    }
+
+    private enum Flight {
+        case idle
+        case loading(waiting: AsyncStream<Void>.Continuation?)
+    }
+
+    let next: @MainActor () -> (generation: Generation, cursor: Cursor?)
+    let edges: Set<Edge>
+    let screens: CGFloat
+    let isLoading: @MainActor () -> Bool
+    let load: @MainActor (Cursor) async throws(Failure) -> Page
+    let apply: @MainActor (Cursor, Result<Page, Failure>) -> Void
+
+    @Environment(\.layoutDirection) private var direction
+    @State private var state = ScrollPrefetchState<Generation, Cursor>()
+    @State private var flight = Flight.idle
+
+    private func prefetch(_ request: ScrollPrefetchState<Generation, Cursor>.Request) async {
+        if case .loading(let waiting) = flight {
+            let (completion, continuation) = AsyncStream<Void>.makeStream()
+            flight = .loading(waiting: continuation)
+            waiting?.finish()
+            var iterator = completion.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+
+        let latest = next()
+        let current = state.currentRequest(generation: latest.generation, cursor: latest.cursor)
+        guard !Task.isCancelled, state.canBegin(request, current: current, isLoading: isLoading()) else { return }
+
+        flight = .loading(waiting: nil)
+        defer {
+            state.cancel(request)
+            if case .loading(let waiting) = flight {
+                flight = .idle
+                waiting?.finish()
+            }
+        }
+
+        let result: Result<Page, Failure>
+        do throws(Failure) {
+            result = .success(try await load(request.cursor))
+        } catch {
+            result = .failure(error)
+        }
+
+        let finished = next()
+        let latestRequest = state.currentRequest(generation: finished.generation, cursor: finished.cursor)
+        let succeeded =
+            switch result {
+                case .success: true
+                case .failure: false
+            }
+        guard !Task.isCancelled, state.complete(request, current: latestRequest, succeeded: succeeded) else { return }
+        apply(request.cursor, result)
+    }
+
+    func body(content: Content) -> some View {
+        let attachment = state.attachment
+        let snapshot = next()
+        let candidate = state.candidate(generation: snapshot.generation, cursor: snapshot.cursor, isLoading: isLoading())
+        content
+            .onScrollGeometryChange(for: ProximitySnapshot.self) { geometry in
+                let active = Set(edges.filter { edge in geometry.isNear(edge, within: screens, layoutDirection: direction) })
+                return ProximitySnapshot(attachment: attachment, nearEdges: active)
+            } action: { _, measured in
+                state.setNearEdges(measured.nearEdges, attachment: measured.attachment)
+            }
+            .task(id: candidate) {
+                guard !Task.isCancelled, let candidate else { return }
+                await prefetch(candidate)
+            }
+            .onDisappear {
+                state.invalidateOnDisappear()
+                if case .loading(let waiting) = flight {
+                    flight = .loading(waiting: nil)
+                    waiting?.finish()
+                }
+            }
     }
 }

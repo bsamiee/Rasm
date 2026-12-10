@@ -1,8 +1,8 @@
-import CoreGraphics
-import CustomDump
-import PropertyBased
-import Testing
-import WindowLayout
+internal import CoreGraphics
+internal import CustomDump
+internal import PropertyBased
+internal import Testing
+internal import WindowLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -103,7 +103,7 @@ struct ZoneAndTilingTests {
             let once = node.normalized()
             let twice = once?.normalized()
             expectNoDifference(once, twice)
-            #expect((once?.windowIDs.count ?? 0) <= maxLeafMembers)
+            expectNoDifference(once?.windowIDs, Array(members.prefix(maxLeafMembers)))
         }
     }
 }

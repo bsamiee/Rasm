@@ -1,92 +1,64 @@
 using BenchmarkDotNet.Attributes;
 using Metal;
-using Rasm.Benchmarks.Harness;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum OpticalWorkload {
+    GaussianHd3 = 0,
+    GaussianHd24 = 1,
+    Gaussian4k24 = 2,
+    BloomHd3 = 3,
+    BloomHd7 = 4,
+    Bloom4k7 = 5,
+    KuwaharaHd4 = 6,
+    KuwaharaHd12 = 7,
+    LocalToneHd = 8,
+    LocalTone4k = 9,
+    BokehHd4 = 10,
+    BokehHd12 = 11,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Metal", "OpticalFilter")]
-public class OpticalFilterBenchmarks : IDisposable {
+public class OpticalFilterBenchmarks : MetalFixtureBenchmarks {
 
-    // --- [FIXTURES]
-
-    private static readonly PixelPass s_gaussianEasy = new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Gaussian(3d, WrapMode.Clamp));
-    private static readonly PixelPass s_gaussianHard = new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp));
-    private static readonly PixelPass s_bloomEasy = new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Bloom(3));
-    private static readonly PixelPass s_bloomHard = new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Bloom(7));
-    private static readonly PixelPass s_kuwaharaEasy = new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.KuwaharaSectors(4d, 0.5d, 8f, 0.35f));
-    private static readonly PixelPass s_kuwaharaHard = new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.KuwaharaSectors(12d, 0.5d, 8f, 0.35f));
-    private static readonly PixelPass s_localTone = new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.LocalTone(0.35f, 0.25f, 0.4f, 64d, 2.5d, Gamut.Acescg));
-
-    private IMTLDevice? _device;
-    private PassEncoder? _encoder;
-    private MetalTexturePair? _hd;
-    private MetalTexturePair? _uhd;
+    [ParamsAllValues]
+    public OpticalWorkload Workload { get; init; }
 
     [GlobalSetup]
     public void PrepareGpu() {
-        _device = MetalFixtures.RequireDevice();
-        _encoder = PassEncoder.For(_device).Run();
-        _hd = new MetalTexturePair(_device, MetalFixtures.FullHd, ProceduralFixtures.CreateHdrPlate(MetalFixtures.FullHd.Width, MetalFixtures.FullHd.Height, seed: 221u));
-        _uhd = new MetalTexturePair(_device, MetalFixtures.UltraHd, ProceduralFixtures.CreateHdrPlate(MetalFixtures.UltraHd.Width, MetalFixtures.UltraHd.Height, seed: 222u));
+        (PixelExtent Extent, ImageFilter Filter) workload = Workload switch {
+            OpticalWorkload.GaussianHd3 => (MetalFixtures.FullHd, new ImageFilter.Gaussian(3d, WrapMode.Clamp)),
+            OpticalWorkload.GaussianHd24 => (MetalFixtures.FullHd, new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
+            OpticalWorkload.Gaussian4k24 => (MetalFixtures.UltraHd, new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
+            OpticalWorkload.BloomHd3 => (MetalFixtures.FullHd, new ImageFilter.Bloom(3)),
+            OpticalWorkload.BloomHd7 => (MetalFixtures.FullHd, new ImageFilter.Bloom(7)),
+            OpticalWorkload.Bloom4k7 => (MetalFixtures.UltraHd, new ImageFilter.Bloom(7)),
+            OpticalWorkload.KuwaharaHd4 => (MetalFixtures.FullHd, new ImageFilter.KuwaharaSectors(4d, 0.5d, 8f, 0.35f)),
+            OpticalWorkload.KuwaharaHd12 => (MetalFixtures.FullHd, new ImageFilter.KuwaharaSectors(12d, 0.5d, 8f, 0.35f)),
+            OpticalWorkload.LocalToneHd => (MetalFixtures.FullHd, new ImageFilter.LocalTone(0.35f, 0.25f, 0.4f, 64d, 2.5d, Gamut.Acescg)),
+            OpticalWorkload.LocalTone4k => (MetalFixtures.UltraHd, new ImageFilter.LocalTone(0.35f, 0.25f, 0.4f, 64d, 2.5d, Gamut.Acescg)),
+            OpticalWorkload.BokehHd4 => (MetalFixtures.FullHd, BokehFilter(4d)),
+            OpticalWorkload.BokehHd12 => (MetalFixtures.FullHd, BokehFilter(12d)),
 
-        DigestValidator.RequireNonZeroDigest("Metal.Gaussian.Easy", GaussianFilter(hardRadius: false, ultraHd: false));
-        DigestValidator.RequireNonZeroDigest("Metal.Gaussian.Hard", GaussianFilter(hardRadius: true, ultraHd: false));
-        DigestValidator.RequireNonZeroDigest("Metal.Bloom.Easy", BloomFilter(hardLevels: false, ultraHd: false));
-        DigestValidator.RequireNonZeroDigest("Metal.Kuwahara.Easy", KuwaharaFilter(hardRadius: false));
-        DigestValidator.RequireNonZeroDigest("Metal.LocalTone.HD", LocalToneFilter(ultraHd: false));
+        };
+        Prepare(new(workload.Extent, new PixelPass.Filtered(new PixelPass.Frame(), workload.Filter), seed: 221u));
     }
+
+    [Benchmark]
+    public MTLCommandBufferStatus EncodeAndRunFilter() => Fixture.Run();
 
     [GlobalCleanup]
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
+    public void Cleanup() => VerifyAndDispose();
 
-    protected virtual void Dispose(bool disposing) {
-        if (!disposing)
-            return;
-        _uhd?.Dispose();
-        _hd?.Dispose();
-        _encoder?.Dispose();
-    }
-
-    // --- [BENCHMARKS]
-
-    [Benchmark]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
-    public ulong GaussianFilter(bool hardRadius, bool ultraHd) =>
-        RunFilter(hardRadius ? s_gaussianHard : s_gaussianEasy, ultraHd);
-
-    [Benchmark]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
-    public ulong BloomFilter(bool hardLevels, bool ultraHd) =>
-        RunFilter(hardLevels ? s_bloomHard : s_bloomEasy, ultraHd);
-
-    [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public ulong KuwaharaFilter(bool hardRadius) =>
-        RunFilter(hardRadius ? s_kuwaharaHard : s_kuwaharaEasy, ultraHd: false);
-
-    [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public ulong LocalToneFilter(bool ultraHd) =>
-        RunFilter(s_localTone, ultraHd);
-
-    private ulong RunFilter(PixelPass pass, bool ultraHd) {
-        PassEncoder encoder = Optional(_encoder).ToFin(Error.New("PassEncoder not initialized.")).ThrowIfFail();
-        MetalTexturePair target = Optional(ultraHd ? _uhd : _hd).ToFin(Error.New("Texture pair not initialized.")).ThrowIfFail();
-        MetalFixtures.ExecuteAndWait(encoder, pass, target.Textures);
-        return target.SampleOutputDigest();
-    }
+    private static ImageFilter.BokehGather BokehFilter(double radius) =>
+        new(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d,
+            new PixelPass.Point(new PixelPass.Frame(), new ColorTransform.Affine(System.Numerics.Matrix4x4.CreateScale((float)radius / 6f))),
+            1d, radius);
 }

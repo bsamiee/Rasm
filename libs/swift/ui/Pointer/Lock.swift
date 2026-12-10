@@ -18,6 +18,7 @@ public enum LockReleaseReason: Equatable, Hashable, Sendable {
     case windowResigned
     case applicationResigned
     case occluded
+    case activityPaused
     case sessionUnavailable
     case viewDetached
     case associationFailed(CGError)
@@ -112,7 +113,6 @@ public final class Lock {
     @ObservationIgnored private var sessionTask: Task<Void, Never>?
     @ObservationIgnored private var onDelta: (@MainActor (LockDelta) -> Void)?
     @ObservationIgnored private var onRelease: (@MainActor (LockReleaseReason) -> Void)?
-    @ObservationIgnored private var activity: RenderActivity = .active
 
     public init(driver: LockDriver = .system) {
         self.driver = driver
@@ -140,6 +140,7 @@ public final class Lock {
 
         if isLocked { unlock(reason: .userAction) }
 
+        guard !activity.isPaused else { return fail(.activityPaused) }
         let targetWindow = window ?? (unsafe view?.window)
         guard driver.isSessionAvailable() else { return fail(.sessionUnavailable) }
         if let targetWindow, !targetWindow.isVisible || !targetWindow.occlusionState.contains(.visible) {
@@ -153,22 +154,19 @@ public final class Lock {
         isCursorHidden = true
         _ = driver.readDelta()
         isLocked = true
-        self.activity = activity
         self.onDelta = onDelta
         self.onRelease = onRelease
 
         installMonitors(for: targetWindow)
         startSessionMonitor()
-        startFramePacer(view: view, screen: targetWindow?.screen ?? NSScreen.main)
+        startFramePacer(view: view, screen: targetWindow?.screen ?? NSScreen.main, activity: activity)
         return true
     }
 
     public func updateActivity(_ activity: RenderActivity) {
-        let wasPaused = self.activity.isPaused
-        self.activity = activity
-        pacer?.updateActivity(activity)
-        if wasPaused, !activity.isPaused, isLocked {
-            _ = driver.readDelta()
+        switch activity {
+            case .paused: unlock(reason: .activityPaused)
+            case .active, .throttled: pacer?.updateActivity(activity)
         }
     }
 
@@ -187,7 +185,7 @@ public final class Lock {
                 return true
             case .flagsChanged where event.modifierFlags.contains(.command):
                 unlock(reason: .commandModifier)
-                return true
+                return false
             case .rightMouseDown:
                 unlock(reason: .rightClick)
                 return true
@@ -198,26 +196,25 @@ public final class Lock {
 
     // --- [LIFECYCLE]
 
-    private func startFramePacer(view: NSView?, screen: NSScreen?) {
-        let pacer = FramePacer { [weak self] duration, _ in
-            self?.stepFrame(duration: duration)
+    private func startFramePacer(view: NSView?, screen: NSScreen?, activity: RenderActivity) {
+        let pacer = FramePacer(activity: activity) { [weak self] tick in
+            self?.stepFrame(timestamp: tick.timestamp, duration: tick.duration)
         }
-        pacer.updateActivity(activity)
-        if let view {
-            pacer.attach(to: view)
-        } else if let screen {
-            pacer.attach(to: screen)
+        switch (view, screen) {
+            case (let view?, _): pacer.attach(to: view)
+            case (nil, let screen?): pacer.attach(to: screen)
+            case (nil, nil): break
         }
         self.pacer = pacer
     }
 
-    private func stepFrame(duration: TimeInterval) {
-        guard isLocked, !activity.isPaused else { return }
-        let raw = driver.readDelta()
-        guard raw.x != 0 || raw.y != 0 else { return }
+    private func stepFrame(timestamp: TimeInterval, duration: TimeInterval) {
+        guard isLocked else { return }
+        let delta = driver.readDelta()
+        guard delta.x != 0 || delta.y != 0 else { return }
         let sample = LockDelta(
-            delta: CGVector(dx: CGFloat(raw.x), dy: CGFloat(raw.y)),
-            timestamp: ProcessInfo.processInfo.systemUptime,
+            delta: CGVector(dx: CGFloat(delta.x), dy: CGFloat(delta.y)),
+            timestamp: timestamp,
             frameDuration: duration,
         )
         onDelta?(sample)
@@ -234,7 +231,7 @@ public final class Lock {
             self?.unlock(reason: .applicationResigned)
         }
         let windowObservers: [NotificationCenter.ObservationToken] =
-            if let window {
+            window.map { window in
                 [
                     center.addObserver(of: window, for: .didResignKey) { [weak self] _ in self?.unlock(reason: .windowResigned) },
                     center.addObserver(of: window, for: .willClose) { [weak self] _ in self?.unlock(reason: .windowResigned) },
@@ -245,9 +242,7 @@ public final class Lock {
                         }
                     },
                 ]
-            } else {
-                []
-            }
+            } ?? []
         observers = [appObserver] + windowObservers
     }
 
@@ -338,7 +333,7 @@ private struct PointerLockModifier: ViewModifier {
                         .padding(theme.spacing.sm)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
-                        .transition(.glassMaterialize().respectingPolicy(motionPolicy))
+                        .transition(.scaleFade(scale: 0.96).respectingPolicy(motionPolicy))
                 }
             }
             .animation(theme.motion.animation(for: .micro, policy: motionPolicy), value: lock.isLocked)

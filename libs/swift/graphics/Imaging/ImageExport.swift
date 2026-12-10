@@ -1,9 +1,10 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
-import Darwin
+internal import Darwin
+public import Errors
 public import Foundation
-import ImageIO
-import System
+internal import ImageIO
+internal import System
 public import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -12,40 +13,18 @@ public enum StreamingPixelLayout: Sendable {
     case rgba8
     case rgba16Float
 
-    public var stripRowLimit: Int {
-        switch self {
-            case .rgba8: 512
-            case .rgba16Float: 256
-        }
-    }
+    public var stripRowLimit: Int { traits.stripRowLimit }
+    public var bitsPerComponent: Int { traits.bitsPerComponent }
+    public var bytesPerPixel: Int { traits.bitsPerComponent * SIMD4<UInt8>.scalarCount / UInt8.bitWidth }
+    public var ciFormat: CIFormat { traits.ciFormat }
+    public var bitmapInfo: CGBitmapInfo { traits.bitmapInfo }
 
-    public var bitsPerComponent: Int {
-        switch self {
-            case .rgba8: 8
-            case .rgba16Float: 16
-        }
-    }
-
-    public var bytesPerPixel: Int {
-        switch self {
-            case .rgba8: 4
-            case .rgba16Float: 8
-        }
-    }
-
-    public var ciFormat: CIFormat {
-        switch self {
-            case .rgba8: .RGBA8
-            case .rgba16Float: .RGBAh
-        }
-    }
-
-    public var bitmapInfo: CGBitmapInfo {
+    private var traits: (stripRowLimit: Int, bitsPerComponent: Int, ciFormat: CIFormat, bitmapInfo: CGBitmapInfo) {
         switch self {
             case .rgba8:
-                CGBitmapInfo(alpha: .premultipliedLast)
+                (512, 8, .RGBA8, CGBitmapInfo(alpha: .premultipliedLast))
             case .rgba16Float:
-                CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little)
+                (256, 16, .RGBAh, CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little))
         }
     }
 }
@@ -56,8 +35,9 @@ private final class MappedStagingRegion {
     private let byteCount: Int
 
     init(byteCount: Int) throws(ImagingError) {
-        let fileName = "rasm-imaging-\(UUID().uuidString).bin"
-        let path = FilePath(NSTemporaryDirectory()).appending(fileName)
+        let fileName = "imaging-export-\(UUID().uuidString).bin"
+        let directory = URL.temporaryDirectory
+        let path = (FilePath(directory) ?? FilePath(directory.path(percentEncoded: false))).appending(fileName)
         do {
             let descriptor = try FileDescriptor.open(
                 path,
@@ -94,16 +74,24 @@ private final class MappedStagingRegion {
         bounds: CGRect,
         format: CIFormat,
         colorSpace: CGColorSpace,
-    ) {
+    ) throws(ImagingError) {
         let destinationPointer = unsafe baseAddress.advanced(by: byteOffset)
-        unsafe context.render(
-            image,
-            toBitmap: destinationPointer,
-            rowBytes: bytesPerRow,
-            bounds: bounds,
+        let destination = unsafe CIRenderDestination(
+            bitmapData: destinationPointer,
+            width: Int(bounds.width),
+            height: Int(bounds.height),
+            bytesPerRow: bytesPerRow,
             format: format,
-            colorSpace: colorSpace,
         )
+        destination.colorSpace = colorSpace
+        destination.alphaMode = .premultiplied
+        destination.isFlipped = true
+        do {
+            let task = try context.startTask(toRender: image, from: bounds, to: destination, at: .zero)
+            _ = try task.waitUntilCompleted()
+        } catch {
+            throw ImagingError(subject: "ImageExport", reason: .renderFailed(error as NSError))
+        }
     }
 
     func makeCGImage(
@@ -146,6 +134,8 @@ private final class MappedStagingRegion {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public enum ImageStreamExporter: Sendable {
+    private static let supportedTypeIdentifiers = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
+
     public static func export(
         _ image: CIImage,
         to destinationURL: URL,
@@ -162,18 +152,17 @@ public enum ImageStreamExporter: Sendable {
         let (bytesPerRow, rowOverflow) = width.multipliedReportingOverflow(by: layout.bytesPerPixel)
         let (totalBytes, totalOverflow) = bytesPerRow.multipliedReportingOverflow(by: height)
         guard !rowOverflow, !totalOverflow, totalBytes > 0 else {
-            throw ImagingError(subject: subject, reason: .invalidDimension(width: width, height: height))
+            throw ImagingError(subject: subject, reason: .invalidInput("unrepresentable image storage for \(width)x\(height) pixels"))
         }
         let targetType = UTType(filenameExtension: destinationURL.pathExtension) ?? .png
-        let supportedTypes = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
-        guard supportedTypes.contains(targetType.identifier) else {
+        guard supportedTypeIdentifiers.contains(targetType.identifier) else {
             throw ImagingError(subject: targetType.identifier, reason: .exportFailed(nil))
         }
         let resolvedSpace =
             colorSpace
             ?? CGColorSpace(name: layout == .rgba16Float ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.displayP3)
             ?? CGColorSpaceCreateDeviceRGB()
-        let renderContext = context ?? ImagingContextCache.sharedContext
+        let renderContext = context ?? ImagingContextCache.displayP3
         let staging = try MappedStagingRegion(byteCount: totalBytes)
         let stripRows = layout.stripRowLimit
 
@@ -181,7 +170,7 @@ public enum ImageStreamExporter: Sendable {
             let rowCount = min(stripRows, height - stripStart)
             let yOrigin = extent.maxY - CGFloat(stripStart + rowCount)
             let stripRect = CGRect(x: extent.minX, y: yOrigin, width: CGFloat(width), height: CGFloat(rowCount))
-            staging.renderStrip(
+            try staging.renderStrip(
                 image,
                 using: renderContext,
                 byteOffset: stripStart * bytesPerRow,

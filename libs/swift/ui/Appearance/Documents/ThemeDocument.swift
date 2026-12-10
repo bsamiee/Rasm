@@ -2,7 +2,7 @@ public import CoreTransferable
 internal import Encoding
 public import Foundation
 public import SwiftUI
-import UniformTypeIdentifiers
+internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -272,9 +272,16 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         let mergedVariant = variant ?? inherited?.document.variant
         let mergedMetrics = metrics?.merging(over: inherited?.document.metrics) ?? inherited?.document.metrics
         let mergedTypography = typography?.merging(over: inherited?.document.typography) ?? inherited?.document.typography
-        let solvedPalette: Palette? = mergedSeeds.map { activeSeeds in
-            Palette(seeds: activeSeeds, variant: mergedVariant ?? .fidelity)
-        }
+        let solvedPalette: Result<Palette?, ColorError> =
+            switch (seeds, variant) {
+                case (nil, nil): .success(inherited?.solvedPalette)
+                default:
+                    Result { () throws(ColorError) in
+                        try mergedSeeds.map { activeSeeds throws(ColorError) in
+                            try Palette(seeds: activeSeeds, variant: mergedVariant ?? .fidelity)
+                        }
+                    }
+            }
         let resolvedDocument = Self(
             name: name,
             id: id,
@@ -284,7 +291,11 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             metrics: mergedMetrics,
             typography: mergedTypography,
         )
-        return .success(Resolved(document: resolvedDocument, solvedPalette: solvedPalette))
+
+        return
+            solvedPalette
+            .map { Resolved(document: resolvedDocument, solvedPalette: $0) }
+            .mapError { ThemeError(document: id, reason: .colorScheme(cause: $0)) }
     }
 
     // --- [TRANSFER]

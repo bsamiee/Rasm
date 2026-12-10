@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -6,7 +7,6 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.UI;
 using Grasshopper2.Undo;
-using QuikGraph;
 using Rasm.Benchmarks.Harness;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Doc;
@@ -36,100 +36,221 @@ public sealed class AffineStage : Component<AffineStage>, IComponentDefinition<A
             from b in bias(access)
             select output(access, (x * 1.01d) + b);
     }
+}
 
-    public static Seq<double> ReadOutput(AffineStage component) =>
-        toSeq(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None).AllItems).Strict();
+public sealed class SumStage : Component<SumStage>, IComponentDefinition<SumStage> {
+
+    // --- [CONSTRUCTION]
+
+    public SumStage() { }
+
+    public SumStage(GrasshopperIO.IReader reader) : base(reader) { }
+
+    // --- [DEFINITION]
+
+    public static Nomen DeclaredNomen => new("SumStage", "Reduces all branches of a tree", "Maths", "Benchmarks");
+
+    public static Func<IDataAccess, Fin<Unit>> Define(Ports<SumStage> ports) {
+        Func<IDataAccess, Fin<Tree<double>>> values = ports.Tree(new NumberParameter("Values", "X", "Input tree", Access.Tree));
+        Func<IDataAccess, double, Unit> output = ports.Output(new NumberParameter("Sum", "S", "Sum of values", Access.Item));
+        return access => values(access).Map(tree => output(access, tree.AllItems.Sum()));
+    }
+}
+
+public sealed class CancellationStage : Component<CancellationStage>, IComponentDefinition<CancellationStage> {
+
+    // --- [CONSTRUCTION]
+
+    public CancellationStage() { }
+
+    public CancellationStage(GrasshopperIO.IReader reader) : base(reader) { }
+
+    // --- [CANCELLATION]
+
+    private Action<Solution>? _request;
+
+    internal void Arm(Action<Solution> cancel) => _request = cancel;
+
+    // --- [DEFINITION]
+
+    public static Nomen DeclaredNomen => new("CancellationStage", "Cancels a running diamond solution", "Maths", "Benchmarks");
+
+    public static Func<IDataAccess, Fin<Unit>> Define(Ports<CancellationStage> ports) {
+        Func<IDataAccess, Fin<double>> value = ports.Item(new NumberParameter("Value", "X", "Input scalar", Access.Item));
+        Func<IDataAccess, double, Unit> output = ports.Output(new NumberParameter("Result", "Y", "Output scalar", Access.Item));
+        return access => value(access).Map(x => {
+            Interlocked.Exchange(ref ports.Owner._request, value: null)?.Invoke(access.Solution);
+            return output(access, x);
+        });
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Rhino", "Grasshopper")]
-public class SolverAndPreviewBenchmarks : IDisposable {
+public class SolverAndPreviewBenchmarks {
 
     // --- [FIXTURES]
 
-    private (Grasshopper2.Doc.Document Doc, AffineStage Head, AffineStage Tail)? _easy;
-    private (Grasshopper2.Doc.Document Doc, AffineStage Head, AffineStage Tail)? _hard;
-    private byte[] _storedEasy = [];
-    private byte[] _storedHard = [];
+    private const int ValueCount = 64;
+    private const double HeadBias = 0.25d;
+    private static readonly TimeProvider s_clock = TimeProvider.System;
 
-    [GlobalSetup]
+    private (Grasshopper2.Doc.Document Doc, SumStage Tail, Option<CancellationStage> Probe) _serial;
+    private (Grasshopper2.Doc.Document Doc, SumStage Tail, Option<CancellationStage> Probe) _parallel;
+    private (Grasshopper2.Doc.Document Doc, SumStage Tail, Option<CancellationStage> Probe) _cancellable;
+    private byte[] _stored = [];
+    private long _cancelledAt;
+    private double _worstCancellationMilliseconds;
+    private bool _cancellationFailed;
+    private bool _solversPrepared;
+    private bool _cancellationPrepared;
+
+    [Params(50, 1_000)]
+    public int Components { get; init; }
+
+    [GlobalSetup(Targets = [nameof(SolveSingleThreaded), nameof(SolveMultiThreaded), nameof(AnalyzeWireGraphAndLayers), nameof(RoundTripIStorableDocument)])]
     public void PrepareGrasshopper() {
         _ = Grasshopper2BenchPlugIn.EnsureLoaded();
-        _easy = RhinoBenchHost.Run(BuildParametricDag(stages: 15));
-        _hard = RhinoBenchHost.Run(BuildParametricDag(stages: 120));
-        _storedEasy = RhinoBenchHost.Run(DocumentFiles.Store(_easy.Value.Doc, FileContents.Objects));
-        _storedHard = RhinoBenchHost.Run(DocumentFiles.Store(_hard.Value.Doc, FileContents.Objects));
+        _serial = RhinoBenchHost.Run(BuildParametricDag(Components, ThreadingState.SingleThreaded, None));
+        _parallel = RhinoBenchHost.Run(BuildParametricDag(Components, ThreadingState.MultiThreaded, None));
+        _stored = RhinoBenchHost.Run(DocumentFiles.Store(_parallel.Doc, FileContents.Objects));
 
-        double easySolved = SolveParametricDag(hard: false);
-        double hardSolved = SolveParametricDag(hard: true);
-        DigestValidator.Require("Rhino.GH2.SolveSensitivity", hardSolved > easySolved * 2d);
-        DigestValidator.Require("Rhino.GH2.WireGraph", AnalyzeWireGraphAndLayers(hard: true) > AnalyzeWireGraphAndLayers(hard: false));
-        DigestValidator.Require("Rhino.GH2.Serialize", RoundTripIStorableDocument(hard: true) > RoundTripIStorableDocument(hard: false));
+        DigestValidator.Require("Rhino.GH2.SingleThreadedComponents", SolveSingleThreaded() >= Components);
+        DigestValidator.Require("Rhino.GH2.MultiThreadedComponents", SolveMultiThreaded() >= Components);
+        VerifySolved(_serial.Tail);
+        VerifySolved(_parallel.Tail);
+        VerifyGraph(_parallel.Doc);
+        _ = RhinoBenchHost.Run((
+            from restored in use(DocumentFiles.Read(_stored), static held => IO.lift(held.Close))
+            from verified in IO.lift(() => VerifyGraph(restored))
+            select unit).Bracket());
+        DigestValidator.Require("Rhino.GH2.Serialize", RoundTripIStorableDocument() > 0);
+        _solversPrepared = true;
     }
 
-    [GlobalCleanup]
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
+    [GlobalSetup(Target = nameof(CancelMidSolve))]
+    public void PrepareCancellation() {
+        _ = Grasshopper2BenchPlugIn.EnsureLoaded();
+        _cancellable = RhinoBenchHost.Run(BuildParametricDag(Components, ThreadingState.MultiThreaded, Some(new CancellationStage())));
+        CancelMidSolve();
+        VerifyCancellation();
+        _worstCancellationMilliseconds = 0d;
+        _cancellationPrepared = true;
     }
 
-    protected virtual void Dispose(bool disposing) {
-        if (!disposing)
-            return;
-        _hard?.Doc.Close();
-        _easy?.Doc.Close();
+    [GlobalCleanup(Targets = [nameof(SolveSingleThreaded), nameof(SolveMultiThreaded), nameof(AnalyzeWireGraphAndLayers), nameof(RoundTripIStorableDocument)])]
+    public void CloseGrasshopper() {
+        try {
+            if (_solversPrepared) {
+                VerifySolved(_serial.Tail);
+                VerifySolved(_parallel.Tail);
+            }
+        } finally {
+            _ = RhinoBenchHost.OnUiThread(() => {
+                _parallel.Doc?.Close();
+                _serial.Doc?.Close();
+            });
+        }
+    }
+
+    [GlobalCleanup(Target = nameof(CancelMidSolve))]
+    public void CloseCancellation() {
+        try {
+            if (_cancellationPrepared)
+                VerifyCancellation();
+        } finally {
+            _ = RhinoBenchHost.OnUiThread(() => _cancellable.Doc?.Close());
+        }
     }
 
     // --- [BENCHMARKS]
 
     [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public double SolveParametricDag(bool hard) {
-        (Grasshopper2.Doc.Document doc, AffineStage head, AffineStage tail) = Optional(hard ? _hard : _easy).ToFin(Error.New("GH2 document not initialized.")).ThrowIfFail();
-        head.Expire();
-        Solution solution = RhinoBenchHost.Run(Solutions.Run(doc, SolutionMode.Headless));
-        DigestValidator.Require("Rhino.GH2.SolutionCompleted", solution.Phase is SolutionPhase.Completed);
-        Seq<double> outputs = AffineStage.ReadOutput(tail);
-        DigestValidator.Require("Rhino.GH2.OutputCount", outputs.Count is 8);
-        return outputs.Fold(0d, static (acc, val) => acc + val);
+    public int SolveSingleThreaded() => Solve(_serial.Doc);
+
+    [Benchmark]
+    public int SolveMultiThreaded() => Solve(_parallel.Doc);
+
+    [Benchmark]
+    public void CancelMidSolve() {
+        _cancelledAt = 0;
+        _cancellable.Probe.IfNone(static () => throw new InvalidOperationException("Cancellation probe missing.")).Arm(solution => {
+            _cancelledAt = s_clock.GetTimestamp();
+            solution.Cancel();
+        });
+        _cancellable.Doc.Objects.ExpireAll();
+        using CancellationTokenSource source = new();
+        Solution stopped = _cancellable.Doc.Solution.StartWait(source, SolutionMode.Headless);
+        double elapsed = _cancelledAt is 0 ? double.PositiveInfinity : s_clock.GetElapsedTime(_cancelledAt).TotalMilliseconds;
+        _cancellationFailed |= stopped.Phase is not SolutionPhase.Cancelled;
+        _worstCancellationMilliseconds = double.Max(_worstCancellationMilliseconds, elapsed);
     }
 
     [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public int AnalyzeWireGraphAndLayers(bool hard) {
-        (Grasshopper2.Doc.Document doc, _, _) = Optional(hard ? _hard : _easy).ToFin(Error.New("GH2 document not initialized.")).ThrowIfFail();
-        WireGraph graph = WireGraph.Of(doc.Objects.Connectivity);
+    public int AnalyzeWireGraphAndLayers() {
+        WireGraph graph = WireGraph.Of(_parallel.Doc.Objects.Connectivity);
+        return graph.Layers().Count + graph.Graph.VertexCount + graph.Redundant().Count;
+    }
+
+    [Benchmark]
+    public int RoundTripIStorableDocument() => RhinoBenchHost.Run((
+        from restored in use(DocumentFiles.Read(_stored), static held => IO.lift(held.Close))
+        from reencoded in DocumentFiles.Store(restored, FileContents.Objects)
+        select reencoded.Length).Bracket());
+
+    // --- [ORACLES]
+
+    private void VerifySolved(SumStage tail) {
+        double expected = (from branch in Enumerable.Range(0, Components - 2)
+                           from index in Enumerable.Range(1, ValueCount)
+                           select (((index * 0.5d * 1.01d) + HeadBias) * 1.01d) + Bias(branch)).Sum();
+        double actual = tail.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None).AllItems.Single();
+        DigestValidator.Require("Rhino.GH2.DiamondSum", double.Abs(expected - actual) <= expected * 1e-10d);
+    }
+
+    private void VerifyGraph(Grasshopper2.Doc.Document document) {
+        WireGraph graph = WireGraph.Of(document.Objects.Connectivity);
         Seq<Seq<Guid>> layers = graph.Layers();
-        Seq<SEquatableEdge<Guid>> redundant = graph.Redundant();
-        return layers.Count + graph.Graph.VertexCount + redundant.Count;
+        DigestValidator.Require("Rhino.GH2.DiamondVertices", graph.Graph.VertexCount == Components);
+        DigestValidator.Require("Rhino.GH2.DiamondEdges", graph.Graph.EdgeCount == 2 * (Components - 2));
+        DigestValidator.Require("Rhino.GH2.DiamondLayers", layers.Count is 3 && layers[0].Count is 1 && layers[1].Count == Components - 2 && layers[2].Count is 1);
     }
 
-    [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public int RoundTripIStorableDocument(bool hard) {
-        byte[] payload = hard ? _storedHard : _storedEasy;
-        return RhinoBenchHost.Run((
-            from restored in use(DocumentFiles.Read(payload), static held => IO.lift(held.Close))
-            from reencoded in DocumentFiles.Store(restored, FileContents.Objects)
-            select reencoded.Length).Bracket());
+    private void VerifyCancellation() {
+        DigestValidator.Require("Rhino.GH2.Cancelled", !_cancellationFailed);
+        DigestValidator.RequireFiniteInRange("Rhino.GH2.CancelLatencyMs", _worstCancellationMilliseconds, 0d, 16d);
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"GH2 cancellation latency, maximum ms: {_worstCancellationMilliseconds:F3}"));
+    }
+
+    private static int Solve(Grasshopper2.Doc.Document doc) {
+        doc.Objects.ExpireAll();
+        return RhinoBenchHost.Run(Solutions.Run(doc, SolutionMode.Headless)).ComputableCount;
     }
 
     // --- [GENERATORS]
 
-    private static IO<(Grasshopper2.Doc.Document Doc, AffineStage Head, AffineStage Tail)> BuildParametricDag(int stages) =>
+    private static double Bias(int branch) => 0.5d + (branch * 0.01d);
+
+    private static IO<(Grasshopper2.Doc.Document Doc, SumStage Tail, Option<CancellationStage> Probe)> BuildParametricDag(
+        int components, ThreadingState threading, Option<CancellationStage> probe) =>
         from doc in IO.lift(static () => Grasshopper2.Doc.Document.NewInertDocument())
-        from created in toSeq(Enumerable.Range(0, stages)).TraverseM(_ => DocumentEdits.Add(doc, new AffineStage())).As()
+        from head in DocumentEdits.Add(doc, new AffineStage { Threading = threading })
+        from cancellation in probe.Traverse(held => DocumentEdits.Add(doc, held)).As()
+        from branches in toSeq(Enumerable.Range(0, components - 2 - cancellation.Count())).TraverseM(_ => DocumentEdits.Add(doc, new AffineStage { Threading = threading })).As()
+        from tail in DocumentEdits.Add(doc, new SumStage { Threading = threading })
         from seeded in IO.lift(() => {
-            Seq<double> initialValues = toSeq(Enumerable.Range(1, 8).Select(static i => i * 0.5d)).Strict();
-            created[0].Parameters.Input(0).PersistentDataWeak = Garden.ITreeFromList(initialValues);
-            for (int index = 0; index < created.Count; index++)
-                created[index].Parameters.Input(1).PersistentDataWeak = Garden.ITreeFromList(Seq(0.25d + (index * 0.01d)));
+            head.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList(Enumerable.Range(1, ValueCount).Select(static i => i * 0.5d));
+            head.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(HeadBias));
+            branches.Iter(static (index, branch) => {
+                branch.Parameters.Input(0).Modifiers = Modifiers.Empty.WithGrafting();
+                branch.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(Bias(index)));
+            });
+            tail.Parameters.Input(0).Modifiers = Modifiers.Empty.WithFlatten();
         })
-        from wired in toSeq(Enumerable.Range(1, stages - 1)).TraverseM(index =>
-            DocumentEdits.Connect(created[index - 1].Parameters.Output(0), created[index].Parameters.Input(0), ActionList.Empty)).As()
-        select (doc, created[0], created[stages - 1]);
+        from wired in branches.TraverseM(branch => DocumentEdits.Connect(head.Parameters.Output(0), branch.Parameters.Input(0), ActionList.Empty)
+            >> DocumentEdits.Connect(branch.Parameters.Output(0), tail.Parameters.Input(0), ActionList.Empty)).As()
+        from interrupted in cancellation.Traverse(held => DocumentEdits.Connect(head.Parameters.Output(0), held.Parameters.Input(0), ActionList.Empty)
+            >> DocumentEdits.Connect(held.Parameters.Output(0), tail.Parameters.Input(0), ActionList.Empty)).As()
+        select (doc, tail, cancellation);
 }

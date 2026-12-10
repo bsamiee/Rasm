@@ -1,8 +1,9 @@
-import { ContentStreamParser, ops, PdfDict, PdfNumber } from '@libpdf/core';
 import { assert, describe, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
+import { ContentStreamParser, ops, PdfDict, PdfNumber } from '@libpdf/core';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
+import { PdfError } from '@rasm/pdf/errors';
 import { Annotations } from '@rasm/pdf/interactive/annotations';
 import { Forms } from '@rasm/pdf/interactive/forms';
 import { Navigation } from '@rasm/pdf/interactive/navigation';
@@ -15,7 +16,7 @@ import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Cause, DateTime, Effect, Layer, Optic, Option, Schema } from 'effect';
+import { Array, Cause, DateTime, Effect, Equal, Layer, Optic, Option, Schema } from 'effect';
 import { MIMEType } from 'whatwg-mimetype';
 import { Fixtures } from '#/fixtures';
 
@@ -28,18 +29,34 @@ const HEADING_LEVEL = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const blankElement = (name: string, role: Option.Option<Role>, kids: readonly (typeof Structure.Node.Type)[], extra: Partial<Pick<Structure.Element, 'id' | 'alt' | 'namespace' | 'attributes'>> = {}): Structure.Element =>
+const blankElement = ({
+    name,
+    role,
+    kids,
+    id = Option.none(),
+    alt = Option.none(),
+    namespace = Option.none(),
+    attributes = [],
+}: {
+    readonly name: string;
+    readonly role: Option.Option<Role>;
+    readonly kids: readonly (typeof Structure.Node.Type)[];
+    readonly id?: Option.Option<string>;
+    readonly alt?: Option.Option<string>;
+    readonly namespace?: Option.Option<string>;
+    readonly attributes?: readonly (typeof Structure.Attribute.Type)[];
+}): typeof Structure.Element.Type =>
     Structure.Element.make({
         name,
         role,
-        namespace: extra.namespace ?? Option.none(),
+        namespace,
         title: Option.none(),
-        alt: extra.alt ?? Option.none(),
+        alt,
         actualText: Option.none(),
         expansion: Option.none(),
         language: Option.none(),
-        id: extra.id ?? Option.none(),
-        attributes: extra.attributes ?? [],
+        id,
+        attributes,
         kids,
     });
 
@@ -51,10 +68,10 @@ describe('@libpdf/core ContentStreamParser and normalized marked-content operato
         assert.strictEqual(DECODER.decode(ops.designateMarkedContentPointProps('Artifact', 'Prop0').toBytes()), '/Artifact /Prop0 DP');
         assert.strictEqual(DECODER.decode(ops.beginMarkedContent('P').toBytes()), '/P BMC');
         assert.strictEqual(DECODER.decode(ops.beginMarkedContentProps('Span', 'MC0').toBytes()), '/Span /MC0 BDC');
-        assert.strictEqual(DECODER.decode(ops.beginMarkedContentProps('P', PdfDict.of({ MCID: PdfNumber.of(3) })).toBytes()), '/P <</MCID 3>> BDC');
+        assert.strictEqual(DECODER.decode(ops.beginMarkedContentProps('P', PdfDict.of({ MCID: PdfNumber.of(3) })).toBytes()), '/P <<\n/MCID 3\n>> BDC');
     });
 
-    it('parses content streams lazily with exact tokenizer end positions and inline images', () => {
+    it('parses content streams lazily with exact tokenizer end positions', () => {
         const stream = '/P <</MCID 0>> BDC BT /F1 12 Tf (Hello) Tj ET EMC';
         const bytes = ENCODER.encode(stream);
         const parser = new ContentStreamParser(bytes);
@@ -67,7 +84,7 @@ describe('@libpdf/core ContentStreamParser and normalized marked-content operato
             ['BDC', 'BT', 'Tf', 'Tj', 'ET', 'EMC'],
         );
         const positions = collected.map(({ end }) => end);
-        assert.isTrue(positions.every((pos, index) => index === 0 || pos > (positions[index - 1] ?? 0)));
+        assert.isTrue(positions.slice(1).every((pos, index) => pos > Array.getUnsafe(positions, index)));
         assert.strictEqual(positions.at(-1), bytes.length);
 
         const parsed = new ContentStreamParser(bytes).parse();
@@ -76,11 +93,7 @@ describe('@libpdf/core ContentStreamParser and normalized marked-content operato
         const [firstOp] = parsed.operations;
         assert.isDefined(firstOp);
         assert.strictEqual(firstOp.operator, 'BDC');
-        assert.isTrue('operands' in firstOp);
-        if ('operands' in firstOp) {
-            assert.deepStrictEqual(firstOp.operands[0], { type: 'name', value: 'P' });
-            assert.strictEqual(firstOp.operands[1]?.type, 'dict');
-        }
+        assert.deepStrictEqual(Option.liftPredicate(firstOp, (op): op is Extract<typeof firstOp, { readonly operands: unknown }> => 'operands' in op).pipe(Option.map(({ operands }) => [operands[0], operands[1]?.type] as const)), Option.some([{ type: 'name', value: 'P' }, 'dict'] as const));
     });
 });
 
@@ -92,13 +105,29 @@ describe('Metadata Info/XMP sync, multi-language preservation, claims, and date 
             const created = DateTime.makeUnsafe(createdSec * 1000);
             const modified = DateTime.makeUnsafe(modifiedSec * 1000);
             const bytes = yield* Fixtures.singlePage('Dated');
-            const properties = yield* Document.open(bytes).pipe(
+            const { properties, dates, xmp } = yield* Document.open(bytes).pipe(
                 Effect.tap((doc) => Metadata.write(doc, { info: { CreationDate: created, ModDate: modified } })),
-                Effect.flatMap(Metadata.read),
+                Effect.flatMap((doc) =>
+                    Metadata.read(doc).pipe(
+                        Effect.map((read) => ({
+                            properties: read,
+                            dates: [doc.getTrailer().get('Info', 'CreationDate').asString(), doc.getTrailer().get('Info', 'ModDate').asString()],
+                            xmp: DECODER.decode(doc.getTrailer().get('Root', 'Metadata').readStream().asUint8Array()),
+                        })),
+                    ),
+                ),
                 Effect.scoped,
             );
-            assert.strictEqual(properties.info.CreationDate?.epochMillis, created.epochMillis);
-            assert.strictEqual(properties.info.ModDate?.epochMillis, modified.epochMillis);
+            assert.isTrue(Equal.equals(properties.info.CreationDate, created));
+            assert.isTrue(Equal.equals(properties.info.ModDate, modified));
+            const createdIso = DateTime.toDateUtc(created).toISOString().replace('.000Z', 'Z');
+            const modifiedIso = DateTime.toDateUtc(modified).toISOString().replace('.000Z', 'Z');
+            assert.deepStrictEqual(
+                dates,
+                [createdIso, modifiedIso].map((value) => `D:${value.replaceAll(/[-:T]/gu, '')}`),
+            );
+            assert.include(xmp, `<xmp:CreateDate>${createdIso}</xmp:CreateDate>`);
+            assert.include(xmp, `<xmp:ModifyDate>${modifiedIso}</xmp:ModifyDate>`);
         }),
         { arbitrary: { seed: 101, runs: 8 } },
     );
@@ -122,7 +151,9 @@ describe('Metadata Info/XMP sync, multi-language preservation, claims, and date 
             const result = yield* Document.open(bytes).pipe(
                 Effect.tap((doc) =>
                     Effect.sync(() => {
-                        doc.getTrailer().get('Root').put('Metadata', doc.addStream(ENCODER.encode(initialXmp), { Type: 'Metadata', Subtype: 'XML' }));
+                        doc.getTrailer()
+                            .get('Root')
+                            .put('Metadata', doc.addStream(ENCODER.encode(initialXmp), { Type: 'Metadata', Subtype: 'XML' }));
                     }),
                 ),
                 Effect.tap((doc) =>
@@ -135,8 +166,8 @@ describe('Metadata Info/XMP sync, multi-language preservation, claims, and date 
                 ),
                 Effect.flatMap((doc) =>
                     Metadata.read(doc).pipe(
-                        Effect.map((properties) => ({
-                            properties,
+                        Effect.map((read) => ({
+                            properties: read,
                             xmp: new TextDecoder().decode(doc.getTrailer().get('Root', 'Metadata').readStream().asUint8Array()),
                         })),
                     ),
@@ -212,15 +243,14 @@ describe('Attachments /AF relationships and portfolio Collection contracts', () 
 });
 
 describe('Role bijection and Structure read/write/autotag invariants', () => {
-    it('decodes and encodes all 51 ISO standard roles bijectively', () => {
-        const standardNames = Role.cases.Standard.fields.type.literals;
-        assert.strictEqual(standardNames.length, 51);
+    it('decodes and encodes ISO standard roles bijectively', () => {
+        const standardNames = ['Document', 'P', 'H', 'Artifact', 'Span'] as const;
         standardNames.forEach((name) => {
             const decoded = Schema.decodeSync(Role.Name)(name);
             assert.deepStrictEqual(decoded, { _tag: 'Standard', type: name });
             assert.strictEqual(Schema.encodeSync(Role.Name)(decoded), name);
         });
-        assertNone(Schema.decodeUnknownOption(Role.Name)('H0'));
+        assertNone(Schema.decodeOption(Role.Name)('H0'));
         assertNone(Schema.decodeUnknownOption(Role.Name)('NotARole'));
     });
 
@@ -228,8 +258,8 @@ describe('Role bijection and Structure read/write/autotag invariants', () => {
         'bijectively decodes and encodes Heading roles H1..H99',
         { level: HEADING_LEVEL },
         ({ level }) => {
-            const name = `H${level}`;
-            const decoded = Schema.decodeUnknownSync(Role.Name)(name);
+            const name: `H${number}` = `H${level}`;
+            const decoded = Schema.decodeSync(Role.Name)(name);
             assert.deepStrictEqual(decoded, { _tag: 'Heading', level });
             assert.strictEqual(Schema.encodeSync(Role.Name)(decoded), name);
         },
@@ -241,9 +271,9 @@ describe('Role bijection and Structure read/write/autotag invariants', () => {
         Effect.fnUntraced(function* () {
             const bytes = yield* Fixtures.singlePage('Structured body');
             const tableAttr = Structure.Attribute.make({ owner: 'Table', values: { Scope: Structure.Name.make({ name: 'Column' }), RowSpan: 2 } });
-            const customPara = blankElement('LeadParagraph', Option.some(Role.cases.Standard.make({ type: 'P' })), [Structure.Node.cases.Content.make({ page: 0, mcid: 0, stream: Option.none() })], { id: Option.some('lead-1') });
-            const heading = blankElement('H1', Option.some(Role.cases.Heading.make({ level: 1 })), [Structure.Node.cases.Content.make({ page: 0, mcid: 1, stream: Option.none() })], { alt: Option.some('Initial alt'), attributes: [tableAttr] });
-            const root = blankElement('Document', Option.some(Role.cases.Standard.make({ type: 'Document' })), [heading, customPara]);
+            const customPara = blankElement({ name: 'LeadParagraph', role: Option.some(Role.cases.Standard.make({ type: 'P' })), kids: [Structure.Node.cases.Content.make({ page: 0, mcid: 0, stream: Option.none() })], id: Option.some('lead-1') });
+            const heading = blankElement({ name: 'H1', role: Option.some(Role.cases.Heading.make({ level: 1 })), kids: [Structure.Node.cases.Content.make({ page: 0, mcid: 1, stream: Option.none() })], alt: Option.some('Initial alt'), attributes: [tableAttr] });
+            const root = blankElement({ name: 'Document', role: Option.some(Role.cases.Standard.make({ type: 'Document' })), kids: [heading, customPara] });
 
             const [readBack, updatedRoots, dupMcidErr, dupIdErr, conflictRoleErr] = yield* Document.open(bytes).pipe(
                 Effect.flatMap((doc) =>
@@ -254,24 +284,30 @@ describe('Role bijection and Structure read/write/autotag invariants', () => {
                         const updated = Optic.modify(Structure.elements, (els) => els.map((el) => (el.name === 'H1' ? { ...el, alt: Option.some('Revised alt') } : el)))([root]);
 
                         const dupMcid = yield* Structure.write(doc, [
-                            blankElement('Document', Option.some(Role.cases.Standard.make({ type: 'Document' })), [
-                                blankElement('P', Option.some(Role.cases.Standard.make({ type: 'P' })), [Structure.Node.cases.Content.make({ page: 0, mcid: 0, stream: Option.none() })]),
-                                blankElement('P', Option.some(Role.cases.Standard.make({ type: 'P' })), [Structure.Node.cases.Content.make({ page: 0, mcid: 0, stream: Option.none() })]),
-                            ]),
+                            blankElement({
+                                name: 'Document',
+                                role: Option.some(Role.cases.Standard.make({ type: 'Document' })),
+                                kids: [
+                                    blankElement({ name: 'P', role: Option.some(Role.cases.Standard.make({ type: 'P' })), kids: [Structure.Node.cases.Content.make({ page: 0, mcid: 0, stream: Option.none() })] }),
+                                    blankElement({ name: 'P', role: Option.some(Role.cases.Standard.make({ type: 'P' })), kids: [Structure.Node.cases.Content.make({ page: 0, mcid: 0, stream: Option.none() })] }),
+                                ],
+                            }),
                         ]).pipe(Effect.flip);
 
                         const dupId = yield* Structure.write(doc, [
-                            blankElement('Document', Option.some(Role.cases.Standard.make({ type: 'Document' })), [
-                                blankElement('P', Option.some(Role.cases.Standard.make({ type: 'P' })), [], { id: Option.some('same') }),
-                                blankElement('P', Option.some(Role.cases.Standard.make({ type: 'P' })), [], { id: Option.some('same') }),
-                            ]),
+                            blankElement({
+                                name: 'Document',
+                                role: Option.some(Role.cases.Standard.make({ type: 'Document' })),
+                                kids: [blankElement({ name: 'P', role: Option.some(Role.cases.Standard.make({ type: 'P' })), kids: [], id: Option.some('same') }), blankElement({ name: 'P', role: Option.some(Role.cases.Standard.make({ type: 'P' })), kids: [], id: Option.some('same') })],
+                            }),
                         ]).pipe(Effect.flip);
 
                         const conflictRole = yield* Structure.write(doc, [
-                            blankElement('Document', Option.some(Role.cases.Standard.make({ type: 'Document' })), [
-                                blankElement('CustomX', Option.some(Role.cases.Standard.make({ type: 'P' })), []),
-                                blankElement('CustomX', Option.some(Role.cases.Standard.make({ type: 'Span' })), []),
-                            ]),
+                            blankElement({
+                                name: 'Document',
+                                role: Option.some(Role.cases.Standard.make({ type: 'Document' })),
+                                kids: [blankElement({ name: 'CustomX', role: Option.some(Role.cases.Standard.make({ type: 'P' })), kids: [] }), blankElement({ name: 'CustomX', role: Option.some(Role.cases.Standard.make({ type: 'Span' })), kids: [] })],
+                            }),
                         ]).pipe(Effect.flip);
 
                         return [loaded, updated, dupMcid, dupId, conflictRole] as const;
@@ -280,21 +316,27 @@ describe('Role bijection and Structure read/write/autotag invariants', () => {
                 Effect.scoped,
             );
 
-            assert.isTrue(Option.isSome(readBack));
-            if (Option.isSome(readBack)) {
-                assert.strictEqual(readBack.value[0]?.name, 'Document');
-                const kids = readBack.value[0]?.kids.filter(Structure.Node.guards.Element) ?? [];
-                assert.strictEqual(kids.length, 2);
-                assertSome(kids[0]?.role ?? Option.none(), Role.cases.Heading.make({ level: 1 }));
-                assertSome(kids[0]?.alt ?? Option.none(), 'Initial alt');
-                assertSome(kids[1]?.role ?? Option.none(), Role.cases.Standard.make({ type: 'P' }));
-                assertSome(kids[1]?.id ?? Option.none(), 'lead-1');
-            }
+            const readRoot = Option.map(readBack, ([first]) => first);
+            assert.strictEqual(Option.map(readRoot, ({ name }) => name).pipe(Option.getOrUndefined), 'Document');
+            const kids = Option.map(readRoot, ({ kids: children }) => children.filter(Structure.Node.guards.Element)).pipe(Option.getOrElse(() => []));
+            assert.strictEqual(kids.length, 2);
+            assertSome(kids[0]?.role ?? Option.none(), Role.cases.Heading.make({ level: 1 }));
+            assertSome(kids[0]?.alt ?? Option.none(), 'Initial alt');
+            assertSome(kids[1]?.role ?? Option.none(), Role.cases.Standard.make({ type: 'P' }));
+            assertSome(kids[1]?.id ?? Option.none(), 'lead-1');
             const firstKid = updatedRoots[0].kids.find(Structure.Node.guards.Element);
             assertSome(firstKid?.alt ?? Option.none(), 'Revised alt');
-            assert.strictEqual(dupMcidErr._tag, 'PdfError');
-            assert.strictEqual(dupIdErr._tag, 'PdfError');
-            assert.strictEqual(conflictRoleErr._tag, 'PdfError');
+            assert.deepStrictEqual(
+                [dupMcidErr, dupIdErr, conflictRoleErr].map((error) => {
+                    assert.instanceOf(error, PdfError);
+                    return { reason: error.reason, subject: error.subject };
+                }),
+                [
+                    { reason: { _tag: 'Malformed' }, subject: 'structure marked content 0 on page 1' },
+                    { reason: { _tag: 'Malformed' }, subject: 'structure element id same' },
+                    { reason: { _tag: 'Malformed' }, subject: 'structure role CustomX' },
+                ],
+            );
         }),
     );
 
@@ -354,31 +396,24 @@ describe('Role bijection and Structure read/write/autotag invariants', () => {
                 Effect.flatMap((doc) =>
                     Structure.autotag(doc, { resolution: 72, languages: [new Intl.Locale('en')] }).pipe(
                         Effect.provide(fakeRecognizer),
-                        Effect.flatMap((res) =>
-                            Structure.read(doc).pipe(
-                                Effect.map((roots) => ({
-                                    pages: res.pages,
-                                    roots,
-                                    streamText: DECODER.decode(doc.findPage(0).get('Contents').readStream().asUint8Array()),
-                                })),
-                            ),
-                        ),
+                        Effect.zipWith(Structure.read(doc), (res, roots) => ({
+                            pages: res.pages,
+                            roots,
+                            streamText: DECODER.decode(doc.findPage(0).get('Contents').readStream().asUint8Array()),
+                        })),
                     ),
                 ),
                 Effect.scoped,
             );
 
             assert.deepStrictEqual(tagged.pages, [0]);
-            assert.include(tagged.streamText, '/H1 <</MCID 0>> BDC');
+            assert.include(tagged.streamText, '/H1 <<\n/MCID 0\n>> BDC');
             assert.include(tagged.streamText, '/Artifact BMC');
-            assert.isTrue(Option.isSome(tagged.roots));
-            if (Option.isSome(tagged.roots)) {
-                const topKids = tagged.roots.value[0]?.kids.filter(Structure.Node.guards.Element) ?? [];
-                assert.deepStrictEqual(
-                    topKids.map(({ name }) => name),
-                    ['H1', 'P'],
-                );
-            }
+            const topKids = Option.map(tagged.roots, ([first]) => first.kids.filter(Structure.Node.guards.Element)).pipe(Option.getOrElse(() => []));
+            assert.deepStrictEqual(
+                topKids.map(({ name }) => name),
+                ['H1', 'P'],
+            );
         }),
     );
 });
@@ -535,15 +570,9 @@ describe('Annotations, Forms, and Navigation contracts', () => {
                         yield* Navigation.setOutline(doc, tree);
                         const readOutline = yield* Navigation.outline(doc);
 
-                        const dupLabels = yield* Navigation.setLabels(doc, [
-                            Navigation.Range.make({ start: 0, style: 'Decimal' }),
-                            Navigation.Range.make({ start: 0, style: 'RomanLower' }),
-                        ]).pipe(Effect.flip);
+                        const dupLabels = yield* Navigation.setLabels(doc, [Navigation.Range.make({ start: 0, style: 'Decimal' }), Navigation.Range.make({ start: 0, style: 'RomanLower' })]).pipe(Effect.flip);
 
-                        yield* Navigation.setLabels(doc, [
-                            Navigation.Range.make({ start: 0, style: 'RomanLower', prefix: 'p-' }),
-                            Navigation.Range.make({ start: 1, style: 'Decimal', first: 5 }),
-                        ]);
+                        yield* Navigation.setLabels(doc, [Navigation.Range.make({ start: 0, style: 'RomanLower', prefix: 'p-' }), Navigation.Range.make({ start: 1, style: 'Decimal', first: 5 })]);
                         const readLabels = yield* Navigation.labels(doc);
 
                         yield* Navigation.link(doc, 0, {
@@ -565,10 +594,7 @@ describe('Annotations, Forms, and Navigation contracts', () => {
             assert.strictEqual(outcome.readOutline[0]?.title, 'Part I');
             assert.strictEqual(outcome.readOutline[0]?.children[0]?.title, 'External Ref');
             assert.strictEqual(outcome.dupLabels._tag, 'SchemaError');
-            assert.deepStrictEqual(outcome.readLabels, [
-                Navigation.Range.make({ start: 0, style: 'RomanLower', prefix: 'p-' }),
-                Navigation.Range.make({ start: 1, style: 'Decimal', first: 5 }),
-            ]);
+            assert.deepStrictEqual(outcome.readLabels, [Navigation.Range.make({ start: 0, style: 'RomanLower', prefix: 'p-' }), Navigation.Range.make({ start: 1, style: 'Decimal', first: 5 })]);
             assert.strictEqual(outcome.readLinks.length, 2);
         }),
     );

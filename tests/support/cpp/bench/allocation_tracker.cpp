@@ -17,21 +17,9 @@ namespace rasm::bench {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::uint64_t flag_memory_run = 1U << 0U;
-constexpr std::uint64_t flag_window_active = 1U << 1U;
-constexpr std::uint64_t flag_window_captured = 1U << 2U;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Tracker_registry {
-    mutable std::atomic<Allocation_tracker*> active{nullptr};
-};
-
 // --- [STATE] ---------------------------------------------------------------------------
 
-const Tracker_registry registry{};
+constinit std::atomic<Allocation_tracker*> active_tracker{nullptr};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -56,93 +44,150 @@ auto read_zone_bytes_in_use() noexcept -> std::size_t {
 
 Allocation_tracker::~Allocation_tracker() noexcept {
     Allocation_tracker* expected = this;
-    registry.active.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel, std::memory_order_relaxed);
+    if (active_tracker.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+        rasm_bench_alloc_end();
+    }
+}
+
+auto Allocation_tracker::capture_segment() noexcept -> void {
+    const rasm_bench_allocation_counts counts = rasm_bench_alloc_end();
+    alloc_count_ += counts.alloc_count;
+    alloc_bytes_ += counts.alloc_bytes;
+    free_bytes_ += counts.free_bytes;
+    peak_live_bytes_ = std::ranges::max(peak_live_bytes_, counts.peak_live_bytes);
+#ifdef __APPLE__
+    const auto delta = signed_delta(read_zone_bytes_in_use(), segment_start_bytes_);
+    net_zone_delta_ += delta;
+    peak_live_bytes_ = std::ranges::max(peak_live_bytes_, static_cast<std::uint64_t>(std::ranges::max(std::int64_t{0}, delta)));
+#endif
+}
+
+auto Allocation_tracker::start_segment() noexcept -> void {
+#ifdef __APPLE__
+    segment_start_bytes_ = read_zone_bytes_in_use();
+#endif
+    rasm_bench_alloc_begin();
+}
+
+auto Allocation_tracker::reset_counts() noexcept -> void {
+    alloc_count_ = 0U;
+    alloc_bytes_ = 0U;
+    free_bytes_ = 0U;
+    peak_live_bytes_ = 0U;
+#ifdef __APPLE__
+    net_zone_delta_ = 0;
+#endif
 }
 
 auto Allocation_tracker::Start() -> void {
-    alloc_count_ = 0U;
-    alloc_bytes_ = 0U;
-    free_bytes_ = 0U;
-    peak_live_bytes_ = 0U;
-#ifdef __APPLE__
-    start_bytes_ = read_zone_bytes_in_use();
-    end_bytes_ = start_bytes_;
-#endif
-    flags_ = flag_memory_run;
-    registry.active.store(this, std::memory_order_release);
-    rasm_bench_alloc_begin();
+    reset_counts();
+    state_ = Window_state::running;
+    active_tracker.store(this, std::memory_order_release);
+    start_segment();
 }
 
 auto Allocation_tracker::begin_timed_window() noexcept -> void {
-    if ((flags_ & flag_memory_run) == 0U) {
+    switch (state_) {
+    case Window_state::idle:
+        return;
+    case Window_state::running:
+    case Window_state::window_captured:
+        reset_counts();
+        state_ = Window_state::window_active;
+        start_segment();
+        return;
+    case Window_state::window_active:
+    case Window_state::window_paused:
         return;
     }
-    alloc_count_ = 0U;
-    alloc_bytes_ = 0U;
-    free_bytes_ = 0U;
-    peak_live_bytes_ = 0U;
-#ifdef __APPLE__
-    start_bytes_ = read_zone_bytes_in_use();
-#endif
-    flags_ = (flags_ | flag_window_active) & ~flag_window_captured;
-    rasm_bench_alloc_begin();
+}
+
+auto Allocation_tracker::pause_timed_window() noexcept -> void {
+    if (state_ != Window_state::window_active) {
+        return;
+    }
+    capture_segment();
+    state_ = Window_state::window_paused;
+}
+
+auto Allocation_tracker::resume_timed_window() noexcept -> void {
+    if (state_ != Window_state::window_paused) {
+        return;
+    }
+    state_ = Window_state::window_active;
+    start_segment();
 }
 
 auto Allocation_tracker::end_timed_window() noexcept -> void {
-    if ((flags_ & flag_window_active) == 0U) {
+    switch (state_) {
+    case Window_state::window_active:
+        capture_segment();
+        state_ = Window_state::window_captured;
+        return;
+    case Window_state::window_paused:
+        state_ = Window_state::window_captured;
+        return;
+    case Window_state::idle:
+    case Window_state::running:
+    case Window_state::window_captured:
         return;
     }
-    const rasm_bench_allocation_counts counts = rasm_bench_alloc_end();
-    flags_ = (flags_ & ~flag_window_active) | flag_window_captured;
-    alloc_count_ = counts.alloc_count;
-    alloc_bytes_ = counts.alloc_bytes;
-    free_bytes_ = counts.free_bytes;
-    peak_live_bytes_ = counts.peak_live_bytes;
-#ifdef __APPLE__
-    end_bytes_ = read_zone_bytes_in_use();
-#endif
 }
 
 auto Allocation_tracker::Stop(Result& result) -> void {
-    registry.active.store(nullptr, std::memory_order_release);
-    if ((flags_ & flag_window_active) != 0U) {
-        end_timed_window();
-    } else if ((flags_ & flag_window_captured) == 0U) {
-        const rasm_bench_allocation_counts counts = rasm_bench_alloc_end();
-        alloc_count_ = counts.alloc_count;
-        alloc_bytes_ = counts.alloc_bytes;
-        free_bytes_ = counts.free_bytes;
-        peak_live_bytes_ = counts.peak_live_bytes;
-#ifdef __APPLE__
-        end_bytes_ = read_zone_bytes_in_use();
-#endif
+    active_tracker.store(nullptr, std::memory_order_release);
+    switch (state_) {
+    case Window_state::running:
+    case Window_state::window_active:
+        capture_segment();
+        break;
+    case Window_state::idle:
+    case Window_state::window_paused:
+    case Window_state::window_captured:
+        break;
     }
-    flags_ = 0U;
+    state_ = Window_state::idle;
 #ifdef __APPLE__
-    const std::int64_t net_growth = signed_delta(end_bytes_, start_bytes_);
+    const std::int64_t net_growth = net_zone_delta_;
 #else
     const std::int64_t net_growth = signed_delta(alloc_bytes_, free_bytes_);
 #endif
     result.num_allocs = clamp_metric(alloc_count_);
     result.total_allocated_bytes = clamp_metric(alloc_bytes_);
-    result.max_bytes_used = std::ranges::max(clamp_metric(peak_live_bytes_), std::ranges::max(std::int64_t{0}, net_growth));
+    result.max_bytes_used = clamp_metric(peak_live_bytes_);
     result.net_heap_growth = net_growth;
 }
 
-Allocation_scope::Allocation_scope() noexcept { benchmark::RegisterMemoryManager(&tracker_); }
+Allocation_scope::Allocation_scope() noexcept {
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+    benchmark::RegisterMemoryManager(&tracker_);
+#endif
+}
 
 Allocation_scope::~Allocation_scope() noexcept { benchmark::RegisterMemoryManager(nullptr); }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto begin_allocation_window() noexcept -> void {
-    if (Allocation_tracker* const tracker = registry.active.load(std::memory_order_acquire); tracker != nullptr) {
+    if (Allocation_tracker* const tracker = active_tracker.load(std::memory_order_acquire); tracker != nullptr) {
         tracker->begin_timed_window();
     }
 }
 
+auto pause_allocation_window() noexcept -> void {
+    if (Allocation_tracker* const tracker = active_tracker.load(std::memory_order_acquire); tracker != nullptr) {
+        tracker->pause_timed_window();
+    }
+}
+
+auto resume_allocation_window() noexcept -> void {
+    if (Allocation_tracker* const tracker = active_tracker.load(std::memory_order_acquire); tracker != nullptr) {
+        tracker->resume_timed_window();
+    }
+}
+
 auto end_allocation_window() noexcept -> void {
-    if (Allocation_tracker* const tracker = registry.active.load(std::memory_order_acquire); tracker != nullptr) {
+    if (Allocation_tracker* const tracker = active_tracker.load(std::memory_order_acquire); tracker != nullptr) {
         tracker->end_timed_window();
     }
 }

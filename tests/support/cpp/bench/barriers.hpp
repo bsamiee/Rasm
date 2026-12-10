@@ -104,17 +104,4 @@ auto make_unpredictable(Value& value) noexcept -> void {
 }
 #endif
 
-template <typename Value>
-    requires(!std::is_const_v<Value> && std::is_nothrow_move_constructible_v<Value>)
-auto unpredictable(Value value [[clang::lifetimebound]]) noexcept -> Value {
-    make_unpredictable(value);
-    return value;
-}
-
-inline auto evict_llc(std::span<std::uint64_t> scratch) noexcept -> void { Cache_evictor::evict(scratch); }
-
-inline auto evict_llc(std::size_t bytes) -> void { Cache_evictor{bytes}.evict(); }
-
-inline auto evict_llc() -> void { Cache_evictor{}.evict(); }
-
 }

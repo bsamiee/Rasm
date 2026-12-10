@@ -11,7 +11,7 @@ Value-type macros of `<swift/bridging>` declare ownership, copyability, and esca
 |  [01]   | `SWIFT_SELF_CONTAINED`               | `import_owned`            | Struct owns every referenced resource; safe to return from methods    |
 |  [02]   | `SWIFT_RETURNS_INDEPENDENT_VALUE`    | `import_unsafe`           | Method return holds no borrowed pointer to `this` or arguments        |
 |  [03]   | `SWIFT_NONCOPYABLE`                  | `~Copyable`               | Imports C++ type as non-copyable move-only Swift struct               |
-|  [04]   | `SWIFT_NONCOPYABLE_WITH_DESTROY(fn)` | `~Copyable`, `destroy:fn` | Non-copyable C struct invoking `fn(value)` when consumed              |
+|  [04]   | `SWIFT_NONCOPYABLE_WITH_DESTROY(fn)` | `~Copyable`, `destroy:fn` | Non-copyable C struct destroyed by `fn(value)` at end of lifetime     |
 |  [05]   | `SWIFT_COPYABLE_IF(T...)`            | `copyable_if:T...`        | Template imports as `Copyable` when all listed arguments are copyable |
 |  [06]   | `SWIFT_NONESCAPABLE`                 | `~Escapable`              | View type cannot outlive borrowed lifetime scope in Swift             |
 |  [07]   | `SWIFT_ESCAPABLE`                    | `Escapable`               | Explicitly marks value escapable under strict memory safety           |
@@ -19,16 +19,17 @@ Value-type macros of `<swift/bridging>` declare ownership, copyability, and esca
 
 ```cpp
 struct SWIFT_SELF_CONTAINED Native_buffer {
-    std::unique_ptr<std::uint8_t[]> storage;
-    std::uint32_t size;
+    std::vector<std::uint8_t> storage;
 
-    SWIFT_RETURNS_INDEPENDENT_VALUE auto bytes() const noexcept -> std::span<const std::uint8_t> { return {storage.get(), size}; }
+    auto bytes() const noexcept __lifetimebound -> std::span<const std::uint8_t> { return storage; }
 };
 
 typedef struct SWIFT_NONCOPYABLE_WITH_DESTROY(tile_scratch_release) Tile_scratch {
     void* storage;
     std::uint32_t byte_count;
 } Tile_scratch;
+
+void tile_scratch_release(Tile_scratch value) noexcept;
 
 template <typename Element>
 struct SWIFT_COPYABLE_IF(Element) SWIFT_ESCAPABLE_IF(Element) Box_pair {
@@ -38,9 +39,8 @@ struct SWIFT_COPYABLE_IF(Element) SWIFT_ESCAPABLE_IF(Element) Box_pair {
 ```
 
 - Types holding a move-only member import as `~Copyable` with no macro, and `SWIFT_NONCOPYABLE` states it for a copyable type
-- `SWIFT_NONCOPYABLE_WITH_DESTROY` passes the struct by value to its destroy function when Swift consumes the variable
-- C functions fill such structs through a pointer parameter, as Swift 6.4 crashes on one returned by value
-- Methods returning `std::span` or raw pointers over member storage without `SWIFT_RETURNS_INDEPENDENT_VALUE` need `__lifetimebound`
+- `SWIFT_NONCOPYABLE_WITH_DESTROY` passes the final owner by value to its destroy function at end of lifetime, not on a move
+- Methods returning views over member storage use `__lifetimebound`; `SWIFT_RETURNS_INDEPENDENT_VALUE` requires independent storage
 
 ## [02]-[REFERENCE_AND_SMART_POINTER_MACROS]
 
@@ -60,7 +60,9 @@ Intrusively counted C++ classes and smart pointers become Swift ARC references:
 class SWIFT_SHARED_REFERENCE(node_retain, node_release) SWIFT_RETURNED_AS_UNRETAINED_BY_DEFAULT Document_node
     : public boost::intrusive_ref_counter<Document_node> {
 public:
-    SWIFT_RETURNS_RETAINED static auto create(std::uint32_t id) -> Document_node* { return boost::intrusive_ptr{new Document_node{id}}.detach(); }
+    SWIFT_RETURNS_RETAINED static auto create(std::uint32_t id) noexcept -> Document_node* _Nullable {
+        return contain(static_cast<Document_node*>(nullptr), [=] { return boost::intrusive_ptr{new Document_node{id}}.detach(); });
+    }
 
     SWIFT_COMPUTED_PROPERTY auto getIdentifier() const noexcept -> std::uint32_t { return id_; }
 
@@ -86,6 +88,7 @@ struct SWIFT_REFCOUNTED_PTR(.get) Ref_ptr {
 };
 ```
 
+- `contain` maps allocation failure to null at the factory boundary
 - Swift skips both hooks for `nil`, so they take the pointer as given
 - `SWIFT_REFCOUNTED_PTR(.get)` reads a retaining constructor and a `.get()` the type itself declares, as inherited ones do not import
 - Swift builds `SWIFT_SHARED_REFERENCE` classes through static factories marked `SWIFT_RETURNS_RETAINED`, as their constructors do not import
@@ -107,13 +110,13 @@ Macros of names, protocols, properties, concurrency, access, and safety:
 |  [09]   | `SWIFT_NO_SAFE_WRAPPER`                  | `no_safe_wrapper`          | Suppresses synthesized `Span` wrapper over raw pointers       |
 
 - `SWIFT_COMPUTED_PROPERTY` applies to `getX()` / `isReady()` getters and matching `setX(v)` setters, placed before the return type
-- `SWIFT_CONFORMS_TO_PROTOCOL(Swift.Sendable)` validates member signatures when Swift compiles the importing module
+- `SWIFT_CONFORMS_TO_PROTOCOL(Swift.Sendable)` declares conformance; audit C++ implementation for thread safety
 - `SWIFT_PRIVATE_FILEID` lets a Swift extension in the named file touch private C++ fields without exposing them package-wide
 - `SWIFT_SAFE` on a C++ helper wrapping bounded pointers suppresses redundant `unsafe` keywords at Swift call sites
 
 ## [04]-[BOUNDS_AND_LIFETIME]
 
-Under `.strictMemorySafety()`, Swift's Clang importer turns pointers annotated with `<ptrcheck.h>` and `<lifetimebound.h>` into bounds-checked `Span` and `MutableSpan` overloads:
+Swift's Clang importer can project pointers annotated with `<ptrcheck.h>` and `<lifetimebound.h>` into `Span` and `MutableSpan` overloads; strict memory safety checks their use:
 
 ```c
 #if __has_include(<ptrcheck.h>)
@@ -187,23 +190,23 @@ public struct WindowMetrics {
 auto window_ratio(double width, double height) noexcept -> double { return LayoutEngine::WindowMetrics::init(width, height).aspect(); }
 ```
 
-- Non-throwing Swift functions, value structs, payload-free enums, and `final class` types bridge into `<Module>-Swift.h`
+- Generated headers expose supported Swift classes, structs, functions, and enums with at most one associated value per case
 - Swift `Optional<T>`, `String`, and `Array<T>` project into `swift::Optional`, `swift::String`, and `swift::Array` in C++
-- Throwing, `async`, generic, or existential Swift APIs do not bridge directly; adapt them via `@c` freestanding exports
+- Adapt unsupported Swift signatures at a synchronous, nonthrowing boundary with representable arguments and results
 - Swift `@c` functions stay independent of C++ interop mode, keeping C and Objective-C++ callers free of `.interoperabilityMode(.Cxx)`
 
 ## [07]-[EXCLUSIONS_AND_CONSTRAINTS]
 
-| [INDEX] | [CPP_CONSTRUCT]                       | [SWIFT_INTEROP_BEHAVIOR]                                             |
-| :-----: | :------------------------------------ | :------------------------------------------------------------------- |
-|  [01]   | `std::expected<T, E>`                 | Not ergonomically bridged; convert to status + out/value at C ABI    |
-|  [02]   | `std::variant<Ts...>`                 | Not projected as Swift enum; wrap behind accessor or C tagged union  |
-|  [03]   | `std::mdspan`, C++26 reflection       | Rejected or unavailable in Clang importer; keep internal to `.cpp`   |
-|  [04]   | `std::move_only_function`             | Unavailable; accept function pointers or Swift `@convention(c)`      |
-|  [05]   | Throwing C++ constructors / methods   | `try`/`throw` inside C++ called from Swift terminates via `abort`    |
-|  [06]   | Virtual or inherited base classes     | Virtual base classes do not import; flatten or wrap as C handle      |
-|  [07]   | Variadic templates / fold expressions | Uninstantiated templates ignored; expose concrete `using` aliases    |
-|  [08]   | Scoped `enum class`                   | Imports as open Swift `RawRepresentable` struct without exhaustivity |
+| [INDEX] | [CPP_CONSTRUCT]                       | [SWIFT_INTEROP_BEHAVIOR]                                            |
+| :-----: | :------------------------------------ | :------------------------------------------------------------------ |
+|  [01]   | `std::expected<T, E>`                 | Not ergonomically bridged; convert to status + out/value at C ABI   |
+|  [02]   | `std::variant<Ts...>`                 | Not projected as Swift enum; wrap behind accessor or C tagged union |
+|  [03]   | `std::mdspan`, C++26 reflection       | Rejected or unavailable in Clang importer; keep internal to `.cpp`  |
+|  [04]   | `std::move_only_function`             | Check importer support; accept C function pointers at a C ABI       |
+|  [05]   | Throwing C++ constructors / methods   | Catch exceptions in C++; propagation into Swift terminates          |
+|  [06]   | C++ class inheritance                 | Inherited members import; Swift has no matching class hierarchy     |
+|  [07]   | Variadic templates / fold expressions | Uninstantiated templates ignored; expose concrete `using` aliases   |
+|  [08]   | Scoped `enum class`                   | Imports as a Swift enum with raw values                             |
 
 - Instantiate C++ class templates via `using` aliases (`using Cxx_bytes_span = std::span<const std::uint8_t>;`) so Swift sees nominal types
 - `import CxxStdlib` bridges `std::string`, copyable `std::vector<T>`, and `std::map<K, V>`; convert at boundaries rather than exposing `std.*`

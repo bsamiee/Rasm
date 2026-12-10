@@ -109,15 +109,20 @@ pub fn transfer(input: &Series, output: &Series, welch: Welch) -> Result<Transfe
     let Frames { values: [source, target], factors, frequencies, .. } = frames(input.rate, [&input.samples, &output.samples], welch, |&bin| bin)?;
     let [inputs, outputs] = [&source, &target].map(|bins| averaged(bins, welch.average, &factors, Complex::norm_sqr));
     iter::zip(&frequencies, iter::zip(&inputs, &outputs)).find(|(_, (from, to))| **from <= 0.0 || **to <= 0.0).map_or(Ok(()), |(&frequency, _)| Err(SpectraError::Power { frequency }))?;
+    let bounds = Zip::from(&inputs).and(&outputs).map_collect(|&from, &to| from.sqrt() * to.sqrt());
     let mut products = source;
     products.zip_mut_with(&target, |from, to| *from = from.conj() * to);
     drop(target);
-    let cross = Zip::from(&averaged(&products, welch.average, &factors, |product| product.re))
-        .and(&averaged(&products, welch.average, &factors, |product| product.im))
-        .map_collect(|&re, &im| Complex::new(re, im));
+    let cross = Zip::from(&averaged(&products, welch.average, &factors, |product| product.re)).and(&averaged(&products, welch.average, &factors, |product| product.im)).and(&bounds).map_collect(
+        |&re, &im, &limit| {
+            let product = Complex::new(re, im);
+            let magnitude = product.norm();
+            if magnitude > limit { product * (limit / magnitude) } else { product }
+        },
+    );
     drop(products);
     Ok(Transfer {
-        coherence: Zip::from(&cross).and(&inputs).and(&outputs).map_collect(|product, &from, &to| product.norm_sqr() / (from * to)),
+        coherence: Zip::from(&cross).and(&bounds).map_collect(|product, &limit| (product.norm() / limit).powi(2).clamp(0.0, 1.0)),
         response: Zip::from(&cross).and(&inputs).map_collect(|&product, &from| product / from),
         frequencies,
         cross,

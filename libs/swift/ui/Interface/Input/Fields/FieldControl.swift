@@ -4,27 +4,23 @@ public import CasePaths
 public import Foundation
 public import Interaction
 internal import Motion
-internal import Pointer
 public import SwiftUI
 internal import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum FieldChrome: Hashable, CaseIterable, Sendable {
-    case glass
-    case outlined
-    case inset
-    case plain
-}
-
 @CasePathable
 public enum FieldMode: ~Sendable {
     case plain(prompt: Text? = nil, axis: Axis = .horizontal)
-    case secure(prompt: Text? = nil, allowsReveal: Bool = true, autoRemaskOnResign: Bool = true, copyTTL: Duration? = .seconds(30))
+    case secure(prompt: Text? = nil, allowsReveal: Bool = true, autoRemaskOnResign: Bool = true, copyTTL: Duration? = SecretClipboard<ContinuousClock>.defaultTTL)
     case search(prompt: Text? = nil, showsClearButton: Bool = true, onSubmit: (@MainActor () -> Void)? = nil)
     case numeric(scale: NumericScale, format: FloatingPointFormatStyle<Double> = .number, unit: Text? = nil, allowsScrubbing: Bool = true)
     case code(format: OneTimeCodeFormat = OneTimeCodeFormat(), onComplete: (@MainActor (String) -> Void)? = nil)
     case multiline(prompt: Text? = nil, lineLimit: ClosedRange<Int> = 3...8)
+}
+
+private enum FocusTarget: Hashable {
+    case primary, concealed, revealed
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -128,188 +124,54 @@ extension SecretClipboard where ClockType == ContinuousClock {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extension EnvironmentValues {
-    @Entry public var fieldChrome: FieldChrome = .glass
-}
-
-extension View {
-    public func fieldChrome(_ chrome: FieldChrome) -> some View {
-        environment(\.fieldChrome, chrome)
-    }
-}
-
-public struct FramedTextFieldStyle: TextFieldStyle, Sendable {
-    public let validation: FieldValidation?
-    public let chrome: FieldChrome?
-
-    public init(validation: FieldValidation? = nil, chrome: FieldChrome? = nil) {
-        self.validation = validation
-        self.chrome = chrome
-    }
-
-    // swift-format-ignore: NoLeadingUnderscores
-    public func _body(configuration: TextField<Self._Label>) -> some View {
-        configuration
-            .textFieldStyle(.plain)
-            .modifier(FieldChromeModifier(validation: validation, chrome: chrome))
-    }
-}
-
-extension TextFieldStyle where Self == FramedTextFieldStyle {
-    public static var framed: FramedTextFieldStyle { FramedTextFieldStyle() }
-
-    public static func framed(
-        validation: FieldValidation? = nil,
-        chrome: FieldChrome? = nil,
-    ) -> FramedTextFieldStyle {
-        FramedTextFieldStyle(validation: validation, chrome: chrome)
-    }
-}
-
-private struct FieldChromeModifier: ViewModifier {
-    let validation: FieldValidation?
-    let chrome: FieldChrome?
-    let isFocusedOverride: Bool?
-
-    @Environment(\.theme) private var theme
-    @Environment(\.fieldValidation) private var environmentValidation
-    @Environment(\.fieldChrome) private var environmentChrome
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var environmentFocused
-
-    nonisolated init(
-        validation: FieldValidation? = nil,
-        chrome: FieldChrome? = nil,
-        isFocused: Bool? = nil,
-    ) {
-        self.validation = validation
-        self.chrome = chrome
-        isFocusedOverride = isFocused
-    }
-
-    private var activeValidation: FieldValidation {
-        validation ?? environmentValidation
-    }
-
-    private var activeChrome: FieldChrome {
-        chrome ?? environmentChrome
-    }
-
-    private var activeFocused: Bool {
-        isFocusedOverride ?? environmentFocused
-    }
-
-    func body(content: Content) -> some View {
-        let shape = theme.radii.concentricShape(tier: .control)
-        let horizontalPadding = theme.spacing.sm
-        let verticalPadding = theme.spacing.xs + 2
-        let validationBorder = activeValidation.borderRole
-        let errorText: Text? = if case .invalid(let caption) = activeValidation { caption } else { nil }
-
-        VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            decoratedContent(
-                content,
-                shape: shape,
-                horizontalPadding: horizontalPadding,
-                verticalPadding: verticalPadding,
-                validationBorder: validationBorder,
-            )
-            .accessibilityCustomContent(
-                AccessibilityCustomContentKey(LocalizedStringResource("Error", bundle: #bundle)),
-                errorText,
-                importance: .high,
-            )
-
-            if let caption = activeValidation.caption {
-                caption
-                    .font(theme.typography.caption)
-                    .foregroundStyle(theme.colors[activeValidation.captionRole])
-                    .transition(.opacity)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func decoratedContent(
-        _ content: Content,
-        shape: ConcentricRectangle,
-        horizontalPadding: CGFloat,
-        verticalPadding: CGFloat,
-        validationBorder: Palette.Role?,
-    ) -> some View {
-        let base =
-            content
-            .font(theme.typography.body)
-            .foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
-
-        switch activeChrome {
-            case .glass:
-                base
-                    .surface(.field(isFocused: activeFocused), in: shape)
-                    .hairlineBorder(
-                        theme.colors[validationBorder ?? .borderSubtle],
-                        in: shape,
-                        widthMultiplier: validationBorder == nil ? 0 : 1.5,
-                    )
-            case .outlined:
-                base
-                    .background(shape.fill(theme.colors.surface))
-                    .hairlineBorder(
-                        theme.colors[validationBorder ?? (activeFocused ? .accent : .border)],
-                        in: shape,
-                        widthMultiplier: activeFocused || validationBorder != nil ? 1.5 : 1.0,
-                    )
-                    .contentShape([.interaction, .focusEffect], shape)
-            case .inset:
-                base
-                    .background(shape.fill(theme.colors.canvas))
-                    .hairlineBorder(
-                        theme.colors[validationBorder ?? (activeFocused ? .accent : .borderSubtle)],
-                        in: shape,
-                        widthMultiplier: activeFocused || validationBorder != nil ? 1.5 : 1.0,
-                    )
-                    .contentShape([.interaction, .focusEffect], shape)
-            case .plain:
-                base
-        }
-    }
-}
-
 public struct FieldControl<Leading: View, Trailing: View>: View {
     // --- [TYPES]
 
-    private enum FocusTarget: Hashable {
-        case primary
-        case concealed
-        case revealed
+    private enum Storage {
+        case plain(Binding<String>, prompt: Text?, axis: Axis, lineLimit: ClosedRange<Int>? = nil)
+        case secure(Binding<String>, prompt: Text?, allowsReveal: Bool, autoRemaskOnResign: Bool, copyTTL: Duration?)
+        case search(Binding<String>, prompt: Text?, showsClearButton: Bool, onSubmit: (@MainActor () -> Void)?)
+        case numeric(Binding<Double>, scale: NumericScale, format: FloatingPointFormatStyle<Double>, unit: Text?, allowsScrubbing: Bool)
+        case code(Binding<String>, format: OneTimeCodeFormat, onComplete: (@MainActor (String) -> Void)?)
+
+        @MainActor
+        init(text: Binding<String>, mode: FieldMode) {
+            self =
+                switch mode {
+                    case .plain(let prompt, let axis): .plain(text, prompt: prompt, axis: axis)
+                    case .multiline(let prompt, let lineLimit): .plain(text, prompt: prompt, axis: .vertical, lineLimit: lineLimit)
+                    case .secure(let prompt, let allowsReveal, let autoRemaskOnResign, let copyTTL):
+                        .secure(text, prompt: prompt, allowsReveal: allowsReveal, autoRemaskOnResign: autoRemaskOnResign, copyTTL: copyTTL)
+                    case .search(let prompt, let showsClearButton, let onSubmit):
+                        .search(text, prompt: prompt, showsClearButton: showsClearButton, onSubmit: onSubmit)
+                    case .numeric(let scale, let format, let unit, let allowsScrubbing):
+                        .numeric(
+                            Binding(
+                                get: { (try? format.parseStrategy.parse(text.wrappedValue)) ?? Double(text.wrappedValue) ?? 0 },
+                                set: { updated, transaction in text.transaction(transaction).wrappedValue = updated.formatted(format) },
+                            ),
+                            scale: scale,
+                            format: format,
+                            unit: unit,
+                            allowsScrubbing: allowsScrubbing,
+                        )
+                    case .code(let format, let onComplete): .code(text, format: format, onComplete: onComplete)
+                }
+        }
     }
 
     // --- [STATE]
 
     private let title: Text
-    @Binding private var text: String
-    private let numericBinding: Binding<Double>?
-    private let mode: FieldMode
+    private let storage: Storage
     private let validation: FieldValidation?
     private let chrome: FieldChrome?
     private let leading: Leading
     private let trailing: Trailing
 
     @Environment(\.theme) private var theme
-    @Environment(\.fieldValidation) private var environmentValidation
-    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.motionPolicy) private var motionPolicy
     @FocusState private var activeFocus: FocusTarget?
-    @State private var isRevealed = false
-    @State private var copiedSecret = false
-    @State private var lastCompletedCode: String?
-    @State private var numericDraft = ""
-
-    private var isFieldFocused: Bool {
-        activeFocus != nil
-    }
 
     // --- [INITIALIZERS]
 
@@ -323,9 +185,7 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
         @ContentBuilder trailing: () -> Trailing = { EmptyView() },
     ) {
         self.title = Text(title)
-        _text = text
-        numericBinding = nil
-        self.mode = mode
+        storage = Storage(text: text, mode: mode)
         self.validation = validation
         self.chrome = chrome
         self.leading = leading()
@@ -345,9 +205,7 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
         @ContentBuilder trailing: () -> Trailing = { EmptyView() },
     ) {
         self.title = Text(title)
-        _text = .constant("")
-        numericBinding = value
-        mode = .numeric(scale: scale, format: format, unit: unit, allowsScrubbing: allowsScrubbing)
+        storage = .numeric(value, scale: scale, format: format, unit: unit, allowsScrubbing: allowsScrubbing)
         self.validation = validation
         self.chrome = chrome
         self.leading = leading()
@@ -363,7 +221,7 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
         onComplete: (@MainActor (String) -> Void)? = nil,
     ) -> Self where Leading == EmptyView, Trailing == EmptyView {
         Self(
-            title ?? LocalizedStringResource("One-time code", bundle: #bundle),
+            title ?? LocalizedStringResource("One-time code", bundle: .module),
             text: text,
             mode: .code(format: format, onComplete: onComplete),
             validation: validation,
@@ -374,76 +232,111 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
     // --- [BODY]
 
     public var body: some View {
-        let resolvedValidation = validation ?? environmentValidation
         HStack(spacing: theme.spacing.xs) {
             leading
             modeBody
             trailing
         }
-        .modifier(FieldChromeModifier(validation: resolvedValidation, chrome: chrome, isFocused: isFieldFocused))
-        .interactiveControl(
-            validation: resolvedValidation.status,
-            cursor: .horizontalText,
-            in: theme.radii.concentricShape(tier: .control),
-        )
+        .modifier(FieldChromeModifier(validation: validation, chrome: chrome, isFocused: activeFocus != nil))
     }
 
-    @ViewBuilder
+    @ContentBuilder
     private var modeBody: some View {
-        switch mode {
-            case .plain(let prompt, let axis):
-                TextField(text: $text, prompt: prompt, axis: axis) { title }
+        switch storage {
+            case .plain(let text, let prompt, let axis, let lineLimit):
+                let field = TextField(text: text, prompt: prompt, axis: axis) { title }
                     .textFieldStyle(.plain)
+                    .focusEffectDisabled()
                     .focused($activeFocus, equals: .primary)
+                if let lineLimit {
+                    field.lineLimit(lineLimit)
+                } else {
+                    field
+                }
 
-            case .secure(let prompt, let allowsReveal, let autoRemaskOnResign, let copyTTL):
-                secureBody(prompt: prompt, allowsReveal: allowsReveal, autoRemaskOnResign: autoRemaskOnResign, copyTTL: copyTTL)
+            case .secure(let text, let prompt, let allowsReveal, let autoRemaskOnResign, let copyTTL):
+                SecureFieldBody(
+                    title: title,
+                    text: text,
+                    prompt: prompt,
+                    allowsReveal: allowsReveal,
+                    autoRemaskOnResign: autoRemaskOnResign,
+                    copyTTL: copyTTL,
+                    activeFocus: $activeFocus,
+                )
 
-            case .search(let prompt, let showsClearButton, let onSubmit):
-                searchBody(prompt: prompt, showsClearButton: showsClearButton, onSubmit: onSubmit)
+            case .search(let text, let prompt, let showsClearButton, let onSubmit):
+                Image(systemName: "magnifyingglass")
+                    .font(theme.typography.callout)
+                    .foregroundStyle(theme.colors.secondary)
+                    .accessibilityHidden(true)
 
-            case .numeric(let scale, let format, let unit, let allowsScrubbing):
-                numericBody(scale: scale, format: format, unit: unit, allowsScrubbing: allowsScrubbing)
-
-            case .code(let format, let onComplete):
-                codeBody(format: format, onComplete: onComplete)
-
-            case .multiline(let prompt, let lineLimit):
-                TextField(text: $text, prompt: prompt, axis: .vertical) { title }
+                TextField(text: text, prompt: prompt ?? Text(.search)) { title }
                     .textFieldStyle(.plain)
-                    .lineLimit(lineLimit)
+                    .focusEffectDisabled()
                     .focused($activeFocus, equals: .primary)
+                    .onSubmit { onSubmit?() }
+                    .onKeyPress(.escape) {
+                        guard !text.wrappedValue.isEmpty else { return .ignored }
+                        text.wrappedValue = ""
+                        return .handled
+                    }
+
+                if showsClearButton, !text.wrappedValue.isEmpty {
+                    FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) { text.wrappedValue = "" }
+                        .motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: text.wrappedValue.isEmpty)
+                }
+
+            case .numeric(let value, let scale, let format, let unit, let allowsScrubbing):
+                NumericFieldBody(
+                    title: title,
+                    value: value,
+                    scale: scale,
+                    format: format,
+                    unit: unit,
+                    allowsScrubbing: allowsScrubbing,
+                    activeFocus: $activeFocus,
+                )
+
+            case .code(let text, let format, let onComplete):
+                CodeFieldBody(title: title, text: text, format: format, onComplete: onComplete, activeFocus: $activeFocus)
         }
     }
+}
 
-    // --- [MODE_VIEWS]
+private struct SecureFieldBody: View {
+    let title: Text
+    @Binding var text: String
+    let prompt: Text?
+    let allowsReveal: Bool
+    let autoRemaskOnResign: Bool
+    let copyTTL: Duration?
+    let activeFocus: FocusState<FocusTarget?>.Binding
+    @Environment(\.theme) private var theme
+    @State private var isRevealed = false
+    @FocusState private var isRevealFocused: Bool
 
-    @ViewBuilder
-    private func secureBody(
-        prompt: Text?,
-        allowsReveal: Bool,
-        autoRemaskOnResign: Bool,
-        copyTTL: Duration?,
-    ) -> some View {
-        ZStack(alignment: .leading) {
-            SecureField(text: $text, prompt: prompt) { title }
-                .textFieldStyle(.plain)
-                .focused($activeFocus, equals: .concealed)
-                .opacity(isRevealed ? 0 : 1)
-                .allowsHitTesting(!isRevealed)
-                .accessibilityHidden(isRevealed)
-
-            TextField(text: $text, prompt: prompt) { title }
-                .textFieldStyle(.plain)
-                .focused($activeFocus, equals: .revealed)
-                .opacity(isRevealed ? 1 : 0)
-                .allowsHitTesting(isRevealed)
-                .accessibilityHidden(!isRevealed)
+    var body: some View {
+        Group {
+            if allowsReveal, isRevealed {
+                TextField(text: $text, prompt: prompt) { title }
+                    .textFieldStyle(.plain)
+                    .focusEffectDisabled()
+                    .focused(activeFocus, equals: .revealed)
+            } else {
+                SecureField(text: $text, prompt: prompt) { title }
+                    .textFieldStyle(.plain)
+                    .focusEffectDisabled()
+                    .focused(activeFocus, equals: .concealed)
+            }
         }
         .onWindowEvent { event, _ in
             guard autoRemaskOnResign, isRevealed else { return }
             switch event {
                 case .resignedKey, .applicationDeactivated, .miniaturized, .willClose:
+                    if activeFocus.wrappedValue == .revealed {
+                        activeFocus.wrappedValue = nil
+                    }
                     isRevealed = false
                 default:
                     break
@@ -452,35 +345,23 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
         .onDisappear {
             if autoRemaskOnResign { isRevealed = false }
         }
+        .onChange(of: allowsReveal) { _, allowed in
+            if !allowed { isRevealed = false }
+        }
 
         if let copyTTL, !text.isEmpty {
-            Button {
-                _ = SecretClipboard.shared.copy(text, ttl: copyTTL)
-                copiedSecret = true
-            } label: {
-                Image(systemName: copiedSecret ? "checkmark" : "doc.on.doc")
-                    .font(theme.typography.caption)
-                    .foregroundStyle(theme.colors.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(copiedSecret ? "Copied" : "Copy secret", bundle: .module))
-            .task(id: copiedSecret) {
-                guard copiedSecret else { return }
-                do {
-                    try await Task.sleep(for: .seconds(2))
-                } catch {
-                    return
-                }
-                copiedSecret = false
+            CopyFeedbackButton(Text("Copy secret", bundle: .module)) {
+                SecretClipboard.shared.copy(text, ttl: copyTTL)
+                return true
             }
         }
 
         if allowsReveal {
             Button {
-                let wasFocused = isFieldFocused
+                let wasFocused = activeFocus.wrappedValue != nil
                 isRevealed.toggle()
                 if wasFocused {
-                    activeFocus = isRevealed ? .revealed : .concealed
+                    activeFocus.wrappedValue = isRevealed ? .revealed : .concealed
                 }
             } label: {
                 Image(systemName: isRevealed ? "eye.slash" : "eye")
@@ -488,122 +369,118 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
                     .foregroundStyle(theme.colors.secondary)
             }
             .buttonStyle(.plain)
+            .focused($isRevealFocused)
+            .focusEffectDisabled()
+            .focusVisibleRing(isFocused: isRevealFocused, tier: .pill)
             .accessibilityLabel(Text(isRevealed ? "Hide value" : "Show value", bundle: .module))
         }
     }
+}
 
-    @ViewBuilder
-    private func searchBody(
-        prompt: Text?,
-        showsClearButton: Bool,
-        onSubmit: (@MainActor () -> Void)?,
-    ) -> some View {
-        Image(systemName: "magnifyingglass")
-            .font(theme.typography.callout)
-            .foregroundStyle(theme.colors.secondary)
-            .accessibilityHidden(true)
+private struct NumericFieldBody: View {
+    let title: Text
+    @Binding var value: Double
+    let scale: NumericScale
+    let format: FloatingPointFormatStyle<Double>
+    let unit: Text?
+    let allowsScrubbing: Bool
+    let activeFocus: FocusState<FocusTarget?>.Binding
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var draft: String?
+    @FocusState private var isScrubFocused: Bool
 
-        TextField(text: $text, prompt: prompt ?? Text(.search)) { title }
-            .textFieldStyle(.plain)
-            .focused($activeFocus, equals: .primary)
-            .onSubmit { onSubmit?() }
-            .onKeyPress(.escape) {
-                guard !text.isEmpty else { return .ignored }
-                text = ""
-                return .handled
-            }
-
-        if showsClearButton, !text.isEmpty {
-            Button {
-                text = ""
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(theme.typography.callout)
-                    .foregroundStyle(theme.colors.muted)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Clear search", bundle: .module))
-            .motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: text.isEmpty)
-        }
-    }
-
-    @ViewBuilder
-    private func numericBody(
-        scale: NumericScale,
-        format: FloatingPointFormatStyle<Double>,
-        unit: Text?,
-        allowsScrubbing: Bool,
-    ) -> some View {
-        let activeValue =
-            numericBinding
-            ?? Binding(
-                get: { Double(text) ?? 0 },
-                set: { updated in text = updated.formatted(format) },
+    var body: some View {
+        TextField(
+            text: Binding(
+                get: { draft ?? scale.clamp(value).formatted(format) },
+                set: { draft = $0 },
             )
-
-        TextField(text: $numericDraft) { title }
-            .textFieldStyle(.plain)
-            .monospacedDigit()
-            .focused($activeFocus, equals: .primary)
-            .onAppear {
-                numericDraft = scale.clamp(activeValue.wrappedValue).formatted(format)
+        ) { title }
+        .textFieldStyle(.plain)
+        .monospacedDigit()
+        .focusEffectDisabled()
+        .focused(activeFocus, equals: .primary)
+        .onSubmit {
+            commitNumericDraft()
+        }
+        .onChange(of: activeFocus.wrappedValue == .primary) { _, focused in
+            if !focused {
+                commitNumericDraft()
             }
-            .onChange(of: activeValue.wrappedValue) { _, updated in
-                if !isFieldFocused {
-                    numericDraft = scale.clamp(updated).formatted(format)
+        }
+        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+            guard isEnabled, press.modifiers.isDisjoint(with: [.control, .command]) else { return .ignored }
+            let multiplier = ScrubPrecision(modifiers: press.modifiers).multiplier
+            let direction: Double = press.key == .upArrow ? 1 : -1
+            commitNumericDraft()
+            value = scale.advance(value, steps: direction, scaleMultiplier: multiplier)
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            guard draft != nil else { return .ignored }
+            draft = nil
+            return .handled
+        }
+
+        if allowsScrubbing {
+            Group {
+                if let unit {
+                    unit
+                } else {
+                    Image(systemName: "arrow.left.and.right")
+                        .accessibilityHidden(true)
                 }
             }
-            .onSubmit {
-                commitNumericDraft(into: activeValue, scale: scale, format: format)
-            }
-            .onChange(of: isFieldFocused) { _, focused in
-                if !focused {
-                    commitNumericDraft(into: activeValue, scale: scale, format: format)
-                }
-            }
-            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                guard isEnabled else { return .ignored }
-                let multiplier = ScrubPrecision(modifiers: press.modifiers).multiplier
-                let direction: Double = press.key == .upArrow ? 1 : -1
-                let stepped = scale.advance(activeValue.wrappedValue, steps: direction, scaleMultiplier: multiplier)
-                activeValue.wrappedValue = stepped
-                numericDraft = stepped.formatted(format)
-                return .handled
-            }
-
-        if let unit {
+            .font(theme.typography.caption)
+            .foregroundStyle(isEnabled ? theme.colors.secondary : theme.colors.disabled)
+            .focusable(isEnabled)
+            .focused($isScrubFocused)
+            .focusEffectDisabled()
+            .focusVisibleRing(isFocused: isScrubFocused)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(Text(value, format: format))
+            .valueScrubbing(
+                Binding(
+                    get: { value },
+                    set: { updated, transaction in
+                        $value.transaction(transaction).wrappedValue = updated
+                        draft = nil
+                    },
+                ),
+                scale: scale,
+                axis: .horizontal,
+            )
+        } else if let unit {
             unit
                 .font(theme.typography.caption)
                 .foregroundStyle(theme.colors.secondary)
-                .valueScrubbing(
-                    activeValue,
-                    scale: scale,
-                    axis: .horizontal,
-                )
-                .allowsHitTesting(allowsScrubbing && isEnabled)
         }
     }
 
-    private func commitNumericDraft(
-        into binding: Binding<Double>,
-        scale: NumericScale,
-        format: FloatingPointFormatStyle<Double>,
-    ) {
+    private func commitNumericDraft() {
+        guard let draft else { return }
         let parsed: Double? =
-            switch Result(catching: { try format.parseStrategy.parse(numericDraft) }) {
+            switch Result(catching: { try format.parseStrategy.parse(draft) }) {
                 case .success(let value): value
-                case .failure: Double(numericDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                case .failure: Double(draft.trimmingCharacters(in: .whitespacesAndNewlines))
             }
-        let committed = parsed.map { value in scale.snap(value) } ?? scale.clamp(binding.wrappedValue)
-        binding.wrappedValue = committed
-        numericDraft = committed.formatted(format)
+        value = parsed.map { scale.snap($0) } ?? scale.clamp(value)
+        self.draft = nil
     }
+}
 
-    @ViewBuilder
-    private func codeBody(
-        format: OneTimeCodeFormat,
-        onComplete: (@MainActor (String) -> Void)?,
-    ) -> some View {
+private struct CodeFieldBody: View {
+    let title: Text
+    @Binding var text: String
+    let format: OneTimeCodeFormat
+    let onComplete: (@MainActor (String) -> Void)?
+    let activeFocus: FocusState<FocusTarget?>.Binding
+    @Environment(\.theme) private var theme
+    @State private var lastCompletedCode: String?
+
+    var body: some View {
         TextField(text: $text) { title }
             .textFieldStyle(.plain)
             .font(theme.typography.code)
@@ -611,7 +488,8 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
             .textContentType(.oneTimeCode)
             .writingToolsBehavior(.disabled)
             .autocorrectionDisabled()
-            .focused($activeFocus, equals: .primary)
+            .focusEffectDisabled()
+            .focused(activeFocus, equals: .primary)
             .onChange(of: text, initial: true) { _, updated in
                 let normalized = format.normalized(updated)
                 if normalized != updated {

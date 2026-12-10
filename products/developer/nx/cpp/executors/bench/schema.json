@@ -84,17 +84,55 @@
             "minLength": 1,
             "description": "Directory relative to the workspace root holding committed baseline JSON files"
         },
+        "ledgerPath": {
+            "type": "string",
+            "minLength": 1
+        },
         "repetitions": {
             "type": "integer",
             "maximum": 9007199254740991,
             "exclusiveMinimum": 0
+        },
+        "minWarmupTime": {
+            "type": "number",
+            "minimum": 0
         },
         "alpha": {
             "type": "number",
             "minimum": 0,
             "maximum": 1
         },
+        "minDeltaRatio": {
+            "type": "number",
+            "minimum": 0
+        },
+        "instructionMinDeltaRatio": {
+            "type": "number",
+            "minimum": 0
+        },
+        "noiseFloorNs": {
+            "type": "number",
+            "minimum": 0
+        },
+        "tailRatio": {
+            "type": "number",
+            "minimum": 0
+        },
+        "allocTolerance": {
+            "type": "number",
+            "minimum": 0
+        },
+        "allocToleranceBytes": {
+            "type": "number",
+            "minimum": 0
+        },
         "updateBaseline": {
+            "type": "boolean"
+        },
+        "forceBaselineReset": {
+            "type": "boolean"
+        },
+        "smoke": {
             "type": "boolean"
         },
         "__unparsed__": {

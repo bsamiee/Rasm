@@ -94,6 +94,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                         written: browser.enabled ? Array.filter([browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir], Predicate.isNotNullish) : [],
                         providers: browser.enabled ? Array.fromNullishOr(browser.provider?.name) : [],
                         benchmark: Struct.pick(benchmark, ['include', 'exclude', 'includeSource']),
+                        test: Struct.pick(projectConfig, ['include', 'exclude', 'includeSource']),
                     };
                 }),
         },

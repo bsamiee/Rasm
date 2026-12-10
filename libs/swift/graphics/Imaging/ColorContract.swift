@@ -1,6 +1,7 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
+public import Errors
 public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -63,40 +64,31 @@ public struct ColorContract: Hashable, Sendable {
     // --- [FORMATS]
 
     public func pixelFormat(for role: ColorRole) -> MTLPixelFormat {
-        formats(for: role).pixel
+        traits(for: role).pixel
     }
 
     public func ciFormat(for role: ColorRole) -> CIFormat {
-        formats(for: role).ci
-    }
-
-    private func formats(for role: ColorRole) -> (pixel: MTLPixelFormat, ci: CIFormat) {
-        switch (role, dynamicRange.isExtended) {
-            case (.working, _), (.intermediate, _): (.rgba16Float, .RGBAh)
-            case (.drawable, false): (.bgr10a2Unorm, .RGB10)
-            case (.drawable, true): (.rgba16Float, .RGBAh)
-            case (.mask, _): (.r8Unorm, .R8)
-        }
+        traits(for: role).ci
     }
 
     public func alphaMode(for role: ColorRole) -> CIRenderDestinationAlphaMode {
-        switch role {
-            case .mask: .none
-            case .working, .intermediate, .drawable: .premultiplied
-        }
+        traits(for: role).alpha
     }
 
     public func colorSpaceName(for role: ColorRole) -> CFString? {
-        switch (role, dynamicRange.isExtended, prefersDisplayP3) {
-            case (.mask, _, _): nil
-            case (.working, _, true), (.intermediate, _, true), (.drawable, true, true):
-                CGColorSpace.extendedLinearDisplayP3
-            case (.working, _, false), (.intermediate, _, false), (.drawable, true, false):
-                CGColorSpace.extendedLinearSRGB
-            case (.drawable, false, true):
-                CGColorSpace.displayP3
-            case (.drawable, false, false):
-                CGColorSpace.sRGB
+        traits(for: role).space
+    }
+
+    private func traits(for role: ColorRole) -> (pixel: MTLPixelFormat, ci: CIFormat, alpha: CIRenderDestinationAlphaMode, space: CFString?) {
+        let linear = prefersDisplayP3 ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.extendedLinearSRGB
+        let encoded = prefersDisplayP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB
+        return switch (role, dynamicRange.isExtended) {
+            case (.working, _), (.intermediate, _), (.drawable, true):
+                (.rgba16Float, .RGBAh, .premultiplied, linear)
+            case (.drawable, false):
+                (.bgr10a2Unorm, .RGB10, .premultiplied, encoded)
+            case (.mask, _):
+                (.r8Unorm, .R8, .none, nil)
         }
     }
 
@@ -145,13 +137,18 @@ public struct ColorContract: Hashable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 enum ImagingContextCache {
-    static let sharedContext: CIContext = {
+    static let displayP3: CIContext = {
         let options: [CIContextOption: Any] =
             CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3).map { space in
                 [.workingColorSpace: space, .cacheIntermediates: false]
             } ?? [.cacheIntermediates: false]
         return CIContext(options: options)
     }()
+
+    static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+    static let linearSRGBUnpremultiplied = linearSRGBSpace.map { space in
+        CIContext(options: [.workingColorSpace: space, .cacheIntermediates: false, .outputPremultiplied: false])
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -163,7 +160,7 @@ extension CGRect {
 
     func finitePixelExtent(subject: String) throws(ImagingError) -> (integral: CGRect, width: Int, height: Int) {
         guard isFiniteNonEmpty else {
-            throw ImagingError(subject: subject, reason: .invalidDimension(width: 0, height: 0))
+            throw ImagingError(subject: subject, reason: .invalidInput("empty or non-finite pixel extent"))
         }
         let rounded = integral
         let maxDimension = CGFloat(Int.max)
@@ -175,9 +172,7 @@ extension CGRect {
             rounded.width < maxDimension,
             rounded.height < maxDimension
         else {
-            let reportedWidth = rounded.width.isFinite && rounded.width > 0 ? Int.max : 0
-            let reportedHeight = rounded.height.isFinite && rounded.height > 0 ? Int.max : 0
-            throw ImagingError(subject: subject, reason: .invalidDimension(width: reportedWidth, height: reportedHeight))
+            throw ImagingError(subject: subject, reason: .invalidInput("unrepresentable pixel extent \(rounded.width)x\(rounded.height)"))
         }
         return (rounded, Int(rounded.width), Int(rounded.height))
     }

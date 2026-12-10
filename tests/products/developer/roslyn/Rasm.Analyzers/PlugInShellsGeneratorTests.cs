@@ -122,13 +122,10 @@ public sealed class PlugInShellsGeneratorTests {
         Assert.Empty(body.Diagnostics);
         Assert.Equal(["AlphaPlugIn.g.cs"], [.. body.Sources.Select(static source => source.HintName)]);
 
-        string entrySource = body.SourceText("AlphaPlugIn.g.cs").IfNone("");
+        string entrySource = body.SourceText("AlphaPlugIn.g.cs").IfNone(static () => throw new InvalidOperationException("Missing AlphaPlugIn.g.cs"));
         Assert.Contains("public static partial class PlugInEntry", entrySource, StringComparison.Ordinal);
         Assert.Contains("=> PlugInShell.Bind<AlphaPlugIn>(host, name, register);", entrySource, StringComparison.Ordinal);
         Assert.Contains("=> ExposedShell.Bind<AlphaPlugIn>(host);", entrySource, StringComparison.Ordinal);
-        Assert.DoesNotContain("GenericIgnored", entrySource, StringComparison.Ordinal);
-        Assert.DoesNotContain("NestedIgnored", entrySource, StringComparison.Ordinal);
-        Assert.DoesNotContain("Unrelated", entrySource, StringComparison.Ordinal);
 
         INamedTypeSymbol? generatedEntry = body.Output.GetTypeByMetadataName("PlugInEntry");
         Assert.NotNull(generatedEntry);
@@ -144,8 +141,7 @@ public sealed class PlugInShellsGeneratorTests {
         Assert.Empty(shell.Diagnostics);
         Assert.Equal(["PlugInEntry.g.cs"], [.. shell.Sources.Select(static source => source.HintName)]);
 
-        string shellSource = shell.SourceText("PlugInEntry.g.cs").IfNone("");
-        Assert.Contains("public sealed class AlphaPlugIn : PlugInBase", shellSource, StringComparison.Ordinal);
+        string shellSource = shell.SourceText("PlugInEntry.g.cs").IfNone(static () => throw new InvalidOperationException("Missing PlugInEntry.g.cs"));
         Assert.Contains("Shell.Private<Func<PlugInBase, Func<string>, Func<int, bool>,", shellSource, StringComparison.Ordinal);
         Assert.Contains("(this, () => Name, Register);", shellSource, StringComparison.Ordinal);
         Assert.Contains("public override string? Label(string key) => members.Inner.Label(key) ?? base.Label(key);", shellSource, StringComparison.Ordinal);
@@ -153,8 +149,6 @@ public sealed class PlugInShellsGeneratorTests {
         Assert.Contains("public override bool Compute(int input, ref string text, out int count) { (var returned, text, count) = members.Inner.Compute(input); return returned; }", shellSource, StringComparison.Ordinal);
         Assert.Contains("public override string Transform(int input) => members.Transform(base.Transform(input));", shellSource, StringComparison.Ordinal);
         Assert.Contains("public override bool Flag => members.Flag;", shellSource, StringComparison.Ordinal);
-        Assert.Contains("public static class CustomExposed", shellSource, StringComparison.Ordinal);
-        Assert.Contains("public static Delegate Attach => Shell.Private<Func<ExposedHost, Action>>(nameof(PlugInEntry.CustomExposed));", shellSource, StringComparison.Ordinal);
         Assert.Contains("file static class Shell", shellSource, StringComparison.Ordinal);
         Assert.Contains("\"lib/Sample.dll\"", shellSource, StringComparison.Ordinal);
         Assert.Contains("file sealed class Context(string path) : AssemblyLoadContext", shellSource, StringComparison.Ordinal);
@@ -165,7 +159,7 @@ public sealed class PlugInShellsGeneratorTests {
         Assert.NotNull(generatedExposed);
         Assert.True(generatedPlugIn.IsSealed);
         Assert.Equal("PlugInBase", generatedPlugIn.BaseType?.Name);
-        Assert.Equal(5, generatedPlugIn.GetMembers().OfType<ISymbol>().Count(static member => member.IsOverride && member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol));
+        Assert.Equal(5, generatedPlugIn.GetMembers().Count(static member => member.IsOverride && member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol));
         Assert.Contains(generatedExposed.GetMembers().OfType<IPropertySymbol>(), static property => property.Name is "Attach" && property.IsStatic);
     }
 

@@ -77,7 +77,6 @@ public struct Avatar<Artwork: View>: View {
     private let descriptor: AvatarDescriptor
     private let diameter: CGFloat?
     private let artwork: Artwork
-    private let hasArtwork: Bool
 
     @Environment(\.theme) private var theme
     @Environment(\.controlSize) private var controlSize
@@ -91,7 +90,6 @@ public struct Avatar<Artwork: View>: View {
         self.descriptor = descriptor
         self.diameter = diameter.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.artwork = artwork()
-        self.hasArtwork = Artwork.self != EmptyView.self
     }
 
     public var body: some View {
@@ -102,7 +100,7 @@ public struct Avatar<Artwork: View>: View {
         ZStack {
             Circle()
                 .fill(backgroundTint)
-            if hasArtwork {
+            if Artwork.self != EmptyView.self {
                 artwork
                     .scaledToFill()
                     .frame(width: size, height: size)

@@ -22,7 +22,6 @@ use futures::stream;
 use heck::ToShoutySnakeCase as _;
 use itertools::{Either, Itertools as _};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
-use opentelemetry::global;
 use rasm_telemetry::process::{self, Filter, Layer, Lenient, MakeWriter, Program, Stated};
 use tokio::runtime::Builder;
 #[cfg(unix)]
@@ -232,16 +231,21 @@ where
     let parsed = command.clone().try_get_matches().and_then(|mut matches| {
         let declared = process::Options::augment_args(Command::new(command.get_name().to_owned()));
         let exported = Vec::from_iter(declared.get_arguments().filter(|argument| argument.get_env().is_some()).map(|argument| argument.get_id().clone()));
-        let rows = command.get_arguments().filter_map(|argument| {
-            let (id, variable) = (argument.get_id(), argument.get_env()?);
-            let mut values = matches.get_raw(id.as_str()).filter(|_| matches!(matches.value_source(id.as_str()), Some(ValueSource::CommandLine | ValueSource::EnvVariable)))?;
-            let value = match argument.get_value_delimiter() {
-                Some(delimiter) => Vec::from_iter(values).join(OsStr::new(delimiter.encode_utf8(&mut [0; char::MAX_LEN_UTF8]))),
-                None => values.next_back()?.to_owned(),
-            };
-            Some((exported.contains(id), (variable.to_owned(), value)))
-        });
-        let stated = Vec::from_iter(rows);
+        let stated = command
+            .get_arguments()
+            .filter_map(|argument| {
+                let (id, variable) = (argument.get_id(), argument.get_env()?);
+                let is_export = exported.contains(id);
+                (!is_export || variable.to_str().is_some_and(process::Options::exported)).then_some(())?;
+                let values = matches.get_raw(id.as_str()).filter(|_| matches!(matches.value_source(id.as_str()), Some(ValueSource::CommandLine | ValueSource::EnvVariable)))?;
+                let values = match argument.get_value_delimiter() {
+                    Some(delimiter) => vec![Vec::from_iter(values).join(OsStr::new(delimiter.encode_utf8(&mut [0; char::MAX_LEN_UTF8])))],
+                    None => values.map(OsStr::to_owned).collect(),
+                };
+                Some(values.into_iter().map(move |value| (is_export, (variable.to_owned(), value))))
+            })
+            .flatten()
+            .collect::<Vec<_>>();
         Augmented::<Options, A>::from_arg_matches_mut(&mut matches).map(|parsed| (parsed, stated))
     });
     let printed = |error: &clap::Error, status: sysexits::ExitCode| error.print().map_or_else(|source| sysexits::ExitCode::from(source).into(), |()| status.into());
@@ -324,9 +328,7 @@ where
     let (log, styles) = (folders[Folder::Output(Artifact::Log)].clone(), command.get_styles().clone());
     let program = Program { refused: program.refused.into_iter().chain(chosen.into_values().filter_map(Result::err)).collect(), ..program };
     let instrumented = telemetry.instrumented(&command, program, log, stderr, layer, async |filter, parent| {
-        let carried = global::get_text_map_propagator(|propagator| Vec::from_iter(propagator.fields().map(str::to_owned)));
-        let stated = rows.into_iter().filter(|(_, (variable, _))| !carried.iter().any(|field| variable.eq_ignore_ascii_case(field)));
-        let (export, settings) = stated.partition_map(|(exported, row)| if exported { Either::Left(row) } else { Either::Right(row) });
+        let (export, settings) = rows.into_iter().partition_map(|(exported, row)| if exported { Either::Left(row) } else { Either::Right(row) });
         work(Invocation { args, executable, styles, folders, filter, parent, settings, export }, signals).await
     });
     runtime.block_on(instrumented).map_or_else(|failures| failures.either(status, status), Termination::report)

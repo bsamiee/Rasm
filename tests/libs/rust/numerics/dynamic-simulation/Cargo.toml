@@ -16,11 +16,15 @@ path = "main.rs"
 
 [dev-dependencies]
 approx                  = { workspace = true }
+diffsol                 = { workspace = true }
+nalgebra                = { workspace = true }
+nonempty-collections    = { workspace = true }
+petgraph                = { workspace = true }
 proptest                = { workspace = true }
 rasm-dynamic-simulation = { workspace = true }
-rasm-testing            = { workspace = true }
 rstest                  = { workspace = true }
 thiserror               = { workspace = true }
+uom                     = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

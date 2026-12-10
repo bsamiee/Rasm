@@ -7,11 +7,12 @@ use core::range::RangeInclusive;
 use core::{cmp, iter};
 
 use basin::{
-    ArctanLoss, BoxBounds, CauchyLoss, ConstraintDescription, ConstraintSet, ConstraintSolveError, Constraints, Executor, HuberLoss, Jacobian, LossFunction, Residual, RobustLeastSquares, SoftL1Loss,
-    SquaredLoss, TerminationReport, TrustRegionReflective,
+    ArctanLoss, BoundedFiniteDiff, BoxBounds, CauchyLoss, ConstraintDescription, ConstraintSet, ConstraintSolveError, Constraints, Executor, HuberLoss, Jacobian, LossFunction, Method, Residual,
+    RobustLeastSquares, SoftL1Loss, SquaredLoss, TerminationReport, TrustRegionReflective,
 };
-use faer::MatRef;
+use faer::linalg::evd::EvdError;
 use faer::linalg::svd::SvdError;
+use faer::{MatRef, Side};
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView, convert};
 use nonempty_collections::NEVec;
@@ -224,6 +225,8 @@ pub enum RegressionError {
     Model { point: usize },
     #[error("fit overflows at residual sum {residual} over parameters {parameters}")]
     Overflow { parameters: DMatrix<f64>, residual: f64 },
+    #[error("observed information has negative curvature {curvature}")]
+    Information { curvature: f64 },
     #[error("influence of point {point} on response {response} is not finite")]
     Influence { response: usize, point: usize },
     #[error("least-squares search refused its problem")]
@@ -412,12 +415,20 @@ pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options
     let raw = DMatrix::from_fn(terms, terms, |lower, upper| {
         izip!(exponents.column(lower).iter(), exponents.column(upper).iter(), offsets.iter(), spans.iter())
             .map(|(&held, &exponent, &offset, &span)| {
-                exponent.checked_sub(held).map_or_default(|rest| binomial(u64::from(exponent), u64::from(held)) * (-offset).powi(i32::from(rest)) / span.powi(i32::from(exponent)))
+                exponent.checked_sub(held).map_or_default(|rest| binomial(u64::from(exponent), u64::from(held)) * (-offset / span).powi(i32::from(rest)) * span.recip().powi(i32::from(held)))
             })
             .product::<f64>()
     });
-    let parameters = &raw * &solved.parameters;
-    Ok((Polynomial { exponents, coefficients: parameters.clone() }, Estimate { parameters, null_space: &raw * &solved.null_space, pseudoinverse: &raw * &solved.pseudoinverse, ..solved }))
+    let null_space = &raw * &solved.null_space;
+    (raw.iter().chain(null_space.iter()).all(|entry| entry.is_finite()))
+        .ok_or_else(|| NEVec::new(RegressionError::Overflow { parameters: &raw * &solved.parameters, residual: solved.residuals.norm_squared() }))?;
+    let null_space = if null_space.ncols() == 0 { null_space } else { null_space.qr().q() };
+    let transform = if null_space.ncols() == 0 || solved.lambda > 0.0 { raw } else { &raw - &null_space * null_space.tr_mul(&raw) };
+    let parameters = &transform * &solved.parameters;
+    let pseudoinverse = &transform * &solved.pseudoinverse;
+    (parameters.iter().chain(pseudoinverse.iter()).chain(null_space.iter()).all(|entry| entry.is_finite()))
+        .ok_or_else(|| NEVec::new(RegressionError::Overflow { parameters: parameters.clone(), residual: solved.residuals.norm_squared() }))?;
+    Ok((Polynomial { exponents, coefficients: parameters.clone() }, Estimate { parameters, null_space, pseudoinverse, ..solved }))
 }
 
 fn terms<T>(exponents: &DMatrix<u8>, sites: &DMatrix<T>, refusals: impl IntoIterator<Item = Result<(), RegressionError>>) -> Result<DMatrix<T>, NEVec<RegressionError>>
@@ -586,24 +597,20 @@ where
         robust(&basis, &target, options, hooks).map(|solved| (solved.parameters.column(0).into_owned(), solved.lambda))
     };
     let (function, scale) = rho(options.loss);
-    let rooted = |residual: f64| {
-        let held = function.evaluate_scaled(residual, scale);
-        let root = residual.signum() * (2.0 * held.value).sqrt();
-        (root, if root == 0.0 { 1.0 } else { held.first_derivative / root })
-    };
+    let rooted = |residual: f64| residual.signum() * (2.0 * function.evaluate_scaled(residual, scale).value).sqrt();
     let residual = |shape: &DVector<f64>| {
         projected(shape.as_view()).and_then(|(coefficients, lambda)| {
-            finite_residuals(&Profile { separable: model, coefficients: &coefficients }, observations, &scales, shape).map(|fitted| {
-                DVector::from_iterator(points + coefficients.len(), fitted.iter().map(|&value| rooted(value).0).chain(coefficients.iter().map(|coefficient| lambda.sqrt() * coefficient)))
-            })
+            finite_residuals(&Profile { separable: model, coefficients: &coefficients }, observations, &scales, shape)
+                .map(|fitted| DVector::from_iterator(points + coefficients.len(), fitted.iter().copied().map(rooted).chain(coefficients.iter().map(|coefficient| lambda.sqrt() * coefficient))))
         })
     };
+    let ends = |end: fn(&Bounds) -> f64| DVector::from_iterator(shapes, space.values().into_iter().map(end));
+    let (lower, upper) = (ends(|bounds| bounds.start), ends(|bounds| bounds.last));
+    let profile = BoundedFiniteDiff::new(Search { residual: &residual, jacobian: (), lower: lower.clone(), upper: upper.clone() }, lower, upper).jacobian_method(Method::Central);
     let jacobian = |shape: &DVector<f64>| {
-        projected(shape.as_view()).and_then(|(coefficients, _)| {
-            let profile = Profile { separable: model, coefficients: &coefficients };
-            let (fitted, slopes) = (finite_residuals(&profile, observations, &scales, shape)?, slopes(&profile, observations, &scales, shape)?);
-            Ok(DMatrix::from_fn(points + coefficients.len(), slopes.ncols(), |row, column| fitted.get(row).map_or_default(|&value| rooted(value).1 * slopes[(row, column)])))
-        })
+        let derivatives = profile.jacobian(shape)?;
+        refused_slopes(&derivatives).next().transpose()?;
+        Ok(derivatives)
     };
     let (distinct, failures) = minima(space, starts, Options { loss: Loss::Squared, ..options }, &residual, &jacobian)?;
     let shape = &distinct.first().point;
@@ -727,9 +734,17 @@ where M: Model {
     );
     (value.is_finite() && curvature.iter().all(|entry| entry.is_finite())).ok_or_else(|| NEVec::new(RegressionError::Overflow { parameters: estimate.parameters.clone(), residual: value }))?;
     let noise = value / freedom;
-    let spectrum = decompose(&curvature).map_err(NEVec::new)?;
-    let gains = spectrum.singular.map_with_location(|index, _, singular| if index < spectrum.rank { 2.0 * noise / singular } else { 0.0 });
-    Ok(Uncertainty { parameters, covariance: spectrum.right.map_with_location(|_, column, entry| entry * gains[column]) * spectrum.left.transpose(), noise, freedom })
+    let spectrum = MatRef::from_column_major_slice(curvature.as_slice(), count, count)
+        .self_adjoint_eigen(Side::Lower)
+        .map_err(|EvdError::NoConvergence| NEVec::new(RegressionError::Analysis(AnalysisError::NoConvergence)))?;
+    let eigenvalues = DVector::from_iterator(count, spectrum.S().column_vector().iter().copied());
+    let threshold = f64::EPSILON * convert::<usize, f64>(count) * eigenvalues.amax();
+    let minimum = eigenvalues.min();
+    (minimum >= -threshold).ok_or_else(|| NEVec::new(RegressionError::Information { curvature: minimum }))?;
+    let vectors = spectrum.U();
+    let eigenvectors = DMatrix::from_fn(count, count, |row, column| vectors[(row, column)]);
+    let gains = eigenvalues.map(|eigenvalue| if eigenvalue > threshold { 2.0 * noise / eigenvalue } else { 0.0 });
+    Ok(Uncertainty { parameters, covariance: eigenvectors.map_with_location(|_, column, entry| entry * gains[column]) * eigenvectors.transpose(), noise, freedom })
 }
 
 pub fn influence(estimate: &Estimate) -> Result<Vec<Influence>, NEVec<RegressionError>> {
@@ -737,13 +752,22 @@ pub fn influence(estimate: &Estimate) -> Result<Vec<Influence>, NEVec<Regression
     let count = convert::<usize, f64>(leverage.len());
     let effective = count - freedom;
     let readings = estimate.residuals.row_iter().enumerate().map(|(response, lack)| {
-        let sum = lack.norm_squared();
+        let magnitude = lack.amax();
+        let normalized = if magnitude == 0.0 { lack.transpose() } else { lack.transpose() / magnitude };
+        let sum = normalized.norm_squared();
         let reduced = sum / freedom;
-        let studentized = lack.transpose().zip_map(leverage, |entry, hat| entry / (reduced * (1.0 - hat)).sqrt());
+        let studentized = if magnitude == 0.0 { DVector::zeros(leverage.len()) } else { normalized.zip_map(leverage, |entry, hat| entry / (reduced * (1.0 - hat)).sqrt()) };
         let cook = studentized.zip_map(leverage, |value, hat| value.powi(2) * hat / (effective * (1.0 - hat)));
-        let press = iter::zip(lack.iter(), leverage.iter()).map(|(entry, leverage)| (entry / (1.0 - leverage)).powi(2)).sum::<f64>();
-        let aicc = Some(count.mul_add((sum / count).ln(), 2.0_f64.mul_add(effective, 2.0 * effective * (effective + 1.0) / (freedom - 1.0)))).filter(|value| value.is_finite() && freedom > 1.0);
-        refused_influence(response, &cook).map(|()| Influence { studentized, cook, press, aicc })
+        let deleted = lack.transpose().zip_map(leverage, |entry, hat| (entry / (1.0 - hat)).powi(2));
+        let press = deleted.sum();
+        let aicc = (magnitude > 0.0 && freedom > 1.0)
+            .then(|| count.mul_add(2.0_f64.mul_add(magnitude.ln(), (sum / count).ln()), 2.0_f64.mul_add(effective, 2.0 * effective * (effective + 1.0) / (freedom - 1.0))))
+            .filter(|value| value.is_finite());
+        izip!(studentized.iter(), cook.iter(), deleted.iter())
+            .positions(|(student, cook, deleted)| !student.is_finite() || !cook.is_finite() || !deleted.is_finite())
+            .map(|point| Err(RegressionError::Influence { response, point }))
+            .collect::<Validated<(), _>>()
+            .map(|()| Influence { studentized, cook, press, aicc })
     });
     readings.collect::<Validated<Vec<_>, _>>().ok()
 }

@@ -1,79 +1,82 @@
-import Foundation
-import Synchronization
+private import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package final class Deferred<Value: Sendable>: Sendable {
     // --- [STATE]
 
-    private typealias Waiter = CheckedContinuation<Result<Value, CancellationError>, Never>
-
     private enum State {
-        case pending([(id: UUID, continuation: Waiter)])
+        case pending([ObjectIdentifier: WaiterSlot<Value>])
         case resolved(Value)
     }
 
-    private let state = Mutex<State>(.pending([]))
+    private let state = Mutex<State>(.pending([:]))
 
     package init() {}
 
     deinit {
-        let waiters: [Waiter] = state.withLock { held in
-            switch held {
+        let waiters = state.withLock { held -> [ObjectIdentifier: WaiterSlot<Value>] in
+            switch exchange(&held, with: .pending([:])) {
                 case .pending(let entries):
-                    held = .pending([])
-                    return entries.map(\.continuation)
-                case .resolved:
-                    return []
+                    return entries
+                case .resolved(let value):
+                    held = .resolved(value)
+                    return [:]
             }
         }
-        for continuation in waiters { continuation.resume(returning: .failure(CancellationError())) }
+        waiters.values.forEach { slot in slot.cancel(throwing: CancellationError()) }
     }
 
     // --- [LIFECYCLE]
 
     @discardableResult
     package func resolve(_ value: Value) -> Bool {
-        let outcome: (resolved: Bool, waiters: [Waiter]) = state.withLock { held in
-            switch held {
+        let waiters = state.withLock { held -> [ObjectIdentifier: WaiterSlot<Value>]? in
+            switch exchange(&held, with: .pending([:])) {
                 case .pending(let entries):
                     held = .resolved(value)
-                    return (true, entries.map(\.continuation))
-                case .resolved:
-                    return (false, [])
+                    return entries
+                case .resolved(let previous):
+                    held = .resolved(previous)
+                    return nil
             }
         }
-        for continuation in outcome.waiters { continuation.resume(returning: .success(value)) }
-        return outcome.resolved
+        waiters?.values.forEach { slot in slot.take()?.resume(returning: value) }
+        return waiters != nil
     }
 
     package func wait() async throws(CancellationError) -> Value {
         guard !Task.isCancelled else { throw CancellationError() }
-        let id = UUID()
-        let outcome: Result<Value, CancellationError> = await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: Waiter) in
-                let immediate: Result<Value, CancellationError>? = state.withLock { held in
-                    guard !Task.isCancelled else { return .failure(CancellationError()) }
-                    switch held {
+        let slot = WaiterSlot<Value>()
+        let id = ObjectIdentifier(slot)
+        return try await withTaskCancellationHandler { () async throws(CancellationError) -> Value in
+            try await withContinuation(of: Value.self, throwing: CancellationError.self) { continuation in
+                var incoming: Continuation<Value, CancellationError>? = continuation
+                let outcome: Result<Value, CancellationError>? = state.withLock { held in
+                    switch exchange(&held, with: .pending([:])) {
                         case .resolved(let value):
+                            held = .resolved(value)
                             return .success(value)
                         case .pending(var entries):
-                            entries.append((id, continuation))
+                            let installed = slot.install(&incoming)
+                            if installed { entries[id] = slot }
                             held = .pending(entries)
-                            return nil
+                            return installed ? nil : .failure(CancellationError())
                     }
                 }
-                if let immediate { continuation.resume(returning: immediate) }
+                if let outcome { incoming.take()?.resume(with: outcome) }
             }
         } onCancel: {
-            let pending: Waiter? = self.state.withLock { held in
-                guard case .pending(var entries) = held, let index = entries.firstIndex(where: { entry in entry.id == id }) else { return nil }
-                let removed = entries.remove(at: index)
-                held = .pending(entries)
-                return removed.continuation
+            self.state.withLock { held in
+                switch exchange(&held, with: .pending([:])) {
+                    case .pending(var entries):
+                        entries.removeValue(forKey: id)
+                        held = .pending(entries)
+                    case .resolved(let value):
+                        held = .resolved(value)
+                }
             }
-            pending?.resume(returning: .failure(CancellationError()))
+            slot.cancel(throwing: CancellationError())
         }
-        return try outcome.get()
     }
 }

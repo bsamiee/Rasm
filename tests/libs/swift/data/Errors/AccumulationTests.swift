@@ -1,8 +1,8 @@
-import CustomDump
-import Errors
-import Foundation
-import PropertyBased
-import Testing
+internal import CustomDump
+internal import Errors
+internal import Foundation
+internal import PropertyBased
+internal import Testing
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -15,6 +15,13 @@ private struct SampleError: Error, Equatable, LocalizedError {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private let rows = zip(Gen.frequency((2, Gen.always([Int]())), (1, Gen.int(in: 0...9).array(of: 1...3))), Gen.int(in: -99...99))
+
+private let cleanupCases: [(Result<Int, SampleError>, Result<Void, SampleError>, Result<Int, SampleError>, [String])] = [
+    (.success(7), .success(()), .success(7), ["body", "cleanup"]),
+    (.failure(SampleError(field: "body")), .success(()), .failure(SampleError(field: "body")), ["body", "cleanup"]),
+    (.success(7), .failure(SampleError(field: "cleanup")), .failure(SampleError(field: "cleanup")), ["body", "cleanup"]),
+    (.failure(SampleError(field: "body")), .failure(SampleError(field: "cleanup")), .failure(SampleError(field: "body+cleanup")), ["body", "cleanup", "combine"]),
+]
 
 private func outcome(_ row: (refused: [Int], value: Int)) -> Result<Int, AggregateError<SampleError>> {
     row.refused.first.map { first in
@@ -61,5 +68,92 @@ struct AccumulationTests {
         expectNoDifference(errors, AggregateError(first: SampleError(field: "a"), remaining: [SampleError(field: "b")]))
         expectNoDifference(AggregateError([SampleError]())?.errors, nil)
         expectNoDifference((errors as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [SampleError], [SampleError(field: "a"), SampleError(field: "b")])
+    }
+
+    @Test(arguments: cleanupCases)
+    private func cleanupReconcilesTypedOutcomesInExecutionOrder(
+        body: Result<Int, SampleError>,
+        closing: Result<Void, SampleError>,
+        expected: Result<Int, SampleError>,
+        order: [String],
+    ) {
+        var calls: [String] = []
+        let outcome = Result { () throws(SampleError) in
+            try AggregateError.withCleanup(
+                { () throws(SampleError) in
+                    calls.append("body")
+                    return try body.get()
+                },
+                cleanup: { () throws(SampleError) in
+                    calls.append("cleanup")
+                    try closing.get()
+                },
+                combine: { primary, cleanup in
+                    calls.append("combine")
+                    return SampleError(field: "\(primary.field)+\(cleanup.field)")
+                },
+            )
+        }
+        expectNoDifference(outcome, expected)
+        expectNoDifference(calls, order)
+    }
+
+    @Test(arguments: cleanupCases)
+    private func asyncCleanupReconcilesTypedOutcomesInExecutionOrder(
+        body: Result<Int, SampleError>,
+        closing: Result<Void, SampleError>,
+        expected: Result<Int, SampleError>,
+        order: [String],
+    ) async {
+        var calls: [String] = []
+        let outcome = await Result { () async throws(SampleError) in
+            try await AggregateError.withCleanup(
+                { () async throws(SampleError) in
+                    await Task.yield()
+                    calls.append("body")
+                    return try body.get()
+                },
+                cleanup: { () async throws(SampleError) in
+                    await Task.yield()
+                    calls.append("cleanup")
+                    try closing.get()
+                },
+                combine: { primary, cleanup in
+                    calls.append("combine")
+                    return SampleError(field: "\(primary.field)+\(cleanup.field)")
+                },
+            )
+        }
+        expectNoDifference(outcome, expected)
+        expectNoDifference(calls, order)
+    }
+
+    @Test
+    func untypedCleanupAggregatesBothFailuresInOrder() {
+        let primary = SampleError(field: "body")
+        let closing = SampleError(field: "cleanup")
+        let failure = #expect(throws: AggregateError<any Error>.self) {
+            try AggregateError.withCleanup({ () throws -> Int in throw primary }, cleanup: { throw closing })
+        }
+        expectNoDifference(failure?.errors.compactMap { error in error as? SampleError }, [primary, closing])
+    }
+
+    @Test
+    func asyncUntypedCleanupAggregatesBothFailuresInOrder() async {
+        let primary = SampleError(field: "body")
+        let closing = SampleError(field: "cleanup")
+        let failure = await #expect(throws: AggregateError<any Error>.self) {
+            try await AggregateError.withCleanup(
+                { () async throws -> Int in
+                    await Task.yield()
+                    throw primary
+                },
+                cleanup: { () async throws in
+                    await Task.yield()
+                    throw closing
+                },
+            )
+        }
+        expectNoDifference(failure?.errors.compactMap { error in error as? SampleError }, [primary, closing])
     }
 }

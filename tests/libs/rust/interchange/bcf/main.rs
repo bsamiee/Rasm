@@ -137,11 +137,11 @@ fn sample_visualization(camera: Camera) -> Visualization { Visualization { compo
 
 fn sample_viewpoint(camera: Camera) -> Result<Viewpoint, Failure> { Ok(Viewpoint { visualization: Some(sample_visualization(camera)), snapshot: Some(png_image()?) }) }
 
-fn doc_uuid(n: u128) -> DocumentUuid { DocumentUuid::from_untyped_uuid(Uuid::from_u128(n)) }
+fn doc_uuid(raw: u128) -> DocumentUuid { DocumentUuid::from_untyped_uuid(Uuid::from_u128(raw)) }
 
-fn topic_uuid(n: u128) -> TopicUuid { TopicUuid::from_untyped_uuid(Uuid::from_u128(n)) }
+fn topic_uuid(raw: u128) -> TopicUuid { TopicUuid::from_untyped_uuid(Uuid::from_u128(raw)) }
 
-fn viewpoint_uuid(n: u128) -> ViewpointUuid { ViewpointUuid::from_untyped_uuid(Uuid::from_u128(n)) }
+fn viewpoint_uuid(raw: u128) -> ViewpointUuid { ViewpointUuid::from_untyped_uuid(Uuid::from_u128(raw)) }
 
 fn doc_with(name: &str, bytes: &[u8]) -> Result<Document, Failure> { Ok(Document { filename: text(name)?, description: None, content: bytes.to_vec().into_boxed_slice() }) }
 
@@ -152,7 +152,7 @@ fn extension_map() -> Result<EnumMap<Extension, IndexSet<Text>>, Failure> {
     Ok(map)
 }
 
-fn timestamp(s: &str) -> Result<DateTime, Failure> { Ok(Either::Left(s.parse::<Timestamp>()?)) }
+fn timestamp(value: &str) -> Result<DateTime, Failure> { Ok(Either::Left(value.parse::<Timestamp>()?)) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

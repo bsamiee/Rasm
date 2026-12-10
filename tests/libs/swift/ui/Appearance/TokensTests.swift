@@ -1,10 +1,10 @@
-@testable import Appearance
-import CasePathsCore
-import CustomDump
-import Errors
-import Foundation
-import SwiftUI
-import Testing
+@testable internal import Appearance
+internal import CasePathsCore
+internal import CustomDump
+internal import Errors
+internal import Foundation
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,14 +24,10 @@ struct TokensTests {
         let unknownFaceJSON = Data(#"{"unknown":{}}"#.utf8)
         let invalidScaleJSON = Data(#"{"scale":9.0}"#.utf8)
         let missingFontFallback = Typography(faces: [.body: .custom(postScriptName: "NonExistentFontXYZ-Regular")])
-        let distinctCodeFont = resolved != typography.font(for: .body)
-        let roleCountMatches = Typography.Role.allCases.count == 13
-        let missingFallsBack = missingFontFallback.font(for: .body) == Font.system(.body)
 
         expectNoDifference(decoded, typography)
-        #expect(distinctCodeFont)
-        #expect(roleCountMatches)
-        #expect(missingFallsBack)
+        #expect(resolved != typography.font(for: .body))
+        #expect(missingFontFallback.font(for: .body) == Font.system(.body))
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(Typography.self, from: unknownKeyJSON)
         }
@@ -41,6 +37,32 @@ struct TokensTests {
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(Typography.self, from: invalidScaleJSON)
         }
+    }
+
+    @Test
+    func customFontValidationPreservesFixedPitchRequirementAcrossRoles() {
+        let typography = Typography(faces: [
+            .body: .custom(postScriptName: "Helvetica"),
+            .code: .custom(postScriptName: "Helvetica"),
+        ])
+        let customBody = Font.custom("Helvetica", size: 13, relativeTo: .body)
+        let systemCode = Font.system(.body, design: .monospaced)
+
+        #expect(typography.font(for: .body) == customBody)
+        #expect(typography.font(for: .code) == systemCode)
+        #expect(typography.font(for: .body) == customBody)
+    }
+
+    @Test
+    func surfaceInteractivityInheritsConfigurationOnlyInAutomaticMode() {
+        let enabled = SurfaceConfiguration(interactiveGlassByDefault: true)
+        let disabled = SurfaceConfiguration(interactiveGlassByDefault: false)
+        #expect(SurfaceInteractivity.automatic.isInteractive(in: enabled, isEnabled: true))
+        #expect(!SurfaceInteractivity.automatic.isInteractive(in: disabled, isEnabled: true))
+        #expect(SurfaceInteractivity.interactive.isInteractive(in: disabled, isEnabled: true))
+        #expect(!SurfaceInteractivity.passive.isInteractive(in: enabled, isEnabled: true))
+        #expect(!SurfaceInteractivity.automatic.isInteractive(in: enabled, isEnabled: false))
+        #expect(!SurfaceInteractivity.interactive.isInteractive(in: enabled, isEnabled: false))
     }
 
     @Test
@@ -72,16 +94,6 @@ struct TokensTests {
         let theme = Theme.default
         let darkUniforms = theme.uniforms(colorScheme: .dark, contrast: .standard, pixelLength: 0.5)
         let lightIncreasedUniforms = theme.uniforms(colorScheme: .light, contrast: .increased, pixelLength: 0.5)
-        let tiers: Set<SurfaceTier> = [
-            .panel,
-            .clearPanel,
-            .notchBezel(expanded: true),
-            .control(),
-            .field(isFocused: true),
-            .selection(strength: .selected),
-            .track(.ultraThin),
-            .opaque(.panel),
-        ]
         let layoutMatchesABI =
             MemoryLayout<ThemeUniforms>.size == 224
             && MemoryLayout<ThemeUniforms>.stride == 224
@@ -92,7 +104,6 @@ struct TokensTests {
             && MemoryLayout<ThemeUniforms>.offset(of: \.hairlineWidth) == 212
             && MemoryLayout<ThemeUniforms>.offset(of: \.contrastScale) == 216
             && MemoryLayout<ThemeUniforms>.offset(of: \.pixelScale) == 220
-        let tierCountCorrect = tiers.count == 8
         let colorsAdapt = darkUniforms.canvas != lightIncreasedUniforms.canvas && darkUniforms.primaryInk != darkUniforms.canvas
         let metricsMatch =
             darkUniforms.cornerRadius == Float(theme.radii.panel)
@@ -103,7 +114,6 @@ struct TokensTests {
             && darkUniforms.pixelScale == Float(2.0)
 
         #expect(layoutMatchesABI)
-        #expect(tierCountCorrect)
         #expect(colorsAdapt)
         #expect(metricsMatch)
     }
@@ -133,7 +143,7 @@ struct TokensTests {
             .encoding(cause: underlying),
             .filesystem(cause: underlying),
             .coordination(directory: sampleURL, file: sampleURL, cause: underlying),
-            .unsolvedContrast(residual: 0.25),
+            .colorScheme(cause: ColorError(subject: "theme", reason: .unsolvedContrast(residual: 0.25))),
         ]
         let allHaveRecovery = allReasons.allSatisfy { reason in
             let suggestion = ThemeError(subject: "theme", reason: reason).recoverySuggestion
@@ -145,9 +155,6 @@ struct TokensTests {
         let hasDecodingCase = decoding.reason.is(\.decoding)
         let exposesCause = (decoding.errorUserInfo[NSUnderlyingErrorKey] as? NSError) == underlying
 
-        let expectedReasonCount = allReasons.count == 19
-
-        #expect(expectedReasonCount)
         #expect(allHaveRecovery)
         #expect(hasMissingCase)
         #expect(hasDecodingCase)

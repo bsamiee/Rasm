@@ -21,7 +21,9 @@
 #include <cstdint>
 #include <mdspan>
 #include <memory>
+#include <optional>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
@@ -35,8 +37,20 @@ using rasm::bench::Deterministic_lcg;
 using rasm::bench::digest_seed;
 using rasm::bench::mix_f64;
 using rasm::bench::Pmu_scope;
+using rasm::bench::Scoped_measurement_pause;
 using rasm::bench::shuffled_indices;
 using rasm::bench::verify_oracle;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Distribution : std::uint8_t {
+    uniform,
+    clustered,
+};
+enum class Grid : std::uint8_t {
+    regular,
+    jittered,
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -66,8 +80,9 @@ struct Curve_lookup {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto make_boxes(std::size_t count, bool clustered) -> std::vector<Box_record> {
-    Deterministic_lcg lcg{opennurbs_seed ^ (clustered ? 0xC105'7E2DU : 0x00F0'1234U) ^ static_cast<std::uint32_t>(count)};
+template <Distribution distribution>
+auto make_boxes(std::size_t count) -> std::vector<Box_record> {
+    Deterministic_lcg lcg{opennurbs_seed ^ (distribution == Distribution::clustered ? 0xC105'7E2DU : 0x00F0'1234U) ^ static_cast<std::uint32_t>(count)};
     constexpr std::array<std::array<double, 3>, 8> centers{
         {
             {-60.0, -60.0, -20.0},
@@ -83,10 +98,10 @@ auto make_boxes(std::size_t count, bool clustered) -> std::vector<Box_record> {
     return std::views::indices(count)
            | std::views::transform([&](std::size_t index) noexcept {
                  const auto& anchor = centers[index % centers.size()];
-                 const double spread = clustered ? 6.0 : 120.0;
-                 const double cx = (clustered ? anchor[0] : 0.0) + (lcg.next_signed_unit() * spread);
-                 const double cy = (clustered ? anchor[1] : 0.0) + (lcg.next_signed_unit() * spread);
-                 const double cz = (clustered ? anchor[2] : 0.0) + (lcg.next_signed_unit() * spread);
+                 const double spread = distribution == Distribution::clustered ? 6.0 : 120.0;
+                 const double cx = (distribution == Distribution::clustered ? anchor[0] : 0.0) + (lcg.next_signed_unit() * spread);
+                 const double cy = (distribution == Distribution::clustered ? anchor[1] : 0.0) + (lcg.next_signed_unit() * spread);
+                 const double cz = (distribution == Distribution::clustered ? anchor[2] : 0.0) + (lcg.next_signed_unit() * spread);
                  const double hx = 0.25 + (lcg.next_unit() * 2.5);
                  const double hy = 0.25 + (lcg.next_unit() * 2.5);
                  const double hz = 0.25 + (lcg.next_unit() * 2.5);
@@ -98,15 +113,16 @@ auto make_boxes(std::size_t count, bool clustered) -> std::vector<Box_record> {
            | std::ranges::to<std::vector>();
 }
 
-auto make_rtree_queries(std::size_t count, bool clustered) -> std::vector<Box_record> {
-    Deterministic_lcg lcg{opennurbs_seed ^ (clustered ? 0x9988'7766U : 0x5544'3322U)};
+template <Distribution distribution>
+auto make_rtree_queries(std::size_t count) -> std::vector<Box_record> {
+    Deterministic_lcg lcg{opennurbs_seed ^ (distribution == Distribution::clustered ? 0x9988'7766U : 0x5544'3322U)};
     return std::views::indices(count)
            | std::views::transform([&](std::size_t) noexcept {
-                 const double spread = clustered ? 65.0 : 115.0;
+                 const double spread = distribution == Distribution::clustered ? 65.0 : 115.0;
                  const double cx = lcg.next_signed_unit() * spread;
                  const double cy = lcg.next_signed_unit() * spread;
-                 const double cz = lcg.next_signed_unit() * (clustered ? 45.0 : 115.0);
-                 const double radius = clustered ? 8.0 : 12.0;
+                 const double cz = lcg.next_signed_unit() * (distribution == Distribution::clustered ? 45.0 : 115.0);
+                 const double radius = distribution == Distribution::clustered ? 8.0 : 12.0;
                  return Box_record{
                      .min_pt = {cx - radius, cy - radius, cz - radius},
                      .max_pt = {cx + radius, cy + radius, cz + radius},
@@ -125,49 +141,67 @@ static bool rtree_visit_callback(void* const context_raw, ON__INT_PTR element_id
 }
 }
 
-auto rtree_build_and_query(benchmark::State& state, bool clustered) -> void {
+auto insert_boxes(ON_RTree& tree, std::span<const Box_record> boxes) -> std::size_t {
+    return std::ranges::fold_left(std::views::zip(std::views::indices(boxes.size()), boxes), std::size_t{}, [&tree](std::size_t count, auto entry) {
+        const auto [index, box] = entry;
+        return count + static_cast<std::size_t>(tree.Insert(box.min_pt.data(), box.max_pt.data(), static_cast<int>(index)));
+    });
+}
+
+auto search_boxes(ON_RTree& tree, std::span<const Box_record> queries) -> std::pair<Search_context, std::size_t> {
+    Search_context found{};
+    const auto completed = std::ranges::fold_left(queries, std::size_t{}, [&tree, &found](std::size_t count, const Box_record& query) {
+        return count + static_cast<std::size_t>(tree.Search(query.min_pt.data(), query.max_pt.data(), rtree_visit_callback, &found));
+    });
+    return {found, completed};
+}
+
+template <Distribution distribution>
+auto rtree_build(benchmark::State& state) -> void {
     const auto box_count = static_cast<std::size_t>(state.range(0));
-    const std::vector<Box_record> boxes = make_boxes(box_count, clustered);
-    const std::vector<Box_record> queries = make_rtree_queries(rtree_query_count, clustered);
-    ON_RTree reference_tree;
-    for (const std::size_t index : std::views::indices(boxes.size())) {
-        const Box_record& box = boxes[index];
-        const bool inserted = reference_tree.Insert(box.min_pt.data(), box.max_pt.data(), static_cast<int>(index));
-        verify_oracle(state, inserted, "Reference ON_RTree insert failed");
-    }
-    Search_context expected{};
-    for (const Box_record& query : queries) {
-        const bool ok = reference_tree.Search(query.min_pt.data(), query.max_pt.data(), rtree_visit_callback, &expected);
-        verify_oracle(state, ok, "Reference ON_RTree search failed");
-    }
-    Search_context last{};
+    const auto boxes = make_boxes<distribution>(box_count);
+    std::optional<ON_RTree> tree{std::in_place};
+    std::size_t inserted{};
     {
-        const Pmu_scope pmu{state};
+        Pmu_scope pmu{state};
         while (state.KeepRunning()) {
-            ON_RTree tree;
-            for (const std::size_t index : std::views::indices(boxes.size())) {
-                const Box_record& box = boxes[index];
-                bool ok = tree.Insert(box.min_pt.data(), box.max_pt.data(), static_cast<int>(index));
-                benchmark::DoNotOptimize(ok);
+            {
+                const Scoped_measurement_pause pause{state, pmu};
+                tree.emplace();
             }
-            Search_context found{};
-            for (const Box_record& query : queries) {
-                bool ok = tree.Search(query.min_pt.data(), query.max_pt.data(), rtree_visit_callback, &found);
-                benchmark::DoNotOptimize(ok);
-            }
-            benchmark::DoNotOptimize(found);
+            inserted = insert_boxes(*tree, boxes);
+            benchmark::DoNotOptimize(inserted);
             benchmark::ClobberMemory();
-            last = found;
         }
     }
-    verify_oracle(state, last.hits == expected.hits && last.id_xor == expected.id_xor && expected.hits > 0U, "ON_RTree query oracle mismatch");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(box_count + rtree_query_count));
+    verify_oracle(state, inserted == box_count && tree->ElementCount() == static_cast<int>(box_count), "ON_RTree build element count mismatch");
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(box_count));
     state.SetComplexityN(state.range(0));
 }
 
-auto rtree_uniform(benchmark::State& state) -> void { rtree_build_and_query(state, false); }
-
-auto rtree_clustered(benchmark::State& state) -> void { rtree_build_and_query(state, true); }
+template <Distribution distribution>
+auto rtree_query(benchmark::State& state) -> void {
+    const auto box_count = static_cast<std::size_t>(state.range(0));
+    const auto boxes = make_boxes<distribution>(box_count);
+    const auto queries = make_rtree_queries<distribution>(rtree_query_count);
+    ON_RTree tree;
+    verify_oracle(state, insert_boxes(tree, boxes) == box_count, "ON_RTree query fixture insert failed");
+    const auto [expected, completed] = search_boxes(tree, queries);
+    std::pair<Search_context, std::size_t> last{};
+    {
+        const Pmu_scope pmu{state};
+        while (state.KeepRunning()) {
+            last = search_boxes(tree, queries);
+            benchmark::DoNotOptimize(last);
+            benchmark::ClobberMemory();
+        }
+    }
+    verify_oracle(state,
+                  completed == rtree_query_count && last.second == completed && expected.hits > 0U && last.first.hits == expected.hits && last.first.id_xor == expected.id_xor,
+                  "ON_RTree query oracle mismatch");
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(rtree_query_count));
+    state.SetComplexityN(state.range(0));
+}
 
 auto make_nurbs_curve(std::size_t cv_count, Deterministic_lcg& lcg) -> ON_NurbsCurve {
     ON_3dPointArray points{static_cast<int>(cv_count)};
@@ -315,7 +349,8 @@ auto nurbs_cage_mdspan(benchmark::State& state) -> void {
     state.SetComplexityN(complexity_side * complexity_side * complexity_side);
 }
 
-auto make_grid_mesh(std::size_t side, bool jittered, Deterministic_lcg& lcg) -> ON_Mesh {
+template <Grid grid>
+auto make_grid_mesh(std::size_t side, Deterministic_lcg& lcg) -> ON_Mesh {
     const std::size_t vert_count = side * side;
     const std::size_t quad_count = (side - 1U) * (side - 1U);
     ON_Mesh mesh{static_cast<int>(quad_count), static_cast<int>(vert_count), false, false};
@@ -324,8 +359,16 @@ auto make_grid_mesh(std::size_t side, bool jittered, Deterministic_lcg& lcg) -> 
             const auto vert_index = static_cast<int>((row * side) + col);
             const auto dx = static_cast<double>(col);
             const auto dy = static_cast<double>(row);
-            const double dz = jittered ? (std::sin(dx * 0.12) * std::cos(dy * 0.12) * 3.0) + lcg.next_signed_unit() : static_cast<double>((row + col) % 5U);
-            bool ok = mesh.SetVertex(vert_index, ON_3dPoint{dx + (jittered ? lcg.next_signed_unit() * 0.15 : 0.0), dy + (jittered ? lcg.next_signed_unit() * 0.15 : 0.0), dz});
+            const auto dz = static_cast<double>((row + col) % 5U);
+            const auto point = [&] {
+                if constexpr (grid == Grid::jittered) {
+                    const auto jitter = lcg.next_perturbation(0.25);
+                    return ON_3dPoint{dx + jitter.dx, dy + jitter.dy, dz + jitter.dz};
+                } else {
+                    return ON_3dPoint{dx, dy, dz};
+                }
+            }();
+            bool ok = mesh.SetVertex(vert_index, point);
             benchmark::DoNotOptimize(ok);
         }
     }
@@ -348,17 +391,19 @@ auto make_grid_mesh(std::size_t side, bool jittered, Deterministic_lcg& lcg) -> 
 auto mesh_topology_build(benchmark::State& state) -> void {
     const auto side = static_cast<std::size_t>(state.range(0));
     Deterministic_lcg lcg{opennurbs_seed ^ 0x7090'0000U ^ static_cast<std::uint32_t>(side)};
-    const ON_Mesh source = make_grid_mesh(side, true, lcg);
+    ON_Mesh mesh = make_grid_mesh<Grid::jittered>(side, lcg);
     const auto expected_verts = static_cast<int>(side * side);
     const auto expected_edges = static_cast<int>(2U * side * (side - 1U));
     int last_verts = 0;
     int last_edges = 0;
     {
-        const Pmu_scope pmu{state};
+        Pmu_scope pmu{state};
         while (state.KeepRunning()) {
-            ON_Mesh copy{source};
-            copy.DestroyTopology();
-            const ON_MeshTopology& topology = copy.Topology();
+            {
+                const Scoped_measurement_pause pause{state, pmu};
+                mesh.DestroyTopology();
+            }
+            const ON_MeshTopology& topology = mesh.Topology();
             last_verts = topology.TopVertexCount();
             last_edges = topology.TopEdgeCount();
             benchmark::DoNotOptimize(last_verts);
@@ -372,13 +417,14 @@ auto mesh_topology_build(benchmark::State& state) -> void {
     state.SetComplexityN(complexity_side * complexity_side);
 }
 
-auto archive_3dm_write(benchmark::State& state, bool jittered) -> void {
+template <Grid grid>
+auto archive_3dm_write(benchmark::State& state) -> void {
     const auto mesh_count = static_cast<std::size_t>(state.range(0));
-    constexpr std::size_t mesh_side = 32U;
-    Deterministic_lcg lcg{opennurbs_seed ^ (jittered ? 0x3D3A'1111U : 0x3D3A'2222U) ^ static_cast<std::uint32_t>(mesh_count)};
+    constexpr std::size_t mesh_side = 100U;
+    Deterministic_lcg lcg{opennurbs_seed ^ 0x3D3A'1111U ^ static_cast<std::uint32_t>(mesh_count)};
     ONX_Model model;
     for (std::size_t idx = 0U; idx < mesh_count; ++idx) {
-        auto mesh = std::make_unique<ON_Mesh>(make_grid_mesh(mesh_side, jittered, lcg));
+        auto mesh = std::make_unique<ON_Mesh>(make_grid_mesh<grid>(mesh_side, lcg));
         const ON_ModelComponentReference ref = model.AddManagedModelGeometryComponent(mesh.release(), nullptr);
         verify_oracle(state, !ref.IsEmpty(), "Failed to add mesh to ONX_Model");
     }
@@ -404,25 +450,23 @@ auto archive_3dm_write(benchmark::State& state, bool jittered) -> void {
     state.SetComplexityN(state.range(0));
 }
 
-auto archive_3dm_write_jittered(benchmark::State& state) -> void { archive_3dm_write(state, true); }
-
-auto archive_3dm_write_regular_grid(benchmark::State& state) -> void { archive_3dm_write(state, false); }
-
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
     return rasm::bench::run_main(rasm::bench::command_args(argv, static_cast<std::size_t>(argc)), [] {
-        return std::array<const benchmark::Benchmark*, 8>{
-            benchmark::RegisterBenchmark("OpenNURBS/RTreeBuildAndQueryUniform", rtree_uniform)->Arg(1000)->Arg(50000)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oNLogN),
-            benchmark::RegisterBenchmark("OpenNURBS/RTreeBuildAndQueryClustered", rtree_clustered)->Arg(1000)->Arg(50000)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oNLogN),
+        return std::array<const benchmark::Benchmark*, 10>{
+            benchmark::RegisterBenchmark("OpenNURBS/RTreeBuildUniform", rtree_build<Distribution::uniform>)->Arg(1000)->Arg(50000)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oNLogN),
+            benchmark::RegisterBenchmark("OpenNURBS/RTreeBuildClustered", rtree_build<Distribution::clustered>)->Arg(1000)->Arg(50000)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oNLogN),
+            benchmark::RegisterBenchmark("OpenNURBS/RTreeQueryUniform", rtree_query<Distribution::uniform>)->Arg(1000)->Arg(50000)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oAuto),
+            benchmark::RegisterBenchmark("OpenNURBS/RTreeQueryClustered", rtree_query<Distribution::clustered>)->Arg(1000)->Arg(50000)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oAuto),
             benchmark::RegisterBenchmark("OpenNURBS/NurbsCurveEvalSorted", nurbs_curve_eval_sorted)->Unit(benchmark::kMillisecond),
             benchmark::RegisterBenchmark("OpenNURBS/NurbsCurveEvalShuffled1k", nurbs_curve_eval_shuffled_1k)->Unit(benchmark::kMillisecond),
             benchmark::RegisterBenchmark("OpenNURBS/NurbsCageMdspan", nurbs_cage_mdspan)->Arg(4)->Arg(16)->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN),
             benchmark::RegisterBenchmark("OpenNURBS/MeshTopologyBuild", mesh_topology_build)->Arg(100)->Arg(300)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("OpenNURBS/Archive3dmWriteJittered", archive_3dm_write_jittered)->Arg(20)->Arg(50)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("OpenNURBS/Archive3dmWriteRegularGrid", archive_3dm_write_regular_grid)->Arg(20)->Arg(50)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("OpenNURBS/Archive3dmWriteJittered", archive_3dm_write<Grid::jittered>)->Arg(10)->Arg(50)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("OpenNURBS/Archive3dmWriteRegularGrid", archive_3dm_write<Grid::regular>)->Arg(10)->Arg(50)->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN),
         };
     });
 }

@@ -185,7 +185,7 @@ pub fn trajectory(subsystems: Vec<Subsystem>, connections: &[Connection], grid: 
             #[cfg(feature = "fmu")]
             Subsystem::Fmu(fmu) => fmu.initialize(grid),
             #[cfg(feature = "ode")]
-            Subsystem::Network(_) => Ok(()),
+            Subsystem::Network(instance) => instance.initialize(start),
         }
         .map(ControlFlow::Continue)
     })?;
@@ -195,7 +195,7 @@ pub fn trajectory(subsystems: Vec<Subsystem>, connections: &[Connection], grid: 
             #[cfg(feature = "fmu")]
             Subsystem::Fmu(fmu) => fmu.exit(),
             #[cfg(feature = "ode")]
-            Subsystem::Network(_) => Ok(()),
+            Subsystem::Network(instance) => instance.initialize(start),
         }
         .map(ControlFlow::Continue)
     })?;

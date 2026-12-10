@@ -1,0 +1,53 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-graphs"
+edition.workspace = true
+description       = "Dependency, network analysis, and graph layout benchmark workloads"
+publish           = false
+autobenches       = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[bench]]
+name    = "graphs"
+path    = "graphs.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+[[bench]]
+name    = "paired"
+path    = "paired.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+clap                  = { workspace = true }
+criterion             = { workspace = true }
+dugong                = { workspace = true }
+kurbo                 = { workspace = true }
+leiden-rs             = { workspace = true }
+manatee               = { workspace = true }
+nonempty-collections  = { workspace = true }
+petgraph              = { workspace = true }
+rasm-bench            = { path = "../../../support/rust/bench" }
+rasm-dependency-graph = { workspace = true }
+rasm-graph-layout     = { workspace = true }
+rasm-network-analysis = { workspace = true }
+tango-bench           = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+typed_floats          = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

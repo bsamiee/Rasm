@@ -100,14 +100,4 @@ constexpr auto shuffled_indices(std::size_t count, Deterministic_lcg& lcg) -> st
     return indices;
 }
 
-constexpr auto perturb_scalar(double value, double amplitude, Deterministic_lcg& lcg) noexcept -> double { return value + (lcg.next_signed_unit() * amplitude); }
-
-constexpr auto perturb_coordinates(std::span<double> coordinates, double amplitude, Deterministic_lcg& lcg) noexcept -> void {
-    std::ranges::for_each(coordinates, [&](double& coordinate) noexcept { coordinate += lcg.next_signed_unit() * amplitude; });
-}
-
-constexpr auto perturbed_values(std::size_t count, double amplitude, Deterministic_lcg& lcg) -> std::vector<double> {
-    return std::views::indices(count) | std::views::transform([&](std::size_t) noexcept { return lcg.next_signed_unit() * amplitude; }) | std::ranges::to<std::vector>();
-}
-
 }

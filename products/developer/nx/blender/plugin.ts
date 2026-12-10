@@ -22,8 +22,9 @@ const SUITES = {
         mode: 'bench',
         runs: 'benchmarks',
         configurations: {
-            gpu: { mode: 'bench', gpuBackend: 'metal' },
-            viewport: { mode: 'viewport' },
+            update: { mode: 'bench', updateBaseline: true },
+            gpu: { mode: 'bench', gpuBackend: 'auto', debugCycles: true },
+            viewport: { mode: 'viewport', gpuBackend: 'auto' },
             smoke: { mode: 'bench', smoke: true },
         },
     },
@@ -102,7 +103,11 @@ const plugin = Plugin({
         const installed = tools.filter(Predicate.isNotNull);
         const members = new Map(listed.flat());
         const names = new Map(declaredNames);
-        const ownerOf = (dir: string) => members.get(dir) ?? paths.ancestorsOrSelf(dir).find((each) => roots.includes(each));
+        const ownerOf = (dir: string) =>
+            paths
+                .ancestorsOrSelf(dir)
+                .map((each) => members.get(each) ?? (roots.includes(each) ? each : undefined))
+                .find(Predicate.isNotUndefined);
         const packTarget = targetName('pack');
         return Effect.fnUntraced(function* (file: string) {
             const root = paths.normalizeRoot(posix.dirname(file));
@@ -115,12 +120,14 @@ const plugin = Plugin({
             const source = input(root);
             const inputs = [source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: Manifest.runtime }];
             const outputPath = resolveOutput(options.outputPath, root, projectName);
-            const suites = (dir: string, workspace: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>) =>
+            const suites = ({ dir, workspace, dependsOn, suiteName }: { readonly dir: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>; readonly suiteName: string }) =>
                 Array.fromNullishOr(options.testSupport).flatMap((testSupport) =>
                     Record.keys(SUITES)
                         .filter((prefix) => (found.get(located(dir, PATTERNS)) ?? []).some((each) => posix.basename(each).startsWith(`${prefix}_`)))
                         .map((prefix) => {
                             const spec = SUITES[prefix];
+                            const baselinesDir = prefix === 'bench' && options.baselinesPath !== undefined ? resolveOutput(options.baselinesPath, dir, suiteName) : undefined;
+                            const suitePackage = members.get(dir) === workspace ? names.get(dir) : undefined;
                             return {
                                 verb: spec.verb,
                                 standalone: true,
@@ -135,6 +142,8 @@ const plugin = Plugin({
                                         workspace,
                                         testSupport: paths.normalizeRoot(testSupport),
                                         ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }),
+                                        ...(baselinesDir !== undefined && { baselinesDir }),
+                                        ...(suitePackage !== undefined && { suitePackage }),
                                         mode: spec.mode,
                                     },
                                     configurations: spec.configurations,
@@ -143,11 +152,19 @@ const plugin = Plugin({
                             };
                         }),
                 );
+            const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suites({ dir: root, workspace, dependsOn: [packTarget], suiteName: projectName }));
+            const ownBench = ownSuites.some(({ verb }) => verb === 'bench');
             return {
                 projects: {
                     [root]: {
                         name: projectName,
-                        ...(Array.isReadonlyArrayNonEmpty(platforms) && { metadata: { platforms } }),
+                        ...((Array.isReadonlyArrayNonEmpty(platforms) || ownSuites.length > 0) && {
+                            metadata: {
+                                ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }),
+                                ...(ownSuites.length > 0 && { host: 'blender' }),
+                            },
+                        }),
+                        ...(ownBench && { tags: ['bench:host'] }),
                         ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href } } } }),
                         targets: [
                             {
@@ -174,7 +191,7 @@ const plugin = Plugin({
                                     metadata: { description: `Validates ${file} through blender_ext.py validate`, help: help('validate') },
                                 } satisfies TargetConfiguration,
                             },
-                            ...Array.fromNullishOr(owner).flatMap((workspace) => suites(root, workspace, [packTarget])),
+                            ...ownSuites,
                             ...(isProbe
                                 ? []
                                 : [
@@ -195,8 +212,22 @@ const plugin = Plugin({
                         ],
                     },
                     ...Record.fromIterableWith(
-                        (suiteDirs.get(file) ?? []).flatMap((dir) => Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, targets: suites(dir, workspace, [{ projects: [ownerRef], target: packTarget }]) }))).filter(({ targets }) => Array.isReadonlyArrayNonEmpty(targets)),
-                        ({ dir, targets }) => [dir, { name: names.get(dir) ?? `${declared.id}-tests`, implicitDependencies: [ownerRef], ...(Array.isReadonlyArrayNonEmpty(platforms) && { metadata: { platforms } }), targets }],
+                        (suiteDirs.get(file) ?? [])
+                            .flatMap((dir) => {
+                                const suiteName = names.get(dir) ?? `${declared.id}-tests`;
+                                return Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, suiteName, targets: suites({ dir, workspace, dependsOn: [{ projects: [ownerRef], target: packTarget }], suiteName }) }));
+                            })
+                            .filter(({ targets }) => Array.isReadonlyArrayNonEmpty(targets)),
+                        ({ dir, suiteName, targets }) => [
+                            dir,
+                            {
+                                name: suiteName,
+                                implicitDependencies: [ownerRef],
+                                metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), host: 'blender' },
+                                ...(targets.some(({ verb }) => verb === 'bench') && { tags: ['bench:host'] }),
+                                targets,
+                            },
+                        ],
                     ),
                 },
                 sources: Array.dedupe([escapeGlob(file), '**/uv.lock', ...[root, ...roots].map((dir) => located(dir, Pyproject.file)), located(root, PATTERNS), ...(suiteDirs.get(file) ?? []).flatMap((dir) => [located(dir, PATTERNS), located(dir, Pyproject.file)])]),

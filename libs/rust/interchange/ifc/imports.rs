@@ -10,6 +10,7 @@ use futures::stream::FuturesUnordered;
 use indexmap::IndexMap;
 use itertools::Itertools as _;
 use nonempty_collections::{NEVec, NonEmptyIterator as _, iter};
+use petgraph::algo::kosaraju_scc;
 use petgraph::graphmap::DiGraphMap;
 use petgraph::visit::{DfsPostOrder, Walker as _};
 #[cfg(feature = "fetch")]
@@ -57,7 +58,14 @@ pub async fn stack(client: &Client, fetch: &Fetch, mirrors: &BTreeMap<Url, Url>,
             .rev()
             .find_map(|(prefix, mirror)| {
                 let relative = prefix.make_relative(url).filter(|relative| !relative.starts_with("../") && (relative.is_empty() || prefix.path().ends_with('/')))?;
-                Some(mirror.join(&relative).map_err(|source| IfcError::Url { uri: relative.into_boxed_str(), source }))
+                let base = if !relative.is_empty() && !mirror.path().ends_with('/') {
+                    let mut normalized = mirror.clone();
+                    normalized.set_path(&format!("{}/", mirror.path()));
+                    normalized
+                } else {
+                    mirror.clone()
+                };
+                Some(base.join(&relative).map_err(|source| IfcError::Url { uri: relative.into_boxed_str(), source }))
             })
             .transpose()?
             .unwrap_or_else(|| url.clone());
@@ -129,6 +137,13 @@ where
     let order = {
         let edges = head_imports.iter().rev().map(|import| (&main, import));
         let graph = edges.chain(loaded.iter().flat_map(|(importer, (.., imports))| imports.iter().rev().map(move |import| (importer, import)))).collect::<DiGraphMap<_, ()>>();
+        failures.extend(
+            kosaraju_scc(&graph)
+                .into_iter()
+                .filter(|members| !matches!(members.as_slice(), &[only] if !graph.contains_edge(only, only)))
+                .flatten()
+                .map(|url| IfcError::Refused { url: url.clone(), reason: Refusal::Cycle }),
+        );
         DfsPostOrder::new(&graph, &main).iter(&graph).cloned().collect::<Vec<_>>()
     };
     let lock = fetch.lock;

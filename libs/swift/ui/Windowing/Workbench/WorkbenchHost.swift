@@ -1,7 +1,6 @@
 public import AppKit
 public import CoreTransferable
 public import Motion
-internal import QuartzCore
 public import SwiftUI
 internal import UniformTypeIdentifiers
 
@@ -110,20 +109,21 @@ public final class WorkbenchDividerSplitView: NSSplitView {
         let subviewRects = subviews.map(\.frame)
         let nearDivider = zip(subviewRects, subviewRects.dropFirst()).contains { first, second in
             let dividerRect: CGRect =
-                if isVertical {
-                    CGRect(
-                        x: first.maxX - inset,
-                        y: bounds.minY,
-                        width: max(Self.hitSlopWidth, second.minX - first.maxX + Self.hitSlopWidth),
-                        height: bounds.height,
-                    )
-                } else {
-                    CGRect(
-                        x: bounds.minX,
-                        y: first.maxY - inset,
-                        width: bounds.width,
-                        height: max(Self.hitSlopWidth, second.minY - first.maxY + Self.hitSlopWidth),
-                    )
+                switch isVertical {
+                    case true:
+                        CGRect(
+                            x: first.maxX - inset,
+                            y: bounds.minY,
+                            width: max(Self.hitSlopWidth, second.minX - first.maxX + Self.hitSlopWidth),
+                            height: bounds.height,
+                        )
+                    case false:
+                        CGRect(
+                            x: bounds.minX,
+                            y: first.maxY - inset,
+                            width: bounds.width,
+                            height: max(Self.hitSlopWidth, second.minY - first.maxY + Self.hitSlopWidth),
+                        )
                 }
             return dividerRect.contains(local)
         }
@@ -131,21 +131,11 @@ public final class WorkbenchDividerSplitView: NSSplitView {
     }
 
     public override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 {
-            onDoubleClickDivider?()
-        } else {
+        guard event.clickCount == 2 else {
             super.mouseDown(with: event)
+            return
         }
-    }
-}
-
-@MainActor
-public final class SettingsTabViewController: NSTabViewController {
-    public var onDisappear: (@MainActor () -> Void)?
-
-    public override func viewDidDisappear() {
-        super.viewDidDisappear()
-        onDisappear?()
+        onDoubleClickDivider?()
     }
 }
 
@@ -161,41 +151,29 @@ private final class WorkbenchNodeSplitViewController: NSSplitViewController {
 
 @MainActor
 public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Content: View>: NSViewController {
-    private struct SplitLayoutRecord {
-        let splitID: UUID
-        let axis: SplitAxis
-        let ratio: Double
-        weak var splitView: NSSplitView?
-    }
-
     private static var defaultViewFrame: NSRect { NSRect(x: 0, y: 0, width: 640, height: 480) }
     private static var minimumPaneThickness: CGFloat { 80 }
     private static var defaultEqualizeDuration: TimeInterval { 0.20 }
-    private static var minimumAnimationDuration: TimeInterval { 0.001 }
 
     public private(set) var tree: SplitTree<PaneID>
     public private(set) var liveHosts: [PaneID: NSHostingController<Content>] = [:]
-    public var decisionHooks: SplitPaneDecisionHooks<PaneID, PaneID>?
+    public var decisionHooks: SplitPaneDecisionHooks<PaneID>?
     public var onTreeChanged: (@MainActor (SplitTree<PaneID>) -> Void)?
     public var onEqualize: (@MainActor () -> Void)?
 
-    private let contentBuilder: @MainActor (PaneID) -> Content
+    fileprivate var contentBuilder: @MainActor (PaneID) -> Content
     private var containerStackView: NSStackView?
     private var rootSplitController: NSSplitViewController?
-    private var splitRecords: [SplitLayoutRecord] = []
     private var topAccessoryViews: [NSViewController] = []
     private var bottomAccessoryViews: [NSViewController] = []
-    private var equalizeDisplayLink: CADisplayLink?
-    private var equalizeStartTime: CFTimeInterval = 0
-    private var equalizeDuration: TimeInterval = defaultEqualizeDuration
-    private var equalizeAnimationTargets: [(splitView: NSSplitView, startPosition: CGFloat, endPosition: CGFloat)] = []
+    private var equalizePacer: FramePacer?
     private var motionPolicy: MotionPolicy = .system
     private var needsInitialSplitLayout = false
     private var isApplyingSplitPositions = false
 
     public init(
         tree: SplitTree<PaneID>,
-        @ViewBuilder content: @escaping @MainActor (PaneID) -> Content,
+        @ContentBuilder content: @escaping @MainActor (PaneID) -> Content,
     ) {
         self.tree = tree
         self.contentBuilder = content
@@ -208,7 +186,7 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
     }
 
     isolated deinit {
-        cancelEqualizeAnimation()
+        equalizePacer?.stop()
     }
 
     public override func loadView() {
@@ -218,18 +196,32 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
 
     public override func viewDidLayout() {
         super.viewDidLayout()
-        guard needsInitialSplitLayout else { return }
+        guard needsInitialSplitLayout, !isApplyingSplitPositions else { return }
         needsInitialSplitLayout = false
+        guard equalizePacer == nil else { return }
         applySplitPositions()
     }
 
     public func applyTree(_ updated: SplitTree<PaneID>, motionPolicy: MotionPolicy = .system) {
         self.motionPolicy = motionPolicy
-        guard updated != tree else { return }
+        guard updated != tree else {
+            if motionPolicy == .disabled, equalizePacer != nil {
+                cancelEqualizeAnimation()
+                applySplitPositions()
+            }
+            return
+        }
+        let sameTopology = tree.hasSameTopology(as: updated)
+        cancelEqualizeAnimation()
         tree = updated
-        liveHosts = liveHosts.filter { entry in updated.contains(entry.key) }
-        if isViewLoaded {
-            rebuildHierarchy()
+        if !sameTopology {
+            let panes = Set(updated.leaves)
+            liveHosts = liveHosts.filter { entry in panes.contains(entry.key) }
+        }
+        guard isViewLoaded else { return }
+        switch sameTopology {
+            case true: applySplitPositions()
+            case false: rebuildHierarchy()
         }
     }
 
@@ -264,7 +256,6 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
 
     public func hostController(for paneID: PaneID) -> NSHostingController<Content> {
         if let existing = liveHosts[paneID] {
-            existing.rootView = contentBuilder(paneID)
             return existing
         }
         let host = NSHostingController(rootView: contentBuilder(paneID))
@@ -282,54 +273,37 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
     }
 
     public func equalizeSplitSizes(animated: Bool = true) {
+        let original = tree
         let equalized = tree.equalized()
-        tree = equalized
-        onTreeChanged?(equalized)
-        guard isViewLoaded else { return }
-
-        guard animated, motionPolicy != .disabled else {
-            rebuildHierarchy()
-            return
-        }
-
-        equalizeDuration = motionPolicy == .reduced ? MotionScale.reducedDuration : Self.defaultEqualizeDuration
-        equalizeAnimationTargets = collectSplitTargets(for: rootSplitController, node: equalized.root)
-        guard !equalizeAnimationTargets.isEmpty else {
-            rebuildHierarchy()
-            return
-        }
-
-        equalizeDisplayLink?.invalidate()
-        if let screen = (unsafe view.window)?.screen ?? NSScreen.main {
-            equalizeStartTime = CACurrentMediaTime()
-            let link = screen.displayLink(target: self, selector: #selector(stepEqualizeDisplayLink(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            link.add(to: .main, forMode: .common)
-            equalizeDisplayLink = link
-        } else {
-            rebuildHierarchy()
-        }
-    }
-
-    @objc
-    private func stepEqualizeDisplayLink(_ link: CADisplayLink) {
-        let progress = min(max((link.timestamp - equalizeStartTime) / max(Self.minimumAnimationDuration, equalizeDuration), 0), 1)
-        let eased = SurfaceTransitionCurve.easeOut.sample(progress)
-        isApplyingSplitPositions = true
-        for target in equalizeAnimationTargets {
-            let interpolated = target.startPosition + (target.endPosition - target.startPosition) * CGFloat(eased)
-            target.splitView.setPosition(interpolated, ofDividerAt: 0)
-        }
-        isApplyingSplitPositions = false
-        guard progress >= 1 else { return }
+        guard equalized != original || equalizePacer == nil || !animated else { return }
         cancelEqualizeAnimation()
-        rebuildHierarchy()
+        tree = equalized
+        if isViewLoaded {
+            let screen =
+                equalized != original && animated && motionPolicy != .disabled && rootSplitController != nil
+                ? ((unsafe view.window)?.screen ?? NSScreen.main)
+                : nil
+            switch screen {
+                case let screen?:
+                    let duration = motionPolicy == .reduced ? MotionScale.reducedDuration : Self.defaultEqualizeDuration
+                    let pacer = FramePacer { [weak self] tick in
+                        guard let self else { return }
+                        let progress = min(max(tick.elapsed / duration, 0), 1)
+                        applySplitPositions(from: original, progress: SurfaceTransitionCurve.easeOut.sample(progress))
+                        if progress >= 1 { cancelEqualizeAnimation() }
+                    }
+                    equalizePacer = pacer
+                    pacer.attach(to: screen)
+                case nil:
+                    applySplitPositions()
+            }
+        }
+        onTreeChanged?(equalized)
     }
 
     private func cancelEqualizeAnimation() {
-        equalizeDisplayLink?.invalidate()
-        equalizeDisplayLink = nil
-        equalizeAnimationTargets.removeAll()
+        equalizePacer?.stop()
+        equalizePacer = nil
     }
 
     private func replaceAccessories(
@@ -348,23 +322,24 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
 
     private func rebuildHierarchy() {
         cancelEqualizeAnimation()
+        isApplyingSplitPositions = true
+        defer {
+            isApplyingSplitPositions = false
+            applySplitPositions()
+        }
         for child in children {
             child.view.removeFromSuperview()
             child.removeFromParent()
         }
-        splitRecords.removeAll()
+        rootSplitController = nil
 
-        let contentController: NSViewController =
-            if let zoomed = tree.zoomedPane, tree.contains(zoomed) {
-                hostController(for: zoomed)
-            } else {
-                buildNodeController(for: tree.root)
-            }
+        let contentController =
+            tree.zoomedPane.flatMap { zoomed in tree.contains(zoomed) ? hostController(for: zoomed) : nil }
+            ?? buildNodeController(for: tree.root)
 
         rootSplitController = contentController as? NSSplitViewController
         layoutContainerStack(top: topAccessoryViews, center: contentController, bottom: bottomAccessoryViews)
         needsInitialSplitLayout = true
-        applySplitPositions()
     }
 
     private func buildNodeController(for node: SplitTree<PaneID>.Node) -> NSViewController {
@@ -383,10 +358,6 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
                     self?.equalizeSplitSizes(animated: true)
                 }
                 controller.splitView = dividerSplitView
-                controller.onDidResizeSubviews = { [weak self] resizedSplitView in
-                    self?.handleSplitDidResize(resizedSplitView)
-                }
-
                 let firstController = buildNodeController(for: split.first)
                 let secondController = buildNodeController(for: split.second)
                 let firstItem = NSSplitViewItem(viewController: firstController)
@@ -396,40 +367,65 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
                 controller.addSplitViewItem(firstItem)
                 controller.addSplitViewItem(secondItem)
 
-                splitRecords.append(
-                    SplitLayoutRecord(
-                        splitID: split.id,
-                        axis: split.axis,
-                        ratio: split.ratio,
-                        splitView: dividerSplitView,
-                    )
-                )
+                controller.onDidResizeSubviews = { [weak self, id = split.id, axis = split.axis] resizedSplitView in
+                    self?.handleSplitDidResize(resizedSplitView, id: id, axis: axis)
+                }
                 return controller
         }
     }
 
-    private func applySplitPositions() {
+    private func applySplitPositions(from original: SplitTree<PaneID>? = nil, progress: Double = 1) {
+        guard let rootSplitController, !isApplyingSplitPositions else { return }
         isApplyingSplitPositions = true
         defer { isApplyingSplitPositions = false }
-        for record in splitRecords {
-            guard let splitView = record.splitView else { continue }
-            let totalExtent = record.axis == .horizontal ? splitView.bounds.width : splitView.bounds.height
-            let fallbackExtent = record.axis == .horizontal ? view.bounds.width : view.bounds.height
-            let resolvedExtent = totalExtent > 0 ? totalExtent : fallbackExtent
-            guard resolvedExtent > 0 else { continue }
-            splitView.setPosition(resolvedExtent * CGFloat(record.ratio), ofDividerAt: 0)
+
+        func position(
+            _ node: SplitTree<PaneID>.Node,
+            previous: SplitTree<PaneID>.Node?,
+            controller: NSViewController,
+            size: CGSize,
+        ) {
+            guard case .split(let split) = node,
+                let controller = controller as? NSSplitViewController,
+                controller.splitViewItems.count == 2
+            else { return }
+            let splitView = controller.splitView
+            let (startRatio, previousFirst, previousSecond): (Double, SplitTree<PaneID>.Node?, SplitTree<PaneID>.Node?) =
+                switch previous {
+                    case .split(let start): (start.ratio, start.first, start.second)
+                    case nil, .empty, .leaf: (split.ratio, nil, nil)
+                }
+            let ratio = startRatio + (split.ratio - startRatio) * progress
+            let extent = split.axis == .horizontal ? size.width : size.height
+            let available = max(0, extent - splitView.dividerThickness)
+            guard available > 0 else { return }
+            let firstExtent = available * CGFloat(ratio)
+            splitView.setPosition(firstExtent, ofDividerAt: 0)
+            let firstController = controller.splitViewItems[0].viewController
+            let secondController = controller.splitViewItems[1].viewController
+            let (firstSize, secondSize): (CGSize, CGSize) =
+                switch split.axis {
+                    case .horizontal: (CGSize(width: firstExtent, height: size.height), CGSize(width: available - firstExtent, height: size.height))
+                    case .vertical: (CGSize(width: size.width, height: firstExtent), CGSize(width: size.width, height: available - firstExtent))
+                }
+            let actualFirstSize = firstController.view.frame.size
+            let actualSecondSize = secondController.view.frame.size
+            position(split.first, previous: previousFirst, controller: firstController, size: actualFirstSize.width > 0 && actualFirstSize.height > 0 ? actualFirstSize : firstSize)
+            position(split.second, previous: previousSecond, controller: secondController, size: actualSecondSize.width > 0 && actualSecondSize.height > 0 ? actualSecondSize : secondSize)
         }
+        let size = rootSplitController.splitView.bounds.size
+        position(tree.root, previous: original?.root, controller: rootSplitController, size: size.width > 0 && size.height > 0 ? size : view.bounds.size)
     }
 
-    private func handleSplitDidResize(_ splitView: NSSplitView) {
-        guard !isApplyingSplitPositions, equalizeDisplayLink == nil else { return }
-        guard splitView.subviews.count >= 2 else { return }
-        guard let record = splitRecords.first(where: { candidate in candidate.splitView === splitView }) else { return }
-        let totalExtent = record.axis == .horizontal ? splitView.bounds.width : splitView.bounds.height
-        guard totalExtent > 0 else { return }
-        let firstView = splitView.subviews[0]
-        let firstExtent = record.axis == .horizontal ? firstView.frame.width : firstView.frame.height
-        let nextTree = tree.resizing(splitID: record.splitID, ratio: Double(firstExtent / totalExtent))
+    private func handleSplitDidResize(_ splitView: NSSplitView, id: UUID, axis: SplitAxis) {
+        guard !isApplyingSplitPositions, !needsInitialSplitLayout, equalizePacer == nil,
+            let firstView = splitView.subviews.first
+        else { return }
+        let extent = axis == .horizontal ? splitView.bounds.width : splitView.bounds.height
+        let available = extent - splitView.dividerThickness
+        guard available > 0 else { return }
+        let firstExtent = axis == .horizontal ? firstView.frame.width : firstView.frame.height
+        let nextTree = tree.resizing(splitID: id, ratio: Double(firstExtent / available))
         guard nextTree != tree else { return }
         tree = nextTree
         onTreeChanged?(nextTree)
@@ -440,12 +436,23 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
         center: NSViewController,
         bottom: [NSViewController],
     ) {
-        let stack: NSStackView =
-            if let existing = containerStackView {
-                existing
-            } else {
-                makeContainerStackView()
-            }
+        let stack =
+            containerStackView
+            ?? {
+                let created = NSStackView()
+                created.orientation = .vertical
+                created.spacing = 0
+                created.translatesAutoresizingMaskIntoConstraints = false
+                view.addSubview(created)
+                NSLayoutConstraint.activate([
+                    created.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                    created.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                    created.topAnchor.constraint(equalTo: view.topAnchor),
+                    created.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                ])
+                containerStackView = created
+                return created
+            }()
 
         for arranged in stack.arrangedSubviews {
             stack.removeArrangedSubview(arranged)
@@ -456,42 +463,6 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
             addChild(item)
             stack.addArrangedSubview(item.view)
         }
-    }
-
-    private func makeContainerStackView() -> NSStackView {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.spacing = 0
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: view.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        containerStackView = stack
-        return stack
-    }
-
-    private func collectSplitTargets(
-        for controller: NSViewController?,
-        node: SplitTree<PaneID>.Node,
-    ) -> [(splitView: NSSplitView, startPosition: CGFloat, endPosition: CGFloat)] {
-        guard case .split(let split) = node,
-            let splitVC = controller as? NSSplitViewController,
-            splitVC.splitViewItems.count == 2
-        else { return [] }
-
-        let total = split.axis == .horizontal ? splitVC.splitView.bounds.width : splitVC.splitView.bounds.height
-        let firstView = splitVC.splitViewItems[0].viewController.view
-        let current = split.axis == .horizontal ? firstView.frame.width : firstView.frame.height
-        let target = total * CGFloat(split.ratio)
-
-        let childTargets =
-            collectSplitTargets(for: splitVC.splitViewItems[0].viewController, node: split.first)
-            + collectSplitTargets(for: splitVC.splitViewItems[1].viewController, node: split.second)
-        return [(splitVC.splitView, current, target)] + childTargets
     }
 }
 
@@ -505,7 +476,7 @@ public struct WorkbenchHostView<PaneID: Hashable & Sendable, Content: View>: NSV
 
     public init(
         tree: Binding<SplitTree<PaneID>>,
-        @ViewBuilder content: @escaping @MainActor (PaneID) -> Content,
+        @ContentBuilder content: @escaping @MainActor (PaneID) -> Content,
     ) {
         self._tree = tree
         self.content = content
@@ -523,6 +494,15 @@ public struct WorkbenchHostView<PaneID: Hashable & Sendable, Content: View>: NSV
         _ controller: WorkbenchSplitViewController<PaneID, Content>,
         context _: Context,
     ) {
+        controller.onTreeChanged = { next in
+            tree = next
+        }
+        let paneIDs = Set(tree.leaves)
+        let retainedHosts = controller.liveHosts.filter { entry in paneIDs.contains(entry.key) }
+        controller.contentBuilder = content
         controller.applyTree(tree, motionPolicy: motionPolicy)
+        for (paneID, host) in retainedHosts {
+            host.rootView = content(paneID)
+        }
     }
 }

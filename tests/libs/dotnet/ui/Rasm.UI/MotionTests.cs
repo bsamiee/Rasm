@@ -30,14 +30,14 @@ public sealed class MotionTests {
     [Fact]
     public void EasingPresetsSatisfyEndpointsAndFiniteDifferenceDerivativeOracle() {
         Seq<Easing> presets = [Easing.Linear, Easing.Ease, Easing.EaseIn, Easing.EaseOut, Easing.EaseInOut];
-        foreach (Easing preset in presets) {
+        Assert.All(presets, static preset => {
             (double startProgress, double startSlope) = preset.At(Fraction.MinValue).IfNone(static () => throw new InvalidOperationException());
             (double endProgress, double endSlope) = preset.At(Fraction.MaxValue).IfNone(static () => throw new InvalidOperationException());
             Assert.Equal(0d, startProgress, precision: 5);
             Assert.Equal(1d, endProgress, precision: 5);
             Assert.True(double.IsFinite(startSlope));
             Assert.True(double.IsFinite(endSlope));
-        }
+        });
 
         Gen.Int[0, 4].Select(Gen.Float[0.05f, 0.95f]).Sample((index, t) => {
             Easing curve = presets[index];
@@ -62,7 +62,7 @@ public sealed class MotionTests {
         TimingCurve.Spring spring = new(response, Factor.Validated(dampingRatio).ThrowIfFail(), Factor.Validated(1e-4f).ThrowIfFail()) { Initial = 0.5d };
 
         const double Delta = 1e-3d;
-        foreach (double t in new[] { 0.05d, 0.15d, 0.30d }) {
+        Assert.All(Seq(0.05d, 0.15d, 0.30d), t => {
             (double xPrev, double vPrev) = spring.At(Duration.FromSeconds(t - Delta)).IfNone(static () => throw new InvalidOperationException());
             (double xCurr, double vCurr) = spring.At(Duration.FromSeconds(t)).IfNone(static () => throw new InvalidOperationException());
             (double xNext, double vNext) = spring.At(Duration.FromSeconds(t + Delta)).IfNone(static () => throw new InvalidOperationException());
@@ -73,7 +73,7 @@ public sealed class MotionTests {
 
             Assert.InRange(double.Abs(vCurr - numericV), 0d, 1e-2d);
             Assert.InRange(double.Abs(odeResidual), 0d, 0.5d);
-        }
+        });
 
         Assert.True(spring.At(Duration.FromSeconds(20d)).IsNone);
     }
@@ -89,13 +89,11 @@ public sealed class MotionTests {
         TimingCurve.Spring spring = new(bad, Factor.Unit, rest);
         TimingCurve.Decay decay = new(bad, rest);
 
-        Assert.True(double.IsFinite(decay.Initial));
-
-        foreach (Duration elapsed in new[] { Duration.Zero, Duration.FromMilliseconds(10), Duration.FromMilliseconds(-5) }) {
+        Assert.All(Seq(Duration.Zero, Duration.FromMilliseconds(10), Duration.FromMilliseconds(-5)), elapsed => {
             Assert.True(eased.At(elapsed).IsNone);
             Assert.True(spring.At(elapsed).IsNone);
             Assert.True(decay.At(elapsed).IsNone);
-        }
+        });
     }
 
     // --- [TRANSITIONS_AND_RETARGETING]

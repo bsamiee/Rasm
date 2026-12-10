@@ -180,7 +180,16 @@ pub fn interaural(decay: &Decay, left: &Series, right: &Series, window: Range<Ti
     let norm = (energy(left.samples.iter().take(end).skip(start), left) * energy(right.samples.iter().take(end).skip(start), right)).sqrt();
     (norm > 0.0).ok_or(SpectraError::Silent)?;
     let correlation = |lag: isize| {
-        (start..end).filter_map(|index| index.checked_add_signed(lag).and_then(|shifted| right.samples.get(shifted)).zip(left.samples.get(index)).map(|(later, earlier)| later * earlier)).sum::<f64>()
+        (start..end)
+            .filter_map(|index| {
+                index
+                    .checked_add_signed(lag)
+                    .filter(|shifted| (start..end).contains(shifted))
+                    .and_then(|shifted| right.samples.get(shifted))
+                    .zip(left.samples.get(index))
+                    .map(|(later, earlier)| later * earlier)
+            })
+            .sum::<f64>()
     };
     Ok(Ratio::new::<ratio>((-reach..=reach).map(|lag| correlation(lag).abs()).fold(0.0, f64::max) / left.rate.get::<hertz>() / norm))
 }
@@ -204,8 +213,9 @@ fn free(reference: &Series) -> Result<f64, SpectraError> {
 }
 
 fn split(decay: &Decay, early: Time) -> Result<[f64; 2], SpectraError> {
+    (early.is_finite() && early >= Time::default()).ok_or(SpectraError::Split { early })?;
     let boundary = (early * *decay.curve.series.rate).get::<ratio>().round();
-    (boundary >= 0.0 && boundary.is_finite()).ok_or(SpectraError::Split { early })?;
+    boundary.is_finite().ok_or(SpectraError::Split { early })?;
     let length = convert::<usize, f64>(decay.energy.len());
     let (early_part, late_part) = decay.energy.view().split_at(Axis(0), boundary.to_int_saturating::<usize>().min(decay.energy.len()));
     let beyond = decay.remainder * decay.attenuation.powf((boundary - length).max(0.0));

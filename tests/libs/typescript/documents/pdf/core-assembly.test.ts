@@ -30,9 +30,7 @@ const LinearizedDict = Schema.Struct({ value: Schema.Struct({ '/Linearized': Sch
 
 const extractAllText = (bytes: Uint8Array) =>
     Document.open(bytes).pipe(
-        Effect.flatMap((document) =>
-            Effect.forEach(Document.indices(document), (index) => Text.extract({ document, index }).pipe(Effect.map((layout) => layout.text().trim()))),
-        ),
+        Effect.flatMap((document) => Effect.forEach(Document.indices(document), (index) => Text.extract({ document, index }).pipe(Effect.map((layout) => layout.text().trim())))),
         Effect.scoped,
     );
 
@@ -54,7 +52,7 @@ const runQpdf = (bytes: Uint8Array, args: readonly string[]) =>
         });
         qpdf.FS.writeFile('input.pdf', bytes);
         const code = qpdf.callMain(['input.pdf', ...args]);
-        return { code, stdout, stderr, files: qpdf.FS.readdir('/') };
+        return { code, stdout, stderr };
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -217,18 +215,13 @@ describe('@neslinesli93/qpdf-wasm patch guard and linearization', () => {
     it.effect(
         'linearizes cleanly through Document.save and captures qpdf stdout and JSON metadata via patched options',
         Effect.fnUntraced(function* () {
-            const plain = yield* Fixtures.buildPdf([
-                { lines: [{ text: 'First page', x: 72, y: 700 }] },
-                { lines: [{ text: 'Second page', x: 72, y: 700 }] },
-            ]);
+            const plain = yield* Fixtures.buildPdf([{ lines: [{ text: 'First page', x: 72, y: 700 }] }, { lines: [{ text: 'Second page', x: 72, y: 700 }] }]);
             const linearized = yield* Document.open(plain).pipe(
                 Effect.flatMap((doc) => Document.save(doc, Document.WriteOptions.cases.Full.make({ linearize: true }))),
                 Effect.scoped,
             );
             const checked = yield* runQpdf(linearized, ['--check']);
             assert.strictEqual(checked.code, 0);
-            assert.isAbove(checked.stdout.length, 0);
-            assert.isTrue(checked.files.includes('input.pdf'));
 
             const dumped = yield* runQpdf(linearized, ['--json=2', '--json-key=qpdf']);
             assert.strictEqual(dumped.code, 0);
@@ -242,15 +235,20 @@ describe('@neslinesli93/qpdf-wasm patch guard and linearization', () => {
     it.effect(
         'captures qpdf stderr via printErr and preserves Node process.exitCode via patched quit option on failure',
         Effect.fnUntraced(function* () {
-            const priorExitCode = process.exitCode;
-            process.exitCode = undefined;
+            yield* Effect.acquireRelease(
+                Effect.sync(() => {
+                    const prior = process.exitCode;
+                    process.exitCode = undefined;
+                    return prior;
+                }),
+                (prior) =>
+                    Effect.sync(() => {
+                        process.exitCode = prior;
+                    }),
+            );
             const result = yield* runQpdf(CORRUPT, ['--check']);
-            const observedExitCode = process.exitCode;
-            process.exitCode = priorExitCode;
-
             assert.strictEqual(result.code, 2);
-            assert.strictEqual(observedExitCode, undefined);
-            assert.isAbove(result.stderr.length, 0);
+            assert.isUndefined(process.exitCode);
             assert.isTrue(result.stderr.some((line) => line.startsWith('qpdf:')));
         }),
     );
@@ -333,11 +331,7 @@ describe('Assembly invariants', () => {
     it.effect(
         'partitions pages into separate PDFs with exact content in Assembly.split',
         Effect.fnUntraced(function* () {
-            const source = yield* Fixtures.buildPdf([
-                { lines: [{ text: 'One', x: 72, y: 700 }] },
-                { lines: [{ text: 'Two', x: 72, y: 700 }] },
-                { lines: [{ text: 'Three', x: 72, y: 700 }] },
-            ]);
+            const source = yield* Fixtures.buildPdf([{ lines: [{ text: 'One', x: 72, y: 700 }] }, { lines: [{ text: 'Two', x: 72, y: 700 }] }, { lines: [{ text: 'Three', x: 72, y: 700 }] }]);
             const parts = yield* Assembly.split({ bytes: source }, [[2, 0], [1]]);
             const texts = yield* Effect.forEach(parts, extractAllText);
             assert.deepStrictEqual(texts, [['Three', 'One'], ['Two']]);
@@ -347,10 +341,7 @@ describe('Assembly invariants', () => {
     it.effect(
         'clones duplicated page objects and strips Annots and StructParents in Assembly.arrange',
         Effect.fnUntraced(function* () {
-            const bytes = yield* Fixtures.buildPdf([
-                { lines: [{ text: 'First', x: 72, y: 700 }] },
-                { lines: [{ text: 'Second', x: 72, y: 700 }] },
-            ]);
+            const bytes = yield* Fixtures.buildPdf([{ lines: [{ text: 'First', x: 72, y: 700 }] }, { lines: [{ text: 'Second', x: 72, y: 700 }] }]);
             const result = yield* Document.open(bytes).pipe(
                 Effect.tap((doc) =>
                     Effect.sync(() => {

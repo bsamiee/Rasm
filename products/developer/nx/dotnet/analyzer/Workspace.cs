@@ -24,6 +24,8 @@ internal sealed record Tracking(string Shipped, string Unshipped);
 
 internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Published, ImmutableArray<string> Documents, string Packed, ImmutableArray<string> TestFrameworks);
 
+internal sealed record Benchmark(string Configuration, string Framework, string Platform);
+
 internal sealed record Node(
     string File,
     string Name,
@@ -33,7 +35,8 @@ internal sealed record Node(
     ImmutableArray<string> Frameworks,
     bool Test,
     string? TestHost,
-    ImmutableArray<string> Benchmarks,
+    string? BenchHost,
+    ImmutableArray<Benchmark> Benchmarks,
     bool Packable,
     bool Publishable,
     bool Versioned,
@@ -237,9 +240,6 @@ internal static partial class Workspace {
                 ImmutableDictionary<string, string> properties = Defaults.SetItem("Configuration", mode);
                 return (mode, Inner(Load(path, properties, context, collection), properties));
             });
-        Seq<ProjectInstance> released = defaultConfiguration.Equals("Release", StringComparison.OrdinalIgnoreCase)
-            ? evaluated
-            : declared.Find(static mode => mode.Configuration.Equals("Release", StringComparison.OrdinalIgnoreCase)).Map(static mode => mode.Instances).IfNone(Seq<ProjectInstance>());
         Seq<ProjectInstance> instances = (Seq(outer) + evaluated + declared.Bind(static mode => mode.Instances)).Distinct();
         static bool IsTest(ProjectInstance instance) => Flag(instance, "IsTestProject") || Flag(instance, "IsTestingPlatformApplication") || (instance.GetPropertyValue("IsTestProject").Length is 0
             && toSeq(instance.GetItems("PackageReference")).Exists(static item => item.EvaluatedInclude.Equals("Microsoft.NET.Test.Sdk", StringComparison.OrdinalIgnoreCase) || item.EvaluatedInclude.StartsWith("Microsoft.Testing.", StringComparison.OrdinalIgnoreCase)));
@@ -292,6 +292,7 @@ internal static partial class Workspace {
         string outputType = primary.GetPropertyValue("OutputType");
         string projectType = outputType.Equals("Exe", StringComparison.OrdinalIgnoreCase) || outputType.Equals("WinExe", StringComparison.OrdinalIgnoreCase) ? "application" : "library";
         string? testHost = instances.Map(static instance => instance.GetPropertyValue("TestHost").Trim()).Find(static value => value.Length > 0).ValueUnsafe();
+        string? benchHost = instances.Map(static instance => instance.GetPropertyValue("BenchHost").Trim()).Find(static value => value.Length > 0).ValueUnsafe();
         string assetsFile = primary.GetPropertyValue("ProjectAssetsFile") is { Length: > 0 } assets ? Relative(root, Path.GetFullPath(Path.Combine(primary.Directory, assets))) : "";
         return located[folder].Map(held => (
             new Node(
@@ -303,12 +304,17 @@ internal static partial class Workspace {
                 [.. frameworks.Distinct(StringComparer.OrdinalIgnoreCase)],
                 instances.Exists(IsTest),
                 testHost,
-                [.. released
-                    .Filter(static instance => instance.GetPropertyValue("OutputType").Equals("Exe", StringComparison.OrdinalIgnoreCase)
+                benchHost,
+                [.. instances
+                    .Filter(static instance => instance.GetPropertyValue("Configuration") is "Release" or "Headless" or "Interface"
+                        && instance.GetPropertyValue("OutputType").Equals("Exe", StringComparison.OrdinalIgnoreCase)
+                        && instance.GetPropertyValue("TargetFramework").Length > 0
+                        && !instance.GetPropertyValue("_IsHostTargetFramework").Equals("false", StringComparison.OrdinalIgnoreCase)
                         && toSeq(instance.GetItems("PackageReference")).Exists(static item => item.EvaluatedInclude.Equals("BenchmarkDotNet", StringComparison.OrdinalIgnoreCase)))
-                    .Map(static instance => instance.GetPropertyValue("TargetPath"))
-                    .Filter(static at => at.Length > 0)
-                    .Map(Placed)
+                    .Map(static instance => new Benchmark(
+                        instance.GetPropertyValue("Configuration"),
+                        instance.GetPropertyValue("TargetFramework"),
+                        instance.ExpandString("$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))")))
                     .Distinct()],
                 Flag(outer, "IsPackable"),
                 Flag(outer, "IsPublishable"),

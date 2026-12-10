@@ -13,7 +13,7 @@ Covers Apple frameworks running Metal work.
 
 ## [02]-[MPSGRAPH]
 
-`MPSGraph` padding modes terminate the process without errors past these undocumented width bounds:
+Runtime padding probes have encountered these limits and process termination; the SDK exposes every mode but does not guarantee these width bounds:
 
 | [INDEX] | [MODE]                            | [ACCEPTED_WIDTH]     |
 | :-----: | :-------------------------------- | :------------------- |
@@ -22,7 +22,7 @@ Covers Apple frameworks running Metal work.
 |  [03]   | `Symmetric`                       | Up to an axis length |
 |  [04]   | `Periodic`, `AntiPeriodic`        | None                 |
 
-- Express periodic padding via `concatTensors:dimension:name:` over sliced views
+- Use native periodic padding where supported; where its runtime rejects the mode, concatenate sliced views with `concatTensors:dimension:name:`
 - `runAsyncWithMTL4CommandQueue:` runs graphs or executables on a Metal 4 queue; no API encodes an `MPSGraph` into an `MTL4CommandBuffer` directly
 
 ## [03]-[METALFX]
@@ -50,7 +50,7 @@ Temporal and denoised scaler defaults and conventions:
 
 ## [04]-[CORE_IMAGE_AND_SWIFTUI]
 
-Core Image `[[stitchable]]` kernels and SwiftUI `[[stitchable]]` shaders live in separate `.metallib` targets because `-fcikernel` breaks SwiftUI and Core Image `[[stitchable]]` linkage fails without `-framework CoreImage`:
+Core Image and SwiftUI `[[stitchable]]` targets use different link options. The Core Image target links its framework; neither uses the legacy `-fcikernel` flag:
 
 ```bash
 xcrun -sdk macosx metal --config <dir>/metal.cfg -mmacosx-version-min=27.0 -framework CoreImage <ci_kernels>.metal -o <ci>.metallib
@@ -58,7 +58,7 @@ xcrun -sdk macosx metal --config <dir>/metal.cfg -mmacosx-version-min=27.0 <ui_e
 ```
 
 - Core Image `[[stitchable]]` functions sit inside `extern "C"` and `namespace coreimage`, linking `-framework CoreImage` for `sampler` members
-- `-fcikernel` builds legacy Core Image kernels that `kernelWithFunctionName:fromMetalLibraryData:error:` rejects for `[[stitchable]]` functions
+- `-fcikernel` is for legacy Core Image kernels, not stitchable functions
 - `CIContext` takes an `MTLCommandQueue`, and one `MTLSharedEvent` orders its work against Metal 4 passes:
 
 ```objcpp
@@ -70,7 +70,7 @@ auto render(CIContext* context, CIImage* image, id<MTLTexture> target, id<MTLCom
 ```
 
 - `flipped` writes rows top first, the origin Metal textures read
-- Hosts signal `<ticket>` on the Metal 4 queue, encode `encodeWaitForEvent:value:`, `render`, and `encodeSignalEvent:value:`, then commit
-- Metal 4 passes reading the result follow `waitForEvent:value:` of the signaled value
+- Signal Metal 4 input readiness, encode the CI wait and render, then signal output readiness and commit only on successful task creation
+- Metal 4 consumers wait on the output-ready event at the same ticket; keep these events distinct so later inputs cannot signal earlier outputs
 - Destinations made with a nil `commandBuffer` render from buffers Core Image commits itself, ahead of a wait encoded in an uncommitted buffer
-- `kCIContextCacheIntermediates: @NO` frees intermediates after each render, and `kCIContextCVMetalTextureCache` shares a host's texture cache
+- `kCIContextCacheIntermediates: @NO` disables caching intermediate results, and `kCIContextCVMetalTextureCache` shares a host's texture cache

@@ -1,6 +1,6 @@
-import Concurrency
-import CustomDump
-import Testing
+internal import Concurrency
+internal import CustomDump
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -9,10 +9,8 @@ struct DeferredTests {
     @Test
     func resolvesOnceAndDeliversTheFirstValueToPreAndPostWaiters() async throws {
         let deferred = Deferred<Int>()
-        let firstWaiter = Task { try await deferred.wait() }
-        let secondWaiter = Task { try await deferred.wait() }
-        await Task.yield()
-
+        let firstWaiter = Task.immediate { try await deferred.wait() }
+        let secondWaiter = Task.immediate { try await deferred.wait() }
         expectNoDifference(deferred.resolve(7), true)
         expectNoDifference(deferred.resolve(9), false)
 
@@ -23,8 +21,7 @@ struct DeferredTests {
     @Test
     func cancelsASingleWaiterWithoutResolvingTheDeferredValue() async throws {
         let deferred = Deferred<String>()
-        let waiter = Task { try await deferred.wait() }
-        await Task.yield()
+        let waiter = Task.immediate { try await deferred.wait() }
         waiter.cancel()
 
         await #expect(throws: CancellationError.self) { try await waiter.value }
@@ -32,5 +29,21 @@ struct DeferredTests {
         expectNoDifference(deferred.resolve("ok"), true)
         let delivered = try await deferred.wait()
         expectNoDifference(delivered, "ok")
+    }
+
+    @Test
+    func cancellationBeforeRegistrationDoesNotConsumeTheResolvedValue() async throws {
+        let deferred = Deferred<Int>()
+        deferred.resolve(7)
+        let start = Deferred<Void>()
+        let waiter = Task.immediate {
+            try await withTaskCancellationShield { try await start.wait() }
+            return try await deferred.wait()
+        }
+        waiter.cancel()
+        start.resolve(())
+        await #expect(throws: CancellationError.self) { try await waiter.value }
+        let delivered = try await deferred.wait()
+        expectNoDifference(delivered, 7)
     }
 }

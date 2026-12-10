@@ -183,4 +183,30 @@ struct MultitouchAndStreamTests {
             false,
         )
     }
+
+    @Test
+    func hyperKeyRemapperAppliesAndRemovesOnlyConfiguredSourceUsage() {
+        let recorded = Mutex<(sets: [(UInt64, UInt64)], removals: [UInt64])>(([], []))
+        let client = UserKeyMappingClient(
+            setMapping: { source, destination in
+                recorded.withLock { current in current.sets.append((source, destination)) }
+                return true
+            },
+            removeMapping: { source in
+                recorded.withLock { current in current.removals.append(source) }
+                return true
+            },
+        )
+        do {
+            let remapper = HyperKeyRemapper(client: client, source: .capsLock, destination: .f18)
+            #expect(!remapper.isActive)
+            #expect(remapper.enable())
+            #expect(remapper.isActive)
+        }
+        let snapshot = recorded.withLock { $0 }
+        expectNoDifference(snapshot.sets.count, 1)
+        expectNoDifference(snapshot.sets.first?.0, HIDKeyUsage.capsLock.rawValue)
+        expectNoDifference(snapshot.sets.first?.1, HIDKeyUsage.f18.rawValue)
+        expectNoDifference(snapshot.removals, [HIDKeyUsage.capsLock.rawValue])
+    }
 }

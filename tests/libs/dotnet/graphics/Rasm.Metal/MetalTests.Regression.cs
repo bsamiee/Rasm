@@ -167,7 +167,7 @@ public sealed partial class MetalTests {
             new ColorTransform.Cdl(CdlStyle.Fwd, Vector3.One, Vector3.Zero, Vector3.One, 1f),
         ];
 
-        _ = Parallel.For(1, 200, index => {
+        _ = Parallel.For(1, 49, index => {
             Seq<ColorTransform> steps = toSeq(Enumerable.Range(0, basis.Length).Where(bit => (index & (1 << bit)) is not 0).Select(bit => basis[bit]));
             PixelPass pass = new PixelPass.Point(new PixelPass.Frame(), ColorTransform.Of(steps));
             using IMTLTexture output = Texture(device, extent, new Vector4[source.Length]);

@@ -1,10 +1,10 @@
-import CustomDump
-import Foundation
-import Interaction
-import OrderedCollections
-import SwiftUI
-import Testing
-import UniformTypeIdentifiers
+internal import CustomDump
+internal import Foundation
+internal import Interaction
+internal import OrderedCollections
+internal import SwiftUI
+internal import Testing
+internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 

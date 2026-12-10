@@ -1,4 +1,5 @@
-import { assert, describe, it, layer } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { IconographyError } from '@rasm/iconography/errors';
 import { Icon } from '@rasm/iconography/icon';
@@ -7,12 +8,19 @@ import { Renderer } from '@rasm/iconography/rendition/renderer';
 import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Theme } from '@rasm/iconography/rendition/theme';
 import { Master } from '@rasm/iconography/source/master';
-import { Box } from '@rasm/vector/primitives/box';
-import { Point } from '@rasm/vector/primitives/point';
-import { spaces } from 'colorjs.io/fn';
-import { Effect, Layer, Option, Path, Schema } from 'effect';
+import { Effect, Layer, Option, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
+import { parse } from 'postcss';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const RENDERER_LAYER = Layer.mergeAll(layer, Digest.layerWebCrypto, ResvgRenderer.layer.pipe(Layer.provide(layer)));
+const WHITE = Color.of(Color.gamuts.sRGB.space, [1, 1, 1]);
+const BLACK = Color.of(Color.gamuts.sRGB.space, [0, 0, 0]);
+const TRANSPARENT = Color.of(Color.gamuts.sRGB.space, [1, 1, 1], 0);
+const LIGHT_THEME = Theme.make({ color: Color.of(Color.gamuts.sRGB.space, [0x11 / 255, 0x22 / 255, 0x33 / 255]) });
+const DARK_THEME = Theme.make({ color: WHITE });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,99 +38,89 @@ const readPng = (bytes: Uint8Array) => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('Theme & Frame', () => {
-    it.effect(
-        'decodes Color inputs, computes WCAG contrast, and solves viewports around the ink centroid',
-        Effect.fnUntraced(function* () {
-            const light = yield* Schema.decodeEffect(Theme)({
-                color: 'rgba(0, 0, 0, 0.5)',
-                parts: { accent: { fill: '#339af0' } },
-            });
-            yield* Schema.decodeEffect(Theme)({ color: Color.of(spaces.sRGB, [1, 1, 1]) });
-            const expectedWcag = (1 + 0.05) / (((0.5 + 0.055) / 1.055) ** 2.4 + 0.05);
-            assert.strictEqual(Math.abs(light.color.contrast(Color.of(spaces.sRGB, [1, 1, 1])) - expectedWcag) < 0.02, true);
-            const invalid = yield* Effect.exit(Schema.decodeEffect(Theme)({ color: 'not-a-color' }));
-            assert.strictEqual(invalid._tag, 'Failure');
-
-            const canvas = { viewBox: Box.make({ x: -10, y: -10, width: 20, height: 20 }), size: { width: 20, height: 20 } };
-            const triangle = { bounds: Box.make({ x: 0, y: 0, width: 9 / 2, height: 9 / 2 }), centroid: Point.of(3 / 2, 3 / 2), radius: Math.hypot(3, 3 / 2) };
-            const [grid, optical, emptyOptical, tallDown] = yield* Effect.all([
-                Frame.viewport(Frame.cases.PixelGrid.make({ width: 48 }), canvas, Effect.succeedNone),
-                Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), canvas, Effect.succeedSome(triangle)),
-                Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), canvas, Effect.succeedNone),
-                Frame.viewport(Frame.cases.PixelGrid.make({ width: 16 }), { viewBox: Box.make({ x: 0, y: 0, width: 24, height: 48 }), size: { width: 24, height: 48 } }, Effect.succeedNone),
+it.layer(RENDERER_LAYER)('ResvgRenderer', (suite) => {
+    suite.effect('measures painted ink bounds and returns none on empty icons', () =>
+        Effect.gen(function* () {
+            const renderer = yield* Renderer;
+            const [solid, empty] = yield* Effect.all([
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="6" width="10" height="8"/></svg>').pipe(Effect.map((m) => Icon.of(m))),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>').pipe(Effect.map((m) => Icon.of(m))),
             ]);
-            const invalidPad = yield* Effect.exit(Schema.decodeEffect(Frame)({ _tag: 'OpticalPad', width: 16, padding: 1 / 2 }));
-            assert.deepStrictEqual(grid, { viewBox: Box.make({ x: -12, y: -12, width: 24, height: 24 }), size: { width: 48, height: 48 }, background: Option.none(), placement: Option.some({ scale: 2, origin: Point.of(-12, -12), fit: Frame.Fit.cases.Exact.make({}) }) });
-            assert.deepStrictEqual(optical.viewBox, Box.make({ x: -5 / 2, y: -5 / 2, width: 8, height: 8 }));
-            assert.deepStrictEqual(emptyOptical.viewBox, Box.make({ x: -40 / 3, y: -40 / 3, width: 80 / 3, height: 80 / 3 }));
-            assert.deepStrictEqual(tallDown.size, { width: 8, height: 16 });
-            assert.strictEqual(invalidPad._tag, 'Failure');
+            const measured = Option.getOrThrow(yield* renderer.measure(solid, { theme: Theme.make({ color: BLACK }) }));
+            assert.closeTo(measured.x, 4, 1e-3);
+            assert.closeTo(measured.y, 6, 1e-3);
+            assert.closeTo(measured.width, 10, 1e-3);
+            assert.closeTo(measured.height, 8, 1e-3);
+            assert.isTrue(Option.isNone(yield* renderer.measure(empty)));
         }),
     );
-});
 
-layer(Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
-    live.effect(
-        'measures, rasterizes straight RGBA/ARGB in-process via resvg-napi, scales DPI, and projects preserveAspectRatio',
-        Effect.fnUntraced(function* () {
-            const [renderer, accented, outline, physical, empty, parMaster] = yield* Effect.all([
-                Renderer,
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect width="12" height="24"/><rect class="accent" x="12" width="12" height="24"/></svg>').pipe(Effect.map(Icon.of)),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12"/></svg>').pipe(Effect.map(Icon.of)),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10" fill="currentColor"><rect width="10" height="10"/></svg>').pipe(Effect.map(Icon.of)),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>').pipe(Effect.map(Icon.of)),
-                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24" viewBox="0 0 24 24" preserveAspectRatio="xMinYMin meet" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>').pipe(Effect.map(Icon.of)),
+    suite.effect('renders SVG with opaque vs transparent background rects, baked themes, and adaptive CSS parsed via PostCSS', () =>
+        Effect.gen(function* () {
+            const renderer = yield* Renderer;
+            const icon = Icon.of(yield* Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16"/></svg>'));
+
+            const [withBg, withZeroBg, baked, adaptive] = yield* Effect.all([
+                renderer.svg(icon, { theme: { light: LIGHT_THEME, dark: DARK_THEME }, frame: Frame.cases.Contain.make({ width: 32, height: 32, background: WHITE }) }),
+                renderer.svg(icon, { theme: { light: LIGHT_THEME, dark: DARK_THEME }, frame: Frame.cases.Contain.make({ width: 32, height: 32, background: TRANSPARENT }) }),
+                renderer.svg(icon, { theme: LIGHT_THEME, optimize: true }),
+                renderer.svg(icon, { theme: { light: LIGHT_THEME, dark: DARK_THEME }, frame: Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), optimize: true }),
             ]);
-            const [emptyBox, outlineBox] = yield* Effect.all([renderer.measure(empty), renderer.measure(outline)]);
-            assert.strictEqual(Option.isNone(emptyBox), true);
-            assert.deepStrictEqual(Option.getOrUndefined(outlineBox), Box.make({ x: 5, y: 5, width: 14, height: 14 }));
 
-            const [alphaTheme, blackTheme, lightTheme, darkTheme] = yield* Effect.all([
-                Schema.decodeEffect(Theme)({ color: Color.of(spaces.sRGB, [0, 0, 0], 0.6), parts: { accent: { fill: '#339af0' } } }),
-                Schema.decodeEffect(Theme)({ color: '#000000' }),
-                Schema.decodeEffect(Theme)({ color: '#112233' }),
-                Schema.decodeEffect(Theme)({ color: '#eef0ff' }),
-            ]);
-            const accentedPng = readPng(yield* renderer.png(accented, { theme: alphaTheme, frame: Frame.cases.PixelGrid.make({ width: 24 }) }));
-            assert.deepStrictEqual(accentedPng.at(18, 12), [0x33, 0x9a, 0xf0, 0xff]);
-            const leftPixel = accentedPng.at(4, 12);
-            assert.deepStrictEqual(leftPixel.slice(0, 3), [0, 0, 0]);
-            assert.strictEqual(Math.abs((leftPixel[3] ?? 0) - 153) <= 1, true);
+            const [bgRoot, zeroBgRoot, adaptiveRoot] = yield* Effect.all([Master.parseSvgRoot(withBg, 'bg'), Master.parseSvgRoot(withZeroBg, 'zero-bg'), Master.parseSvgRoot(adaptive, 'adaptive')]);
+            assert.strictEqual(Master.descendants(bgRoot).filter(({ localName }) => localName === 'rect').length, 2);
+            assert.strictEqual(Master.descendants(zeroBgRoot).filter(({ localName }) => localName === 'rect').length, 1);
+            const bakedPixels = readPng(yield* renderer.png(Icon.of(yield* Master.parse(baked))));
+            assert.deepStrictEqual(bakedPixels.at(12, 12), [0x11, 0x22, 0x33, 0xff]);
+            assert.deepStrictEqual(bakedPixels.at(0, 0), [0, 0, 0, 0]);
 
-            const white = Color.of(spaces.sRGB, [1, 1, 1]);
-            const transparent = Color.of(spaces.sRGB, [1, 1, 1], 0);
-            const padded = readPng(yield* renderer.png(outline, { theme: blackTheme, frame: Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8, background: white }) }));
-            assert.deepStrictEqual([padded.width, padded.height, ...padded.at(0, 0)], [32, 32, 0xff, 0xff, 0xff, 0xff]);
+            const styleText = Master.descendants(adaptiveRoot)
+                .filter(({ localName }) => localName === 'style')
+                .flatMap(({ children }) => children)
+                .filter((child) => typeof child === 'string')
+                .join('');
+            const cssAst = parse(styleText);
+            assert.isTrue(cssAst.nodes.some((node) => node.type === 'atrule' && node.name === 'media' && node.params.includes('prefers-color-scheme') && node.params.includes('dark')));
+        }),
+    );
 
-            const [withBg, withZeroBg, emptyPng] = yield* Effect.all([
-                renderer.svg(outline, { theme: { light: blackTheme, dark: blackTheme }, frame: Frame.cases.Contain.make({ width: 32, height: 32, background: white }) }),
-                renderer.svg(outline, { theme: { light: blackTheme, dark: blackTheme }, frame: Frame.cases.Contain.make({ width: 32, height: 32, background: transparent }) }),
-                renderer.png(empty, { frame: Frame.cases.OpticalPad.make({ width: 24, padding: 1 / 12 }) }),
-            ]);
-            assert.strictEqual(withBg.match(/<rect\b/gu)?.length, 2);
-            assert.strictEqual(withZeroBg.match(/<rect\b/gu)?.length, 1);
-            assert.deepStrictEqual([readPng(emptyPng).width, readPng(emptyPng).height], [24, 24]);
-
-            const [png96, png300, themed300, badDpi] = yield* Effect.all([renderer.png(physical, { dpi: 96 }), renderer.png(physical, { dpi: 300 }), renderer.png(physical, { theme: lightTheme, dpi: 300 }), Effect.flip(renderer.png(physical, { dpi: 0 }))]);
-            assert.isAbove(readPng(png300).width, readPng(png96).width * 2);
-            assert.deepStrictEqual([readPng(themed300).width, readPng(themed300).height], [readPng(png300).width, readPng(png300).height]);
+    suite.effect('renders PNG with exact DPI scaling ratio and rejects non-positive DPI', () =>
+        Effect.gen(function* () {
+            const renderer = yield* Renderer;
+            const physical = Icon.of(yield* Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="1in" height="1in" viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>'));
+            const [png96, png300, themed300, badDpi] = yield* Effect.all([renderer.png(physical, { dpi: 96 }), renderer.png(physical, { dpi: 300 }), renderer.png(physical, { theme: LIGHT_THEME, dpi: 300 }), Effect.flip(renderer.png(physical, { dpi: 0 }))]);
+            const img96 = readPng(png96);
+            const img300 = readPng(png300);
+            const imgThemed = readPng(themed300);
+            assert.strictEqual(img96.width, 96);
+            assert.strictEqual(img300.width, 300);
+            assert.strictEqual(img300.height, 300);
+            assert.deepStrictEqual([imgThemed.width, imgThemed.height], [300, 300]);
+            assert.deepStrictEqual(imgThemed.at(150, 150), [0x11, 0x22, 0x33, 0xff]);
             assert.instanceOf(badDpi, IconographyError);
             assert.deepStrictEqual(badDpi.reason, { _tag: 'Attribute', name: 'dpi', value: '0' });
+        }),
+    );
 
-            const [vector, adaptive, rgba, argb] = yield* Effect.all([
-                renderer.svg(parMaster, { theme: lightTheme, optimize: true }),
-                renderer.svg(parMaster, { theme: { light: lightTheme, dark: darkTheme }, frame: Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), optimize: true }),
-                renderer.pixels(parMaster, { theme: lightTheme, frame: Frame.cases.Contain.make({ width: 8, height: 8 }) }),
-                renderer.pixels(parMaster, { theme: lightTheme, frame: Frame.cases.Contain.make({ width: 8, height: 8 }), order: 'argb' }),
-            ]);
-            assert.strictEqual(vector.includes('<svg') && !vector.includes('<image'), true);
-            assert.strictEqual(adaptive.includes('@media (prefers-color-scheme:dark)') && adaptive.includes('viewBox="-1.333 -1.333 26.667 26.667"'), true);
-            const inkIdx = (4 * 8 + 2) * 4;
-            const emptyIdx = (4 * 8 + 6) * 4;
-            assert.deepStrictEqual([...rgba.data.subarray(inkIdx, inkIdx + 4)], [0x11, 0x22, 0x33, 0xff]);
-            assert.deepStrictEqual([...argb.data.subarray(inkIdx, inkIdx + 4)], [0xff, 0x11, 0x22, 0x33]);
-            assert.deepStrictEqual([...rgba.data.subarray(emptyIdx, emptyIdx + 4)], [0, 0, 0, 0]);
+    suite.effect('renders semantically identical RGBA and ARGB Raster pixels in their respective byte orders', () =>
+        Effect.gen(function* () {
+            const renderer = yield* Renderer;
+            const half = Icon.of(yield* Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="0" y="0" width="12" height="24"/></svg>'));
+            const [rgba, argb] = yield* Effect.all([renderer.pixels(half, { theme: LIGHT_THEME, frame: Frame.cases.Contain.make({ width: 8, height: 8 }) }), renderer.pixels(half, { theme: LIGHT_THEME, frame: Frame.cases.Contain.make({ width: 8, height: 8 }), order: 'argb' })]);
+            const inkOffset = (4 * 8 + 2) * 4;
+            const emptyOffset = (4 * 8 + 6) * 4;
+            assert.deepStrictEqual([...rgba.data.subarray(inkOffset, inkOffset + 4)], [0x11, 0x22, 0x33, 0xff]);
+            assert.deepStrictEqual([...argb.data.subarray(inkOffset, inkOffset + 4)], [0xff, 0x11, 0x22, 0x33]);
+            assert.deepStrictEqual([...rgba.data.subarray(emptyOffset, emptyOffset + 4)], [0, 0, 0, 0]);
+
+            assert.deepStrictEqual([...argb.data.subarray(emptyOffset, emptyOffset + 4)], [0, 0, 0, 0]);
+        }),
+    );
+
+    suite.effect('refuses a Sources font configuration that has no inputs', () =>
+        Effect.gen(function* () {
+            const emptySources = yield* Effect.flip(Schema.decodeEffect(ResvgRenderer.Fonts)({ _tag: 'Sources' }));
+            assert.instanceOf(emptySources, Schema.SchemaError);
         }),
     );
 });

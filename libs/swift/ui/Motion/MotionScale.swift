@@ -99,3 +99,9 @@ public struct MotionScale: Equatable, Hashable, Sendable {
         return gestureVelocity / distance
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var motionScale: MotionScale = .standard
+}

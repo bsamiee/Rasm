@@ -427,10 +427,10 @@ internal static class ShaderCalls {
     // --- [COMPOSITING]
 
     internal static KernelDispatch Composited(PixelPass.Composited composited) =>
-        composited.Compositing.Masks.Fold(
+        composited.Masks.Fold(
                 Parameters.Of(new Composited_parameters {
-                    mode = composited.Compositing.Mode.Code, opacity = composited.Compositing.Opacity, alpha = composited.Compositing.Alpha.Code(),
-                    masks = (uint)composited.Compositing.Masks.Count,
+                    mode = composited.Mode.Code, opacity = composited.Opacity, alpha = composited.Alpha.Code(),
+                    masks = (uint)composited.Masks.Count,
                 }),
                 static (parameters, mask) => parameters.Record(Parameters.Of(bind => mask.Key.Switch(
                     new Mask_parameters {
@@ -441,7 +441,7 @@ internal static class ShaderCalls {
                     lightness: static (keyed, lightness) => keyed with { luminance = lightness.Working.Luminance },
                     luminance: static (keyed, luminance) => keyed with { luminance = luminance.Working.Luminance, levels = new Vector2(luminance.Levels.Low, luminance.Levels.High) },
                     clipping: static (keyed, clipping) => keyed with { levels = new Vector2(clipping.Levels.Low, clipping.Levels.High) }))))
-            .Called(Named(composited)) with { WorkUnits = 1L + composited.Compositing.Masks.Count };
+            .Called(Named(composited)) with { WorkUnits = 1L + composited.Masks.Count };
 
     // --- [WARPING]
 
@@ -549,7 +549,7 @@ internal static class ShaderCalls {
                         [
                             tiles.Input, atlas, CellGrid.Fit(extent, tiles.Atlas.Cell, tiles.Atlas.Cell).Means(tiles.Input).ThrowIfFail(),
                             new PixelPass.Kernel(
-                                PixelKernel.Named(typeof(KernelDispatch).Assembly, "glyph_ranks"), [new CellGrid(tiles.Atlas.Columns, rows).Means(atlas).ThrowIfFail()],
+                                new PixelKernel(typeof(KernelDispatch).Assembly, "glyph_ranks"), [new CellGrid(tiles.Atlas.Columns, rows).Means(atlas).ThrowIfFail()],
                                 PixelExtent.Validated(tiles.Atlas.Elements.Count, 1).ThrowIfFail()),
                             Table(tiles.Encoding, tiles.Text, tiles.Background),
                         ]),
@@ -784,7 +784,7 @@ internal static class ShaderCalls {
             new PixelKernel<Ramp_bins>(new Ramp_bins { has_profile = profile.IsSome.Flag, profile = profile.Map(static wave => wave.Code).IfNone(default(rasm_metal_wave_profile_code)), offset = ramp.Sampling.Offset }),
             [Table(ramp.Samples.AsSpan(), encoding.Transfer)], s_rampBins);
         PixelPass within = new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true));
-        PixelPass totals = new PixelPass.Kernel(PixelKernel.Named(typeof(KernelDispatch).Assembly, "ramp_totals"), [bins, within], s_rampBlocks);
+        PixelPass totals = new PixelPass.Kernel(new PixelKernel(typeof(KernelDispatch).Assembly, "ramp_totals"), [bins, within], s_rampBlocks);
         return [bins, within, totals, new PixelPass.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false))];
     }
 

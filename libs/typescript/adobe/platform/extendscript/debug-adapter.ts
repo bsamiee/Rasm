@@ -6,7 +6,7 @@ import { DebugSession, ExitedEvent, Handles, InitializedEvent, OutputEvent, Resp
 import type { DebugProtocol } from '@vscode/debugprotocol';
 import { parse } from 'acorn-loose';
 import { base, simple } from 'acorn-walk';
-import { Array, Cause, Config, Context, Data, Deferred, Effect, Exit, FileSystem, Formatter, Function, Layer, Logger, ManagedRuntime, Number, Option, Order, Path, Predicate, Queue, Record, Ref, Result, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Context, Data, Deferred, Effect, Exit, FileSystem, Formatter, Function, Iterable, Layer, Logger, ManagedRuntime, Number, Option, Order, Path, Predicate, Queue, Record, Ref, Result, Schema, SchemaGetter, Semaphore, Stream, Struct } from 'effect';
 import { ExtendScript } from '#/script';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -338,7 +338,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 const count = Math.max(0, (levels === 0 ? session.frames : Math.min(session.frames, startFrame + levels)) - startFrame);
                 return {
                     stackFrames: yield* Effect.forEach(
-                        Array.makeBy(count, (offset) => startFrame + offset),
+                        Iterable.take(Iterable.range(startFrame), count),
                         Effect.fnUntraced(function* (index: number) {
                             const frame = yield* query(`frame ${index} of ${specifier}`, () => protocol.GetOrSetFrame(specifier, engine, true, index), HostFrame);
                             const file = frame['@file'];

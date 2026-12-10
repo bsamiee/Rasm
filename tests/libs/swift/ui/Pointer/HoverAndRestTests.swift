@@ -1,9 +1,9 @@
-import AppKit
-import CoreGraphics
-import CustomDump
-import Pointer
-import SwiftUI
-import Testing
+internal import AppKit
+internal import CoreGraphics
+internal import CustomDump
+internal import Pointer
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ import Testing
 struct HoverAndRestTests {
     @Test
     func restSuppressesJitterWithinThresholdAndReleasesBeyondIt() {
-        var rest = Rest(threshold: 3)
+        var rest = RestFilter(threshold: 3)
         #expect(!rest.isSuppressed)
         let initialAccepted = rest.accepts(CGPoint(x: 10, y: 10))
         #expect(initialAccepted)
@@ -51,40 +51,40 @@ struct HoverAndRestTests {
         var state = HoverIntentState(isAllowed: true)
 
         let entered = state.next(on: .pointerChanged(inside: true), dwell: dwell)
-        expectNoDifference(entered.admittedChanged, nil)
+        expectNoDifference(entered.engagementChanged, nil)
         expectNoDifference(entered.scheduleDelay, .milliseconds(90))
         expectNoDifference(entered.state.pendingTarget, true)
 
         state = entered.state
-        let admitted = state.next(on: .dwellCompleted(target: true), dwell: dwell)
-        expectNoDifference(admitted.admittedChanged, true)
-        expectNoDifference(admitted.scheduleDelay, nil)
-        #expect(admitted.state.isAdmitted)
+        let engaged = state.next(on: .dwellCompleted(target: true), dwell: dwell)
+        expectNoDifference(engaged.engagementChanged, true)
+        expectNoDifference(engaged.scheduleDelay, nil)
+        #expect(engaged.state.isEngaged)
 
-        state = admitted.state
+        state = engaged.state
         let exited = state.next(on: .pointerChanged(inside: false), dwell: dwell)
-        expectNoDifference(exited.admittedChanged, nil)
+        expectNoDifference(exited.engagementChanged, nil)
         expectNoDifference(exited.scheduleDelay, .milliseconds(220))
         expectNoDifference(exited.state.pendingTarget, false)
 
         state = exited.state
         let reentered = state.next(on: .pointerChanged(inside: true), dwell: dwell)
-        expectNoDifference(reentered.admittedChanged, nil)
+        expectNoDifference(reentered.engagementChanged, nil)
         expectNoDifference(reentered.scheduleDelay, nil)
-        #expect(reentered.state.isAdmitted)
+        #expect(reentered.state.isEngaged)
         expectNoDifference(reentered.state.pendingTarget, nil)
 
         state = reentered.state
         let revoked = state.next(on: .eligibilityChanged(allowed: false), dwell: dwell)
-        expectNoDifference(revoked.admittedChanged, false)
-        #expect(!revoked.state.isAdmitted)
+        expectNoDifference(revoked.engagementChanged, false)
+        #expect(!revoked.state.isEngaged)
         #expect(!revoked.state.isAllowed)
 
         let immediate = HoverIntentState(isAllowed: true).next(
             on: .pointerChanged(inside: true),
             dwell: .immediate,
         )
-        expectNoDifference(immediate.admittedChanged, true)
+        expectNoDifference(immediate.engagementChanged, true)
         expectNoDifference(immediate.scheduleDelay, nil)
     }
 
@@ -122,23 +122,17 @@ struct HoverAndRestTests {
     @Test
     @MainActor
     func trackingHoverOptionsViewAndSampleEmitExpectedPhases() throws {
-        let options: TrackingHoverOptions = [.activeInKeyWindow, .inVisibleRect, .assumeInside]
-        let appKit = options.appKitOptions
-        #expect(appKit.contains(.activeInKeyWindow))
-        #expect(appKit.contains(.inVisibleRect))
-        #expect(appKit.contains(.assumeInside))
-        #expect(appKit.contains(.mouseEnteredAndExited))
-        #expect(appKit.contains(.mouseMoved))
-
+        let options: NSTrackingArea.Options = [.activeInKeyWindow, .inVisibleRect, .assumeInside]
         var samples: [TrackingHoverSample] = []
         let view = TrackingHoverView(frame: NSRect(x: 0, y: 0, width: 100, height: 100), options: options) { sample in
             samples.append(sample)
         }
+        #expect(view.options == options.union([.mouseEnteredAndExited, .mouseMoved]))
         #expect(view.isFlipped)
         let hitTestIgnored = view.hitTest(NSPoint(x: 10, y: 10)) == nil
         #expect(hitTestIgnored)
 
-        let rawMoveEvent = NSEvent.mouseEvent(
+        let move = NSEvent.mouseEvent(
             with: .mouseMoved,
             location: NSPoint(x: 12, y: 24),
             modifierFlags: [.option],
@@ -149,7 +143,7 @@ struct HoverAndRestTests {
             clickCount: 0,
             pressure: 0,
         )
-        let moveEvent = try #require(rawMoveEvent)
+        let moveEvent = try #require(move)
         view.mouseEntered(with: moveEvent)
         view.mouseEntered(with: moveEvent)
         view.mouseMoved(with: moveEvent)

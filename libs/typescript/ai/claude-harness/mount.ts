@@ -257,10 +257,14 @@ function serveEntry<R, S, N extends NonStreamingEvent>(
     },
 ) {
     const called = MutableRef.make(false);
-    const initial: Proceed<N> = attachNextMeta((input: Frozen<Args<N>>) => {
-        MutableRef.set(called, true);
-        return HostCall.engine(next.event, 'next', () => next(input));
-    }, next);
+    const initial: Proceed<N> = attachNextMeta(
+        (input: Frozen<Args<N>>) =>
+            HostCall.engine(next.event, 'next', () => {
+                MutableRef.set(called, true);
+                return next(input);
+            }),
+        next,
+    );
     const { onError } = entry;
     return runHook(
         startRuntime($, state).runtime,

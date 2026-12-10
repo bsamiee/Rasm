@@ -1,15 +1,15 @@
-import AppKit
-import CoreGraphics
-import CoreText
-import CustomDump
-import Foundation
-import OrderedCollections
+internal import AppKit
+internal import CoreGraphics
+internal import CoreText
+internal import CustomDump
+internal import Foundation
+internal import OrderedCollections
 @testable import Relay
-import SnapshotTestSupport
-import SnapshotTesting
-import SwiftUI
-import TestSupport
-import Testing
+internal import SnapshotTestSupport
+internal import SnapshotTesting
+internal import SwiftUI
+internal import TestSupport
+internal import Testing
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,8 +35,8 @@ private struct PixelBuffer: Sendable {
     let bytes: [UInt8]
 
     init(image: NSImage) throws {
-        let rawCGImage = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        let cgImage = try #require(rawCGImage)
+        let resolvedImage = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let cgImage = try #require(resolvedImage)
         let hasDimensions = cgImage.width > 0 && cgImage.height > 0
         try #require(hasDimensions)
         width = cgImage.width
@@ -441,9 +441,9 @@ struct RelayAlignmentTests {
     @MainActor
     @Test
     func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {
-        let plain = AppDelegate.statusGlyphImage(showsStatusDot: false)
-        let plainRepeat = AppDelegate.statusGlyphImage(showsStatusDot: false)
-        let dotted = AppDelegate.statusGlyphImage(showsStatusDot: true)
+        let plain = AppDelegate.statusGlyphs.plain
+        let plainRepeat = AppDelegate.statusGlyphs.plain
+        let dotted = AppDelegate.statusGlyphs.attention
 
         #expect(plain.isTemplate)
         #expect(dotted.isTemplate)
@@ -659,7 +659,7 @@ struct RelayAlignmentTests {
     @Test
     func menuBarExtraContentFitsCompactHeightWithout960ptFlash() throws {
         let environment = ViewSnapshotEnvironment.deterministic
-        let loadingView = MenuBarExtraContent(store: nil)
+        let loadingView = MenuBarExtraContent(store: { nil })
         let loadingHost = environment.hostingView(for: loadingView, layout: .sizeThatFits)
         expectNoDifference(loadingHost.bounds.width, 384)
         let compactHeight = loadingHost.bounds.height > 0 && loadingHost.bounds.height < 200

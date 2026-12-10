@@ -2,23 +2,13 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of Darkroom queue planning and installed Yak rendering in Rhino for Mac</Description>
+        <Description>Host-free tests of Darkroom chain, catalog, queue, and output contracts</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino Desktop">
-        <TestHost>rhino</TestHost>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PropertyGroup Label="Platform References">
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
-        <_RhinoCycles>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/ManagedPlugIns/RhinoCycles.rhp</_RhinoCycles>
-        <_HasRhinoCycles>false</_HasRhinoCycles>
-        <_HasRhinoCycles Condition="'$(CYCLES_METAL_PROFILING)' == '1' and $([MSBuild]::IsOSPlatform(`OSX`)) and Exists('$(_RhinoCycles)/RhinoCyclesCore.dll') and Exists('$(_RhinoCycles)/csycles.dll')">true</_HasRhinoCycles>
-        <DefineConstants Condition="'$(_HasRhinoCycles)' == 'true'">$(DefineConstants);HAS_RHINO_CYCLES</DefineConstants>
         <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestProject>
         <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestingPlatformApplication>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Metal Validation">
-        <MetalValidation>$(DebugSymbols)</MetalValidation>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -29,13 +19,11 @@
 
     <ItemGroup Label="Rhino">
         <PackageReference Include="RhinoCommon" />
-        <Reference Include="csycles" Condition="'$(_HasRhinoCycles)' == 'true'" HintPath="$(_RhinoCycles)/csycles.dll" ExternallyResolved="true" Private="false" />
-        <Reference Include="RhinoCyclesCore" Condition="'$(_HasRhinoCycles)' == 'true'" HintPath="$(_RhinoCycles)/RhinoCyclesCore.dll" ExternallyResolved="true" Private="false" />
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
-        <Reference Include="System.Windows.Forms" Condition="$([MSBuild]::IsOSPlatform(`OSX`))">
+        <Reference Include="System.Windows.Forms" Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and Exists('$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll')">
             <HintPath>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll</HintPath>
             <Private>true</Private>
         </Reference>
@@ -45,22 +33,36 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="QuikGraph" />
+    </ItemGroup>
+
+    <ItemGroup Label="Mathematics">
+        <PackageReference Include="MathNet.Numerics" />
+    </ItemGroup>
+
+    <ItemGroup Label="Color">
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <PackageReference Include="CsCheck" />
+        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    </ItemGroup>
+
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" ResolvePlugInBody="true" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
-        <NxTestPackage Include="Darkroom;Arches" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Desktop">
-        <Compile Include="$(RepositoryRoot)tests/support/dotnet/Rhino/RhinoLease.cs" Link="Host/RhinoLease.cs" />
-        <None Update="rendered_frames.py" CopyToOutputDirectory="PreserveNewest" />
-        <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(RhinoApplication)" />
-        <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
-        <RuntimeHostConfigurationOption Include="PublishedArtifacts" Value="$(ArtifactsPath)/publish" />
-        <RuntimeHostConfigurationOption Include="ArtifactConfiguration" Value="$(Configuration.ToLowerInvariant())" />
-        <RuntimeHostConfigurationOption Include="RepositoryRoot" Value="$(RepositoryRoot)" />
-        <NxEnvironmentInput Include="CYCLES_METAL_PROFILING" />
+    <ItemGroup Label="Host">
         <SupportedPlatform Remove="@(SupportedPlatform)" />
         <SupportedPlatform Include="macOS" />
     </ItemGroup>

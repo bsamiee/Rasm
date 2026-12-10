@@ -23,7 +23,6 @@ where Card.ID: Hashable & Sendable {
     private let footer: (BoardColumn<ColumnID, Card>) -> Footer
 
     @Environment(\.theme) private var theme
-    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.motionPolicy) private var motionPolicy
     @FocusState private var focusedCard: FocusTarget?
     @State private var pendingFocus: FocusTarget?
@@ -34,7 +33,7 @@ where Card.ID: Hashable & Sendable {
         canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
         onMove: @escaping @MainActor (Card, ColumnID, ColumnID) -> Void = { _, _, _ in },
         @ContentBuilder card: @escaping (Card) -> CardContent,
-        @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer,
+        @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer = { _ in EmptyView() },
     ) {
         _board = board
         self.columnWidth = columnWidth.isFinite && columnWidth > 0 ? columnWidth : 240
@@ -50,7 +49,7 @@ where Card.ID: Hashable & Sendable {
         let snapshot = board
         let staleFocus = pendingFocus.map { target in snapshot.columnID(containing: target.card) != target.column } ?? false
 
-        ScrollHost(style: ScrollViewportStyle(axes: .horizontal)) {
+        ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: theme.spacing.md) {
                 ForEach(snapshot.columns) { column in
                     columnView(column, in: snapshot)
@@ -72,6 +71,7 @@ where Card.ID: Hashable & Sendable {
             if let target, target != pendingFocus { pendingFocus = nil }
         }
         .onDisappear { pendingFocus = nil }
+        .trackFocusModality()
     }
 
     private func columnView(_ column: BoardColumn<ColumnID, Card>, in snapshot: BoardSnapshot<ColumnID, Card>) -> some View {
@@ -79,16 +79,15 @@ where Card.ID: Hashable & Sendable {
         return VStack(alignment: .leading, spacing: theme.spacing.item) {
             columnHeader(column)
             VStack(alignment: .leading, spacing: theme.spacing.item) {
+                ForEach(column.cards) { item in
+                    cardRow(item, in: column, snapshot: snapshot)
+                }
+                .reorderable(collectionID: column.id)
                 if column.cards.isEmpty {
                     Text("No cards", bundle: .module)
                         .font(theme.typography.callout)
                         .foregroundStyle(theme.colors.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 56)
-                } else {
-                    ForEach(column.cards) { item in
-                        cardRow(item, in: column, snapshot: snapshot)
-                    }
-                    .reorderable(collectionID: column.id)
+                        .frame(maxWidth: .infinity, minHeight: theme.spacing.xxl + theme.spacing.xl)
                 }
             }
             footer(column)
@@ -109,7 +108,7 @@ where Card.ID: Hashable & Sendable {
             if let capacity = column.capacity {
                 Text("\(column.cards.count) / \(capacity)", bundle: .module)
                     .font(theme.typography.caption)
-                    .foregroundStyle(column.cards.count >= capacity ? theme.colors.warning : theme.colors.secondary)
+                    .foregroundStyle(!column.cards.isEmpty && column.cards.count >= capacity ? theme.colors.warning : theme.colors.secondary)
                     .accessibilityLabel(Text("\(column.cards.count) cards, capacity \(capacity)", bundle: .module))
             } else {
                 Text(column.cards.count, format: .number)
@@ -127,54 +126,47 @@ where Card.ID: Hashable & Sendable {
         snapshot: BoardSnapshot<ColumnID, Card>,
     ) -> some View {
         let target = FocusTarget(card: item.id, column: column.id)
-        let (leadingDirection, trailingDirection): (BoardDirection, BoardDirection) =
-            switch layoutDirection {
-                case .rightToLeft: (.next, .previous)
-                case .leftToRight: (.previous, .next)
-                @unknown default: (.previous, .next)
-            }
-
-        let focusableRow = cardContent(item)
+        let actions = cardMoveActions(for: item.id, in: snapshot)
+        return cardContent(item)
             .frame(maxWidth: .infinity, alignment: .leading)
             .focusable()
             .focused($focusedCard, equals: target)
-        let verticalRow =
-            focusableRow
-            .accessibilityAction(named: Text(BoardDirection.up.label)) { move(item.id, .up, in: snapshot) }
-            .accessibilityAction(named: Text(BoardDirection.down.label)) { move(item.id, .down, in: snapshot) }
-        let directionalRow =
-            verticalRow
-            .accessibilityAction(named: Text(leadingDirection.label)) { move(item.id, leadingDirection, in: snapshot) }
-            .accessibilityAction(named: Text(trailingDirection.label)) { move(item.id, trailingDirection, in: snapshot) }
-
-        return directionalRow.contextMenu {
-            cardContextMenu(for: item.id, in: snapshot)
-        }
+            .focusEffectDisabled()
+            .focusVisibleRing(isFocused: focusedCard == target)
+            .onAppear {
+                if pendingFocus == target {
+                    focusedCard = target
+                    pendingFocus = nil
+                }
+            }
+            .accessibilityActions { actions }
+            .contextMenu { actions }
     }
 
-    @ViewBuilder
-    private func cardContextMenu(for cardID: Card.ID, in snapshot: BoardSnapshot<ColumnID, Card>) -> some View {
+    private func cardMoveActions(for cardID: Card.ID, in snapshot: BoardSnapshot<ColumnID, Card>) -> some View {
         let directions = BoardDirection.allCases.filter { direction in
             snapshot.destination(direction, for: cardID).flatMap { destination in
                 snapshot.plan([cardID], to: destination, allows: canMove)
             } != nil
         }
-        ForEach(directions, id: \.self) { direction in
+        return ForEach(directions, id: \.self) { direction in
             Button(direction.label) {
-                move(cardID, direction, in: snapshot)
+                move(cardID, direction)
             }
         }
     }
 
     // --- [MUTATIONS]
 
-    private func move(_ cardID: Card.ID, _ direction: BoardDirection, in snapshot: BoardSnapshot<ColumnID, Card>) {
+    private func move(_ cardID: Card.ID, _ direction: BoardDirection) {
+        let snapshot = board
         guard let destination = snapshot.destination(direction, for: cardID),
             let plan = snapshot.plan([cardID], to: destination, allows: canMove),
             plan.changesOrder
         else { return }
+        let targetColumnID = snapshot.columnsByID.keys[plan.destination.column]
         apply(plan, in: snapshot)
-        let targetColumnID = board.columns[plan.destination.column].id
+        guard board.columnID(containing: cardID) == targetColumnID else { return }
         let nextTarget = FocusTarget(card: cardID, column: targetColumnID)
         pendingFocus = nextTarget
         focusedCard = nextTarget
@@ -182,11 +174,12 @@ where Card.ID: Hashable & Sendable {
 
     private func apply(_ plan: BoardSnapshot<ColumnID, Card>.Move, in snapshot: BoardSnapshot<ColumnID, Card>) {
         guard plan.changesOrder else { return }
-        let targetColumnID = snapshot.columns[plan.destination.column].id
+        let columns = snapshot.columnsByID.values
+        let targetColumnID = columns[plan.destination.column].id
         let movedCards = plan.sources.map { source in
             (
-                card: snapshot.columns[source.column].cards[source.row],
-                sourceColumn: snapshot.columns[source.column].id,
+                card: columns[source.column].cards[source.row],
+                sourceColumn: columns[source.column].id,
             )
         }
         let animation = theme.motion.animation(for: .snappy, policy: motionPolicy)
@@ -196,24 +189,5 @@ where Card.ID: Hashable & Sendable {
         for moved in movedCards {
             onMove(moved.card, moved.sourceColumn, targetColumnID)
         }
-    }
-}
-
-extension BoardView where Footer == EmptyView {
-    public init(
-        board: Binding<BoardSnapshot<ColumnID, Card>>,
-        columnWidth: CGFloat = 240,
-        canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
-        onMove: @escaping @MainActor (Card, ColumnID, ColumnID) -> Void = { _, _, _ in },
-        @ContentBuilder card: @escaping (Card) -> CardContent,
-    ) {
-        self.init(
-            board: board,
-            columnWidth: columnWidth,
-            canMove: canMove,
-            onMove: onMove,
-            card: card,
-            footer: { _ in EmptyView() },
-        )
     }
 }

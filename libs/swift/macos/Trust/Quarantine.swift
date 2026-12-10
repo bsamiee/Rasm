@@ -1,7 +1,7 @@
 import CoreServices.LaunchServices
+internal import DarwinC.Quarantine
 package import Encoding
 package import Foundation
-internal import DarwinC.Quarantine
 
 // --- [MODELS] --------------------------------------------------------------------------
 

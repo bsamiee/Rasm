@@ -1,15 +1,14 @@
-import CasePaths
-import CasePathsCore
-import Encoding
-import Errors
-import Files
-import Foundation
-import Logging
-import Processes
-import RPC
-import Security
-import Subprocess
-import Telemetry
+internal import CasePaths
+internal import CasePathsCore
+internal import Errors
+internal import Files
+internal import Foundation
+internal import Logging
+internal import Processes
+internal import RPC
+internal import Security
+internal import Subprocess
+internal import Telemetry
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,27 +17,23 @@ nonisolated enum Provider: String, CaseIterable, Codable, Sendable {
     case openAI
     case antigravity
 
-    var name: String {
+    private var traits: (name: String, tool: String) {
         switch self {
-            case .claude: "Claude"
-            case .openAI: "OpenAI"
-            case .antigravity: "Antigravity"
+            case .claude: ("Claude", "Claude Code")
+            case .openAI: ("OpenAI", "Codex")
+            case .antigravity: ("Antigravity", "Antigravity CLI")
         }
     }
 
-    var tool: String {
-        switch self {
-            case .claude: "Claude Code"
-            case .openAI: "Codex"
-            case .antigravity: "Antigravity CLI"
-        }
-    }
+    var name: String { traits.name }
+    var tool: String { traits.tool }
 
     func metadata(_ id: UUID, _ fields: Logger.Metadata = [:]) -> Logger.Metadata {
         fields.merging(["provider": "\(name, privacy: .public)", "account": "\(id, privacy: .public)"]) { stated, _ in stated }
     }
 }
 
+@CasePathable
 nonisolated enum SignInCause: Codable, Equatable, Sendable {
     case missing
     case ended
@@ -46,7 +41,8 @@ nonisolated enum SignInCause: Codable, Equatable, Sendable {
     case otherAccount
 }
 
-enum AccountOperation: Sendable {
+@CasePathable
+enum AccountOperation: Equatable, Sendable {
     case refresh
     case activate
     case signIn
@@ -69,16 +65,31 @@ enum AccountOperation: Sendable {
     }
 }
 
-nonisolated protocol ProviderClient: Actor {
-    func activeIdentity(active: Account?) async throws(AccountError) -> AccountIdentity?
-    func activate(_ account: Account, outgoing: Account?) async throws(AccountError) -> AccountIdentity
-    func signIn(_ target: SignInTarget) async throws(AccountError) -> AccountIdentity
-    func signOut(_ account: Account, isActive: Bool) async throws(AccountError)
-    func deletePrivateStore(id: UUID) async throws(AccountError)
-    func usage(for account: Account, isActive: Bool) async throws(AccountError) -> AccountUsage
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+nonisolated struct ProviderDriver: Sendable {
+    enum Login: Sendable {
+        case identity(AccountIdentity)
+        case antigravity(AntigravityLogin)
+    }
+
+    enum UsageRead: Sendable {
+        case credentialRefresh(AccountUsage)
+        case request(@Sendable () async throws(AccountError) -> AccountUsage)
+    }
+
+    enum UsageSource: Sendable {
+        case polling(@Sendable (Account, Bool) async throws(AccountError) -> UsageRead)
+        case statusLine
+    }
+
+    let activeIdentity: @Sendable (Account?) async throws(AccountError) -> AccountIdentity?
+    let activate: @Sendable (Account, Account?, @MainActor @Sendable (AccountIdentity) async -> UUID) async throws(AccountError) -> AccountIdentity
+    let signIn: @Sendable (SignInTarget) async throws(AccountError) -> Login
+    let signOut: @Sendable (Account, Bool) async throws(AccountError) -> Void
+    let deletePrivateStore: @Sendable (UUID) async throws(AccountError) -> Void
+    let usage: UsageSource
+}
 
 nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
     let accountID: String
@@ -91,13 +102,15 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
             value.map { value in value.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { value in value.isEmpty ? nil : value }.map(Result.success)
                 ?? .failure(AggregateError(first: AccountError(subject: field.stringValue, reason: .missing)))
         }
-        (self.accountID, self.email, self.organizationID) = try AggregateError.combine(
-            require(accountID, .accountID),
-            require(email, .email),
-            organizationID.map { value in require(value, .organizationID).map(Optional.some) } ?? .success(nil),
-        )
-        .mapError { causes in AccountError(subject: "Account identity", reason: .invalid(causes)) }
-        .get()
+        do throws(AggregateError<AccountError>) {
+            (self.accountID, self.email, self.organizationID) = try AggregateError.combine(
+                require(accountID, .accountID),
+                require(email, .email),
+                organizationID.map { value in require(value, .organizationID).map(Optional.some) } ?? .success(nil),
+            ).get()
+        } catch {
+            throw AccountError(subject: "Account identity", reason: .invalid(error))
+        }
         self.plan = plan
     }
 
@@ -146,11 +159,13 @@ nonisolated struct Account: Codable, Identifiable, Sendable {
     }
 }
 
+@CasePathable
 nonisolated enum SignInTarget: Sendable {
     case newAccount(UUID)
     case account(Account, isActive: Bool)
 }
 
+@CasePathable
 enum AuthenticationRefusal: Sendable {
     case differentAccount(email: String, signedInAs: String? = nil)
     case alreadyConnected(email: String)
@@ -175,7 +190,7 @@ struct AuthenticationPresentation: Sendable {
 nonisolated struct AccountError: ModuleError, Equatable {
     @CasePathable
     @ErrorReason
-    enum Reason: Equatable, Sendable {
+    enum Reason {
         case missing
         case outOfRange
         indirect case invalid(AggregateError<AccountError>)

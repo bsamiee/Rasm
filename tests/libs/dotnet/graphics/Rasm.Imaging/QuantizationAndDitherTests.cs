@@ -41,38 +41,31 @@ public sealed class QuantizationAndDitherTests {
         Assert.Equal((Half)0.5f, BitConverter.ToHalf(f16, 0));
         Assert.Equal((Half)2f, BitConverter.ToHalf(f16, 2));
 
-        VerifyBitPacking(OutputDepth.UInt10, [0f, 1f, 0.5f, 0.25f]);
-        VerifyBitPacking(OutputDepth.UInt12, [1f, 0.5f, 0f]);
-        VerifyBitPacking(OutputDepth.UInt14, [0.25f, 0.75f, 1f]);
+        VerifyBitPacking(OutputDepth.UInt10, [0f, 1f, 0.5f, 0.25f], [0u, 1023u, 512u, 256u]);
+        VerifyBitPacking(OutputDepth.UInt12, [1f, 0.5f, 0f], [4095u, 2048u, 0u]);
+        VerifyBitPacking(OutputDepth.UInt14, [0.25f, 0.75f, 1f], [4096u, 12287u, 16383u]);
     }
 
     // --- [DITHER_AND_SCHEMES]
 
     [Fact]
-    public void AllSeventeenDitherPresetsBlueNoiseTextureAndQuantizationSchemesAreValid() {
-        Assert.Equal(17, Dither.Items.Count);
-        Assert.All(Dither.Items, static preset => _ = preset.Pattern.Match(
-            Left: static threshold => {
-                if (threshold is not ThresholdMap.Ordered ordered)
+    public void AllDitherPresetsBlueNoiseTextureAndQuantizationSchemesAreValid() {
+        Assert.NotEmpty(Dither.Items);
+        Assert.All(Dither.Items, static preset => {
+            _ = preset.Pattern.Match(
+                Left: static threshold => threshold.Switch(
+                    rounding: static _ => unit,
+                    ordered: CheckOrdered,
+                    whiteNoise: static _ => unit,
+                    blueNoise: static _ => unit),
+                Right: static diffusion => {
+                    Assert.True(diffusion.Weights.Width > 0 && diffusion.Weights.Height > 0);
+                    Assert.InRange(diffusion.Offset, 0, diffusion.Weights.Width - 1);
+                    float sum = diffusion.Weights.Span.ToArray().Cast<float>().Sum();
+                    Assert.InRange(sum, 0.5f, 1.01f);
                     return unit;
-                Assert.True(ordered.Thresholds.Width >= 2 && ordered.Thresholds.Height >= 2);
-                float sum = 0f;
-                foreach (float value in ordered.Thresholds.Span) {
-                    Assert.InRange(value, -0.5f, 0.5f);
-                    sum += value;
-                }
-                Assert.Equal(0f, sum / ordered.Thresholds.Span.Length, 1e-5f);
-                return unit;
-            },
-            Right: static diffusion => {
-                Assert.True(diffusion.Weights.Width > 0 && diffusion.Weights.Height > 0);
-                Assert.InRange(diffusion.Offset, 0, diffusion.Weights.Width - 1);
-                float sum = 0f;
-                foreach (float w in diffusion.Weights.Span)
-                    sum += w;
-                Assert.InRange(sum, 0.5f, 1.01f);
-                return unit;
-            }));
+                });
+        });
 
         PixelPass.Data blueNoise = Assert.IsType<PixelPass.Data>(ThresholdMap.BlueNoise.Texture);
         PixelFrame texture = Assert.IsType<ImageSource.Frame>(blueNoise.Source).Data;
@@ -81,7 +74,7 @@ public sealed class QuantizationAndDitherTests {
 
         Assert.Equal(256, new PaletteSource.Reduced(None).Count);
         Assert.Equal(256, new PaletteSource.Reduced(Some(999)).Count);
-        Assert.InRange(new PaletteSource.Reduced(Some(1)).Count, 1, 256);
+        Assert.Equal(1, new PaletteSource.Reduced(Some(0)).Count);
 
         Quantizer q = Quantizer.Validated(8).ThrowIfFail();
         Assert.Equal(2f, QuantizationScheme.Posterized.Validated(q, 1f, 0.5f, 2f).ThrowIfFail().Cell);
@@ -91,22 +84,25 @@ public sealed class QuantizationAndDitherTests {
 
     // --- [FIXTURES]
 
-    private static void VerifyBitPacking(OutputDepth depth, float[] samples) {
+    private static Unit CheckOrdered(ThresholdMap.Ordered ordered) {
+        Assert.True(ordered.Thresholds.Width >= 2 && ordered.Thresholds.Height >= 2);
+        float[] values = [.. ordered.Thresholds.Span.ToArray().Cast<float>()];
+        Assert.All(values, static value => Assert.InRange(value, -0.5f, 0.5f));
+        Assert.Equal(0f, values.Sum() / values.Length, 1e-5f);
+        return unit;
+    }
+
+    private static void VerifyBitPacking(OutputDepth depth, float[] samples, uint[] expectedCodes) {
         int bits = depth.Bits;
         byte[] packed = new byte[((samples.Length * bits) + 7) / 8];
         depth.Encode(samples, packed);
 
-        float maxCode = depth.Levels.Match(Some: static q => q.MaxCode, None: 0f);
-        int bitCursor = 0;
-        foreach (float sample in samples) {
-            uint expected = (uint)float.Round(float.Clamp(sample, 0f, 1f) * maxCode, MidpointRounding.AwayFromZero);
-            uint actual = 0u;
-            for (int b = 0; b < bits; b++, bitCursor++) {
-                int byteIndex = bitCursor >> 3;
-                int bitShift = 7 - (bitCursor & 7);
-                actual = (actual << 1) | (uint)((packed[byteIndex] >> bitShift) & 1);
-            }
-            Assert.Equal(expected, actual);
-        }
+        Assert.All(Enumerable.Range(0, samples.Length), sampleIndex => {
+            uint actual = Enumerable.Range(0, bits).Aggregate(0u, (acc, bit) => {
+                int cursor = (sampleIndex * bits) + bit;
+                return (acc << 1) | (uint)((packed[cursor >> 3] >> (7 - (cursor & 7))) & 1);
+            });
+            Assert.Equal(expectedCodes[sampleIndex], actual);
+        });
     }
 }

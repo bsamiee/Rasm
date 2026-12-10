@@ -1,5 +1,5 @@
 package import Logging
-import Synchronization
+internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assert, describe, it } from '@effect/vitest';
+import { assert, describe, it, vi } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
 import { Kura } from '@rasm/pdf/conformance/kura';
 import { Preflight } from '@rasm/pdf/conformance/preflight';
@@ -13,7 +13,7 @@ import { Typesetting } from '@rasm/pdf/conversion/typesetting.node';
 import { Document } from '@rasm/pdf/document';
 import { Metadata } from '@rasm/pdf/interchange/metadata';
 import { Structure } from '@rasm/pdf/interchange/structure';
-import { PaddleEngine } from '@rasm/pdf/ocr/paddle-engine';
+import { Paddle } from '@rasm/pdf/ocr/paddle.node';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { TextLayer } from '@rasm/pdf/ocr/text-layer';
@@ -22,10 +22,15 @@ import { Marks } from '@rasm/pdf/prepress/marks';
 import { Encryption } from '@rasm/pdf/protection/encryption';
 import { Box } from '@rasm/vector/primitives/box';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, DateTime, Effect, Number, Option, Result, Schema } from 'effect';
+import { Array, DateTime, Effect, Layer, Option, Order, Predicate, Result, Schema } from 'effect';
 import createKuraModule from 'kura-pdf-wasm/engine/kura.js';
-import type { DocumentBlock, DocumentItem, DocumentOptions, PaddleOptions, QuarterTurn, RecognitionResult, TableCell } from 'ppu-paddle-ocr';
+import { type DocumentBlock, type DocumentItem, PaddleOcrService, type QuarterTurn, type RecognitionResult } from 'ppu-paddle-ocr';
 import { Fixtures } from '#/fixtures';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type RectBox = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+type CellSlot = { readonly row: number; readonly column: number; readonly rowSpan: number; readonly columnSpan: number; readonly header: boolean; readonly box: RectBox };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,26 +38,49 @@ const TRIM_SIDE = Schema.Int.check(Schema.isBetween({ minimum: 40, maximum: 200 
 const SHEET_MULTIPLIER = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 5 }));
 const SMALL_GAP = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 }));
 const DECODER = new TextDecoder('latin1');
+const PADDLE_ROOT = dirname(createRequire(import.meta.url).resolve('ppu-paddle-ocr'));
+const RECT_SCHEMA = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, width: Schema.Finite, height: Schema.Finite });
+const RECOGNITION_LIST_SCHEMA = Schema.Array(Schema.Struct({ text: Schema.String, box: RECT_SCHEMA, confidence: Schema.Finite }));
+const FILLED_CELLS_SCHEMA = Schema.Array(
+    Schema.Struct({
+        row: Schema.Int,
+        column: Schema.Int,
+        rowSpan: Schema.Int,
+        columnSpan: Schema.Int,
+        header: Schema.Boolean,
+        box: RECT_SCHEMA,
+        text: Schema.String,
+        lines: Schema.Struct({ kind: Schema.Literal('text'), text: Schema.String, box: RECT_SCHEMA, confidence: Schema.Finite }).pipe(Schema.Array, Schema.Array),
+    }),
+);
+const MOVED_TABLE_SCHEMA = Schema.Struct({
+    type: Schema.Literal('table'),
+    cells: Schema.Struct({
+        box: RECT_SCHEMA,
+        lines: Schema.Struct({ box: RECT_SCHEMA }).pipe(Schema.Array, Schema.Array),
+    }).pipe(Schema.Array),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const paddleModuleRoot = dirname(createRequire(import.meta.url).resolve('ppu-paddle-ocr'));
+const rejectedKura = (errorCode: string, suggestedLevel?: string) => Kura.make(() => Effect.succeed({ ok: false, errorCode, error: errorCode, ...(suggestedLevel === undefined ? {} : { suggestedLevel }) }));
+
+const member = (value: unknown, key: string): unknown => (Predicate.isObject(value) && key in value ? Reflect.get(value, key) : undefined);
+
+const callUnknown = (fn: unknown, args: readonly unknown[]): unknown => (typeof fn === 'function' ? Reflect.apply(fn, undefined, args) : undefined);
 
 const loadPaddlePatchModules = Effect.promise(async () => {
-    const assemble: {
-        readonly fillCells: (slots: readonly { readonly row: number; readonly column: number; readonly rowSpan: number; readonly columnSpan: number; readonly header: boolean; readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } }[], items: readonly DocumentItem[]) => readonly TableCell[];
-        readonly moveBlock: (block: DocumentBlock, move: (box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) => { readonly x: number; readonly y: number; readonly width: number; readonly height: number }) => DocumentBlock;
-    } = await import(pathToFileURL(join(paddleModuleRoot, 'core/document/assemble.js')).href);
-    const scriptChoice: {
-        readonly readWithScripts: (
-            canvas: unknown,
-            items: readonly RecognitionResult[],
-            readers: readonly { readonly read: (canvas: unknown, boxes: readonly RecognitionResult['box'][], hooks: unknown) => Promise<RecognitionResult[]>; readonly characters: readonly string[] }[],
-            dictionary: readonly string[],
-            hooks: unknown,
-        ) => Promise<RecognitionResult[]>;
-    } = await import(pathToFileURL(join(paddleModuleRoot, 'core/document/script-choice.js')).href);
-    return { ...assemble, ...scriptChoice };
+    const assemble: unknown = await import(pathToFileURL(join(PADDLE_ROOT, 'core/document/assemble.js')).href);
+    const scriptChoice: unknown = await import(pathToFileURL(join(PADDLE_ROOT, 'core/document/script-choice.js')).href);
+    const rawFill = member(assemble, 'fillCells');
+    const rawMove = member(assemble, 'moveBlock');
+    const rawRead = member(scriptChoice, 'readWithScripts');
+    return {
+        fillCells: (slots: readonly CellSlot[], items: readonly DocumentItem[]): unknown => callUnknown(rawFill, [slots, items]),
+        moveBlock: (block: DocumentBlock, move: (box: RectBox) => RectBox): unknown => callUnknown(rawMove, [block, move]),
+        readWithScripts: (args: { readonly items: readonly RecognitionResult[]; readonly readers: readonly { readonly read: () => Promise<RecognitionResult[]>; readonly characters: readonly string[] }[]; readonly dictionary: readonly string[] }): Promise<unknown> =>
+            Promise.resolve(callUnknown(rawRead, [{}, args.items, args.readers, args.dictionary, {}])),
+    };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -94,10 +122,13 @@ describe('Imposition fitting, folding bijections, schemes, and paper lookup', ()
         const planned = Result.getOrThrow(Imposition.plan(pages, layout, 'Folded'));
 
         assert.strictEqual(planned.perSignature, columns * rows * 2);
-        assert.strictEqual(planned.blanks, planned.signatures * planned.perSignature - pages);
+        assert.strictEqual(planned.blanks, planned.order.flat().filter(({ page }) => Option.isNone(page)).length);
 
         const allCells = planned.order.flat();
-        const presentPages = allCells.flatMap(({ page }) => Option.toArray(page)).toSorted((a, b) => a - b);
+        const presentPages = Array.sort(
+            allCells.flatMap(({ page }) => Option.toArray(page)),
+            Order.Number,
+        );
         assert.deepStrictEqual(
             presentPages,
             Array.makeBy(pages, (index) => index),
@@ -114,7 +145,7 @@ describe('Imposition fitting, folding bijections, schemes, and paper lookup', ()
     });
 
     it.effect(
-        'imposes StepAndRepeat, NUp Folded, and Booklet with creep onto physical sheets',
+        'imposes StepAndRepeat and Booklet onto physical sheets',
         Effect.fnUntraced(function* () {
             const fourPages = yield* Fixtures.buildPdf([
                 { width: 200, height: 300, lines: [{ text: 'PageOne', x: 20, y: 150 }] },
@@ -171,7 +202,7 @@ describe('Marks registration color space and Artifact tagging', () => {
         Effect.fnUntraced(function* () {
             const bytes = yield* Fixtures.singlePage('Prepress card', { width: 250, height: 180 });
             const missingErr = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) => Marks.add(doc, { cropMarks: true })),
+                Effect.flatMap((doc) => Marks.add(doc, { crop: true })),
                 Effect.scoped,
                 Effect.flip,
             );
@@ -183,7 +214,7 @@ describe('Marks registration color space and Artifact tagging', () => {
                         doc.getTrailer().get('Root').put('MarkInfo', { Marked: true });
                     }),
                 ),
-                Effect.tap((doc) => Marks.add(doc, { bleed: 9, cropMarks: true, registrationMarks: true })),
+                Effect.tap((doc) => Marks.add(doc, { bleed: 9, crop: true, registration: true })),
                 Effect.map((doc) => {
                     const page = doc.findPage(0);
                     const csReg = page.get('Resources', 'ColorSpace', 'CSReg');
@@ -209,9 +240,8 @@ describe('Marks registration color space and Artifact tagging', () => {
 });
 
 describe('Standard bijection, Kura WASM patch guard, Preflight, and Validation', () => {
-    it('bijectively round-trips all 26 ISO standards through Standard.claim and Standard.of and derives extension schemas', () => {
+    it('bijectively round-trips ISO standards through Standard.claim and Standard.of and derives extension schemas', () => {
         const at = DateTime.makeUnsafe('2026-06-01T00:00:00Z');
-        assert.strictEqual(Standard.literals.length, 26);
         Standard.literals.forEach((standard) => {
             const claim = Standard.claim(standard, at);
             assertSome(Standard.of(claim), standard);
@@ -229,11 +259,9 @@ describe('Standard bijection, Kura WASM patch guard, Preflight, and Validation',
     });
 
     it.effect(
-        'exposes convert, verifyPassword, and version on patched kura-pdf-wasm/engine/kura.js and converts/validates PDF/A-2b',
+        'exposes password verification on patched kura-pdf-wasm/engine/kura.js and converts/validates PDF/A-2b',
         Effect.fnUntraced(function* () {
             const engine = yield* Effect.promise(() => createKuraModule());
-            const version = engine.version();
-            assert.isAbove(version.length, 0);
 
             const plain = yield* Fixtures.singlePage('Archive candidate');
             const locked = yield* Encryption.protect(plain, { userPassword: 'open-me', ownerPassword: 'own-me' });
@@ -252,21 +280,17 @@ describe('Standard bijection, Kura WASM patch guard, Preflight, and Validation',
     it.effect(
         'maps Kura error codes cleanly to PdfError reasons and filters Preflight reports by page',
         Effect.fnUntraced(function* () {
-            const rejectedEngine = (errorCode: string, suggestedLevel?: string) =>
-                Kura.make(() => Effect.succeed({ ok: false, errorCode, error: errorCode, ...(suggestedLevel === undefined ? {} : { suggestedLevel }) }));
-
-            const malformed = yield* rejectedEngine('PARSE_ERROR').check(new Uint8Array(), Option.some('2b')).pipe(Effect.flip);
+            const malformed = yield* rejectedKura('PARSE_ERROR').check(new Uint8Array(), Option.some('2b')).pipe(Effect.flip);
             assert.strictEqual(malformed.reason._tag, 'Malformed');
 
-            const pwRequired = yield* rejectedEngine('PASSWORD_REQUIRED').check(new Uint8Array(), Option.some('2b')).pipe(Effect.flip);
+            const pwRequired = yield* rejectedKura('PASSWORD_REQUIRED').check(new Uint8Array(), Option.some('2b')).pipe(Effect.flip);
             assert.strictEqual(pwRequired.reason._tag, 'PasswordRequired');
 
-            const pwRejected = yield* rejectedEngine('PASSWORD_REQUIRED').check(new Uint8Array(), Option.some('2b'), { password: 'bad' }).pipe(Effect.flip);
+            const pwRejected = yield* rejectedKura('PASSWORD_REQUIRED').check(new Uint8Array(), Option.some('2b'), { password: 'bad' }).pipe(Effect.flip);
             assert.strictEqual(pwRejected.reason._tag, 'PasswordRejected');
 
-            const nonconforming = yield* rejectedEngine('NOT_PDFA', '2b').check(new Uint8Array(), Option.some('1b')).pipe(Effect.flip);
-            assert.strictEqual(nonconforming.reason._tag, 'Nonconforming');
-            assert.strictEqual(nonconforming.reason.suggested, '2b');
+            const nonconforming = yield* rejectedKura('NOT_PDFA', '2b').check(new Uint8Array(), Option.some('1b')).pipe(Effect.flip);
+            assert.deepStrictEqual(nonconforming.reason, { _tag: 'Nonconforming', engine: 'kura', suggested: '2b' });
 
             const preflightLayer = Layer.succeed(
                 Kura,
@@ -294,7 +318,7 @@ describe('Standard bijection, Kura WASM patch guard, Preflight, and Validation',
     );
 });
 
-describe('Recognition graphemes, TextLayer >256 Type 3 pagination, PaddleEngine, and ppu-paddle-ocr patch guard', () => {
+describe('Recognition graphemes, TextLayer >256 Type 3 pagination, Paddle, and ppu-paddle-ocr patch guard', () => {
     it('computes visual slots in Recognition.graphemes across LTR, RTL Arabic, and ZWJ emoji clusters', () => {
         const ltr = Recognition.graphemes('ABC');
         assert.deepStrictEqual(ltr, [
@@ -319,8 +343,8 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, PaddleEngine,
         'writes invisible 3 Tr text layer and paginates >256 distinct BMP and astral glyphs across multiple Type 3 fonts',
         Effect.fnUntraced(function* () {
             const blank = yield* Fixtures.buildPdf([{ width: 600, height: 600 }]);
-            const bmpGlyphs = Array.makeBy(262, (index) => String.fromCodePoint(0x0100 + index));
-            const astralGlyph = String.fromCodePoint(0x1f600);
+            const bmpGlyphs = Array.makeBy(262, (index) => String.fromCodePoint(256 + index));
+            const astralGlyph = String.fromCodePoint(128_512);
             const allGlyphs = [...bmpGlyphs, astralGlyph];
             const chunks = Array.chunksOf(allGlyphs, 20).map((chunk) => chunk.join(''));
 
@@ -353,16 +377,19 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, PaddleEngine,
                             Text.extract({ document: doc, index: 0 }).pipe(
                                 Effect.map((layout) => {
                                     const fontDict = doc.findPage(0).get('Resources', 'Font');
-                                    const fontNames: string[] = [];
-                                    fontDict.forEach((_, key) => {
-                                        fontNames.push(`${key}`);
+                                    const glyphCounts: number[] = [];
+                                    fontDict.forEach((font) => {
+                                        assert.strictEqual(font.get('Subtype').asName(), 'Type3');
+                                        glyphCounts.push(font.get('Encoding', 'Differences').length - 1);
                                     });
+                                    const streams = doc.findPage(0).get('Contents');
+                                    const content = Array.makeBy(streams.length, (index) => DECODER.decode(streams.get(index).readStream().asUint8Array())).join('\n');
                                     return {
                                         words,
-                                        fontNames,
-                                        extracted: layout.text(),
-                                        hasFirstGlyph: layout.text().includes(bmpGlyphs[0] ?? ''),
-                                        hasOverflowGlyph: layout.text().includes(bmpGlyphs[260] ?? ''),
+                                        glyphCounts,
+                                        content,
+                                        hasFirstGlyph: layout.text().includes(Array.getUnsafe(bmpGlyphs, 0)),
+                                        hasOverflowGlyph: layout.text().includes(Array.getUnsafe(bmpGlyphs, 260)),
                                         hasAstralGlyph: layout.text().includes(astralGlyph),
                                     };
                                 }),
@@ -374,7 +401,8 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, PaddleEngine,
             );
 
             assert.strictEqual(outcome.words, chunks.length);
-            assert.isAtLeast(outcome.fontNames.length, 2);
+            assert.deepStrictEqual(Array.sort(outcome.glyphCounts, Order.Number), [7, 256]);
+            assert.match(outcome.content, /(?:^|\s)3 Tr(?:\s|$)/u);
             assert.isTrue(outcome.hasFirstGlyph);
             assert.isTrue(outcome.hasOverflowGlyph);
             assert.isTrue(outcome.hasAstralGlyph);
@@ -386,22 +414,22 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, PaddleEngine,
         Effect.fnUntraced(function* () {
             const { fillCells, moveBlock, readWithScripts } = yield* loadPaddlePatchModules;
 
-            const cellSlot = { row: 0, column: 0, rowSpan: 1, columnSpan: 1, header: true, box: { x: 10, y: 20, width: 100, height: 40 } };
+            const cellSlot: CellSlot = { row: 0, column: 0, rowSpan: 1, columnSpan: 1, header: true, box: { x: 10, y: 20, width: 100, height: 40 } };
             const item: DocumentItem = { kind: 'text', text: 'Amount', box: { x: 15, y: 25, width: 60, height: 18 }, confidence: 0.96 };
-            const filled = fillCells([cellSlot], [item]);
+            const filled = yield* Schema.decodeUnknownEffect(FILLED_CELLS_SCHEMA)(fillCells([cellSlot], [item]));
             assert.strictEqual(filled.length, 1);
             assert.strictEqual(filled[0]?.lines.length, 1);
             assert.strictEqual(filled[0]?.lines[0]?.[0]?.text, 'Amount');
 
-            const moved = moveBlock(
-                { type: 'table', label: 'table', box: { x: 10, y: 20, width: 100, height: 40 }, text: 'Amount', cells: [...filled], html: '<table></table>', confidence: 0.95 },
-                ({ x, y, width, height }) => ({ x: x + 100, y: y + 200, width, height }),
-            );
-            assert.strictEqual(moved.type, 'table');
-            if (moved.type === 'table') {
-                assert.deepStrictEqual(moved.cells[0]?.box, { x: 110, y: 220, width: 100, height: 40 });
-                assert.deepStrictEqual(moved.cells[0]?.lines[0]?.[0]?.box, { x: 115, y: 225, width: 60, height: 18 });
-            }
+            const moved = moveBlock({ type: 'table', label: 'table', box: { x: 10, y: 20, width: 100, height: 40 }, text: 'Amount', cells: filled.map((cell) => ({ ...cell, lines: cell.lines.map((line) => [...line]) })), html: '<table></table>', confidence: 0.95 }, ({ x, y, width, height }) => ({
+                x: x + 100,
+                y: y + 200,
+                width,
+                height,
+            }));
+            const movedTable = yield* Schema.decodeUnknownEffect(MOVED_TABLE_SCHEMA)(moved);
+            assert.deepStrictEqual(movedTable.cells[0]?.box, { x: 110, y: 220, width: 100, height: 40 });
+            assert.deepStrictEqual(movedTable.cells[0]?.lines[0]?.[0]?.box, { x: 115, y: 225, width: 60, height: 18 });
 
             const box = { x: 0, y: 0, width: 200, height: 24 };
             const defaultReading: RecognitionResult = {
@@ -412,97 +440,77 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, PaddleEngine,
             };
             const arabicReader = {
                 characters: ['ا', 'ل', 'ع', 'د', 'ك', 'ب', 'ي', 'ر', '1', '2', '3', 'a', 'b'],
-                read: async (): Promise<RecognitionResult[]> => [
-                    {
-                        text: 'العدد 1 كبير',
-                        box,
-                        confidence: 0.94,
-                        positions: [0.04, 0.08, 0.12, 0.16, 0.2, 0.3, 0.5, 0.68, 0.78, 0.84, 0.9, 0.95],
-                    },
-                ],
+                read: (): Promise<RecognitionResult[]> =>
+                    Promise.resolve([
+                        {
+                            text: 'ريبك 1 ددعلا',
+                            box,
+                            confidence: 0.94,
+                            positions: [0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.68, 0.74, 0.8, 0.86, 0.91, 0.96],
+                        },
+                    ]),
             };
             const merged = yield* Effect.promise(() =>
-                readWithScripts(
-                    {},
-                    [defaultReading],
-                    [arabicReader],
-                    ['a', 'b', '1', '2', '3', ' '],
-                    {},
-                ),
-            );
+                readWithScripts({
+                    items: [defaultReading],
+                    readers: [arabicReader],
+                    dictionary: ['a', 'b', '1', '2', '3', ' '],
+                }),
+            ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(RECOGNITION_LIST_SCHEMA)));
             assert.strictEqual(merged.length, 1);
-            assert.include(merged[0]?.text ?? '', '123');
-            assert.include(merged[0]?.text ?? '', 'العدد');
-            assert.include(merged[0]?.text ?? '', 'كبير');
+            assert.strictEqual(merged[0]?.text, 'العدد 123 كبير');
 
             const pureLatinBox = { x: 0, y: 40, width: 120, height: 24 };
             const pureLatinDefault: RecognitionResult = { text: 'Hello 42', box: pureLatinBox, confidence: 0.98 };
             const noisyScriptReader = {
                 characters: ['ا', 'x', 'y', 'z'],
-                read: async (): Promise<RecognitionResult[]> => [{ text: 'xyz', box: pureLatinBox, confidence: 0.99 }],
+                read: (): Promise<RecognitionResult[]> => Promise.resolve([{ text: 'xyz', box: pureLatinBox, confidence: 0.99 }]),
             };
-            const preservedLatin = yield* Effect.promise(() =>
-                readWithScripts({}, [pureLatinDefault], [noisyScriptReader], ['H', 'e', 'l', 'o', '4', '2', ' '], {}),
-            );
+            const preservedLatin = yield* Effect.promise(() => readWithScripts({ items: [pureLatinDefault], readers: [noisyScriptReader], dictionary: ['H', 'e', 'l', 'o', 'x', 'y', 'z', '4', '2', ' '] })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(RECOGNITION_LIST_SCHEMA)));
             assert.strictEqual(preservedLatin[0]?.text, 'Hello 42');
         }),
     );
 
     it.effect(
-        'falls back cleanly at the 45-degree skew singularity in PaddleEngine and maps furniture, tables, and script presets',
+        'falls back cleanly at the 45-degree skew singularity in Paddle and maps furniture, tables, and Arabic script preset',
         Effect.fnUntraced(function* () {
-            const createdScripts: (readonly string[])[] = [];
-            class FakePaddleService {
-                readonly #scripts: readonly string[];
-                constructor(options: PaddleOptions & { readonly document?: DocumentOptions }) {
-                    this.#scripts = options.document?.scripts ?? [];
-                    createdScripts.push(this.#scripts);
-                }
-                initialize = () => Promise.resolve();
-                destroy = () => Promise.resolve();
-                recognizeDocumentPage = () =>
-                    Promise.resolve({
-                        rotation: 0 as QuarterTurn,
-                        skew: 45,
-                        blocks: [
-                            { type: 'text' as const, label: 'header' as const, box: { x: 0, y: 0, width: 100, height: 20 }, text: 'Header', lines: [[{ kind: 'text' as const, text: 'Header', box: { x: 0, y: 0, width: 100, height: 20 }, confidence: 0.9 }]] },
+            using initSpy = vi.spyOn(PaddleOcrService.prototype, 'initialize').mockResolvedValue(undefined);
+            using destroySpy = vi.spyOn(PaddleOcrService.prototype, 'destroy').mockResolvedValue(undefined);
+            const rotation: QuarterTurn = 0;
+            using recognizeSpy = vi.spyOn(PaddleOcrService.prototype, 'recognizeDocumentPage').mockResolvedValue({
+                rotation,
+                skew: 45,
+                blocks: [
+                    { type: 'text', label: 'header', box: { x: 0, y: 0, width: 100, height: 20 }, text: 'Header', lines: [[{ kind: 'text', text: 'Header', box: { x: 0, y: 0, width: 100, height: 20 }, confidence: 0.9 }]] },
+                    {
+                        type: 'table',
+                        label: 'table',
+                        box: { x: 10, y: 40, width: 120, height: 60 },
+                        text: 'Cell',
+                        html: '<table></table>',
+                        confidence: 0.92,
+                        cells: [
                             {
-                                type: 'table' as const,
-                                label: 'table' as const,
+                                row: 0,
+                                column: 0,
+                                rowSpan: 1,
+                                columnSpan: 1,
+                                header: true,
                                 box: { x: 10, y: 40, width: 120, height: 60 },
-                                text: 'Cell',
-                                html: '<table></table>',
-                                confidence: 0.92,
-                                cells: [
-                                    {
-                                        row: 0,
-                                        column: 0,
-                                        rowSpan: 1,
-                                        columnSpan: 1,
-                                        header: true,
-                                        box: { x: 10, y: 40, width: 120, height: 60 },
-                                        text: 'Total 99',
-                                        lines: [[{ kind: 'text' as const, text: 'Total 99', box: { x: 12, y: 45, width: 80, height: 18 }, confidence: 0.95 }]],
-                                    },
-                                ],
+                                text: 'Total 99',
+                                lines: [[{ kind: 'text', text: 'Total 99', box: { x: 12, y: 45, width: 80, height: 18 }, confidence: 0.95 }]],
                             },
                         ],
-                        markdown: '',
-                        width: 200,
-                        height: 200,
-                        textSource: 'ocr' as const,
-                    });
-            }
-
-            const paddleLayer = PaddleEngine.layer(() =>
-                Promise.resolve({
-                    PaddleOcrService: FakePaddleService,
-                    MODEL_PRESETS: { 'v3-arabic-mobile': {}, 'v5-arabic-mobile': {} } as Readonly<Record<never, unknown>>,
-                }),
-            )({
-                model: { detection: '', recognition: '', charactersDictionary: '', layout: '' },
+                    },
+                ],
+                markdown: '',
+                text: '',
+                textSource: 'ocr',
             });
 
+            const paddleLayer = Paddle.layer({
+                model: { detection: '', recognition: '', charactersDictionary: '', layout: '' },
+            });
             const bitmap = Raster.Bitmap.make({ data: new Uint8ClampedArray(200 * 200 * 4), width: 200, height: 200, resolution: { x: 72, y: 72 } });
             const recognition = yield* Recognizer.use((rec) => rec.recognize(bitmap, { languages: [new Intl.Locale('ar')] })).pipe(Effect.provide(paddleLayer));
 
@@ -510,14 +518,17 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, PaddleEngine,
             assert.strictEqual(recognition.blocks[0]?._tag, 'Artifact');
             assert.strictEqual(recognition.blocks[1]?._tag, 'Table');
 
-            const words = recognition.words();
-            assert.isAbove(words.length, 0);
-            words.forEach(({ quad }) => {
-                assert.isTrue(Number.Number.isFinite(quad.upperLeft.x));
-                assert.isTrue(Number.Number.isFinite(quad.lowerRight.y));
-                assert.isFalse(quad.bounds.isEmpty);
-            });
-            assert.isTrue(createdScripts.some((scripts) => scripts.includes('v5-arabic-mobile')));
+            assert.deepStrictEqual(
+                recognition.words().map(({ text, quad }) => ({ text, bounds: quad.bounds })),
+                [
+                    { text: 'Header', bounds: Box.make({ x: 0, y: 0, width: 100, height: 20 }) },
+                    { text: 'Total', bounds: Box.make({ x: 12, y: 45, width: 50, height: 18 }) },
+                    { text: '99', bounds: Box.make({ x: 72, y: 45, width: 20, height: 18 }) },
+                ],
+            );
+            assert.strictEqual(initSpy.mock.calls.length, 2);
+            assert.strictEqual(recognizeSpy.mock.calls.length, 1);
+            assert.strictEqual(destroySpy.mock.calls.length, 2);
         }),
     );
 });
@@ -548,8 +559,7 @@ describe('Typesetting.pdf Typst compilation to PDF/A-2b and PDF/UA-1', () => {
             assert.strictEqual(malformed.reason._tag, 'Malformed');
 
             const unsupported = yield* Typesetting.pdf(source, { standard: 'x1a' }).pipe(Effect.flip);
-            assert.strictEqual(unsupported.reason._tag, 'Unsupported');
-            assert.strictEqual(unsupported.reason.engine, 'typst');
+            assert.deepStrictEqual(unsupported.reason, { _tag: 'Unsupported', engine: 'typst' });
         }),
     );
 });

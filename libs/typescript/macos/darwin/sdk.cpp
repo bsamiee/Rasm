@@ -25,7 +25,6 @@
 #include <Security/SecRequirement.h>
 #include <Security/SecStaticCode.h>
 #include <Security/SecTrust.h>
-#include <_string.h>
 #include <dispatch/base.h>
 #include <dispatch/object.h>
 #include <dispatch/queue.h>
@@ -52,8 +51,6 @@
 #include <net/if_mib.h>
 #include <notify.h>
 #include <paths.h>
-#include <sys/_types/_mach_port_t.h>
-#include <sys/_types/_pid_t.h>
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/proc_info.h>
@@ -156,29 +153,49 @@ consteval auto cstring_size() noexcept -> std::size_t {
     return sizeof(Field);
 }
 
-auto escape_char(const char unit) -> std::string {
+struct Escaped_unit {
+    std::array<char, 6> bytes{};
+    std::uint8_t length{};
+};
+
+constexpr auto escape_unit(const char unit) noexcept -> Escaped_unit {
+    constexpr std::string_view hex{"0123456789abcdef"};
     const auto byte = static_cast<unsigned char>(unit);
     switch (byte) {
     case '"':
-        return "\\\"";
+        return {.bytes = {'\\', '"'}, .length = 2U};
     case '\\':
-        return "\\\\";
+        return {.bytes = {'\\', '\\'}, .length = 2U};
     case '\b':
-        return "\\b";
+        return {.bytes = {'\\', 'b'}, .length = 2U};
     case '\f':
-        return "\\f";
+        return {.bytes = {'\\', 'f'}, .length = 2U};
     case '\n':
-        return "\\n";
+        return {.bytes = {'\\', 'n'}, .length = 2U};
     case '\r':
-        return "\\r";
+        return {.bytes = {'\\', 'r'}, .length = 2U};
     case '\t':
-        return "\\t";
+        return {.bytes = {'\\', 't'}, .length = 2U};
     default:
-        return byte < 0x20U ? std::format("\\u{:04x}", byte) : std::string{unit};
+        return byte < 0x20U ? Escaped_unit{.bytes = {'\\', 'u', '0', '0', hex[byte >> 4U], hex[byte & 0x0FU]}, .length = 6U} : Escaped_unit{.bytes = {unit}, .length = 1U};
     }
 }
 
-auto text(const std::string_view value) -> std::string { return std::format("\"{}\"", value | std::views::transform(escape_char) | std::views::join | std::ranges::to<std::string>()); }
+auto text(const std::string_view value) -> std::string {
+    auto seed = [&] {
+        std::string buffer;
+        buffer.reserve(value.size() + 2U);
+        buffer.push_back('"');
+        return buffer;
+    }();
+    auto escaped = std::ranges::fold_left(value, std::move(seed), [](std::string out, const char unit) {
+        const auto piece = escape_unit(unit);
+        out.append_range(std::span{piece.bytes}.first(piece.length));
+        return out;
+    });
+    escaped.push_back('"');
+    return escaped;
+}
 
 auto text(const CFStringRef value) -> std::string {
     std::string spelling(static_cast<std::size_t>(CFStringGetMaximumSizeForEncoding(CFStringGetLength(value), kCFStringEncodingUTF8)) + 1U, '\0');
@@ -207,24 +224,35 @@ auto number(const Value value) -> std::string {
 
 template <typename Record>
 auto record_at(const std::span<const std::byte> bytes) -> Record {
+    if (bytes.size() < sizeof(Record)) {
+        __builtin_verbose_trap("sdk", "Mach-O slice shorter than record");
+    }
     std::array<std::byte, sizeof(Record)> held{};
-    std::ranges::copy(bytes.first(sizeof(Record)), held.begin());
+    std::ranges::copy(bytes.first<sizeof(Record)>(), held.begin());
     return std::bit_cast<Record>(held);
 }
 
-auto find_install_name(const std::span<const std::byte> commands, const std::uint32_t remaining, const std::size_t offset) -> std::string {
-    if (remaining == 0U) {
-        __builtin_verbose_trap("sdk", "image holding a symbol states no install name");
+auto find_install_name(const std::span<const std::byte> commands, const std::uint32_t count) -> std::string {
+    auto remaining = commands;
+    for (std::uint32_t index = 0U; index < count; ++index) {
+        const auto command = record_at<load_command>(remaining);
+        if (command.cmdsize < sizeof(load_command) || command.cmdsize > remaining.size()) {
+            __builtin_verbose_trap("sdk", "Mach-O load command exceeds command buffer");
+        }
+        const auto current = remaining.first(command.cmdsize);
+        if (command.cmd == LC_ID_DYLIB) {
+            const auto dylib = record_at<dylib_command>(current);
+            if (dylib.dylib.name.offset > current.size()) {
+                __builtin_verbose_trap("sdk", "Mach-O dylib install name exceeds load command");
+            }
+            return text(current.subspan(dylib.dylib.name.offset)
+                        | std::views::take_while([](const std::byte unit) { return unit != std::byte{}; })
+                        | std::views::transform([](const std::byte unit) { return static_cast<char>(unit); })
+                        | std::ranges::to<std::string>());
+        }
+        remaining = remaining.subspan(command.cmdsize);
     }
-    const auto command = record_at<load_command>(commands.subspan(offset));
-    if (command.cmd != LC_ID_DYLIB) {
-        return find_install_name(commands, remaining - 1U, offset + command.cmdsize);
-    }
-    const auto name = commands.subspan(offset, command.cmdsize).subspan(record_at<dylib_command>(commands.subspan(offset)).dylib.name.offset);
-    return text(name
-                | std::views::take_while([](const std::byte unit) { return unit != std::byte{}; })
-                | std::views::transform([](const std::byte unit) { return static_cast<char>(unit); })
-                | std::ranges::to<std::string>());
+    __builtin_verbose_trap("sdk", "image holding a symbol states no install name");
 }
 
 auto image_at(const std::uintptr_t address) -> std::string {
@@ -235,9 +263,12 @@ auto image_at(const std::uintptr_t address) -> std::string {
     const auto* const base = static_cast<const std::byte*>(found.dli_fbase);
 #pragma clang unsafe_buffer_usage begin
     const auto header = record_at<mach_header_64>(std::span{base, sizeof(mach_header_64)});
+    if (header.magic != MH_MAGIC_64) {
+        __builtin_verbose_trap("sdk", "image header is not 64-bit Mach-O");
+    }
     const std::span commands{base + sizeof(mach_header_64), header.sizeofcmds};
 #pragma clang unsafe_buffer_usage end
-    return find_install_name(commands, header.ncmds, 0U);
+    return find_install_name(commands, header.ncmds);
 }
 
 template <typename Symbol>

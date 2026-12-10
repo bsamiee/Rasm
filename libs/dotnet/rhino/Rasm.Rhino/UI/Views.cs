@@ -48,7 +48,7 @@ public sealed partial class PageDialog {
 
     public IO<Unit> Open(RhinoDoc doc, string englishTitle) =>
         IO.lift(() => Conversions.Required(RhinoGet.StringToCommandOptionName(englishTitle)))
-            .Bind(name => new Macro(Command, [new ScriptStep.Pick(name)]).Run(doc));
+            .Bind(name => new Macro(Command, [new ScriptStep.Literal(new ScriptValue.Named(name))]).Run(doc));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

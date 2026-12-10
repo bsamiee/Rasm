@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 package import Encoding
+internal import Errors
 package import Foundation
 package import LightweightCodeRequirements
 package import Processes

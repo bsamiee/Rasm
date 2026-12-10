@@ -8,7 +8,7 @@ namespace Rasm.Rhino.Tests.Document;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CommitTests(Fixtures fixtures) {
+public sealed class CommitTests {
 
     // --- [RECORDS]
 
@@ -35,52 +35,84 @@ public sealed class CommitTests(Fixtures fixtures) {
             select (committed.Record, doc.GetUndoRecords().Length))));
 
     [Fact]
-    public async Task FailedCommitUndoesItsWritesKeepsTheBodyErrorAndLeavesNoRecord() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Fault<RhinoReason> refused = Fault<RhinoReason>.Create(nameof(FailedCommitUndoesItsWritesKeepsTheBodyErrorAndLeavesNoRecord));
-        Assert.Same(refused, await Expect<Error>.FailAsync(Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []) >> IO.fail<Layer>(refused)).OnUiThread()));
-        Assert.Equal(RhinoReason.Missing, (await Expect<Fault<RhinoReason>>.FailAsync(Layers.Resolve(doc, new LayerRef.Path("A")).OnUiThread())).Reason);
-        Assert.Empty(await RhinoHost.RunAsync(IO.lift(() => toSeq(doc.GetUndoRecords()).Filter(static record => record.Description is "Add layer").Strict()).OnUiThread()));
-    }
+    public Task FailedCommitUndoesItsWritesKeepsTheBodyErrorAndLeavesNoRecord() =>
+        RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from refused in IO.lift(static () => Fault<RhinoReason>.Create(nameof(FailedCommitUndoesItsWritesKeepsTheBodyErrorAndLeavesNoRecord)))
+            from failure in IO.liftVAsync(async environment => Expect<Error>.Failed(await Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []) >> IO.fail<Layer>(refused)).RunSafeAsync(environment)))
+            from checkedState in IO.lift(() => {
+                Assert.Same(refused, failure);
+                Assert.Equal(RhinoMath.UnsetIntIndex, doc.Layers.FindByFullPath("A", RhinoMath.UnsetIntIndex));
+                Assert.Empty(doc.GetUndoRecords());
+                Assert.Empty(doc.GetRedoRecords());
+                Assert.False(doc.Redo());
+                (bool valid, string log) = RhinoHost.Audit(doc);
+                Assert.True(valid, log);
+            })
+            select unit));
 
     [Fact]
-    public async Task FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Fault<RhinoReason> refused = Fault<RhinoReason>.Create(nameof(FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite));
-        Option<uint> kept = (await RhinoHost.RunAsync(Commits.Commit(doc, "Add A", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), [])).OnUiThread())).Record;
-        Assert.Same(refused, await Expect<Error>.FailAsync(Commits.Commit(doc, "Refused", new RedrawPolicy.Silent(), IO.fail<Layer>(refused)).OnUiThread()));
-        (Option<uint> newest, bool present) = await RhinoHost.RunAsync(IO.lift(() => (toSeq(doc.GetUndoRecords()).Head.Map(static entry => entry.SerialNumber), doc.Layers.FindByFullPath("A", RhinoMath.UnsetIntIndex) >= 0)).OnUiThread());
-        Assert.Equal((kept, true), (newest, present));
-        Assert.True(kept.IsSome);
-    }
+    public Task FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite() =>
+        RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from refused in IO.lift(static () => Fault<RhinoReason>.Create(nameof(FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite)))
+            from kept in Commits.Commit(doc, "Add A", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []))
+            from failure in IO.liftVAsync(async environment => Expect<Error>.Failed(await Commits.Commit(doc, "Refused", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("B"), []) >> IO.fail<Layer>(refused)).RunSafeAsync(environment)))
+            from checkedState in IO.lift(() => {
+                Assert.Same(refused, failure);
+                Assert.Equal(Assert.Single(kept.Record.ToSeq()), Assert.Single(doc.GetUndoRecords()).SerialNumber);
+                Assert.Equal(kept.Value.Id, doc.Layers[doc.Layers.FindByFullPath("A", RhinoMath.UnsetIntIndex)].Id);
+                Assert.Equal(RhinoMath.UnsetIntIndex, doc.Layers.FindByFullPath("B", RhinoMath.UnsetIntIndex));
+                Assert.Empty(doc.GetRedoRecords());
+            })
+            select unit));
 
     [Fact]
-    public async Task CommitInADocumentWithUndoRecordingOffFailsAsUnavailableBeforeWriting() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync((IO.lift(() => { doc.UndoRecordingEnabled = false; })
-            >> Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []))).OnUiThread());
-        Assert.Equal(RhinoReason.Unavailable, fault.Reason);
-        Assert.Equal(RhinoReason.Missing, (await Expect<Fault<RhinoReason>>.FailAsync(Layers.Resolve(doc, new LayerRef.Path("A")).OnUiThread())).Reason);
-    }
+    public Task CommitInADocumentWithUndoRecordingOffFailsAsUnavailableBeforeWriting() =>
+        RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
+            from fault in IO.liftVAsync(async environment => Expect<Fault<RhinoReason>>.Failed(await Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), [])).RunSafeAsync(environment)))
+            from verified in IO.lift(() => {
+                Assert.Equal(RhinoReason.Unavailable, fault.Reason);
+                Assert.Equal(RhinoMath.UnsetIntIndex, doc.Layers.FindByFullPath("A", RhinoMath.UnsetIntIndex));
+            })
+            select unit));
+
+    [Fact]
+    public Task UndoableRestoresThePriorValueAndRedoReappliesTheNewValue() =>
+        RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from state in atomIO(23)
+            from committed in Commits.Commit(doc, "Change value", new RedrawPolicy.Silent(), Commits.Undoable(doc, "Test value", state.ValueIO, value => writeIO(state, value).Map(unit), 61))
+            from after in state.ValueIO
+            from undone in Commits.Step(doc, doc.Undo)
+            from prior in state.ValueIO
+            from redone in Commits.Step(doc, doc.Redo)
+            from verified in IO.lift(() => {
+                Assert.Single(committed.Record.ToSeq());
+                Assert.Equal((61, 23, 61), (after, prior, state.Value));
+            })
+            select unit));
 
     // --- [REDRAW]
 
-    [Fact]
-    public async Task SuppressedRedrawIsOffDuringTheBodyAndRestoredAfterItSucceeds() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (bool prior, bool held, bool restored) = await RhinoHost.RunAsync((
-            from before in IO.lift(() => doc.Views.RedrawEnabled)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SuppressedRedrawIsOffDuringTheBodyAndRestoredAfterItSucceeds(bool enabled) =>
+        Assert.Equal((false, enabled), await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from set in IO.lift(() => doc.Views.EnableRedraw(enabled, redrawDocument: false, redrawLayers: false))
             from during in Commits.WithinRedraw(doc, new RedrawPolicy.Suppressed(Deferred: false, RepaintLayers: false), IO.lift(() => doc.Views.RedrawEnabled))
-            select (before, during, doc.Views.RedrawEnabled)).OnUiThread());
-        Assert.Equal((false, prior), (held, restored));
-    }
+            select (during, doc.Views.RedrawEnabled))));
 
-    [Fact]
-    public async Task SuppressedRedrawIsRestoredAfterTheBodyFails() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Fault<RhinoReason> refused = Fault<RhinoReason>.Create(nameof(SuppressedRedrawIsRestoredAfterTheBodyFails));
-        bool prior = await RhinoHost.RunAsync(IO.lift(() => doc.Views.RedrawEnabled).OnUiThread());
-        Assert.Same(refused, await Expect<Fault<RhinoReason>>.FailAsync(Commits.WithinRedraw(doc, new RedrawPolicy.Suppressed(Deferred: false, RepaintLayers: false), IO.fail<Unit>(refused)).OnUiThread()));
-        Assert.Equal(prior, await RhinoHost.RunAsync(IO.lift(() => doc.Views.RedrawEnabled).OnUiThread()));
-    }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task SuppressedRedrawIsRestoredAfterTheBodyFails(bool enabled) =>
+        RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from refused in IO.lift(static () => Fault<RhinoReason>.Create(nameof(SuppressedRedrawIsRestoredAfterTheBodyFails)))
+            from set in IO.lift(() => doc.Views.EnableRedraw(enabled, redrawDocument: false, redrawLayers: false))
+            from failure in IO.liftVAsync(async environment => Expect<Fault<RhinoReason>>.Failed(await Commits.WithinRedraw(doc, new RedrawPolicy.Suppressed(Deferred: false, RepaintLayers: false), IO.fail<Unit>(refused)).RunSafeAsync(environment)))
+            from restored in IO.lift(() => {
+                Assert.Same(refused, failure);
+                Assert.Equal(enabled, doc.Views.RedrawEnabled);
+            })
+            select unit));
 }

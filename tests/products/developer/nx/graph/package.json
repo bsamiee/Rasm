@@ -1,17 +1,14 @@
 {
     "name": "@rasm/test-nx-graph",
     "private": true,
-    "description": "Project graph suites over the real workspace: what each plugin spawns and writes while Nx builds the graph, and benchmarks of graph creation and one task per ecosystem",
+    "description": "Project graph suites over the real workspace: what each plugin spawns and writes while Nx builds the graph",
     "type": "module",
     "imports": {
-        "#/*": "./*.ts",
-        "#/*.json": "./*.json"
+        "#/*": "./*.ts"
     },
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
-        "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
@@ -37,14 +34,6 @@
                         "dependencies": true
                     }
                 ]
-            },
-            "bench-workspace": {
-                "executor": "nx:run-commands",
-                "cache": false,
-                "parallelism": false,
-                "options": {
-                    "command": "node {projectRoot}/benchmark.ts --budgets {projectRoot}/budgets.json"
-                }
             }
         }
     }

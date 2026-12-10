@@ -8,6 +8,7 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
         "@rasm/nx-vitest": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",

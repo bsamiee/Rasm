@@ -1,8 +1,8 @@
 use nalgebra::Point3;
 use nonempty_collections::NEVec;
-use parry3d_f64::math::Vector;
+use parry3d_f64::math::{Pose, Vector};
 use parry3d_f64::query::{PointProjection, PointQuery as _};
-use parry3d_f64::shape::SubShapeId;
+use parry3d_f64::shape::{SharedShape, SubShapeId};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
@@ -35,7 +35,7 @@ pub fn project(assembly: &Assembly, points: &[Point3<f64>], max_distance: Option
                     |node, _| node.aabb().distance_to_local_point(target, true),
                     |leaf, best| {
                         let element @ (_, pose, shape) = assembly.element(leaf)?;
-                        shape.project_point_with_max_dist(pose, target, false, best).map(|projection| (projection.point.distance(target), (element, projection)))
+                        surface(shape, pose, target, best).map(|projection| (projection.point.distance(target), (element, projection)))
                     },
                 )
                 .map(|(_, (distance, ((element, pose, shape), projection)))| match shape.as_compound() {
@@ -46,6 +46,13 @@ pub fn project(assembly: &Assembly, points: &[Point3<f64>], max_distance: Option
         })
         .collect::<Validated<Vec<_>, ProximityError>>()
         .ok()
+}
+
+pub(crate) fn surface(shape: &SharedShape, pose: &Pose, target: Vector, bound: f64) -> Option<PointProjection> {
+    match shape.as_ball() {
+        Some(ball) if (target - pose.translation).length_squared() == 0.0 => (ball.radius <= bound).then(|| PointProjection::new(true, pose.transform_point(Vector::X * ball.radius))),
+        Some(_) | None => shape.project_point_with_max_dist(pose, target, false, bound),
+    }
 }
 
 pub(crate) fn signed(element: usize, projection: PointProjection, distance: f64, inside: bool) -> Projection {

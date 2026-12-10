@@ -4,8 +4,8 @@ import { Engine } from '@rasm/database/engine';
 import { ReconciliationError } from '@rasm/database/errors';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
-import { Array, BigDecimal, Cause, DateTime, Effect, Exit, Option, Order, Schema, Stream, Struct } from 'effect';
-import { SqlClient, SqlError, SqlResolver } from 'effect/sql';
+import { Array, BigDecimal, DateTime, Effect, Option, Order, Result, Schema, Stream, Struct } from 'effect';
+import { SqlClient, SqlResolver } from 'effect/sql';
 import { Store } from '#/reconciling';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -20,9 +20,12 @@ const marks = { open: '[', close: ']' };
 
 const Text = Schema.String.check(Schema.makeFilter((text) => text.isWellFormed() && !text.includes('\0'), { expected: 'well-formed text without U+0000' }));
 const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
-const children = Table.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] });
-const annotated = Table.make('parents', { ...parents.schema.fields, note: Schema.NullOr(Schema.String) });
-const ranked = Table.make('parents', { ...parents.schema.fields, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
+const childReference = { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] } as const;
+const children = Table.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, childReference);
+const annotated = Table.make('children', { ...children.schema.fields, note: Schema.NullOr(Schema.String) }, childReference);
+const ranked = Table.make('children', { ...children.schema.fields, rank: Schema.Finite }, { ...childReference, retype: ['rank'] });
+const annotatedParent = Table.make('parents', { ...parents.schema.fields, note: Schema.NullOr(Schema.String) });
+const checkedParent = Table.make('parents', { ...parents.schema.fields, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
 const authors = Table.make('authors', { id: Schema.String, favorite: Schema.NullOr(Schema.String) });
 const books = Table.make('books', { id: Schema.String, authorId: Schema.String }, { references: [{ columns: ['authorId'], table: authors }] });
 const readers = Table.make('authors', authors.schema.fields, { references: [{ columns: ['favorite'], table: books }] });
@@ -90,6 +93,42 @@ const bulk = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>) => {
         }),
     );
 };
+const concurrentReconciles = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>) => {
+    it.effect.each([
+        {
+            label: 'extend and retype a column to another storage type',
+            extended: Array.make(parents, annotated),
+            retyped: Array.make(parents, ranked),
+            findings: [{ table: 'children', columns: ['rank'], reason: { _tag: 'Retype' } }],
+            settled: [Array.make(parents, ranked)],
+        },
+        {
+            label: 'extend and change only a column check',
+            extended: Array.make(annotatedParent, children),
+            retyped: Array.make(checkedParent, children),
+            findings: [{ table: 'parents', columns: ['label'], reason: { _tag: 'Retype' } }],
+            settled: [Array.make(annotatedParent, children), Array.make(checkedParent, children)],
+        },
+    ] as const)(
+        'keeps rows and reaches a consistent schema when concurrent catalogs $label',
+        Effect.fnUntraced(function* ({ extended, retyped, findings, settled }) {
+            yield* Catalog.reconcile(Store.declared([parents, children]));
+            yield* Table.insert(parents, [{ id: 'p', label: 'Parent' }]);
+            yield* Table.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
+            const extend = Catalog.reconcile(Store.declared(extended)).pipe(Effect.catchTag('ReconciliationError', (error) => Effect.sync(() => assert.deepStrictEqual(error.findings, findings))));
+            yield* Effect.all([extend, Catalog.reconcile(Store.declared(retyped))], { concurrency: 'unbounded' });
+            const plans = yield* Effect.forEach(settled, (tables) => Effect.result(Store.pending(Store.declared(tables))));
+            assert.deepInclude(plans, Result.succeed({ statements: [], concurrent: [] }));
+            assert.deepStrictEqual(
+                {
+                    parents: (yield* Store.stored('parents')).map(Struct.pick(['id', 'label'])),
+                    children: (yield* Store.stored('children')).map(Struct.pick(['id', 'parentId', 'rank'])),
+                },
+                { parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] },
+            );
+        }),
+    );
+};
 const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier>, store: Store & { readonly unique: unknown; readonly reference: unknown }) => {
     it.effect(
         'maps camelCase fields to snake_case columns in every statement form',
@@ -125,30 +164,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof En
             assert.deepStrictEqual({ faults, pending: yield* Store.pending(catalog) }, { faults: [store.reference, store.reference], pending: { statements: [], concurrent: [] } });
         }),
     );
-    it.effect(
-        'keeps rows when concurrent catalogs extend and retype one table',
-        Effect.fnUntraced(function* () {
-            yield* Catalog.reconcile(Store.declared([parents, children]));
-            yield* Table.insert(parents, [{ id: 'p', label: 'Parent' }]);
-            yield* Table.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
-            const [extended, retyped] = yield* Effect.all([Effect.exit(Catalog.reconcile(Store.declared([annotated, children]))), Effect.exit(Catalog.reconcile(Store.declared([ranked, children])))], { concurrency: 'unbounded' });
-            const isExpected = (exit: typeof extended) =>
-                Exit.isSuccess(exit) ||
-                exit.cause.pipe(
-                    Cause.findErrorOption,
-                    Option.exists((error) => Schema.is(ReconciliationError)(error) || SqlError.isSqlError(error)),
-                );
-            assert.deepStrictEqual(
-                {
-                    settled: Exit.isSuccess(extended) || Exit.isSuccess(retyped),
-                    outcomes: [isExpected(extended), isExpected(retyped)],
-                    parents: (yield* Store.stored('parents')).map(Struct.pick(['id', 'label'])),
-                    children: yield* Store.stored('children'),
-                },
-                { settled: true, outcomes: [true, true], parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] },
-            );
-        }),
-    );
+    concurrentReconciles(it);
     it.effect(
         'plans nothing after reconciling references, partial, covering, and case-insensitive indexes, computed columns, and text search',
         Effect.fnUntraced(function* () {
@@ -441,7 +457,7 @@ const searching = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | type
         }),
     );
 };
-const Relational = { bulk, featured, rows, searching, values };
+const Relational = { bulk, concurrentReconciles, featured, rows, searching, values };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

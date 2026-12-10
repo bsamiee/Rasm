@@ -170,11 +170,14 @@ func runningTotals(_ amounts: [Int]) -> [Int] {
 Swift guarantees no tail-call elimination, so `sequence(first:next:)` and `sequence(state:next:)` unfold lazy walks and fixed points, while `RangeSet` handles non-contiguous removals and moves:
 
 ```swift
-func reachableNodes<Node: Hashable>(from start: Node, neighbors: @escaping (Node) -> [Node]) -> [Node] {
-    Array(sequence(first: (frontier: OrderedSet([start]), seen: Set([start]))) { level in
-        let next = OrderedSet(level.frontier.flatMap(neighbors)).subtracting(level.seen)
-        return next.isEmpty ? nil : (next, level.seen.union(next))
-    }.lazy.flatMap(\.frontier))
+func reachableNodes<Node: Hashable>(from start: Node, neighbors: @escaping (Node) -> [Node]) -> some Sequence<Node> {
+    sequence(first: (frontier: TreeSet([start]), seen: TreeSet([start]))) { level in
+        let next = TreeSet(level.frontier.flatMap(neighbors)).subtracting(level.seen)
+        return switch next.isEmpty {
+            case true: nil
+            case false: (next, level.seen.union(next))
+        }
+    }.lazy.flatMap(\.frontier)
 }
 
 func pruneInvalid(_ samples: inout [MetricSample]) {
@@ -275,7 +278,7 @@ Subtract error paths in strict four-tier order before declaring a domain error t
 |  [03]   | Unenriched host failure   | `System.Errno`, `DecodingError`, `CancellationError` | Host error already states the whole failure     |
 |  [04]   | Actionable domain failure | `*Error` struct holding `@CasePathable` `Reason`     | Callers branch on typed reasons or attach locus |
 
-Format domain error descriptions through compile-time exhaustive `switch` or `@ErrorReason` macro synthesis (`references/macros.md`), banning `Mirror(reflecting:)`:
+Format domain error descriptions through compile-time exhaustive `switch` or compile-time macro synthesis (`references/macros.md`), banning `Mirror(reflecting:)`:
 
 ```swift
 @CasePathable enum DocumentReason: Equatable, Sendable {
@@ -310,7 +313,10 @@ struct ValidationBatchError<Failure: Error & Sendable>: Error, Sendable {
         let outcomes = items.map(validate)
         let failures: [Failure] = outcomes.compactMap { switch $0 { case .failure(let error): error; case .success: nil } }
         let values: [Value] = outcomes.compactMap { switch $0 { case .success(let value): value; case .failure: nil } }
-        return failures.first.map { first -> Result<[Value], Self> in .failure(Self(first: first, remaining: Array(failures.dropFirst()))) } ?? .success(values)
+        return switch failures.first {
+            case let first?: .failure(Self(first: first, remaining: Array(failures.dropFirst())))
+            case nil: .success(values)
+        }
     }
 }
 ```

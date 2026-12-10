@@ -3,7 +3,6 @@
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
-from math import ldexp
 from types import MappingProxyType
 from typing import ClassVar, Final, override, Self, TYPE_CHECKING
 
@@ -14,7 +13,7 @@ import msgspec
 from rasm_extension.commands.operators import answered
 from rasm_extension.data._lifecycle.identity import Identity, Key
 from rasm_extension.data._lifecycle.reports import Refusal
-from rasm_extension.data._rna.descriptors import converted_value, differing, Value
+from rasm_extension.data._rna.descriptors import converted_value, Descriptor, differing, Value
 from rasm_extension.data._rna.paths import rna_definition, RnaPath, rooted, Struct
 from rasm_extension.data._rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
 from rasm_extension.nodes._desired import ItemContent, member_paths
@@ -33,20 +32,10 @@ if TYPE_CHECKING:
 
 EXR: Final = frozenset({"OPEN_EXR", "OPEN_EXR_MULTILAYER"})
 _EXTENSIONS: Final = MappingProxyType({
-    "BMP": ".bmp",
-    "IRIS": ".rgb",
-    "PNG": ".png",
-    "JPEG": ".jpg",
-    "TARGA": ".tga",
-    "TARGA_RAW": ".tga",
-    "CINEON": ".cin",
-    "DPX": ".dpx",
-    "OPEN_EXR": ".exr",
-    "OPEN_EXR_MULTILAYER": ".exr",
-    "HDR": ".hdr",
-    "TIFF": ".tif",
-    "WEBP": ".webp",
-    "AVIF": ".avif",
+    item.identifier: suffix
+    for item in Descriptor.of(bpy.types.ImageFormatSettings, ("file_format",), bpy.types.EnumProperty).prop.enum_items
+    for _, _, suffix in (item.name.removesuffix(")").partition("("),)
+    if suffix
 })
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -100,12 +89,12 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
     @classmethod
     def exr(cls, output: Output, *, layered: bool) -> Outcome[Self]:
         """Returns the EXR an output class writes, half-float DWAB for beauty and full-float ZIP for data and mattes, refusing the preview class."""
-        container = cls(media_type="MULTI_LAYER_IMAGE", file_format="OPEN_EXR_MULTILAYER") if layered else cls(media_type="IMAGE", file_format="OPEN_EXR")
+        container = partial(cls, media_type="MULTI_LAYER_IMAGE", file_format="OPEN_EXR_MULTILAYER") if layered else partial(cls, media_type="IMAGE", file_format="OPEN_EXR")
         match output:
             case Output.BEAUTY:
-                return Ok(msgspec.structs.replace(container, color_depth="16", exr_codec="DWAB"))
+                return Ok(container(color_depth="16", exr_codec="DWAB"))
             case Output.DATA | Output.MATTE:
-                return Ok(msgspec.structs.replace(container, color_depth="32", exr_codec="ZIP"))
+                return Ok(container(color_depth="32", exr_codec="ZIP"))
             case Output.PREVIEW:
                 return Error(Fault.of(Reason.OUTSIDE, "File Output class", output.name, member=", ".join(member.name for member in Output if member is not Output.PREVIEW)))
 
@@ -126,11 +115,8 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
     @contextmanager
     def held(self, settings: bpy.types.ImageFormatSettings) -> Generator[Outcome[None]]:
         """Writes the format for the scope, the whole prior struct, pointer members included, restored on exit on every path."""
-        prior: Outcome[Snapshot] = Snapshot.capture(settings, inactive=True)
         with ExitStack() as restore:
-            for snapshot in prior.to_option().to_list():
-                restore.callback(snapshot.apply, settings)
-            yield prior.bind(lambda _: self.applied(settings))
+            yield Snapshot.capture(settings, inactive=True).map(lambda prior: restore.callback(prior.apply, settings)).bind(lambda _: self.applied(settings))
 
 
 class FileItem(Settings, frozen=True, kw_only=True):
@@ -155,11 +141,15 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
     # --- [READS]
 
     @staticmethod
-    def _bound(live: bpy.types.CompositorNodeOutputFile, identity: Identity) -> tuple[Mapping[str, Mapping[str, str]], dict[str, bpy.types.NodeCompositorFileOutputItem], bpy.types.NodeInputs]:
-        """Returns stored bindings, native items by socket identifier, and node inputs, raising `TypeError` for a record `write` never stored."""
+    def _bound(live: bpy.types.CompositorNodeOutputFile, identity: Identity) -> tuple[Mapping[str, tuple[Key, str, str]], dict[str, bpy.types.NodeCompositorFileOutputItem], bpy.types.NodeInputs]:
+        """Returns the key, request, and stored name bound to each socket identifier, native items by socket identifier, and node inputs, raising `TypeError` for a record `write` never stored."""
         match live, converted_value(live.get(identity.identifier(FileItems._key), {}), Mapping[str, Mapping[str, str]], live):
             case bpy.types.CompositorNodeOutputFile(inputs=bpy.types.bpy_prop_collection() as inputs), Ok(bindings):
-                return bindings, {socket.identifier: item for item, socket in zip(live.file_output_items, inputs)}, inputs
+                return (
+                    {row["identifier"]: (key, row["request"], row["name"]) for key, row in bindings.items()},
+                    {socket.identifier: item for item, socket in zip(live.file_output_items, inputs)},
+                    inputs,
+                )
             case other:
                 raise TypeError(other)
 
@@ -171,7 +161,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
     def held(live: bpy.types.CompositorNodeOutputFile, identity: Identity) -> Mapping[Key, bpy.types.NodeCompositorFileOutputItem]:
         """Returns bound native items, omitting items removed from the native collection."""
         bindings, inventory, _ = FileItems._bound(live, identity)
-        return {key: inventory[row["identifier"]] for key, row in bindings.items() if row["identifier"] in inventory}
+        return {key: inventory[identifier] for identifier, (key, _, _) in bindings.items() if identifier in inventory}
 
     @override
     def holds(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[bool]:
@@ -179,16 +169,9 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
 
         def matched(output: bpy.types.CompositorNodeOutputFile) -> bool:
             bindings, inventory, _ = self._bound(output, identity)
-            keys = {row["identifier"]: key for key, row in bindings.items()}
-            return (
-                len(inventory) == len(self.items)
-                and tuple(keys[identifier] for identifier in inventory if identifier in keys) == tuple(self.items)
-                and all(
-                    row["request"] == wanted.name and item.name == row["name"] and not differing(item, self._members(wanted))
-                    for key, wanted in self.items.items()
-                    for row in (bindings[key],)
-                    for item in (inventory[row["identifier"]],)
-                )
+            return len(inventory) == len(self.items) and all(
+                bindings.get(identifier) == (key, wanted.name, item.name) and not differing(item, self._members(wanted))
+                for (identifier, item), (key, wanted) in zip(inventory.items(), self.items.items())
             )
 
         return _output(live).map(matched)
@@ -199,7 +182,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
         match live:
             case bpy.types.CompositorNodeOutputFile() as output:
                 bindings, inventory, _ = self._bound(output, identity)
-                return {key: row["identifier"] for key, row in bindings.items() if row["identifier"] in inventory}
+                return {key: identifier for identifier, (key, _, _) in bindings.items() if identifier in inventory}
             case _:
                 return dict[str, str]()
 
@@ -209,7 +192,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
         match live:
             case bpy.types.CompositorNodeOutputFile() as output:
                 bindings, inventory, inputs = self._bound(output, identity)
-                _, matched = matched_items(inventory, {row["identifier"]: (key, row["request"]) for key, row in bindings.items()}, ((key, wanted.name) for key, wanted in self.items.items()))
+                _, matched = matched_items(inventory, {identifier: row[:2] for identifier, row in bindings.items()}, ((key, wanted.name) for key, wanted in self.items.items()))
                 outputs: bpy.types.NodeOutputs = output.outputs
                 positions = (*matched, *(socket.identifier for socket in inputs if socket.identifier not in inventory and socket.enabled))
                 return {
@@ -227,31 +210,30 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
 
         def written(output: bpy.types.CompositorNodeOutputFile) -> Outcome[None]:
             bindings, inventory, inputs = self._bound(output, identity)
-            removed, matched = matched_items(inventory, {row["identifier"]: (key, row["request"]) for key, row in bindings.items()}, ((key, wanted.name) for key, wanted in self.items.items()))
+            removed, matched = matched_items(inventory, {identifier: row[:2] for identifier, row in bindings.items()}, ((key, wanted.name) for key, wanted in self.items.items()))
             names = {identifier: inventory[identifier].name for identifier in matched if identifier is not None}
+            items = output.file_output_items
             kept: dict[Key, dict[str, str]] = {}
-            desired: list[str] = []
             answers: list[Outcome[None]] = []
-            refused = partial(Fault.of, Refusal.REFUSED, output)
             try:
                 for index in reversed(removed):
-                    output.file_output_items.remove(output.file_output_items[index])
+                    items.remove(items[index])
                 for (key, wanted), retained in zip(self.items.items(), matched):
-                    item = output.file_output_items[names[retained]] if retained is not None else output.file_output_items.new(wanted.socket_type, wanted.name)
-                    identifier = retained if retained is not None else inputs[len(output.file_output_items) - 1].identifier
-                    if retained is not None and item.name != bindings[key]["name"]:
-                        item.name = wanted.name
+                    match retained:
+                        case None:
+                            item = items.new(wanted.socket_type, wanted.name)
+                            identifier = inputs[len(items) - 1].identifier
+                        case identifier:
+                            item = items[names[identifier]]
+                            if bindings[identifier] != (key, wanted.name, item.name):
+                                item.name = wanted.name
                     kept[key] = {"request": wanted.name, "identifier": identifier, "name": item.name}
-                    desired.append(identifier)
-                    answers.append(assigned(item, {path: value for path, value in self._members(wanted).items() if retained is not None or path != ("socket_type",)}))
-                current = (*(identifier for identifier in inventory if identifier in names), *(identifier for identifier, retained in zip(desired, matched) if retained is None))
-                ordered_items(current, desired, output.file_output_items.move)
-            except (RuntimeError, TypeError, ValueError) as error:
-                return accumulated((*answers, Error(refused(error)))).map(lambda _: None)
-            try:
+                    answers.append(assigned(item, self._members(wanted)))
+                desired = tuple(row["identifier"] for row in kept.values())
+                ordered_items(dict.fromkeys((*(identifier for identifier in inventory if identifier in names), *desired)), desired, items.move)
                 output[identity.identifier(self._key)] = kept
-            except (KeyError, TypeError, ValueError) as error:
-                answers.append(Error(refused(error)))
+            except (KeyError, RuntimeError, TypeError, ValueError) as error:
+                answers.append(Error(Fault.of(Refusal.REFUSED, output, error)))
             return accumulated(answers).map(lambda _: None)
 
         return _output(live).bind(written)
@@ -269,13 +251,12 @@ def format_member(struct: type[Struct]) -> Option[str]:
 
 def storage_depth(settings: bpy.types.ImageFormatSettings) -> Option[Depth]:
     """Returns the depth storing the format's bits, the float type of a linear format and else the integer one, Nothing for packed 10-bit and 12-bit files."""
-    held = sorted((depth for depth in Depth if depth.bits == int(settings.color_depth)), reverse=settings.has_linear_colorspace)
-    return option.of_optional(next(iter(held), None))
+    return option.of_optional(min((depth for depth in Depth if depth.bits == int(settings.color_depth)), key=lambda depth: -depth if settings.has_linear_colorspace else depth, default=None))
 
 
 def code_step(settings: bpy.types.ImageFormatSettings) -> float:
     """Returns the value between adjacent integer codes the format stores, 0 for a linear format, which stores floats."""
-    return 0.0 if settings.has_linear_colorspace else 1.0 / (ldexp(1.0, int(settings.color_depth)) - 1)
+    return 0.0 if settings.has_linear_colorspace else 1.0 / ((1 << int(settings.color_depth)) - 1)
 
 
 def rounds_straight(settings: bpy.types.ImageFormatSettings) -> bool:
@@ -284,8 +265,8 @@ def rounds_straight(settings: bpy.types.ImageFormatSettings) -> bool:
 
 
 def extension(settings: bpy.types.ImageFormatSettings) -> Option[str]:
-    """Returns the still suffix a format writes, `.jp2` or `.j2c` by JPEG2000 codec, which only the scene's `RenderSettings.file_extension` states."""
-    return option.of_optional({"JP2": ".jp2", "J2K": ".j2c"}.get(settings.jpeg2k_codec) if settings.file_format == "JPEG2000" else _EXTENSIONS.get(settings.file_format))
+    """Returns the still suffix the host's name of a format states, `.j2c` for a JPEG2000 codestream, Nothing for a movie format."""
+    return option.of_optional(".j2c" if (settings.file_format, settings.jpeg2k_codec) == ("JPEG2000", "J2K") else _EXTENSIONS.get(settings.file_format))
 
 
 def image_formats(scene: bpy.types.Scene) -> tuple[bpy.types.ImageFormatSettings, ...]:
@@ -298,8 +279,7 @@ def image_formats(scene: bpy.types.Scene) -> tuple[bpy.types.ImageFormatSettings
     )
     return (
         scene.render.image_settings,
-        *(held for node in nodes for held in option.of_optional(node.format).to_list()),
-        *(held for node in nodes for item in node.file_output_items if item.override_node_format for held in option.of_optional(item.format).to_list()),
+        *(held for held in (*(node.format for node in nodes), *(item.format for node in nodes for item in node.file_output_items if item.override_node_format)) if held is not None),
     )
 
 

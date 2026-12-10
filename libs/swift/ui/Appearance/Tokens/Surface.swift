@@ -1,6 +1,6 @@
-import AppKit
+private import AppKit
 public import Foundation
-import Observation
+public import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,13 +41,37 @@ public enum TrackMaterial: String, CaseIterable, Codable, Hashable, Sendable {
     }
 }
 
+public enum NotchState: Hashable, Sendable {
+    case compact
+    case expanded
+}
+
+public enum SurfaceInteractivity: Hashable, Sendable {
+    case automatic
+    case interactive
+    case passive
+
+    func isInteractive(in configuration: SurfaceConfiguration, isEnabled: Bool) -> Bool {
+        switch (self, isEnabled) {
+            case (_, false), (.passive, true): false
+            case (.automatic, true): configuration.interactiveGlassByDefault
+            case (.interactive, true): true
+        }
+    }
+}
+
+public enum FieldFocusState: Hashable, Sendable {
+    case unfocused
+    case focused
+}
+
 public enum SurfaceTier: Hashable, Sendable {
     case panel
     case clearPanel
-    case notchBezel(expanded: Bool)
-    case control(isInteractive: Bool = true)
-    case field(isFocused: Bool = false)
-    case accent(Color)
+    case notchBezel(NotchState)
+    case control(interactivity: SurfaceInteractivity = .automatic)
+    case field(focus: FieldFocusState = .unfocused)
+    case accent(AdaptiveColor? = nil)
     case selection(strength: SelectionStrength)
     case track(TrackMaterial = .regular)
     case opaque(Palette.Role = .surface)
@@ -122,6 +146,8 @@ public final class SystemAccentObserver {
 private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     let tier: SurfaceTier
     let outline: Outline
@@ -133,32 +159,37 @@ private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
                     (.regular, nil, 0.0, nil)
                 case .clearPanel:
                     (.clear, AnyShapeStyle(theme.colors.scrim), 0.0, nil)
-                case .notchBezel(let expanded):
-                    expanded
-                        ? (
-                            .clear.tint(Color.black.opacity(0.65)),
-                            AnyShapeStyle(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .black.opacity(0.85), location: 0.0),
-                                        .init(color: .black.opacity(0.60), location: 0.45),
-                                        .init(color: .black.opacity(0.35), location: 0.8),
-                                        .init(color: .clear, location: 1.0),
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom,
-                                )
-                            ),
-                            0.0,
-                            nil,
-                        )
-                        : (.identity, AnyShapeStyle(Color.black), 0.0, nil)
-                case .control(let isInteractive):
-                    (.regular.interactive(isEnabled && isInteractive), nil, 0.0, nil)
-                case .field(let isFocused):
-                    (.regular.interactive(isEnabled), nil, isFocused ? 2.0 : 0.0, nil)
+                case .notchBezel(.compact):
+                    (.identity, AnyShapeStyle(SwiftUI.Color.black), 0.0, nil)
+                case .notchBezel(.expanded):
+                    (
+                        .clear.tint(SwiftUI.Color.black.opacity(0.65)),
+                        AnyShapeStyle(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .black.opacity(0.85), location: 0.0),
+                                    .init(color: .black.opacity(0.60), location: 0.45),
+                                    .init(color: .black.opacity(0.35), location: 0.8),
+                                    .init(color: .clear, location: 1.0),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom,
+                            )
+                        ),
+                        0.0,
+                        nil,
+                    )
+                case .control(let interactivity):
+                    (.regular.interactive(interactivity.isInteractive(in: theme.surface, isEnabled: isEnabled)), nil, 0.0, nil)
+                case .field(let focus):
+                    (
+                        .regular.interactive(SurfaceInteractivity.automatic.isInteractive(in: theme.surface, isEnabled: isEnabled)),
+                        nil,
+                        focus == .focused ? 2.0 : 0.0,
+                        nil,
+                    )
                 case .accent(let tint):
-                    (.clear.tint(tint), nil, 0.0, nil)
+                    (.clear.tint((tint ?? theme.colors.accent).color(for: colorScheme, contrast: contrast).swiftUIColor), nil, 0.0, nil)
                 case .selection(let strength):
                     (.identity, AnyShapeStyle(theme.colors[strength.wash]), 0.0, .borderSubtle)
                 case .track(let material):

@@ -7,7 +7,7 @@ package import Errors
 package import Foundation
 import Host
 import IOKit.hidsystem
-import PrivateSPI.TCC
+internal import PrivateSPI.TCC
 import Processes
 package import System
 import Trust
@@ -28,7 +28,7 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
                 switch access {
                     case .granted: .granted
                     case .denied: restricted ? .restricted : .denied
-                    default: restricted ? .restricted : .notDetermined
+                    case .unknown: restricted ? .restricted : .notDetermined
                 }
         }
     }
@@ -66,7 +66,7 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
 
     private var descriptor:
         (
-            service: @Sendable () -> CFString?,
+            service: TCCService,
             anchor: String,
             publicStatus: (@Sendable () -> Bool?)?,
             request: (@Sendable () -> Bool)?,
@@ -75,43 +75,43 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         switch self {
             case .accessibility:
                 (
-                    { rasm_tcc_service_key_accessibility_get() },
+                    .accessibility,
                     "Privacy_Accessibility",
                     { AXIsProcessTrusted() ? true : nil },
                     { unsafe AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) },
                 )
             case .screenCapture:
                 (
-                    { rasm_tcc_service_key_screen_capture_get() },
+                    .screenCapture,
                     "Privacy_ScreenCapture",
                     { CGPreflightScreenCaptureAccess() ? true : nil },
                     CGRequestScreenCaptureAccess,
                 )
             case .postEvent:
                 (
-                    { rasm_tcc_service_key_post_event_get() },
+                    .postEvent,
                     "Privacy_Accessibility",
                     { Self.hidStatus(kIOHIDRequestTypePostEvent) },
                     { IOHIDRequestAccess(kIOHIDRequestTypePostEvent) },
                 )
             case .listenEvent:
                 (
-                    { rasm_tcc_service_key_listen_event_get() },
+                    .listenEvent,
                     "Privacy_ListenEvent",
                     { Self.hidStatus(kIOHIDRequestTypeListenEvent) },
                     { IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) },
                 )
-            case .appleEvents: ({ rasm_tcc_service_key_apple_events_get() }, "Privacy_Automation", nil, nil)
-            case .camera: ({ rasm_tcc_service_key_camera_get() }, "Privacy_Camera", nil, nil)
-            case .microphone: ({ rasm_tcc_service_key_microphone_get() }, "Privacy_Microphone", nil, nil)
-            case .pasteboard: ({ rasm_tcc_service_key_pasteboard_get() }, "Privacy_Pasteboard", nil, nil)
-            case .developerTool: ({ rasm_tcc_service_key_developer_tool_get() }, "Privacy_DevTools", nil, nil)
-            case .fullDiskAccess: ({ rasm_tcc_service_key_system_policy_all_files_get() }, "Privacy_AllFiles", nil, nil)
-            case .desktopFolder: ({ rasm_tcc_service_key_system_policy_desktop_folder_get() }, "Privacy_FilesAndFolders", nil, nil)
-            case .documentsFolder: ({ rasm_tcc_service_key_system_policy_documents_folder_get() }, "Privacy_FilesAndFolders", nil, nil)
-            case .downloadsFolder: ({ rasm_tcc_service_key_system_policy_downloads_folder_get() }, "Privacy_FilesAndFolders", nil, nil)
-            case .networkVolumes: ({ rasm_tcc_service_key_system_policy_network_volumes_get() }, "Privacy_FilesAndFolders", nil, nil)
-            case .removableVolumes: ({ rasm_tcc_service_key_system_policy_removable_volumes_get() }, "Privacy_FilesAndFolders", nil, nil)
+            case .appleEvents: (.appleEvents, "Privacy_Automation", nil, nil)
+            case .camera: (.camera, "Privacy_Camera", nil, nil)
+            case .microphone: (.microphone, "Privacy_Microphone", nil, nil)
+            case .pasteboard: (.pasteboard, "Privacy_Pasteboard", nil, nil)
+            case .developerTool: (.developerTool, "Privacy_DevTools", nil, nil)
+            case .fullDiskAccess: (.allFiles, "Privacy_AllFiles", nil, nil)
+            case .desktopFolder: (.desktopFolder, "Privacy_FilesAndFolders", nil, nil)
+            case .documentsFolder: (.documentsFolder, "Privacy_FilesAndFolders", nil, nil)
+            case .downloadsFolder: (.downloadsFolder, "Privacy_FilesAndFolders", nil, nil)
+            case .networkVolumes: (.networkVolumes, "Privacy_FilesAndFolders", nil, nil)
+            case .removableVolumes: (.removableVolumes, "Privacy_FilesAndFolders", nil, nil)
         }
     }
 
@@ -128,7 +128,7 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
     }
 
     package var isRestricted: Bool {
-        descriptor.service().map(rasm_tcc_restricted_check) ?? false
+        rasm_tcc_restricted_check(descriptor.service)
     }
 
     package var status: Status {
@@ -137,21 +137,15 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
             return outcome ? .granted : (isRestricted ? .restricted : .denied)
         }
         let restricted = isRestricted
-        let preflight = current.service().map { service in Status(rasm_tcc_preflight_check(service), restricted: restricted) }
-        return switch (self, preflight, restricted) {
-            case (.accessibility, .granted, true): .restricted
-            case (.accessibility, .granted, false): .denied
-            case (_, let resolved?, _): resolved
-            case (_, nil, true): .restricted
-            case (_, nil, false): .notDetermined
+        let resolved = Status(rasm_tcc_preflight_check(current.service), restricted: restricted)
+        return switch (self, resolved) {
+            case (.accessibility, .granted): restricted ? .restricted : .denied
+            case (_, let resolved): resolved
         }
     }
 
     package func status(for auditToken: audit_token_t) -> Status {
-        let restricted = isRestricted
-        return descriptor.service().map { service in
-            Status(rasm_tcc_audit_token_preflight_check(service, AuditToken(val: auditToken.val)), restricted: restricted)
-        } ?? (restricted ? .restricted : .notDetermined)
+        Status(rasm_tcc_audit_token_preflight_check(descriptor.service, auditToken), restricted: isRestricted)
     }
 
     package var missing: PrivacyError? {
@@ -168,23 +162,10 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
     }
 
     private func notificationName() throws(PrivacyError) -> String {
-        guard let service = descriptor.service() else {
+        guard let name = rasm_tcc_service_notification_name_copy(descriptor.service) as String?, !name.isEmpty else {
             throw PrivacyError(subject: rawValue, reason: .notificationUnavailable)
         }
-        var required = 0
-        guard unsafe rasm_tcc_service_notification_name_read(service, nil, 0, &required) == .ok, required > 0 else {
-            throw PrivacyError(subject: rawValue, reason: .notificationUnavailable)
-        }
-        var buffer = [UInt8](repeating: 0, count: required + 1)
-        var written = 0
-        let status = buffer.withUnsafeMutableBytes { raw in
-            unsafe rasm_tcc_service_notification_name_read(service, raw.baseAddress?.assumingMemoryBound(to: CChar.self), raw.count, &written)
-        }
-        let bytes = buffer.prefix(written).prefix { byte in byte != 0 }
-        guard status == .ok, written == required, let decoded = String(validating: bytes, as: UTF8.self), !decoded.isEmpty else {
-            throw PrivacyError(subject: rawValue, reason: .notificationUnavailable)
-        }
-        return decoded
+        return name
     }
 
     // --- [REQUESTS]
@@ -208,12 +189,18 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         let requested = Set(permissions)
         let tracked = allCases.filter(requested.contains)
         let names = try tracked.map { permission throws(PrivacyError) -> String in try permission.notificationName() }
-        let wakes = try Result { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
-            .mapError { status in PrivacyError(subject: String(describing: Self.self), reason: .notify(status)) }
-            .get()
+        let wakes = try observeNotifications(names)
         let snapshot: @Sendable () -> [Self: Status] = {
             Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status) })
         }
         return chain([snapshot()].async, wakes.map { _ in snapshot() }).removeDuplicates()
+    }
+
+    private static func observeNotifications(_ names: [String]) throws(PrivacyError) -> AsyncStream<Void> {
+        do throws(NotifyStatus) {
+            return try DarwinNotification.observe(names)
+        } catch {
+            throw PrivacyError(subject: String(describing: Self.self), reason: .notify(error))
+        }
     }
 }

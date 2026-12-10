@@ -1,9 +1,9 @@
-import AppKit
-import CustomDump
-import Interaction
-import KeyLayout
-import SwiftUI
-import Testing
+internal import AppKit
+internal import CustomDump
+internal import Interaction
+internal import KeyLayout
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -110,7 +110,7 @@ struct CommandsTests {
         #expect(firstPress)
         #expect(!duplicatePress)
         expectNoDifference(keys.keyCodes, [leftCode])
-        expectNoDifference(keys.rawKey(for: leftCode), homeCode)
+        expectNoDifference(keys.hardwareKey(for: leftCode), homeCode)
         keys.release(homeCode)
         #expect(keys.isEmpty)
     }

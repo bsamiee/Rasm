@@ -1,0 +1,80 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-documents"
+edition.workspace = true
+description       = "Architectural PDF, typeset report and workbook benchmarks"
+publish           = false
+autobenches       = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+[[bench]]
+name    = "pdf"
+path    = "pdf_bench.rs"
+harness = false
+
+[[bench]]
+name    = "typst"
+path    = "typst_bench.rs"
+harness = false
+
+[[bench]]
+name    = "workbooks"
+path    = "workbooks_bench.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+rasm-bench           = { path = "../../../support/rust/bench" }
+rasm-pdf             = { workspace = true }
+rasm-typst           = { workspace = true }
+rasm-workbooks       = { workspace = true }
+rasm-drawing         = { workspace = true }
+criterion            = { workspace = true }
+clap                 = { workspace = true }
+calamine             = { workspace = true }
+color                = { workspace = true }
+comemo               = "0.5.1"
+fontdb               = { workspace = true }
+indexmap             = { workspace = true }
+itertools            = { workspace = true }
+jiff                 = { workspace = true }
+krilla               = { workspace = true }
+kurbo                = { workspace = true }
+linesweeper          = { workspace = true }
+lopdf                = { workspace = true }
+nonempty-collections = { workspace = true }
+pdf_oxide            = { workspace = true }
+rand                 = { workspace = true }
+rayon                = { workspace = true }
+rust_xlsxwriter      = { workspace = true, features = ["constant_memory"] }
+typed_floats         = { workspace = true }
+typst                = { workspace = true }
+typst-bundle         = { workspace = true }
+typst-kit            = { workspace = true, features = ["embedded-fonts"] }
+typst-layout         = { workspace = true }
+umya-spreadsheet     = { workspace = true }
+uom                  = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

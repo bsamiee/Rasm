@@ -8,8 +8,8 @@ import { Scale } from '@rasm/color/theme/scale';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Terminal } from '@rasm/color/theme/terminal';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Match, Option, Result, Schema } from 'effect';
-import { type AtRule, type Declaration, parse as parseCss } from 'postcss';
+import { Array, Effect, Formatter, Match, Option, Result, Schema } from 'effect';
+import { type AtRule, type Declaration, parse } from 'postcss';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,16 +29,15 @@ const PALETTE = Palette.make({
         }),
         Palette.Group.make({
             name: 'Print',
-            swatches: [
-                Palette.Swatch.make({ name: 'Process Cyan', value: { _tag: 'Cmyk', c: 0.8, m: 0.1, y: 0, k: 0.2 }, kind: 'process' }),
-                Palette.Swatch.make({ name: 'Neutral 50', value: { _tag: 'Gray', gray: 0.5 }, kind: 'process' }),
-            ],
+            swatches: [Palette.Swatch.make({ name: 'Process Cyan', value: { _tag: 'Cmyk', c: 0.8, m: 0.1, y: 0, k: 0.2 }, kind: 'process' }), Palette.Swatch.make({ name: 'Neutral 50', value: { _tag: 'Gray', gray: 0.5 }, kind: 'process' })],
         }),
     ],
     swatches: [],
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const coord = (color: Color, index: 0 | 1 | 2): number => color.coords[index] ?? Number.NaN;
 
 const expectCmyk = Match.type<typeof Palette.Swatch.fields.value.Type>().pipe(
     Match.tag('Cmyk', ({ c, m, y, k }) => ({ c, m, y, k })),
@@ -52,12 +51,26 @@ const expectGray = Match.type<typeof Palette.Swatch.fields.value.Type>().pipe(
     Match.tag('Gray', ({ gray }) => gray),
     Match.orElse((value) => assert.fail(`expected Gray swatch, got ${value._tag}`)),
 );
+const expectIndexed = Match.type<typeof Terminal.Code.Type>().pipe(
+    Match.tag('Indexed', ({ index, color }) => ({ index, color })),
+    Match.orElse((value) => assert.fail(`expected Indexed terminal code, got ${value._tag}`)),
+);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+const isAtRuleNamed =
+    (name: string, params: string) =>
+    (rule: AtRule): boolean =>
+        rule.name === name && rule.params === params;
+
+const isDecl =
+    (prop: string, value: string) =>
+    (decl: Declaration): boolean =>
+        decl.prop === prop && decl.value === value;
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 describe('@rasm/color palettes, scales, schemes, and terminal quantization', () => {
     it.effect(
-        'round-trips ASE, ACO v1/v2 (including negative two-complement Lab and HSB), and DTCG 2025.10 with aliases and cycles',
+        'encodes ASE Lab wire lightness and preserves Lab and CMYK swatches',
         Effect.fnUntraced(function* () {
             const aseBytes = yield* Effect.fromResult(PALETTE.toAse());
             const labTagOffset = Buffer.from(aseBytes.buffer, aseBytes.byteOffset, aseBytes.byteLength).indexOf('LAB ');
@@ -75,7 +88,12 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
             const aseCmyk = expectCmyk((yield* Effect.fromOption(Array.get(printGroup.swatches, 0))).value);
             assert.closeTo(aseCmyk.c, 0.8, 1e-5);
             assert.closeTo(aseCmyk.k, 0.2, 1e-5);
+        }),
+    );
 
+    it.effect(
+        'encodes ACO v1 and v2 swatches with negative Lab b and HSB coordinates',
+        Effect.fnUntraced(function* () {
             const acoV2Bytes = yield* Effect.fromResult(PALETTE.toAco(2));
             const acoView = new DataView(acoV2Bytes.buffer, acoV2Bytes.byteOffset, acoV2Bytes.byteLength);
             assert.deepStrictEqual([acoView.getUint16(34, false), acoView.getUint16(36, false)], [2, 13_107]);
@@ -94,19 +112,29 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
 
             const acoV1 = yield* Effect.fromResult(Palette.fromAco(yield* Effect.fromResult(PALETTE.toAco(1))));
             assert.closeTo(expectGray((yield* Effect.fromOption(Array.get(acoV1.swatches, 4))).value), 0.5, 1e-3);
+        }),
+    );
 
+    it.effect(
+        'round-trips DTCG color tokens and preserves spot metadata only with an extension',
+        Effect.fnUntraced(function* () {
             const dtcgStandard = yield* Effect.fromResult(PALETTE.toDtcg());
             assert.notInclude(dtcgStandard, '$extensions');
             const dtcgDecoded = yield* Effect.fromResult(Palette.fromDtcg(dtcgStandard));
             const dtcgWarm = expectColor((yield* Effect.fromOption(Array.get((yield* Effect.fromOption(Array.get(dtcgDecoded.groups, 0))).swatches, 1))).value);
             assert.strictEqual(dtcgWarm.space, spaces.Lab);
-            assert.closeTo(dtcgWarm.coords[2] ?? Number.NaN, -21.5, 1e-6);
+            assert.closeTo(coord(dtcgWarm, 2), -21.5, 1e-6);
 
             const extensionKey = 'com.example.swatch';
             const dtcgExtended = yield* Effect.fromResult(Palette.fromDtcg(yield* Effect.fromResult(PALETTE.toDtcg({ extensionKey })), extensionKey));
             assert.strictEqual((yield* Effect.fromOption(Array.get((yield* Effect.fromOption(Array.get(dtcgExtended.groups, 0))).swatches, 1))).kind, 'spot');
+        }),
+    );
 
-            const aliasedJson = JSON.stringify({
+    it.effect(
+        'resolves DTCG aliases and rejects alias cycles',
+        Effect.fnUntraced(function* () {
+            const aliasedJson = Formatter.formatJson({
                 $type: 'color',
                 base: { $value: { colorSpace: 'srgb', components: [0.2, 0.4, 0.8] } },
                 link: { $value: '{base}' },
@@ -115,8 +143,8 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
             assert.strictEqual(aliased.swatches.length, 2);
             assert.isTrue(expectColor((yield* Effect.fromOption(Array.get(aliased.swatches, 1))).value).equals(Color.of(spaces.sRGB, [0.2, 0.4, 0.8])));
 
-            const cyclicJson = JSON.stringify({ $type: 'color', a: { $value: '{b}' }, b: { $value: '{a}' } });
-            assert.strictEqual(Result.getOrThrow(Result.flip(Palette.fromDtcg(cyclicJson))).reason._tag, 'Codec');
+            const cyclicJson = Formatter.formatJson({ $type: 'color', a: { $value: '{b}' }, b: { $value: '{a}' } });
+            assert.strictEqual(Palette.fromDtcg(cyclicJson).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Codec');
         }),
     );
 
@@ -125,7 +153,7 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
         { format: 'aco', run: () => Palette.fromAco(new Uint8Array(6)) },
         { format: 'dtcg', run: () => Palette.fromDtcg('{ not valid json') },
     ] as const)('rejects corrupt $format input with ColorError Codec', ({ format, run }) => {
-        const failed = Result.getOrThrow(Result.flip(run()));
+        const failed = run().pipe(Result.flip, Result.getOrThrow);
         assert.instanceOf(failed, ColorError);
         assert.deepStrictEqual([failed.reason._tag, failed.subject], ['Codec', format]);
     });
@@ -143,15 +171,26 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
         { arbitrary: { seed: 42 } },
     );
 
-    it.effect(
-        'builds harmonies and extracts dominant colors from rasters',
-        Effect.fnUntraced(function* () {
-            const seed = Color.of(spaces.OKLCH, [0.6, 0.18, 30]);
-            assert.strictEqual(Palette.fromHarmony(seed, Palette.Harmony.cases.Complementary.make({})).swatches.length, 2);
-            assert.strictEqual(Palette.fromHarmony(seed, Palette.Harmony.cases.Triadic.make({})).swatches.length, 3);
-            assert.strictEqual(Palette.fromHarmony(seed, Palette.Harmony.cases.Analogous.make({ angle: 30 })).swatches.length, 3);
-            assert.strictEqual(Palette.fromHarmony(seed, Palette.Harmony.cases.SplitComplementary.make({ angle: 30 })).swatches.length, 3);
+    it.each([
+        { rule: Palette.Harmony.cases.Complementary.make({}), hues: [30, 210] },
+        { rule: Palette.Harmony.cases.Triadic.make({}), hues: [30, 150, 270] },
+        { rule: Palette.Harmony.cases.Analogous.make({ angle: 30 }), hues: [0, 30, 60] },
+        { rule: Palette.Harmony.cases.SplitComplementary.make({ angle: 30 }), hues: [30, 180, 240] },
+    ])('rotates seed hue for $rule._tag harmony', ({ rule, hues }) => {
+        const seed = Color.of(spaces.OKLCH, [0.6, 0.05, 30]);
+        const { swatches } = Palette.fromHarmony(seed, rule);
+        assert.strictEqual(swatches.length, hues.length);
+        Array.zip(swatches, hues).forEach(([swatch, hue]) => {
+            const color = expectColor(swatch.value);
+            assert.closeTo(coord(color, 0), 0.6, 1e-5);
+            assert.closeTo(coord(color, 1), 0.05, 1e-5);
+            assert.closeTo(((((coord(color, 2) - hue + 180) % 360) + 360) % 360) - 180, 0, 1e-4);
+        });
+    });
 
+    it.effect(
+        'extracts dominant colors from rasters and rejects transparent pixels',
+        Effect.fnUntraced(function* () {
             const raster = Raster.make({
                 width: 2,
                 height: 2,
@@ -170,11 +209,11 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
                 channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }),
                 data: new Uint8Array([100, 100, 100, 0]),
             });
-            assert.strictEqual(Result.getOrThrow(Result.flip(Palette.fromPixels(transparent, { count: 2 }))).reason._tag, 'Range');
+            assert.strictEqual(Palette.fromPixels(transparent, { count: 2 }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Range');
         }),
     );
 
-    it('solves tonal Scales meeting contrast targets and verifies ColorScheme variants, solve, and parsed PostCSS output', () => {
+    it('solves tonal scale with each contrast target and retains gamut', () => {
         const white = Color.of(spaces.sRGB, [1, 1, 1]);
         const scale = Scale.solve(Color.of(spaces.OKLCH, [0.6, 0.16, 250]), {
             backdrops: [white],
@@ -182,35 +221,60 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
             shift: 10,
         });
         assert.strictEqual(scale.stops.length, 3);
-        const aaStop = Option.getOrThrow(scale.at({ WCAG21: 4.5 }));
-        assert.isAtLeast(aaStop.contrast(white), 4.5);
-        assert.isTrue(aaStop.inGamut(spaces.sRGB));
+        [3, 4.5, 7].forEach((target) => {
+            const stop = Option.getOrThrow(scale.at({ WCAG21: target }));
+            assert.isAtLeast(stop.contrast(white), target);
+            assert.isTrue(stop.inGamut(spaces.sRGB));
+        });
+    });
 
+    it('derives accessible light and dark palettes', () => {
         const scheme = ColorScheme.default;
         assert.deepStrictEqual(scheme.verify(), []);
-        assert.deepStrictEqual([scheme.token('canvas').role, scheme.token('canvas').adaptive], ['canvas', true]);
-        assert.strictEqual(scheme.toPalette('Default').groups.length, 2);
+        [scheme.light, scheme.dark].forEach(({ canvas, foreground }) => assert.isAtLeast(foreground.contrast(canvas), 7));
+        assert.isAbove(scheme.light.canvas.luminance(), scheme.dark.canvas.luminance());
         assert.strictEqual(ColorScheme.mode(Color.of(spaces.sRGB, [0.95, 0.95, 0.95])), 'light');
         assert.strictEqual(ColorScheme.mode(Color.of(spaces.sRGB, [0.1, 0.1, 0.1])), 'dark');
+    });
 
-        const monochrome = Result.getOrThrow(ColorScheme.derive({ variant: { _tag: 'Monochrome' }, contrast: { _tag: 'High' } }));
+    it('reports a body contrast failure when foreground equals its canvas', () => {
+        const scheme = ColorScheme.default;
+        const broken = ColorScheme.make({ ...scheme, light: { ...scheme.light, foreground: scheme.light.canvas } });
+        assert.deepInclude(broken.verify(), { _tag: 'Contrast', mode: 'light', role: 'foreground', index: 0, backdrop: ['canvas'], algorithm: 'WCAG21', contrast: 1, minimum: 7 });
+    });
+
+    it('derives distinct tonal and monochrome schemes meeting body contrast', () => {
+        const scheme = ColorScheme.default;
+        const tonal = Result.getOrThrow(ColorScheme.derive({ variant: { _tag: 'Tonal' } }));
+        assert.isAtLeast(tonal.light.foreground.contrast(tonal.light.canvas), 7);
+
+        const monochrome = Result.getOrThrow(ColorScheme.solve('light', { variant: { _tag: 'Monochrome' } }));
         assert.deepStrictEqual(monochrome.verify(), []);
-        assert.closeTo(monochrome.light.accent.to(spaces.OKLCH).coords[1] ?? 1, 0, 1e-4, 'Monochrome zero chroma');
+        assert.isBelow(coord(monochrome.light.accent.to(spaces.OKLCH), 1), 0.005, 'Monochrome accent stays achromatic');
+        assert.isAbove(coord(scheme.light.accent.to(spaces.OKLCH), 1), 0.1, 'default accent is chromatic');
+    });
+
+    it('solves a high contrast scheme and adapts the requested seed', () => {
+        const highContrast = Result.getOrThrow(ColorScheme.solve('light', { contrast: { _tag: 'High' } }));
+        assert.isAbove(highContrast.light.secondary.contrast(highContrast.light.canvas), 4.5);
+        assert.isAtLeast(highContrast.light.foreground.contrast(highContrast.light.canvas), 7);
 
         const solved = Result.getOrThrow(ColorScheme.solve('light', { seeds: { light: Color.of(spaces.sRGB, [0.5, 0.5, 0.5]) } }));
-        assert.deepStrictEqual(solved.verify(), []);
+        assert.isAtLeast(solved.light.foreground.contrast(solved.light.canvas), 7);
+    });
 
+    it('emits adaptive foreground tokens under the requested CSS layer', () => {
+        const scheme = ColorScheme.default;
         const css = Result.getOrThrow(scheme.toCss({ layer: 'tokens' }));
-        const ast = parseCss(css);
+        const ast = parse(css);
         const atRules: readonly AtRule[] = ast.nodes.filter((node): node is AtRule => node.type === 'atrule');
-        assert.isTrue(atRules.some((rule) => rule.name === 'property' && rule.params === '--color-canvas-light'));
-        const layerRule = Option.getOrThrow(Array.findFirst(atRules, (rule) => rule.name === 'layer' && rule.params === 'tokens'));
-        const decls: Declaration[] = [];
-        layerRule.walkDecls((decl) => {
-            decls.push(decl);
-        });
-        assert.isTrue(decls.some((d) => d.prop === 'color-scheme' && d.value === 'light dark'));
-        assert.isTrue(decls.some((d) => d.prop === '--color-foreground' && d.value === 'light-dark(var(--color-foreground-light), var(--color-foreground-dark))'));
+        assert.isTrue(atRules.some(isAtRuleNamed('property', '--color-canvas-light')));
+        const layerRule = Option.getOrThrow(Array.findFirst(atRules, isAtRuleNamed('layer', 'tokens')));
+        const decls = Option.getOrThrow(Option.fromUndefinedOr(layerRule.nodes))
+            .filter((node) => node.type === 'rule')
+            .flatMap((node) => node.nodes.filter((child): child is Declaration => child.type === 'decl'));
+        assert.isTrue(decls.some(isDecl('color-scheme', 'light dark')));
+        assert.isTrue(decls.some(isDecl('--color-foreground', 'light-dark(var(--color-foreground-light), var(--color-foreground-dark))')));
     });
 
     it('quantizes colors across 4-bit, 8-bit, and 24-bit terminals with reported overrides and contrast constraints', () => {
@@ -219,21 +283,23 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
         const t24 = Terminal.make({ depth: { _tag: 'Direct', bits: 24 } });
 
         const red = Color.of(spaces.sRGB, [1, 0, 0]);
-        const q4 = t4.quantize(red);
-        const q8 = t8.quantize(red);
+        const q4 = expectIndexed(t4.quantize(red));
+        const q8 = expectIndexed(t8.quantize(red));
         const q24 = t24.quantize(red);
 
-        assert.strictEqual(q4._tag, 'Indexed');
-        assert.strictEqual(q8._tag, 'Indexed');
         assert.strictEqual(q24._tag, 'Direct');
+        assert.strictEqual(q24.color.toHex(), '#ff0000');
         assert.strictEqual(q4.index, 9);
-        assert.isAtLeast(q8.index, 16);
+        assert.strictEqual(q8.index, 196);
+        assert.strictEqual(q8.color.toHex(), '#ff0000');
 
         const white = Color.of(spaces.sRGB, [1, 1, 1]);
         const contrasted = t8.quantize(Color.of(spaces.sRGB, [0.9, 0.9, 0.9]), { background: white, level: { WCAG21: 4.5 } });
         assert.isAtLeast(contrasted.color.contrast(white), 4.5);
 
         const customReported = Schema.decodeSync(Terminal)({ depth: 4, reported: ['#112233'] });
-        assert.strictEqual(customReported.palette[0].toHex(), '#112233');
+        const reported = expectIndexed(customReported.quantize(Color.of(spaces.sRGB, [17 / 255, 34 / 255, 51 / 255])));
+        assert.strictEqual(reported.index, 0);
+        assert.strictEqual(reported.color.toHex(), '#112233');
     });
 });

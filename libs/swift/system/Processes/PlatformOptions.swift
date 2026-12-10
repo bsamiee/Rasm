@@ -1,4 +1,4 @@
-import Darwin
+internal import Darwin
 package import Subprocess
 package import System
 

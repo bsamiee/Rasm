@@ -1,11 +1,11 @@
-import CustomDump
-import Darwin
-import Foundation
-import Subprocess
-import System
-import Testing
+internal import CustomDump
+internal import Darwin
+internal import Foundation
+internal import Subprocess
+internal import System
+internal import Testing
 
-@testable import Processes
+@testable internal import Processes
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ struct ProcessInstanceTests {
     func parsesArgumentsAndEnvironmentFromKernelProcsArgsBuffer() throws {
         var bytes = Data()
         let argc = Int32(2)
-        withUnsafeBytes(of: argc) { raw in unsafe bytes.append(contentsOf: raw) }
+        withUnsafeBytes(of: argc) { buffer in unsafe bytes.append(contentsOf: buffer) }
         let executable = Array("/usr/bin/env\0".utf8)
         bytes.append(contentsOf: executable)
         let alignedPadding = MemoryLayout<user_addr_t>.size - (executable.count % MemoryLayout<user_addr_t>.size)
@@ -107,6 +107,13 @@ struct ProcessInstanceTests {
         }
     }
 
+    @Test
+    func queriesTypedKernelInformationForTheCurrentProcess() throws {
+        let instance = try ProcessInstance.current()
+        let record = try information(of: instance.pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self)
+        expectNoDifference(record.pbsi_pid, UInt32(getpid()))
+    }
+
     private static let crashReportCases: [(ProcessExit, Bool?)] = [
         (.exited(.signaled(SIGSEGV), detail: []), true),
         (.exited(.signaled(SIGABRT), detail: []), true),
@@ -115,6 +122,9 @@ struct ProcessInstanceTests {
         (.exited(.signaled(SIGKILL), detail: []), false),
         (.exited(.exited(0), detail: [.codeSigning]), true),
         (.statusWithheld(detail: []), nil),
+        (.unobserved(.exited(3)), false),
+        (.unobserved(.signaled(SIGSEGV)), true),
+        (.unobserved(.signaled(SIGTERM)), nil),
     ]
 
     @Test(arguments: crashReportCases)

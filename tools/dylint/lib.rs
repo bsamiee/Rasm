@@ -1,4 +1,4 @@
-#![feature(const_default, const_trait_impl, default_field_values, deref_patterns, gen_blocks, rustc_private, try_blocks)]
+#![feature(const_default, const_trait_impl, default_field_values, deref_patterns, gen_blocks, iter_next_chunk, rustc_private, try_blocks)]
 
 extern crate rustc_abi;
 extern crate rustc_ast;

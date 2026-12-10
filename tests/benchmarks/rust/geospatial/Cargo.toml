@@ -1,0 +1,75 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-geospatial"
+edition.workspace = true
+description       = "Annual solar exposure, weather and coordinate transformation benchmarks"
+publish           = false
+autobenches       = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+[[bench]]
+name    = "solar_geometry"
+path    = "solar_geometry.rs"
+harness = false
+
+[[bench]]
+name    = "site"
+path    = "site.rs"
+harness = false
+
+[[bench]]
+name    = "weather"
+path    = "weather.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+[[bench]]
+name    = "paired"
+path    = "paired.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+criterion           = { workspace = true }
+geo-types           = { workspace = true }
+itertools           = { workspace = true }
+jiff                = { workspace = true }
+nalgebra            = { workspace = true }
+ndarray             = { workspace = true }
+parry3d-f64          = { workspace = true }
+rasm-bench          = { path = "../../../support/rust/bench" }
+rasm-proximity      = { workspace = true }
+rasm-site           = { workspace = true }
+rasm-solar-geometry = { workspace = true, features = ["proximity"] }
+rasm-weather        = { workspace = true }
+thermalcomfort      = { workspace = true }
+thiserror           = { workspace = true }
+typed_floats        = { workspace = true }
+uom                 = { workspace = true }
+
+[dev-dependencies]
+clap        = { workspace = true }
+tango-bench = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

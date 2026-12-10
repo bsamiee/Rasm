@@ -7,7 +7,7 @@ Relay shows Claude, OpenAI, and Antigravity subscription usage and switches acco
 One store owns every trigger and account state change, views call it and provider clients return results to it:
 - Views hold presentation state alone, the store holds sign-in state
 - Sign-in takes no pasted code: Claude Code, `codex app-server`, and `agy` each catch their browser callback on a loopback port
-- Credential reads and writes reserve each active and private store they touch for the whole operation
+- Credential-store mutations serialize by provider on one FIFO turn queue, with independent providers running concurrently
 - Active accounts follow each provider's active store, actions re-read them in place of setting them
 - Account identity is account id with organization id, every identity check compares both
 - Failures needing a new sign-in mark the account for sign-in and its reading stale, every other failure logs and leaves its card connected
@@ -15,7 +15,9 @@ One store owns every trigger and account state change, views call it and provide
 - Store reads alone mark an account for sign-in: no login, a login its tool ended, a past end date, or another account in an inactive store
 - Active stores holding another account move the active account and mark none
 - Launches under a moved accounts directory rename Claude Keychain items before any read and record the directory in `accounts.json` after all succeed
-- Claude and OpenAI read usage at most every 3 minutes when active and 30 minutes when inactive, and at each account's next window reset
+- Claude and OpenAI usage reads are spaced 3 minutes for an active account and 30 minutes for an inactive account, or until its next window reset
+- Refresh checks run on menu open and every 3 minutes while visible, then every 5 minutes within 15 minutes of opening
+- Hidden menu checks run every 15 minutes until an hour after opening, then every 30 minutes, with earlier checks at scheduled resets
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
 - Pending and failed `accounts.json` loads start no trigger, a failed load leaves the file unwritten
 
@@ -27,10 +29,10 @@ Claude stores are Claude Code config directories, each with an account file and 
 - Keychain item names end in 8 hex digits of the store directory path's SHA-256, so a login's address includes that path
 - Claude Code reports no login when its 2-second Keychain read times out, so `claude auth status` decides no sign-in state
 - Logins end at the item's `refreshTokenExpiresAt`, which neither a refresh nor a sign-in from a refresh token moves later
-- `claude -p "/usage" --output-format stream-json --verbose` reports a store's usage, as print-mode stream JSON requires `--verbose`
+- `claude -p "/usage" --safe-mode --output-format stream-json --verbose --no-session-persistence` reports a store's usage
 - Claude Code alone refreshes tokens, since refresh tokens are single use and a second refresher revokes the token family
 - Print-mode `/usage` starts no Remote Control bridge, so a read creates no claude.ai session
-- Usage reads run one `claude` at a time and pass `disableClaudeAiConnectors`, skipping the claude.ai connector fetch
+- Usage reads serialize across Claude stores, running one `claude` at a time
 - Claude Code refreshes a token within 5 minutes of expiry and waits 2 seconds for a refresh in progress at `SIGTERM`
 - Usage reads starting on a token expiring within 10 minutes run under a 180-second limit, every other read under 60 seconds
 - Cancel and quit signal a running usage read only while its token expires over 10 minutes out, and a canceled queued read starts no `claude`
@@ -47,7 +49,7 @@ Claude stores are Claude Code config directories, each with an account file and 
 - Claude Code signs out by revoking the refresh token and deleting the item, and ends a refused login by blanking the item's tokens
 - `claude` children point at one store and drop variables that redirect their credential or API
 - Claude Code refreshes under `.oauth_refresh.lock` and `<realpath>.lock` and writes credentials under `.storage-write.lock` in its store
-- Relay re-reads the active account when Claude Code releases those locks
+- Relay watches release of `.storage-write.lock` to re-read Claude's active account
 - Claude Code writes `.credentials.json` when a Keychain write fails and reads it only while the item is absent
 - While `.credentials.json` exists, running sessions detect outside writes by its mtime alone, Relay's Keychain writes delete it
 - Switch holds Claude Code's locks on every store it touches and runs no `claude` child inside
@@ -64,20 +66,23 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - Switch refuses to run while the desktop app runs, otherwise stops each affected server and moves `auth.json`
 - Sign-in subscribes to `account/login/completed` before `account/login/start`, so the notification cannot arrive unheard
 - Usage reads map rate-limit windows of a week or longer, Relay models no shorter window
+- A distinct second weekly-or-longer window appears as Secondary Weekly, while matching durations keep the more restrictive reading
 - Lines read with no length limit, since a `config/read` reply holds the whole effective configuration and outgrows the 128 KiB Subprocess default
 
 ## [04]-[ANTIGRAVITY]
 
 Antigravity supplies the email, plan and quota together through the CLI status line:
 - Readings of a CLI login Relay does not track register its account, as active stores do for Claude and OpenAI
-- First menu open checks the CLI login, and later opens use recent live readings
+- The first menu open with tracked Antigravity accounts checks the CLI login, and later opens use recent live readings
 - Later opens recheck once a reading is due or the last login check is 30 minutes old, at most every 3 minutes
 - Sign-in starts `agy acp` with an empty `--gemini-dir` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`
 - ACP `authenticate` with `oauth-personal` opens Google sign-in and lets `agy` receive its callback
+- ACP reads use the shared JSON-lines transport without a line length limit
 - `agy acp --login` waits for a pasted code from a terminal without a browser, so Relay never runs it
 - Sign-in checks the account before replacing the shared login, so a canceled or wrong-account sign-in leaves it alone
 - Relay saves the new credential before activating it, so changes from outside Relay cannot discard it
 - Switches save the outgoing credential under its Relay account before updating the native `gemini` / `antigravity` Keychain item
+- Switches and automatic restoration insert an absent shared item without replacing a login created concurrently
 - Relay remembers the account it selects and restores its saved credential when `agy /logout` clears the shared Keychain item
 - An external sign-in to another account or removal of the selected account ends automatic restoration
 - Relay leaves running sessions alone; `agy --conversation <id>` reopens a saved local conversation after a switch
@@ -98,15 +103,17 @@ Relay spawns one login shell at launch and drives each provider through its nati
 
 ## [06]-[INTERFACE]
 
-Menu bar extra uses system controls, semantic colors, and fonts:
+Menu bar extra uses a `StatusItemSession` popover with `OverlayCanvas` and a fitted `ScrollHost`:
 - Cards name their provider after the email, as one email can hold a Claude and an OpenAI account
 - Gauges dim after a failed usage read. A stored reading loads as current unless the account requires sign-in
-- Windows past their reset show no reading and block nothing until the next read
+- Windows past their reset display Reset and an empty meter, and block nothing until the next read
 - Past sign-in expiry shows as the card note, a future one as the card date
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
 - Cards marked for sign-in or past sign-in expiry swap the provider glyph for an account symbol that starts browser sign-in
-- Status row below the cards shows a pending or refused sign-in and the last Antigravity notice
-- Context menus end with Add Account and Quit Relay below a divider, cards adding reorder and removal above it
+- Status row appears only for pending, cancelling, or refused sign-in, or an Antigravity notice, with sign-in taking precedence
+- Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
+- Card context menus place Move Up and Move Down above a divider, Remove Account above the next divider, then Add Account, a divider, and Quit Relay
+- Status item context menu contains Add Account and a divider when Relay has a store, followed by Quit Relay
 
 ## [07]-[TELEMETRY]
 
@@ -128,4 +135,4 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - `log.size`, `log.age`, and `log.backups` values take `-int`, and `log.filter` values take `-array`
 - `log.level` and `log.filter` apply while Relay runs
 - `OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`, and `OTEL_TRACES_EXPORTER` in the environment or defaults each start one signal's OTLP export
-- Quitting waits 1 second for the last OTLP batch
+- Quitting cancels and awaits account tasks and shuts down Codex with a 5-second timeout, saves accounts, and gracefully shuts down telemetry services

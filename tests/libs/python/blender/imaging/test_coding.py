@@ -4,17 +4,16 @@ from fractions import Fraction
 import itertools
 import math
 
-from expression import Error
-from hypothesis import given, settings, strategies
+from hypothesis import given, strategies
 import numpy as np
 import numpy.typing as npt
 import OpenImageIO
 import PyOpenColorIO
 import pytest
 
+from rasm.testing import refused, settled
 from rasm_imaging import applied, buffers, checked, Coding, Depth, fitted, located, pixels, premultiplied, rgba, unassociated
-from rasm_records import Fault, Reason
-from rasm_testing import settled
+from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -46,12 +45,11 @@ def _sequential_floyd_steinberg(plane: npt.NDArray[np.float32], levels: float) -
 # --- [CODING]
 
 
-@pytest.mark.parametrize("depth", [Depth.UINT8, Depth.UINT16])
+@pytest.mark.parametrize("depth, levels_int", [(Depth.UINT8, 255), (Depth.UINT16, 65535)])
 @pytest.mark.parametrize("coding", list(Coding))
 @given(data=strategies.data())
-def test_half_steps_round_to_the_even_code(depth: Depth, coding: Coding, data: strategies.DataObject) -> None:
+def test_half_steps_round_to_the_even_code(depth: Depth, levels_int: int, coding: Coding, data: strategies.DataObject) -> None:
     """Every float32 midpoint code across the full integer range rounds to its even neighbor."""
-    levels_int = 2**depth.bits - 1
     lower = data.draw(strategies.integers(min_value=0, max_value=levels_int - 1))
     levels = np.float32(levels_int)
     halfway = np.float32(lower + 0.5) / levels
@@ -63,16 +61,9 @@ def test_half_steps_round_to_the_even_code(depth: Depth, coding: Coding, data: s
 
 def test_diffusion_carries_only_color_error_to_the_four_unvisited_neighbors() -> None:
     """A top-center quarter-code residual crosses rows in Floyd-Steinberg proportions."""
-    units = np.full((2, 3, 4), 16.0, dtype=np.float32)
-    units[0, 1] = 16.25
-    units[0, 2] = 16.40
-    units[1, 0] = 16.46
-    units[1, 1] = 16.78
-    units[1, 2] = 16.84
+    units = np.repeat(np.array([[16.0, 16.25, 16.40], [16.46, 16.78, 16.84]], dtype=np.float32)[..., None], 4, axis=-1)
     coded = settled(Depth.UINT8.coded(np.divide(units, 255, dtype=np.float32), Coding.DIFFUSED))
-    np.testing.assert_array_equal(coded[..., 0], [[16, 16, 17], [17, 17, 17]])
-    np.testing.assert_array_equal(coded[..., 1:3], np.repeat(coded[..., :1], 2, axis=-1))
-    np.testing.assert_array_equal(coded[..., 3], [[16, 16, 16], [16, 17, 17]])
+    np.testing.assert_array_equal(coded, [[[16, 16, 16, 16], [16, 16, 16, 16], [17, 17, 17, 16]], [[17, 17, 17, 16], [17, 17, 17, 17], [17, 17, 17, 17]]])
 
 
 @pytest.mark.parametrize("shape", [(1, 1, 4), (1, 7, 3), (7, 1, 4), (5, 7, 4), (6, 9, 1)])
@@ -97,18 +88,17 @@ def test_empty_planes_code_to_matching_empty_integer_arrays(shape: tuple[int, in
     assert coded.dtype == np.uint8
 
 
-def test_non_contiguous_strided_slice_matches_contiguous_copy() -> None:
+@pytest.mark.parametrize("coding", list(Coding))
+def test_non_contiguous_strided_slice_matches_contiguous_copy(coding: Coding) -> None:
     """Strided views code identically to contiguous copies without mutating the source."""
     rng = np.random.default_rng(77)
     backing = rng.uniform(0.0, 1.0, size=(12, 14, 4)).astype(np.float32)
     strided = backing[::2, ::3, :]
     snapshot = strided.copy()
     assert not strided.flags.c_contiguous
-    for coding in Coding:
-        actual = settled(Depth.UINT8.coded(strided, coding))
-        expected = settled(Depth.UINT8.coded(snapshot, coding))
-        np.testing.assert_array_equal(actual, expected)
-        assert actual.flags.c_contiguous
+    actual = settled(Depth.UINT8.coded(strided, coding))
+    np.testing.assert_array_equal(actual, settled(Depth.UINT8.coded(snapshot, coding)))
+    assert actual.flags.c_contiguous
     np.testing.assert_array_equal(strided, snapshot)
 
 
@@ -134,36 +124,28 @@ def test_signaling_nan_and_infinities_code_without_fp_exceptions(coding: Coding)
     np.testing.assert_array_equal(coded, [[[0, 0, 0, 0], [255, 0, 0, 255]]])
 
 
-@pytest.mark.parametrize("depth, bits", [(Depth.UINT8, 8), (Depth.UINT16, 16), (Depth.HALF, 16), (Depth.FLOAT, 32)])
-def test_depth_bits_and_floating_passthrough(depth: Depth, bits: int) -> None:
-    """Depth reports exact bit widths, and floating depths pass HDR and negative values through."""
-    assert depth.bits == bits
-    if depth in {Depth.HALF, Depth.FLOAT}:
-        plane = np.array([[[-0.25, 0.5, 12.5, 1.0]]], dtype=np.float32)
-        out = settled(depth.coded(plane, Coding.DIFFUSED))
-        np.testing.assert_array_equal(out, plane)
+@pytest.mark.parametrize("depth", [Depth.HALF, Depth.FLOAT])
+def test_floating_depths_pass_hdr_and_negative_values_through(depth: Depth) -> None:
+    """Integer coding and diffusion are bypassed for floating-point storage."""
+    plane = np.array([[[-0.25, 0.5, 12.5, 1.0]]], dtype=np.float32)
+    np.testing.assert_array_equal(settled(depth.coded(plane, Coding.DIFFUSED)), plane)
 
 
 # --- [ALPHA_AND_CHANNELS]
 
 
-@pytest.mark.parametrize("alpha", [0.0, float(np.finfo(np.float32).smallest_subnormal), 0.25, 1.0])
-def test_unassociated_and_associated_roundtrip_while_premultiplied_zeros_transparent(alpha: float) -> None:
-    """Re-association keeps color at zero alpha while premultiply zeros transparent RGB."""
-    straight = np.array([[[0.8, 0.4, 0.2, alpha]]], dtype=np.float32)
-    reassoc = buffers.associated(straight)
-    recovered = unassociated(reassoc)
+def test_association_preserves_hidden_color_but_premultiplication_zeros_it() -> None:
+    """Straight RGB survives association at zero alpha and round-trips for representable coverage."""
+    tiny = np.finfo(np.float32).smallest_subnormal
+    straight = np.array([[[0.8, 0.4, 0.2, alpha] for alpha in (0.0, tiny, 0.25, 1.0)]], dtype=np.float32)
     premult = premultiplied(straight)
-    if alpha == 0.0:
-        np.testing.assert_array_equal(reassoc[0, 0, :3], straight[0, 0, :3])
-        np.testing.assert_array_equal(recovered[0, 0, :3], straight[0, 0, :3])
-        np.testing.assert_array_equal(premult[0, 0, :3], [0.0, 0.0, 0.0])
-    else:
-        np.testing.assert_allclose(reassoc[0, 0, :3], straight[0, 0, :3] * alpha, rtol=1e-6, atol=1e-7)
-        np.testing.assert_allclose(premult[0, 0, :3], straight[0, 0, :3] * alpha, rtol=1e-6, atol=1e-7)
-        if alpha >= 1e-6:
-            np.testing.assert_allclose(recovered[0, 0, :3], straight[0, 0, :3], rtol=1e-5, atol=1e-6)
-    assert reassoc[0, 0, 3] == np.float32(alpha)
+    expected = straight.copy()
+    expected[..., :3] *= expected[..., 3:]
+    np.testing.assert_array_equal(premult, expected)
+    expected[0, 0] = straight[0, 0]
+    reassoc = buffers.associated(straight)
+    np.testing.assert_array_equal(reassoc, expected)
+    np.testing.assert_allclose(unassociated(reassoc)[:, [0, 2, 3]], straight[:, [0, 2, 3]], atol=1e-6)
 
 
 def test_rgba_pads_gray_and_rgb_and_leaves_rgba_unchanged() -> None:
@@ -180,8 +162,7 @@ def test_applied_transforms_straight_rgb_and_preserves_alpha() -> None:
     """OCIO CPUProcessor and callable transforms act on straight RGB with bit-exact alpha."""
     associated = np.array([[[0.2, 0.1, 0.05, 0.5], [0.3, 0.2, 0.1, 0.0]]], dtype=np.float32)
     scaled_fn = applied(lambda rgb: rgb * 2.0, associated)
-    np.testing.assert_allclose(scaled_fn[0, 0], [0.4, 0.2, 0.1, 0.5], rtol=1e-6)
-    np.testing.assert_allclose(scaled_fn[0, 1], [0.6, 0.4, 0.2, 0.0], rtol=1e-6)
+    np.testing.assert_allclose(scaled_fn, [[[0.4, 0.2, 0.1, 0.5], [0.6, 0.4, 0.2, 0.0]]], rtol=1e-6)
 
     config = PyOpenColorIO.Config.CreateRaw()
     cpu = config.getProcessor(PyOpenColorIO.MatrixTransform.Scale([2.0, 2.0, 2.0, 1.0])).getDefaultCPUProcessor()
@@ -192,7 +173,6 @@ def test_applied_transforms_straight_rgb_and_preserves_alpha() -> None:
 # --- [BUFFERS_AND_WINDOWS]
 
 
-@settings(max_examples=40)
 @given(
     full_w=strategies.integers(min_value=10, max_value=400),
     full_h=strategies.integers(min_value=10, max_value=400),
@@ -209,10 +189,12 @@ def test_rescaled_grows_data_window_outward_by_exact_fraction(full_w: int, full_
     expected_h = max(1, round(Fraction(full_h * target_w, full_w)))
     assert (out.full_x, out.full_y, out.full_width, out.full_height) == (0, 0, target_w, expected_h)
     sx, sy = Fraction(target_w, full_w), Fraction(expected_h, full_h)
-    assert out.x == math.floor((spec.x - spec.full_x) * sx)
-    assert out.y == math.floor((spec.y - spec.full_y) * sy)
-    assert out.x + out.width == math.ceil((spec.x + spec.width - spec.full_x) * sx)
-    assert out.y + out.height == math.ceil((spec.y + spec.height - spec.full_y) * sy)
+    assert (out.x, out.y, out.x + out.width, out.y + out.height) == (
+        math.floor((spec.x - spec.full_x) * sx),
+        math.floor((spec.y - spec.full_y) * sy),
+        math.ceil((spec.x + spec.width - spec.full_x) * sx),
+        math.ceil((spec.y + spec.height - spec.full_y) * sy),
+    )
 
 
 def test_fitted_resized_located_and_checked_contracts() -> None:
@@ -243,8 +225,4 @@ def test_fitted_resized_located_and_checked_contracts() -> None:
 
     bad = OpenImageIO.ImageBuf("/nonexistent/path/missing_buffer.exr")
     bad.read()
-    match checked(bad):
-        case Error((Fault(reason=Reason.FAILED),)):
-            pass
-        case other:
-            pytest.fail(f"Expected FAILED fault for error buffer, got {other!r}")
+    assert len(refused(checked(bad), Reason.FAILED)) == 1

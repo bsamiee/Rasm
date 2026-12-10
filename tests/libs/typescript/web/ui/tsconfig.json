@@ -1,0 +1,9 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "lib": ["esnext", "dom"],
+        "types": ["node"]
+    },
+    "references": [{ "path": "../../../../../libs/typescript/graphics/color" }, { "path": "../../../../../libs/typescript/graphics/iconography" }, { "path": "../../../../../libs/typescript/typography/typesetting" }, { "path": "../../../../../libs/typescript/web/ui" }]
+}

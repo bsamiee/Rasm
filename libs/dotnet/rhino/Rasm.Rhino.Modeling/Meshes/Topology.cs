@@ -4,18 +4,10 @@ namespace Rasm.Rhino.Modeling.Meshes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MeshSplit {
-    internal virtual Func<MeshSplitOptions> Configuration => static () => new MeshSplitOptions();
-
-    public sealed record ByMeshes(Seq<Mesh> Meshes, Func<MeshSplitOptions> Options) : MeshSplit {
-        internal override Func<MeshSplitOptions> Configuration => Options;
-    }
-
-    public sealed record Self(Func<MeshSplitOptions> Options) : MeshSplit {
-        internal override Func<MeshSplitOptions> Configuration => Options;
-    }
-
+    public sealed record ByMeshes(Seq<Mesh> Meshes, Func<MeshSplitOptions> Options) : MeshSplit;
+    public sealed record Self(Func<MeshSplitOptions> Options) : MeshSplit;
     public sealed record Non2Manifolds : MeshSplit;
     public sealed record ByProjectedPolylines(Seq<PolylineCurve> Curves) : MeshSplit;
     public sealed record ByPlane(Plane Plane) : MeshSplit;
@@ -33,13 +25,11 @@ public abstract partial record MeshExtraction {
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MeshManifold {
     public static IO<MeshManifold> Of(Mesh mesh) =>
-        IO.lift(MeshManifold () => (Manifold: mesh.IsManifold(topologicalTest: true, out bool isOriented, out bool hasBoundary), Oriented: isOriented, Boundary: hasBoundary) switch {
-            (Manifold: false, _, _) => new NonManifold(),
-            (_, var oriented, Boundary: true) => new Open(oriented),
-            _ => mesh.SolidOrientation() switch {
-                0 => new Closed(),
-                var orientation => new Solid(Outward: orientation > 0),
-            },
+        IO.lift(MeshManifold () => (Manifold: mesh.IsManifold(topologicalTest: true, out bool isOriented, out bool hasBoundary), Boundary: hasBoundary) switch {
+            (Manifold: false, _) => new NonManifold(),
+            (_, Boundary: true) => new Open(isOriented),
+            _ when mesh.SolidOrientation() is not 0 and var orientation => new Solid(Outward: orientation > 0),
+            _ => new Closed(),
         });
 
     public sealed record NonManifold : MeshManifold;
@@ -55,7 +45,10 @@ public static class MeshTopology {
     // --- [SPLITS]
 
     public static IO<(Seq<Mesh> Meshes, Option<Seq<Point3d>> OpenCutEnds)> Split(Tolerances tolerances, Mesh mesh, MeshSplit method, Option<IProgress<double>> progress) =>
-        from options in Configured(tolerances, method.Configuration, progress)
+        from options in Configured(tolerances, method.SwitchPartially<Func<MeshSplitOptions>>(
+            @default: static _ => static () => new(),
+            byMeshes: static of => of.Options,
+            self: static of => of.Options), progress)
         from cut in IO.lift(() => method.Switch(
             (Mesh: mesh, Tolerances: tolerances, Options: options),
             byMeshes: static (at, of) => at.Mesh.Split(of.Meshes, at.Options),
@@ -72,8 +65,7 @@ public static class MeshTopology {
     internal static IO<T> Configured<T>(Tolerances tolerances, Func<T> options, Option<IProgress<double>> progress) where T : MeshSplitOptions =>
         IO.lift(env => {
             T fresh = options();
-            (fresh.Tolerance, fresh.CancellationToken) = (tolerances.MeshIntersection, env.Token);
-            progress.Iter(reporter => fresh.ProgressReporter = reporter);
+            (fresh.Tolerance, fresh.CancellationToken, fresh.ProgressReporter) = (tolerances.MeshIntersection, env.Token, progress.IfNone(fresh.ProgressReporter));
             return fresh;
         });
 
@@ -87,18 +79,15 @@ public static class MeshTopology {
             copy,
             nonManifoldEdges: static (held, of) => Products.Maybe(() => held.ExtractNonManifoldEdges(of.Selective)),
             duplicateFaces: static (held, _) => Products.Maybe(held.Faces.ExtractDuplicateFaces),
-            faces: static (held, of) =>
-                from faces in IO.lift(() => held.Within(ComponentIndexType.MeshFace, of.Indices))
-                from part in Products.Maybe(() => held.Faces.ExtractFaces(faces))
-                select part)
+            faces: static (held, of) => IO.lift(() => held.Within(ComponentIndexType.MeshFace, of.Indices))
+                .Bind(faces => Products.Maybe(() => held.Faces.ExtractFaces(faces))))
         select (Remaining: copy, Extracted: extracted);
 
     // --- [MATCHING]
 
     public static IO<Seq<Mesh>> MatchEdges(Seq<Mesh> inputMeshes, double distance, bool simpleSplits, bool rachet, bool average, bool join) =>
-        from copies in Products.Each(inputMeshes.Map(static mesh => Products.Copied(mesh)))
-        from matched in Products.Many(() => Mesh.MatchEdges(copies, distance, simpleSplits, rachet, average, @join))
-        select matched;
+        Products.Each(inputMeshes.Map(static mesh => Products.Copied(mesh)))
+            .Bind(copies => Products.Many(() => Mesh.MatchEdges(copies, distance, simpleSplits, rachet, average, join)));
 
     // --- [MEASURES]
 

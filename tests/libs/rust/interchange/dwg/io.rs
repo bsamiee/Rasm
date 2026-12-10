@@ -1,9 +1,11 @@
+use core::sync::atomic::{AtomicUsize, Ordering};
 use std::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use acadrust::{DwgReadOptions, EntityType, Line, Vector3};
+use acadrust::classes::arch::ArchObject;
+use acadrust::objects::ObjectType;
+use acadrust::{AuditIssueCode, AuditLocation, DwgReadOptions, EntityType, Handle, Line, Vector3};
 use rasm_dwg::{CadError, Format, Operation, Reading, read, write};
 use rstest::rstest;
 
@@ -21,9 +23,12 @@ fn write_and_read_roundtrip_across_all_three_cad_formats(#[case] format: Format)
     let mut buffer = Cursor::new(Vec::new());
     write(&doc, format, |_| false, &mut buffer)?;
     let bytes = buffer.into_inner();
-    if format == Format::Dwg {
-        assert!(bytes.starts_with(b"AC"), "DWG must start with AC signature");
-    }
+    let signature = match format {
+        Format::Dwg => b"AC1032".as_slice(),
+        Format::BinaryDxf => b"AutoCAD Binary DXF\r\n\x1a\0".as_slice(),
+        Format::Dxf => b"  0\r\nSECTION".as_slice(),
+    };
+    assert!(bytes.starts_with(signature), "{format} header: {:?}", &bytes[..bytes.len().min(32)]);
     let ticks = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&ticks);
     let outcome = read(
@@ -36,16 +41,18 @@ fn write_and_read_roundtrip_across_all_three_cad_formats(#[case] format: Format)
             ..
         },
     )?;
-    let lines: Vec<_> = outcome.document.entities().filter_map(|e| match e {
-        EntityType::Line(line) => Some(line),
-        _ => None,
-    }).collect();
+    let lines: Vec<_> = outcome
+        .document
+        .entities()
+        .filter_map(|entity| match entity {
+            EntityType::Line(line) => Some(line),
+            _ => None,
+        })
+        .collect();
     assert_eq!(lines.len(), 1, "format {format}");
-    assert!((lines[0].start - Vector3::new(1.0, 2.0, 0.0)).length() < 1e-9);
-    assert!((lines[0].end - Vector3::new(10.0, 20.0, 0.0)).length() < 1e-9);
-    if format == Format::Dwg {
-        assert!(ticks.load(Ordering::Relaxed) > 0, "DWG read should invoke progress callback");
-    }
+    assert!((lines[0].start - Vector3::new(1.0, 2.0, 0.0)).length() < 1.0e-9);
+    assert!((lines[0].end - Vector3::new(10.0, 20.0, 0.0)).length() < 1.0e-9);
+    assert_eq!(ticks.load(Ordering::Relaxed) > 0, format == Format::Dwg, "progress callback for {format}");
     Ok(())
 }
 
@@ -64,11 +71,34 @@ fn write_honors_caller_audit_refusal_predicate() -> Result<(), Failure> {
     let mut doc = mm_doc();
     let mut line = Line::from_coords(0.0, 0.0, 0.0, 5.0, 0.0, 0.0);
     line.common.layer = "MISSING_LAYER_AUDIT".to_owned();
-    doc.add_entity(EntityType::Line(line))?;
-    let audit = doc.audit();
-    assert!(!audit.issues.is_empty(), "fixture must trigger at least one audit issue");
-    let refused = write(&doc, Format::Dxf, |_| true, Cursor::new(Vec::new()));
-    assert_matches!(refused, Err(CadError::Audit { .. }));
-    write(&doc, Format::Dxf, |_| false, Cursor::new(Vec::new()))?;
+    let handle = doc.add_entity(EntityType::Line(line))?;
+    let mut sink = Cursor::new(Vec::new());
+    let location = AuditLocation::Reference { owner: handle, target: Handle::NULL };
+    let refused = write(&doc, Format::Dxf, |issue| issue.location == location && issue.code == AuditIssueCode::DanglingReference, &mut sink);
+    let Err(CadError::Audit { issues }) = refused else { return Err(Failure::Missing("selected audit refusal")) };
+    assert_eq!(issues.len().get(), 1);
+    assert_eq!(issues.first().location, location);
+    assert_eq!(issues.first().code, AuditIssueCode::DanglingReference);
+    assert_eq!(sink.get_ref(), &Vec::<u8>::new());
+    write(&doc, Format::Dxf, |_| false, &mut sink)?;
+    let reloaded = read(Cursor::new(sink.into_inner()), Reading { options: DwgReadOptions::default(), .. })?.document;
+    assert_matches!(reloaded.get_entity(handle), Some(EntityType::Line(recovered)) if recovered.start == Vector3::ZERO && recovered.end == Vector3::new(5.0, 0.0, 0.0));
+    Ok(())
+}
+
+#[rstest]
+#[case::ascii_dxf(Format::Dxf)]
+#[case::binary_dxf(Format::BinaryDxf)]
+fn write_refuses_dropping_architecture_objects(#[case] format: Format) -> Result<(), Failure> {
+    let mut doc = mm_doc();
+    let handle = doc.allocate_handle();
+    doc.objects.insert(handle, ObjectType::Arch(ArchObject::new("AEC_WALL_STYLE", handle, Handle::NULL)));
+    let mut sink = Cursor::new(Vec::new());
+    let result = write(&doc, format, |_| false, &mut sink);
+    let Err(CadError::Omitted { records }) = result else { return Err(Failure::Missing("omitted architecture record refusal")) };
+    assert_eq!(records.len().get(), 1);
+    assert_eq!(records.first().handle, handle);
+    assert_eq!(records.first().name, "AEC_WALL_STYLE");
+    assert_eq!(sink.get_ref(), &Vec::<u8>::new());
     Ok(())
 }

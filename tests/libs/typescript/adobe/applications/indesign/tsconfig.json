@@ -6,13 +6,16 @@
     },
     "references": [
         {
-            "path": "../../../../../../libs/typescript/macos/automation"
-        },
-        {
             "path": "../../../../../../libs/typescript/adobe/applications/indesign"
         },
         {
             "path": "../../../../../../libs/typescript/adobe/platform/extendscript"
+        },
+        {
+            "path": "../../../../../../libs/typescript/adobe/platform/uxp"
+        },
+        {
+            "path": "../../../../../support/typescript"
         }
     ]
 }

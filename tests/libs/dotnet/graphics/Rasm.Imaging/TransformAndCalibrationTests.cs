@@ -22,7 +22,7 @@ public sealed class TransformAndCalibrationTests {
         Lut1D table = Lut1D.From(rising, Vector3.Zero, Vector3.One).ThrowIfFail();
         Assert.Equal(5, table.Length);
         CurveInversion inversion = CurveInversion.Of(table).ThrowIfFail();
-        Assert.Equal([new MonotonicSpan(Rising: true, 1, 3), new MonotonicSpan(Rising: true, 0, 3), new MonotonicSpan(Rising: false, 0, 3)], inversion.Channels);
+        Assert.Equal([(Rising: true, Start: 1, End: 3), (Rising: true, Start: 0, End: 3), (Rising: false, Start: 0, End: 3)], inversion.Channels);
 
         ColorTransform.ChannelCurve forward = new(table);
         ColorTransform.ChannelCurve reversed = Assert.IsType<ColorTransform.ChannelCurve>(forward.Inverse().ThrowIfFail());

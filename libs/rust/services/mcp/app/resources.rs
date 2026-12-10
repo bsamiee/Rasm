@@ -222,7 +222,7 @@ fn translate(template: &str) -> Result<(String, Vec<(String, String)>, HashSet<S
         let (path, pairs) = opened.unwrap_or((literal, ""));
         pattern.push_str(&path.replace('}', "}}"));
         literals.extend(form_urlencoded::parse(pairs.as_bytes()).into_owned());
-        closed = opened.and(Some("?")).or((operator == "+").then_some("+"));
+        closed = opened.map(|_| "?").or_else(|| (operator == "+").then_some("+"));
     }
     Ok((pattern, literals, variables))
 }

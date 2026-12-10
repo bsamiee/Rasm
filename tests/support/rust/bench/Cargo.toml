@@ -1,0 +1,36 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench"
+edition.workspace = true
+description       = "Deterministic fixtures, allocation gates and process counters for benchmarks"
+publish           = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+clap        = { workspace = true }
+criterion   = { workspace = true }
+dhat        = "0.3.3"
+fs-err      = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+thiserror   = { workspace = true }
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc    = "0.2.191"
+libproc = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

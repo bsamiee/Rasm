@@ -32,10 +32,9 @@ fn newest_picks_later_topic_and_merges_comments_viewpoints_and_relations() -> Re
             modified_author: None,
         },
     );
-    older.comments.insert(
-        cid_left,
-        Comment { date: timestamp("2026-03-15T09:00:00Z")?, author: text("a@b.c")?, remark: EitherOrBoth::Left(text("Left only")?), modified_date: None, modified_author: None },
-    );
+    older
+        .comments
+        .insert(cid_left, Comment { date: timestamp("2026-03-15T09:00:00Z")?, author: text("a@b.c")?, remark: EitherOrBoth::Left(text("Left only")?), modified_date: None, modified_author: None });
     let mut newer = sample_topic("Newer title")?;
     newer.modified_date = Some(timestamp("2026-03-16T10:00:00Z")?);
     newer.viewpoints.insert(vid2, sample_viewpoint(minimal_camera()?)?);
@@ -50,15 +49,14 @@ fn newest_picks_later_topic_and_merges_comments_viewpoints_and_relations() -> Re
             modified_author: None,
         },
     );
-    newer.comments.insert(
-        cid_right,
-        Comment { date: timestamp("2026-03-16T09:00:00Z")?, author: text("b@b.c")?, remark: EitherOrBoth::Left(text("Right only")?), modified_date: None, modified_author: None },
-    );
+    newer
+        .comments
+        .insert(cid_right, Comment { date: timestamp("2026-03-16T09:00:00Z")?, author: text("b@b.c")?, remark: EitherOrBoth::Left(text("Right only")?), modified_date: None, modified_author: None });
     let merged = newest(older, newer);
     assert_eq!(merged.title.as_str(), "Newer title");
-    assert_eq!(merged.viewpoints.len(), 2);
-    assert_eq!(merged.related_topics.len(), 2);
-    assert_eq!(merged.comments.len(), 3);
+    assert_eq!(merged.viewpoints.keys().copied().collect::<IndexSet<_>>(), IndexSet::from([vid1, vid2]));
+    assert_eq!(merged.related_topics, IndexSet::from([topic_uuid(0x91), topic_uuid(0x92)]));
+    assert_eq!(merged.comments.keys().copied().collect::<IndexSet<_>>(), IndexSet::from([cid_shared, cid_left, cid_right]));
     assert_eq!(merged.comments[&cid_shared].remark, EitherOrBoth::Left(text("Older comment edit")?));
     Ok(())
 }
@@ -92,9 +90,9 @@ fn merge_preserves_topic_order_and_unions_documents_and_extensions() -> Result<(
         IndexMap::from([(tid1, sample_topic("One updated")?), (tid2, sample_topic("Two")?)]),
     )?;
     let merged = merge(left, right, |_, incoming| incoming)?;
-    assert_eq!(AsRef::<Option<Project>>::as_ref(&merged).as_ref().map(|p| p.id.as_str()), Some("P2"));
-    assert_eq!(AsRef::<IndexMap<_, Document>>::as_ref(&merged).len(), 2);
-    assert_eq!(AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&merged)[Extension::Stage].len(), 2);
+    assert_eq!(AsRef::<Option<Project>>::as_ref(&merged).as_ref().map(|project| project.id.as_str()), Some("P2"));
+    assert_eq!(AsRef::<IndexMap<_, Document>>::as_ref(&merged), &IndexMap::from([(did1, doc_with("a.pdf", b"a")?), (did2, doc_with("b.pdf", b"b")?)]));
+    assert_eq!(AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&merged)[Extension::Stage], IndexSet::from([text("SD")?, text("CD")?]));
     let keys: Vec<_> = AsRef::<IndexMap<_, Topic>>::as_ref(&merged).keys().copied().collect();
     assert_eq!(keys, vec![tid1, tid2]);
     assert_eq!(AsRef::<IndexMap<_, Topic>>::as_ref(&merged)[&tid1].title.as_str(), "One updated");
@@ -111,7 +109,7 @@ fn merge_refuses_dangling_viewpoint_introduced_by_topic_combiner() -> Result<(),
     left_topic.comments.insert(cid, Comment { date: timestamp("2026-03-15T10:00:00Z")?, author: text("a@b.c")?, remark: EitherOrBoth::Right(vid), modified_date: None, modified_author: None });
     let left = sample_issues(tid, left_topic)?;
     let right = sample_issues(tid, sample_topic("Right")?)?;
-    let got = merge(left, right, |l, _| Topic { viewpoints: IndexMap::new(), ..l });
+    let got = merge(left, right, |held, _| Topic { viewpoints: IndexMap::new(), ..held });
     assert_matches!(got, Err(errors) if matches!(errors.first(), BcfError::Dangling { topic, guid } if *topic == tid && *guid == Guid::Viewpoint(vid)));
     Ok(())
 }

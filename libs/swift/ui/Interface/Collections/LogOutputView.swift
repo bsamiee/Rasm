@@ -45,7 +45,8 @@ public struct LogOutputLine<ID: Hashable & Sendable>: Identifiable, Equatable, S
 public struct LogOutputView<ID: Hashable & Sendable>: View {
     private let lines: [LogOutputLine<ID>]
     private let title: Text
-    private let maxHeight: CGFloat
+    private let maxFittedHeight: CGFloat?
+    private let scrollIndicators: ScrollIndicatorVisibility
     private let wrapsLines: Bool
     private let externalExpansion: Binding<Bool>?
 
@@ -57,18 +58,23 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @State private var localExpanded = true
     @State private var isFindPresented = false
     @State private var findQuery = ""
-    @State private var scrollToken = ScrollToken()
+    @State private var scrollPosition = ScrollPosition(idType: ID.self, edge: .bottom)
+    @State private var contentHeight: CGFloat?
+    @State private var followsOutput = true
+    @State private var matcher = SearchMatcher("")
 
     public init(
         _ lines: [LogOutputLine<ID>],
         title: Text? = nil,
-        maxHeight: CGFloat = 240,
+        maxFittedHeight: CGFloat? = 240,
+        scrollIndicators: ScrollIndicatorVisibility = .automatic,
         wrapsLines: Bool = true,
         isExpanded: Binding<Bool>? = nil,
     ) {
         self.lines = lines
         self.title = title ?? Text("Output", bundle: .module)
-        self.maxHeight = maxHeight.isFinite && maxHeight > 0 ? maxHeight : 240
+        self.maxFittedHeight = maxFittedHeight.flatMap { height in height.isFinite && height > 0 ? height : nil }
+        self.scrollIndicators = scrollIndicators
         self.wrapsLines = wrapsLines
         self.externalExpansion = isExpanded
     }
@@ -80,6 +86,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     public var body: some View {
         let expansionBinding = externalExpansion ?? $localExpanded
         let visibleLines = matchedLines
+        let axes: Axis.Set = wrapsLines ? .vertical : [.vertical, .horizontal]
 
         DisclosureGroup(isExpanded: expansionBinding) {
             VStack(alignment: .leading, spacing: theme.spacing.xs) {
@@ -87,16 +94,8 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                     findBar(matchCount: visibleLines.count)
                 }
 
-                ScrollHost(
-                    style: ScrollViewportStyle(
-                        scrollerChrome: .overlayNoSlot,
-                        elasticity: .clamped,
-                        sizing: .fitted(maxHeight: maxHeight),
-                        axes: wrapsLines ? .vertical : [.vertical, .horizontal],
-                    ),
-                    token: scrollToken,
-                ) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                ScrollView(axes) {
+                    LazyVStack(alignment: .leading, spacing: theme.spacing.xxs) {
                         if visibleLines.isEmpty {
                             Text(lines.isEmpty ? LocalizedStringResource("Waiting for output…", bundle: .module) : LocalizedStringResource("No matches", bundle: .module))
                                 .foregroundStyle(theme.colors.secondary)
@@ -106,21 +105,48 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                             }
                         }
                     }
+                    .scrollTargetLayout()
                     .textSelection(.enabled)
                     .font(theme.typography.code)
                     .padding(theme.spacing.sm)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat?.self) { [maxFittedHeight] proxy in
+                        maxFittedHeight.map { min($0, proxy.size.height) }
+                    } action: { height in
+                        contentHeight = height
+                    }
                 }
-                .frame(maxHeight: maxHeight)
+                .scrollIndicators(scrollIndicators)
+                .scrollBounceBehavior(.basedOnSize, axes: axes)
+                .scrollPosition($scrollPosition)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .frame(maxHeight: maxFittedHeight.map { min($0, contentHeight ?? $0) })
                 .background(theme.colors.canvas, in: theme.radii.concentricShape(tier: .control))
                 .hairlineBorder(theme.colors.borderSubtle, in: theme.radii.concentricShape(tier: .control))
-                .findNavigator(isPresented: $isFindPresented)
-                .onChange(of: lines.count) { _, _ in
-                    scrollToken.scrollTo(.bottom)
+                .onScrollPhaseChange { previous, phase, context in
+                    guard matcher.isEmpty else { return }
+                    switch phase {
+                        case .tracking, .interacting, .decelerating: followsOutput = false
+                        case .idle where previous != .animating:
+                            followsOutput = context.geometry.isNear(.bottom, within: 0.01)
+                        case .idle, .animating:
+                            break
+                    }
+                }
+                .onChange(of: lines.last) {
+                    if followsOutput, matcher.isEmpty { scrollPosition.scrollTo(edge: .bottom) }
                 }
             }
         } label: {
             headerRow
+        }
+        .onChange(of: findQuery, initial: true) {
+            matcher = SearchMatcher(findQuery, locale: locale)
+            if matcher.isEmpty, followsOutput { scrollPosition.scrollTo(edge: .bottom) }
+        }
+        .onChange(of: locale) { matcher = SearchMatcher(findQuery, locale: locale) }
+        .onChange(of: isFindPresented) { _, presented in
+            if !presented { findQuery = "" }
         }
     }
 
@@ -139,10 +165,12 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
                 .accessibilityLabel(Text("\(lines.count) lines", bundle: .module))
             Button(.find, systemImage: "magnifyingglass") {
                 isFindPresented.toggle()
+                if isFindPresented { (externalExpansion ?? $localExpanded).wrappedValue = true }
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .disabled(lines.isEmpty)
+            .keyboardShortcut("f", modifiers: .command)
             .help(Text(.find))
             Button(LocalizedStringResource("Copy All", bundle: .module), systemImage: "doc.on.doc") {
                 copyAllLines()
@@ -178,7 +206,6 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     }
 
     private var matchedLines: [LogOutputLine<ID>] {
-        let matcher = SearchMatcher(findQuery, locale: locale)
         guard !matcher.isEmpty else { return lines }
         return lines.filter { line in matcher.score(title: line.text) != nil }
     }

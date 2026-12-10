@@ -1,9 +1,7 @@
 using System.Globalization;
 using CsCheck;
-using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.Geometry.Tests;
 
@@ -72,11 +70,12 @@ public sealed class GeometryPropertyTests {
             ScalarField.Blend blend = ScalarField.Blend.Validated(ball, box, blendRadius).ThrowIfFail();
 
             double separation = (p - q).Length() + 1e-9;
-            foreach (ScalarField field in Seq<ScalarField>(ball, box, half, new ScalarField.Combined([ball, box], Combination.Union), new ScalarField.Combined([ball, box], Combination.Intersection))) {
-                double diff = double.Abs(field.Distance(p) - field.Distance(q));
-                if (diff > separation)
-                    throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture, $"1-Lipschitz violated for {field.GetType().Name}: |d(p)-d(q)|={diff} > |p-q|={separation}"));
-            }
+            Assert.All(
+                Seq<ScalarField>(ball, box, half, new ScalarField.Combined([ball, box], Combination.Union), new ScalarField.Combined([ball, box], Combination.Intersection)),
+                field => {
+                    double diff = double.Abs(field.Distance(p) - field.Distance(q));
+                    Assert.True(diff <= separation, string.Create(CultureInfo.InvariantCulture, $"1-Lipschitz violated for {field.GetType().Name}: |d(p)-d(q)|={diff} > |p-q|={separation}"));
+                });
 
             double minAb = double.Min(ball.Distance(p), box.Distance(p));
             double blended = blend.Distance(p);
@@ -103,26 +102,15 @@ public sealed class GeometryPropertyTests {
 
     [Fact]
     public void PolynomialPatchBernsteinNetMatchesPowerBasisForRandomQuadraticPatches() =>
-        Gen.Double[-5d, 5d].Array[9, 9].Select(Gen.Double[-2d, 1d], Gen.Double[0.2d, 3d], s_unitParam, s_unitParam).Sample(static (coeffs, start, length, su, sv) => {
-            Matrix<double> m = Matrix<double>.Build.Dense(3, 3, (r, c) => coeffs[(r * 3) + c]);
-            Matrix<double> ones = Matrix<double>.Build.Dense(3, 3, 1d);
-            ParameterSpan span = ParameterSpan.Validated(start, start + length).ThrowIfFail();
-            PolynomialPatch patch = new(HomogeneousGrid.Validated(m, ones, ones, ones).ThrowIfFail(), span, span);
-            HomogeneousGrid net = patch.Net;
-
-            double u = span.Start + (su * span.Length);
-            double v = span.Start + (sv * span.Length);
-            double powerVal = 0d;
-            double bernsteinVal = 0d;
-            for (int i = 0; i <= 2; i++) {
-                double bu = SpecialFunctions.Binomial(2, i) * double.Pow(su, i) * double.Pow(1d - su, 2 - i);
-                for (int j = 0; j <= 2; j++) {
-                    double bv = SpecialFunctions.Binomial(2, j) * double.Pow(sv, j) * double.Pow(1d - sv, 2 - j);
-                    powerVal += m[i, j] * double.Pow(u, i) * double.Pow(v, j);
-                    bernsteinVal += net.X[i, j] * bu * bv;
-                }
-            }
-
-            Assert.Equal(powerVal, bernsteinVal, 1e-8);
-        });
+        Gen.Double[-5d, 5d].Array[9, 9].Select(Gen.Double[-2d, 1d], Gen.Double[0.2d, 3d], Gen.Double[-2d, 1d], Gen.Double[0.2d, 3d], s_unitParam, s_unitParam)
+            .Sample(static (coeffs, uStart, uLength, vStart, vLength, su, sv) => {
+                Matrix<double> m = Matrix<double>.Build.Dense(3, 3, (r, c) => coeffs[(r * 3) + c]);
+                Matrix<double> ones = Matrix<double>.Build.Dense(3, 3, 1d);
+                ParameterSpan uSpan = ParameterSpan.Validated(uStart, uStart + uLength).ThrowIfFail();
+                ParameterSpan vSpan = ParameterSpan.Validated(vStart, vStart + vLength).ThrowIfFail();
+                HomogeneousGrid net = new PolynomialPatch(HomogeneousGrid.Validated(m, ones, ones, ones).ThrowIfFail(), uSpan, vSpan).Net;
+                double u = uSpan.Start + (su * uSpan.Length);
+                double v = vSpan.Start + (sv * vSpan.Length);
+                Assert.Equal(BezierTests.EvalPower(m, u, v), BezierTests.EvalBernstein(net.X, su, sv), 1e-8);
+            });
 }

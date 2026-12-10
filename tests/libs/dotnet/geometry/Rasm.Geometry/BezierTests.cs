@@ -16,6 +16,7 @@ public sealed class BezierTests {
     public void ThroughRejectsFewerThanTwoStationsAndMatchesCubicEndpointsAndTangents() {
         Expect.FailedReason(HermiteSpline.Through([]), GeometryRule.Count);
         Expect.FailedReason(HermiteSpline.Through([new(new(0d, 0d, 0d), new(1d, 0d, 0d), new(1d, 0d, 0d))]), GeometryRule.Count);
+        Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d)], 0d, 0d, 0d, closed: false), GeometryRule.Count);
 
         HermiteStation first = new(new(0d, 0d, 0d), new(0d, 0d, 0d), new(3d, 6d, 0d));
         HermiteStation second = new(new(4d, 2d, -1d), new(6d, -3d, 9d), new(0d, 0d, 0d));
@@ -43,10 +44,10 @@ public sealed class BezierTests {
     public void TcbTensionOneCollapsesControlHandlesAndClosedWrapsLastToFirst() {
         Seq<Vector3D<double>> points = [new(0d, 0d, 0d), new(2d, 0d, 0d), new(2d, 2d, 0d)];
         HermiteSpline taut = HermiteSpline.Tcb(points, 1d, 0d, 0d, closed: false).ThrowIfFail();
-        foreach (CubicBezier span in taut.Spans) {
+        Assert.All(taut.Spans, static span => {
             TransformsTests.Close(span.Start, span.StartControl, 1e-12, "tension=1 start handle");
             TransformsTests.Close(span.End, span.EndControl, 1e-12, "tension=1 end handle");
-        }
+        });
 
         HermiteSpline loop = HermiteSpline.Tcb(points, 0d, 0d, 0d, closed: true).ThrowIfFail();
         Assert.Equal(3, loop.Spans.Count);
@@ -61,10 +62,8 @@ public sealed class BezierTests {
     [InlineData(double.NaN, 0d, 0d)]
     [InlineData(0d, double.PositiveInfinity, 0d)]
     [InlineData(0d, 0d, double.NegativeInfinity)]
-    public void TcbRejectsNonFiniteParametersAndTooFewPoints(double tension, double continuity, double bias) {
+    public void TcbRejectsNonFiniteParameters(double tension, double continuity, double bias) =>
         Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d), new(1d, 0d, 0d)], tension, continuity, bias, closed: false), GeometryRule.Range);
-        Expect.FailedReason(HermiteSpline.Tcb([new(0d, 0d, 0d)], 0d, 0d, 0d, closed: false), GeometryRule.Count);
-    }
 
     // --- [CONICS]
 
@@ -84,8 +83,8 @@ public sealed class BezierTests {
         ConicRho mid = ConicRho.Validated(0.5d).ThrowIfFail();
         ConicRho high = ConicRho.Validated(double.BitDecrement(1d)).ThrowIfFail();
 
-        Assert.True((double)low > 0d);
-        Assert.True((double)high < 1d);
+        Assert.Equal(double.BitIncrement(0d), (double)low);
+        Assert.Equal(double.BitDecrement(1d), (double)high);
         RationalQuadratic parabola = RationalQuadratic.Rho(new(0d, 0d, 0d), new(1d, 2d, 0d), new(2d, 0d, 0d), mid);
         Assert.Equal(1d, parabola.Weight, 1e-12);
     }
@@ -97,7 +96,7 @@ public sealed class BezierTests {
         ParameterSpan span = ParameterSpan.Validated(-1.2d, 1.8d).ThrowIfFail();
         RationalQuadratic arc = RationalQuadratic.Hyperbola(A, B, span).ThrowIfFail();
 
-        for (int step = 0; step <= 10; step++) {
+        Assert.All(Enumerable.Range(0, 11), step => {
             double t = step / 10d;
             Vector3D<double> point = EvaluateRationalQuadratic(arc, t);
             double xRatio = point.X / A;
@@ -105,7 +104,7 @@ public sealed class BezierTests {
             double implicitResidual = (xRatio * xRatio) - (yRatio * yRatio) - 1d;
             Assert.True(double.Abs(implicitResidual) <= 1e-11, string.Create(CultureInfo.InvariantCulture, $"t={t}: residual {implicitResidual} at ({point.X}, {point.Y})"));
             Assert.True(point.X > 0d, string.Create(CultureInfo.InvariantCulture, $"t={t}: expected right branch X > 0, got {point.X}"));
-        }
+        });
     }
 
     [Theory]
@@ -158,18 +157,16 @@ public sealed class BezierTests {
         PolynomialPatch patch = new(HomogeneousGrid.Validated(px, py, pz, pw).ThrowIfFail(), uSpan, vSpan);
         HomogeneousGrid net = patch.Net;
 
-        for (int iu = 0; iu <= 4; iu++) {
-            double su = iu / 4d;
-            double u = uSpan.Start + (su * uSpan.Length);
-            for (int iv = 0; iv <= 4; iv++) {
-                double sv = iv / 4d;
-                double v = vSpan.Start + (sv * vSpan.Length);
-                Assert.Equal(EvalPower(px, u, v), EvalBernstein(net.X, su, sv), 1e-11);
-                Assert.Equal(EvalPower(py, u, v), EvalBernstein(net.Y, su, sv), 1e-11);
-                Assert.Equal(EvalPower(pz, u, v), EvalBernstein(net.Z, su, sv), 1e-11);
-                Assert.Equal(EvalPower(pw, u, v), EvalBernstein(net.W, su, sv), 1e-11);
-            }
-        }
+        Assert.All(from iu in Enumerable.Range(0, 5)
+            from iv in Enumerable.Range(0, 5)
+            select (Su: iu / 4d, Sv: iv / 4d), sample => {
+                double u = uSpan.Start + (sample.Su * uSpan.Length);
+                double v = vSpan.Start + (sample.Sv * vSpan.Length);
+                Assert.Equal(EvalPower(px, u, v), EvalBernstein(net.X, sample.Su, sample.Sv), 1e-11);
+                Assert.Equal(EvalPower(py, u, v), EvalBernstein(net.Y, sample.Su, sample.Sv), 1e-11);
+                Assert.Equal(EvalPower(pz, u, v), EvalBernstein(net.Z, sample.Su, sample.Sv), 1e-11);
+                Assert.Equal(EvalPower(pw, u, v), EvalBernstein(net.W, sample.Su, sample.Sv), 1e-11);
+            });
     }
 
     [Fact]
@@ -200,25 +197,18 @@ public sealed class BezierTests {
         return ((arc.Start * b0) + (arc.Apex * b1) + (arc.End * b2)) / (b0 + b1 + b2);
     }
 
-    private static double EvalPower(Matrix<double> coefficients, double u, double v) {
-        double sum = 0d;
-        for (int i = 0; i < coefficients.RowCount; i++)
-            for (int j = 0; j < coefficients.ColumnCount; j++)
-                sum += coefficients[i, j] * double.Pow(u, i) * double.Pow(v, j);
-        return sum;
-    }
+    internal static double EvalPower(Matrix<double> coefficients, double u, double v) =>
+        (from i in Enumerable.Range(0, coefficients.RowCount)
+         from j in Enumerable.Range(0, coefficients.ColumnCount)
+         select coefficients[i, j] * double.Pow(u, i) * double.Pow(v, j)).Sum();
 
-    private static double EvalBernstein(Matrix<double> control, double u, double v) {
+    internal static double EvalBernstein(Matrix<double> control, double u, double v) {
         int m = control.RowCount - 1;
         int n = control.ColumnCount - 1;
-        double sum = 0d;
-        for (int i = 0; i <= m; i++) {
-            double bu = SpecialFunctions.Binomial(m, i) * double.Pow(u, i) * double.Pow(1d - u, m - i);
-            for (int j = 0; j <= n; j++) {
-                double bv = SpecialFunctions.Binomial(n, j) * double.Pow(v, j) * double.Pow(1d - v, n - j);
-                sum += control[i, j] * bu * bv;
-            }
-        }
-        return sum;
+        return (from i in Enumerable.Range(0, m + 1)
+                let bu = SpecialFunctions.Binomial(m, i) * double.Pow(u, i) * double.Pow(1d - u, m - i)
+                from j in Enumerable.Range(0, n + 1)
+                let bv = SpecialFunctions.Binomial(n, j) * double.Pow(v, j) * double.Pow(1d - v, n - j)
+                select control[i, j] * bu * bv).Sum();
     }
 }

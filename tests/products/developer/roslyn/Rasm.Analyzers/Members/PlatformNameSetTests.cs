@@ -13,8 +13,8 @@ public sealed class PlatformNameSetTests : CSharpAnalyzerVerifier<PlatformMember
         using System.IO;
 
         internal static class Sets {
-            internal static char[] FileNames => {|RASM3111:Path.GetInvalidFileNameChars()|};
-            internal static Func<char[]> Paths => {|RASM3111:Path.GetInvalidPathChars|};
+            internal static char[] FileNames => {|#0:Path.GetInvalidFileNameChars()|};
+            internal static Func<char[]> Paths => {|#1:Path.GetInvalidPathChars|};
             internal static string Leaf(string path) => Path.GetFileName(path);
             internal static char[] Local => Names.Path.GetInvalidFileNameChars();
         }
@@ -24,5 +24,7 @@ public sealed class PlatformNameSetTests : CSharpAnalyzerVerifier<PlatformMember
                 internal static char[] GetInvalidFileNameChars() => [];
             }
         }
-        """);
+        """,
+        Diagnostic("RASM3111").WithLocation(0).WithArguments("Path.GetInvalidFileNameChars()"),
+        Diagnostic("RASM3111").WithLocation(1).WithArguments("Path.GetInvalidPathChars"));
 }

@@ -1,0 +1,209 @@
+use core::error::Error;
+use core::f64::consts::{PI, TAU};
+use core::num::NonZero;
+
+use approx::relative_eq;
+use nalgebra::convert;
+use ndarray::{Array1, Axis};
+use ndarray_conv::ConvMode;
+use num_complex::Complex;
+use rasm_bench::{SeededRng, must};
+use rasm_signal_processing::{Boundary, Direction, Lagged, Pass, Product, Rate, Samples, Series, Stage, convolve, filter, spectrum};
+use uom::si::f64::Frequency;
+use uom::si::frequency::hertz;
+use uom::si::time::second;
+
+use crate::{Case, digest_values, require};
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SAMPLE_RATE: f64 = 48_000.0;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn cases() -> Vec<Case> {
+    [("radix-2", 1024), ("radix-2", 65_536), ("mixed", 15_000), ("prime", 65_537)]
+        .into_iter()
+        .map(|(regime, length)| fft_case(regime, length))
+        .chain([(4096, 33), (65_536, 129)].into_iter().map(|(length, taps)| fir_case(length, taps)))
+        .chain([(4096, 2), (65_536, 8)].into_iter().map(|(length, order)| iir_case(length, order)))
+        .chain([(16_384, 1024, 4096), (262_144, 4096, 16_384)].into_iter().flat_map(|(length, taps, block)| convolution_cases(length, taps, block)))
+        .collect()
+}
+
+// --- [FIXTURES]
+
+fn series(samples: Array1<f64>) -> Series { Series { rate: must(Rate::try_new(Frequency::new::<hertz>(SAMPLE_RATE))), samples: must(Samples::try_new(samples)) } }
+
+fn excitation(length: usize) -> Series {
+    let mut rng = SeededRng::new(0x6465_6361_7965_6421);
+    series(Array1::from_shape_fn(length, |index| {
+        let time = convert::<usize, f64>(index);
+        let envelope = 0.5_f64.mul_add((TAU * time / 1024.0).cos(), 0.5);
+        let low = (TAU * time / 97.0).sin();
+        let high = (TAU * time / 5.0).cos();
+        envelope.mul_add(0.35_f64.mul_add(high, low), 0.2_f64.mul_add(rng.next_f64() - 0.5, 0.1))
+    }))
+}
+
+fn verified_samples(expected: &[f64], actual: &Array1<f64>) -> Result<u64, Box<dyn Error>> {
+    require(actual.len() == expected.len(), "signal output length differs from the oracle")?;
+    require(
+        expected.iter().zip(actual).all(|(&reference, &sample)| sample.is_finite() && relative_eq!(sample, reference, epsilon = 1.0e-9, max_relative = 1.0e-8)),
+        "signal output differs from the independent numerical oracle",
+    )?;
+    Ok(digest_values(actual.iter().copied()))
+}
+
+fn verified_convolution(data: &Series, expected: &[f64], lag: f64, output: &Lagged) -> Result<u64, Box<dyn Error>> {
+    require(output.series.rate == data.rate && relative_eq!(output.lag.get::<second>(), lag, epsilon = 1.0e-12), "convolution sample rate or lag differs from the requested boundary")?;
+    verified_samples(expected, &output.series.samples)
+}
+
+// --- [FOURIER]
+
+pub(crate) fn fft_case(regime: &str, length: usize) -> Case {
+    let count = convert::<usize, f64>(length);
+    let tones = [(3, 0.75, 0.25), (17, -0.5, 0.125), (length / 3, 0.25, -0.375)];
+    let impulses = [(length / 7, 0.75), (length / 2, -1.25), (length - 1, 0.375)];
+    let phase = |bin: usize, index: usize| TAU * convert::<usize, f64>((bin * index) % length) / count;
+    let input = Array1::from_shape_fn(length, |index| {
+        0.25 + tones.iter().map(|&(bin, cosine, sine)| f64::mul_add(sine, phase(bin, index).sin(), cosine * phase(bin, index).cos())).sum::<f64>()
+            + impulses.iter().filter_map(|&(at, amplitude)| (at == index).then_some(amplitude)).sum::<f64>()
+    });
+    let expected = Array1::from_shape_fn(length / 2 + 1, |bin| {
+        let dc = if bin == 0 { 0.25 * count } else { 0.0 };
+        let harmonic: Complex<f64> = tones.iter().filter_map(|&(at, cosine, sine)| (at == bin).then_some(Complex::new(cosine, -sine) * (count / 2.0))).sum();
+        let broadband: Complex<f64> = impulses.iter().map(|&(at, amplitude)| Complex::cis(-phase(bin, at)) * amplitude).sum();
+        Complex::from(dc) + harmonic + broadband
+    });
+    let time_energy = input.iter().map(|sample| sample * sample).sum::<f64>();
+    Case::new(
+        format!("fft/{regime}/{length}"),
+        convert(length),
+        input,
+        |input| Ok(spectrum(input, Axis(0), [])?),
+        move |input, actual| {
+            require(actual.len() == expected.len(), "real FFT returned the wrong half-spectrum length")?;
+            require(
+                actual.iter().zip(&expected).all(|(actual, expected)| {
+                    relative_eq!(actual.re, expected.re, epsilon = 1.0e-8, max_relative = 1.0e-10) && relative_eq!(actual.im, expected.im, epsilon = 1.0e-8, max_relative = 1.0e-10)
+                }),
+                "real FFT differs from the analytic spectrum of a multitonal impulse-excited signal",
+            )?;
+            let spectral_energy = actual.iter().enumerate().map(|(bin, coefficient)| coefficient.norm_sqr() * if bin == 0 || 2 * bin == input.len() { 1.0 } else { 2.0 }).sum::<f64>() / count;
+            require(relative_eq!(spectral_energy, time_energy, epsilon = 1.0e-8, max_relative = 1.0e-10), "FFT violates Parseval energy conservation")?;
+            Ok(digest_values(actual.iter().flat_map(|coefficient| [coefficient.re, coefficient.im])))
+        },
+    )
+}
+
+// --- [FILTERS]
+
+fn fir_case(length: usize, taps: usize) -> Case {
+    let data = excitation(length);
+    let middle = taps / 2;
+    let cutoff = 0.125;
+    let weights = Array1::from_shape_fn(taps, |index| {
+        let distance = convert::<usize, f64>(index) - convert::<usize, f64>(middle);
+        let window = 0.5 * (1.0 - (TAU * convert::<usize, f64>(index) / convert::<usize, f64>(taps - 1)).cos());
+        window * if index == middle { 2.0 * cutoff } else { (TAU * cutoff * distance).sin() / (PI * distance) }
+    });
+    let kernel = series(&weights / weights.sum());
+    let expected = (middle..middle + length)
+        .map(|index| kernel.samples.iter().enumerate().filter_map(|(tap, &weight)| index.checked_sub(tap).and_then(|at| data.samples.get(at)).map(|&sample| sample * weight)).sum())
+        .collect::<Vec<_>>();
+    let boundary = Boundary { mode: ConvMode::Same, .. };
+    let lag = convert::<usize, f64>(middle) / SAMPLE_RATE;
+    Case::new(
+        format!("fir/windowed-sinc/{length}/{taps}"),
+        convert(length),
+        (data, kernel),
+        move |(data, kernel)| Ok(convolve(data, kernel, Product::Convolution, boundary)?),
+        move |(data, _), output| verified_convolution(data, &expected, lag, output),
+    )
+}
+
+fn iir_case(length: usize, order: u8) -> Case {
+    let cutoff = 3000.0;
+    let data = excitation(length);
+    let stage = Stage::Butterworth { pass: Pass::Low(Frequency::new::<hertz>(cutoff)), order: must(NonZero::new(order).ok_or("IIR order must be nonzero")) };
+    let prewarp = (PI * cutoff / SAMPLE_RATE).tan();
+    let expected = (0..order / 2).fold(data.samples.to_vec(), |input, pole| {
+        let damping = 2.0 * (PI * f64::from(2 * pole + 1) / f64::from(2 * order)).sin();
+        let squared = prewarp * prewarp;
+        let normalization = damping.mul_add(prewarp, 1.0) + squared;
+        let feedforward = squared / normalization;
+        let a1 = 2.0 * (squared - 1.0) / normalization;
+        let a2 = (damping.mul_add(-prewarp, 1.0) + squared) / normalization;
+        input
+            .into_iter()
+            .scan([0.0; 4], |history, sample| {
+                let [x1, x2, y1, y2] = *history;
+                let output = a2.mul_add(-y2, a1.mul_add(-y1, feedforward * (2.0_f64.mul_add(x1, sample) + x2)));
+                *history = [sample, x1, output, y1];
+                Some(output)
+            })
+            .collect()
+    });
+    Case::new(
+        format!("iir/butterworth/{length}/{order}"),
+        convert(length),
+        data,
+        move |data| Ok(filter(data, [stage], Direction::Forward)?),
+        move |data, output| {
+            require(output.rate == data.rate, "IIR changed the sample rate")?;
+            verified_samples(&expected, &output.samples)
+        },
+    )
+}
+
+// --- [CONVOLUTION]
+
+fn convolution_cases(length: usize, taps: usize, block: usize) -> [Case; 2] {
+    let data = excitation(length);
+    let decay = (-5.0 / convert::<usize, f64>(taps)).exp();
+    let truncated = decay.powf(convert::<usize, f64>(taps));
+    let normalization = (1.0 - decay) / (1.0 - truncated);
+    let kernel = series(Array1::from_shape_fn(taps, |index| normalization * decay.powf(convert::<usize, f64>(index))));
+    let sample = |index: usize| data.samples.get(index).copied().unwrap_or_default();
+    let expected = (0..length + taps - 1)
+        .scan(0.0, |prior, index| {
+            let entering = sample(index);
+            let leaving = index.checked_sub(taps).map_or(0.0, sample);
+            let next = decay.mul_add(*prior, truncated.mul_add(-leaving, entering));
+            *prior = next;
+            Some(normalization * next)
+        })
+        .collect::<Vec<_>>();
+    let blocks = data.samples.axis_chunks_iter(Axis(0), block).map(|chunk| series(chunk.to_owned())).collect::<Vec<_>>();
+    let full_expected = expected.clone();
+    let boundary = Boundary { .. };
+    [
+        Case::new(
+            format!("convolution/whole-fft/{length}/{taps}"),
+            convert(length),
+            (data, kernel.clone()),
+            move |(data, kernel)| Ok(convolve(data, kernel, Product::Convolution, boundary)?),
+            move |(data, _), output| verified_convolution(data, &full_expected, 0.0, output),
+        ),
+        Case::new(
+            format!("convolution/composed-overlap-add/{length}/{taps}/{block}"),
+            convert(length),
+            (blocks, kernel),
+            move |(blocks, kernel)| {
+                let mut output = vec![0.0; length + taps - 1];
+                blocks.iter().enumerate().try_for_each(|(index, input)| {
+                    let part = convolve(input, kernel, Product::Convolution, boundary)?;
+                    let offset = index * block;
+                    for (slot, value) in output[offset..].iter_mut().zip(&*part.series.samples) {
+                        *slot += value;
+                    }
+                    Ok::<_, Box<dyn Error>>(())
+                })?;
+                Ok(Array1::from_vec(output))
+            },
+            move |_, output| verified_samples(&expected, output),
+        ),
+    ]
+}

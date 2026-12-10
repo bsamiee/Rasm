@@ -11,4 +11,23 @@
         <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Arches/Arches.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" />
         <SupportedPlatform Remove="Windows" />
     </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ReferenceArchesBody" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveProjectReferences">
+        <ItemGroup>
+            <_ArchesProject Include="@(_MSBuildProjectReferenceExistent->WithMetadataValue('OutputItemType', 'RhinoPlugIn'))" />
+        </ItemGroup>
+        <MSBuild Projects="@(_ArchesProject)" Targets="GetPlugInBody" Properties="%(_ArchesProject.SetConfiguration);%(_ArchesProject.SetPlatform);%(_ArchesProject.SetTargetFramework)">
+            <Output TaskParameter="TargetOutputs" ItemName="_ArchesBody" />
+        </MSBuild>
+        <ItemGroup>
+            <Reference Include="@(_ArchesBody->'%(Filename)')" HintPath="%(_ArchesBody.FullPath)" ExternallyResolved="true" Private="true" />
+        </ItemGroup>
+    </Target>
 </Project>

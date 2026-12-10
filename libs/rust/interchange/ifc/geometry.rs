@@ -9,10 +9,11 @@ use nonempty_collections::NEVec;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::{Polyline, TriMesh, TriMeshBuilderError, TriMeshFlags};
 #[cfg(feature = "pcd")]
-use pcd_rs::{DataKind, DynReader, DynRecord, Field, Rgb};
+use pcd_rs::{DynReader, DynRecord, Field, Rgb};
+use serde::de::{self, Deserializer, IntoDeserializer as _, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_with::base64::Base64;
-use serde_with::serde_as;
+use serde_with::{DeserializeAs, serde_as};
 use strict_num::NormalizedF32;
 use validated::Validated;
 
@@ -170,12 +171,42 @@ impl Attribute for PointArray {
     const ID: &'static str = "points::array";
 }
 
+struct BlobBytes;
+
+impl<'de> DeserializeAs<'de, Vec<u8>> for BlobBytes {
+    fn deserialize_as<D>(deserializer: D) -> Result<Vec<u8>, D::Error>
+    where D: Deserializer<'de> {
+        struct BlobVisitor;
+        impl Visitor<'_> for BlobVisitor {
+            type Value = Vec<u8>;
+
+            fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { formatter.write_str("raw bytes or a base64 string") }
+
+            fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
+            where E: de::Error {
+                Ok(v.to_vec())
+            }
+
+            fn visit_byte_buf<E>(self, v: Vec<u8>) -> Result<Self::Value, E>
+            where E: de::Error {
+                Ok(v)
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where E: de::Error {
+                <Base64 as DeserializeAs<'_, Vec<u8>>>::deserialize_as(v.into_deserializer())
+            }
+        }
+        deserializer.deserialize_any(BlobVisitor)
+    }
+}
+
 #[serde_as]
 #[derive(Deserialize)]
 struct PointBase64 {
-    #[serde_as(as = "Base64")]
+    #[serde_as(as = "BlobBytes")]
     positions: Vec<u8>,
-    #[serde_as(as = "Option<Base64>")]
+    #[serde_as(as = "Option<BlobBytes>")]
     colors: Option<Vec<u8>>,
 }
 
@@ -186,7 +217,7 @@ impl Attribute for PointBase64 {
 #[cfg(feature = "pcd")]
 #[serde_as]
 #[derive(Deserialize)]
-struct PointCloud(#[serde_as(as = "Base64")] Vec<u8>);
+struct PointCloud(#[serde_as(as = "BlobBytes")] Vec<u8>);
 
 #[cfg(feature = "pcd")]
 impl Attribute for PointCloud {
@@ -251,17 +282,11 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             let located = |field: Column| reader.meta().field_defs.iter().position(|definition| definition.name == <&str>::from(field)).map(|index| (field, index));
             let column = |field: Column| Validated::from(located(field).ok_or_else(|| absent(field)));
             let rgb = located(Column::Rgb);
-            let ascii = matches!(reader.meta().data, DataKind::Ascii);
             let coordinate = |fields: &[Field], (name, index): (Column, usize)| {
                 Validated::from(fields.get(index).and_then(|field| field.to_value::<f32>().map(f64::from).or_else(|| field.to_value::<f64>())).ok_or_else(|| absent(name)))
             };
             let color = |field: &Field| {
-                let Rgb { r, g, b } = Rgb::from_packed(match (ascii, field.to_value::<f32>(), field.to_value::<u32>()) {
-                    (false, Some(value), _) => Some(value),
-                    (true, Some(value), _) => Some(f32::from_bits(value.to_int_saturating::<u32>())),
-                    (_, None, Some(packed)) => Some(f32::from_bits(packed)),
-                    (_, None, None) => None,
-                }?);
+                let Rgb { r, g, b } = Rgb::from_packed(field.to_value::<f32>().or_else(|| field.to_value::<u32>().map(f32::from_bits))?);
                 Some(OpaqueColor::<Srgb>::from_rgb8(r, g, b).components)
             };
             let point = |DynRecord(fields): DynRecord, [x, y, z]: [(Column, usize); 3]| {
@@ -352,11 +377,12 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         });
         let color = attribute::<DiffuseColor>(node).and_then(|diffuse| {
             attribute::<Opacity>(node)
-                .map(|opacity| diffuse.map(|DiffuseColor(components)| OpaqueColor::<Srgb>::new(components.map(NormalizedF32::get)).with_alpha(opacity.map_or(1.0, |Opacity(alpha)| alpha.get()))))
+                .map(|opacity| (diffuse.map(|DiffuseColor(components)| OpaqueColor::<Srgb>::new(components.map(NormalizedF32::get))), opacity.map(|Opacity(alpha)| alpha)))
         });
         let shown = attribute::<Visibility>(node).map(|record| record.is_none_or(|Visibility { visibility }| matches!(visibility, VisibilityToken::Inherited)));
-        Validated::from(local)
-            .map4(Validated::from(color), Validated::from(attribute::<Material>(node)), Validated::from(shown), |local, color, material, shown| (local, color, material.map(Arc::new), shown))
+        Validated::from(local).map4(Validated::from(color), Validated::from(attribute::<Material>(node)), Validated::from(shown), |local, (diffuse, opacity), material, shown| {
+            (local, diffuse, opacity, material.map(Arc::new), shown)
+        })
     };
     let chains = match scope {
         None => model.roots.iter().map(|root| Ok((root.path.clone(), Vec::from([root])))).collect::<Validated<Vec<_>, IfcError>>(),
@@ -399,11 +425,13 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         .map(|(value, (node, decode))| decode(node).map(|shape| (value, shape)))
         .collect::<Validated<HashMap<_, _>, _>>();
     let (placements, shapes) = placements.map2(shapes, |placements, shapes| (placements, shapes)).ok()?;
-    let placed = |inherited: &Placement, node: &Arc<Composed>| {
-        let (local, color, material, shown) = &placements[&Arc::as_ptr(node)];
-        Placement { world: inherited.world * local, color: color.or(inherited.color), material: material.clone().or_else(|| inherited.material.clone()), visible: inherited.visible && *shown }
+    let placed = |(inherited, inherited_alpha): &(Placement, Option<f32>), node: &Arc<Composed>| {
+        let (local, diffuse, opacity, material, shown) = &placements[&Arc::as_ptr(node)];
+        let alpha = opacity.map(NormalizedF32::get).or(*inherited_alpha);
+        let color = diffuse.or(inherited.color.map(AlphaColor::discard_alpha)).map(|rgb| rgb.with_alpha(alpha.unwrap_or(1.0)));
+        (Placement { world: inherited.world * local, color, material: material.clone().or_else(|| inherited.material.clone()), visible: inherited.visible && *shown }, alpha)
     };
-    let origin = Placement { world: Affine3::identity(), color: None, material: None, visible: true };
+    let origin = (Placement { world: Affine3::identity(), color: None, material: None, visible: true }, None);
     let (placed, shapes, forms) = (&placed, &shapes, &forms);
     Ok(chains
         .into_iter()
@@ -417,7 +445,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
                 }
             }
         })
-        .flat_map(|(path, node, placement)| {
+        .flat_map(|(path, node, (placement, _))| {
             forms.iter().filter_map(move |&(id, _)| node.attributes.get(id).and_then(|value| shapes[&Arc::as_ptr(value)].clone())).map(move |shape| Instance {
                 path: path.clone(),
                 node: node.path.clone(),

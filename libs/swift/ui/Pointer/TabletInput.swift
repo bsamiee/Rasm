@@ -142,10 +142,10 @@ public struct TabletSample: Equatable, Sendable {
                 self.tangentialPressure = 0
             case .tablet:
                 let inclination = min(1, hypot(tilt.x, tilt.y))
-                let rawAngle = azimuthVector == .zero ? nil : atan2(azimuthVector.y, azimuthVector.x)
+                let signedAngle = azimuthVector == .zero ? nil : atan2(azimuthVector.y, azimuthVector.x)
                 self.pressure = min(max(pressure, 0), 1)
                 self.tilt = tilt
-                self.azimuth = rawAngle.map { angle in angle < 0 ? angle + 2 * .pi : angle }
+                self.azimuth = signedAngle.map { angle in angle < 0 ? angle + 2 * .pi : angle }
                 self.altitude = (1 - inclination) * .pi / 2
                 self.rotation = rotation
                 self.tangentialPressure = min(max(tangentialPressure, -1), 1)
@@ -159,7 +159,21 @@ public struct TabletSample: Equatable, Sendable {
         source: TabletPointerSource,
         lastSample: Self? = nil,
     ) {
-        let tabletPosition: SIMD2<Int>? = source == .primaryMouse ? nil : SIMD2(event.absoluteX, event.absoluteY)
+        if source == .primaryMouse {
+            self.init(source: source, location: view.convert(event.locationInWindow, from: nil), timestamp: event.timestamp)
+            return
+        }
+        let isTabletPoint =
+            switch event.type {
+                case .tabletPoint: true
+                case .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+                    .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+                    .otherMouseDown, .otherMouseDragged, .otherMouseUp:
+                    event.subtype == .tabletPoint
+                default: false
+            }
+        guard isTabletPoint else { return nil }
+        let tabletPosition = SIMD2(event.absoluteX, event.absoluteY)
         let location: CGPoint? =
             switch event.type {
                 case .tabletPoint: lastSample.flatMap { sample in sample.tabletPosition == tabletPosition ? sample.location : nil }
@@ -167,13 +181,14 @@ public struct TabletSample: Equatable, Sendable {
             }
         guard let location else { return nil }
         let origin = view.convert(CGPoint.zero, from: nil)
-        let tip = view.convert(CGPoint(x: event.tilt.x, y: -event.tilt.y), from: nil)
+        let tilt = event.tilt
+        let tip = view.convert(tilt, from: nil)
         self.init(
             source: source,
             location: location,
             timestamp: event.timestamp,
             pressure: CGFloat(event.pressure),
-            tilt: event.tilt,
+            tilt: tilt,
             azimuthVector: CGPoint(x: tip.x - origin.x, y: tip.y - origin.y),
             rotation: CGFloat(event.rotation),
             tangentialPressure: CGFloat(event.tangentialPressure),
@@ -274,13 +289,14 @@ public final class TabletInputView: NSView {
             super.tabletPoint(with: event)
             return
         }
-        lastSample = sample
-        if !event.buttonMask.contains(.penTip), event.pressure == 0 {
-            activeSource = nil
-            lastSample = nil
-            onSample?(.ended, sample)
-        } else {
-            onSample?(.changed, sample)
+        switch (!event.buttonMask.contains(.penTip), event.pressure == 0) {
+            case (true, true):
+                activeSource = nil
+                lastSample = nil
+                onSample?(.ended, sample)
+            case (false, _), (_, false):
+                lastSample = sample
+                onSample?(.changed, sample)
         }
     }
 

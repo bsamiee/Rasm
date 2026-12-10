@@ -161,17 +161,6 @@
         }
       }
     },
-    "More information": {
-      "comment": "Accessibility label for an info popover trigger.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "More information"
-          }
-        }
-      }
-    },
     "OK": {
       "comment": "Submit or accept the current overlay dialog.",
       "localizations": {

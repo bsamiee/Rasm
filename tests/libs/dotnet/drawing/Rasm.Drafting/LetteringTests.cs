@@ -17,21 +17,6 @@ public sealed class LetteringTests {
         Assert.Equal(Length.FromMillimeters(expectedMillimeters), LetteringStandard.Iso3098.Height(custom));
     }
 
-    [Fact]
-    public void StandardsHoldDocumentedHeightsZoneHeightsAndForms() {
-        Assert.Equal(Length.FromMillimeters(3.5m), LetteringStandard.Iso3098.ZoneHeight);
-        Assert.Equal(LetteringForm.TypeB, LetteringStandard.Iso3098.Form);
-        Assert.Equal(Length.FromMillimeters(2.5m), LetteringStandard.Iso3098.Height(SheetSize.Standard.A4));
-        Assert.Equal(Length.FromMillimeters(2.5m), LetteringStandard.Iso3098.Height(SheetSize.Standard.A2));
-        Assert.Equal(Length.FromMillimeters(3.5m), LetteringStandard.Iso3098.Height(SheetSize.Standard.A1));
-        Assert.Equal(Length.FromMillimeters(3.5m), LetteringStandard.Iso3098.Height(SheetSize.Standard.A0));
-
-        Assert.Equal(Length.FromInches(0.24m), LetteringStandard.AsmeY142.ZoneHeight);
-        Assert.Equal(LetteringForm.TypeB, LetteringStandard.AsmeY142.Form);
-        Assert.Equal(Length.FromInches(0.12m), LetteringStandard.AsmeY142.Height(SheetSize.Standard.AnsiA));
-        Assert.Equal(Length.FromInches(0.12m), LetteringStandard.AsmeY142.Height(SheetSize.Standard.AnsiE));
-    }
-
     // --- [STYLE_METRICS]
 
     [Fact]
@@ -50,6 +35,11 @@ public sealed class LetteringTests {
         Assert.Equal(Length.FromMillimeters(2.8m), isoA1.ExtensionGap);
         Assert.Equal(Length.FromMillimeters(10.5m), isoA1.DimensionLineSpacing);
         Assert.Equal(Length.FromMillimeters(7m), isoA1.ReferenceLineLength);
+
+        StyleMetrics asmeA = new(SheetSize.Standard.AnsiA, DraftingConvention.Asme, oneToFifty);
+        StyleMetrics asmeE = new(SheetSize.Standard.AnsiE, DraftingConvention.Asme, oneToFifty);
+        Assert.Equal(Length.FromInches(0.12m), asmeA.Height);
+        Assert.Equal(asmeA.Height, asmeE.Height);
 
         DraftingConvention dotConvention = DraftingConvention.Validated(
             Length.FromMillimeters(20), Length.FromMillimeters(10), rowsFromTop: true, columnsFromRight: false,

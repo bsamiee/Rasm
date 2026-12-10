@@ -28,10 +28,9 @@ public sealed partial class FileBrowse {
         }));
 
     public static readonly FileBrowse SelectFolder = new(static (title, current, _, document) =>
-        (from dialog in use(() => new Eto.Forms.SelectFolderDialog { Title = title.Local })
-         from seeded in IO.lift(() => Conversions.Present(current).Iter(path => dialog.Directory = path))
-         from chosen in HostDialogs.Ask(() => (dialog.ShowDialog(HostDialogs.Parent(document)) is Eto.Forms.DialogResult.Ok, dialog.Directory))
-         select chosen).Bracket());
+        use(() => new Eto.Forms.SelectFolderDialog { Title = title.Local })
+            .Bind(dialog => IO.lift(() => Conversions.Present(current).Iter(path => dialog.Directory = path))
+                >> HostDialogs.Ask(() => (dialog.ShowDialog(HostDialogs.Parent(document)) is Eto.Forms.DialogResult.Ok, dialog.Directory))).Bracket());
 
     [UseDelegateFromConstructor]
     public partial IO<string> Asked(LocalizeStringPair title, string current, Seq<FileTypeRow> types, Option<RhinoDoc> document);
@@ -117,7 +116,7 @@ public static class HostDialogs {
     // --- [TABLES]
 
     public static IO<(ComponentRef<Layer> Layer, bool MadeCurrent)> ShowSelectLayerDialog(RhinoDoc doc, ComponentRef<Layer> initial, LocalizeStringPair title, bool showNewLayerButton, Option<bool> setCurrent) =>
-        Document.Tables.Rows.Find(doc.Layers, initial).Bind(start => Ask(() => (start.Index, setCurrent.IfNone(false)) switch {
+        Document.Tables.Rows.Find(doc.Layers, initial).Bind(start => Ask(() => (start.Index, setCurrent.Exists(identity)) switch {
             var (index, current) => (Dialogs.ShowSelectLayerDialog(ref index, title.Local, showNewLayerButton, setCurrent.IsSome, ref current), (Layer: (ComponentRef<Layer>)index, MadeCurrent: current)),
         }));
 
@@ -130,10 +129,9 @@ public static class HostDialogs {
         Indices(doc, layers).Bind(indices => Ask(() => (Dialogs.ShowLayerMaterialDialog(doc, indices), unit)));
 
     public static IO<LinetypeRef> ShowSelectLinetypeDialog(RhinoDoc doc, LinetypeRef initial, bool displayByLayer) =>
-        from start in initial.Resolve(doc)
-        from chosen in Ask(() => start switch { var index => (Dialogs.ShowSelectLinetypeDialog(ref index, displayByLayer), index) })
-        from linetype in IO.lift(Conversions.Required(LinetypeRef.FromHost(chosen)))
-        select linetype;
+        initial.Resolve(doc)
+            .Bind(start => Ask(() => start switch { var index => (Dialogs.ShowSelectLinetypeDialog(ref index, displayByLayer), index) }))
+            .Bind(static chosen => IO.lift(Conversions.Required(LinetypeRef.FromHost(chosen))));
 
     private static IO<Seq<int>> Indices(RhinoDoc doc, Seq<ComponentRef<Layer>> layers) =>
         Products.Each(layers.Map(layer => Document.Tables.Rows.Find(doc.Layers, layer).Map(static found => found.Index)));

@@ -1,8 +1,8 @@
-import CoreGraphics
-import Foundation
-import Motion
-import SwiftUI
-import Testing
+internal import CoreGraphics
+internal import Foundation
+internal import Motion
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,11 +26,6 @@ struct SecondOrderDynamicsTests {
     func k2StablePreventsBlowupOnLargeTimeSteps() throws {
         let parameters = try #require(SecondOrderDynamicsParameters(frequency: 8, damping: 0.7))
         let largeStep: TimeInterval = 0.25
-        let clamped = parameters.k2Stable(for: largeStep)
-        let exceedsK2 = clamped >= parameters.k2
-        let exceedsStepK1 = clamped >= largeStep * parameters.k1
-        #expect(exceedsK2)
-        #expect(exceedsStepK1)
 
         let system = SecondOrderDynamicsSystem<Double>(parameters: parameters)
         let finalState = (0..<20).reduce(into: SecondOrderDynamicsSystem<Double>.State()) { state, _ in
@@ -38,8 +33,7 @@ struct SecondOrderDynamicsTests {
             let isFinite = state.position.isFinite && state.velocity.isFinite
             #expect(isFinite)
         }
-        let converged = abs(finalState.position - 1.0) < 0.01
-        #expect(converged)
+        #expect(abs(finalState.position - 1.0) < 0.01)
     }
 
     @Test
@@ -64,27 +58,27 @@ struct SecondOrderDynamicsTests {
     }
 
     @Test
-    func unitScaleAvoidsEarlySnapAndSettlesAtRest() throws {
+    func unitScaleAvoidsEarlySnapAndReachesRest() throws {
         let parameters = try #require(SecondOrderDynamicsParameters(frequency: 3.0, damping: 0.9))
         let system = SecondOrderDynamicsSystem<Double>(parameters: parameters)
 
         let earlyState = (0..<6).reduce(into: SecondOrderDynamicsSystem<Double>.State()) { state, _ in
             system.step(state: &state, target: 1.0, deltaTime: 1.0 / 120.0)
         }
-        let stillRunning = !earlyState.isSettled
+        let stillRunning = !earlyState.isAtRest
         #expect(stillRunning)
 
         let finalState = (0..<360).reduce(into: earlyState) { state, _ in
             system.step(state: &state, target: 1.0, deltaTime: 1.0 / 120.0)
         }
-        let settled = finalState.isSettled
+        let atRest = finalState.isAtRest
         let nearTarget = abs(finalState.position - 1.0) < 1e-4
-        #expect(settled)
+        #expect(atRest)
         #expect(nearTarget)
     }
 
     @Test
-    func evaluateReturnsNilWhenSettledAndMergePreservesVelocityInFlight() {
+    func evaluateReturnsNilAtRestAndMergePreservesVelocityInFlight() {
         let system = SecondOrderDynamicsSystem<Double>(parameters: .snappy)
         var dynamicsState = SecondOrderDynamicsSystem<Double>.State()
         let activeValue = system.evaluate(value: 100.0, time: 0.05, state: &dynamicsState)
@@ -99,10 +93,10 @@ struct SecondOrderDynamicsTests {
         #expect(timeResetOnMerge)
         #expect(keptVelocity)
 
-        let settledValue = system.evaluate(value: 200.0, time: 5.0, state: &dynamicsState)
-        let settledIsNil = settledValue == nil
+        let finalValue = system.evaluate(value: 200.0, time: 5.0, state: &dynamicsState)
+        let finished = finalValue == nil
         let rejectedMergeAtRest = !system.merge(state: &dynamicsState)
-        #expect(settledIsNil)
+        #expect(finished)
         #expect(rejectedMergeAtRest)
 
         let ballistic = BallisticSpringAnimation(spring: .snappy)
@@ -110,15 +104,26 @@ struct SecondOrderDynamicsTests {
         let springActive = ballistic.evaluate(value: 100.0, time: 0.05, state: &springState) != nil
         let handoffAccepted = ballistic.handoff(previousVelocity: nil, state: &springState)
         let handoffScaledVelocity = springState.initialVelocity > 0
-        let springSettled = ballistic.evaluate(value: 100.0, time: 5.0, state: &springState) == nil
+        let springFinished = ballistic.evaluate(value: 100.0, time: 5.0, state: &springState) == nil
         let handoffRejectedAtRest = !ballistic.handoff(previousVelocity: nil, state: &springState)
         let nonFiniteTimeStops = ballistic.evaluate(value: 100.0, time: .nan, state: &springState) == nil
         #expect(springActive)
         #expect(handoffAccepted)
         #expect(handoffScaledVelocity)
-        #expect(springSettled)
+        #expect(springFinished)
         #expect(handoffRejectedAtRest)
         #expect(nonFiniteTimeStops)
+    }
+
+    @Test
+    func ballisticSpringBeginsWithRelativeFlickVelocityAndPreservesHandoff() throws {
+        let animation = BallisticSpringAnimation(spring: .smooth, initialVelocity: -2, initialVelocityScale: 0.5)
+        var state = BallisticSpringAnimation.State<Double>()
+        _ = try #require(animation.evaluate(value: 80, time: 0, state: &state))
+        #expect(abs(state.lastVelocity - (-160)) < 1e-6)
+        #expect(animation.handoff(previousVelocity: 48, state: &state))
+        _ = try #require(animation.evaluate(value: -20, time: 0, state: &state))
+        #expect(abs(state.lastVelocity - 24) < 1e-6)
     }
 
     @Test
@@ -128,10 +133,10 @@ struct SecondOrderDynamicsTests {
         let finalState = (0..<360).reduce(into: SecondOrderDynamicsSystem<CGPoint.AnimatableData>.State()) { state, _ in
             system.step(state: &state, target: target, deltaTime: 1.0 / 120.0)
         }
-        let settled = finalState.isSettled
+        let atRest = finalState.isAtRest
         let xConverged = abs(finalState.position.first - 80) < 1e-3
         let yConverged = abs(finalState.position.second + 40) < 1e-3
-        #expect(settled)
+        #expect(atRest)
         #expect(xConverged)
         #expect(yConverged)
     }

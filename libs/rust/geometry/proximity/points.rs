@@ -68,21 +68,23 @@ pub(crate) fn search(cloud: &Cloud, queries: &[Point3<f64>], neighborhood: Neigh
 }
 
 pub(crate) fn normal(group: &[QueryResultItem<(), Item, f64>], toward: Option<Point3<f64>>) -> Option<Unit<Vector3<f64>>> {
-    let centroid = group.iter().map(|neighbor| neighbor.item.point.coords).sum::<Vector3<f64>>() / nalgebra::convert::<usize, f64>(group.len());
-    let covariance = group
-        .iter()
-        .map(|neighbor| {
-            let offset = neighbor.item.point.coords - centroid;
-            offset * offset.transpose()
+    (group.len() >= 3).then(|| {
+        let centroid = group.iter().map(|neighbor| neighbor.item.point.coords).sum::<Vector3<f64>>() / nalgebra::convert::<usize, f64>(group.len());
+        let covariance = group
+            .iter()
+            .map(|neighbor| {
+                let offset = neighbor.item.point.coords - centroid;
+                offset * offset.transpose()
+            })
+            .sum::<Matrix3<f64>>();
+        let SymmetricEigen { eigenvectors, eigenvalues } = covariance.symmetric_eigen();
+        let (lowest, highest) = (eigenvalues.imin(), eigenvalues.imax());
+        let middle = eigenvalues.iter().enumerate().find_map(|(axis, &value)| (axis != lowest && axis != highest).then_some(value))?;
+        (middle > eigenvalues.max() * f64::EPSILON * nalgebra::convert::<usize, f64>(covariance.nrows())).then(|| {
+            let normal = Unit::new_normalize(eigenvectors.column(lowest).into_owned());
+            if toward.is_some_and(|toward| (toward.coords - centroid).dot(&normal) < 0.0) { -normal } else { normal }
         })
-        .sum::<Matrix3<f64>>();
-    let SymmetricEigen { eigenvectors, eigenvalues } = covariance.symmetric_eigen();
-    let (lowest, highest) = (eigenvalues.imin(), eigenvalues.imax());
-    let middle = eigenvalues.iter().enumerate().find_map(|(axis, &value)| (axis != lowest && axis != highest).then_some(value))?;
-    (middle > eigenvalues.max() * f64::EPSILON * nalgebra::convert::<usize, f64>(covariance.nrows())).then(|| {
-        let normal = Unit::new_normalize(eigenvectors.column(lowest).into_owned());
-        if toward.is_some_and(|toward| (toward.coords - centroid).dot(&normal) < 0.0) { -normal } else { normal }
-    })
+    })?
 }
 
 fn neighbor(QueryResultItem { point: (), item: Item { index: item, point }, distance }: QueryResultItem<(), Item, f64>) -> Neighbor { QueryResultItem { point, item, distance: distance.sqrt() } }

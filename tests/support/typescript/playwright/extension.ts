@@ -7,7 +7,17 @@ import { Array, Cause, Effect, Option, Predicate, Record, Schema, UndefinedOr } 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Named = Schema.Struct({ name: Schema.String });
-const Unpacked = Schema.fromJsonString(Schema.declare((input: unknown): input is chrome.runtime.ManifestV3 => Predicate.hasProperty(input, 'manifest_version') && input.manifest_version === 3));
+const Unpacked = Schema.fromJsonString(
+    Schema.StructWithRest(
+        Schema.Struct({
+            manifest_version: Schema.Literal(3),
+            name: Schema.NonEmptyString,
+            version: Schema.NonEmptyString,
+            default_locale: Schema.optionalKey(Schema.NonEmptyString),
+        }),
+        [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -24,7 +34,7 @@ class Extension {
         this.#browser = browser;
     }
 
-    static readonly test = test.extend<{ readonly extension: Extension }, { readonly built: { readonly folder: string; readonly root: string; readonly manifest: chrome.runtime.ManifestV3 }; readonly launched: BrowserContext }>({
+    static readonly test = test.extend<{ readonly extension: Extension }, { readonly built: { readonly folder: string; readonly root: string; readonly manifest: typeof Unpacked.Type }; readonly launched: BrowserContext }>({
         built: [
             ({}, use, { config: { configFile } }) =>
                 Effect.gen(function* () {

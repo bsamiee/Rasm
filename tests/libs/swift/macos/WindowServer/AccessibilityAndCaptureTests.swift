@@ -87,7 +87,8 @@ private final class TestCaptureState: Sendable {
         var backingStoreImages: [CGImage] = []
         var scImage: CGImage?
         var markedTransientCount = 0
-        var scFallbackCalls = 0
+        var backingStoreCalls = 0
+        var scCalls = 0
     }
 
     let state = Mutex(State())
@@ -95,11 +96,14 @@ private final class TestCaptureState: Sendable {
     func makeSource() -> WindowCaptureSource {
         WindowCaptureSource(
             captureBackingStore: { [self] _, _, _ in
-                state.withLock { current in current.backingStoreImages }
+                state.withLock { current in
+                    current.backingStoreCalls += 1
+                    return current.backingStoreImages
+                }
             },
-            captureViaScreenCaptureKit: { [self] _, _, _ async throws(WindowServerError) -> CGImage in
+            captureViaScreenCaptureKit: { [self] _, _, _, _ async throws(WindowServerError) -> CGImage in
                 let image = state.withLock { current -> CGImage? in
-                    current.scFallbackCalls += 1
+                    current.scCalls += 1
                     return current.scImage
                 }
                 guard let image else {
@@ -198,26 +202,54 @@ struct AccessibilityAndCaptureTests {
         expectNoDifference(toggles.map(\.enabled), [false, true])
 
         let clock = TestClock()
-        let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }))
-        let focusCalls = Mutex<[(windowID: CGWindowID, pid: pid_t, sameAppHandoff: Bool)]>([])
+        let sequence = Mutex<[String]>([])
+        let driver = FocusDriver(
+            processSerialNumber: { pid in pid == 99 ? 0x99 : nil },
+            postHandoff: { psn in
+                sequence.withLock { list in list.append("handoff:\(psn)") }
+            },
+            focusKeyWindow: { psn, windowID, options in
+                sequence.withLock { list in list.append("focus:\(psn):\(windowID):\(options)") }
+            },
+        )
         let focusTask = Task {
             try await FrameWriter.focusWindow(
                 windowID: 11,
                 pid: 99,
-                connection: connection,
                 accessor: accessor,
                 sameAppHandoff: true,
-                activateSingleWindow: { windowID, pid, sameAppHandoff, _ in
-                    focusCalls.withLock { list in list.append((windowID, pid, sameAppHandoff)) }
-                },
+                driver: driver,
                 policy: FrameWritePolicy(focusStepDelay: .milliseconds(12)),
                 clock: clock,
             )
         }
         await clock.advance(by: .milliseconds(12))
         try await focusTask.value
-        expectNoDifference(focusCalls.withLock { list in list.count }, 1)
+        expectNoDifference(sequence.withLock { $0 }, ["handoff:153", "focus:153:11:2"])
         expectNoDifference(double.state.withLock(\.raisedWindows), [11])
+
+        try FrameWriter.invokeSystemTilingMenu(.leftHalf, windowID: 11, pid: 99, accessor: accessor)
+        expectNoDifference(double.state.withLock(\.systemMenuCalls), [SystemTilingAction.leftHalf.rawValue])
+
+        let nilReadBackAccess = AXWindowAccess(
+            frame: { _, _ in nil },
+            role: { _, _ in .window },
+            isSettable: { _, _, _ in true },
+            writeFrameAttribute: { _, _, _, _ in },
+            enhancedUserInterface: { _ in false },
+            setEnhancedUserInterface: { _, _ in },
+            performRaise: { _, _ in },
+            performSystemMenuAction: { _, _, _ in },
+        )
+        await #expect(throws: WindowServerError(subject: "window 11 frame", reason: .unanswered)) {
+            _ = try await FrameWriter.apply(
+                target,
+                to: 11,
+                pid: 99,
+                accessor: nilReadBackAccess,
+                policy: FrameWritePolicy(mode: .positionThenSize, suspendEnhancedUserInterface: false, verifyReadBack: true),
+            )
+        }
     }
 
     @Test
@@ -267,7 +299,7 @@ struct AccessibilityAndCaptureTests {
     }
 
     @Test
-    func captureServiceFallsBackOnZeroAlphaBackingStoreAndUnionsChildSheets() async throws {
+    func captureServicePrefersScreenCaptureKitFallsBackToBackingStoreAndUnionsChildSheets() async throws {
         let transparent = try makeSolidImage(red: 0, green: 0, blue: 0, alpha: 0)
         let visible = try makeSolidImage(red: 0.2, green: 0.6, blue: 0.9, alpha: 1)
 
@@ -286,10 +318,32 @@ struct AccessibilityAndCaptureTests {
         let service = CaptureService(connection: connection, catalog: catalog, source: captureDouble.makeSource())
         let captured = try await service.captureWindow(10)
 
-        expectNoDifference(captureDouble.state.withLock(\.scFallbackCalls), 1)
+        expectNoDifference(captureDouble.state.withLock(\.scCalls), 1)
+        expectNoDifference(captureDouble.state.withLock(\.backingStoreCalls), 0)
         expectNoDifference(captureDouble.state.withLock(\.markedTransientCount), 1)
         expectNoDifference(captured.childWindowIDs, [11])
         expectNoDifference(captured.capturedBounds, CGRect(x: 100, y: 80, width: 600, height: 500))
+
+        captureDouble.state.withLock { current in
+            current.scImage = nil
+            current.backingStoreImages = [visible]
+        }
+        let fallbackCaptured = try await service.captureWindow(10)
+        expectNoDifference(captureDouble.state.withLock(\.scCalls), 2)
+        expectNoDifference(captureDouble.state.withLock(\.backingStoreCalls), 1)
+        expectNoDifference(fallbackCaptured.childWindowIDs, [11])
+
+        captureDouble.state.withLock { current in
+            current.backingStoreImages = [transparent]
+        }
+        await #expect {
+            _ = try await service.captureWindow(10)
+        } throws: { error in
+            guard let serverError = error as? WindowServerError, case .attempts(let attempts) = serverError.reason else {
+                return false
+            }
+            return attempts.count == 2
+        }
     }
 
     @Test

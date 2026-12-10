@@ -31,19 +31,25 @@ layer(SqliteWasm.memory.layer({}).pipe(Layer.provide(wasmFetch)), { buildPerTest
     Relational.bulk(it);
 
     it.effect(
-        'enables foreign key enforcement and refuses declared fulltext search because wa-sqlite lacks FTS5',
+        'enables foreign key enforcement in the WASM database',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(Store.declared([records, children]));
             const pragma = yield* sql`PRAGMA foreign_keys`;
             const orphan = yield* Effect.flip(Table.insert(children, [{ id: 'c1', recordId: 'missing' }]));
-            const refused = yield* Store.refusal([searchable]);
-            assert.deepStrictEqual({ pragma, orphan: orphan._tag, refused }, { pragma: [{ foreignKeys: 1 }], orphan: 'SqlError', refused: [{ table: 'searchable', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } }] });
+            assert.deepStrictEqual({ pragma, orphan: orphan._tag, stored: yield* Store.stored('children') }, { pragma: [{ foreignKeys: 1 }], orphan: 'SqlError', stored: [] });
         }),
     );
 
     it.effect(
-        'watches committed rows via reactivity hooks and opens via SqliteWasm.memory.layerConfig',
+        'refuses declared fulltext search because wa-sqlite lacks FTS5',
+        Effect.fnUntraced(function* () {
+            assert.deepStrictEqual(yield* Store.refusal([searchable]), [{ table: 'searchable', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } }]);
+        }),
+    );
+
+    it.effect(
+        'watches committed rows via reactivity hooks',
         Effect.fnUntraced(function* () {
             yield* Catalog.reconcile(Store.declared([records]));
             const firstSeen = yield* Deferred.make<void>();
@@ -55,10 +61,35 @@ layer(SqliteWasm.memory.layer({}).pipe(Layer.provide(wasmFetch)), { buildPerTest
                 ),
             );
             yield* Deferred.await(firstSeen);
-            const written = yield* Table.insert(records, [{ id: 'a', label: 'One' }]);
+            yield* Table.insert(records, [{ id: 'a', label: 'One' }]);
             const snapshots = yield* Fiber.join(watcher).pipe(Effect.timeoutOption(Duration.seconds(2)));
-            const fromConfig = yield* Effect.andThen(Catalog.reconcile(Store.declared([records])), Table.insert(records, [{ id: 'b', label: 'Two' }])).pipe(Effect.provide(SqliteWasm.memory.layerConfig(Config.all({ installReactivityHooks: Config.succeed(false) }))));
-            assert.deepStrictEqual({ snapshots, fromConfig }, { snapshots: Option.some([[], written]), fromConfig: [{ id: 'b', label: 'Two' }] });
+            assert.deepStrictEqual(snapshots, Option.some([[], [{ id: 'a', label: 'One' }]]));
+        }),
+    );
+
+    it.effect(
+        'opens via SqliteWasm.memory.layerConfig with reactivity hooks disabled',
+        Effect.fnUntraced(function* () {
+            const stored = yield* Effect.gen(function* () {
+                yield* Catalog.reconcile(Store.declared([records]));
+                yield* Table.insert(records, [{ id: 'b', label: 'Two' }]);
+                return yield* Table.select(records);
+            }).pipe(Effect.provide(SqliteWasm.memory.layerConfig(Config.all({ installReactivityHooks: Config.succeed(false) }))));
+            assert.deepStrictEqual(stored, [{ id: 'b', label: 'Two' }]);
+        }),
+    );
+
+    it.effect(
+        'streams a selected slice of rows in the in-memory WASM database',
+        Effect.fnUntraced(function* () {
+            yield* Catalog.reconcile(Store.declared([records]));
+            yield* Table.insert(records, [
+                { id: 'c', label: 'Third' },
+                { id: 'a', label: 'First' },
+                { id: 'b', label: 'Second' },
+            ]);
+            const streamed = yield* Stream.runCollect(Table.stream(records, {}, { order: ['id'], offset: 1, limit: 1 }));
+            assert.deepStrictEqual(streamed, [{ id: 'b', label: 'Second' }]);
         }),
     );
 });

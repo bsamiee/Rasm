@@ -38,7 +38,7 @@ class Locale(measures.Rule, frozen=True, kw_only=True):
         """Draws the derived signs, seats a stem letter's drawn above mark over the stem where it strays, composes every required and kept-block code point the face lacks from its own glyphs, blanks the format controls at zero advance, and lays out their lookups."""
         script, coverage = self.script, self.coverage
         boxes: dict[Code | None, paths.Box] = {
-            code: paths.Box.of(rect) for code in {script.stem, *(sign.reference for sign in script.derived)} if code is not None and (rect := source.bounds(source.key(code))) is not None
+            code: paths.Box(*rect) for code in {script.stem, *(sign.reference for sign in script.derived)} if code is not None and (rect := source.bounds(source.key(code))) is not None
         }
         derived = tuple(
             measures.made(joinings, name, advance, contours=(*body, *(*paths.transformed(piece, Offset(x, y)) for piece, *_ in ring for x, y in spots)))
@@ -97,7 +97,7 @@ class Locale(measures.Rule, frozen=True, kw_only=True):
             for base, marks in ((tuple(*piece for box, piece in split if box and (box.ymin < stem.ymax - 0.05 * stem.height) is below) for below in (True, False)),)
             if (whole := paths.bounds(base))
             and (over := paths.bounds(marks))
-            and (under := paths.bounds(paths.strip(base, whole.ymax - stem.width, whole.ymax, axis="y")))
+            and (under := paths.bounds(paths.strip(base, whole.ymax - stem.width, whole.ymax, axis=1)))
             and abs(over.middle[0] - under.middle[0]) > stem.width / 2
         )
         drawn = source.replaced(*derived, *seated)
@@ -204,7 +204,7 @@ def _arranged(arrangement: Arrangement, gap: float, drawing: tuple[tuple[Point, 
         case Arrangement.STACKED, paths.Box(middle=(x, _), ymin=ymin), paths.Box(middle=(own, _), ymax=ymax):
             return paths.union(drawing, paths.transformed(part, Offset(x - own, ymin - gap - ymax)))
         case Arrangement.OVERLAID, paths.Box(middle=(x, y), ymin=ymin, ymax=ymax), paths.Box(middle=(own, level)):
-            return paths.union(drawing, paths.strip(paths.transformed(part, Offset(x - own, y - level)), ymin - gap, ymax + gap, axis="y"))
+            return paths.union(drawing, paths.strip(paths.transformed(part, Offset(x - own, y - level)), ymin - gap, ymax + gap, axis=1))
         case Arrangement.ROW, paths.Box(xmax=xmax), paths.Box(xmin=xmin):
             return paths.union(drawing, paths.transformed(part, Offset(xmax + gap - xmin, 0.0)))
         case _:

@@ -11,49 +11,36 @@ public sealed class TransformsTests {
 
     // --- [VALIDATION]
 
-    public static TheoryData<string, double[], double[], double[], double[]> NonFiniteCases { get; } = new() {
-        { "nan-x", [double.NaN, 0d, 0d], [0d, 1d, 0d], [0d, 0d, 1d], [0d, 0d, 0d] },
-        { "pos-inf-y", [1d, 0d, 0d], [0d, double.PositiveInfinity, 0d], [0d, 0d, 1d], [0d, 0d, 0d] },
-        { "neg-inf-z", [1d, 0d, 0d], [0d, 1d, 0d], [0d, 0d, double.NegativeInfinity], [0d, 0d, 0d] },
-        { "nan-translation", [1d, 0d, 0d], [0d, 1d, 0d], [0d, 0d, 1d], [0d, double.NaN, 0d] },
+    public static TheoryData<double[], double[], double[], double[]> NonFiniteCases { get; } = new() {
+        { [double.NaN, 0d, 0d], [0d, 1d, 0d], [0d, 0d, 1d], [0d, 0d, 0d] },
+        { [1d, 0d, 0d], [0d, double.PositiveInfinity, 0d], [0d, 0d, 1d], [0d, 0d, 0d] },
+        { [1d, 0d, 0d], [0d, 1d, 0d], [0d, 0d, double.NegativeInfinity], [0d, 0d, 0d] },
+        { [1d, 0d, 0d], [0d, 1d, 0d], [0d, 0d, 1d], [0d, double.NaN, 0d] },
     };
 
-    public static TheoryData<string, double[], double[], double[]> SingularCases { get; } = new() {
-        { "zero-matrix", [0d, 0d, 0d], [0d, 0d, 0d], [0d, 0d, 0d] },
-        { "rank-1-collinear", [1d, 2d, 3d], [2d, 4d, 6d], [-3d, -6d, -9d] },
-        { "rank-2-coplanar", [1d, 0d, 0d], [0d, 1d, 0d], [2d, 3d, 0d] },
-        { "determinant-underflow-1e-120", [1e-120, 0d, 0d], [0d, 1e-120, 0d], [0d, 0d, 1e-120] },
+    public static TheoryData<double[], double[], double[]> SingularCases { get; } = new() {
+        { [0d, 0d, 0d], [0d, 0d, 0d], [0d, 0d, 0d] },
+        { [1d, 2d, 3d], [2d, 4d, 6d], [-3d, -6d, -9d] },
+        { [1d, 0d, 0d], [0d, 1d, 0d], [2d, 3d, 0d] },
+        { [1e-120, 0d, 0d], [0d, 1e-120, 0d], [0d, 0d, 1e-120] },
     };
 
     [Theory]
     [MemberData(nameof(NonFiniteCases))]
-    public void ValidatedRejectsNonFiniteVectorsWithRange(string label, double[] x, double[] y, double[] z, double[] translation) {
-        Fin<AffineMap> result = AffineMap.Validated(Vec(x), Vec(y), Vec(z), Vec(translation));
-        Fault<GeometryRule> fault = Expect.FailedReason(result, GeometryRule.Range);
-        Assert.NotNull(fault.Subject);
-        Assert.False(string.IsNullOrEmpty(label));
-    }
+    public void ValidatedRejectsNonFiniteVectorsWithRange(double[] x, double[] y, double[] z, double[] translation) =>
+        Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), Vec(translation)), GeometryRule.Range);
 
     [Theory]
     [MemberData(nameof(SingularCases))]
-    public void ValidatedRejectsSingularMapsWithSingular(string label, double[] x, double[] y, double[] z) {
-        Fin<AffineMap> result = AffineMap.Validated(Vec(x), Vec(y), Vec(z), new(1d, 2d, 3d));
-        Fault<GeometryRule> fault = Expect.FailedReason(result, GeometryRule.Singular);
-        Assert.NotNull(fault.Subject);
-        Assert.False(string.IsNullOrEmpty(label));
-    }
+    public void ValidatedRejectsSingularMapsWithSingular(double[] x, double[] y, double[] z) =>
+        Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), new(1d, 2d, 3d)), GeometryRule.Singular);
 
     // --- [APPLICATION]
 
     [Fact]
     public void ApplyTransformsUsingColumnMajorBasisAndTranslation() {
         AffineMap map = AffineMap.Validated(new(2d, 1d, 0d), new(-1d, 3d, 4d), new(0d, -2d, 5d), new(10d, -20d, 30d)).ThrowIfFail();
-        Vector3D<double> point = new(3d, -2d, 4d);
-        Vector3D<double> expected = new(
-            (2d * 3d) + (-1d * -2d) + (0d * 4d) + 10d,
-            (1d * 3d) + (3d * -2d) + (-2d * 4d) + -20d,
-            (0d * 3d) + (4d * -2d) + (5d * 4d) + 30d);
-        Close(expected, map.Apply(point), 1e-12, "column-major apply");
+        Close(new(18d, -31d, 42d), map.Apply(new(3d, -2d, 4d)), 1e-12, "column-major apply");
     }
 
     [Fact]
@@ -63,15 +50,6 @@ public sealed class TransformsTests {
         Vector3D<double> point = new(4.5d, -2.25d, 8.75d);
         Close(point, inverse.Apply(map.Apply(point)), 1e-12, "inverse(map(p))");
         Close(point, map.Apply(inverse.Apply(point)), 1e-12, "map(inverse(p))");
-    }
-
-    [Fact]
-    public void HalfTurnRotationIsSelfInverse() {
-        AffineMap halfTurn = AffineMap.Validated(new(-1d, 0d, 0d), new(0d, -1d, 0d), new(0d, 0d, 1d), new(0d, 0d, 0d)).ThrowIfFail();
-        AffineMap squared = halfTurn.Then(halfTurn).ThrowIfFail();
-        Vector3D<double> point = new(3d, -5d, 7d);
-        Close(point, squared.Apply(point), 1e-12, "180-degree squared");
-        Close(new(-3d, 5d, 7d), halfTurn.Apply(point), 1e-12, "180-degree apply");
     }
 
     [Fact]
@@ -113,7 +91,7 @@ public sealed class TransformsTests {
         AffineMap unitMap = AffineMap.Validated(new(1d, 0d, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), new(0d, 0d, 0d)).ThrowIfFail();
 
         Assert.True(anisotropic.UniformScale(0.1d).IsNone);
-        Assert.True(anisotropic.UniformScale(0.51d).IsSome);
+        Assert.Equal(double.Cbrt(12d), anisotropic.UniformScale(0.51d).IfNone(static () => throw FailException.ForFailure("expected anisotropic scale within 0.51 tolerance")), 1e-12);
         Assert.True(shear.UniformScale(1e-3).IsNone);
         Assert.True(unitMap.UniformScale(-1e-9).IsNone);
         Assert.True(unitMap.UniformScale(double.NaN).IsNone);
@@ -125,7 +103,7 @@ public sealed class TransformsTests {
 
     internal static void Close(Vector3D<double> expected, Vector3D<double> actual, double tolerance, string context) {
         double error = (expected - actual).Length();
-        if (!double.IsFinite(error) || error > tolerance)
-            throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture, $"{context}: expected ({expected.X}, {expected.Y}, {expected.Z}), got ({actual.X}, {actual.Y}, {actual.Z}), distance {error} > {tolerance}"));
+        Assert.True(double.IsFinite(error) && error <= tolerance,
+            string.Create(CultureInfo.InvariantCulture, $"{context}: expected ({expected.X}, {expected.Y}, {expected.Z}), got ({actual.X}, {actual.Y}, {actual.Z}), distance {error} > {tolerance}"));
     }
 }

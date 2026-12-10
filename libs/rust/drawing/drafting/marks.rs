@@ -2,7 +2,7 @@ use core::f64::consts::PI;
 use core::iter;
 
 use itertools::{EitherOrBoth, Itertools as _};
-use kurbo::{Affine, Arc, BezPath, Circle, Line, ParamCurve as _, ParamCurveArclen as _, ParamCurveDeriv as _, PathEl, PathSeg, Point, Rect, Shape as _, Size, Vec2};
+use kurbo::{Affine, Arc, BezPath, Circle, Line, ParamCurve as _, ParamCurveArclen as _, PathEl, Point, Rect, Shape as _, Size, Vec2};
 use linesweeper::FillRule;
 use nonempty_collections::NEVec;
 use rasm_drawing::{Anchor, Baseline, Linetype, Path, Pen, Placement, Width};
@@ -12,8 +12,8 @@ use uom::si::f64::{Angle, Length};
 use crate::notation::{self, Sign};
 use crate::text::{Label, Typesetter, labelled};
 use crate::{
-    DraftingError, Geometry, Graphics, Head, bounds, directed, edges, filled, graduated, indexed, joined, located, measured, oriented, polyline, station, stroked, terminated, tipped, transformed,
-    units,
+    DraftingError, Geometry, Graphics, Head, bounds, directed, edges, filled, graduated, indexed, joined, located, measured, oriented, polyline, station, stroked, tangent, terminated, tipped,
+    transformed, units,
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -118,7 +118,8 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             };
             let text = label.as_ref().map(|label| {
                 let segment = path.segments().next().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-                let direction = (segment.end() - segment.start()).normalize();
+                let chord = (segment.end() - segment.start()).normalize();
+                let direction = chord.is_finite().then_some(chord).or_else(|| tangent(segment, 0.5)).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
                 labelled(typesetter, style, label, segment.eval(0.5) - direction.turn_90() * style.gap.into_inner(), direction, Anchor::Middle, Baseline::Bottom)
             });
             joined([stroked(path.clone(), &style.pen, None)], iter::once(tip(style.arrow.head, &path.reverse_subpaths())).chain(start.map(|head| tip(head, &path))).chain(text))
@@ -175,11 +176,13 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let path = *placement * &**path;
             let reach = end.into_inner();
             let measured = measured(path.segments(), accuracy);
-            let (Some(&(first, _, _)), Some(&(last, _, length))) = (measured.first(), measured.last()) else { return Err(DraftingError::Geometry(Geometry::Coincident).into()) };
+            let (Some(&(first, _, _)), Some(&(last, _, length))) = (measured.first(), measured.last()) else {
+                return Err(DraftingError::Geometry(Geometry::Coincident).into());
+            };
             (length > reach * 2.0).ok_or(DraftingError::Geometry(Geometry::Gap))?;
             let corners = measured
                 .array_windows()
-                .filter(|&&[(before, _, _), (after, _, _)]| (tangent(before, 1.0) - tangent(after, 0.0)).length() * reach > accuracy)
+                .filter(|&&[(before, _, _), (after, _, _)]| tangent(before, 1.0).zip(tangent(after, 0.0)).is_some_and(|(left, right)| (left - right).length() * reach > accuracy))
                 .map(|&[(_, _, joint), _]| (joint - reach, joint + reach));
             let thick = BezPath::from_path_segments(iter::once((0.0, reach)).chain(corners).chain(iter::once((length - reach, length))).flat_map(|(from, to)| {
                 measured.iter().filter(move |&&(_, start, stop)| start < to && stop > from).map(move |&(segment, start, stop)| {
@@ -188,7 +191,9 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 })
             }));
             let (opening, closing) = labels.as_ref().map_or((None, None), |ends| ends.as_ref().left_and_right());
-            let views = [(first.start(), tangent(first, 0.0).turn_90(), opening), (last.end(), tangent(last, 1.0).turn_90(), closing)];
+            let opening_dir = tangent(first, 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+            let closing_dir = tangent(last, 1.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+            let views = [(first.start(), opening_dir.turn_90(), opening), (last.end(), closing_dir.turn_90(), closing)];
             let arrows = views.iter().flat_map(|&(base, view, _)| {
                 [stroked(Line::new(base, base + view * reach).to_path(accuracy), &style.pen, None), terminated(&style.arrow, style.arrow.head, base + view * reach, view, style.tolerance)]
             });
@@ -209,18 +214,25 @@ fn breakline(style: &crate::Style, placement: Placement, line: Line, size: Width
     let size = size.into_inner();
     let reach = size * 0.5;
     let broken = match form {
-        Breakline::Zigzag { stations } => polyline(
-            iter::once(Point::ORIGIN)
-                .chain(
-                    indexed::<_, Vec<_>, _>(
-                        stations.iter().map(|&station| (0.0..=1.0).contains(&station).then_some(station * length).ok_or_else(|| DraftingError::Geometry(Geometry::Station).into())),
-                    )?
+        Breakline::Zigzag { stations } => {
+            let centers =
+                indexed::<_, Vec<_>, _>(stations.iter().map(|&station| (0.0..=1.0).contains(&station).then_some(station * length).ok_or_else(|| DraftingError::Geometry(Geometry::Station).into())))?
                     .into_iter()
                     .sorted_by(f64::total_cmp)
-                    .flat_map(|center| [(center - reach, 0.0), (reach.mul_add(-0.5, center), -reach), (reach.mul_add(0.5, center), reach), (center + reach, 0.0)].map(Point::from)),
-                )
-                .chain(iter::once(Point::new(length, 0.0))),
-        ),
+                    .collect::<Vec<_>>();
+            let fits_ends = centers.iter().all(|&center| center >= reach && center <= length - reach);
+            let fits_neighbors = centers.array_windows().all(|&[left, right]| right - left >= size);
+            (fits_ends && fits_neighbors).ok_or(DraftingError::Geometry(Geometry::Gap))?;
+            polyline(
+                iter::once(Point::ORIGIN)
+                    .chain(
+                        centers
+                            .into_iter()
+                            .flat_map(|center| [(center - reach, 0.0), (reach.mul_add(-0.5, center), -reach), (reach.mul_add(0.5, center), reach), (center + reach, 0.0)].map(Point::from)),
+                    )
+                    .chain(iter::once(Point::new(length, 0.0))),
+            )
+        }
         Breakline::Wavy => {
             let count = if size >= accuracy { (length / size).round().max(1.0).to_int_saturating::<u32>() } else { 1 };
             let span = length / f64::from(count);
@@ -244,9 +256,9 @@ fn insulation(style: &crate::Style, path: &BezPath, half: f64) -> Result<Graphic
     (count > 0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
     let loops = (0..=count)
         .map(|index| {
-            station(&measured, (f64::from(index) * half).min(length), accuracy).map(|(segment, parameter)| {
-                let along = tangent(segment, parameter);
-                (segment.eval(parameter) + along.turn_90() * if index.is_multiple_of(2) { -half } else { half }, along)
+            station(&measured, (f64::from(index) * half).min(length), accuracy).and_then(|(segment, parameter)| {
+                let along = tangent(segment, parameter)?;
+                Some((segment.eval(parameter) + along.turn_90() * if index.is_multiple_of(2) { -half } else { half }, along))
             })
         })
         .collect::<Option<Vec<_>>>()
@@ -259,5 +271,3 @@ fn insulation(style: &crate::Style, path: &BezPath, half: f64) -> Result<Graphic
     .collect::<BezPath>();
     stroked(batt, &style.pen, None).map(|stroke| Graphics { elements: vec![stroke], .. }).map_err(NEVec::from)
 }
-
-fn tangent(segment: PathSeg, parameter: f64) -> Vec2 { segment.to_cubic().deriv().eval(parameter).to_vec2().normalize() }

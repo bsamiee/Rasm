@@ -1,9 +1,8 @@
 """CLI settings, folder resolution, invocation execution, span status, and process telemetry wiring in `rasm_cli`."""
 
-from collections.abc import Callable, Iterator
-import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 import anyio
 from cyclopts import App, Parameter
@@ -11,19 +10,19 @@ from expression import Error, Ok
 import msgspec
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
-from opentelemetry.test.globals_test import reset_logging_globals, reset_metrics_globals, reset_trace_globals
 from opentelemetry.trace import StatusCode
 from platformdirs import PlatformDirs, PlatformDirsABC
 import pytest
 import sysexits
 
+from rasm.testing.telemetry import QUIET_OTEL_ENV
 from rasm_cli import Folder, invoked, Settings
 from rasm_records import Fault, Outcome, Reason
 from rasm_telemetry import LogSettings
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_QUIET = {"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none", "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "system_metrics"}
+pytestmark = pytest.mark.usefixtures("isolated_telemetry")
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -33,35 +32,34 @@ class _Payload(msgspec.Struct, frozen=True, kw_only=True):
     folder: str
 
 
+class _LogEntry(TypedDict):
+    scope: str
+    body: str
+    attributes: dict[str, object]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-def _entries(path: Path, /) -> list[dict[str, object]]:
-    return [msgspec.json.decode(line, type=dict[str, object]) for line in path.read_bytes().splitlines()]
+_LOGS = msgspec.json.Decoder(_LogEntry)
 
 
 @pytest.mark.parametrize(
-    "kind, expected",
+    "kind,default,output",
     [
-        (Folder.LOG, lambda platform: platform.user_log_path),
-        (Folder.IMAGE, lambda platform: platform.user_cache_path / "image"),
-        (Folder.VIDEO, lambda platform: platform.user_cache_path / "video"),
-        (Folder.AUDIO, lambda platform: platform.user_cache_path / "audio"),
-        (Folder.CACHE, lambda platform: platform.user_cache_path),
-        (Folder.STATE, lambda platform: platform.user_state_path),
-        (Folder.RUNTIME, lambda platform: platform.user_runtime_path),
+        (Folder.LOG, lambda platform: platform.user_log_path, "log"),
+        (Folder.IMAGE, lambda platform: platform.user_cache_path / "image", "image"),
+        (Folder.VIDEO, lambda platform: platform.user_cache_path / "video", "video"),
+        (Folder.AUDIO, lambda platform: platform.user_cache_path / "audio", "audio"),
+        (Folder.CACHE, lambda platform: platform.user_cache_path, None),
+        (Folder.STATE, lambda platform: platform.user_state_path, None),
+        (Folder.RUNTIME, lambda platform: platform.user_runtime_path, None),
     ],
 )
-def test_default_folders_derive_from_platformdirs(kind: Folder, expected: Callable[[PlatformDirsABC], Path]) -> None:
-    """With no directory overrides set, every `Folder` resolves to its platform per-user directory."""
-    assert Settings().folder(kind, "probe-tool") == expected(PlatformDirs("probe-tool", appauthor=False))
-
-
-@pytest.mark.parametrize("kind", [Folder.LOG, Folder.IMAGE, Folder.VIDEO, Folder.AUDIO])
-def test_output_dir_routes_media_and_log_folders_and_expands_tilde(kind: Folder) -> None:
-    """Setting `output_dir` places log, image, video, and audio in named subfolders under the expanded output path."""
-    resolved = Settings(output_dir=Path("~/rasm-probe-out")).folder(kind, "probe-tool")
-    assert resolved == Path("~/rasm-probe-out").expanduser() / kind
+def test_output_dir_routes_media_and_log_but_leaves_per_user_defaults(kind: Folder, default: Callable[[PlatformDirsABC], Path], output: str | None) -> None:
+    """Per-user folders default to platformdirs and only output folders reroute under an expanded output path."""
+    expected = default(PlatformDirs("probe-tool", appauthor=False))
+    assert Settings().folder(kind, "probe-tool") == expected
+    assert Settings(output_dir=Path("~/rasm-probe-out")).folder(kind, "probe-tool") == (expected if output is None else Path("~/rasm-probe-out").expanduser() / output)
 
 
 @pytest.mark.parametrize(
@@ -75,48 +73,26 @@ def test_output_dir_routes_media_and_log_folders_and_expands_tilde(kind: Folder)
 def test_per_user_folder_overrides_expand_tilde_and_ignore_output_dir(kind: Folder, settings: Settings) -> None:
     """`cache_dir`, `state_dir`, and `runtime_dir` expand `~` and take precedence even when `output_dir` is set."""
     assert settings.folder(kind, "probe-tool") == Path("~/custom").expanduser()
-    assert Settings(output_dir=Path("/ignored")).folder(kind, "probe-tool") == Settings().folder(kind, "probe-tool")
 
 
-def _attributes(record: dict[str, object], /) -> dict[str, object]:
-    raw = record["attributes"]
-    assert isinstance(raw, dict)
-    return raw
-
-
-def test_sync_invocation_injects_folder_writes_json_and_names_span(probe_app: App, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
-    """A sync command receives unparsed `Folder` parameters, writes JSON lines, logs lifecycle entries, names its span `{tool} {command}`, and exits zero."""
-    cache = tmp_path / "cache"
-    settings = Settings(output_dir=tmp_path / "out", cache_dir=cache, log=LogSettings(level="debug"))
-    with invoked(probe_app, ("emit", "alpha"), settings) as invocation:
-        assert invocation.folder(Folder.CACHE) == cache
+@pytest.mark.parametrize("command,label,relative", [("emit", "alpha", "cache"), ("fetch", "beta", "out/image")])
+def test_invocation_runs_sync_and_async_commands_with_injected_folders(probe_app: App, tmp_path: Path, capfd: pytest.CaptureFixture[str], command: str, label: str, relative: str) -> None:
+    """Both sync and async commands receive their folder, write JSON results, and record their lifecycle span."""
+    cache, output = tmp_path / "cache", tmp_path / "out"
+    expected = tmp_path / relative
+    settings = Settings(output_dir=output, cache_dir=cache, log=LogSettings(level="debug"))
+    with invoked(probe_app, (command, label), settings) as invocation:
         with pytest.raises(SystemExit) as exited_with:
             anyio.run(invocation.run)
         span = invocation.span
     assert exited_with.value.code == 0
     captured = capfd.readouterr()
     assert not captured.err
-    assert msgspec.json.Decoder(_Payload).decode_lines(captured.out) == [_Payload(label="alpha", folder=str(cache))]
+    assert msgspec.json.Decoder(_Payload).decode_lines(captured.out) == [_Payload(label=label, folder=str(expected))]
     assert isinstance(span, ReadableSpan)
-    assert span.name == "probe emit"
-    assert span.status.status_code is StatusCode.UNSET
-    records = _entries(tmp_path / "out" / "log" / "probe.log")
-    assert [(record["body"], _attributes(record).get("status")) for record in records if record["scope"] == "probe"] == [("Command started", None), ("Command ended", 0)]
-
-
-def test_async_invocation_awaits_command_and_injects_output_subfolder(probe_app: App, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
-    """An async command is awaited, receives its `output_dir / image` folder, and writes its tuple items as JSON lines."""
-    settings = Settings(output_dir=tmp_path / "out")
-    with invoked(probe_app, ("fetch", "beta"), settings) as invocation:
-        with pytest.raises(SystemExit) as exited_with:
-            anyio.run(invocation.run)
-        span = invocation.span
-    assert exited_with.value.code == 0
-    captured = capfd.readouterr()
-    assert not captured.err
-    assert msgspec.json.Decoder(_Payload).decode_lines(captured.out) == [_Payload(label="beta", folder=str(tmp_path / "out" / "image"))]
-    assert isinstance(span, ReadableSpan)
-    assert span.name == "probe fetch"
+    assert (span.name, span.status.status_code) == (f"probe {command}", StatusCode.UNSET)
+    records = _LOGS.decode_lines((output / "log" / "probe.log").read_bytes())
+    assert [(record["body"], record["attributes"].get("status")) for record in records if record["scope"] == "probe"] == [("Command started", None), ("Command ended", 0)]
 
 
 def test_refused_invocation_records_span_error_logs_faults_and_exits_with_sysexit(probe_app: App, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
@@ -134,8 +110,8 @@ def test_refused_invocation_records_span_error_logs_faults_and_exits_with_sysexi
     assert span.status.status_code is StatusCode.ERROR
     assert span.status.description == "input is unreadable. missing"
     assert dict(span.attributes or {})[ERROR_TYPE] == Reason.UNREADABLE.name
-    records = [record for record in _entries(tmp_path / "out" / "log" / "probe.log") if record["scope"] == "probe"]
-    assert [(record["body"], _attributes(record).get("reason"), _attributes(record).get("subject"), _attributes(record).get("status")) for record in records] == [
+    records = [record for record in _LOGS.decode_lines((tmp_path / "out" / "log" / "probe.log").read_bytes()) if record["scope"] == "probe"]
+    assert [(record["body"], record["attributes"].get("reason"), record["attributes"].get("subject"), record["attributes"].get("status")) for record in records] == [
         ("Command refused", Reason.UNREADABLE.name, "input", None),
         ("Command refused", Reason.FAILED.name, "stage", None),
         ("Command ended", None, None, sysexits.EX_NOINPUT),
@@ -155,8 +131,8 @@ def test_stderr_log_target_writes_json_entries_to_stderr_without_creating_log_fi
     assert not (tmp_path / "out" / "log" / "probe.log").exists()
     captured = capfd.readouterr()
     assert not captured.out
-    lines = [msgspec.json.decode(line, type=dict[str, object]) for line in captured.err.splitlines()]
-    assert any(line["scope"] == "probe" and line["body"] == "Command ended" and _attributes(line)["status"] == 0 for line in lines)
+    lines = _LOGS.decode_lines(captured.err)
+    assert any(line["scope"] == "probe" and line["body"] == "Command ended" and line["attributes"]["status"] == 0 for line in lines)
 
 
 def test_unrecognized_log_target_and_level_warn_and_fall_back_to_file(probe_app: App, tmp_path: Path) -> None:
@@ -164,63 +140,44 @@ def test_unrecognized_log_target_and_level_warn_and_fall_back_to_file(probe_app:
     settings = Settings(output_dir=tmp_path / "out", log_target="syslog", log=LogSettings(level="bogus"))
     with invoked(probe_app, (), settings):
         pass
-    records = _entries(tmp_path / "out" / "log" / "probe.log")
-    warnings = [(_attributes(record)["variable"], _attributes(record)["value"], _attributes(record)["accepted"]) for record in records if record["body"] == "Setting unrecognized"]
+    records = _LOGS.decode_lines((tmp_path / "out" / "log" / "probe.log").read_bytes())
+    warnings = [(record["attributes"]["variable"], record["attributes"]["value"], record["attributes"]["accepted"]) for record in records if record["body"] == "Setting unrecognized"]
     assert warnings == [("PROBE_LOG_TARGET", "syslog", "file stderr"), ("PROBE_LOG_LEVEL", "bogus", "critical exception error warn warning info debug notset")]
 
 
-def test_unwritable_log_folder_exits_cantcreat(probe_app: App, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
-    """When the log folder cannot be created, `invoked` writes an `UNWRITABLE` fault to stderr and exits `EX_CANTCREAT`."""
-    blocker = tmp_path / "not-a-dir"
-    blocker.write_text("occupied", encoding="utf-8")
-    settings = Settings(output_dir=blocker)
-    with pytest.raises(SystemExit) as exited_with, invoked(probe_app, ("emit",), settings):
+@pytest.mark.parametrize(
+    "output,env,status,prefix",
+    [
+        ("not-a-dir", {}, sysexits.EX_CANTCREAT, "probe is unwritable."),
+        ("out", {"OTEL_TRACES_EXPORTER": "nonexistent_exporter_xyz"}, sysexits.EX_DATAERR, "probe is invalid."),
+        ("out", {"OTEL_CONFIG_FILE": "bad-otel.yaml"}, sysexits.EX_DATAERR, "probe is invalid."),
+    ],
+)
+def test_configuration_faults_exit_with_sysexit_and_stderr(
+    probe_app: App, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], output: str, env: dict[str, str], status: int, prefix: str
+) -> None:
+    """An unwritable output folder and either refused OTel setting exit before command execution."""
+    (tmp_path / "not-a-dir").write_text("occupied", encoding="utf-8")
+    (tmp_path / "bad-otel.yaml").write_text("file_format: '0.0'\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit) as exited_with, invoked(probe_app, ("emit",), Settings(output_dir=tmp_path / output)):
         pass
-    assert exited_with.value.code == sysexits.EX_CANTCREAT
+    assert exited_with.value.code == status
     captured = capfd.readouterr()
     assert not captured.out
-    assert captured.err.startswith("probe is unwritable.")
-
-
-def test_invalid_otel_exporter_exits_dataerr(probe_app: App, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
-    """When the OpenTelemetry SDK refuses an exporter setting, `invoked` writes an `INVALID` fault to stderr and exits `EX_DATAERR`."""
-    monkeypatch.setenv("OTEL_TRACES_EXPORTER", "nonexistent_exporter_xyz")
-    settings = Settings(output_dir=tmp_path / "out")
-    with pytest.raises(SystemExit) as exited_with, invoked(probe_app, ("emit",), settings):
-        pass
-    assert exited_with.value.code == sysexits.EX_DATAERR
-    captured = capfd.readouterr()
-    assert not captured.out
-    assert captured.err.startswith("probe is invalid.")
-
-
-def test_invalid_otel_config_file_exits_dataerr(probe_app: App, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
-    """When `OTEL_CONFIG_FILE` points to an invalid configuration file, `invoked` exits `EX_DATAERR` with an `INVALID` fault."""
-    config = tmp_path / "bad-otel.yaml"
-    config.write_text("file_format: '0.0'\n", encoding="utf-8")
-    monkeypatch.setenv("OTEL_CONFIG_FILE", str(config))
-    settings = Settings(output_dir=tmp_path / "out")
-    with pytest.raises(SystemExit) as exited_with, invoked(probe_app, ("emit",), settings):
-        pass
-    assert exited_with.value.code == sysexits.EX_DATAERR
-    captured = capfd.readouterr()
-    assert not captured.out
-    assert captured.err.startswith("probe is invalid.")
+    assert captured.err.startswith(prefix)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 @pytest.fixture
-def probe_app(monkeypatch: pytest.MonkeyPatch) -> Iterator[App]:
-    """Yields a cyclopts probe app under quiet OTel env vars and resets global OTel providers around each test."""
-    for name in [name for name in os.environ if name.startswith(("OTEL_", "TRACEPARENT", "BAGGAGE"))]:
-        monkeypatch.delenv(name)
-    for name, value in _QUIET.items():
+def probe_app(monkeypatch: pytest.MonkeyPatch) -> App:
+    """Returns a cyclopts probe app with isolated, quiet telemetry."""
+    for name, value in QUIET_OTEL_ENV.items():
         monkeypatch.setenv(name, value)
-    reset_trace_globals()
-    reset_metrics_globals()
-    reset_logging_globals()
     app = App(name="probe", version="2.4.0")
 
     @app.command
@@ -236,7 +193,4 @@ def probe_app(monkeypatch: pytest.MonkeyPatch) -> Iterator[App]:
     def refuse() -> Outcome[int]:
         return Error((Fault(reason=Reason.UNREADABLE, subject="input", cause="missing"), Fault(reason=Reason.FAILED, subject="stage", cause="halted")))
 
-    yield app
-    reset_trace_globals()
-    reset_metrics_globals()
-    reset_logging_globals()
+    return app

@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use approx::assert_abs_diff_eq;
 use color::{OpaqueColor, Srgb};
-use kurbo::{Affine, Line, Point, Rect, Shape as _};
+use kurbo::{Affine, Line, ParamCurve as _, Point, Rect, Shape as _};
 use linesweeper::FillRule;
-use rasm_drawing::pages::{Layer, Scale, Viewport, affine, paper};
+use rasm_drawing::pages::{Layer, Scale, Viewport, paper};
 use rasm_drawing::{Color, Element, LineworkError, Path, Pen, Placement, Region, Side, Visibility, Width};
 use typed_floats::tf64::StrictlyPositiveFinite;
 
@@ -17,26 +17,11 @@ use crate::Failure;
 fn sample_pen() -> Result<Pen, Failure> { Ok(Pen { width: Width::try_new(0.25)?, color: Color::Srgb(OpaqueColor::<Srgb>::new([0.0, 0.0, 0.0])), .. }) }
 
 #[test]
-fn viewport_affine_composes_placement_with_paper_over_model_scale() -> Result<(), Failure> {
-    let viewport = Viewport {
-        boundary: None,
-        placement: Placement::try_new(Affine::translate((10.0, 20.0)))?,
-        scale: Scale { paper: NonZero::new(1).ok_or(Failure::Missing("nonzero"))?, model: NonZero::new(100).ok_or(Failure::Missing("nonzero"))? },
-        layers: Vec::new(),
-    };
-    let matrix = affine(&viewport)?;
-    let mapped = *matrix * Point::new(500.0, 200.0);
-    assert_abs_diff_eq!(mapped.x, 15.0, epsilon = 1e-12);
-    assert_abs_diff_eq!(mapped.y, 22.0, epsilon = 1e-12);
-    Ok(())
-}
-
-#[test]
 #[stacksafe::stacksafe]
 fn paper_transforms_layers_clips_to_boundary_and_preserves_visibility() -> Result<(), Failure> {
-    let tol = StrictlyPositiveFinite::new(1e-4)?;
+    let tol = StrictlyPositiveFinite::new(1.0e-4)?;
     let boundary = Region::new(Rect::new(0.0, 0.0, 20.0, 20.0), FillRule::NonZero, tol)?;
-    let stroke = Element::Stroke { path: Path::try_new(Line::new((0.0, 0.0), (100.0, 0.0)).to_path(1e-4))?, pen: sample_pen()?, linetype: None };
+    let stroke = Element::Stroke { path: Path::try_new(Line::new((0.0, 0.0), (100.0, 0.0)).to_path(1.0e-4))?, pen: sample_pen()?, linetype: None };
     let viewport = Viewport {
         boundary: Some(boundary.clone()),
         placement: Placement::try_new(Affine::translate((5.0, 5.0)))?,
@@ -55,22 +40,38 @@ fn paper_transforms_layers_clips_to_boundary_and_preserves_visibility() -> Resul
     let [Element::Stroke { path, .. }] = elements.as_slice() else {
         return Err(Failure::Missing("transformed Stroke"));
     };
-    assert_abs_diff_eq!(path.perimeter(1e-4), 10.0, epsilon = 1e-3);
+    let segments = path.segments().collect::<Vec<_>>();
+    let [segment] = segments.as_slice() else {
+        return Err(Failure::Missing("one transformed viewport segment"));
+    };
+    assert_abs_diff_eq!([segment.start().distance(Point::new(5.0, 5.0)), segment.end().distance(Point::new(15.0, 5.0))], [0.0; 2], epsilon = 1.0e-3);
     Ok(())
 }
 
 #[test]
+#[stacksafe::stacksafe]
 fn paper_reports_layer_name_on_element_transform_failure() -> Result<(), Failure> {
-    let huge_stroke = Element::Stroke { path: Path::try_new(Line::new((0.0, 0.0), (1e305, 0.0)).to_path(1e-4))?, pen: sample_pen()?, linetype: None };
+    let huge_stroke = Element::Stroke { path: Path::try_new(Line::new((0.0, 0.0), (1.0e305, 0.0)).to_path(1.0e-4))?, pen: sample_pen()?, linetype: None };
     let viewport = Viewport {
         boundary: None,
-        placement: Placement::try_new(Affine::scale(1e10))?,
+        placement: Placement::try_new(Affine::scale(1.0e10))?,
         scale: Scale { paper: NonZero::new(10).ok_or(Failure::Missing("nonzero"))?, model: NonZero::new(1).ok_or(Failure::Missing("nonzero"))? },
         layers: vec![Layer { name: Arc::from("overflowing"), elements: vec![huge_stroke], .. }],
     };
     let Err(errors) = paper(viewport) else {
         return Err(Failure::Missing("Layer error"));
     };
-    assert_matches!(errors.first(), LineworkError::Layer { name, .. } if name.as_ref() == "overflowing");
+    assert_eq!(errors.len().get(), 1);
+    let LineworkError::Layer { name, errors: layer } = errors.first() else {
+        return Err(Failure::Missing("one layer error"));
+    };
+    assert_eq!(name.as_ref(), "overflowing");
+    assert_eq!(layer.len().get(), 1);
+    let source = layer.first();
+    let LineworkError::Element { index: 0, errors: inner } = &**source else {
+        return Err(Failure::Missing("first element error"));
+    };
+    assert_eq!(inner.len().get(), 1);
+    assert_matches!(&*inner[0], LineworkError::Sweep(linesweeper::Error::Infinity));
     Ok(())
 }

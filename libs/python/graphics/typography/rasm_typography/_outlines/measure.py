@@ -123,7 +123,7 @@ def gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /, a
     Returns:
         The separation for disjoint outlines, the boolean intersection run only where their flattened extents meet within the flattening tolerance, else the negative radius of the largest circle inside their intersection.
     """
-    (points, runs), (others, sides) = (_flattened(paths.transformed(outline, (0.0, 1.0, 1.0, 0.0, 0.0, 0.0)) if axis == "x" else outline) for outline in (a, b))
+    (points, runs), (others, sides) = (_flattened(paths.transformed(outline, (0.0, 1.0, 1.0, 0.0, 0.0, 0.0)) if axis == 0 else outline) for outline in (a, b))
     facing = len(points) > 0 and len(others) > 0
     match paths.combined(a, b, PathOp.INTERSECTION) if facing and (points.min(axis=0) <= others.max(axis=0) + 0.25).all() and (others.min(axis=0) <= points.max(axis=0) + 0.25).all() else ():
         case () if not facing:
@@ -152,7 +152,7 @@ def gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /, a
 # --- [COVERAGE]
 
 
-def column_coverage(outline: tuple[tuple[Point, ...], ...], box: paths.Box, columns: int, /, axis: paths.Axis = "x") -> tuple[float, ...]:
+def column_coverage(outline: tuple[tuple[Point, ...], ...], box: paths.Box, columns: int, /, axis: paths.Axis = 0) -> tuple[float, ...]:
     """Returns the filled fraction of each of `columns` equal strips laid across a box along an axis, left to right or bottom to top."""
     return tuple(paths.area(paths.combined(outline, (strip.contour,), PathOp.INTERSECTION)) / (strip.width * strip.height) for strip in box.strips(columns, axis))
 

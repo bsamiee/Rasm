@@ -44,7 +44,7 @@ class Digits(measures.Rule, frozen=True, kw_only=True):
         strokes = {code: measure.stroke(contours) for code, contours in drawn.items()}
         pen = measures.middle(tuple(strokes.values()))
         penned = {code: measure.restroked(contours, pen) if pen and abs(strokes[code] / pen - 1) > self.tolerance else contours for code, contours in drawn.items()}
-        stem = paths.Box.of(rect) if (rect := source.bounds(source.key(self.script.stem))) is not None else None
+        stem = paths.Box(*rect) if (rect := source.bounds(source.key(self.script.stem))) is not None else None
         zero = paths.bounds(penned[primary[0]]) if 0 in primary else None
         scaled = (
             {primary[0]: Transform().translate(*zero.middle).scale(self.zero * stem.height / zero.width).translate(-zero.middle[0], -zero.middle[1])} if zero and stem and self.zero is not None else {}

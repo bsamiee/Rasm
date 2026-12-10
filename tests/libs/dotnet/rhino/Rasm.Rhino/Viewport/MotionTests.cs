@@ -137,7 +137,7 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     // --- [GENERATORS]
 
-    private static readonly Tolerances s_close = Tolerances.Create(1e-6, 0.01, 1e-6);
+    private static readonly Tolerances s_close = Tolerances.Validated(1e-6, 0.01, 1e-6).ThrowIfFail();
 
     private static readonly Gen<UnitsNet.Angle> s_opening = Gen.Int[20_000, 60_000].Select(static steps => UnitsNet.Angle.FromRadians(Quantities.Exact(steps * RhinoMath.DefaultAngleTolerance / 1000d)));
 

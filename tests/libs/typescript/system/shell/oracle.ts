@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { Invocation } from '@rasm/shell/analysis/invocation';
-import { Array, Cause, Config, Context, Effect, Equal, FileSystem, Layer, Option, Path, Redacted, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Context, Effect, FileSystem, Layer, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
 // --- [TYPES] -------------------------------------------------------------------------
@@ -16,6 +16,23 @@ const fixture = ['a.txt', 'b.txt', '.dot.txt', 'dir/c.txt', 'space name.txt', 'a
 const Count = Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const covers = (field: Invocation['words'][number]['field'], value: string) => Option.getOrElse(field.matches(value), () => value.startsWith(field.prefix) && value.endsWith(field.suffix) && value.length >= field.prefix.length + field.suffix.length);
+
+const argumentsMatch = (words: Invocation['words'], args: readonly string[]): boolean =>
+    Array.match(words, {
+        onEmpty: () => args.length === 0,
+        onNonEmpty: ([word, ...rest]) =>
+            !word.node.pipe(
+                Option.flatMap(({ parts }) =>
+                    Array.match(parts, {
+                        onEmpty: Option.none,
+                        onNonEmpty: ([first, ...tail]) => Option.liftPredicate(first.type === 'Lit' ? first.value : '', (text) => tail.length === 0 && /^[a-zA-Z0-9_./-]+$/u.test(text)),
+                    }),
+                ),
+                Option.exists((text) => !Option.contains(word.text, text)),
+            ) && (word.exact ? Option.exists(Array.head(args), (arg) => covers(word.field, arg) && argumentsMatch(rest, args.slice(1))) : Array.range(0, args.length).some((count) => args.slice(0, count).every((arg) => covers(word.field, arg)) && argumentsMatch(rest, args.slice(count)))),
+    });
 
 const records = (fields: readonly string[]): readonly Recorded[] =>
     Array.head(fields).pipe(
@@ -83,8 +100,11 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
                                 (invocation) =>
                                     invocation.program._tag === 'External' &&
                                     invocation.program.name === record.program &&
-                                    (!invocation.words.slice(1).every(Struct.get('exact')) || invocation.words.length === record.args.length + 1) &&
-                                    Array.zipWith(invocation.words.slice(1), record.args, ({ field }, arg) => Option.isNone(field.text) || Equal.equals(field.text, Option.some(arg))).every(Boolean) &&
+                                    Invocation.Place.$match(invocation.place, {
+                                        Remote: () => true,
+                                        Local: ({ cwd }) => Option.isSome(cwd.text) && (covers(cwd, record.cwd) || covers(cwd, record.cwd.replace(/^\/private(?=\/(?:tmp|var)\b)/u, ''))),
+                                    }) &&
+                                    argumentsMatch(invocation.words.slice(1), record.args) &&
                                     !Option.exists(
                                         Invocation.Stdin.$match(invocation.stdin, {
                                             Inherited: () => Option.some(''),
@@ -101,7 +121,7 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
                                     ),
                             ),
                     )
-                    .map(({ program, args, input }) => [program, ...args, input]),
+                    .map(({ cwd, program, args, input }) => [cwd, program, ...args, input]),
         };
     }),
 }) {

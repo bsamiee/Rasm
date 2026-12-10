@@ -57,14 +57,14 @@ public final class WindowCommandDispatch<ID: Hashable & Sendable> {
         let requiringSideGain: NSEvent.ModifierFlags?
         switch event.type {
             case .keyUp:
-                if let rawKey = keys.rawKey(for: event.keyCode) {
-                    keys.release(rawKey)
-                    consumedKeys.remove(rawKey)
+                if let hardwareKey = keys.hardwareKey(for: event.keyCode) {
+                    keys.release(hardwareKey)
+                    consumedKeys.remove(hardwareKey)
                 }
                 return false
             case .keyDown:
                 if event.isARepeat {
-                    return keys.rawKey(for: event.keyCode).map { key in consumedKeys.contains(key) } ?? false
+                    return keys.hardwareKey(for: event.keyCode).map(consumedKeys.contains) ?? false
                 }
                 guard keys.press(event.keyCode) else { return false }
                 requiringSideGain = nil
@@ -143,13 +143,8 @@ public struct CommandInventoryMenu<ID: Hashable & Sendable>: Commands {
 private struct WindowCommandDispatchModifier<ID: Hashable & Sendable>: ViewModifier {
     @MainActor
     private final class MonitorHost {
-        var dispatcher: WindowCommandDispatch<ID>?
-        var isEnabled = true {
-            didSet {
-                if !isEnabled { dispatcher?.reset() }
-            }
-        }
-
+        private var dispatcher: WindowCommandDispatch<ID>?
+        private var isEnabled = true
         private weak var window: NSWindow?
         private var isAppeared = false
         private var monitor: Any?
@@ -160,10 +155,11 @@ private struct WindowCommandDispatchModifier<ID: Hashable & Sendable>: ViewModif
 
         func sync(inventory: CommandInventory<ID>, isEnabled: Bool) {
             self.isEnabled = isEnabled
-            dispatcher?.inventory = inventory
+            reconcile(inventory: inventory)
         }
 
         func setWindow(_ window: NSWindow?, inventory: CommandInventory<ID>) {
+            if self.window !== window { tearDown() }
             self.window = window
             reconcile(inventory: inventory)
         }
@@ -174,16 +170,17 @@ private struct WindowCommandDispatchModifier<ID: Hashable & Sendable>: ViewModif
         }
 
         private func reconcile(inventory: CommandInventory<ID>) {
-            tearDown()
-            guard isAppeared, let window else {
-                dispatcher = nil
+            guard isAppeared, isEnabled, inventory.hasPhysicalShortcuts, let window else {
+                tearDown()
                 return
             }
-            let nextDispatcher = WindowCommandDispatch(inventory, in: window)
-            dispatcher = nextDispatcher
+            if let dispatcher, monitor != nil {
+                dispatcher.inventory = inventory
+                return
+            }
+            dispatcher = WindowCommandDispatch(inventory, in: window)
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
-                guard let self, isEnabled, let dispatcher else { return event }
-                return dispatcher.handle(event) ? nil : event
+                self?.dispatcher?.handle(event) == true ? nil : event
             }
         }
 
@@ -191,7 +188,27 @@ private struct WindowCommandDispatchModifier<ID: Hashable & Sendable>: ViewModif
             if let monitor = monitor.take() {
                 NSEvent.removeMonitor(monitor)
             }
+            dispatcher = nil
         }
+    }
+
+    private struct SyncRepresentable: NSViewRepresentable {
+        let host: MonitorHost
+        let inventory: CommandInventory<ID>
+        let isEnabled: Bool
+
+        func makeNSView(context _: Context) -> NSView {
+            host.sync(inventory: inventory, isEnabled: isEnabled)
+            let view = NSView(frame: .zero)
+            view.isHidden = true
+            return view
+        }
+
+        func updateNSView(_: NSView, context _: Context) {
+            host.sync(inventory: inventory, isEnabled: isEnabled)
+        }
+
+        static func dismantleNSView(_: NSView, coordinator _: Void) {}
     }
 
     let inventory: CommandInventory<ID>
@@ -200,9 +217,7 @@ private struct WindowCommandDispatchModifier<ID: Hashable & Sendable>: ViewModif
     @State private var host = MonitorHost()
 
     func body(content: Content) -> some View {
-        host.sync(inventory: inventory, isEnabled: isEnabled)
-        return
-            content
+        content
             .observeWindow { window in
                 host.setWindow(window, inventory: inventory)
             }
@@ -211,6 +226,11 @@ private struct WindowCommandDispatchModifier<ID: Hashable & Sendable>: ViewModif
             }
             .onDisappear {
                 host.setAppeared(false, inventory: inventory)
+            }
+            .background {
+                SyncRepresentable(host: host, inventory: inventory, isEnabled: isEnabled)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
     }
 }

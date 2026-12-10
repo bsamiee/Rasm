@@ -177,7 +177,6 @@ const Kashida = {
                     {
                         mechanism: 'kashida' as const,
                         capacity: capacity * Math.max(0, state.paragraph.spacing.glyph.desired),
-                        continuous: false,
                         take: (current: Justification, amount: number) => {
                             const added = (held: Justification) => (held.added.kashida - current.added.kashida) * current.paragraph.spacing.glyph.desired;
                             const { state: alternated, applied } = (stretched ? eligible(current, elongation, { unit, stretched, rank: Option.some(rank) }) : []).reduce(

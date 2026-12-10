@@ -1,7 +1,7 @@
-import CustomDump
-import Foundation
-import Interface
-import Testing
+internal import CustomDump
+internal import Foundation
+internal import Interface
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,6 +39,11 @@ struct EditorsTests {
             (NSRange(location: 5, length: 1), " "),
             (NSRange(location: 0, length: 0), "header\n"),
             (NSRange(location: 12, length: 6), ""),
+            (NSRange(location: 0, length: 0), "\r\n"),
+            (NSRange(location: 0, length: 1), ""),
+            (NSRange(location: 0, length: 0), "\r"),
+            (NSRange(location: 1, length: 1), ""),
+            (NSRange(location: 0, length: 0), "🚀"),
         ]
 
         for edit in edits {
@@ -86,6 +91,9 @@ struct EditorsTests {
             ],
         )
         expectNoDifference(adjacent.renderingSpans, [CodeSyntaxSpan(range: NSRange(location: 0, length: 6), role: .keyword)])
+        let copy = adjacent
+        #expect(copy == adjacent)
+        #expect(CodeSyntaxSnapshot(source: adjacent.source, spans: adjacent.renderingSpans) != adjacent)
     }
 
     @Test

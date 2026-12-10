@@ -1,14 +1,13 @@
-import Clocks
-import CoreGraphics
-import CoreImage
-import CustomDump
-import Foundation
-@testable import Host
-@testable import Imaging
-import Metal
-import TestSupport
-import Testing
-import UniformTypeIdentifiers
+internal import Clocks
+internal import CoreGraphics
+internal import CoreImage
+internal import CustomDump
+internal import Foundation
+internal import Imaging
+internal import Metal
+internal import TestSupport
+internal import Testing
+internal import UniformTypeIdentifiers
 
 // --- [SUITES] --------------------------------------------------------------------------
 
@@ -112,7 +111,7 @@ struct ImagingUnitTests {
 
         let maxTileBytes = RasterSnapshot.tileDimension * RasterSnapshot.tileDimension * 4
         let oversized = Data(repeating: 1, count: maxTileBytes + 1)
-        #expect(throws: ImagingError(subject: "RasterSnapshot", reason: .invalidTilePayload(byteCount: maxTileBytes + 1, maxBytes: maxTileBytes))) {
+        #expect(throws: ImagingError(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(maxTileBytes + 1) bytes exceeds \(maxTileBytes) bytes"))) {
             try snapshot.writeTile(oversized, at: originTile)
         }
     }
@@ -198,6 +197,15 @@ struct ImagingUnitTests {
         let partialPalette = try #require(try ImagePalette.extract(from: partial, count: 3))
         #expect(partialPalette.dominant.linearRGB.y > partialPalette.dominant.linearRGB.x)
 
+        let linearSpace = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+        let translucentColor = try #require(CIColor(red: 0.2, green: 0.8, blue: 0.4, alpha: 0.5, colorSpace: linearSpace))
+        let translucent = CIImage(color: translucentColor).cropped(to: extent)
+        let straightPalette = try #require(try ImagePalette.extract(from: translucent, count: 3))
+        let premultipliedContext = CIContext(options: [.workingColorSpace: linearSpace])
+        let customPalette = try #require(try ImagePalette.extract(from: translucent, count: 3, context: premultipliedContext))
+        #expect(abs(straightPalette.dominant.linearRGB.y - 0.8) < 0.03)
+        #expect(abs(customPalette.dominant.linearRGB.y - straightPalette.dominant.linearRGB.y) < 0.03)
+
         let transparent = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent)
         expectNoDifference(try ImagePalette.extract(from: transparent), nil)
         expectNoDifference(try ImagePalette.extract(from: CIImage.empty()), nil)
@@ -241,6 +249,20 @@ struct ImagingUnitTests {
             #expect(pixels[topOffset] > pixels[topOffset + 2])
             #expect(pixels[bottomOffset + 2] > pixels[bottomOffset])
 
+            let translucent = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5))
+                .cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
+            let defaultURL = directory.appending(path: "premultiplied.png")
+            let customURL = directory.appending(path: "unpremultiplied-context.png")
+            let linearP3 = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+            let unpremultipliedContext = CIContext(options: [.workingColorSpace: linearP3, .outputPremultiplied: false])
+            try ImageStreamExporter.export(translucent, to: defaultURL)
+            try ImageStreamExporter.export(translucent, to: customURL, context: unpremultipliedContext)
+            let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)
+            let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
+            let defaultPixels = try OffscreenCanvas.rgba8Pixels(from: defaultImage)
+            let customPixels = try OffscreenCanvas.rgba8Pixels(from: customImage)
+            #expect(zip(defaultPixels, customPixels).allSatisfy { left, right in abs(Int(left) - Int(right)) <= 2 })
+
             let tiffURL = directory.appending(path: "streamed-hdr.tiff")
             try ImageStreamExporter.export(
                 multiStripImage.cropped(to: CGRect(x: 0, y: 0, width: 32, height: 300)),
@@ -273,13 +295,13 @@ struct ImagingUnitTests {
             try ImageStreamExporter.export(multiStripImage, to: remoteURL)
         }
 
-        let tempFiles = try FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())
-        expectNoDifference(tempFiles.filter { name in name.hasPrefix("rasm-imaging-") }, [])
+        let tempFiles = try FileManager.default.contentsOfDirectory(at: URL.temporaryDirectory, includingPropertiesForKeys: nil)
+        expectNoDifference(tempFiles.map(\.lastPathComponent).filter { name in name.hasPrefix("imaging-export-") }, [])
     }
 
-    @Test
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil))
     func evictsCacheEntriesByLRUFrameTTLIdleClockPressureAndPrepareInvalidationRace() async throws {
-        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let device = try #require(MTLCreateSystemDefaultDevice())
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 8, height: 8, mipmapped: false)
         descriptor.storageMode = .private
         let texture = try #require(device.makeTexture(descriptor: descriptor))
@@ -295,11 +317,11 @@ struct ImagingUnitTests {
         cache.store(texture, for: keyB, pinned: false)
         #expect(cache.texture(for: keyA) != nil)
         cache.store(texture, for: keyC, pinned: false)
-        expectNoDifference(cache.texture(for: keyB) == nil, true)
+        #expect(cache.texture(for: keyB) == nil)
         #expect(cache.texture(for: keyA) != nil)
         cache.store(texture, for: keyA, pinned: false)
         cache.store(texture, for: keyD, pinned: false)
-        expectNoDifference(cache.texture(for: keyC) == nil, true)
+        #expect(cache.texture(for: keyC) == nil)
         #expect(cache.texture(for: keyA) != nil)
         cache.invalidate(identifier: "docA")
         cache.invalidate(identifier: "docD")
@@ -347,25 +369,29 @@ struct ImagingUnitTests {
         let (enteredStream, enteredContinuation) = AsyncStream<Void>.makeStream()
         let (releaseStream, releaseContinuation) = AsyncStream<Void>.makeStream()
         let prepareTask = Task { () async throws -> Int in
-            let taskDevice = try #require(MTLCreateSystemDefaultDevice())
-            let taskDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 8, height: 8, mipmapped: false)
-            taskDescriptor.storageMode = .private
-            let taskTexture = try #require(taskDevice.makeTexture(descriptor: taskDescriptor))
             let committed = try await cache.prepare(raceKey) { () async throws(ImagingError) in
                 enteredContinuation.yield()
                 for await _ in releaseStream { break }
-                return taskTexture
+                return texture
             }
             return committed.width
         }
         for await _ in enteredStream { break }
+        let coalesced = Task.immediate {
+            try await cache.prepare(raceKey) { () async throws(ImagingError) in
+                throw ImagingError(subject: "Duplicate prepare", reason: .renderFailed(nil))
+            }.width
+        }
         cache.invalidate(identifier: "racing")
         releaseContinuation.yield()
         releaseContinuation.finish()
-        _ = try await prepareTask.value
-        expectNoDifference(cache.texture(for: raceKey) == nil, true)
+        let preparedWidth = try await prepareTask.value
+        let coalescedWidth = try await coalesced.value
+        expectNoDifference(preparedWidth, 8)
+        expectNoDifference(coalescedWidth, 8)
+        #expect(cache.texture(for: raceKey) == nil)
 
-        let (stream, continuation) = AsyncStream<SystemPressure.MemoryLevel>.makeStream()
+        let (stream, continuation) = AsyncStream<MemoryPressure>.makeStream()
         cache.store(texture, for: viewportKey, pinned: false)
         let pressureTask = cache.observePressure(stream)
         continuation.yield(.warning)

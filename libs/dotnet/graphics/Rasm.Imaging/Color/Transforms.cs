@@ -26,31 +26,29 @@ public sealed class Lut1D {
     public bool HalfDomain { get; }
 
     public static Fin<Lut1D> From(ReadOnlyMemory<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain = false) =>
-        (Fault.Unless(rows.Length % 3 is 0 && (halfDomain ? rows.Length == 3 * (ushort.MaxValue + 1) : rows.Length >= 6), ImagingReason.Miscounted, rows.Length),
+        (Fault.Unless(rows.Length % 3 is 0 && (halfDomain, rows.Length) is (true, 3 * (ushort.MaxValue + 1)) or (false, >= 6), ImagingReason.Miscounted, rows.Length),
          halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
             .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
 
     internal ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
 }
 
-public sealed record MonotonicSpan(bool Rising, int Start, int End);
-
 public sealed record CurveInversion {
-    private CurveInversion(Seq<MonotonicSpan> channels) => Channels = channels;
+    private CurveInversion(Seq<(bool Rising, int Start, int End)> channels) => Channels = channels;
 
-    public Seq<MonotonicSpan> Channels { get; }
+    public Seq<(bool Rising, int Start, int End)> Channels { get; }
 
     internal static Fin<CurveInversion> Of(Lut1D table) =>
         Fault.Unless(!table.HalfDomain, ImagingReason.Unsupported, nameof(table.HalfDomain))
             .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel).ToArray(), channel)).As())
             .Map(static channels => new CurveInversion(channels));
 
-    private static Fin<MonotonicSpan> Monotonic(ReadOnlySpan<float> entries, int channel) {
+    private static Fin<(bool Rising, int Start, int End)> Monotonic(ReadOnlySpan<float> entries, int channel) {
         ReadOnlyTensorSpan<float> preceding = new(entries[..^1]);
         ReadOnlyTensorSpan<float> following = new(entries[1..]);
         bool rising = Tensor.LessThanOrEqualAll(in preceding, in following);
         return rising != Tensor.GreaterThanOrEqualAll(in preceding, in following)
-            ? new MonotonicSpan(rising, entries.IndexOfAnyExcept(entries[0]) - 1, entries.LastIndexOfAnyExcept(entries[^1]) + 1)
+            ? (rising, entries.IndexOfAnyExcept(entries[0]) - 1, entries.LastIndexOfAnyExcept(entries[^1]) + 1)
             : Fault.Of(ImagingReason.NoInverse, (entries[0], entries[^1]), channel);
     }
 }
@@ -121,23 +119,41 @@ public sealed partial class FrameStatistic {
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record WhiteLevel {
-    public virtual Seq<FrameStatistic> Statistics => [];
+    public Seq<FrameStatistic> Statistics => Switch<Seq<FrameStatistic>>(@fixed: static _ => [], measured: static level => [level.Statistic]);
 
     public sealed record Fixed(float Value) : WhiteLevel;
 
-    public sealed record Measured(FrameStatistic Statistic, Gamut Working) : WhiteLevel {
-        public override Seq<FrameStatistic> Statistics => [Statistic];
-    }
+    public sealed record Measured(FrameStatistic Statistic, Gamut Working) : WhiteLevel;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record ColorTransform {
     public virtual Seq<ColorTransform> Steps => [this];
-    public virtual Seq<FrameStatistic> Statistics => [];
+    public Seq<FrameStatistic> Statistics => SwitchPartially(
+        @default: static _ => [],
+        toneCurve: static curve => curve.Shape.Statistics,
+        photoreceptor: static receptor =>
+            receptor.Contrast.IsSome ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor],
+        sequence: static sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct());
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
 
-    public virtual Fin<ColorTransform> Inverse() => Fault.Of(ImagingReason.NoInverse, this);
+    public Fin<ColorTransform> Inverse() => SwitchPartially(
+        @default: static step => Fault.Of(ImagingReason.NoInverse, step),
+        channelCurve: static curve => curve.Inversion.IsSome
+            ? curve with { Inversion = None }
+            : CurveInversion.Of(curve.Table).Map(inversion => (ColorTransform)(curve with { Inversion = inversion })),
+        affine: static affine => Matrix4x4.Invert(affine.Matrix, out Matrix4x4 inverse) ? new Affine(inverse) : Fault.Of(ImagingReason.NoInverse, affine.Matrix),
+        range: static range =>
+            Fault.Unless(range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)), ImagingReason.NoInverse, (range.Minimum, range.Maximum))
+                .Map(_ => (ColorTransform)new Range(range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
+        log: static log => log with { Inverted = !log.Inverted },
+        exponent: static exponent => exponent with { Style = exponent.Style.Inverse },
+        cdl: static cdl => cdl with { Style = cdl.Style.Inverse },
+        transfer: static transfer => transfer with { Inverted = !transfer.Inverted },
+        gamutCompression: static compression => compression with { Inverted = !compression.Inverted },
+        aces: static aces => aces with { Inverted = !aces.Inverted },
+        sequence: static sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of));
 
     public static ColorTransform Of(Seq<ColorTransform> steps) => steps.Bind(static step => step.Steps) switch {
         [var step] => step,
@@ -148,43 +164,22 @@ public abstract partial record ColorTransform {
 
     public sealed record ChannelCurve(Lut1D Table, bool HueAdjust = false) : ColorTransform {
         public Lut1D Table { get; } = Table;
-        public Option<CurveInversion> Inversion { get; private init; }
-
-        public override Fin<ColorTransform> Inverse() =>
-            Inversion.IsSome
-                ? this with { Inversion = None }
-                : CurveInversion.Of(Table).Map(inversion => (ColorTransform)(this with { Inversion = inversion }));
+        public Option<CurveInversion> Inversion { get; internal init; }
     }
 
-    public sealed record Affine(Matrix4x4 Matrix) : ColorTransform {
-        public override Fin<ColorTransform> Inverse() => Matrix4x4.Invert(Matrix, out Matrix4x4 inverse) ? new Affine(inverse) : Fault.Of(ImagingReason.NoInverse, Matrix);
-    }
+    public sealed record Affine(Matrix4x4 Matrix) : ColorTransform;
 
-    public sealed record Range(Option<(float In, float Out)> Minimum, Option<(float In, float Out)> Maximum, bool Clamps = true) : ColorTransform {
-        public override Fin<ColorTransform> Inverse() =>
-            Fault.Unless((from bottom in Minimum from top in Maximum select bottom.In != top.In && bottom.Out != top.Out).ForAll(identity), ImagingReason.NoInverse, (Minimum, Maximum))
-                .Map(_ => (ColorTransform)new Range(Minimum.Map(static bound => (bound.Out, bound.In)), Maximum.Map(static bound => (bound.Out, bound.In)), Clamps));
-    }
+    public sealed record Range(Option<(float In, float Out)> Minimum, Option<(float In, float Out)> Maximum, bool Clamps = true) : ColorTransform;
 
-    public sealed record Log(LogCurve Curve, bool Inverted = false) : ColorTransform {
-        public override Fin<ColorTransform> Inverse() => this with { Inverted = !Inverted };
-    }
+    public sealed record Log(LogCurve Curve, bool Inverted = false) : ColorTransform;
 
-    public sealed record Exponent(ExponentStyle Style, Vector3 Power, Vector3 Offset) : ColorTransform {
-        public override Fin<ColorTransform> Inverse() => this with { Style = Style.Inverse };
-    }
+    public sealed record Exponent(ExponentStyle Style, Vector3 Power, Vector3 Offset) : ColorTransform;
 
-    public sealed record Cdl(CdlStyle Style, Vector3 Slope, Vector3 Offset, Vector3 Power, float Saturation) : ColorTransform {
-        public override Fin<ColorTransform> Inverse() => this with { Style = Style.Inverse };
-    }
+    public sealed record Cdl(CdlStyle Style, Vector3 Slope, Vector3 Offset, Vector3 Power, float Saturation) : ColorTransform;
 
-    public sealed record Transfer(Color.Transfer Function, bool Inverted = false) : ColorTransform {
-        public override Fin<ColorTransform> Inverse() => this with { Inverted = !Inverted };
-    }
+    public sealed record Transfer(Color.Transfer Function, bool Inverted = false) : ColorTransform;
 
-    public sealed record GamutCompression(Color.GamutCompression Compression, bool Inverted = false) : ColorTransform {
-        public override Fin<ColorTransform> Inverse() => this with { Inverted = !Inverted };
-    }
+    public sealed record GamutCompression(Color.GamutCompression Compression, bool Inverted = false) : ColorTransform;
 
     public sealed record Primary(PrimaryCorrection Correction, Gamut Working) : ColorTransform;
 
@@ -200,13 +195,9 @@ public abstract partial record ColorTransform {
 
     public sealed record Ramp(ColorRamp Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform;
 
-    public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue) : ColorTransform {
-        public override Seq<FrameStatistic> Statistics => Shape.Statistics;
-    }
+    public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue) : ColorTransform;
 
-    public sealed record Aces(AcesRendering Rendering, bool Inverted = false) : ColorTransform {
-        public override Fin<ColorTransform> Inverse() => this with { Inverted = !Inverted };
-    }
+    public sealed record Aces(AcesRendering Rendering, bool Inverted = false) : ColorTransform;
 
     public sealed record Eetf(Luminance Source, Luminance Peak, float Black, float KneeOffset, Color.Transfer.Pq Signal) : ColorTransform;
 
@@ -214,10 +205,7 @@ public abstract partial record ColorTransform {
 
     public sealed record PbrNeutral : ColorTransform;
 
-    public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Gamut Working) : ColorTransform {
-        public override Seq<FrameStatistic> Statistics =>
-            Contrast.IsSome ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor];
-    }
+    public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Gamut Working) : ColorTransform;
 
     public sealed record Film(FilmStock Stock, Matrix4x4 Extension, Matrix4x4 Back) : ColorTransform;
 
@@ -225,9 +213,6 @@ public abstract partial record ColorTransform {
         internal Sequence(Seq<ColorTransform> steps) => Steps = steps;
 
         public override Seq<ColorTransform> Steps { get; }
-        public override Seq<FrameStatistic> Statistics => Steps.Bind(static step => step.Statistics).Distinct();
-
-        public override Fin<ColorTransform> Inverse() => Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of);
     }
 }
 

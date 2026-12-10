@@ -29,6 +29,12 @@ public enum SessionAvailability: Equatable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public struct SystemMonitorDiagnostic: Equatable, Hashable, Sendable {
+    public let domain: String
+    public let reason: String
+    public let message: String
+}
+
 public struct SurfaceSleepState: Equatable, Sendable {
     public var session: SessionAvailability
     public var isSystemSleeping: Bool
@@ -76,7 +82,7 @@ public final class SurfaceSleepGate {
     }
 
     public private(set) var activity: RenderActivity
-    public private(set) var lastPowerAllowanceFailure: String?
+    public private(set) var lastPowerAllowanceDiagnostic: SystemMonitorDiagnostic?
 
     private let broadcast = EventBroadcast<RenderActivity>()
     private var monitorTask: Task<Void, Never>?
@@ -170,7 +176,11 @@ public final class SurfaceSleepGate {
     }
 
     private func recordPowerFailure(_ error: HostError) {
-        lastPowerAllowanceFailure = String(describing: error)
+        lastPowerAllowanceDiagnostic = SystemMonitorDiagnostic(
+            domain: (error as NSError).domain,
+            reason: error.reason.wireCase.label,
+            message: error.localizedDescription,
+        )
     }
 
     private func applyWindowState(_ windowState: WindowState) {
@@ -202,7 +212,7 @@ public final class SurfaceSleepGate {
         do throws(HostError) {
             try change.allow()
         } catch {
-            lastPowerAllowanceFailure = String(describing: error)
+            recordPowerFailure(error)
         }
     }
 }
@@ -233,7 +243,7 @@ public struct ActivityTimelineView<Schedule: TimelineSchedule, Content: View>: V
 
     public init(
         _ schedule: Schedule,
-        @ViewBuilder content: @escaping (TimelineViewDefaultContext) -> Content,
+        @ContentBuilder content: @escaping (TimelineViewDefaultContext) -> Content,
     ) {
         self.schedule = schedule
         self.content = content

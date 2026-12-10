@@ -235,12 +235,11 @@ impl Everything {
     #[tool(description = "say hi")]
     fn greet(Parameters(Greeted { name }): Parameters<Greeted>) -> String { format!("hi {name}") }
 
-    #[tool(description = "Holds its call open until the client cancels it")]
-    async fn test_held(&self, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+    #[tool(description = "Holds its call open until the client cancels it", annotations(read_only_hint = true))]
+    async fn test_held(&self) -> Result<String, ErrorData> {
         self.entered.add_permits(1);
         let _left = Left(Arc::clone(&self.cancelled));
-        context.ct.run_until_cancelled(pending::<()>()).await;
-        Err(ErrorData::internal_error("cancelled", None))
+        pending().await
     }
 
     #[tool(description = "Keeps running after the client cancels it, until the suite releases it")]

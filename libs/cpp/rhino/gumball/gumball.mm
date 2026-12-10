@@ -6,7 +6,6 @@
 
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_bitwise.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -21,7 +20,6 @@
 #include <span>
 #include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "rhino/input/drags.hpp"
@@ -43,25 +41,17 @@ using Directions = std::span<const rasm_rhino_vector>;
 
 using Ended = std::expected<rasm_rhino_gumball_drag, Refusal>;
 
-enum class Axis_kind : std::uint8_t {
-    rotate,
-    scale,
-    translate,
-};
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr int axes = gb_mode_translatexy - gb_mode_translatex;
 
 constexpr std::size_t compass = gb_mode_uvn_extraordinary - gb_mode_uvn_east;
 
-constexpr std::array uvn_controls{
-    rasm_rhino_gumball_control_flags_relocate,
-    rasm_rhino_gumball_control_flags_menu,
-    rasm_rhino_gumball_control_flags_translate_xy,
-    rasm_rhino_gumball_control_flags_translate_yz,
-    rasm_rhino_gumball_control_flags_translate_zx,
-};
+constexpr std::uint32_t uvn_controls = rasm_rhino_gumball_control_flags_relocate
+                                       | rasm_rhino_gumball_control_flags_menu
+                                       | rasm_rhino_gumball_control_flags_translate_xy
+                                       | rasm_rhino_gumball_control_flags_translate_yz
+                                       | rasm_rhino_gumball_control_flags_translate_zx;
 
 constexpr std::array controls{
     &CRhinoGumballAppearance::m_bEnableRelocate,
@@ -100,23 +90,6 @@ constexpr std::tuple scales{
     &CRhinoGumballFrame::SetScaleFromMorphControlObject,
 };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Axis_action {
-    Axis_kind kind;
-    int axis;
-};
-
-struct Uvn_line_action {
-    GUMBALL_MODE mode;
-};
-
-struct Uvn_extraordinary_action {
-    int index;
-};
-
-using Action = std::variant<Axis_action, Uvn_line_action, Uvn_extraordinary_action>;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MODES]
@@ -126,26 +99,6 @@ constexpr auto within(GUMBALL_MODE mode, GUMBALL_MODE first, GUMBALL_MODE last) 
 constexpr auto axis_of(GUMBALL_MODE mode) noexcept -> int { return (mode - gb_mode_translatex) % axes; }
 
 static_assert(axis_of(gb_mode_scaley) == 1 && axis_of(gb_mode_rotatez) == 2 && axis_of(gb_mode_extrudex) == 0 && axis_of(gb_mode_cutz) == 2);
-
-constexpr auto action_of(GUMBALL_MODE mode, int extraordinary_index) noexcept -> std::optional<Action> {
-    const int axis = axis_of(mode);
-    if (within(mode, gb_mode_rotatex, gb_mode_rotatez)) {
-        return Axis_action{.kind = Axis_kind::rotate, .axis = axis};
-    }
-    if (within(mode, gb_mode_scalex, gb_mode_scalez)) {
-        return Axis_action{.kind = Axis_kind::scale, .axis = axis};
-    }
-    if (within(mode, gb_mode_translatex, gb_mode_translatez) || within(mode, gb_mode_extrudex, gb_mode_cutz)) {
-        return Axis_action{.kind = Axis_kind::translate, .axis = axis};
-    }
-    if (within(mode, gb_mode_uvn_east, gb_mode_uvn_normal)) {
-        return Uvn_line_action{.mode = mode};
-    }
-    if (mode == gb_mode_uvn_extraordinary) {
-        return Uvn_extraordinary_action{.index = extraordinary_index};
-    }
-    return std::nullopt;
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -163,11 +116,11 @@ public:
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override {
         return contain(false, [&] {
-            if (channel == CSupportChannels::SC_DRAWOVERLAY && m_pick_result.m_gumball_mode == gb_mode_nothing) {
+            const bool resting = channel == CSupportChannels::SC_DRAWOVERLAY && m_pick_result.m_gumball_mode == gb_mode_nothing;
+            if (resting) {
                 BaseGumball().DrawStaticGumball(pipeline, hovered_);
-                return true;
             }
-            return CRhinoGumballDisplayConduit::ExecConduit(pipeline, channel, terminate);
+            return resting || CRhinoGumballDisplayConduit::ExecConduit(pipeline, channel, terminate);
         });
     }
 
@@ -187,70 +140,48 @@ public:
     // --- [DRAGGING]
 
     auto on_press(CRhinoGetXform& getter, CRhinoViewport& viewport, const input::Pointer& pointer) -> void override {
-        const std::optional<CRhinoPickContext> context = input::context_at(viewport, pointer.screen);
-        if (!context || !PickGumball(*context, &getter)) {
+        if (input::context_at(viewport, pointer.screen).transform([this, &getter](const CRhinoPickContext& context) { return PickGumball(context, &getter); }).value_or(false)) {
+            using magic_enum::bitwise_operators::operator|;
+            const ON_3dPoint& center = BaseGumball().m_frame.Center();
+            const bool snaps = CRhinoGumballAppearance::default_bSnappy || m_pick_result.m_gumball_mode == gb_mode_translatefree;
+            input::apply(
+                input::Settings{
+                    .base = center,
+                    .construction_points = {center},
+                    .previews = previews_,
+                    .flags = (snaps ? rasm_rhino_drag_flags_object_snap : rasm_rhino_drag_flags_none) | rasm_rhino_drag_flags_ortho,
+                },
+                getter);
+        } else {
             m_pick_result.SetToDefaultPickResult();
-            return;
         }
-        const ON_3dPoint& center = BaseGumball().m_frame.Center();
-        using magic_enum::bitwise_operators::operator|;
-        const bool snaps = CRhinoGumballAppearance::default_bSnappy || m_pick_result.m_gumball_mode == gb_mode_translatefree;
-        input::apply(
-            input::Settings{
-                .base = center,
-                .construction_points = {center},
-                .previews = previews_,
-                .flags = (snaps ? rasm_rhino_drag_flags_object_snap : rasm_rhino_drag_flags_none) | rasm_rhino_drag_flags_ortho,
-            },
-            getter);
     }
 
     auto on_move(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<ON_Xform> override {
-        if (m_pick_result.m_gumball_mode == gb_mode_nothing) {
+        const bool dragged = m_pick_result.m_gumball_mode != gb_mode_nothing;
+        if (dragged) {
+            CheckShiftAndControlKeys();
+        } else {
             hover(viewport, pointer);
-            return std::nullopt;
         }
-        CheckShiftAndControlKeys();
-        const bool placed = pointer.typed ? place(*pointer.typed) : UpdateGumball(pointer.point, pointer.ray);
+        const bool placed = dragged && (pointer.typed ? place(*pointer.typed) : UpdateGumball(pointer.point, pointer.ray));
         return placed ? std::optional{m_drag_settings.m_bRelocateGumball ? ON_Xform::IdentityTransformation : TotalTransform()} : std::nullopt;
     }
 
     // --- [PLACING]
 
     auto place(double number) -> bool {
+        const GUMBALL_MODE mode = m_pick_result.m_gumball_mode;
+        const int axis = axis_of(mode);
         CRhinoGumballFrame frame = BaseGumball().m_frame;
-        const std::optional<Action> action = action_of(m_pick_result.m_gumball_mode, m_pick_result.m_uvn_extraordinary_index);
-        if (!action) {
-            return false;
-        }
-        const bool updated = action->visit(Overloaded{
-            [&frame, number](Axis_action axis_action) {
-                switch (axis_action.kind) {
-                case Axis_kind::rotate:
-                    return frame.m_plane.Rotate(ON_RadiansFromDegrees(number), ON_3dVector{frame.Axis(axis_action.axis)}, frame.Center());
-                case Axis_kind::scale:
-                    return frame.SetScaleGripDistance(axis_action.axis, number * frame.ScaleGripDistance(axis_action.axis));
-                case Axis_kind::translate: {
-                    ON_3dVector along = frame.Axis(axis_action.axis);
-                    return along.Unitize() && frame.Translate(number * along);
-                }
-                }
-                return false;
-            },
-            [&frame, number](Uvn_line_action uvn) {
-                ON_Line arrow;
-                if (!frame.TryGetUvnLine(uvn.mode, arrow)) {
-                    return false;
-                }
-                ON_3dVector along = arrow.Direction();
-                return along.Unitize() && frame.Translate(number * along);
-            },
-            [&frame, number](Uvn_extraordinary_action uvn) {
-                ON_3dVector along = ON_3dVector::ZeroVector;
-                return frame.TryGetUvnExtraordinaryDirection(uvn.index, along) && along.Unitize() && frame.Translate(number * along);
-            },
-        });
-        return updated && UpdateGumball(frame);
+        ON_Line arrow;
+        ON_3dVector spoke = ON_3dVector::ZeroVector;
+        const auto slide = [&frame, number](ON_3dVector along) { return along.Unitize() && frame.Translate(number * along); };
+        return ((within(mode, gb_mode_rotatex, gb_mode_rotatez) && frame.m_plane.Rotate(ON_RadiansFromDegrees(number), ON_3dVector{frame.Axis(axis)}, frame.Center()))
+                || (within(mode, gb_mode_scalex, gb_mode_scalez) && frame.SetScaleGripDistance(axis, number * frame.ScaleGripDistance(axis)))
+                || ((within(mode, gb_mode_translatex, gb_mode_translatez) || within(mode, gb_mode_extrudex, gb_mode_cutz)) && slide(frame.Axis(axis)))
+                || (frame.TryGetUvnLine(mode, arrow) && slide(arrow.Direction())) || (frame.TryGetUvnExtraordinaryDirection(m_pick_result.m_uvn_extraordinary_index, spoke) && slide(spoke)))
+               && UpdateGumball(frame);
     }
 
     auto choose(std::optional<CRhinoView&> view) -> void {
@@ -268,11 +199,12 @@ private:
     // --- [HOVERING]
 
     auto hover(const CRhinoViewport& viewport, const input::Pointer& pointer) -> void {
-        const std::optional<CRhinoPickContext> context = input::context_at(viewport, pointer.screen);
-        CRhinoGumballPickResult picked;
-        if (!context || !BaseGumball().Pick(*context, picked)) {
-            picked.SetToDefaultPickResult();
-        }
+        const CRhinoGumballPickResult picked = input::context_at(viewport, pointer.screen)
+                                                   .and_then([this](const CRhinoPickContext& context) {
+                                                       CRhinoGumballPickResult found;
+                                                       return BaseGumball().Pick(context, found) ? std::optional{found} : std::nullopt;
+                                                   })
+                                                   .value_or(CRhinoGumballPickResult{});
         const bool moved = picked.m_uvn_extraordinary_index != BaseGumball().m_frame.ActiveUvnExtraordinaryDirection();
         if (moved) {
             CRhinoGumball shown = BaseGumball();
@@ -316,34 +248,33 @@ auto encode(const CRhinoGumballFrame& frame) -> rasm_rhino_gumball_frame {
 auto frame_of(const rasm_rhino_gumball_frame& requested, Directions directions) -> std::expected<CRhinoGumballFrame, Refusal> {
     const auto vector_of = [](const rasm_rhino_vector& vector) { return std::bit_cast<ON_3dVector>(vector); };
     const ON_3dVector distance = vector_of(requested.scale_grip_distance);
-    return require(requested.scale_mode >= 0 && requested.scale_mode <= 4 && distance.IsValid() && (directions.empty() || directions.size() >= compass), Refusal::invalid)
-        .and_then([&requested] { return plane_of(requested.plane); })
-        .and_then([&](const ON_Plane& plane) -> std::expected<CRhinoGumballFrame, Refusal> {
-            CRhinoGumballFrame frame;
-            const std::expected<ON_SimpleArray<ON_3dVector>, Refusal> extra =
-                directions.size() > compass ? simple_array_of(directions.subspan(compass), vector_of) : std::expected<ON_SimpleArray<ON_3dVector>, Refusal>{};
-            if (!extra) {
-                return std::unexpected{extra.error()};
-            }
-            const bool set = frame.SetFromPlane(plane)
-                             && (directions.empty()
-                                 || (frame.SetUvnDirections(vector_of(directions[0]), vector_of(directions[1]), vector_of(directions[2]), vector_of(directions[3]), vector_of(directions[4]))
-                                     && frame.SetUvnExtraordinaryDirections(*extra) == (directions.size() > compass)));
-            frame.m_scale_grip_distance = distance;
-            frame.m_scale_mode = requested.scale_mode;
-            return set ? std::expected<CRhinoGumballFrame, Refusal>{std::move(frame)} : std::unexpected{Refusal::invalid};
-        });
+    return require(requested.scale_mode >= 0 && requested.scale_mode <= 4 && distance.IsValid() && (directions.empty() || directions.size() >= compass), Refusal::invalid).and_then([&] {
+        return build_from(
+            [&](const ON_Plane& plane, const ON_SimpleArray<ON_3dVector>& spokes) {
+                CRhinoGumballFrame frame;
+                return require(frame.SetFromPlane(plane)
+                                   && (directions.empty()
+                                       || (frame.SetUvnDirections(vector_of(directions[0]), vector_of(directions[1]), vector_of(directions[2]), vector_of(directions[3]), vector_of(directions[4]))
+                                           && frame.SetUvnExtraordinaryDirections(spokes) == (directions.size() > compass))),
+                               Refusal::invalid)
+                    .transform([&] {
+                        frame.m_scale_grip_distance = distance;
+                        frame.m_scale_mode = requested.scale_mode;
+                        return std::move(frame);
+                    });
+            },
+            plane_of(requested.plane),
+            simple_array_of(directions | std::views::drop(compass), vector_of));
+    });
 }
 
 auto box_in(const ON_Plane& plane, const Objects& objects) -> ON_BoundingBox {
     ON_Xform to_plane;
-    ON_BoundingBox box;
-    if (to_plane.ChangeBasis(ON_Plane::World_xy, plane)) {
-        for (const CRhinoObject& object : objects) {
-            object.GetTightBoundingBox(box, true, &to_plane);
-        }
-    }
-    return box;
+    const auto grow = [&to_plane](ON_BoundingBox box, const CRhinoObject& object) {
+        object.GetTightBoundingBox(box, true, &to_plane);
+        return box;
+    };
+    return to_plane.ChangeBasis(ON_Plane::World_xy, plane) ? std::ranges::fold_left(objects, ON_BoundingBox::EmptyBoundingBox, grow) : ON_BoundingBox::EmptyBoundingBox;
 }
 
 template <typename Kind, typename... Tolerance>
@@ -354,9 +285,8 @@ auto set_scale_by(CRhinoGumballFrame& frame, const CRhinoObject& object, double 
 }
 
 auto set_scale(CRhinoGumballFrame& frame, const Objects& objects, double tolerance) -> void {
-    const bool scaled =
-        !frame.m_scale_grip_distance.IsZero() || (objects.size() == 1 && std::apply([&](auto... set) { return (... || set_scale_by(frame, objects.front(), tolerance, set)); }, scales));
-    if (!scaled && !objects.empty()) {
+    if (frame.m_scale_grip_distance.IsZero() && !objects.empty()
+        && (objects.size() > 1 || !std::apply([&](auto... set) { return (... || set_scale_by(frame, objects.front(), tolerance, set)); }, scales))) {
         frame.SetScaleFromBoundingBox(ON_Plane{frame.m_plane}, box_in(frame.m_plane, objects));
     }
 }
@@ -382,12 +312,13 @@ auto appearance_of(const rasm_rhino_gumball_appearance& requested, Directions di
         .and_then([&requested] { return flag_set_of(requested.controls); })
         .transform([&](rasm_rhino_gumball_control_flags stated) {
             const bool uvn = !directions.empty();
+            const std::uint32_t shown = uvn ? stated & uvn_controls : stated;
             CRhinoGumballAppearance appearance;
             for (const auto [flag, control] : std::views::zip(control_flags, controls)) {
-                appearance.*control = magic_enum::enum_flags_test(stated, flag) && (!uvn || std::ranges::contains(uvn_controls, flag));
+                appearance.*control = (shown & flag) != 0U;
             }
             appearance.m_iCutAxis = static_cast<std::int8_t>(uvn ? 0U : requested.cut_axes);
-            appearance.m_iExtendAxis = static_cast<std::int8_t>(uvn || requested.extend_axes == 0U ? -1 : std::countr_zero(requested.extend_axes));
+            appearance.m_iExtendAxis = static_cast<std::int8_t>(std::bit_width(uvn ? 0U : requested.extend_axes) - 1);
             appearance.m_nEnableFreeTranslate = requested.free_translate;
             appearance.m_colors.m_xcolor = color_of(requested.x_axis_color);
             appearance.m_colors.m_ycolor = color_of(requested.y_axis_color);
@@ -420,30 +351,29 @@ auto objects_of(const CRhinoDoc& document, std::span<const rasm_rhino_uuid> ids)
 
 auto end_of(Dragger& dragger, const CRhinoGetPoint& getter, CRhinoGet::result result) -> std::optional<Ended> {
     const CRhinoGumballPickResult& picked = dragger.m_pick_result;
-    if (result == CRhinoGet::nothing) {
-        return Ended{{.frame = encode(dragger.BaseGumball().m_frame), .xform = std::bit_cast<rasm_rhino_xform>(ON_Xform::IdentityTransformation), .mode = gb_mode_nothing, .direction = -1}};
-    }
     if (result == CRhinoGet::number && !dragger.place(getter.Number())) {
         dragger.m_pick_result.SetToDefaultPickResult();
         return std::nullopt;
     }
-    if (picked.m_gumball_mode == gb_mode_nothing || (result != CRhinoGet::point && result != CRhinoGet::number)) {
-        return Ended{std::unexpected{Refusal::declined}};
-    }
-    if (picked.m_gumball_mode == gb_mode_menu) {
+    const bool held = picked.m_gumball_mode != gb_mode_nothing && (result == CRhinoGet::point || result == CRhinoGet::number);
+    if (held && picked.m_gumball_mode == gb_mode_menu) {
         dragger.choose(borrowed(getter.View()));
         return std::nullopt;
     }
-    if (dragger.m_drag_settings.m_bRelocateGumball) {
+    if (held && dragger.m_drag_settings.m_bRelocateGumball) {
         dragger.RelocateBaseGumball(dragger.Gumball().m_frame);
         return std::nullopt;
     }
-    return Ended{{
-        .frame = encode(dragger.Gumball().m_frame),
-        .xform = std::bit_cast<rasm_rhino_xform>(dragger.TotalTransform()),
-        .mode = picked.m_gumball_mode,
-        .direction = picked.IsUvnPick() ? picked.m_gumball_mode - gb_mode_uvn_east + std::max(picked.m_uvn_extraordinary_index, 0) : -1,
-    }};
+    return result == CRhinoGet::nothing
+               ? Ended{{.frame = encode(dragger.BaseGumball().m_frame), .xform = std::bit_cast<rasm_rhino_xform>(ON_Xform::IdentityTransformation), .mode = gb_mode_nothing, .direction = -1}}
+               : require(held, Refusal::declined).transform([&] {
+                     return rasm_rhino_gumball_drag{
+                         .frame = encode(dragger.Gumball().m_frame),
+                         .xform = std::bit_cast<rasm_rhino_xform>(dragger.TotalTransform()),
+                         .mode = picked.m_gumball_mode,
+                         .direction = picked.IsUvnPick() ? picked.m_gumball_mode - gb_mode_uvn_east + std::max(picked.m_uvn_extraordinary_index, 0) : -1,
+                     };
+                 });
 }
 
 auto drag_gumball(CRhinoDoc& document, CRhinoGumballAppearance appearance, CRhinoGumballFrame frame, const Objects& objects) -> Ended {
@@ -492,7 +422,7 @@ extern "C" rasm_rhino_status rasm_rhino_gumball_drag_run(uint32_t document,
                                                          const rasm_rhino_vector* _Nullable directions,
                                                          size_t direction_count,
                                                          rasm_rhino_gumball_drag* drag) noexcept {
-    const std::optional<rasm_rhino_gumball_frame> initial = borrowed(drag).transform([](const rasm_rhino_gumball_drag& held) noexcept { return held.frame; });
+    const std::expected<rasm_rhino_gumball_frame, Refusal> initial = present(drag, Refusal::invalid).transform([](const rasm_rhino_gumball_drag& held) noexcept { return held.frame; });
     return boundary(borrowed(drag), [document, appearance, objects, object_count, directions, direction_count, initial] {
         return build_from(
             [document, objects, object_count, directions, direction_count](const rasm_rhino_gumball_appearance& shown, rasm_rhino_gumball_frame start) -> Ended {
@@ -505,7 +435,7 @@ extern "C" rasm_rhino_status rasm_rhino_gumball_drag_run(uint32_t document,
                 });
             },
             present(appearance, Refusal::invalid),
-            initial ? std::expected<rasm_rhino_gumball_frame, Refusal>{*initial} : std::unexpected{Refusal::invalid});
+            initial);
     });
 }
 

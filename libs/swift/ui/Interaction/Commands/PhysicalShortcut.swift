@@ -193,12 +193,12 @@ public struct PhysicalKeys: Equatable, Sendable {
         return true
     }
 
-    public func rawKey(for key: UInt16) -> UInt16? {
+    public func hardwareKey(for key: UInt16) -> UInt16? {
         pressed[key] != nil ? key : pressed.first { entry in entry.value == key }?.key
     }
 
-    public mutating func release(_ rawKey: UInt16) {
-        pressed.removeValue(forKey: rawKey)
+    public mutating func release(_ hardwareKey: UInt16) {
+        pressed.removeValue(forKey: hardwareKey)
     }
 
     public mutating func releaseAll() {

@@ -4,7 +4,6 @@ using Metal;
 using Rasm.Benchmarks.Harness;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks;
@@ -12,101 +11,97 @@ namespace Rasm.Metal.Benchmarks;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Metal", "ComputeFusion")]
-public class ComputeFusionBenchmarks : IDisposable {
+public class ComputeFusionBenchmarks : MetalFixtureBenchmarks {
+    private static readonly Scope.Histogram s_histogram = Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
+    private IMTLTexture? _white;
+    private FrameTextures? _whiteFrame;
+    private static readonly PixelPass s_whitePass = new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Luminance(FrameStatistic.White, Gamut.Acescg));
 
-    // --- [FIXTURES]
+    [ParamsAllValues]
+    public Resolution Size { get; init; }
 
-    private static readonly ColorTransform s_fusedPipeline = BuildFusedPipeline();
-    private static readonly PixelPass s_fusedPass = new PixelPass.Point(new PixelPass.Frame(), s_fusedPipeline);
-    private static readonly Measurement s_histogram = new Measurement.Scope(Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail());
-    private static readonly Measurement s_whiteStat = new Measurement.Luminance(FrameStatistic.White, Gamut.Acescg);
-    private static readonly PixelPass s_upscaleTo4k = new PixelPass.Upscaled(new PixelPass.Frame(), MetalFixtures.UltraHd, new UpscaleMethod.Spatial(UpscaleColorMode.Hdr));
-
-    private IMTLDevice? _device;
-    private PassEncoder? _encoder;
-    private MetalTexturePair? _hd;
-    private MetalTexturePair? _uhd;
-    private IMTLTexture? _upscaleOutput;
-    private FrameTextures? _upscaleFrame;
-    private PixelPass.Data? _hdData;
-    private PixelPass.Data? _uhdData;
-
-    [GlobalSetup]
-    public void PrepareGpu() {
-        _device = MetalFixtures.RequireDevice();
-        _encoder = PassEncoder.For(_device).Run();
-        Vector4[] hdPixels = ProceduralFixtures.CreateHdrPlate(MetalFixtures.FullHd.Width, MetalFixtures.FullHd.Height, seed: 211u);
-        Vector4[] uhdPixels = ProceduralFixtures.CreateHdrPlate(MetalFixtures.UltraHd.Width, MetalFixtures.UltraHd.Height, seed: 212u);
-        _hd = new MetalTexturePair(_device, MetalFixtures.FullHd, hdPixels);
-        _uhd = new MetalTexturePair(_device, MetalFixtures.UltraHd, uhdPixels);
-        _upscaleOutput = MetalFixtures.CreateTexture(_device, MetalFixtures.UltraHd, new Vector4[MetalFixtures.UltraHd.Width * MetalFixtures.UltraHd.Height]);
-        _upscaleFrame = new FrameTextures(_hd.Read, _upscaleOutput, []);
-        _hdData = MetalFixtures.DataPass(hdPixels, MetalFixtures.FullHd);
-        _uhdData = MetalFixtures.DataPass(uhdPixels, MetalFixtures.UltraHd);
-
-        DigestValidator.RequireNonZeroDigest("Metal.ComputeFusion.HD", RunFusedColorPipeline(ultraHd: false));
-        DigestValidator.RequireNonZeroDigest("Metal.ComputeFusion.UHD", RunFusedColorPipeline(ultraHd: true));
-        DigestValidator.Require("Metal.Reduction.Histogram", MeasureHistogramAndWhiteLevel(ultraHd: false) > 0d);
-        DigestValidator.RequireNonZeroDigest("Metal.MetalFX.SpatialUpscale", MetalFxSpatialUpscale1080To4k());
-    }
-
-    [GlobalCleanup]
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        if (!disposing)
-            return;
-        _upscaleOutput?.Dispose();
-        _uhd?.Dispose();
-        _hd?.Dispose();
-        _encoder?.Dispose();
-    }
-
-    // --- [BENCHMARKS]
-
-    [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public ulong RunFusedColorPipeline(bool ultraHd) {
-        PassEncoder encoder = Optional(_encoder).ToFin(Error.New("PassEncoder not initialized.")).ThrowIfFail();
-        MetalTexturePair target = Optional(ultraHd ? _uhd : _hd).ToFin(Error.New("Texture pair not initialized.")).ThrowIfFail();
-        MetalFixtures.ExecuteAndWait(encoder, s_fusedPass, target.Textures);
-        return target.SampleOutputDigest();
-    }
-
-    [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public double MeasureHistogramAndWhiteLevel(bool ultraHd) {
-        PixelPass source = Optional(ultraHd ? _uhdData : _hdData).ToFin(Error.New("Source pass not initialized.")).ThrowIfFail();
-        MeasuredValue histogram = PassEncoder.Measure(source, s_histogram).Run();
-        MeasuredValue white = PassEncoder.Measure(source, s_whiteStat).Run();
-        double statScore = white is MeasuredValue.Statistic stat ? stat.Value.X + stat.Value.Y + stat.Value.Z : 0d;
-        return statScore + (histogram is not null ? 1d : 0d);
-    }
-
-    [Benchmark]
-    public ulong MetalFxSpatialUpscale1080To4k() {
-        PassEncoder encoder = Optional(_encoder).ToFin(Error.New("PassEncoder not initialized.")).ThrowIfFail();
-        FrameTextures frame = Optional(_upscaleFrame).ToFin(Error.New("Upscale frame not initialized.")).ThrowIfFail();
-        IMTLTexture output = Optional(_upscaleOutput).ToFin(Error.New("Upscale texture not initialized.")).ThrowIfFail();
-        MetalFixtures.ExecuteAndWait(encoder, s_upscaleTo4k, frame);
-        return MetalFixtures.SampleCornerDigest(output, MetalFixtures.UltraHd);
-    }
-
-    // --- [GENERATORS]
-
-    private static ColorTransform BuildFusedPipeline() {
+    [GlobalSetup(Target = nameof(RunFusedColorPipeline))]
+    public void PrepareFusion() {
         ColorTransform cube = LutFormat.Cube.Decode(ProceduralFixtures.CreateCubeLutBytes(33)).ThrowIfFail();
-        return ColorTransform.Of([
+        ColorTransform transform = ColorTransform.Of([
             new ColorTransform.Affine(Matrix4x4.CreateScale(1.12f, 1.02f, 0.96f)),
             new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new(1.04f, 1.0f, 0.97f), new(0.01f), new(1.05f), 1.08f),
             new ColorTransform.PbrNeutral(),
             cube,
             Transfer.Gamma.Srgb.Encode,
         ]);
+        Prepare(new(MetalFixtures.Extent(Size), new PixelPass.Point(new PixelPass.Frame(), transform), seed: 211u));
+    }
+
+    [GlobalSetup(Target = nameof(MeasureHistogramAndWhiteLevel))]
+    public void PrepareHistogram() {
+        PixelExtent extent = MetalFixtures.Extent(Size);
+        PixelExtent histogram = PixelExtent.Validated(s_histogram.Bins, 1).ThrowIfFail();
+        Prepare(new(extent, histogram, new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Scope(s_histogram)),
+            ProceduralFixtures.CreateHdrPlate(extent.Width, extent.Height, seed: 212u)));
+        _white = MetalFixtures.CreateTexture(Fixture.Device, PixelExtent.Validated(1, 1).ThrowIfFail());
+        _whiteFrame = Fixture.Frame with { Write = ProceduralFixtures.Required(_white) };
+        MetalFixtures.ExecuteAndWait(Fixture.Encoder, s_whitePass, ProceduralFixtures.Required(_whiteFrame));
+        VerifyHistogram();
+    }
+
+    [GlobalSetup(Target = nameof(ComparePsnrAndNrmse))]
+    public void PrepareComparison() {
+        PixelExtent extent = MetalFixtures.Extent(Size);
+        PixelExtent comparison = PixelExtent.Validated(extent.Width, extent.Height + 1).ThrowIfFail();
+        Vector4[] pixels = [.. ProceduralFixtures.CreateHdrPlate(extent.Width, extent.Height, seed: 213u).Select(static p => p with { W = 1f })];
+        PixelPass test = new PixelPass.Frame();
+        PixelPass reference = new PixelPass.Point(test, new ColorTransform.Affine(Matrix4x4.CreateTranslation(0.1f, 0.1f, 0.1f)));
+        Prepare(new(extent, comparison, new PixelPass.Measured(test, new Measurement.Comparison(reference)), pixels));
+        VerifyComparison();
+    }
+
+    [Benchmark]
+    public MTLCommandBufferStatus RunFusedColorPipeline() => Fixture.Run();
+
+    [Benchmark]
+    public MTLCommandBufferStatus MeasureHistogramAndWhiteLevel() {
+        MetalPassFixture fixture = Fixture;
+        fixture.Run();
+        return MetalFixtures.ExecuteAndWait(fixture.Encoder, s_whitePass, ProceduralFixtures.Required(_whiteFrame));
+    }
+
+    [Benchmark]
+    public MTLCommandBufferStatus ComparePsnrAndNrmse() => Fixture.Run();
+
+    [GlobalCleanup(Target = nameof(RunFusedColorPipeline))]
+    public void CleanupFusion() => VerifyAndDispose();
+
+    [GlobalCleanup(Target = nameof(MeasureHistogramAndWhiteLevel))]
+    public void CleanupHistogram() => VerifyAndDispose(VerifyHistogram);
+
+    [GlobalCleanup(Target = nameof(ComparePsnrAndNrmse))]
+    public void CleanupComparison() => VerifyAndDispose(VerifyComparison);
+
+    protected override void Dispose(bool disposing) {
+        if (disposing) {
+            _white?.Dispose();
+            _white = null;
+        }
+        base.Dispose(disposing);
+    }
+
+    private void VerifyHistogram() {
+        PixelExtent extent = MetalFixtures.Extent(Size);
+        Vector4 total = MetalFixtures.Read(Fixture.Frame.Write, Fixture.OutputExtent).Aggregate(Vector4.Zero, static (sum, bin) => sum + bin);
+        DigestValidator.Require("Metal.Histogram.BinMass", total == new Vector4(extent.Width * extent.Height));
+        Vector4 white = MetalFixtures.Read(ProceduralFixtures.Required(_white), MTLRegion.Create2D(0, 0, 1, 1))[0];
+        DigestValidator.Require("Metal.White.FiniteAndPositive", float.IsFinite(white.X) && white.X > 0f);
+    }
+
+    private void VerifyComparison() {
+        PixelExtent extent = MetalFixtures.Extent(Size);
+        Vector4 totals = MetalFixtures.Read(Fixture.Frame.Write, MTLRegion.Create2D(0, extent.Height, 1, 1))[0];
+        double count = 3d * extent.Width * extent.Height;
+        double rmse = double.Sqrt(totals.X / count);
+        double psnr = 10d * double.Log10(double.Max(1d, totals.Z) * double.Max(1d, totals.Z) / (rmse * rmse));
+        DigestValidator.RequireFiniteInRange("Metal.Comparison.Rmse", rmse, 0.099d, 0.101d);
+        DigestValidator.RequireFiniteInRange("Metal.Comparison.Psnr", psnr, 30d, 45d);
+        DigestValidator.RequireFiniteInRange("Metal.Comparison.Nrmse", double.Sqrt(totals.X / totals.Y), 0.01d, 0.5d);
     }
 }

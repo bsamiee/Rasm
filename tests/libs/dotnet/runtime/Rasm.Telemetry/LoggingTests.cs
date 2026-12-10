@@ -44,24 +44,25 @@ internal sealed class ReloadableSettings(LogSettings initial) : IOptionsMonitor<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[Collection(nameof(OpenTelemetryGlobals))]
 public sealed partial class LoggingTests(Fixtures fixtures) {
 
     // --- [SETTINGS_PARSING]
 
     [Theory]
     [InlineData("trace", LogLevel.Trace)]
-    [InlineData("debug", LogLevel.Debug)]
-    [InlineData("info", LogLevel.Information)]
+    [InlineData("DEBUG", LogLevel.Debug)]
+    [InlineData("Info", LogLevel.Information)]
     [InlineData("information", LogLevel.Information)]
-    [InlineData("warn", LogLevel.Warning)]
+    [InlineData("Warn", LogLevel.Warning)]
     [InlineData("warning", LogLevel.Warning)]
-    [InlineData("error", LogLevel.Error)]
+    [InlineData("ERROR", LogLevel.Error)]
     [InlineData("fatal", LogLevel.Critical)]
-    [InlineData("critical", LogLevel.Critical)]
-    [InlineData("off", LogLevel.None)]
+    [InlineData("Critical", LogLevel.Critical)]
+    [InlineData("OFF", LogLevel.None)]
     [InlineData("none", LogLevel.None)]
     public void LogLevelAliasesMapToExpectedMinimumLevel(string alias, LogLevel expected) {
-        IConfiguration config = BuildConfig([("LOG_LEVEL", alias)]);
+        IConfiguration config = FoldersTests.Configuration([("LOG_LEVEL", alias)]);
         LogSettings read = LogSettings.Read(config, "app", ["App.Core"]);
         Assert.Empty(read.Rejected);
         Assert.Contains(read.Rules, rule => rule.CategoryName is "App.Core" && rule.LogLevel == expected);
@@ -69,7 +70,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
 
     [Fact]
     public void InvalidLogLevelProducesExactlyOneRejectionRegardlessOfRootCount() {
-        IConfiguration config = BuildConfig([("LOG_LEVEL", "bogus")]);
+        IConfiguration config = FoldersTests.Configuration([("LOG_LEVEL", "bogus")]);
 
         LogSettings emptyRoots = LogSettings.Read(config, "my-app", []);
         SettingRejection singleFromEmpty = Assert.Single(emptyRoots.Rejected);
@@ -84,20 +85,20 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
 
     [Fact]
     public void LogAgeRejectsNumericEnumValuesAndAcceptsNamedPeriods() {
-        LogSettings numeric = LogSettings.Read(BuildConfig([("LOG_AGE", "1")]), "app", ["App"]);
+        LogSettings numeric = LogSettings.Read(FoldersTests.Configuration([("LOG_AGE", "1")]), "app", ["App"]);
         SettingRejection rejection = Assert.Single(numeric.Rejected);
         Assert.Equal("APP_LOG_AGE", rejection.Setting);
         Assert.Equal("1", rejection.Value);
         Assert.Equal(FileArchivePeriod.Day, numeric.File.Age);
 
-        LogSettings named = LogSettings.Read(BuildConfig([("LOG_AGE", "hour")]), "app", ["App"]);
+        LogSettings named = LogSettings.Read(FoldersTests.Configuration([("LOG_AGE", "hour")]), "app", ["App"]);
         Assert.Empty(named.Rejected);
         Assert.Equal(FileArchivePeriod.Hour, named.File.Age);
     }
 
     [Fact]
     public void LogFileRowsAndWildcardFiltersParseValidAndRejectInvalidValues() {
-        IConfiguration valid = BuildConfig([
+        IConfiguration valid = FoldersTests.Configuration([
             ("LOG_TARGET", "stderr"),
             ("LOG_SIZE", "4096"),
             ("LOG_FILES", "3"),
@@ -111,7 +112,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         Assert.Contains(parsed.Rules, static rule => rule.CategoryName is "" && rule.LogLevel is LogLevel.Debug);
         Assert.Contains(parsed.Rules, static rule => rule.CategoryName is "My.Ns" && rule.LogLevel is LogLevel.Warning);
 
-        IConfiguration invalid = BuildConfig([
+        IConfiguration invalid = FoldersTests.Configuration([
             ("LOG_TARGET", "socket"),
             ("LOG_SIZE", "0"),
             ("LOG_FILES", "-2"),
@@ -203,7 +204,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
 
     [Fact]
     public async Task LogFilterReloaderNotifiesOnReloadAndSurvivesConcurrentReloadAndDispose() {
-        LogSettings initial = LogSettings.Read(BuildConfig([]), "svc", ["Svc"]);
+        LogSettings initial = LogSettings.Read(FoldersTests.Configuration([]), "svc", ["Svc"]);
         ReloadableSettings monitor = new(initial);
         using LogFilterReloader reloader = new(monitor);
 
@@ -248,9 +249,6 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     }
 
     // --- [HELPERS]
-
-    private static IConfiguration BuildConfig(Seq<(string Key, string? Value)> values) =>
-        new ConfigurationBuilder().AddInMemoryCollection(values.Map(static pair => new KeyValuePair<string, string?>(pair.Key, pair.Value))).Build();
 
     [LoggerMessage(Level = LogLevel.Trace, Message = "t")]
     private static partial void TraceMessage(ILogger logger);

@@ -1,5 +1,3 @@
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -8,10 +6,6 @@ namespace Rasm.Analyzers.Tests.LanguageExt;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAnalyzer> {
-
-    // --- [EXPECTED]
-
-    private static readonly DiagnosticResult s_reported = new("RASM1003", DiagnosticSeverity.Error);
 
     // --- [TYPE_TESTS]
 
@@ -31,10 +25,10 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAna
             internal static bool Boxed(object value) => value is Expected;
         }
         """,
-        s_reported.WithLocation(0).WithArguments("error", "Expected"),
-        s_reported.WithLocation(1).WithArguments("error", "Expected"),
-        s_reported.WithLocation(2).WithArguments("error", "Expected"),
-        s_reported.WithLocation(3).WithArguments("error"));
+        Diagnostic().WithLocation(0).WithArguments("error", "Expected"),
+        Diagnostic().WithLocation(1).WithArguments("error", "Expected"),
+        Diagnostic().WithLocation(2).WithArguments("error", "Expected"),
+        Diagnostic().WithLocation(3).WithArguments("error"));
 
     [Fact]
     public Task IgnoresTypeTestsOnLeavesTheErrorIteratesAndReportsThemOnAnotherSequence() => VerifyAnalyzerAsync(
@@ -54,7 +48,7 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAna
             internal static bool Wrapped(Error error) => Seq(error).Exists(static item => {|#0:item is Expected|});
         }
         """,
-        s_reported.WithLocation(0).WithArguments("item", "Expected"));
+        Diagnostic().WithLocation(0).WithArguments("item", "Expected"));
 
     [Fact]
     public Task ReportsSwitchArmsBeforeAManyErrorsArmAndIgnoresArmsAfterIt() => VerifyAnalyzerAsync(
@@ -76,6 +70,6 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAna
             }
         }
         """,
-        s_reported.WithLocation(0).WithArguments("error", "Expected"),
-        s_reported.WithLocation(1).WithArguments("error", "Expected"));
+        Diagnostic().WithLocation(0).WithArguments("error", "Expected"),
+        Diagnostic().WithLocation(1).WithArguments("error", "Expected"));
 }

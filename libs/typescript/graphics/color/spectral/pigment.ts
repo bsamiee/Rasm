@@ -102,21 +102,24 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
         });
         return Spectrum.make({
             ...this.absorption,
-            values: Option.match(Option.fromUndefinedOr(surface), {
-                onNone: () => body,
-                onSome: ({ refractiveIndex }) => {
-                    const square = refractiveIndex ** 2;
-                    const external = ((refractiveIndex - 1) / (refractiveIndex + 1)) ** 2;
-                    const diffuse =
-                        1 / 2 +
-                        ((refractiveIndex - 1) * (3 * refractiveIndex + 1)) / (6 * (refractiveIndex + 1) ** 2) +
-                        ((square * (square - 1) ** 2) / (square + 1) ** 3) * Math.log((refractiveIndex - 1) / (refractiveIndex + 1)) -
-                        (2 * refractiveIndex ** 3 * (square + 2 * refractiveIndex - 1)) / ((square + 1) * (square ** 2 - 1)) +
-                        ((8 * square ** 2 * (square ** 2 + 1)) / ((square + 1) * (square ** 2 - 1) ** 2)) * Math.log(refractiveIndex);
-                    const internal = 1 - (1 - diffuse) / square;
-                    return Array.map(body, (opaque) => external + ((1 - external) * (1 - internal) * opaque) / (1 - internal * opaque));
-                },
-            }),
+            values: Option.fromUndefinedOr(surface).pipe(
+                Option.filter(({ refractiveIndex }) => refractiveIndex !== 1),
+                Option.match({
+                    onNone: () => body,
+                    onSome: ({ refractiveIndex }) => {
+                        const square = refractiveIndex ** 2;
+                        const external = ((refractiveIndex - 1) / (refractiveIndex + 1)) ** 2;
+                        const diffuse =
+                            1 / 2 +
+                            ((refractiveIndex - 1) * (3 * refractiveIndex + 1)) / (6 * (refractiveIndex + 1) ** 2) +
+                            ((square * (square - 1) ** 2) / (square + 1) ** 3) * Math.log((refractiveIndex - 1) / (refractiveIndex + 1)) -
+                            (2 * refractiveIndex ** 3 * (square + 2 * refractiveIndex - 1)) / ((square + 1) * (square ** 2 - 1)) +
+                            ((8 * square ** 2 * (square ** 2 + 1)) / ((square + 1) * (square ** 2 - 1) ** 2)) * Math.log(refractiveIndex);
+                        const internal = 1 - (1 - diffuse) / square;
+                        return Array.map(body, (opaque) => external + ((1 - external) * (1 - internal) * opaque) / (1 - internal * opaque));
+                    },
+                }),
+            ),
         });
     }
 

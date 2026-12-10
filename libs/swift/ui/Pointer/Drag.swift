@@ -155,13 +155,13 @@ public struct Drag: Equatable, Sendable {
     }
 
     private func step(
-        to rawPoint: CGPoint,
+        to point: CGPoint,
         timestamp: TimeInterval,
         providedVelocity: CGVector?,
         modifiers: EventModifiers,
         isEnd: Bool,
     ) -> (Transition?, Self) {
-        guard let start = startLocation, let previous = location, rawPoint.isFinite, timestamp.isFinite else {
+        guard let start = startLocation, let previous = location, point.isFinite, timestamp.isFinite else {
             return (nil, self)
         }
         switch (phase, isEnd) {
@@ -169,28 +169,15 @@ public struct Drag: Equatable, Sendable {
                 return (nil, self)
             case (.pending, true):
                 return cancel()
-            case (.pending, false):
+            case (.pending, false) where !(hypot(point.x - start.x, point.y - start.y) >= configuration.minimumDistance):
                 var next = self
                 next.modifiers = modifiers
-                let sampledPoint = next.constrain(rawPoint, from: start, axis: next.lockedAxis)
-                guard hypot(rawPoint.x - start.x, rawPoint.y - start.y) >= configuration.minimumDistance else {
-                    _ = next.velocityFilter.sample(location: sampledPoint, timestamp: timestamp)
-                    return (nil, next)
-                }
-                let transition = next.advanceSample(
-                    to: rawPoint,
-                    timestamp: timestamp,
-                    providedVelocity: providedVelocity,
-                    modifiers: modifiers,
-                    nextPhase: .active,
-                    start: start,
-                    previous: previous,
-                )
-                return (transition, next)
-            case (.active, _):
+                _ = next.velocityFilter.sample(location: constrain(point, from: start, axis: lockedAxis), timestamp: timestamp)
+                return (nil, next)
+            case (.pending, false), (.active, _):
                 var next = self
                 let transition = next.advanceSample(
-                    to: rawPoint,
+                    to: point,
                     timestamp: timestamp,
                     providedVelocity: providedVelocity,
                     modifiers: modifiers,
@@ -203,7 +190,7 @@ public struct Drag: Equatable, Sendable {
     }
 
     private mutating func advanceSample(
-        to rawPoint: CGPoint,
+        to point: CGPoint,
         timestamp: TimeInterval,
         providedVelocity: CGVector?,
         modifiers: EventModifiers,
@@ -211,8 +198,8 @@ public struct Drag: Equatable, Sendable {
         start: CGPoint,
         previous: CGPoint,
     ) -> Transition {
-        let resolvedAxis = resolveAxis(from: start, to: rawPoint, current: lockedAxis)
-        let projected = constrain(rawPoint, from: start, axis: resolvedAxis)
+        let resolvedAxis = resolveAxis(from: start, to: point, current: lockedAxis)
+        let projected = constrain(point, from: start, axis: resolvedAxis)
         let resolvedVelocity = resolveVelocity(provided: providedVelocity, location: projected, timestamp: timestamp, axis: resolvedAxis)
         phase = nextPhase
         location = projected
@@ -242,19 +229,15 @@ public struct Drag: Equatable, Sendable {
     }
 
     private func resolveAxis(from start: CGPoint, to point: CGPoint, current: Axis?) -> Axis? {
-        if let current { return current }
-        switch configuration.axisLock {
-            case .free:
-                return nil
-            case .horizontal:
-                return .horizontal
-            case .vertical:
-                return .vertical
-            case .dominant(let threshold):
-                let dx = abs(point.x - start.x)
-                let dy = abs(point.y - start.y)
-                let limit = threshold.isFinite ? max(0, threshold) : 0
-                return hypot(dx, dy) >= limit ? (dx >= dy ? .horizontal : .vertical) : nil
+        switch (current, configuration.axisLock) {
+            case (let axis?, _): axis
+            case (nil, .free): nil
+            case (nil, .horizontal): .horizontal
+            case (nil, .vertical): .vertical
+            case (nil, .dominant(let threshold)):
+                hypot(point.x - start.x, point.y - start.y) >= (threshold.isFinite ? max(0, threshold) : 0)
+                    ? (abs(point.x - start.x) >= abs(point.y - start.y) ? .horizontal : .vertical)
+                    : nil
         }
     }
 
@@ -273,16 +256,11 @@ public struct Drag: Equatable, Sendable {
         axis: Axis?,
     ) -> CGVector {
         let filtered = velocityFilter.sample(location: location, timestamp: timestamp)
-        let raw: CGVector =
-            if let provided, provided.dx.isFinite, provided.dy.isFinite {
-                provided
-            } else {
-                filtered
-            }
+        let instantaneous = provided.flatMap { value in value.dx.isFinite && value.dy.isFinite ? value : nil } ?? filtered
         return switch axis {
-            case .horizontal: CGVector(dx: raw.dx, dy: 0)
-            case .vertical: CGVector(dx: 0, dy: raw.dy)
-            case nil: raw
+            case .horizontal: CGVector(dx: instantaneous.dx, dy: 0)
+            case .vertical: CGVector(dx: 0, dy: instantaneous.dy)
+            case nil: instantaneous
         }
     }
 }
@@ -599,13 +577,14 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
             switch state {
                 case .began:
                     if drag.phase != .idle { drag.reset() }
-                    let translation = converter.translation(in: coordinateSpace)
                     let startPoint =
-                        if let translation, translation.x.isFinite, translation.y.isFinite {
-                            CGPoint(x: location.x - translation.x, y: location.y - translation.y)
-                        } else {
-                            location
+                        converter.translation(in: coordinateSpace)
+                        .flatMap { delta in
+                            delta.x.isFinite && delta.y.isFinite
+                                ? CGPoint(x: location.x - delta.x, y: location.y - delta.y)
+                                : nil
                         }
+                        ?? location
                     if let began = drag.receive(.began(location: startPoint, timestamp: timestamp, modifiers: eventModifiers)) {
                         emit(began, channel: channel, onTransition: onTransition)
                     }
@@ -649,19 +628,17 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
             if let activeChannel, activeChannel !== channel {
                 activeChannel.reset()
             }
-            if let channel {
-                switch (transition.phase, transition.sample) {
-                    case (.active, let sample?):
-                        activeChannel = channel
-                        channel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: sample.location.normalized(in: boundsSize), velocity: sample.velocity))
-                    case (.ended, _), (.cancelled, _), (.idle, _):
-                        activeChannel = nil
-                        channel.reset()
-                    case (.pending, _), (.active, nil):
-                        break
-                }
-            } else {
-                activeChannel = nil
+            switch (channel, transition.phase, transition.sample) {
+                case (let channel?, .active, let sample?):
+                    activeChannel = channel
+                    channel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: sample.location.normalized(in: boundsSize), velocity: sample.velocity))
+                case (let channel?, .ended, _), (let channel?, .cancelled, _), (let channel?, .idle, _):
+                    activeChannel = nil
+                    channel.reset()
+                case (nil, _, _):
+                    activeChannel = nil
+                case (.some, .pending, _), (.some, .active, nil):
+                    break
             }
             onTransition(transition)
         }

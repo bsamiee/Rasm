@@ -131,7 +131,7 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
         allows: (Card, ID, ID) -> Bool = { _, _, _ in true },
     ) -> Move? {
         guard !ids.isEmpty, let targetIndex = columnsByID.index(forKey: destination.collectionID) else { return nil }
-        let moving = OrderedSet(ids)
+        let moving = Set(ids)
         guard moving.count == ids.count else { return nil }
 
         let targetRow: Int? =

@@ -150,7 +150,8 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
         let Rect { x0, y0, x1, y1 } = line.bounding_box();
         Aabb::new(Vector::new(x0, y0, 0.0), Vector::new(x1, y1, 0.0))
     };
-    let contours = Bvh::from_iter(BvhBuildStrategy::default(), segments.iter().enumerate().filter(|(_, (feature, ..))| contour(feature)).map(|(index, (_, _, line))| (index, bounds(line))));
+    let (contour_indices, contour_bounds): (Vec<_>, Vec<_>) = segments.iter().enumerate().filter(|(_, (feature, ..))| contour(feature)).map(|(index, (_, _, line))| (index, bounds(line))).unzip();
+    let contours = Bvh::from_leaves(BvhBuildStrategy::default(), &contour_bounds);
     let (probes, crossings): (Vec<_>, Vec<_>) = segments
         .par_iter()
         .enumerate()
@@ -158,7 +159,7 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
             let reach = bounds(line).loosened(tolerance);
             contours
                 .leaves(move |node| node.aabb().intersects(&reach))
-                .map(|leaf| leaf as usize)
+                .map(|leaf| contour_indices[leaf as usize])
                 .filter(move |&other| other != index && (!contour(feature) || index < other))
                 .map(move |other| (other, &segments[other]))
                 .flat_map(move |(other, crossed @ (_, _, over))| {
@@ -206,8 +207,8 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
         })
         .partition_map(|(piece, middle)| {
             let (start, _) = sight(&middle);
-            match Unit::try_new_and_get(middle - start, 0.0).filter(|_| depth(frame, &middle) > tolerance).map(|(direction, length)| (direction, PositiveFinite::new(length))) {
-                Some((direction, Ok(reach))) => Either::Right((piece, (start - direction.scale(tolerance), direction, ..reach))),
+            match Unit::try_new_and_get(middle - start, 0.0).filter(|_| depth(frame, &middle) > tolerance).map(|(direction, length)| (direction, PositiveFinite::new(length - tolerance))) {
+                Some((direction, Ok(reach))) => Either::Right((piece, (start, direction, ..reach))),
                 None | Some((_, Err(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite))) => Either::Left(piece),
             }
         });

@@ -175,18 +175,24 @@ auto radial_of(const Radial& radial) -> std::expected<Shape, Refusal> {
 inline auto circle_of(const rasm_rhino_circle& circle) -> std::expected<ON_Circle, Refusal> { return radial_of<ON_Circle>(circle); }
 
 inline auto arc_of(const rasm_rhino_arc& arc) -> std::expected<ON_Arc, Refusal> {
-    return radial_of<ON_Circle>(arc).and_then([angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) { return check(ON_Arc{circle, angle}); });
+    return radial_of<ON_Circle>(arc).and_then([angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) {
+        ON_Arc decoded;
+        return decoded.Create(circle, angle) ? std::expected<ON_Arc, Refusal>{decoded} : std::unexpected{Refusal::invalid};
+    });
 }
 
 inline auto sphere_of(const rasm_rhino_sphere& sphere) -> std::expected<ON_Sphere, Refusal> { return radial_of<ON_Sphere>(sphere); }
 
 inline auto cylinder_of(const rasm_rhino_cylinder& cylinder) -> std::expected<ON_Cylinder, Refusal> {
     return circle_of(cylinder.circle).and_then([&cylinder](const ON_Circle& circle) {
-        ON_Cylinder decoded;
-        decoded.circle = circle;
-        decoded.height[0] = cylinder.height1;
-        decoded.height[1] = cylinder.height2;
-        return check(decoded);
+        const ON_Interval heights{cylinder.height1, cylinder.height2};
+        return require(heights.IsValid() && !heights.IsDecreasing(), Refusal::invalid).and_then([&] {
+            ON_Cylinder decoded;
+            decoded.circle = circle;
+            decoded.height[0] = cylinder.height1;
+            decoded.height[1] = cylinder.height2;
+            return check(decoded);
+        });
     });
 }
 

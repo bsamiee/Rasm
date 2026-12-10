@@ -24,8 +24,8 @@ func runDecodeBenchmark(payload: RawSpan) {
 
 Hardware GPU passes measure frame and compute pass timings asynchronously using Metal 4 counter heaps rather than synchronous `waitUntilCompleted()` CPU timers:
 - Sample pass start/end timestamps into `MTL4CounterHeap` via `MTL4CommandBuffer` write counter commands
-- Calibrate CPU/GPU clock domains with `TimestampPrimer` when aligning GPU execution spans against `OSSignposter` intervals
-- Assert hardware invariants (`MTL4Buffer` bandwidth, occupancy, zero heap churn) in dedicated Metal benchmark targets
+- Calibrate CPU/GPU clock domains with `MTLDevice.sampleTimestamps()` when aligning GPU execution spans against `OSSignposter` intervals
+- Assert hardware invariants (`MTLBuffer` bandwidth, occupancy, zero heap churn) in dedicated Metal benchmark targets
 
 ## [03]-[DETERMINISTIC_COST_ORACLES]
 
@@ -35,7 +35,7 @@ Functional CI tests catch algorithmic regressions deterministically on every run
 @Test func reverseScannerReadsBoundedPrefixRegardlessOfLength() {
     let counts = [100, 10_000].map { totalLines in
         var visited = 0
-        let _ = (0..<totalLines).reversed().prefix(10).filter { _ in
+        _ = (0..<totalLines).reversed().prefix(10).filter { _ in
             visited += 1
             return true
         }

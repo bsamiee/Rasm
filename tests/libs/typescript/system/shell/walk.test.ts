@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import type { Invocation } from '@rasm/shell/analysis/invocation';
 import { Shell } from '@rasm/shell/shell';
-import { Array, Effect, Match, Option, Path, Struct } from 'effect';
+import { Array, Effect, FileSystem, Layer, Match, Option, Path, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { Dialects } from '#/dialects';
 import { Oracle } from '#/oracle';
@@ -16,6 +16,24 @@ const printers = (origin: Extract<Invocation['words'][number]['field']['pieces']
     );
 const known = (fields: Invocation['reads']) => Array.getSomes(fields.map(Struct.get('text'))).filter((text) => !text.endsWith('/**'));
 const sourced = 'v=sourced\nrec file "$1" "$0"\n';
+const rec = Layer.effect(
+    Shell,
+    Shell.make({
+        processor,
+        programs: [
+            {
+                name: 'rec',
+                flags: [
+                    ['none', '-r'],
+                    ['one', '-o', '--out'],
+                ],
+                values: { '-o': { roles: ['write'] } },
+                operands: [{ roles: ['delete'], count: 'rest', tree: true }],
+                abbreviates: true,
+            },
+        ],
+    }),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -80,39 +98,141 @@ it.layer(Dialects.layer, { excludeTestServices: true })('walk', (suite) => {
     );
 
     suite.effect.each([
-        { shell: 'bash', source: 'cd dir && rec -r -o out --out=o2 -- a -b < ../a.txt > log', deletes: ['a', '-b'], writes: ['out', 'o2', 'log'], reads: ['../a.txt'], opaque: false },
-        { shell: 'bash', source: 'cd dir; rec -r -o out a > log', deletes: ['a'], writes: ['out', 'log'], reads: [], opaque: false },
-        { shell: 'zsh', source: 'f=c.txt; rec -ro"$f" --o=o2 x y', deletes: ['x', 'y'], writes: ['c.txt', 'o2'], reads: [], opaque: false },
-        { shell: 'bash', source: 'rec --unknown z -r w >> log', deletes: ['z', 'w'], writes: ['log'], reads: [], opaque: true },
-    ] as const)(
-        '$shell binds $source against a caller row to the flags, operands, and paths the real program received',
-        Effect.fnUntraced(function* ({ shell: kind, source, deletes, writes, reads, opaque }) {
-            const [oracle, { named }, path] = yield* Effect.all([Oracle, Dialects, Path.Path]);
-            const shell = yield* Shell.make({
-                processor,
-                programs: [
-                    {
-                        name: 'rec',
-                        flags: [
-                            ['none', '-r'],
-                            ['one', '-o', '--out'],
-                        ],
-                        values: { '-o': { roles: ['write'] } },
-                        operands: [{ roles: ['delete'], count: 'rest', tree: true }],
-                        abbreviates: true,
-                    },
-                ],
-            });
+        { shell: 'bash', source: 'until true; do rec unreachable; done; rec finished', calls: [['finished']], forbidden: ['unreachable'] },
+        {
+            shell: 'bash',
+            source: 'for ((i=0; i<2; i++)); do rec loop "$i"; done',
+            calls: [
+                ['loop', '0'],
+                ['loop', '1'],
+            ],
+            forbidden: [],
+        },
+        { shell: 'zsh', source: 'repeat 2 do rec repeated; done', calls: [['repeated'], ['repeated']], forbidden: [] },
+        { shell: 'bash', source: 'case a in a) rec first ;& b) rec second ;; esac', calls: [['first'], ['second']], forbidden: [] },
+        { shell: 'bash', source: 'case a in a) rec first ;;& b) rec unreachable ;; a) rec matched ;; esac', calls: [['first'], ['matched']], forbidden: ['unreachable'] },
+        { shell: 'zsh', source: '{ rec tried; } always { rec cleanup; }', calls: [['tried'], ['cleanup']], forbidden: [] },
+        { shell: 'bash', source: 'coproc rec worker < /dev/null; wait', calls: [['worker']], forbidden: [] },
+        { shell: 'bash', source: 'for n in first second; do rec "$n"; break; rec unreachable; done; rec done', calls: [['first'], ['done']], forbidden: ['unreachable', 'second'] },
+        { shell: 'bash', source: 'for n in first second; do rec "$n"; continue; rec unreachable; done; rec done', calls: [['first'], ['second'], ['done']], forbidden: ['unreachable'] },
+        { shell: 'bash', source: 'f() { rec inside; return; rec unreachable; }; f; rec outside', calls: [['inside'], ['outside']], forbidden: ['unreachable'] },
+        { shell: 'bash', source: 'rec before; exit; rec unreachable', calls: [['before']], forbidden: ['unreachable'] },
+        { shell: 'bash', source: 'set -- red green blue; shift 2; rec "$@"', calls: [['blue']], forbidden: [] },
+    ] satisfies readonly { readonly shell: 'bash' | 'zsh'; readonly source: string; readonly calls: readonly (readonly string[])[]; readonly forbidden: readonly string[] }[])(
+        '$shell walks control flow in $source and excludes commands whose transfer cannot be reached',
+        Effect.fnUntraced(function* ({ shell: kind, source, calls, forbidden }) {
+            const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
             const script = yield* shell.read(source, { dialect: named[kind], cwd: oracle.fixture });
             const [invocations, { records }] = yield* Effect.all([script.invocations, oracle.run(script.argv(), {}, oracle.fixture)]);
-            const [record] = records;
-            const found = Array.findFirst(invocations, (invocation) => invocation.program._tag === 'External' && invocation.program.name === 'rec');
-            const spelled = Option.match(found, { onNone: () => [], onSome: ({ arguments: bound }) => [...bound.operands.map(Struct.get('word')), ...bound.flags.map(Struct.get('spelled'))].map(Struct.get('field')).map(Struct.get('text')) });
-            const resolved = (names: readonly string[]) => names.map((name) => path.resolve(record?.cwd ?? '', name));
+            const leaves = invocations.flatMap(Struct.get('leaves'));
             assert.deepStrictEqual<unknown>(
-                [Option.map(found, (invocation) => ({ deletes: known(invocation.deletes), writes: known(invocation.writes), reads: known(invocation.reads), bound: invocation.has('-r'), opaque: invocation.opaque })), spelled.every(Option.isSome) && new Set(record?.args).isSupersetOf(new Set(Array.getSomes(spelled)))],
-                [Option.some({ deletes: resolved(deletes), writes: resolved(writes), reads: resolved(reads), bound: true, opaque }), true],
+                records.map(({ args }) => args),
+                calls,
+            );
+            assert.deepStrictEqual(oracle.unmatched(records, { candidates: leaves, leaves, files: new Map() }), []);
+            assert.deepStrictEqual(
+                Array.getSomes(leaves.filter((invocation) => invocation.runs('rec')).map((invocation) => invocation.operand())).filter((word) => forbidden.some((operand) => operand === word)),
+                [],
             );
         }),
     );
+
+    suite.effect(
+        'marks coprocess execution as background',
+        Effect.fnUntraced(function* () {
+            const [shell, { named }] = yield* Effect.all([Shell, Dialects]);
+            const script = yield* shell.read('coproc rec worker < /dev/null; wait', { dialect: named.bash });
+            const invocations = yield* script.invocations;
+            const worker = Option.getOrThrow(Array.findFirst(invocations, (invocation) => invocation.runs('rec')));
+            assert.isTrue(worker.background);
+        }),
+    );
+
+    suite.effect(
+        'records a recursive function call as an unknown recursion without descending indefinitely',
+        Effect.fnUntraced(function* () {
+            const [shell, { named }, oracle] = yield* Effect.all([Shell, Dialects, Oracle]);
+            const script = yield* shell.read('f() { rec step; if [ "$1" = one ]; then f two; fi; }; f one', { dialect: named.bash, cwd: oracle.fixture });
+            const [invocations, { records }] = yield* Effect.all([script.invocations, oracle.run(script.argv(), {}, oracle.fixture)]);
+            const leaves = invocations.flatMap(Struct.get('leaves'));
+            assert.deepStrictEqual(
+                records.map(({ args }) => args),
+                [['step'], ['step']],
+            );
+            assert.deepStrictEqual(oracle.unmatched(records, { candidates: leaves, leaves, files: new Map() }), []);
+            assert.deepStrictEqual(
+                leaves.flatMap(({ program }) => (program._tag === 'Unknown' ? [program.origin._tag] : [])),
+                ['Recursion'],
+            );
+        }),
+    );
+
+    suite.effect(
+        'reaches the failure arm of a pipeline under a dialect with pipefail enabled',
+        Effect.fnUntraced(function* () {
+            const [shell, oracle, { probed }] = yield* Effect.all([Shell, Oracle, Dialects]);
+            const startup = yield* oracle.written('set -o pipefail');
+            const dialect = yield* probed('bash', {}, startup);
+            const script = yield* shell.read('set -o pipefail; false | true || rec recovered', { dialect, cwd: oracle.fixture });
+            const [invocations, { records }] = yield* Effect.all([script.invocations, oracle.run(script.argv(), {}, oracle.fixture)]);
+            const leaves = invocations.flatMap(Struct.get('leaves'));
+            assert.isTrue(dialect.options.pipefail);
+            assert.deepStrictEqual(
+                records.map(({ args }) => args),
+                [['recovered']],
+            );
+            assert.deepStrictEqual(oracle.unmatched(records, { candidates: leaves, leaves, files: new Map() }), []);
+        }),
+    );
+
+    suite.effect(
+        'pushd enters a known directory while popd leaves a conservative working directory',
+        Effect.fnUntraced(function* () {
+            const [shell, { named }, oracle, path, fs] = yield* Effect.all([Shell, Dialects, Oracle, Path.Path, FileSystem.FileSystem]);
+            const root = yield* fs.realPath(oracle.fixture);
+            const script = yield* shell.read('pushd dir; rec inside; popd; rec outside', { dialect: named.bash, cwd: root });
+            const [invocations, { records }] = yield* Effect.all([script.invocations, oracle.run(script.argv(), {}, root)]);
+            const recs = invocations.filter((invocation) => invocation.runs('rec'));
+            assert.deepStrictEqual(
+                records.map(({ args, cwd }) => [args, cwd]),
+                [
+                    [['inside'], path.join(root, 'dir')],
+                    [['outside'], root],
+                ],
+            );
+            assert.deepStrictEqual(
+                recs.map((invocation) => [invocation.operand(), invocation.cwd]),
+                [
+                    [Option.some('inside'), Option.some(path.join(root, 'dir'))],
+                    [Option.some('outside'), Option.none()],
+                ],
+            );
+        }),
+    );
+
+    suite.layer(rec)('caller flags and paths', (roles) => {
+        roles.effect.each([
+            { shell: 'bash', source: 'cd dir && rec -r -o out --out=o2 -- a -b < ../a.txt > log', args: ['-r', '-o', 'out', '--out=o2', '--', 'a', '-b'], deletes: ['a', '-b'], writes: ['out', 'o2', 'log'], reads: ['../a.txt'], opaque: false },
+            { shell: 'bash', source: 'cd dir; rec -r -o out a > log', args: ['-r', '-o', 'out', 'a'], deletes: ['a'], writes: ['out', 'log'], reads: [], opaque: false },
+            { shell: 'zsh', source: 'f=c.txt; rec -ro"$f" --o=o2 x y', args: ['-roc.txt', '--o=o2', 'x', 'y'], deletes: ['x', 'y'], writes: ['c.txt', 'o2'], reads: [], opaque: false },
+            { shell: 'bash', source: 'rec --unknown z -r w >> log', args: ['--unknown', 'z', '-r', 'w'], deletes: ['z', 'w'], writes: ['log'], reads: [], opaque: true },
+        ] as const)(
+            '$shell binds $source against a caller row to the flags, operands, and paths the real program received',
+            Effect.fnUntraced(function* ({ shell: kind, source, args, deletes, writes, reads, opaque }) {
+                const [shell, oracle, { named }, path] = yield* Effect.all([Shell, Oracle, Dialects, Path.Path]);
+                const script = yield* shell.read(source, { dialect: named[kind], cwd: oracle.fixture });
+                const [invocations, { records }] = yield* Effect.all([script.invocations, oracle.run(script.argv(), {}, oracle.fixture)]);
+                const record = Option.getOrThrow(Array.head(records));
+                const leaves = invocations.flatMap(Struct.get('leaves'));
+                const found = Option.getOrThrow(Array.findFirst(leaves, (invocation) => invocation.program._tag === 'External' && invocation.program.name === 'rec'));
+                const resolved = (names: readonly string[]) => names.map((name) => path.resolve(record.cwd, name));
+                assert.deepStrictEqual<unknown>(
+                    records.map(({ args: recorded }) => recorded),
+                    [args],
+                );
+                assert.deepStrictEqual(oracle.unmatched(records, { candidates: [found], leaves, files: new Map() }), []);
+                assert.deepStrictEqual<unknown>({ deletes: known(found.deletes), writes: known(found.writes), reads: known(found.reads), bound: found.has('-r'), opaque: found.opaque }, { deletes: resolved(deletes), writes: resolved(writes), reads: resolved(reads), bound: true, opaque });
+            }),
+        );
+    });
 });

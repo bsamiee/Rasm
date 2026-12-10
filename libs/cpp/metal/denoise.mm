@@ -280,18 +280,20 @@ auto submit_filter(rasm_metal_denoiser& denoiser, oidn::FilterRef filter) -> std
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" const char* rasm_metal_error_message_read(const rasm_metal_error* error) noexcept { return error->message.c_str(); }
+extern "C" const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error) noexcept { return error != nullptr ? error->message.c_str() : ""; }
 
 extern "C" void rasm_metal_error_destroy(rasm_metal_error* _Nullable error) noexcept { const std::unique_ptr<rasm_metal_error> owned{error}; }
 
 extern "C" rasm_metal_status
-rasm_metal_denoiser_create(uint64_t interface_digest, void* command_queue, rasm_metal_denoiser* _Nullable* _Nonnull denoiser, rasm_metal_error* _Nullable* _Nonnull error) noexcept {
-    *denoiser = nullptr;
-    const auto queue = (__bridge id<MTLCommandQueue>)command_queue;
+rasm_metal_denoiser_create(uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error) noexcept {
     return rasm::metal::boundary(rasm::metal::borrowed(error), [&] -> std::expected<void, Metal_failure> {
-        if (interface_digest != RASM_METAL_INTERFACE_DIGEST) {
+        for (auto& output : rasm::metal::borrowed(denoiser)) {
+            output = nullptr;
+        }
+        if (denoiser == nullptr || command_queue == nullptr || interface_digest != RASM_METAL_INTERFACE_DIGEST) {
             return std::unexpected{Metal_failure{.status = rasm_metal_status_invalid}};
         }
+        const auto queue = (__bridge id<MTLCommandQueue>)command_queue;
         const char* cleared = nullptr;
         oidn::getError(cleared);
         oidn::DeviceRef device = oidn::newMetalDevice(queue);
@@ -308,19 +310,23 @@ rasm_metal_denoiser_create(uint64_t interface_digest, void* command_queue, rasm_
     });
 }
 
-extern "C" void rasm_metal_denoiser_destroy(rasm_metal_denoiser* denoiser) noexcept {
+extern "C" void rasm_metal_denoiser_destroy(rasm_metal_denoiser* _Nullable denoiser) noexcept {
     @autoreleasepool {
         const std::unique_ptr<rasm_metal_denoiser> owned{denoiser};
     }
 }
 
-extern "C" rasm_metal_status rasm_metal_denoiser_execute(rasm_metal_denoiser* denoiser, const rasm_metal_denoise_request* request, rasm_metal_error* _Nullable* _Nonnull error) noexcept {
-    const Denoise_buffers buffers{
-        .image = (__bridge id<MTLBuffer>)request->image_buffer,
-        .albedo = (__bridge id<MTLBuffer>)request->albedo_buffer,
-        .normal = (__bridge id<MTLBuffer>)request->normal_buffer,
-    };
-    return rasm::metal::boundary(rasm::metal::borrowed(error), [&] {
+extern "C" rasm_metal_status
+rasm_metal_denoiser_execute(rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, rasm_metal_error* _Nullable* _Nullable error) noexcept {
+    return rasm::metal::boundary(rasm::metal::borrowed(error), [&] -> std::expected<void, Metal_failure> {
+        if (denoiser == nullptr || request == nullptr) {
+            return std::unexpected{Metal_failure{.status = rasm_metal_status_invalid}};
+        }
+        const Denoise_buffers buffers{
+            .image = (__bridge id<MTLBuffer>)request->image_buffer,
+            .albedo = (__bridge id<MTLBuffer>)request->albedo_buffer,
+            .normal = (__bridge id<MTLBuffer>)request->normal_buffer,
+        };
         const std::scoped_lock lock{denoiser->mutex};
         return decode_request(*request, buffers).and_then([&](const Denoise_request& job) { return build_filter(denoiser->device, job); }).and_then([&](oidn::FilterRef filter) {
             return submit_filter(*denoiser, std::move(filter));
@@ -328,8 +334,11 @@ extern "C" rasm_metal_status rasm_metal_denoiser_execute(rasm_metal_denoiser* de
     });
 }
 
-extern "C" rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* denoiser, rasm_metal_error* _Nullable* _Nonnull error) noexcept {
-    return rasm::metal::boundary(rasm::metal::borrowed(error), [&] {
+extern "C" rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error) noexcept {
+    return rasm::metal::boundary(rasm::metal::borrowed(error), [&] -> std::expected<void, Metal_failure> {
+        if (denoiser == nullptr) {
+            return std::unexpected{Metal_failure{.status = rasm_metal_status_invalid}};
+        }
         const std::scoped_lock lock{denoiser->mutex};
         return synchronize(*denoiser);
     });

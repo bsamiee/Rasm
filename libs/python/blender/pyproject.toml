@@ -1,7 +1,7 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name            = "rasm-blender"
+name            = "rasm-blender-workspace"
 version         = "0.1.0"
 requires-python = "==3.13.*"     # Python minor Blender bundles, the one interpreter every member runs on
 dependencies    = []
@@ -51,7 +51,7 @@ dev     = [
     "types-psutil",
 ]
 test    = ["hypothesis", "pytest", "pytest-randomly", "pytest-socket", "pytest-timeout", "rasm-testing"]
-bench   = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]
+bench   = [{ include-group = "test" }, "pytest-benchmark==5.3.1", "pytest-memray; sys_platform != 'win32'"]
 
 # --- [UV] -------------------------------------------------------------------------------
 
@@ -83,13 +83,17 @@ build-constraint-dependencies = ["numpy==2.3.4", "opencolorio==2.5.0", "pybind11
 members = [
     "*",
     "../../../products/apps/blender/*",
+    "../../../tests/benchmarks/python/blender/darkroom",
+    "../../../tests/benchmarks/python/blender/extension",
+    "../../../tests/benchmarks/python/imaging",
     "../../../tests/libs/python/blender/*",
     "../../../tests/products/apps/blender/*",
-    "../../../tests/support/blender",
+    "../../../tests/support/python/blender-host",
 ]
 
 [tool.uv.sources]
 pyopencolorio-stubs = { workspace = true }
+rasm-blender-host   = { workspace = true }
 rasm-extension      = { workspace = true }
 rasm-imaging        = { workspace = true }
 rasm-records        = { workspace = "../../.." }

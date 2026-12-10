@@ -1,20 +1,15 @@
-import Darwin
-import Foundation
+internal import Darwin
+internal import Errors
+internal import Foundation
 package import Subprocess
-import System
+internal import System
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Environment {
     package static func loginShell(within timeout: Duration) async throws(ProcessError) -> [Key: String] {
         let uid = getuid()
-        let entry: (user: String, home: String, shell: String)? =
-            try Result { () throws(Errno) in try account(of: uid, capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), 1)) }
-            .mapError { error in ProcessError(subject: "User database entry of uid \(uid)", reason: .system(error)) }
-            .get()
-        guard case (let user, let home, let login)? = entry else {
-            throw ProcessError(subject: "User database entry of uid \(uid)", reason: .notFound)
-        }
+        let (user, home, login) = try account(of: uid, capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), 1))
         let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
         let marker = UUID().uuidString
         let printed: String = try await Configuration(
@@ -40,18 +35,24 @@ extension Environment {
         ) { first, _ in first }
     }
 
-    private static func account(of uid: uid_t, capacity: Int) throws(Errno) -> (user: String, home: String, shell: String)? {
-        do throws(Errno) {
-            return try withUnsafeTemporaryAllocation(of: CChar.self, capacity: capacity) {
-                (buffer: UnsafeMutableBufferPointer<CChar>) throws(Errno) -> (user: String, home: String, shell: String)? in
-                var record = unsafe passwd()
-                var found: UnsafeMutablePointer<passwd>?
-                let status = unsafe getpwuid_r(uid, &record, buffer.baseAddress, buffer.count, &found)
-                guard status == 0 else { throw Errno(rawValue: status) }
-                return unsafe found == nil ? nil : (String(cString: record.pw_name), String(cString: record.pw_dir), String(cString: record.pw_shell))
+    private static func account(of uid: uid_t, capacity: Int) throws(ProcessError) -> (user: String, home: String, shell: String) {
+        let subject = "User database entry of uid \(uid)"
+        var capacity = capacity
+        while capacity <= Int.max / 2 {
+            do throws(ProcessError) {
+                return try withUnsafeTemporaryAllocation(of: CChar.self, capacity: capacity) {
+                    (buffer: UnsafeMutableBufferPointer<CChar>) throws(ProcessError) -> (user: String, home: String, shell: String) in
+                    var record = unsafe passwd()
+                    var found: UnsafeMutablePointer<passwd>?
+                    let status = unsafe getpwuid_r(uid, &record, buffer.baseAddress, buffer.count, &found)
+                    guard status == 0 else { throw ProcessError(subject: subject, reason: .system(Errno(rawValue: status))) }
+                    guard unsafe found != nil else { throw ProcessError(subject: subject, reason: .notFound) }
+                    return unsafe (String(cString: record.pw_name), String(cString: record.pw_dir), String(cString: record.pw_shell))
+                }
+            } catch  where error.reason == .system(.outOfRange) {
+                capacity *= 2
             }
-        } catch  where error == .outOfRange {
-            return try account(of: uid, capacity: capacity * 2)
         }
+        throw ProcessError(subject: subject, reason: .system(.outOfRange))
     }
 }

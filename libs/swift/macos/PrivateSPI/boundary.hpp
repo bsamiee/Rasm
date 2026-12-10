@@ -105,17 +105,13 @@ auto invoke_weak(Fallback fallback, Args&&... args) noexcept -> std::invoke_resu
     return contain(std::move(fallback), [&] -> Result { return Symbol(std::forward<Args>(args)...); });
 }
 
-inline auto objc_cast(const id _Nullable object, const Class _Nullable cls) noexcept -> id _Nullable {
-    return (object != nil && cls != Nil && [object isKindOfClass:cls]) ? object : nil;
-}
+inline auto objc_cast(const id _Nullable object, const Class _Nullable cls) noexcept -> id _Nullable { return (object != nil && cls != Nil && [object isKindOfClass:cls]) ? object : nil; }
 
 template <typename Element>
 auto span_of(Element* const _Nullable data, const std::size_t count) noexcept -> std::span<Element> {
     return data != nullptr ? std::span<Element>{data, count} : std::span<Element>{};
 }
 
-inline auto bytes_of(const void* const _Nullable data, const std::size_t length) noexcept -> std::span<const std::byte> {
-    return span_of(static_cast<const std::byte*>(data), length);
-}
+inline auto bytes_of(const void* const _Nullable data, const std::size_t length) noexcept -> std::span<const std::byte> { return span_of(static_cast<const std::byte*>(data), length); }
 
 }

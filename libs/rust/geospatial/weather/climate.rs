@@ -292,7 +292,7 @@ where
     S: AsRef<Place>,
     K: Ord + Hash,
 {
-    let rising = edges.first().is_some_and(|first| positive(*first)) && edges.is_sorted_by(|lower, upper| lower < upper);
+    let rising = !edges.is_empty() && edges.iter().copied().all(positive) && edges.is_sorted_by(|lower, upper| lower < upper);
     let count = NonZero::<usize>::from(sectors);
     refused((!rising).then_some(Refusal::Edges))?;
     Ok(hours

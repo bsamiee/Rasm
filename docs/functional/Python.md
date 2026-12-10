@@ -58,7 +58,7 @@ def stepped(order: Order, command: Add | Place, /) -> Order:
 
 `Add` holds `sku` and `count`, `Place` holds `at`, and a new command fails mypy's `exhaustive-match` (`tuple[None, Cancel]`) and ty:
 - Tuple subjects narrow one position at a time under mypy, so an early arm closes one position with `_` and later arms enumerate the rest
-- Guards test what no pattern states and bind a walrus (`if (left := stock - count) >= 0`), and mypy matches `[first, *_]` over `object`, not `T`
+- Guards hold pure tests no pattern states and bind a walrus (`if (left := stock - count) >= 0`), mypy matches `[first, *_]` over `object`, not `T`
 - Keyword class patterns match any object holding the attributes, and alternatives binding one name share an arm: `Not(expr=part) | Await(value=part)`
 - `match` has no expression form, so a decision per element is a function returning parts or `()`, unpacked by `*parts(item) for item in items`
 - Closed case sets take one `match` per operation, open sets one method per case or one handler per class under `functools.singledispatch`
@@ -171,7 +171,7 @@ class Unit(StrEnum):
 - Tables derive from `msgspec.inspect.type_info(Config)` (wire names, defaults, constraints) and `get_args(State.__value__)` (a union's cases)
 - Text a record renders comes from a changed record (`copy.replace(name, suffixes=()).text`) in place of string surgery on its output
 - `t"..."` literals iterate as `str` and `Interpolation` parts, so one renderer escapes each value by its target's rule in place of a helper per query
-- `__init_subclass__` and `__set_name__` derive class facts at class creation, in place of a registration call per class or `getattr` by name
+- `__init_subclass__` and `__set_name__` derive class facts at class creation, in place of a registration call per class or a member's name string
 
 ## [08]-[SMELLS]
 

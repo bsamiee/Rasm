@@ -4,28 +4,27 @@ import datetime
 from pathlib import Path
 
 import bpy
-from expression import NOTHING, Ok, Some
+from expression import Error, NOTHING, Ok, Some
 import numpy as np
 import OpenImageIO
 import PyOpenColorIO
-from rasm_blender_testing.plugin import Registered
 
+from rasm.blender_host.plugin import Registered
+from rasm.testing import refused, settled
+from rasm.testing.arrays import uniform_rgba
 from rasm_extension.data import Snapshot
-from rasm_extension.render import Aim, ChartCalibration, ChartEditing, Charting, CompletedRender, fingerprinted, PlacedChart, RenderHistory, Renders
+from rasm_extension.render import Aim, ChartCalibration, ChartEditing, Charting, CompletedRender, fingerprinted, PlacedChart, RenderHistory
 from rasm_extension.ui import PreferencesPage
 from rasm_imaging import DisplayView, emitted, Multilayer, PublishedChart, Subimage
 from rasm_records import Reason
-from rasm_testing import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _write_multilayer_exr(path: Path, rgb: np.ndarray, *, extra: tuple[tuple[str, str], ...] = ()) -> Multilayer:
+def _write_multilayer_exr(path: Path, rgb: np.ndarray) -> Multilayer:
     height, width = rgb.shape[:2]
     spec = OpenImageIO.ImageSpec(width, height, 4, OpenImageIO.FLOAT)
     spec.channelnames = ("ViewLayer.Combined.R", "ViewLayer.Combined.G", "ViewLayer.Combined.B", "ViewLayer.Combined.A")
-    for key, val in extra:
-        spec.attribute(key, val)
     settled(emitted(path, lambda _out: (Subimage(spec=spec, attributes=(), pixels=lambda: Ok(rgb)),)))
     return settled(Multilayer.read(path))
 
@@ -49,8 +48,10 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     scene.collection.objects.link(obj)
     obj.vertex_groups.new(name="Weights").add([0], 0.75, "REPLACE")
     bevel = obj.modifiers.new(name="Bevel", type="BEVEL")
+    assert isinstance(bevel, bpy.types.BevelModifier)
     bevel.width = 0.1
     subsurf = obj.modifiers.new(name="Subsurf", type="SUBSURF")
+    assert isinstance(subsurf, bpy.types.SubsurfModifier)
     subsurf.levels = 1
     before_subsurf_1 = settled(fingerprinted(obj, before_modifier=Some("Subsurf")))
     bevel.width = 0.25
@@ -60,17 +61,18 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     assert before_subsurf_1 != before_subsurf_2
 
     tree = bpy.data.node_groups.new("HashTree", "CompositorNodeTree")
+    assert tree is not None
     math_node = tree.nodes.new("ShaderNodeMath")
-    math_node.inputs[0].default_value = 1.0  # type: ignore[union-attr]
+    val_in = math_node.inputs[0]
+    assert isinstance(val_in, bpy.types.NodeSocketFloat)
+    val_in.default_value = 1.0
     t1 = settled(fingerprinted(tree))
-    math_node.inputs[0].default_value = 2.0  # type: ignore[union-attr]
+    val_in.default_value = 2.0
     t2 = settled(fingerprinted(tree))
     assert t1.is_some()
     assert t2.is_some()
     assert t1 != t2
 
-    out_node = tree.nodes.new("CompositorNodeOutputFile")
-    out_node.directory = str(tmp_path / "out")
     img = bpy.data.images.new("HashImg", width=2, height=2, alpha=True, float_buffer=True)
     img.pixels.foreach_set(np.full(16, 0.25, dtype=np.float32))
     i1 = settled(fingerprinted(img))
@@ -87,66 +89,61 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     mat = bpy.data.materials.new("FilePathMat")
     assert mat.node_tree is not None
     script_node = mat.node_tree.nodes.new("ShaderNodeScript")
+    assert isinstance(script_node, bpy.types.ShaderNodeScript)
     script_node.mode = "EXTERNAL"
     script_node.filepath = str(tmp_path / "external_shader.osl")
     assert settled(fingerprinted(mat.node_tree)) == NOTHING
 
 
-def test_render_history_deduplicates_identical_renders_and_isolates_selected(registered: Registered, tmp_path: Path) -> None:
+def test_render_history_deduplicates_identical_renders_and_isolates_selected(registered: Registered, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """`RenderHistory.recorded` deduplicates identical content hashes, appends distinct pixel renders, and `opened`/`selected` reject unowned images."""
     history = RenderHistory()
     active = registered((PreferencesPage(), history))
-    config = PyOpenColorIO.GetCurrentConfig()
-    linear = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
-    view = DisplayView(display=config.getDefaultDisplay(), view=config.getDefaultView(config.getDefaultDisplay()))
+    linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
+    view = DisplayView(display=ocio_config.getDefaultDisplay(), view=ocio_config.getDefaultView(ocio_config.getDefaultDisplay()))
 
-    plane = np.full((4, 4, 4), 0.4, dtype=np.float32)
-    plane[..., 3] = 1.0
+    plane = uniform_rgba((0.4, 0.4, 0.4))
     exr_a = _write_multilayer_exr(tmp_path / "a.exr", plane)
 
     snap = Snapshot.of(bpy.types.Scene, {("frame_current",): 1})
-    comp_a = CompletedRender.stored(exr_a, config, space=Some(linear))
+    comp_a = CompletedRender.stored(exr_a, ocio_config, space=Some(linear))
 
     t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
     settled(history.recorded(active, snap, t0, view, comp_a))
     settled(history.recorded(active, snap, t0 + datetime.timedelta(seconds=5), view, comp_a))
 
     renders = settled(history.held(active))
-    assert isinstance(renders, Renders)
     assert len(renders.history.past) == 1
 
-    plane_c = np.full((4, 4, 4), 0.8, dtype=np.float32)
-    plane_c[..., 3] = 1.0
+    plane_c = uniform_rgba((0.8, 0.8, 0.8))
     exr_c = _write_multilayer_exr(tmp_path / "c.exr", plane_c)
-    settled(history.recorded(active, snap, t0 + datetime.timedelta(seconds=10), view, CompletedRender.stored(exr_c, config, space=Some(linear))))
+    settled(history.recorded(active, snap, t0 + datetime.timedelta(seconds=10), view, CompletedRender.stored(exr_c, ocio_config, space=Some(linear))))
     renders_after = settled(history.held(active))
     assert len(renders_after.history.past) == 2
 
     plain_img = bpy.data.images.new("PlainImage", width=2, height=2)
-    assert settled(history.opened(active, plain_img, config)) == NOTHING
+    assert settled(history.opened(active, plain_img, ocio_config)) == NOTHING
     refused(history.selected(active, bpy.context), Reason.ABSENT)
 
 
-def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale_samples(registered: Registered, scene: bpy.types.Scene) -> None:
+def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale_samples(registered: Registered, scene: bpy.types.Scene, ocio_config: PyOpenColorIO.Config) -> None:
     """`PlacedChart.positioned` clears stale samples on move, `Charting.centered` builds valid placement, and `ChartCalibration.calibrated` recovers a known 3x3 color matrix."""
     charting = Charting()
     editing = ChartEditing(horizontal="ARROW_LEFTRIGHT", vertical="ARROW_LEFTRIGHT")
     calibration = ChartCalibration(charts=editing)
     active = registered((charting, editing, calibration))
-    config = PyOpenColorIO.GetCurrentConfig()
-    linear = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
+    linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
 
     chart = PublishedChart.COLORCHECKER_CLASSIC
     placement = Charting.centered(chart, 1.5)
-    ref_colors = settled(chart.values(config, linear))
+    ref_colors = settled(chart.values(ocio_config, linear))
 
     true_matrix = np.array([[1.15, -0.08, 0.02], [0.05, 0.92, -0.04], [-0.02, 0.06, 1.08]], dtype=np.float64)
-    synth_src = tuple(tuple(float(v) for v in (true_matrix @ np.asarray(rgb, dtype=np.float64))) for rgb in ref_colors)
+    synth_src = tuple((float(r), float(g), float(b)) for r, g, b in np.asarray(ref_colors, dtype=np.float64) @ true_matrix.T)
 
     placed = PlacedChart(placement=placement, samples=synth_src, colorspace=linear)
     moved = placed.positioned(Charting.centered(chart, 2.0))
     assert moved.samples == ()
-    assert placed.positioned(placement) == placed
 
     src_img = bpy.data.images.new("ChartSrc", width=4, height=4)
     other_img = bpy.data.images.new("ChartOther", width=4, height=4)
@@ -167,4 +164,8 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
 
     cal.target = Aim.IMAGE.name
     cal.image = other_img
-    assert calibration.calibrated(active, cal).is_error()
+    outcome = calibration.calibrated(active, cal)
+    assert isinstance(outcome, Error)
+    (fault,) = outcome.error
+    assert fault.reason.name == "MATCHED"
+    assert fault.message == "Requires target on source chart COLORCHECKER_CLASSIC, got SPYDERCHECKR_24"

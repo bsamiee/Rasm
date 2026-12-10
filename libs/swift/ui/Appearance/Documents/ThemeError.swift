@@ -26,7 +26,7 @@ public struct ThemeError: ModuleError, Equatable {
         case encoding(cause: NSError)
         case filesystem(cause: NSError)
         case coordination(directory: URL, file: URL?, cause: NSError?)
-        case unsolvedContrast(residual: Double)
+        case colorScheme(cause: ColorError)
     }
 
     public let subject: String
@@ -76,8 +76,8 @@ public struct ThemeError: ModuleError, Equatable {
                 String(localized: "Ensure all theme properties can be encoded as finite JSON values.", bundle: .module)
             case .filesystem, .coordination:
                 String(localized: "Check file permissions and available disk space, then try again.", bundle: .module)
-            case .unsolvedContrast:
-                String(localized: "Adjust theme seed colors or contrast mode to satisfy contrast minimums.", bundle: .module)
+            case .colorScheme(let cause):
+                cause.recoverySuggestion
         }
     }
 }

@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Real Rhino 9.2+ and Grasshopper 2 STA host BenchmarkDotNet 0.16 suites covering Interop, Modeling, Document, Grasshopper, Display, and Apps workflows</Description>
+        <Description>Real Rhino 9.2+ and Grasshopper 2 STA host BenchmarkDotNet 0.16 suites covering Interop, Modeling, Document, Grasshopper and Display workflows</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
@@ -36,7 +36,6 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../dotnet/Rasm.Benchmarks.Harness/Rasm.Benchmarks.Harness.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />

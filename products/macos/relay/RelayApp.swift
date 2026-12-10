@@ -1,18 +1,19 @@
-import AppKit
-import Applications
-import AsyncAlgorithms
-import CasePathsCore
-import Diagnostics
-import Logging
-import Observation
-import Overlays
-import Processes
-import ServiceLifecycle
-import ServiceManagement
-import Subprocess
-import SwiftUI
-import Telemetry
-import Windowing
+internal import AppKit
+internal import Applications
+internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import Diagnostics
+internal import Foundation
+internal import Logging
+internal import Observation
+internal import Overlays
+internal import Processes
+internal import ServiceLifecycle
+internal import ServiceManagement
+internal import Subprocess
+internal import SwiftUI
+internal import Telemetry
+internal import Windowing
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -114,16 +115,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // --- [STATUS_ITEM]
 
-    private static let glyphRenderer = StatusItemGlyphRenderer()
+    static let statusGlyphs: (plain: NSImage, attention: NSImage) = {
+        let renderer = StatusItemGlyphRenderer()
+        let mark = NSImage(resource: .mark)
+        return (
+            renderer.image(baseImage: mark, spec: StatusItemGlyphSpec()),
+            renderer.image(baseImage: mark, spec: StatusItemGlyphSpec(hasStatusDot: true)),
+        )
+    }()
 
     private var requiresAttention: Bool {
         switch store {
             case .failure:
                 true
             case .success(let accountStore):
-                accountStore.antigravityNotice != nil
-                    || accountStore.authentication?.phase.is(\.refused) == true
-                    || accountStore.accounts.contains { model in model.signIn != nil }
+                if case .unavailable = accountStore.storageState {
+                    true
+                } else {
+                    accountStore.antigravityNotice != nil
+                        || accountStore.authentication?.phase.is(\.refused) == true
+                        || accountStore.accounts.contains { model in model.signIn != nil }
+                }
             case .none:
                 false
         }
@@ -131,18 +143,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func installStatusItem() {
         let session = StatusItemSession(autosaveName: AppIdentity.current.identifier, archetype: .popover) {
-            RelayPanelRoot(delegate: self, overlays: overlays) { [weak self] size in
+            RelayPanelRoot(store: { [weak self] in self?.store }, overlays: overlays) { [weak self] size in
                 self?.resizePanel(to: size)
             }
         }
         session.contextMenu = HostedMenu.makeMenu {
-            RelayContextMenu(delegate: self)
+            RelayMenuItems(store: { [weak self] in self?.store?[case: \.success] })
         }
         if let sleepGate = session.panel?.sleepGate {
             sleepGate.setOccluded(true)
             overlays.observeSleepGate(sleepGate)
         }
-        session.install(glyph: Self.statusGlyphImage(showsStatusDot: false), accessibilityTitle: "Relay")
+        session.install(glyph: Self.statusGlyphs.plain, accessibilityTitle: "Relay")
         statusSession = session
 
         visibility = Task(name: "Relay Panel Visibility") { [self, session] in
@@ -152,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard !Task.isCancelled else { return }
                 currentStore?.setMenuBarExtraVisible(presented)
                 if !presented {
+                    overlays.dismissAll()
                     session.panel?.sleepGate.setOccluded(true)
                 }
             }
@@ -160,7 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         glyphUpdates = Task(name: "Relay Status Glyph") { [self, session] in
             for await attention in Observations({ self.requiresAttention }).removeDuplicates() {
                 guard !Task.isCancelled else { return }
-                session.updateGlyph(Self.statusGlyphImage(showsStatusDot: attention))
+                session.updateGlyph(attention ? Self.statusGlyphs.attention : Self.statusGlyphs.plain)
             }
         }
     }
@@ -176,27 +189,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let (_, _, bounds) = PanelPlacementResolver.visibleStatusButton(session.statusItem?.button) {
             panel.updateFrame(at: .anchored(rect: bounds, edge: .bottom, flipIfOverflow: false), size: size)
         }
-    }
-
-    static func statusGlyphImage(showsStatusDot: Bool) -> NSImage {
-        let size = StatusItemGlyphSpec.defaultPointSize
-        let base = NSImage(resource: .mark)
-        let dotImage = showsStatusDot ? glyphRenderer.image(for: StatusItemGlyphSpec(pointSize: size, hasStatusDot: true)) : nil
-        let image = NSImage(size: size, flipped: false) { bounds in
-            let markRect = StatusItemPixelGrid.snapRect(CGRect(x: (bounds.width - 16) * 0.5, y: (bounds.height - 16) * 0.5, width: 16, height: 16))
-            base.draw(in: markRect, from: .zero, operation: .sourceOver, fraction: 1)
-            if let dotImage {
-                let halo = StatusItemPixelGrid.snapRect(CGRect(x: bounds.maxX - 7, y: bounds.minY, width: 7, height: 7))
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current?.compositingOperation = .clear
-                NSBezierPath(ovalIn: halo).fill()
-                NSGraphicsContext.restoreGraphicsState()
-                dotImage.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1)
-            }
-            return true
-        }
-        image.isTemplate = true
-        return image
     }
 
     // --- [DIAGNOSTICS]
@@ -226,24 +218,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 private struct RelayPanelRoot: View {
-    let delegate: AppDelegate
+    let store: @MainActor () -> Result<AccountStore, ProcessError>?
     let overlays: OverlayController
     let onResize: (CGSize) -> Void
 
     var body: some View {
-        MenuBarExtraContent(store: delegate.store, overlays: overlays)
-            .onGeometryChange(for: CGSize.self) { proxy in
-                proxy.size
-            } action: { size in
-                onResize(size)
-            }
-    }
-}
-
-private struct RelayContextMenu: View {
-    let delegate: AppDelegate
-
-    var body: some View {
-        RelayMenuItems(store: delegate.store?[case: \.success])
+        OverlayCanvas(controller: overlays) {
+            MenuBarExtraContent(store: store)
+        }
+        .onGeometryChange(for: CGSize.self, of: \.size, action: onResize)
     }
 }

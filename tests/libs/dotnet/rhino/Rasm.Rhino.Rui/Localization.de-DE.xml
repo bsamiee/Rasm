@@ -1,0 +1,8 @@
+<RMA_LOCALIZATION>
+  <RMASTRING English="Open[[file" Localized="Datei öffnen" />
+  <RMASTRING English="Open[[door" Localized="Tür öffnen" />
+  <RMASTRING English="Open" Localized="Öffnen" />
+  <RMASTRING English="Close[[window" Localized="Schließen" />
+  <RMASTRING English="Primary Action" Localized="Hauptaktion" />
+  <RMASTRING English="Help text" Localized="Hilfetext" />
+</RMA_LOCALIZATION>

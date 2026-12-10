@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-extendscript",
     "private": true,
-    "description": "@rasm/extendscript suites over host runtime replies and settings, ES3 lowering, source maps, and pinned core declarations",
+    "description": "@rasm/extendscript suites over host runtime replies and settings, ES3 lowering, OMV dictionaries, and debug adapter sessions",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
@@ -9,9 +9,15 @@
         "@rasm/extendscript": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "acorn": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "vitestIsolate": true
+        }
     }
 }

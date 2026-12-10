@@ -1,3 +1,4 @@
+internal import Appearance
 public import CasePaths
 public import Motion
 public import Pointer
@@ -58,6 +59,11 @@ public enum VisualPhase: Hashable, CaseIterable, Sendable {
     case focused
     case selected
     case idle
+}
+
+public enum SelectionCueProminence: Equatable, Hashable, Sendable {
+    case automatic
+    case always
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -186,26 +192,35 @@ extension View {
     }
 }
 
+extension View {
+    public func selectionCue<S: InsettableShape>(
+        _ isSelected: Bool,
+        in shape: S,
+        prominence: SelectionCueProminence = .automatic,
+    ) -> some View {
+        modifier(
+            SelectionCueModifier(isSelected: isSelected, prominence: prominence) { color, width in
+                shape.strokeBorder(color, lineWidth: width)
+            }
+        )
+    }
+
+    public func selectionCue<S: Shape>(
+        _ isSelected: Bool,
+        in shape: S,
+        prominence: SelectionCueProminence = .automatic,
+    ) -> some View {
+        modifier(
+            SelectionCueModifier(isSelected: isSelected, prominence: prominence) { color, width in
+                shape.stroke(color, lineWidth: width)
+            }
+        )
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: ViewModifier {
-    private enum ExecutionChangeKey: Equatable {
-        case idle
-        case running(Double?)
-        case succeeded
-        case failed
-    }
-
-    private struct StateChangeKey: Equatable {
-        let isEnabled: Bool
-        let appearsActive: Bool
-        let pointer: PointerInteraction
-        let focus: FocusModality?
-        let selection: SelectionState
-        let execution: ExecutionChangeKey
-        let validation: ValidationStatus
-    }
-
     @MainActor
     private final class ChannelRelay {
         let channel = SurfaceInteractionChannel()
@@ -214,17 +229,9 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
         var phase: SurfaceInteraction.Phase = .idle
 
         func sync(phase nextPhase: SurfaceInteraction.Phase? = nil, sample nextSample: PointerSample? = nil) {
-            if let nextPhase {
-                phase = nextPhase
-            }
-            if let nextSample {
-                lastSample = nextSample
-            }
-            if phase == .idle {
-                channel.reset()
-            } else {
-                channel.update(lastSample.surfaceInteraction(in: boundsSize, phase: phase))
-            }
+            phase = nextPhase ?? phase
+            lastSample = nextSample ?? lastSample
+            channel.update(phase == .idle ? .idle : lastSample.surfaceInteraction(in: boundsSize, phase: phase))
         }
 
         func reset() {
@@ -252,10 +259,6 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
     @State private var isHovered = false
     @State private var channelRelay = ChannelRelay()
 
-    private var pointerState: PointerInteraction {
-        pointerState(hovered: isHovered)
-    }
-
     private func pointerState(hovered: Bool) -> PointerInteraction {
         switch (isEnabled, isDragging, isPressed, hovered) {
             case (false, _, _, _): .idle
@@ -266,41 +269,33 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
         }
     }
 
-    private var currentState: InteractionState<Failure> {
-        InteractionState(
+    func body(content: Content) -> some View {
+        let resolvedState = InteractionState(
             isEnabled: isEnabled,
             appearsActive: appearsActive,
-            pointer: pointerState,
+            pointer: pointerState(hovered: isHovered),
             focus: isFocused ? focusModality : nil,
             selection: selection,
             execution: execution,
             validation: validation,
         )
-    }
-
-    private func changeKey(for state: InteractionState<Failure>) -> StateChangeKey {
-        let executionKey: ExecutionChangeKey =
-            switch state.execution {
+        let executionKey: ExecutionState<Never?> =
+            switch execution {
                 case .idle: .idle
-                case .running(let progress): .running(progress)
+                case .running(let progress): .running(progress: progress)
                 case .succeeded: .succeeded
-                case .failed: .failed
+                case .failed: .failed(nil)
             }
-        return StateChangeKey(
-            isEnabled: state.isEnabled,
-            appearsActive: state.appearsActive,
-            pointer: state.pointer,
-            focus: state.focus,
-            selection: state.selection,
+        let key = InteractionState(
+            isEnabled: resolvedState.isEnabled,
+            appearsActive: resolvedState.appearsActive,
+            pointer: resolvedState.pointer,
+            focus: resolvedState.focus,
+            selection: resolvedState.selection,
             execution: executionKey,
-            validation: state.validation,
+            validation: resolvedState.validation,
         )
-    }
-
-    func body(content: Content) -> some View {
-        let resolvedState = currentState
         let phase = resolvedState.surfacePhase
-        let key = changeKey(for: resolvedState)
         content
             .onGeometryChange(for: CGSize.self) { proxy in
                 proxy.size
@@ -308,12 +303,14 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
                 channelRelay.boundsSize = size
                 channelRelay.sync()
             }
-            .onAdmittedHover(dwell: dwell) { admitted in
-                isHovered = admitted
-                channelRelay.sync(phase: pointerState(hovered: admitted).surfacePhase)
-            }
-            .onPointerSample { sample in
-                channelRelay.sync(sample: sample)
+            .onHoverIntent(
+                dwell: dwell,
+                onSample: { sample in
+                    channelRelay.sync(sample: sample)
+                },
+            ) { engaged in
+                isHovered = engaged
+                channelRelay.sync(phase: pointerState(hovered: engaged).surfacePhase)
             }
             .cursorStyle(cursor, overridesEnvironment: cursor != nil)
             .selectionCue(selection == .selected, in: shape)
@@ -328,5 +325,31 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
                 isHovered = false
                 channelRelay.reset()
             }
+    }
+}
+
+private struct SelectionCueModifier<Outline: View>: ViewModifier {
+    let isSelected: Bool
+    let prominence: SelectionCueProminence
+    let outline: @MainActor (AdaptiveColor, CGFloat) -> Outline
+
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        let showsCue = isSelected && (prominence == .always || differentiateWithoutColor)
+        let color = appearsActive ? theme.colors.accent : theme.colors.muted
+        let width: CGFloat = colorSchemeContrast == .increased ? 3 : 2
+        content
+            .overlay {
+                if showsCue {
+                    outline(color, width)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

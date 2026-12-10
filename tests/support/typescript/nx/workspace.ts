@@ -23,7 +23,7 @@ import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-work
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getReadyWhen } from 'nx/src/tasks-runner/readiness/ready-when';
 import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
-import { setWorkspaceRoot, workspaceRoot } from 'nx/src/utils/workspace-root';
+import workspaceRootModule, { setWorkspaceRoot } from 'nx/src/utils/workspace-root';
 import { expect, type RunnerTestCase, test, TestRunner, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,6 +31,7 @@ import { expect, type RunnerTestCase, test, TestRunner, vi } from 'vitest';
 type Spawned<O> = readonly [file: string, args: readonly string[], options: O];
 
 type Task = Omit<Target, 'configuration'> & { readonly graph: ProjectGraph; readonly configuration?: string | undefined };
+type WorkspaceFrame = { readonly cwd: string; readonly workspaceRoot: string; readonly pixi: Record.ReadonlyRecord<string, string> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -46,6 +47,7 @@ const Manifest = Schema.Struct({
     bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])),
 });
 const Routed = Schema.Struct({ plugin: Schema.String, options: Schema.Struct({ outputPath: Schema.String }) });
+const WorkingDirectory = Schema.Struct({ cwd: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,11 +68,8 @@ const inputPaths = (inputs: NonNullable<TargetConfiguration['inputs']>) =>
     );
 
 const optionCwds = (options: unknown, field: string) => {
-    const direct = Predicate.hasProperty(options, 'cwd') && Predicate.isString(options.cwd) ? [{ field: `${field}.cwd`, path: options.cwd }] : [];
-    const nested = ['commands', 'cacheCommands'].flatMap((key) =>
-        Predicate.hasProperty(options, key) && globalThis.Array.isArray(options[key]) ? options[key].flatMap((entry: unknown, index: number) => (Predicate.hasProperty(entry, 'cwd') && Predicate.isString(entry.cwd) ? [{ field: `${field}.${key}.${index}.cwd`, path: entry.cwd }] : [])) : [],
-    );
-    return [...direct, ...nested];
+    const nested = ['commands', 'cacheCommands'].flatMap((key) => (Predicate.hasProperty(options, key) && globalThis.Array.isArray(options[key]) ? options[key].map((entry: unknown, index: number) => ({ field: `${field}.${key}.${index}`, entry })) : []));
+    return Array.getSomes([{ field, entry: options }, ...nested].map((row) => Option.map(Schema.decodeUnknownOption(WorkingDirectory)(row.entry), ({ cwd: path }) => ({ field: `${row.field}.cwd`, path }))));
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -78,8 +77,7 @@ const optionCwds = (options: unknown, field: string) => {
 class Workspace {
     // --- [LIFECYCLE]
 
-    static readonly #origin = { cwd: cwd(), pixi: Record.filter(env, (value, name): value is string => Predicate.isString(value) && name.startsWith('PIXI_')) };
-    static #entered: readonly Workspace[] = [];
+    static #scope = Option.none<{ readonly origin: WorkspaceFrame; readonly entered: readonly Workspace[] }>();
     readonly #temp = mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'));
     readonly root = realpathSync(this.#temp.path);
 
@@ -98,23 +96,31 @@ class Workspace {
 
     static enter(onCleanup: (dispose: () => void) => void, shared = false) {
         const workspace = new Workspace();
-        Workspace.#settle(shared ? [workspace, ...Workspace.#entered] : [...Workspace.#entered, workspace]);
+        const { origin, entered } = Option.getOrElse(Workspace.#scope, () => ({ origin: { cwd: cwd(), workspaceRoot: workspaceRootModule.workspaceRoot, pixi: Record.filter(env, (value, name): value is string => Predicate.isString(value) && name.startsWith('PIXI_')) }, entered: [] }));
+        Workspace.#settle(origin, shared ? [workspace, ...entered] : [...entered, workspace]);
         onCleanup(() => workspace[Symbol.dispose]());
         return workspace;
     }
-    static #settle(entered: readonly Workspace[]) {
-        Workspace.#entered = entered;
-        const frame = Option.match(Array.last(entered), { onNone: () => ({ ...Workspace.#origin, workspaceRoot }), onSome: (current) => ({ cwd: current.root, workspaceRoot: current.root, pixi: {} }) });
-        Record.keys(Workspace.#origin.pixi).forEach((name) => {
+    static #settle(origin: WorkspaceFrame, entered: readonly Workspace[]) {
+        const frame = Option.match(Array.last(entered), { onNone: () => origin, onSome: (current) => ({ cwd: current.root, workspaceRoot: current.root, pixi: {} }) });
+        Record.keys(origin.pixi).forEach((name) => {
             Reflect.deleteProperty(env, name);
         });
         Object.assign(env, frame.pixi);
         chdir(frame.cwd);
         setWorkspaceRoot(frame.workspaceRoot);
         resetWorkspaceContext();
+        Workspace.#scope = Option.liftPredicate({ origin, entered }, (state) => Array.isReadonlyArrayNonEmpty(state.entered));
     }
     [Symbol.dispose]() {
-        Workspace.#settle(Workspace.#entered.filter((entered) => entered !== this));
+        Option.match(Workspace.#scope, {
+            onNone: () => undefined,
+            onSome: ({ origin, entered }) =>
+                Workspace.#settle(
+                    origin,
+                    entered.filter((workspace) => workspace !== this),
+                ),
+        });
         this.#temp[Symbol.dispose]();
     }
 
@@ -188,7 +194,7 @@ class Workspace {
             NX_DAEMON: 'false',
             NX_TUI: 'false',
             NX_WORKSPACE_DATA_DIRECTORY: join(this.root, '.nx', 'workspace-data'),
-            NUGET_PACKAGES: join(workspaceRoot, '.cache', 'nuget', 'packages'),
+            NUGET_PACKAGES: join(Option.match(Workspace.#scope, { onNone: () => workspaceRootModule.workspaceRoot, onSome: ({ origin }) => origin.workspaceRoot }), '.cache', 'nuget', 'packages'),
             FORCE_COLOR: '0',
             PATH: [join(this.root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter),
             ...set,
@@ -203,7 +209,7 @@ class Workspace {
     // --- [GRAPH]
 
     static outputPath(plugin: string, projectName: string) {
-        return Array.findFirst(readNxJsonFromDisk().plugins ?? [], (row) => Option.filter(Schema.decodeUnknownOption(Routed)(row), (decoded) => decoded.plugin === plugin)).pipe(Option.map(({ options }) => join(workspaceRoot, interpolate(options.outputPath, { projectName }))));
+        return Array.findFirst(readNxJsonFromDisk().plugins ?? [], (row) => Option.filter(Schema.decodeUnknownOption(Routed)(row), (decoded) => decoded.plugin === plugin)).pipe(Option.map(({ options }) => join(workspaceRootModule.workspaceRoot, interpolate(options.outputPath, { projectName }))));
     }
     static graphOf(projects: (ProjectConfiguration & { readonly name: string }) | Record.ReadonlyRecord<string, ProjectConfiguration>, dependencies: ProjectGraph['dependencies'] = {}): ProjectGraph {
         const entries = Match.value(projects).pipe(
@@ -244,9 +250,8 @@ class Workspace {
         return Workspace.#task(task, overrides).task.outputs;
     }
     static targetOptions<S extends Schema.Constraint>(schema: S, task: Task) {
-        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(
-            readTargetOptions(Workspace.#task(task).task.target, { root: workspaceRoot, cwd: workspaceRoot, isVerbose: false, projectGraph: task.graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(task.graph), nxJsonConfiguration: readNxJson(workspaceRoot) }),
-        );
+        const root = workspaceRootModule.workspaceRoot;
+        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(readTargetOptions(Workspace.#task(task).task.target, { root, cwd: root, isVerbose: false, projectGraph: task.graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(task.graph), nxJsonConfiguration: readNxJson(root) }));
     }
     static unportable(graph: ProjectGraph) {
         return Record.values(graph.nodes)
@@ -283,9 +288,8 @@ class Workspace {
             const read = yield* Effect.promise(() => retrieveProjectConfigurations({ specifiedPlugins, defaultPlugins: DEFAULT_PLUGINS }, this.root, readNxJson(this.root)));
             const { fileMap, rustReferences } = yield* Effect.promise(() => retrieveWorkspaceFiles(this.root, read.projectRootMap));
             const built = yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, files, specifiedPlugins, read.sourceMaps));
-            resetWorkspaceContext();
             return built;
-        }).pipe(Effect.runPromise);
+        }).pipe(Effect.ensuring(Effect.sync(resetWorkspaceContext)), Effect.runPromise);
     }
     cached(task: Task) {
         return new Set(getFilesForOutputsBatch(this.root, [Workspace.outputs(task)]).flat());

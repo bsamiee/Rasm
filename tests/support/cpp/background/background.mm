@@ -28,12 +28,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -285,10 +287,25 @@ auto resolve_modal_exchange() -> std::optional<Resolved_exchange> {
 }
 
 auto install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool {
+    if (preferences.empty() || alerts.empty()) {
+        return false;
+    }
     NSString* const domain = [[NSString alloc] initWithBytes:preferences.data() length:preferences.size() encoding:NSUTF8StringEncoding];
     NSString* const alert_path = [[NSString alloc] initWithBytes:alerts.data() length:alerts.size() encoding:NSUTF8StringEncoding];
-    NSUserDefaults* const suite = domain == nil ? nil : [[NSUserDefaults alloc] initWithSuiteName:domain];
-    if (domain == nil || alert_path == nil || suite == nil || application == nil) {
+    if (domain == nil || alert_path == nil || application == nil) {
+        return false;
+    }
+    static std::atomic<bool> active{false};
+    const auto matches_active = [domain, alert_path] {
+        NSString* const configured_domain = objc_getAssociatedObject(NSUserDefaults.class, &domain_key);
+        NSString* const configured_alerts = objc_getAssociatedObject(NSApplication.class, &alerts_key);
+        return [configured_domain isEqualToString:domain] && [configured_alerts isEqualToString:alert_path];
+    };
+    if (active.load(std::memory_order_acquire)) {
+        return matches_active();
+    }
+    NSUserDefaults* const suite = [[NSUserDefaults alloc] initWithSuiteName:domain];
+    if (suite == nil) {
         return false;
     }
 
@@ -324,14 +341,18 @@ auto install(std::string_view preferences, std::string_view alerts, NSString* ap
     }
     resolved[exchanges.size()] = *modal;
 
-    objc_setAssociatedObject(NSUserDefaults.class, &domain_key, domain, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(NSUserDefaults.class, &application_key, application, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(NSUserDefaults.class, &suite_key, suite, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(NSApplication.class, &alerts_key, alert_path, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    for (const Resolved_exchange& entry : resolved) {
-        method_exchangeImplementations(entry.original, entry.replacement);
-    }
-    return true;
+    static std::once_flag installed;
+    std::call_once(installed, [&] {
+        objc_setAssociatedObject(NSUserDefaults.class, &domain_key, domain, OBJC_ASSOCIATION_RETAIN);
+        objc_setAssociatedObject(NSUserDefaults.class, &application_key, application, OBJC_ASSOCIATION_RETAIN);
+        objc_setAssociatedObject(NSUserDefaults.class, &suite_key, suite, OBJC_ASSOCIATION_RETAIN);
+        objc_setAssociatedObject(NSApplication.class, &alerts_key, alert_path, OBJC_ASSOCIATION_RETAIN);
+        for (const Resolved_exchange& entry : resolved) {
+            method_exchangeImplementations(entry.original, entry.replacement);
+        }
+        active.store(true, std::memory_order_release);
+    });
+    return matches_active();
 }
 
 }
@@ -388,14 +409,11 @@ extern "C" bool rasm_background_install(const char* const preferences, const cha
     @autoreleasepool {
         NSString* const application = NSProcessInfo.processInfo.processName;
         return contain(false, [preferences, alerts, application] {
-            if (preferences == nullptr || alerts == nullptr) {
-                return false;
-            }
-            return install(static_cast<const char* _Nonnull>(preferences), static_cast<const char* _Nonnull>(alerts), application);
+            return preferences != nullptr && alerts != nullptr && install(static_cast<const char* _Nonnull>(preferences), static_cast<const char* _Nonnull>(alerts), application);
         });
     }
 }
 
 extern "C" void rasm_background_license_progress_set(const std::int32_t active) noexcept {
-    contain([active] { objc_setAssociatedObject(NSThread.currentThread, &license_progress_key, active == 0 ? nil : @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); });
+    contain([active] { objc_setAssociatedObject(NSThread.currentThread, &license_progress_key, active == 0 ? nil : @YES, OBJC_ASSOCIATION_RETAIN); });
 }

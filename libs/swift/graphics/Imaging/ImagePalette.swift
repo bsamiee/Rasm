@@ -1,6 +1,7 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
+public import Errors
 internal import Foundation
 internal import OrderedCollections
 internal import simd
@@ -28,7 +29,7 @@ public struct ImagePalette: Equatable, Sendable {
         }
 
         public var cgColor: CGColor? {
-            guard let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) else { return nil }
+            guard let space = ImagingContextCache.linearSRGBSpace else { return nil }
             let components: [CGFloat] = [CGFloat(linearRGB.x), CGFloat(linearRGB.y), CGFloat(linearRGB.z), 1]
             return components.withUnsafeBufferPointer { buffer in
                 unsafe buffer.baseAddress.flatMap { address in
@@ -56,7 +57,7 @@ public struct ImagePalette: Equatable, Sendable {
         count: Int = 5,
         context: CIContext? = nil,
     ) throws(ImagingError) -> Self? {
-        try ImagePaletteExtractor.shared(context: context)?.palette(in: image, requestedCount: count)
+        try ImagePaletteExtractor(context: context)?.palette(in: image, requestedCount: count)
     }
 
     @concurrent
@@ -66,9 +67,7 @@ public struct ImagePalette: Equatable, Sendable {
         queue: ImagingQueue? = nil,
     ) async throws(ImagingError) -> Self? {
         let thumbnail = try await source.decode(maximumPixelDimension: ImagePaletteExtractor.maximumDimension)
-        guard !Task.isCancelled else {
-            throw ImagingError(subject: "ImagePalette", reason: .cancelled)
-        }
+        try checkImagingCancellation(subject: "ImagePalette")
         return try extract(from: CIImage(cgImage: thumbnail), count: count, context: queue?.ciContext)
     }
 }
@@ -80,21 +79,16 @@ private struct ImagePaletteExtractor: Sendable {
 
     static let maximumDimension = 64
     private static let justNoticeableLabDeltaE: Float = 2
-    private static let defaultContext = Self()
 
     // --- [STATE]
 
     private let space: CGColorSpace
     private let context: CIContext
 
-    private init?(context: CIContext? = nil) {
-        guard let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) else { return nil }
+    init?(context: CIContext?) {
+        guard let space = ImagingContextCache.linearSRGBSpace, let context = context ?? ImagingContextCache.linearSRGBUnpremultiplied else { return nil }
         self.space = space
-        self.context = context ?? CIContext(options: [.workingColorSpace: space, .cacheIntermediates: false, .outputPremultiplied: false])
-    }
-
-    static func shared(context: CIContext?) -> Self? {
-        context.flatMap { custom in Self(context: custom) } ?? defaultContext
+        self.context = context
     }
 
     // --- [CLUSTERING]
@@ -103,7 +97,7 @@ private struct ImagePaletteExtractor: Sendable {
         let extent = image.extent
         guard !extent.isNull, !extent.isEmpty else { return nil }
         guard !extent.isInfinite, extent.width.isFinite, extent.height.isFinite else {
-            throw ImagingError(subject: "ImagePalette", reason: .invalidDimension(width: Int.max, height: Int.max))
+            throw ImagingError(subject: "ImagePalette", reason: .invalidInput("non-finite image extent"))
         }
         let boundedDimension = CGFloat(Self.maximumDimension)
         let prepared: CIImage =
@@ -141,9 +135,7 @@ private struct ImagePaletteExtractor: Sendable {
     }
 
     private func pixels(in image: CIImage, colorSpace targetSpace: CGColorSpace?) throws(ImagingError) -> [SIMD4<Float>] {
-        guard !Task.isCancelled else {
-            throw ImagingError(subject: "ImagePalette", reason: .cancelled)
-        }
+        try checkImagingCancellation(subject: "ImagePalette")
         let extent = image.extent
         guard extent.isFiniteNonEmpty else { return [] }
         let width = Int(extent.width)
@@ -152,13 +144,20 @@ private struct ImagePaletteExtractor: Sendable {
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: MemoryLayout<SIMD4<Float>>.stride)
         guard !countOverflow, !rowOverflow, width > 0, height > 0 else { return [] }
         var pixels = Array(repeating: SIMD4<Float>.zero, count: pixelCount)
-        pixels.withUnsafeMutableBytes { buffer in
+        try pixels.withUnsafeMutableBufferPointer { buffer throws(ImagingError) in
             guard let base = buffer.baseAddress else { return }
-            unsafe context.render(image, toBitmap: base, rowBytes: rowBytes, bounds: extent, format: .RGBAf, colorSpace: targetSpace)
+            let destination = unsafe CIRenderDestination(bitmapData: UnsafeMutableRawPointer(base), width: width, height: height, bytesPerRow: rowBytes, format: .RGBAf)
+            destination.alphaMode = .unpremultiplied
+            destination.colorSpace = targetSpace
+            destination.isFlipped = true
+            do {
+                let task = try context.startTask(toRender: image, from: extent, to: destination, at: .zero)
+                _ = try task.waitUntilCompleted()
+            } catch {
+                throw ImagingError(subject: "ImagePalette", reason: .renderFailed(error as NSError))
+            }
         }
-        guard !Task.isCancelled else {
-            throw ImagingError(subject: "ImagePalette", reason: .cancelled)
-        }
+        try checkImagingCancellation(subject: "ImagePalette")
         return pixels
     }
 
@@ -172,8 +171,8 @@ private struct ImagePaletteExtractor: Sendable {
         let coverage = colorWeights.values.reduce(0, +)
         guard coverage > 0 else { return [] }
         if colorWeights.count <= filter.count {
-            return colorWeights.map { color, weight in
-                ImagePalette.Swatch(linearRGB: color, weight: Float(weight / coverage))
+            return colorWeights.compactMap { color, weight in
+                swatch(SIMD4(color, 1), weight: Float(weight / coverage))
             }
         }
         if coverage == Double(sampled.count) {

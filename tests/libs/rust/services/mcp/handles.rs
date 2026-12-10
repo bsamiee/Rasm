@@ -1,6 +1,6 @@
-use core::assert_matches;
 use core::time::Duration;
-use std::collections::{BTreeMap, VecDeque};
+use core::{assert_matches, mem};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jiff::SignedDuration;
@@ -25,10 +25,18 @@ enum Step {
     Drain,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Return {
+    None,
+    Closed(Option<u32>),
+    Drained(BTreeMap<Uuid, u32>),
+}
+
 #[derive(Debug, Clone)]
 struct HandleModel {
     live: BTreeMap<u8, u32>,
-    ended: VecDeque<u8>,
+    ended: BTreeSet<u8>,
+    returned: Return,
 }
 
 struct HandleModelRef;
@@ -37,34 +45,32 @@ impl ReferenceStateMachine for HandleModelRef {
     type State = HandleModel;
     type Transition = Step;
 
-    fn init_state() -> BoxedStrategy<Self::State> { Just(HandleModel { live: BTreeMap::new(), ended: VecDeque::new() }).boxed() }
+    fn init_state() -> BoxedStrategy<Self::State> { Just(HandleModel { live: BTreeMap::new(), ended: BTreeSet::new(), returned: Return::None }).boxed() }
 
     fn transitions(_: &Self::State) -> BoxedStrategy<Self::Transition> {
         prop_oneof![
-            4 => (0_u8..70, 0_u32..1000).prop_map(|(key, value)| Step::Hold(key, value)),
-            4 => (0_u8..70).prop_map(Step::Get),
-            3 => (0_u8..70).prop_map(Step::Close),
+            4 => (0_u8..8, 0_u32..1000).prop_map(|(key, value)| Step::Hold(key, value)),
+            4 => (0_u8..8).prop_map(Step::Get),
+            3 => (0_u8..8).prop_map(Step::Close),
             1 => Just(Step::Drain),
         ]
         .boxed()
     }
 
     fn apply(mut state: Self::State, transition: &Self::Transition) -> Self::State {
-        match *transition {
+        state.returned = match *transition {
             Step::Hold(key, value) => {
                 state.live.insert(key, value);
+                Return::None
             }
-            Step::Get(_) => {}
+            Step::Get(_) => Return::None,
             Step::Close(key) => {
-                if state.live.remove(&key).is_some() {
-                    state.ended.push_front(key);
-                    state.ended.truncate(64);
-                }
+                let closed = state.live.remove(&key);
+                state.ended.extend(closed.map(|_| key));
+                Return::Closed(closed)
             }
-            Step::Drain => {
-                state.live.clear();
-            }
-        }
+            Step::Drain => Return::Drained(mem::take(&mut state.live).into_iter().map(|(key, value)| (uuid_of(key), value)).collect()),
+        };
         state
     }
 }
@@ -98,17 +104,21 @@ impl StateMachineTest for HandlesHarness {
     }
 
     fn apply(state: Self::SystemUnderTest, ref_state: &HandleModel, transition: Step) -> Self::SystemUnderTest {
-        state.runtime.block_on(async {
+        let returned = state.runtime.block_on(async {
             match transition {
-                Step::Hold(key, value) => state.handles.hold(uuid_of(key), value),
-                Step::Get(key) => verify_get(&state.handles.get(uuid_of(key)), ref_state, key),
-                Step::Close(key) => assert!(state.handles.close(uuid_of(key)).is_none() || ref_state.ended.front() == Some(&key), "closing a live handle records it at the front of ended history"),
-                Step::Drain => {
-                    let drained = state.handles.drain().count();
-                    assert!(state.handles.list().is_empty(), "drain removes all {drained} live handles");
+                Step::Hold(key, value) => {
+                    state.handles.hold(uuid_of(key), value);
+                    Return::None
                 }
+                Step::Get(key) => {
+                    verify_get(&state.handles.get(uuid_of(key)), ref_state, key);
+                    Return::None
+                }
+                Step::Close(key) => Return::Closed(state.handles.close(uuid_of(key))),
+                Step::Drain => Return::Drained(state.handles.drain().collect()),
             }
         });
+        assert_eq!(returned, ref_state.returned, "close and drain return the previously held values");
         state
     }
 

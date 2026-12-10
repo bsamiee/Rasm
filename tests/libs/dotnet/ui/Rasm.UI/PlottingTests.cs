@@ -10,6 +10,7 @@ using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
@@ -21,10 +22,11 @@ public sealed class PlottingTests {
 
     [Fact]
     public void SamplesPyramidMatchesBruteForceExtremaAndSplitsNaNRuns() {
-        float[] raw = new float[512];
-        for (int i = 0; i < raw.Length; i++) raw[i] = MathF.Sin(i * 0.17f) * 10f;
-        raw[73] = 42.5f;
-        raw[319] = -37.25f;
+        float[] raw = [.. Enumerable.Range(0, 512).Select(static i => i switch {
+            73 => 42.5f,
+            319 => -37.25f,
+            _ => MathF.Sin(i * 0.17f) * 10f,
+        })];
 
         Samples samples = new(raw);
         AxisRange domain = AxisRange.Validated(0f, 511f).ThrowIfFail();
@@ -105,13 +107,12 @@ public sealed class PlottingTests {
     }
 
     [Theory]
-    [InlineData(0f)]
-    [InlineData(-1f)]
-    [InlineData(float.NaN)]
-    public void LogAxisFormattedHandlesNonPositiveValuesWithoutOverflow(float badValue) {
+    [InlineData(0f, "0")]
+    [InlineData(-1f, "-1")]
+    [InlineData(float.NaN, "NaN")]
+    public void LogAxisFormattedHandlesNonPositiveValuesWithoutOverflow(float badValue, string expected) {
         Axis.Log log = Axis.Log.Validated(AxisRange.Validated(1f, 1000f).ThrowIfFail(), 10f).ThrowIfFail();
-        string formatted = log.Formatted(badValue, CultureInfo.InvariantCulture);
-        Assert.NotNull(formatted);
+        Assert.Equal(expected, log.Formatted(badValue, CultureInfo.InvariantCulture), StringComparer.Ordinal);
     }
 
     // --- [PLANES_AND_GUIDES]
@@ -124,7 +125,7 @@ public sealed class PlottingTests {
         PlotFrame polarFrame = polar.In(SKRect.Create(0f, 0f, 200f, 200f));
         Vector2 sample = new(90f, 6f);
         SKPoint pixel = polarFrame.Point(sample);
-        Vector2 recovered = polarFrame.At(pixel).IfNone(Vector2.Zero);
+        Vector2 recovered = polarFrame.At(pixel).IfNone(static () => throw FailException.ForFailure("expected polar inverse"));
         Assert.Equal(sample.X, recovered.X, precision: 2);
         Assert.Equal(sample.Y, recovered.Y, precision: 2);
 
@@ -135,7 +136,7 @@ public sealed class PlottingTests {
             static p => new Vector2(p.X / 2f, p.Y / 3f),
             static (x, y) => SKRect.Create(x.Low * 2f, y.Low * 3f, MathF.Abs(x.Span) * 2f, MathF.Abs(y.Span) * 3f)).ThrowIfFail();
         PlotFrame mappedFrame = mapped.In(SKRect.Create(0f, 0f, 200f, 100f));
-        Vector2 mRecovered = mappedFrame.At(mappedFrame.Point(new Vector2(4f, -2f))).IfNone(Vector2.Zero);
+        Vector2 mRecovered = mappedFrame.At(mappedFrame.Point(new Vector2(4f, -2f))).IfNone(static () => throw FailException.ForFailure("expected mapped inverse"));
         Assert.Equal(4f, mRecovered.X, precision: 2);
         Assert.Equal(-2f, mRecovered.Y, precision: 2);
 
@@ -166,17 +167,19 @@ public sealed class PlottingTests {
         float totalArea = leaves.Sum(static r => MathF.Abs(r.First.IfNone(AxisRange.Unit).Span * r.Second.IfNone(AxisRange.Unit).Span));
         Assert.Equal(1f, totalArea, precision: 3);
 
-        for (int i = 0; i < leaves.Count; i++) {
-            for (int j = i + 1; j < leaves.Count; j++) {
-                AxisRange x1 = leaves[i].First.IfNone(AxisRange.Unit);
-                AxisRange y1 = leaves[i].Second.IfNone(AxisRange.Unit);
-                AxisRange x2 = leaves[j].First.IfNone(AxisRange.Unit);
-                AxisRange y2 = leaves[j].Second.IfNone(AxisRange.Unit);
+        Assert.All(
+            from i in Enumerable.Range(0, leaves.Count)
+            from j in Enumerable.Range(i + 1, leaves.Count - i - 1)
+            select (First: leaves[i], Second: leaves[j]),
+            static pair => {
+                AxisRange x1 = pair.First.First.IfNone(AxisRange.Unit);
+                AxisRange y1 = pair.First.Second.IfNone(AxisRange.Unit);
+                AxisRange x2 = pair.Second.First.IfNone(AxisRange.Unit);
+                AxisRange y2 = pair.Second.Second.IfNone(AxisRange.Unit);
                 bool overlaps = float.Min(x1.High, x2.High) - float.Max(x1.Low, x2.Low) > 1e-4f
                     && float.Min(y1.High, y2.High) - float.Max(y1.Low, y2.Low) > 1e-4f;
                 Assert.False(overlaps);
-            }
-        }
+            });
 
         Network tree = Arrangements.Tree(frame, root);
         Assert.Equal(4, tree.Nodes.Count);
@@ -222,26 +225,22 @@ public sealed class PlottingTests {
     [Fact]
     public void ContoursEmitDisjointIslandsSeparatelyAndNestTrueHolesOnly() {
         const int Size = 11;
-        float[] twoPeaks = new float[Size * Size];
-        for (int r = 0; r < Size; r++) {
-            for (int c = 0; c < Size; c++) {
-                float d1 = float.Hypot(c - 2.5f, r - 5f);
-                float d2 = float.Hypot(c - 8.5f, r - 5f);
-                twoPeaks[(r * Size) + c] = float.Max(MathF.Exp(-(d1 * d1) / 2f), MathF.Exp(-(d2 * d2) / 2f));
-            }
-        }
+        float[] twoPeaks = [..
+            from r in Enumerable.Range(0, Size)
+            from c in Enumerable.Range(0, Size)
+            let d1 = float.Hypot(c - 2.5f, r - 5f)
+            let d2 = float.Hypot(c - 8.5f, r - 5f)
+            select float.Max(MathF.Exp(-(d1 * d1) / 2f), MathF.Exp(-(d2 * d2) / 2f))];
         Seq<Arranged> islands = Arrangements.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(twoPeaks)), [0.5f]);
         Assert.Equal(2, islands.Count);
         Assert.Equal(2, toHashSet(islands.Map(static a => a.Key)).Count);
         Assert.True(islands.ForAll(static a => a.Figure is Figure.Path { Holes.IsEmpty: true }));
 
-        float[] volcano = new float[Size * Size];
-        for (int r = 0; r < Size; r++) {
-            for (int c = 0; c < Size; c++) {
-                float dist = float.Hypot(c - 5f, r - 5f);
-                volcano[(r * Size) + c] = dist is >= 1.5f and <= 3.5f ? 1f : 0f;
-            }
-        }
+        float[] volcano = [..
+            from r in Enumerable.Range(0, Size)
+            from c in Enumerable.Range(0, Size)
+            let dist = float.Hypot(c - 5f, r - 5f)
+            select dist is >= 1.5f and <= 3.5f ? 1f : 0f];
         Seq<Arranged> donut = Arrangements.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(volcano)), [0.5f]);
         Arranged ring = Assert.Single(donut);
         Figure.Path donutPath = Assert.IsType<Figure.Path>(ring.Figure);
@@ -259,10 +258,11 @@ public sealed class PlottingTests {
         Factor radius = Factor.Validated(6f).ThrowIfFail();
         Figure.Points dodged = Arrangements.Dodged(frame, PhysicalAxis.Horizontal, [0.5f, 0.5f, 0.51f, 0.52f, 0.52f, 0.8f], radius);
         Seq<SKPoint> placed = frame.Points(dodged.At);
-        for (int i = 0; i < placed.Count; i++) {
-            for (int j = i + 1; j < placed.Count; j++)
-                Assert.True(SKPoint.Distance(placed[i], placed[j]) >= (2f * (float)radius) - 0.1f);
-        }
+        Assert.All(
+            from i in Enumerable.Range(0, placed.Count)
+            from j in Enumerable.Range(i + 1, placed.Count - i - 1)
+            select SKPoint.Distance(placed[i], placed[j]),
+            distance => Assert.True(distance >= (2f * (float)radius) - 0.1f));
 
         Seq<Vector2> sites = [new(0.1f, 0.1f), new(0.9f, 0.1f), new(0.5f, 0.9f), new(0.5f, 0.4f)];
         Network mesh = Arrangements.Triangulated(frame, sites);

@@ -1,7 +1,6 @@
-use core::assert_matches;
-use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
+use core::{assert_matches, iter};
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::DVector;
@@ -9,7 +8,6 @@ use num_dual::{Dual, Dual64, DualNum as _};
 use proptest::property_test;
 use rasm_numerical_analysis::{AnalysisError, Input, roots};
 use rasm_stats::Bounds;
-use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::Failure;
@@ -17,10 +15,7 @@ use crate::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[property_test]
-fn companion_roots_recover_the_factors_of_an_expanded_product(
-    #[strategy = -8.0_f64..-4.0] start: f64,
-    #[strategy = proptest::collection::vec(0.5_f64..3.0, 0..5)] gaps: Vec<f64>,
-) {
+fn companion_roots_recover_the_factors_of_an_expanded_product(#[strategy = -8.0_f64..-4.0] start: f64, #[strategy = proptest::collection::vec(0.5_f64..3.0, 0..5)] gaps: Vec<f64>) {
     let factors = Vec::from_iter(iter::once(start).chain(gaps).scan(0.0, |held, step| {
         *held += step;
         Some(*held)
@@ -66,18 +61,14 @@ fn polynomial_and_real_handle_complex_zero_constant_scaled_and_invalid_inputs() 
 }
 
 #[property_test]
-fn bracketed_roots_recover_each_sign_change_of_a_factored_product(
-    #[strategy = -8.0_f64..-4.0] start: f64,
-    #[strategy = proptest::collection::vec(0.5_f64..3.0, 0..5)] gaps: Vec<f64>,
-) {
+fn bracketed_roots_recover_each_sign_change_of_a_factored_product(#[strategy = -8.0_f64..-4.0] start: f64, #[strategy = proptest::collection::vec(0.5_f64..3.0, 0..5)] gaps: Vec<f64>) {
     let factors = Vec::from_iter(iter::once(start).chain(gaps).scan(0.0, |held, step| {
         *held += step;
         Some(*held)
     }));
     let product = |at: f64| factors.iter().map(|factor| at - factor).product::<f64>();
     let interval = Bounds::try_new(RangeInclusive { start: -10.0, last: 20.0 })?;
-    let found = roots::bracketed(product, interval, const { NonZero::new(600).unwrap() }, None, (None, None))
-        .map_err(|errors| proptest::test_runner::TestCaseError::fail(format!("{errors:?}")))?;
+    let found = roots::bracketed(product, interval, const { NonZero::new(600).unwrap() }, None, (None, None)).map_err(|errors| proptest::test_runner::TestCaseError::fail(format!("{errors:?}")))?;
     proptest::prop_assert_eq!(found.len(), factors.len(), "one root per factor of {:?}: {:?}", factors, found);
     for (factor, root) in iter::zip(&factors, &found) {
         proptest::prop_assert!((root - factor).abs() <= 1.0e-9 * factor.abs().max(1.0), "root {} for factor {}", root, factor);
@@ -87,9 +78,9 @@ fn bracketed_roots_recover_each_sign_change_of_a_factored_product(
 #[test]
 fn bracketed_handles_tangent_root_simple_pole_exact_node_and_nan_function() -> Result<(), Failure> {
     let interval = Bounds::try_new(RangeInclusive { start: 0.0, last: 3.0 })?;
-    let tangent = roots::bracketed(|x| (x - 1.25).powi(2), interval, const { NonZero::new(60).unwrap() }, None, (None, None))?;
+    let tangent = roots::bracketed(|x| (x - 1.237).powi(2), interval, const { NonZero::new(60).unwrap() }, None, (None, None))?;
     assert_eq!(tangent.len(), 1, "even-multiplicity tangent root found");
-    assert_abs_diff_eq!(tangent[0], 1.25, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(tangent[0], 1.237, epsilon = 1.0e-6);
 
     let pole = roots::bracketed(|x| 1.0 / (x - 1.37), interval, const { NonZero::new(60).unwrap() }, None, (None, None))?;
     assert!(pole.is_empty(), "simple pole is rejected without producing spurious root");
@@ -109,39 +100,31 @@ fn minimum_system_and_sensitivity_match_analytical_solutions_and_refuse_singular
     assert_abs_diff_eq!(arg_min, 1.3, epsilon = 1.0e-8);
     assert_abs_diff_eq!(val_min, 2.0, epsilon = 1.0e-12);
 
-    let solved = roots::system(
-        |point| DVector::from_vec(vec![point[0].powi(2) + point[1].powi(2) - 3.0, point[1].clone() - point[0].powi(2) + 1.0]),
-        DVector::from_vec(vec![1.0, 1.0]),
-        roots::Newton { .. },
-    )?;
+    let solved =
+        roots::system(|point| DVector::from_vec(vec![point[0].powi(2) + point[1].powi(2) - 3.0, point[1].clone() - point[0].powi(2) + 1.0]), DVector::from_vec(vec![1.0, 1.0]), roots::Newton { .. })?;
     assert_relative_eq!(solved[0], 2.0_f64.sqrt(), max_relative = 1.0e-11);
     assert_relative_eq!(solved[1], 1.0, max_relative = 1.0e-11);
 
     let mismatched = roots::system(|point| DVector::from_vec(vec![point[0].clone()]), DVector::from_vec(vec![1.0, 2.0]), roots::Newton { .. });
     assert_matches!(mismatched, Err(AnalysisError::Shape { input: Input::Equations, expected: 2, found: 1 }), "equation count mismatch refused");
 
-    let singular = roots::system(
-        |point| DVector::from_vec(vec![&point[0] + &point[1] - 1.0, &point[0] + &point[1] - 2.0]),
-        DVector::from_vec(vec![0.0, 0.0]),
-        roots::Newton { .. },
-    );
+    let singular = roots::system(|point| DVector::from_vec(vec![&point[0] + &point[1] - 1.0, &point[0] + &point[1] - 2.0]), DVector::from_vec(vec![0.0, 0.0]), roots::Newton { .. });
     assert_matches!(singular, Err(AnalysisError::System { .. }), "singular Jacobian refused");
 
     let derived = roots::sensitivity::<_, Dual64, Dual<Dual64>>(|root, &param| root * root - param, |dual| dual.re.is_finite() && dual.eps.is_finite(), &[2.0], &Dual64::from(4.0).derivative())?;
     assert_abs_diff_eq!(derived[0].re, 2.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(derived[0].eps, 0.25, epsilon = 1.0e-12);
 
-    let tangent_fail = roots::sensitivity::<_, Dual64, Dual<Dual64>>(|root, &param| (root - param).powi(2), |dual| dual.re.is_finite() && dual.eps.is_finite(), &[2.0], &Dual64::from(2.0).derivative());
+    let tangent_fail =
+        roots::sensitivity::<_, Dual64, Dual<Dual64>>(|root, &param| (root - param).powi(2), |dual| dual.re.is_finite() && dual.eps.is_finite(), &[2.0], &Dual64::from(2.0).derivative());
     assert_matches!(tangent_fail, Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Tangent { .. })), "zero derivative root refused as Tangent");
     Ok(())
 }
 
-#[rstest]
-#[case::above(2.5, 2.5)]
-#[case::below(-2.5, -2.5)]
-fn sensitivity_distinguishes_branches_of_quadratic_root(#[case] root: f64, #[case] expected_re: f64) -> Result<(), Failure> {
-    let derived = roots::sensitivity::<_, Dual64, Dual<Dual64>>(|value, &param| value * value - param, |dual| dual.re.is_finite() && dual.eps.is_finite(), &[root], &Dual64::from(root * root).derivative())?;
-    assert_abs_diff_eq!(derived[0].re, expected_re, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(derived[0].eps, 0.5 / root, epsilon = 1.0e-12);
+#[test]
+fn sensitivity_of_negative_quadratic_root_has_negative_derivative() -> Result<(), Failure> {
+    let derived = roots::sensitivity::<_, Dual64, Dual<Dual64>>(|value, &param| value * value - param, |dual| dual.re.is_finite() && dual.eps.is_finite(), &[-2.5], &Dual64::from(6.25).derivative())?;
+    assert_abs_diff_eq!(derived[0].re, -2.5, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(derived[0].eps, -0.2, epsilon = 1.0e-12);
     Ok(())
 }

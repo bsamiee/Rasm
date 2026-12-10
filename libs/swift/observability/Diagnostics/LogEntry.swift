@@ -1,15 +1,24 @@
-import AsyncAlgorithms
-import Files
+internal import AsyncAlgorithms
+internal import Dispatch
+internal import Errors
+internal import Files
 package import Foundation
-import OSLog
+internal import OSLog
 package import Processes
-import Security
-import Subprocess
-import System
-import Trust
-import os
+internal import Subprocess
+package import System
+internal import os
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+package struct CodeSignatureInfo: Sendable {
+    package let location: FilePath
+    package let bundleIdentifier: String?
+
+    package init(location: FilePath, bundleIdentifier: String?) {
+        (self.location, self.bundleIdentifier) = (location, bundleIdentifier)
+    }
+}
 
 package struct LogEntry: Encodable, Sendable {
     package enum Source: Sendable {
@@ -112,44 +121,40 @@ extension LogEntry.Source {
         }
     }
 
-    fileprivate func predicate(levels: [LogEntry.Level]?, containing text: String?) throws(DiagnosticError) -> NSPredicate {
-        let image: FilePath? = try Result { () throws(Errno) -> FilePath? in
-            switch self {
-                case .process(let instance): try instance.executable()
-                case .executable(let url): try url.canonical().filePath
-            }
+    fileprivate func predicate(
+        levels: [LogEntry.Level]?,
+        containing text: String?,
+        codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignatureInfo?)?,
+    ) throws(DiagnosticError) -> NSPredicate {
+        let image: FilePath?
+        do throws(Errno) {
+            image =
+                switch self {
+                    case .process(let instance): try instance.executable()
+                    case .executable(let url): try url.canonical().filePath
+                }
+        } catch  where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) {
+            image = nil
+        } catch {
+            throw DiagnosticError(subject: subject, reason: .system(error))
         }
-        .flatMapError { error in
-            [.noSuchProcess, .noSuchFileOrDirectory].contains(error)
-                ? .success(nil)
-                : .failure(DiagnosticError(subject: subject, reason: .system(error)))
-        }
-        .get()
         let own: NSPredicate =
             switch self {
                 case .process(let instance): NSPredicate(format: "%K == %d", #keyPath(OSLogEntryLog.processIdentifier), instance.pid)
                 case .executable(let url): NSPredicate(format: "processImagePath == %@", image?.string ?? url.path(percentEncoded: false))
             }
         let scope: [NSPredicate] = [NSPredicate(format: "type == logEvent"), own]
-        let types = NSCompoundPredicate(
+        let levelPredicate = NSCompoundPredicate(
             orPredicateWithSubpredicates: (levels ?? [.error, .fault]).map { level in
                 NSPredicate(format: "logType == %@", NSNumber(value: level.codes.logType.rawValue))
             }
         )
         let asked: [NSPredicate?] = [
-            levels.map { _ in types }, text.map { text in NSPredicate(format: "%K CONTAINS[c] %@", #keyPath(OSLogEntry.composedMessage), text) },
+            levels.map { _ in levelPredicate }, text.map { text in NSPredicate(format: "%K CONTAINS[c] %@", #keyPath(OSLogEntry.composedMessage), text) },
         ]
         guard levels == nil, text == nil else { return NSCompoundPredicate(andPredicateWithSubpredicates: scope + asked.compactMap(\.self)) }
-        let signature: CodeSignature? = try Result { () throws(TrustError) -> CodeSignature? in
-            try image.flatMap { image throws(TrustError) -> CodeSignature? in try CodeSignature(at: image) }
-        }
-        .flatMapError { error in
-            error.reason == .security(SecurityStatus(errSecCSStaticCodeNotFound), nil)
-                ? .success(nil)
-                : .failure(DiagnosticError(subject: subject, reason: .trust(error)))
-        }
-        .get()
-        let root: FilePath? = signature.map(\.location.filePath)
+        let signature = try image.flatMap { path throws(DiagnosticError) in try codeSignature?(path) }
+        let root = signature?.location
         let sender: [NSPredicate] =
             root.map { root in [NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root.string, root.string + "/")] } ?? []
         let subsystem: [NSPredicate] =
@@ -157,7 +162,7 @@ extension LogEntry.Source {
                 let prefix = identifier + "."
                 return [NSPredicate(format: "%K == %@ OR %K BEGINSWITH %@", #keyPath(OSLogEntryLog.subsystem), identifier, #keyPath(OSLogEntryLog.subsystem), prefix)]
             } ?? []
-        return NSCompoundPredicate(andPredicateWithSubpredicates: scope + [NSCompoundPredicate(orPredicateWithSubpredicates: [types] + sender + subsystem)])
+        return NSCompoundPredicate(andPredicateWithSubpredicates: scope + [NSCompoundPredicate(orPredicateWithSubpredicates: [levelPredicate] + sender + subsystem)])
     }
 }
 
@@ -168,13 +173,18 @@ extension LogEntry {
     private static let span: TimeInterval = 600
 
     @concurrent
-    package static func history(of source: Source, since: Date, limit: Int, levels: [Level]? = nil, containing text: String? = nil) async throws(DiagnosticError) -> [Self] {
+    package static func history(
+        of source: Source,
+        since: Date,
+        limit: Int,
+        levels: [Level]? = nil,
+        containing text: String? = nil,
+        codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignatureInfo?)? = nil,
+    ) async throws(DiagnosticError) -> [Self] {
         try await withTaskExecutorPreference(queue) { () throws(DiagnosticError) -> [Self] in
-            let matching: NSPredicate = try source.predicate(levels: levels, containing: text)
-            let current: ProcessInstance = try Result { () throws(ProcessError) in try ProcessInstance.current() }
-                .mapError { error in DiagnosticError(subject: source.subject, reason: .process(error)) }
-                .get()
+            let matching = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature)
             do {
+                let current = try ProcessInstance.current()
                 let (store, floor): (OSLogStore, Date) =
                     switch source {
                         case .process(let instance) where instance == current: (try OSLogStore(scope: .currentProcessIdentifier), since)
@@ -183,21 +193,23 @@ extension LogEntry {
                     }
                 guard let first: Date = try store.getEntries(at: store.position(date: floor)).first(where: { _ in true })?.date else { return [] }
                 let earliest: Date = max(floor, first)
+                let windows = sequence(first: (start: max(earliest, Date.now.addingTimeInterval(-Self.span)), end: Date?.none)) { window in
+                    guard window.start > earliest else { return nil }
+                    return (max(earliest, window.start.addingTimeInterval(-Self.span)), window.start)
+                }
                 var found: [Self] = []
-                var end: Date?
-                while found.count < limit {
+                for (start, end) in windows {
+                    guard found.count < limit else { break }
                     try Task.checkCancellation()
-                    let start: Date = max(earliest, (end ?? .now).addingTimeInterval(-Self.span))
                     let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), start])])
                     let later: [NSPredicate] = end.map { end in [NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), end])] } ?? []
                     let entries = try store.getEntries(at: store.position(date: start), matching: NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + later))
-                    found += entries.lazy
+                    let batch: [Self] = entries.lazy
                         .prefix { entry in end.map { end in entry.date < end } ?? true }
                         .compactMap { entry in (entry as? OSLogEntryLog).map(Self.init(_:)) }
+                    found += batch
                         .suffix(limit - found.count)
                         .reversed()
-                    guard start > earliest else { break }
-                    end = start
                 }
                 return found
             } catch {
@@ -212,15 +224,16 @@ extension LogEntry {
         of source: Source,
         levels: [Level]? = nil,
         containing text: String? = nil,
+        codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignatureInfo?)? = nil,
         _ read: (any AsyncSequence<Self, DiagnosticError>) async throws(DiagnosticError) -> Void,
     ) async throws(DiagnosticError) {
         let level: [String] = Level.allCases.first { level in levels?.contains(level) ?? true }.map { level in ["--level", level.codes.streamed] } ?? []
-        let format: String = try source.predicate(levels: levels, containing: text).predicateFormat
+        let format: String = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature).predicateFormat
         let arguments: [String] = ["stream", "--style", "ndjson", "--predicate", format] + level
         let log = Configuration(executable: .path("/usr/bin/log"), arguments: Arguments(arguments))
         let decoder = JSONDecoder()
-        let ran = try await Result {
-            try await Subprocess.run(log, input: .none, output: .sequence, error: .string(limit: 1 << 20)) { execution in
+        do {
+            let ran = try await Subprocess.run(log, input: .none, output: .sequence, error: .string(limit: 1 << 20)) { execution in
                 defer { try? execution.send(signal: .terminate) }
                 try await read(
                     execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst()
@@ -229,13 +242,13 @@ extension LogEntry {
                         .mapError { error in DiagnosticError(subject: source.subject, error) }
                 )
             }
-        }
-        .mapError { error in DiagnosticError(subject: source.subject, error) }
-        .get()
-        switch (ran.terminationStatus, ran.standardError) {
-            case (.exited(0), _), (.signaled(SIGTERM), _): break
-            case (let status, let standardError):
-                throw DiagnosticError(subject: source.subject, reason: .process(ProcessError(subject: source.subject, reason: .exit(status, standardError: standardError))))
+            switch (ran.terminationStatus, ran.standardError) {
+                case (.exited(0), _), (.signaled(SIGTERM), _): break
+                case (let status, let standardError):
+                    throw DiagnosticError(subject: source.subject, reason: .process(ProcessError(subject: source.subject, reason: .exit(status, standardError: standardError))))
+            }
+        } catch {
+            throw DiagnosticError(subject: source.subject, error)
         }
     }
 }

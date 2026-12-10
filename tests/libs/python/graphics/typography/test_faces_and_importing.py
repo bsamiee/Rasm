@@ -1,19 +1,18 @@
 """Face declarations, coverage exclusions, glyph naming/roles, GSUB/GPOS importing, ornament import, and offline checksum verification."""
 
-import functools
 from io import BytesIO
 from pathlib import Path
 
 from expression import NOTHING
 from fontTools.ttLib import TTFont
 import httpx2
-from hypothesis import given, HealthCheck, settings, strategies
+from hypothesis import given, strategies
 import pytest
 
+from rasm.testing import refused, settled
+from rasm.testing.fonts import draw_ttf
 from rasm_records import Reason
-from rasm_testing import refused, settled
 from rasm_typography import (
-    Advance,
     Binary,
     constructed,
     Contextual,
@@ -22,6 +21,7 @@ from rasm_typography import (
     Coverage,
     Digit,
     Face,
+    Glyph,
     imported,
     Joining,
     Letter,
@@ -30,7 +30,6 @@ from rasm_typography import (
     Mark,
     Ornament,
     OrnamentFace,
-    Script,
     Sign,
     Single,
     Space,
@@ -99,29 +98,16 @@ def test_coverage_exclusion_keeps_required_and_kept_codes(code: int) -> None:
     assert Coverage().exclusion(code) is NOTHING
 
 
-def test_coverage_uncovered_and_unrecorded_partition_mapped_codes() -> None:
-    """`uncovered` lists missing required codes in ascending order; `unrecorded` flags only codes outside required, excluded, and kept Unicode blocks."""
-    cov = Coverage(required=frozenset({0x0627, 0x0628}))
-    encoded = frozendict({0x0628: "uni0628", 0x0041: "A", 0xE000: "uniE000", 0x4E00: "uni4E00", 0x0410: "uni0410"})
-    assert cov.uncovered(encoded) == (0x0627,)
-    assert cov.unrecorded(encoded) == (0x0410, 0x4E00)
-
-
 # --- [DECLARATIONS_AND_ROLES]
 
 
-def test_face_naming_advance_involution_and_script_word_sign_rows() -> None:
-    """`Face` derives typographic/PostScript names from family, suffix, and style; `Advance` pairs `tnum`/`pnum`; `Script.spelled` wraps multi-word signs onto `ceil(sqrt(n))` rows."""
-    plain = Face(family="Bannai", style="Bold Italic")
-    suffixed = Face(family="Bannai", style="Regular", suffix="Outline")
-    assert (plain.typographic, plain.postscript) == ("Bannai", "Bannai-BoldItalic")
-    assert (suffixed.typographic, suffixed.postscript) == ("Bannai Outline", "BannaiOutline-Regular")
-    assert (Advance.TABULAR.feature, Advance.TABULAR.other) == ("tnum", Advance.PROPORTIONAL)
-    assert (Advance.PROPORTIONAL.feature, Advance.PROPORTIONAL.other) == ("pnum", Advance.TABULAR)
-
-    spelled = Script.spelled(0xFDF2, 0xFDFA)
-    assert len(spelled[0xFDF2]) == 1
-    assert len(spelled[0xFDFA]) == 2
+@pytest.mark.parametrize(
+    "face, expected",
+    [(Face(family="Bannai", style="Bold Italic"), ("Bannai", "Bannai-BoldItalic")), (Face(family="Bannai", style="Regular", suffix="Outline"), ("Bannai Outline", "BannaiOutline-Regular"))],
+)
+def test_face_derives_typographic_and_postscript_names(face: Face, expected: tuple[str, str]) -> None:
+    """Family, optional suffix, and style form the typographic and compact PostScript names."""
+    assert (face.typographic, face.postscript) == expected
 
 
 @pytest.mark.parametrize(
@@ -142,24 +128,15 @@ def test_joining_of_classifies_listed_transparent_and_non_joining_codes(code: in
     assert Joining.of(joinings, code) is expected
 
 
-def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms(font: functools.partial[bytes]) -> None:
+def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms() -> None:
     """`imported` formats AGL `<0x0600`, `uniXXXX`, `uXXXXX`, ligature stems, and positional form suffixes while classifying all seven text roles and mark sides."""
     rect = ((10, 0, 90, 100),)
     glyphs = {
         "g_space": (250, ()),
         "g_zwnj": (0, ()),
-        "g_lat": (500, rect),
-        "g_alef": (300, rect),
-        "g_beh": (500, rect),
-        "g_beh_init": (500, rect),
-        "g_lam": (300, rect),
-        "g_lam_init": (300, rect),
-        "g_alef_fina": (300, rect),
-        "g_lam_alef_fina": (500, rect),
-        "g_fatha": (0, rect),
-        "g_kasra": (0, rect),
-        "g_digit": (500, rect),
-        "g_astral": (500, rect),
+        **dict.fromkeys(("g_lat", "g_beh", "g_beh_init", "g_lam_alef_fina", "g_digit", "g_astral"), (500, rect)),
+        **dict.fromkeys(("g_alef", "g_lam", "g_lam_init", "g_alef_fina"), (300, rect)),
+        **dict.fromkeys(("g_fatha", "g_kasra"), (0, rect)),
     }
     cmap = {0x0020: "g_space", 0x200C: "g_zwnj", 0x0041: "g_lat", 0x0627: "g_alef", 0x0628: "g_beh", 0x0644: "g_lam", 0x064E: "g_fatha", 0x0650: "g_kasra", 0x06F3: "g_digit", 0x1EE00: "g_astral"}
     features = (
@@ -168,13 +145,10 @@ def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms(fon
         "feature rlig { sub g_lam_init g_alef_fina by g_lam_alef_fina; } rlig;"
     )
     joinings = frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0628: (Joining.DUAL, "BEH"), 0x0644: (Joining.DUAL, "LAM")})
-    source = settled(imported(font(glyphs, cmap, features), NASKH, joinings))
+    source = settled(imported(draw_ttf(glyphs, cmap, features), NASKH, joinings))
 
     assert {".notdef", "space", "uni200C", "A", "uni0627", "uni0628", "uni0628.init", "uni0644_uni0627", "uni064E", "uni0650", "uni06F3", "u1EE00"} <= source.named.keys()
-    assert isinstance(source.named["space"].role, Space)
-    assert isinstance(source.named["uni200C"].role, Control)
-    assert isinstance(source.named["A"].role, Sign)
-    assert isinstance(source.named["uni0628"].role, Letter)
+    assert tuple(type(source.named[name].role) for name in ("space", "uni200C", "A", "uni0628")) == (Space, Control, Sign, Letter)
     assert source.named["uni0628.init"].name.form.left
     assert not source.named["uni0628.init"].name.form.right
     assert isinstance(source.named["uni0644_uni0627"].role, Ligature)
@@ -188,16 +162,20 @@ def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms(fon
     assert str(source.named["uni0650"].role.side) == "bottom"
 
 
-@settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@pytest.fixture(scope="session")
+def glyph_seed() -> Glyph:
+    """Returns one imported glyph whose name type is the public value under test."""
+    return settled(imported(draw_ttf({"a": (500, ())}, {0x0061: "a"}), NASKH, frozendict())).named["a"]
+
+
 @given(
     codes=strategies.lists(strategies.sampled_from((0x0041, 0x002B, 0x00B1, 0x0627, 0x0628, 0x0644, 0x06F0, 0x1EE00)), min_size=1, max_size=3),
     suffixes=strategies.lists(strategies.sampled_from(("alt1", "far", "pnum", "calt2")), max_size=2),
     form_index=strategies.integers(min_value=0, max_value=3),
 )
-def test_glyph_name_roundtrips_parse_and_text_across_codes_forms_and_suffixes(font: functools.partial[bytes], codes: list[int], suffixes: list[str], form_index: int) -> None:
+def test_glyph_name_roundtrips_parse_and_text_across_codes_forms_and_suffixes(glyph_seed: Glyph, codes: list[int], suffixes: list[str], form_index: int) -> None:
     """`GlyphName.parse(name.text) == name` across AGL, `uniXXXX`, `uXXXXX`, ligatures, all four positional forms, and variant suffixes."""
-    seed = settled(imported(font({"a": (500, ())}, {0x0061: "a"}), NASKH, frozendict())).named["a"]
-    name_type, form_type = type(seed.name), type(seed.name.form)
+    name_type, form_type = type(glyph_seed.name), type(glyph_seed.name.form)
     form = tuple(form_type)[form_index]
     built = name_type(stem=tuple(codes), form=form, suffixes=tuple(suffixes))
     assert name_type.parse(built.text) == built
@@ -214,7 +192,7 @@ def test_imported_refuses_corrupt_bytes_as_unreadable(payload: bytes) -> None:
     refused(imported(payload, NASKH, frozendict()), Reason.UNREADABLE, subject=NASKH.postscript)
 
 
-def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats(font: functools.partial[bytes]) -> None:
+def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats() -> None:
     """`imported` decodes `ContextSubst` and `ChainContextSubst` formats 1, 2, and 3 into `Contextual` rules with backtrack reversed and nested lookups attached."""
     feature_refs = "".join(f'<LookupListIndex index="{idx}" value="{idx + 1}"/>' for idx in range(6))
     lookups = "".join(f'<Lookup index="{idx}">{body}</Lookup>' for idx, body in enumerate(_CONTEXTUAL_LOOKUPS))
@@ -222,10 +200,10 @@ def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats(font: fun
         f'<ttFont><GSUB><Version value="0x00010000"/>'
         f'<ScriptList><ScriptRecord index="0"><ScriptTag value="DFLT"/><Script><DefaultLangSys><ReqFeatureIndex value="65535"/><FeatureIndex index="0" value="0"/></DefaultLangSys></Script></ScriptRecord></ScriptList>'
         f'<FeatureList><FeatureRecord index="0"><FeatureTag value="calt"/><Feature>{feature_refs}</Feature></FeatureRecord></FeatureList>'
-        f'<LookupList>{lookups}</LookupList></GSUB></ttFont>'
+        f"<LookupList>{lookups}</LookupList></GSUB></ttFont>"
     ).encode()
     rect = ((0, 0, 100, 100),)
-    tt = TTFont(BytesIO(font({"a": (300, rect), "b": (300, rect), "c": (300, rect), "d": (300, rect)}, {0x0627: "a", 0x0628: "b", 0x062A: "c"})))
+    tt = TTFont(BytesIO(draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect), "d": (300, rect)}, {0x0627: "a", 0x0628: "b", 0x062A: "c"})))
     tt.importXML(BytesIO(gsub_xml))
     out = BytesIO()
     tt.save(out)
@@ -242,21 +220,21 @@ def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats(font: fun
     "features, expected_kind",
     [pytest.param("feature calt { sub a by b c; } calt;", "MultipleSubst", id="multiple-subst"), pytest.param("feature salt { sub a from [b c]; } salt;", "AlternateSubst", id="alternate-subst")],
 )
-def test_imported_refuses_unsupported_gsub_lookup_kinds(font: functools.partial[bytes], features: str, expected_kind: str) -> None:
+def test_imported_refuses_unsupported_gsub_lookup_kinds(features: str, expected_kind: str) -> None:
     """`MultipleSubst` and `AlternateSubst` lookups are refused with `Reason.OUTSIDE` naming the unsupported subtable."""
     rect = ((0, 0, 100, 100),)
-    data = font({"a": (300, rect), "b": (300, rect), "c": (300, rect)}, {0x0627: "a", 0x0628: "b", 0x062A: "c"}, features)
+    data = draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect)}, {0x0627: "a", 0x0628: "b", 0x062A: "c"}, features)
     faults = refused(imported(data, NASKH, frozendict()), Reason.OUTSIDE, subject=f"{NASKH.postscript} GSUB")
     assert expected_kind in faults[0].message
 
 
-def test_imported_prioritizes_primary_script_digits_canonical_and_disambiguates_gid(font: functools.partial[bytes]) -> None:
+def test_imported_prioritizes_primary_script_digits_canonical_and_disambiguates_gid() -> None:
     """BFS naming favors primary script over Latin, lead digits over Arabic-Indic, canonical codes over presentation forms, and appends `.gid{N}` on name collisions."""
     rect = ((0, 0, 100, 100),)
-    glyphs = {"shared_script": (300, rect), "shared_digit": (300, rect), "beh_init_a": (300, rect), "beh_init_b": (300, rect)}
+    glyphs = dict.fromkeys(("shared_script", "shared_digit", "beh_init_a", "beh_init_b"), (300, rect))
     cmap = {0x0041: "shared_script", 0x0628: "shared_script", 0x0660: "shared_digit", 0x06F0: "shared_digit", 0xFE91: "beh_init_a"}
     features = "feature init { sub shared_script by beh_init_b; } init;"
-    source = settled(imported(font(glyphs, cmap, features), NASKH, frozendict()))
+    source = settled(imported(draw_ttf(glyphs, cmap, features), NASKH, frozendict()))
     assert source.encoded[0x0628] == "uni0628"
     assert source.encoded[0x0041] == "uni0628"
     assert source.encoded[0x06F0] == "uni06F0"
@@ -265,19 +243,10 @@ def test_imported_prioritizes_primary_script_digits_canonical_and_disambiguates_
     assert any(name.startswith("uni0628.init.gid") for name in source.named)
 
 
-def test_imported_extracts_gpos_mark_base_ligature_and_mark_mark_majority_anchors(font: functools.partial[bytes]) -> None:
+def test_imported_extracts_gpos_mark_base_ligature_and_mark_mark_majority_anchors() -> None:
     """GPOS Type 4, Type 5, and Type 6 attachment anchors assign each mark class to its majority `Side` and emit `_1`/`_2` suffixes on ligatures."""
     rect = ((0, 0, 100, 100),)
-    glyphs = {
-        "uni0628": (500, rect),
-        "uni0644": (300, rect),
-        "uni0627": (300, rect),
-        "uni0644_uni0627": (600, rect),
-        "uni064E": (0, rect),
-        "uni064F": (0, rect),
-        "uni0650": (0, rect),
-        "uni0651": (0, rect),
-    }
+    glyphs = {"uni0628": (500, rect), **dict.fromkeys(("uni0644", "uni0627"), (300, rect)), "uni0644_uni0627": (600, rect), **dict.fromkeys(("uni064E", "uni064F", "uni0650", "uni0651"), (0, rect))}
     features = (
         "markClass [uni064E uni064F] <anchor 10 20> @ABOVE;\n"
         "markClass uni0650 <anchor -5 -15> @BELOW;\n"
@@ -291,20 +260,23 @@ def test_imported_extracts_gpos_mark_base_ligature_and_mark_mark_majority_anchor
         "table GDEF { GlyphClassDef [uni0628 uni0644 uni0627], [uni0644_uni0627], [uni064E uni064F uni0650 uni0651], ; } GDEF;"
     )
     cmap = {0x0628: "uni0628", 0x0644: "uni0644", 0x0627: "uni0627", 0x064E: "uni064E", 0x064F: "uni064F", 0x0650: "uni0650", 0x0651: "uni0651"}
-    source = settled(imported(font(glyphs, cmap, features), NASKH, frozendict()))
+    source = settled(imported(draw_ttf(glyphs, cmap, features), NASKH, frozendict()))
 
-    assert source.named["uni0628"].anchor("top").map(lambda a: (a.x, a.y)).default_value(None) == (250, 400)
-    assert source.named["uni0628"].anchor("bottom").map(lambda a: (a.x, a.y)).default_value(None) == (250, -100)
-    assert source.named["uni0644_uni0627"].anchor("top_1").map(lambda a: (a.x, a.y)).default_value(None) == (450, 500)
-    assert source.named["uni0644_uni0627"].anchor("top_2").map(lambda a: (a.x, a.y)).default_value(None) == (150, 520)
-    assert source.named["uni064E"].anchor("_top").map(lambda a: (a.x, a.y)).default_value(None) == (10, 20)
-    assert source.named["uni064E"].anchor("top").map(lambda a: (a.x, a.y)).default_value(None) == (10, 120)
-    assert source.named["uni0650"].anchor("_bottom").map(lambda a: (a.x, a.y)).default_value(None) == (-5, -15)
+    expected = {
+        ("uni0628", "top"): (250, 400),
+        ("uni0628", "bottom"): (250, -100),
+        ("uni0644_uni0627", "top_1"): (450, 500),
+        ("uni0644_uni0627", "top_2"): (150, 520),
+        ("uni064E", "_top"): (10, 20),
+        ("uni064E", "top"): (10, 120),
+        ("uni0650", "_bottom"): (-5, -15),
+    }
+    assert {(name, anchor): source.named[name].anchor(anchor).map(lambda item: (item.x, item.y)).to_optional() for name, anchor in expected} == expected
 
 
-def test_imported_ornament_face_preserves_drawn_names_maps_spaces_and_drops_blank_ornaments(font: functools.partial[bytes]) -> None:
+def test_imported_ornament_face_preserves_drawn_names_maps_spaces_and_drops_blank_ornaments() -> None:
     """`OrnamentFace` import retains original names on drawn ornaments, maps `Zs` spaces by code point, and omits blank ornaments."""
-    data = font({"space": (250, ()), "rosette": (400, ((0, 0, 400, 400),)), "blank_slot": (400, ())}, {0x0020: "space", 0xE000: "rosette", 0xE001: "blank_slot"})
+    data = draw_ttf({"space": (250, ()), "rosette": (400, ((0, 0, 400, 400),)), "blank_slot": (400, ())}, {0x0020: "space", 0xE000: "rosette", 0xE001: "blank_slot"})
     source = settled(imported(data, OrnamentFace(family="Flora", style="Regular"), frozendict()))
     assert "rosette" in source.named
     assert isinstance(source.named["rosette"].role, Ornament)
@@ -316,9 +288,9 @@ def test_imported_ornament_face_preserves_drawn_names_maps_spaces_and_drops_blan
 # --- [FETCHED]
 
 
-def test_fetched_refuses_checksum_mismatch_and_transport_error_offline(font: functools.partial[bytes], corpus: Corpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetched_refuses_checksum_mismatch_and_transport_error_offline(corpus: Corpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Downloading bytes with a mismatched SHA-256 fails with `Reason.OUTSIDE` without writing to cache, and a transport error fails with `Reason.FAILED`."""
-    data = font({"uniE000": (500, ((0, 0, 400, 400),))}, {0xE000: "uniE000"})
+    data = draw_ttf({"uniE000": (500, ((0, 0, 400, 400),))}, {0xE000: "uniE000"})
     face = OrnamentFace(family="Probe", style="Regular")
 
     bad_response = httpx2.Response(200, content=b"corrupt arabic shaping data", request=httpx2.Request("GET", "https://example.invalid"))

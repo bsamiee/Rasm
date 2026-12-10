@@ -14,14 +14,19 @@ Values that can leave their type's range take standard checked and saturating pr
 |  [04]   | Safe signed vs unsigned comparison    | `std::cmp_less`, `cmp_less_equal`, `cmp_greater`, `cmp_equal`               |
 |  [05]   | Runtime representability check        | `std::in_range<Target>(value)`                                              |
 
+`std::saturating_div` requires a nonzero divisor. Constrain checked arithmetic to signed and unsigned integer types through saturation's constraints:
+
 ```cpp
-template <std::integral Target, std::integral Source>
+template <typename Number>
+concept Integer = std::same_as<Number, std::remove_cvref_t<Number>> && requires(Number value) { std::saturating_add(value, value); };
+
+template <Integer Target, Integer Source>
 constexpr auto checked_narrow(Source value) noexcept -> std::optional<Target> {
     return std::in_range<Target>(value) ? std::optional{static_cast<Target>(value)} : std::nullopt;
 }
 
-template <std::integral Target>
-constexpr auto checked_mul(Target lhs, Target rhs) noexcept -> std::optional<Target> {
+template <Integer Target>
+auto checked_mul(Target lhs, Target rhs) noexcept -> std::optional<Target> {
     Target out{};
     return ckd_mul(&out, lhs, rhs) ? std::nullopt : std::optional{out};
 }
@@ -34,7 +39,8 @@ constexpr auto checked_mul(Target lhs, Target rhs) noexcept -> std::optional<Tar
 Power-of-2 checks, alignment rounding, bit counting, and rotations call `<bit>` functions on unsigned integers in place of shift masks:
 
 ```cpp
-template <std::unsigned_integral Target>
+template <typename Target>
+    requires requires(Target value) { std::bit_floor(value); }
 constexpr auto checked_bit_ceil(Target value) noexcept -> std::optional<Target> {
     return value <= std::bit_floor(std::numeric_limits<Target>::max()) ? std::optional{std::bit_ceil(value)} : std::nullopt;
 }
@@ -45,10 +51,10 @@ constexpr auto checked_bit_ceil(Target value) noexcept -> std::optional<Target> 
 
 ## [03]-[FLOATING_POINT]
 
-Compile numeric code with `-ffp-contract=fast`, which fuses multiply-adds across statements and keeps `std::isnan`, `std::isfinite`, signed zero, and compensated summation intact:
+Use `-ffp-contract=fast` where contraction across statements is valid, and disable contraction where algorithms require separately rounded multiplications:
 - Global `-ffast-math` implies `-ffinite-math-only` (collapsing `std::isnan` to `false`) and `-fassociative-math` (erasing compensated sum terms)
 - Use `std::fma(a, b, c)` when single rounding is required (polynomial evaluation, exact product residuals)
-- Reject non-finite inputs (`!std::isfinite(value)`) at domain boundaries through a `Refined` type so internal math reads proven finite values
+- Reject non-finite inputs through `Refined` at domain boundaries, and check operations that can overflow even with finite operands
 - Compare floating-point keys totally through `std::strong_order` and fold `-0.0` to `+0.0` before sorting or key comparison
 
 ```cpp
@@ -56,7 +62,8 @@ inline constexpr auto compensated_sum = [](std::ranges::input_range auto&& sampl
     const auto [total, error] = std::ranges::fold_left(samples, std::pair{0.0, 0.0}, [](auto held, double value) static {
         const double next = held.first + value;
         const double added = next - held.first;
-        return std::pair{next, held.second + (held.first - (next - added)) + (value - added)};
+        const double residual = (held.first - (next - added)) + (value - added);
+        return std::pair{next, held.second + residual};
     });
     return total + error;
 };

@@ -23,7 +23,7 @@ use uom::ConstZero;
 use uom::si::f64::Angle;
 use validated::Validated;
 
-use crate::{Defect, DraftingError, Graphics, Lettering, Lookup, Style, fraction, indexed, located, oriented, polyline, readable, stroked, validated};
+use crate::{Defect, DraftingError, Geometry, Graphics, Lettering, Lookup, Style, fraction, indexed, located, oriented, polyline, readable, stroked, validated};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -410,6 +410,7 @@ pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label
     })?;
     let (runs, extent) = match label.fit.map(|fit| fit.into_inner() / block.extent.width()).filter(|ratio| *ratio < 1.0) {
         None => (Ok(block.runs), block.extent),
+        Some(ratio) if ratio <= 0.0 => return Err(DraftingError::Geometry(Geometry::Extent).into()),
         Some(ratio) => {
             let squeeze = Affine::scale_non_uniform(ratio, 1.0);
             let compression = *placement * squeeze * placement.inverse();

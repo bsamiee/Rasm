@@ -33,5 +33,6 @@
 
     <ItemGroup Label="Rhino Plug-In">
         <SupportedPlatform Remove="Windows" />
+        <InternalsVisibleTo Include="Arches.Tests" />
     </ItemGroup>
 </Project>

@@ -1,0 +1,56 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-interchange"
+edition.workspace = true
+publish           = false
+description       = "Scaling benchmarks for IFCX composition, DWG decoding and BCF issue archives"
+autobenches       = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[bench]]
+name    = "interchange"
+path    = "timing.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+[[bench]]
+name    = "paired"
+path    = "paired.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+acadrust             = { workspace = true }
+clap                 = { workspace = true }
+criterion            = { workspace = true }
+indexmap             = { workspace = true }
+kurbo                = { workspace = true }
+nalgebra             = { workspace = true }
+nonempty-collections = { workspace = true }
+rasm-bcf             = { workspace = true }
+rasm-bench           = { path = "../../../support/rust/bench" }
+rasm-drawing         = { workspace = true }
+rasm-dwg             = { workspace = true }
+rasm-ifc             = { workspace = true }
+serde_json           = { workspace = true }
+tango-bench          = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+typed_floats         = { workspace = true }
+uom                  = { workspace = true }
+zip                  = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

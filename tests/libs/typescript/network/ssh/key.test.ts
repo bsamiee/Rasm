@@ -1,8 +1,12 @@
+import { Buffer } from 'node:buffer';
+import { hash } from 'node:crypto';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
+import { assertTrue } from '@effect/vitest/utils';
 import { run } from '@rasm/process/child/run';
 import { SshKey } from '@rasm/ssh/key';
 import { DateTime, Duration, Effect, FileSystem, Option, Path, Redacted, Result, Schema } from 'effect';
+import { Digest } from 'effect/crypto';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,17 +48,20 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('keys', (method
             const [keyOutput, certOutput] = yield* Effect.all([run(['ssh-keygen', '-lf', pubFile, '-E', 'sha256']), run(['ssh-keygen', '-lf', certFile, '-E', 'sha256'])], { concurrency: 'unbounded' });
             const [, expectedKey] = keyOutput.stdout.trim().split(/\s+/u);
             const [, expectedCert] = certOutput.stdout.trim().split(/\s+/u);
-            assert.strictEqual(yield* SshKey.fingerprint(subject.publicKey, 'sha256'), expectedKey);
-            assert.strictEqual(yield* SshKey.fingerprint(cert, 'sha256'), expectedCert);
-            assert.isTrue((yield* SshKey.fingerprint(subject.publicKey, 'sha512')).startsWith('SHA512:'));
+            const [, keyBody] = subject.publicKey.split(' ');
+            assertTrue(typeof keyBody === 'string');
+            const expectedSha512 = `SHA512:${hash('sha512', Buffer.from(keyBody, 'base64'), 'base64').replace(/[=]+$/u, '')}`;
+            const fingerprints = Effect.all([SshKey.fingerprint(subject.publicKey, 'sha256'), SshKey.fingerprint(cert, 'sha256'), SshKey.fingerprint(subject.publicKey, 'sha512')]);
+            assert.deepStrictEqual(yield* fingerprints, [expectedKey, expectedCert, expectedSha512]);
+            assert.deepStrictEqual(yield* fingerprints.pipe(Effect.provide(Digest.layerWebCrypto)), [expectedKey, expectedCert, expectedSha512]);
         }),
     );
 
     methods.effect(
-        'issues, parses, and verifies user and host certificates including critical options, explicit validBefore, wildcards, CA checks, and tamper rejection',
+        'issues, parses, and verifies a user certificate with a validity interval and critical options',
         Effect.fnUntraced(function* () {
             const [ca, otherCa, subject] = yield* Effect.all([SshKey.generate('ed25519'), SshKey.generate('ed25519'), SshKey.generate('ed25519')], { concurrency: 'unbounded' });
-            const issuedAt = yield* DateTime.now;
+            const issuedAt = DateTime.makeUnsafe('2026-01-02T03:04:05Z');
             const userCert = yield* SshKey.issueCertificate({
                 publicKey: subject.publicKey,
                 caPrivateKey: ca.privateKey,
@@ -74,8 +81,8 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('keys', (method
             assert.deepStrictEqual(parsedUser.principals, ['root', 'deploy']);
             assert.deepStrictEqual(parsedUser.criticalOptions, { 'force-command': '/usr/bin/true' });
             assert.deepStrictEqual(parsedUser.extensions, { 'permit-pty': '' });
-            assert.isTrue(Option.isSome(parsedUser.validAfter));
-            assert.isTrue(Option.isSome(parsedUser.validBefore));
+            assert.deepStrictEqual(parsedUser.validAfter, Option.some(issuedAt));
+            assert.deepStrictEqual(parsedUser.validBefore, Option.some(DateTime.makeUnsafe('2026-01-02T04:04:05Z')));
             assert.strictEqual(parsedUser.signatureKey, ca.publicKey);
             const midpoint = DateTime.addDuration(issuedAt, Duration.minutes(30));
             const expired = DateTime.addDuration(issuedAt, Duration.hours(2));
@@ -88,9 +95,20 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('keys', (method
             assert.isFalse(yield* SshKey.verifyCertificate(userCert, { caPublicKey: ca.publicKey, principal: 'root', type: 'user', knownCriticalOptions: ['force-command'], at: expired }));
             assert.isFalse(yield* SshKey.verifyCertificate(userCert, { caPublicKey: ca.publicKey, principal: 'root', type: 'user', knownCriticalOptions: ['force-command'], at: tooEarly }));
             const [certType, certBody] = userCert.split(' ');
+            assertTrue(typeof certType === 'string' && typeof certBody === 'string');
             const tamperedChar = certBody.at(-4) === 'A' ? 'B' : 'A';
             const tamperedCert = `${certType} ${certBody.slice(0, -4)}${tamperedChar}${certBody.slice(-3)}`;
             assert.isFalse(yield* SshKey.verifyCertificate(tamperedCert, { caPublicKey: ca.publicKey, principal: 'root', type: 'user', knownCriticalOptions: ['force-command'], at: midpoint }));
+        }),
+    );
+
+    methods.effect(
+        'issues a host certificate with explicit validity bounds and its host principals',
+        Effect.fnUntraced(function* () {
+            const [ca, subject] = yield* Effect.all([SshKey.generate('ed25519'), SshKey.generate('ed25519')], { concurrency: 'unbounded' });
+            const issuedAt = DateTime.makeUnsafe('2026-01-02T03:04:05Z');
+            const midpoint = DateTime.makeUnsafe('2026-01-02T03:34:05Z');
+            const validBefore = DateTime.makeUnsafe('2026-01-02T04:04:05Z');
             const hostCert = yield* SshKey.issueCertificate({
                 publicKey: subject.publicKey,
                 caPrivateKey: ca.privateKey,
@@ -98,14 +116,24 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('keys', (method
                 principals: ['web.example.internal', 'api.example.internal'],
                 type: 'host',
                 validAfter: issuedAt,
-                validBefore: DateTime.addDuration(issuedAt, Duration.hours(1)),
+                validBefore,
             });
             const parsedHost = yield* SshKey.parseCertificate(hostCert);
             assert.strictEqual(parsedHost.type, 'host');
             assert.deepStrictEqual(parsedHost.principals, ['web.example.internal', 'api.example.internal']);
+            assert.deepStrictEqual(parsedHost.validAfter, Option.some(issuedAt));
+            assert.deepStrictEqual(parsedHost.validBefore, Option.some(validBefore));
             assert.isTrue(yield* SshKey.verifyCertificate(hostCert, { caPublicKey: ca.publicKey, principal: 'web.example.internal', type: 'host', at: midpoint }));
             assert.isFalse(yield* SshKey.verifyCertificate(hostCert, { caPublicKey: ca.publicKey, principal: 'web.example.internal', type: 'user', at: midpoint }));
             assert.isFalse(yield* SshKey.verifyCertificate(hostCert, { caPublicKey: ca.publicKey, principal: 'web.other.internal', type: 'host', at: midpoint }));
+        }),
+    );
+
+    methods.effect(
+        'refuses issuance with both an absolute end and relative validity interval',
+        Effect.fnUntraced(function* () {
+            const [ca, subject] = yield* Effect.all([SshKey.generate('ed25519'), SshKey.generate('ed25519')], { concurrency: 'unbounded' });
+            const issuedAt = DateTime.makeUnsafe('2026-01-02T03:04:05Z');
             const conflictingBounds = yield* Effect.flip(
                 SshKey.issueCertificate({
                     publicKey: subject.publicKey,

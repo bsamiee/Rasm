@@ -1,9 +1,7 @@
-@testable import Appearance
-import CoreGraphics
-import CustomDump
-import Foundation
-import SwiftUI
-import Testing
+@testable internal import Appearance
+internal import CustomDump
+internal import Foundation
+internal import Testing
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -61,6 +59,34 @@ struct ColorSpaceTests {
         #expect(redMatches)
         #expect(alphaMatches)
         #expect(rejectsInvalid)
+    }
+
+    @Test
+    func neutralColorCanAcquireHueAndChroma() throws {
+        let neutral = PerceptualColor(oklchLightness: 0.6, chroma: 0, hue: nil, alpha: 0.75)
+        let colored = neutral.withOKLCH(chroma: { _ in 0.08 }, hue: { _ in 120 }, in: .sRGB)
+        let hue = try #require(colored.oklch.hue)
+
+        #expect(abs(hue - 120) < 1e-3)
+        #expect(abs(colored.oklch.chroma - 0.08) < 1e-5)
+        #expect(colored.alpha == neutral.alpha)
+        #expect(colored.withOKLCH(chroma: { _ in 0 }).oklch.hue == nil)
+        #expect(colored.withOKLCH(hue: { _ in nil }).oklch.hue == nil)
+    }
+
+    @Test
+    func unconstrainedHueInterpolationPreservesExplicitTurns() throws {
+        let hue = try #require(interpolateHue(-30, 690, ratio: 0.25, mode: .unconstrained))
+        #expect(abs(hue - 150) < 1e-8)
+    }
+
+    @Test
+    func linearSRGBRelativeLuminanceUsesWCAGWeights() {
+        #expect(abs(PerceptualColor.relativeLuminance(linearSRGB: SIMD3(1, 0, 0)) - 0.2126) < 1e-9)
+        #expect(abs(PerceptualColor.relativeLuminance(linearSRGB: SIMD3(0, 1, 0)) - 0.7152) < 1e-9)
+        #expect(abs(PerceptualColor.relativeLuminance(linearSRGB: SIMD3(0, 0, 1)) - 0.0722) < 1e-9)
+        #expect(PerceptualColor.prefersLightForeground(linearSRGB: SIMD3(repeating: 0.178)))
+        #expect(!PerceptualColor.prefersLightForeground(linearSRGB: SIMD3(repeating: 0.180)))
     }
 
     @Test(arguments: ColorGamut.allCases, [0.0, 29.2, 60.0, 109.8, 142.5, 195.0, 264.0, 328.0, 359.9])
@@ -160,6 +186,26 @@ struct ColorSpaceTests {
         #expect(glareReducesContrast)
     }
 
+    @Test(arguments: CAMModel.allCases)
+    func viewingConditionsPreserveSerializedShapeAndCorrelates(model: CAMModel) throws {
+        let original = ViewingConditions(
+            white: PerceptualColor(xyz: SIMD3(0.95, 1.0, 1.09)),
+            adapting: 40,
+            background: 0.2,
+            surround: 0.69,
+            glare: 0.025,
+            adaptation: .discounted,
+        )
+        let legacyJSON = Data(#"{"white":{"xyz":[0.95,1,1.09],"alpha":1},"adapting":40,"background":0.2,"surround":0.69,"glare":0.025,"adaptation":"discounted"}"#.utf8)
+        let legacy = try JSONDecoder().decode(ViewingConditions.self, from: legacyJSON)
+        let restored = try JSONDecoder().decode(ViewingConditions.self, from: JSONEncoder().encode(original))
+        let color = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.24, 0.56, 0.88))
+
+        #expect(Set([original, restored, legacy]).count == 1)
+        #expect(restored.correlates(of: color, model: model) == original.correlates(of: color, model: model))
+        #expect(legacy.correlates(of: color, model: model) == original.correlates(of: color, model: model))
+    }
+
     @Test
     func deficiencyDetectsRedGreenConfusionCoversAllModesAndSeparatesBlueAmberPairs() {
         let red = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.80, 0.14, 0.14))
@@ -171,23 +217,20 @@ struct ColorSpaceTests {
         let zeroAnomaly = ColorDeficiency.anomaly(cone: .m, severity: 0.0).simulate(red)
         let fullTritanomaly = ColorDeficiency.anomaly(cone: .s, severity: 1.0).simulate(blue)
         let mono = ColorDeficiency.monochromacy.simulate(amber)
-        let simulatedProtan = protan.simulate(red)
-        let daltonized = protan.daltonize(red)
+        let translucent = red.withAlpha(0.42)
         let redGreenConfused = ColorDeficiency.isConfusable(red, green, minimumDistance: 0.25)
         let blueAmberDistinct = !ColorDeficiency.isConfusable(blue, amber, minimumDistance: 0.05)
         let zeroMatchesOriginal = zeroAnomaly.deltaE(to: red, method: .ok) < 1e-6
         let tritanMatchesDichromacy = fullTritanomaly.deltaE(to: tritan.simulate(blue), method: .ok) < 1e-6
         let monoIsAchromatic = mono.oklch.chroma <= 1e-5 && abs(mono.luminance - amber.luminance) < 1e-6
-        let simulatedValid = simulatedProtan.alpha == 1.0
-        let daltonizedValid = daltonized.alpha == 1.0
 
         #expect(redGreenConfused)
         #expect(blueAmberDistinct)
         #expect(zeroMatchesOriginal)
         #expect(tritanMatchesDichromacy)
         #expect(monoIsAchromatic)
-        #expect(simulatedValid)
-        #expect(daltonizedValid)
+        #expect(protan.simulate(translucent).alpha == translucent.alpha)
+        #expect(protan.daltonize(translucent).alpha == translucent.alpha)
     }
 
     @Test
@@ -217,16 +260,16 @@ struct ColorSpaceTests {
         let midCloseToAvg = (mid.flatMap { center in avg.map { average in center.deltaE(to: average) < 0.05 } }) == true
         let cgCreated = cg != nil
 
-        gradient[id: firstID] = ColorGradient.Stop(color: mint, location: 0.25, id: firstID)
-        let updatedLocation = gradient[id: firstID]?.location == 0.25
+        let first = try #require(gradient[id: firstID])
+        gradient[id: firstID] = first.withColor(mint).withLocation(0.25)
+        let updated = try #require(gradient[id: firstID])
+        #expect(updated.id == firstID)
+        #expect(updated.color == mint)
+        #expect(updated.location == 0.25)
+        #expect(updated.withLocation(-1).location == 0)
+        #expect(updated.withLocation(2).location == 1)
         gradient[id: firstID] = nil
         let removedStop = gradient[id: firstID] == nil && gradient.stops.count == 1
-        let mismatchedMesh = ColorGradient(
-            stops: [.init(color: blue, location: 0.0)],
-            geometry: .mesh(rows: 2, columns: 2, points: [.init(position: .zero, color: blue)]),
-        )
-        _ = mismatchedMesh.shapeStyle()
-
         expectNoDifference(
             decoded,
             ColorGradient(stops: [.init(color: blue, location: 0.0, id: firstID), .init(color: coral, location: 1.0, id: secondID)], geometry: .linear(angleDegrees: 45), interpolation: .oklab),
@@ -237,7 +280,32 @@ struct ColorSpaceTests {
         #expect(endMatches)
         #expect(midCloseToAvg)
         #expect(cgCreated)
-        #expect(updatedLocation)
         #expect(removedStop)
+    }
+
+    @Test
+    func meshGridValidatesDimensionsPointCountAndDecoding() throws {
+        let grid = try #require(MeshGrid.uniform(rows: 3, columns: 2, color: .white))
+        #expect(
+            grid.points.map(\.position) == [
+                SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 0.5), SIMD2(1, 0.5), SIMD2(0, 1), SIMD2(1, 1),
+            ]
+        )
+        #expect(grid.points.allSatisfy { point in point.color == .white })
+        #expect(MeshGrid(rows: 1, columns: 6, points: grid.points) == nil)
+        #expect(MeshGrid(rows: 3, columns: 2, points: Array(grid.points.dropLast())) == nil)
+        #expect(MeshGrid(rows: Int.max, columns: 2, points: []) == nil)
+        #expect(MeshGrid.uniform(rows: Int.max, columns: 2, color: .white) == nil)
+        let decoded = try JSONDecoder().decode(MeshGrid.self, from: JSONEncoder().encode(grid))
+        #expect(decoded == grid)
+
+        let error = #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(MeshGrid.self, from: Data(#"{"rows":2,"columns":2,"points":[]}"#.utf8))
+        }
+        guard case .dataCorrupted(let context)? = error else {
+            Issue.record("Expected corrupt mesh geometry")
+            return
+        }
+        #expect(context.codingPath.last?.stringValue == "points")
     }
 }

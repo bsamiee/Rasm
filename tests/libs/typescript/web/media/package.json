@@ -1,0 +1,22 @@
+{
+    "name": "@rasm/test-web-media",
+    "private": true,
+    "description": "@rasm/web-media suites for assets, responsive renditions, metadata, ingest, and interactive views",
+    "type": "module",
+    "devDependencies": {
+        "@6over3/zeroperl-ts": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@napi-rs/canvas": "1.2.1",
+        "@rasm/web-media": "workspace:*",
+        "@types/node": "catalog:",
+        "@uswriting/exiftool": "catalog:",
+        "effect": "catalog:",
+        "thumbhash": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "vitestIsolate": true
+        }
+    }
+}

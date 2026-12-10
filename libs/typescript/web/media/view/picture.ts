@@ -43,8 +43,15 @@ const sourced = ({ image, src, sources }: Still) => {
         Array.isReadonlyArrayNonEmpty,
     ).pipe(Option.map((rungs) => [...rungs, original]));
     const hdr = Option.filter(Option.fromUndefinedOr(image.dynamicRange), MediaAsset.cases.video.fields.dynamicRange.guards.High).pipe(
-        Option.andThen(own),
-        Option.map((rungs) => ({ media: high, mime: image.mime, srcset: srcset(rungs) })),
+        Option.filter(() => Array.isReadonlyArrayNonEmpty(sources)),
+        Option.map(() => ({
+            media: high,
+            mime: image.mime,
+            srcset: own.pipe(
+                Option.getOrElse(() => [original]),
+                srcset,
+            ),
+        })),
     );
     const groups = Rendition.sources(Option.isSome(own) ? [...sources, original] : sources).map(({ mime, renditions }) => ({ media: undefined, mime, srcset: srcset(renditions) }));
     return {

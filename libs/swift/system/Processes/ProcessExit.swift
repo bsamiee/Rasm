@@ -1,7 +1,7 @@
-import Darwin
-@unsafe @preconcurrency import Dispatch
+internal import Darwin
+internal import Dispatch
 package import Subprocess
-import System
+internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -26,14 +26,15 @@ package enum ProcessExit: Equatable, Sendable {
     case statusWithheld(detail: [Detail])
     case unobserved(TerminationStatus?)
 
-    private static let reportingSignals: Set<TerminationStatus> = Set([SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGEMT, SIGFPE, SIGBUS, SIGSEGV, SIGSYS].map(TerminationStatus.signaled))
+    private static let reportingSignals: Set<TerminationStatus.Code> = [SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGEMT, SIGFPE, SIGBUS, SIGSEGV, SIGSYS]
 
     package var producesReport: Bool? {
         switch self {
-            case .exited(let status, let detail): detail.contains(.codeSigning) || Self.reportingSignals.contains(status)
+            case .exited(.exited, let detail): detail.contains(.codeSigning)
+            case .exited(.signaled(let signal), let detail): detail.contains(.codeSigning) || Self.reportingSignals.contains(signal)
             case .statusWithheld(let detail) where detail.contains(.codeSigning): true
             case .unobserved(.some(.exited)): false
-            case .unobserved(let status?) where Self.reportingSignals.contains(status): true
+            case .unobserved(.some(.signaled(let signal))) where Self.reportingSignals.contains(signal): true
             case .statusWithheld, .unobserved: nil
         }
     }
@@ -42,71 +43,70 @@ package enum ProcessExit: Equatable, Sendable {
 extension ProcessExit {
     // --- [OBSERVATION]
 
+    private enum StatusAccess: Sendable {
+        case available
+        case withheld
+    }
+
     static func watch(_ process: ProcessInstance) -> AsyncStream<Result<Self, Errno>> {
         let (exits, exit) = AsyncStream<Result<Self, Errno>>.makeStream()
         let notes: UInt32 = NOTE_EXIT | UInt32(NOTE_EXIT_DETAIL)
-        let watched = Result { () throws(Errno) -> (queue: FileDescriptor, status: Bool) in
+        do throws(Errno) {
+            let (queue, access): (FileDescriptor, StatusAccess)
             do throws(Errno) {
-                return (try kqueueWatch(process.pid, notes: notes | UInt32(NOTE_EXITSTATUS), flags: EV_ONESHOT), true)
+                (queue, access) = (try kqueueWatch(process.pid, notes: notes | UInt32(NOTE_EXITSTATUS), flags: EV_ONESHOT), .available)
             } catch  where error == .permissionDenied {
-                return (try kqueueWatch(process.pid, notes: notes, flags: EV_ONESHOT), false)
+                (queue, access) = (try kqueueWatch(process.pid, notes: notes, flags: EV_ONESHOT), .withheld)
             }
-        }
-        switch watched {
-            case .success(let (queue, status)):
-                let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global())
-                source.setCancelHandler { _ = Darwin.close(queue.rawValue) }
-                source.setRegistrationHandler {
-                    guard process.hasExited else { return }
-                    deliverExit(from: queue, status: status, to: exit)
-                    source.cancel()
+            let source = DispatchSource.makeReadSource(fileDescriptor: queue.rawValue, queue: .global())
+            source.setCancelHandler { _ = Darwin.close(queue.rawValue) }
+            source.setRegistrationHandler {
+                guard process.hasExited else { return }
+                deliverExit(from: queue, access: access, to: exit)
+            }
+            source.setEventHandler { deliverExit(from: queue, access: access, to: exit) }
+            exit.onTermination = { _ in source.cancel() }
+            source.activate()
+        } catch  where error == .noSuchProcess {
+            var info = unsafe siginfo_t()
+            let waited: Int32 = unsafe waitid(P_PID, id_t(process.pid), &info, WEXITED | WNOHANG | WNOWAIT)
+            let ended: TerminationStatus? =
+                switch (waited, unsafe info.si_pid, unsafe info.si_code) {
+                    case (0, process.pid, CLD_EXITED): .exited(unsafe info.si_status)
+                    case (0, process.pid, CLD_KILLED), (0, process.pid, CLD_DUMPED): .signaled(unsafe info.si_status)
+                    default: nil
                 }
-                source.setEventHandler {
-                    deliverExit(from: queue, status: status, to: exit)
-                    source.cancel()
-                }
-                exit.onTermination = { _ in source.cancel() }
-                source.activate()
-            case .failure(let error) where error == .noSuchProcess:
-                var info = unsafe siginfo_t()
-                let waited: Int32 = unsafe waitid(P_PID, id_t(process.pid), &info, WEXITED | WNOHANG | WNOWAIT)
-                let ended: TerminationStatus = unsafe info.si_code == CLD_EXITED ? .exited(info.si_status) : .signaled(info.si_status)
-                exit.yield(.success(.unobserved(unsafe waited == 0 && info.si_pid == process.pid ? ended : nil)))
-                exit.finish()
-            case .failure(let error):
-                exit.yield(.failure(error))
-                exit.finish()
+            exit.yield(.success(.unobserved(ended)))
+            exit.finish()
+        } catch {
+            exit.yield(.failure(error))
+            exit.finish()
         }
         return exits
     }
 
-    private static func deliverExit(from queue: FileDescriptor, status: Bool, to exit: AsyncStream<Result<Self, Errno>>.Continuation) {
+    private static func deliverExit(from queue: FileDescriptor, access: StatusAccess, to exit: AsyncStream<Result<Self, Errno>>.Continuation) {
         exit.yield(
             Result { () throws(Errno) -> Self in
                 guard let data = try readEvent(from: queue) else { return .unobserved(nil) }
                 let detail: [Detail] = Detail.all(in: data)
-                let ended: TerminationStatus = data & _WSTOPPED == 0 ? .exited(data >> 8 & 0xff) : .signaled(data & _WSTOPPED)
-                return status ? .exited(ended, detail: detail) : .statusWithheld(detail: detail)
+                return switch access {
+                    case .available: .exited(data & _WSTOPPED == 0 ? .exited(data >> 8 & 0xff) : .signaled(data & _WSTOPPED), detail: detail)
+                    case .withheld: .statusWithheld(detail: detail)
+                }
             }
         )
         exit.finish()
     }
 
     private static func kqueueWatch(_ pid: pid_t, notes: UInt32, flags: Int32) throws(Errno) -> FileDescriptor {
-        let raw = kqueue()
-        guard raw >= 0 else { throw Errno(rawValue: errno) }
-        guard fcntl(raw, F_SETFD, FD_CLOEXEC) == 0 else {
-            let error = Errno(rawValue: errno)
-            _ = Darwin.close(raw)
-            throw error
-        }
+        let descriptor = kqueue()
+        guard descriptor >= 0 else { throw Errno(rawValue: errno) }
+        let owner = OwnedDescriptor(descriptor)
+        try owner.setCloseOnExec()
         var change = unsafe kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | flags), fflags: notes, data: 0, udata: nil)
-        guard unsafe kevent(raw, &change, 1, nil, 0, nil) == 0 else {
-            let error = Errno(rawValue: errno)
-            _ = Darwin.close(raw)
-            throw error
-        }
-        return FileDescriptor(rawValue: raw)
+        guard unsafe kevent(descriptor, &change, 1, nil, 0, nil) == 0 else { throw Errno(rawValue: errno) }
+        return owner.take()
     }
 
     private static func readEvent(from queue: FileDescriptor) throws(Errno) -> Int32? {

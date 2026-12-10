@@ -235,7 +235,6 @@ public struct NoticeBanner: View {
             .font(theme.typography.heading)
             .foregroundStyle(theme.colors.primary)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel(Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module))
             .accessibilityAddTraits(.isHeader)
             .accessibilityFocused($accessibilityFocus, equals: .heading)
@@ -245,7 +244,7 @@ public struct NoticeBanner: View {
                 Spacer(minLength: 0)
                 dismissButton
             }
-            titleView
+            titleView.frame(maxWidth: .infinity, alignment: .leading)
         }
 
         return Group {
@@ -256,6 +255,8 @@ public struct NoticeBanner: View {
                     HStack(alignment: .top, spacing: theme.spacing.item) {
                         icon
                         titleView
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         dismissButton
                     }
                     stacked
@@ -264,7 +265,7 @@ public struct NoticeBanner: View {
         }
     }
 
-    @ViewBuilder
+    @ContentBuilder
     private var actionButton: some View {
         if let action = notice.action {
             Button {
@@ -288,7 +289,7 @@ public struct NoticeBanner: View {
         }
     }
 
-    @ViewBuilder
+    @ContentBuilder
     private var dismissButton: some View {
         if let dismissAction {
             Button(.dismiss, systemImage: "xmark", action: dismissAction)

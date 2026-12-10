@@ -104,7 +104,7 @@ extension ApplicationSession {
                     let point: CGPoint =
                         if let at {
                             CGPoint(x: at.x, y: at.y)
-                        } else if let cursor = CursorController(connection: self.connection).currentCursor()?.location {
+                        } else if let cursor = CursorController(connection: self.connection).cursorLocation() {
                             cursor
                         } else {
                             throw AutomationError(subject: "pointer location", reason: .absent)
@@ -129,7 +129,7 @@ extension ApplicationSession {
             let held = ActionStep.HeldContacts()
             let catalog = WindowCatalog(connection: connection)
             let popUps = { () throws(AutomationError) -> [CGWindowID] in
-                let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionOnScreenOnly, of: process.pid, catalog: catalog)
+                let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog, of: process.pid)
                 return rows.filter { row in row.layer >= CGWindowLevelForKey(.popUpMenuWindow) }.map(\.number)
             }
             let executeStep = {

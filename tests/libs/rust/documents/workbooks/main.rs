@@ -14,6 +14,8 @@ enum Failure {
     Umya(#[from] umya_spreadsheet::XlsxError),
     #[error(transparent)]
     Crypto(#[from] msoffice_crypto::Error),
+    #[error(transparent)]
+    Index(#[from] core::num::TryFromIntError),
     #[error("missing expected {0}")]
     Missing(&'static str),
 }

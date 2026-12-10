@@ -1,7 +1,7 @@
-import CustomDump
-import Interaction
-import SwiftUI
-import Testing
+internal import CustomDump
+internal import Interaction
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,6 +28,24 @@ struct ScrubbingTests {
         let unbounded = try #require(NumericScale(bounds: .unbounded, step: 5, snaps: true))
         expectNoDifference(unbounded.advance(10, steps: 2, scaleMultiplier: 10), 110)
         expectNoDifference(unbounded.dragged(from: 10, by: 2.6), 25)
+
+        let fine = ScrubPrecision.fine.multiplier
+        expectNoDifference(bounded.advance(2, steps: 1, scaleMultiplier: fine), 2.1)
+        expectNoDifference(bounded.advance(2, steps: -1, scaleMultiplier: fine), 1.9)
+        expectNoDifference(bounded.advance(2.125, steps: 10, scaleMultiplier: fine), 3.125)
+        expectNoDifference(bounded.advance(9.95, steps: 1, scaleMultiplier: fine), 10)
+        expectNoDifference(bounded.advance(-9.95, steps: -1, scaleMultiplier: fine), -10)
+        expectNoDifference(bounded.advance(2.1, steps: 1), 3)
+        expectNoDifference(bounded.advance(2.1, steps: -1), 2)
+        expectNoDifference(unbounded.advance(10, steps: 1, scaleMultiplier: fine), 10.5)
+        expectNoDifference(unbounded.advance(10, steps: 1, scaleMultiplier: -fine), 9.5)
+        expectNoDifference(unbounded.advance(10.5, steps: 1), 15)
+
+        expectNoDifference(bounded.dragged(from: 2, by: 0.2, precision: .fine), 2.2)
+        expectNoDifference(bounded.dragged(from: 2, by: 0.2), 2)
+        let wheel = try #require(unbounded.scrolled(value: 10, cursor: 12, by: 0.1, isPrecise: true, precision: .fine))
+        expectNoDifference(wheel.value, 10.5)
+        expectNoDifference(wheel.cursor, 10.5)
     }
 
     @Test

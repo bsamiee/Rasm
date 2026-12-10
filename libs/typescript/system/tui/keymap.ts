@@ -120,6 +120,17 @@ class KeyMap extends Context.Service<
                         registerEnabledFields(keymap),
                         keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => holds(value), subscribe: (onChange) => registry.subscribe(stack, onChange) }) }),
                         keymap.registerBindingFields({ typing: (value, context) => Option.liftPredicate(value, (held) => held !== true).pipe(Option.match({ onNone: Function.constVoid, onSome: () => context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe }) })) }),
+                        keymap.appendBindingTransformer((binding, context) =>
+                            Option.liftPredicate(binding, (held) => held['typing'] === true).pipe(
+                                Option.match({
+                                    onNone: Function.constVoid,
+                                    onSome: (held) => {
+                                        context.skipOriginal();
+                                        context.add({ ...held, typing: !held.sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name))) });
+                                    },
+                                }),
+                            ),
+                        ),
                         keymap.intercept('key:after', ({ handled, focused, consume }) => {
                             Option.liftPredicate(consume, () => !handled && focused === null && !holds(Option.none())).pipe(
                                 Option.match({
@@ -150,7 +161,7 @@ class KeyMap extends Context.Service<
                             bindings: rows.flatMap(({ keys, desc, command, run }) =>
                                 keys.map((key) => ({
                                     key,
-                                    typing: !keymap.parseKeySequence(key).every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name))),
+                                    typing: true,
                                     cmd: command.pipe(
                                         Option.map(({ id }): string | (() => boolean) => id),
                                         Option.getOrElse(() => run),

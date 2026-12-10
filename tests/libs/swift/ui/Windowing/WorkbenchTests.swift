@@ -1,9 +1,9 @@
-import AppKit
-import Foundation
-import OrderedCollections
-import SwiftUI
-import Testing
-@testable import Windowing
+internal import AppKit
+internal import Foundation
+internal import OrderedCollections
+internal import SwiftUI
+internal import Testing
+@testable internal import Windowing
 
 @Suite("Windowing Workbench")
 struct WorkbenchTests {
@@ -30,8 +30,8 @@ struct WorkbenchTests {
         let totalAreaUnit = abs(totalArea - 1) < 0.001
         #expect(totalAreaUnit)
         if let frameA = frames["A"], let frameB = frames["B"], let frameC = frames["C"] {
-            let widthAOk = abs(frameA.width - 1.0 / 3.0) < 0.01
-            let widthBOk = abs(frameB.width - 2.0 / 3.0) < 0.01
+            let widthAOk = abs(frameA.width - 0.5) < 0.01
+            let widthBOk = abs(frameB.width - 0.5) < 0.01
             let heightCOk = abs(frameC.height - 0.5) < 0.01
             #expect(widthAOk)
             #expect(widthBOk)
@@ -39,8 +39,17 @@ struct WorkbenchTests {
         } else {
             Issue.record("Expected normalized frames for all three panes")
         }
+        let horizontal = SplitTree(pane: "A")
+            .inserting("B", relativeTo: "A", placement: .trailing)
+            .inserting("C", relativeTo: "B", placement: .trailing)
+            .equalized()
+        #expect(horizontal.normalizedFrames().values.allSatisfy { frame in abs(frame.width - 1.0 / 3.0) < 0.01 })
 
         let zoomed = equalized.settingZoom("B")
+        #expect(tree.hasSameTopology(as: equalized))
+        #expect(!equalized.hasSameTopology(as: zoomed))
+        #expect(!equalized.hasSameTopology(as: equalized.swapping("A", with: "B")))
+        #expect(!equalized.hasSameTopology(as: equalized.removing("C")))
         let zoomedFrames = zoomed.normalizedFrames()
         let singleZoomedFrame = zoomedFrames.count == 1
         let zoomedUnitBounds = zoomedFrames["B"] == SplitTree<String>.unitBounds
@@ -75,6 +84,13 @@ struct WorkbenchTests {
         #expect(upNeighbor)
         #expect(leftNeighbor)
         #expect(noLeftNeighbor)
+
+        let offsetTree = SplitTree(pane: "topLeft")
+            .inserting("diagonal", relativeTo: "topLeft", placement: .trailing)
+            .inserting("origin", relativeTo: "topLeft", placement: .bottom, ratio: 0.4)
+            .inserting("bottomLeft", relativeTo: "origin", placement: .bottom, ratio: 0.1)
+            .inserting("overlapping", relativeTo: "diagonal", placement: .bottom, ratio: 0.4)
+        #expect(offsetTree.neighbor(of: "origin", direction: .right) == "overlapping")
     }
 
     @Test
@@ -113,7 +129,7 @@ struct WorkbenchTests {
 
     @MainActor
     @Test
-    func workbenchControllerRetainsLiveHostsWithoutLeakingStacksAndHonorsHooks() async {
+    func workbenchControllerRetainsLiveHostsWithoutLeakingStacksAndHonorsHooks() async throws {
         let initialTree = SplitTree(pane: "alpha").inserting("beta", relativeTo: "alpha", placement: .trailing)
         let controller = WorkbenchSplitViewController(tree: initialTree) { paneID in
             Text(paneID)
@@ -159,7 +175,15 @@ struct WorkbenchTests {
             .inserting("beta", relativeTo: "alpha", placement: .trailing, ratio: 0.75)
             .inserting("gamma", relativeTo: "beta", placement: .bottom, ratio: 0.25)
         controller.applyTree(asymmetric)
+        let rootController = try #require(controller.children.first as? NSSplitViewController)
+        guard case .split(let split) = asymmetric.root else {
+            Issue.record("Expected a root split")
+            return
+        }
+        controller.applyTree(asymmetric.resizing(splitID: split.id, ratio: 0.6))
+        #expect(controller.children.first === rootController)
         controller.equalizeSplitSizes(animated: false)
+        #expect(controller.children.first === rootController)
         let emittedFrameCount = emittedTree?.normalizedFrames().count == 3
         #expect(emittedFrameCount)
         #expect(!WorkbenchStrings.loading.isEmpty)

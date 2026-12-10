@@ -7,47 +7,104 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Peer } from '@rasm/rpc/transport/peer';
+import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { Array, Cause, Context, Deferred, Effect, Function, flow, Layer, MutableRef, Option, Record, Schema, type Scope, Stream, Struct } from 'effect';
+import fs from 'adobe:fs';
+import uxp from 'adobe:uxp';
+import { Array, Cause, Context, Deferred, Effect, flow, Layer, Option, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
+import sharp from 'sharp';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ORIGIN = 'http://suite.test';
-const DIALOGS = Record.fromIterableWith(['alert', 'confirm', 'prompt'], (name) => [
-    name,
-    () => {
-        throw new Error(`host ${name}`);
-    },
-]);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const native = vi.hoisted(() => ({
+    applicationPath: '/Applications/Adobe Photoshop 2026/Adobe Photoshop.app',
+    stat: vi.fn<(path: string) => unknown>(),
+    read: vi.fn<(path: string) => Uint8Array>(),
+    create: vi.fn<(name: string, options: { readonly overwrite: boolean }) => Promise<{ readonly nativePath: string; readonly delete: () => Promise<void> }>>(),
+}));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const hostLayer = UxpHost.layer({ fs, uxp });
+const stat = (configure: (mock: typeof native.stat) => void) =>
+    Effect.acquireRelease(
+        Effect.sync(() => configure(native.stat)),
+        () =>
+            Effect.sync(() => {
+                native.stat.mockReset();
+            }),
+    );
+const renderStorage = () =>
+    Effect.acquireRelease(
+        Effect.sync(() => {
+            const files = new Map<string, Uint8Array>();
+            native.create.mockImplementation((name, options) => {
+                assert.isTrue(options.overwrite);
+                const nativePath = `/fixture/temp/${name}`;
+                files.set(nativePath, new Uint8Array());
+                return Promise.resolve({
+                    nativePath,
+                    delete: () => {
+                        files.delete(nativePath);
+                        return Promise.resolve();
+                    },
+                });
+            });
+            native.read.mockImplementation((path) => {
+                const stored = files.get(path);
+                assert.isDefined(stored);
+                return stored;
+            });
+            native.stat.mockImplementation((path) => {
+                assert.isTrue(files.has(path));
+                return {};
+            });
+            return files;
+        }),
+        () =>
+            Effect.sync(() => {
+                native.stat.mockReset();
+                native.read.mockReset();
+                native.create.mockReset();
+            }),
+    );
 const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs)), UxpPeer.listener(ORIGIN)).pipe(Effect.provide(RpcSerialization.layerJson));
 const firstClient = (links: Effect.Success<typeof linked>) => links.peers.pipe(Effect.flatMap(flow(Array.head, Effect.fromOption)), Effect.map(Struct.get('client')));
 const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, ObjectModelError, Scope.Scope>, ended: Stream.Stream<never, ObjectModelError>) {
-    const [ready, host, seen, subscribed] = [yield* Deferred.make<Effect.Success<typeof linked>>(), { level: 'interactive' }, MutableRef.make<readonly string[]>([]), yield* Deferred.make<void>()];
+    const [ready, fixture] = yield* Effect.all([Deferred.make<Effect.Success<typeof linked>>(), UxpHostFixture.makePeerHost()]);
+    const { host, observe, seen } = fixture;
     const routes = Effect.flatMap(linked, (listened) => Deferred.succeed(ready, listened)).pipe(Layer.effectDiscard);
     const { address } = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
     assertTrue(NetAddress.isInetAddress(address), 'UXP peer listener must bind to IP address');
     const links = yield* Deferred.await(ready);
-    const observed = Effect.sync(() => {
-        MutableRef.update(seen, Array.append(host.level));
-        return host.level;
-    });
     const sockets = Effect.map(Socket.WebSocketConstructor, (make) => (url: string) => make(Url.setHost(new URL(url), `127.0.0.1:${address.port}`).href, { headers: { origin: ORIGIN } })).pipe(Layer.effect(Socket.WebSocketConstructor), Layer.provide(layerWebSocketConstructor));
-    const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar({ current: Effect.map(observed, (id) => ({ id, label: id })), select: () => Effect.void, changes: Stream.never }));
+    const described = InterfaceDescription.serve({
+        describe: () => Effect.map(observe, (level) => InterfaceDescription.make({ containers: [], pointer: { tool: level } })),
+        operate: () => Effect.void,
+        pointer: observe.pipe(
+            Effect.map((tool) => ({ tool })),
+            Stream.fromEffect,
+        ),
+    });
     const link = UxpPlugin.dial({
         application: Effect.succeed('Suite Host'),
         group: UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs),
-        handlers: Layer.merge(UxpPeer.Evaluate.toLayer({ evaluate: () => Effect.map(observed, (level) => ({ result: Option.some(level) })) }), described.handlers),
-        events: Stream.mergeAll([described.pointer, Stream.onStart(Stream.never, Deferred.succeed(subscribed, undefined)), ended], { concurrency: 'unbounded' }),
+        handlers: Layer.merge(
+            UxpPeer.Evaluate.layer(() => Effect.asSome(observe)),
+            described.handlers,
+        ),
+        events: Stream.mergeAll([described.pointer, ended], { concurrency: 'unbounded' }),
         dialogs: dialogs(host),
     });
     yield* Layer.build(link.pipe(Layer.provide(Layer.merge(Layer.succeed(UxpPlugin)({ id: 'app.rasm.suite', host: { app: 'ID' }, requiredPermissions: { network: { domains: ['https://example.com', 'ws://localhost:7490'] } } }), sockets))));
@@ -55,15 +112,20 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     return {
         links,
         host,
-        seen: Effect.sync(() => MutableRef.get(seen)),
-        subscribed: Deferred.await(subscribed).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('events subscription reached no host events of suite plugin within 20 seconds') })),
+        seen,
     };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-vi.mock(import('adobe:uxp'), () => ({}));
-vi.mock(import('adobe:fs'), () => ({}));
+vi.mock<unknown>(import('adobe:uxp'), () => ({
+    default: {
+        host: { applicationPath: native.applicationPath },
+        storage: { localFileSystem: { getTemporaryFolder: () => Promise.resolve({ nativePath: '/fixture/temp', createFile: native.create }) } },
+    },
+    entrypoints: {},
+}));
+vi.mock<unknown>(import('adobe:fs'), () => ({ default: { lstatSync: native.stat, readFileSync: native.read } }));
 
 it.effect('names the body line an error was built on when the body read its stack before throwing', () =>
     Effect.gen(function* () {
@@ -76,10 +138,8 @@ it.effect('names the body line an error was built on when the body read its stac
 it.effect(
     'decodes the host module require resolves by name through the given schema, and refuses a name it resolves none for',
     Effect.fnUntraced(function* () {
-        yield* Effect.sync(() => {
-            vi.stubGlobal('require', (module: string) => Record.get(Record.fromEntries([['indesign', { app: { version: '21.2' } }]]), module).pipe(Option.getOrThrowWith(Function.constant(new Error(`Cannot find module '${module}'`)))));
-        });
-        const [loaded, refused] = yield* Effect.all([UxpHost.require('indesign', Schema.Struct({ app: Schema.Struct({ version: Schema.String }) })), Effect.flip(UxpHost.require('photoshop', Schema.Never))]);
+        yield* UxpHostFixture.stubHostRequire({ indesign: { app: { version: '21.2' } } });
+        const [loaded, refused] = yield* Effect.all([UxpHost.require('indesign', Schema.Struct({ app: Schema.Struct({ version: Schema.String }) })), Effect.flip(UxpHost.require('photoshop', Schema.String))]);
         assert.instanceOf(refused, ObjectModelError);
         assert.deepStrictEqual([loaded, refused.reason, refused.subject], [{ app: { version: '21.2' } }, { _tag: 'Refused' }, "require('photoshop')"]);
     }),
@@ -110,27 +170,224 @@ it.effect('streams the arguments of each host listener call and removes the list
 );
 
 it.effect('answers alert with undefined, confirm with false, and prompt with null inside an evaluated body, reaching no host dialog', () =>
-    Effect.sync(() => {
-        Record.toEntries(DIALOGS).forEach(([name, raise]) => {
-            vi.stubGlobal(name, raise);
-        });
-    }).pipe(
+    UxpHostFixture.stubGlobals(UxpHostFixture.dialogTraps()).pipe(
         Effect.andThen(UxpHost.execute(new Containment({}, {}), UxpPeer.Evaluate.wrapBody("return Number(alert('saved') === undefined) + Number(confirm('replace?')) * 2 + Number(prompt('name', 'untitled') === null) * 4;", false))),
         Effect.map((result) => assert.deepStrictEqual(result, Option.some(5))),
     ),
 );
 
+it.each([
+    { stated: 'file:///Applications/Example.app/Contents/MacOS/Example', expected: 'file:///Applications/Example.app/' },
+    { stated: 'file:///Applications/Example.app', expected: 'file:///Applications/Example.app/' },
+    { stated: new URL('file:///opt/Adobe/Photoshop'), expected: 'file:///opt/Adobe/Photoshop/' },
+])('normalizes an application entry URL $stated to its bundle root', ({ stated, expected }) => {
+    const entry = Schema.decodeSync(UxpHost.Application)({ isEntry: true, url: stated });
+    assert.strictEqual(entry.url.href, expected);
+});
+
+it.effect(
+    'expresses the host application path as an escaped directory file URL',
+    Effect.fnUntraced(function* () {
+        const application = yield* UxpHost.application.pipe(Effect.provide(hostLayer));
+        assert.strictEqual(application.href, 'file:///Applications/Adobe%20Photoshop%202026/Adobe%20Photoshop.app/');
+    }),
+);
+
+it.effect.each([
+    {
+        label: 'false for the UXP missing-file error code -2',
+        configure: (mock: typeof native.stat) => {
+            mock.mockThrow(-2);
+        },
+        expected: false,
+    },
+    {
+        label: 'true when UXP can stat the requested path',
+        configure: (mock: typeof native.stat) => {
+            mock.mockImplementation((path) => {
+                assert.strictEqual(path, native.applicationPath);
+                return {};
+            });
+        },
+        expected: true,
+    },
+])(
+    'returns $label',
+    Effect.fnUntraced(function* ({ configure, expected }) {
+        yield* stat(configure);
+        assert.strictEqual(yield* UxpHost.exists(native.applicationPath).pipe(Effect.provide(hostLayer)), expected);
+    }),
+);
+
+it.effect(
+    'a non-missing stat failure remains a refused operation',
+    Effect.fnUntraced(function* () {
+        const denied = new Error('permission denied');
+        yield* stat((mock) => {
+            mock.mockThrow(denied);
+        });
+        const failure = yield* Effect.flip(UxpHost.exists(native.applicationPath).pipe(Effect.provide(hostLayer)));
+        assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Refused' }, `stat of ${native.applicationPath}`]);
+        assert.strictEqual(failure.cause, denied);
+    }),
+);
+
+it.effect(
+    'rejects evaluated code that is not a callable script and restores the stack hook',
+    Effect.fnUntraced(function* () {
+        const original: unknown = Reflect.get(Error, 'prepareStackTrace');
+        const invalid = yield* Effect.flip(UxpHost.evaluate({}, '42').pipe(Effect.scoped));
+        assert.deepStrictEqual([invalid.reason, invalid.subject, Reflect.get(Error, 'prepareStackTrace')], [{ _tag: 'Invalid' }, 'code evaluates to number, not a body function', original]);
+    }),
+);
+
+it.effect(
+    'runs an async body under the step wrapper, resolves object specifiers, and encodes undefined fields and non-finite numbers',
+    Effect.fnUntraced(function* () {
+        const root = { document: { title: 'Plan' } };
+        const result = yield* UxpHost.execute(new Containment(root, {}), "(async function () { return { title: resolve('/document').title, pages: [undefined, Infinity], missing: undefined }; })", (run) => UxpHost.preserve(root.document, { title: 'During' }).pipe(Effect.andThen(run), Effect.scoped));
+        assert.deepStrictEqual(result, Option.some({ title: 'During', pages: [null, null] }));
+        assert.strictEqual(root.document.title, 'Plan');
+    }),
+);
+
+it.effect(
+    'encodes an object resolved from containment as a portable reference',
+    Effect.fnUntraced(function* () {
+        const root = { document: { typename: 'Document', name: 'Plan' } };
+        const containment = new Containment(root, { document: Containment.kind({ property: (owner: typeof root) => owner.document }) });
+        const result = yield* UxpHost.execute(containment, "(function () { return resolve('/document'); })");
+        assert.deepStrictEqual(result, Option.some({ type: 'Document', specifier: '/document', name: 'Plan', valid: true }));
+    }),
+);
+
+it.effect(
+    'refuses a circular script result at its encoding boundary',
+    Effect.fnUntraced(function* () {
+        const failure = yield* Effect.flip(UxpHost.execute(new Containment({}, {}), '(function () { const self = {}; self.link = self; return self; })'));
+        assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Refused' }, 'result']);
+        assert.instanceOf(failure.cause, TypeError);
+    }),
+);
+
+it.effect(
+    'reports the source line when an asynchronous script rejects',
+    Effect.fnUntraced(function* () {
+        const failure = yield* Effect.flip(UxpHost.execute(new Containment({}, {}), "(async function body() {\n await Promise.resolve();\n throw new Error('late');\n})"));
+        assert.deepStrictEqual([failure.reason, failure.subject], [{ _tag: 'Thrown', line: Option.some(3) }, 'late']);
+    }),
+);
+
+it.effect(
+    'encodes a return of undefined as an absent result, not null',
+    Effect.fnUntraced(function* () {
+        const result = yield* UxpHost.execute(new Containment({}, {}), '(function () {})');
+        assert.deepStrictEqual(result, Option.none());
+    }),
+);
+
+it.effect(
+    'restores replaced preferences at scope exit after a body fails',
+    Effect.fnUntraced(function* () {
+        const prefs = { level: 'interactive', visible: true };
+        const failed = yield* Effect.flip(UxpHost.preserve(prefs, { level: 'silent' }).pipe(Effect.andThen(Effect.sync(() => assert.deepStrictEqual(prefs, { level: 'silent', visible: true }))), Effect.andThen(Effect.fail('cancelled')), Effect.scoped));
+        assert.strictEqual(failed, 'cancelled');
+        assert.deepStrictEqual(prefs, { level: 'interactive', visible: true });
+    }),
+);
+
+it.effect(
+    'rolls back preferences changed before a later setter refuses the replacement',
+    Effect.fnUntraced(function* () {
+        const prefs = {
+            level: 'interactive',
+            get visible() {
+                return true;
+            },
+            set visible(next: boolean) {
+                Option.liftPredicate(next, Boolean).pipe(Option.getOrThrowWith(() => new Error('locked')));
+            },
+        };
+        const failed = yield* Effect.flip(UxpHost.preserve(prefs, { level: 'silent', visible: false }).pipe(Effect.scoped));
+        assert.deepStrictEqual([failed.reason, failed.subject], [{ _tag: 'Refused' }, 'properties level, visible']);
+        assert.strictEqual(prefs.level, 'interactive');
+    }),
+);
+
+it.live(
+    'returns the bytes and dimensions of a written render, deleting the temporary file',
+    Effect.fnUntraced(function* () {
+        const files = yield* renderStorage();
+        const image = yield* Effect.promise(() =>
+            sharp({ create: { width: 5, height: 3, channels: 4, background: { r: 34, g: 56, b: 78, alpha: 1 } } })
+                .png()
+                .toBuffer(),
+        );
+        const rendered = yield* UxpHost.renderFile((file) =>
+            Effect.sync(() => {
+                assert.match(file.nativePath, /^\/fixture\/temp\/render-.+\.png$/u);
+                files.set(file.nativePath, image);
+            }),
+        ).pipe(Effect.provide(hostLayer));
+        assert.deepStrictEqual(rendered, { image: new Uint8Array(image), width: 5, height: 3 });
+        assert.strictEqual(files.size, 0);
+    }),
+);
+
+it.effect(
+    'deletes a temporary render even when the caller cannot write it',
+    Effect.fnUntraced(function* () {
+        const files = yield* renderStorage();
+        const failure = yield* Effect.flip(
+            UxpHost.renderFile((file) => {
+                assert.isTrue(files.has(file.nativePath));
+                return Effect.fail('cancelled');
+            }).pipe(Effect.provide(hostLayer)),
+        );
+        assert.strictEqual(failure, 'cancelled');
+        assert.strictEqual(files.size, 0);
+    }),
+);
+
+it.each([
+    { actual: 'Photoshop', expected: true },
+    { actual: 'Photoshop Beta', expected: false },
+    { actual: new URL('file:///Applications/Photoshop.app/'), expected: true },
+    { actual: new URL('file:///Applications/PhotoshopBeta.app/'), expected: false },
+])('matches an application by its exact name or bundle URL: $actual', ({ actual, expected }) => {
+    assert.strictEqual(UxpPeer.runsIn({ url: new URL('file:///Applications/Photoshop.app/'), name: 'Photoshop' })({ application: actual }), expected);
+});
+
+it.each([
+    { application: 'Photoshop', key: 'app.fixture in Photoshop' },
+    { application: new URL('file:///Applications/Photoshop.app/'), key: 'app.fixture in file:///Applications/Photoshop.app/' },
+])('identifies peer routing by application and plugin: $key', ({ application, key }) => {
+    const listener = UxpPeer.listener();
+    assert.strictEqual(listener.key(UxpPeer.make({ application, plugin: 'app.fixture' })), key);
+    assert.strictEqual(listener.path, '/link');
+    assert.deepStrictEqual(listener.origin.trustedOrigins, ['file://']);
+});
+
+it.each([
+    { body: '\n   \nconst title = "Plan";\nreturn title;', label: 'Run const title = "Plan";' },
+    { body: '\n \t', label: 'Run script' },
+])('labels a script by its first nonblank line: $label', ({ body, label }) => {
+    assert.strictEqual(UxpPeer.Evaluate.formatLabel(body), label);
+});
+
 it.live(
     'holds the host dialog suppression over each evaluate and describe it serves and restores the host level after each, the events subscription holding none',
     Effect.fnUntraced(function* () {
-        const { links, host, seen, subscribed } = yield* dialed((held) => UxpHost.preserve(held, { level: 'suppressed' }), Stream.never);
+        const { links, host, seen } = yield* dialed((held) => UxpHost.preserve(held, { level: 'suppressed' }), Stream.never);
         const client = yield* firstClient(links);
         const evaluated = yield* client.evaluate({ code: 'unused', label: 'Run probe' });
         const between = host.level;
-        yield* client.describe({});
-        yield* client.events().pipe(Stream.runDrain, Effect.forkScoped);
-        yield* subscribed;
-        assert.deepStrictEqual([evaluated, between, yield* seen, host.level, Array.map(yield* links.peers, Struct.get('requests'))], [{ result: Option.some('suppressed') }, 'interactive', ['suppressed', 'suppressed', 'interactive'], 'interactive', [new Set(['events', 'evaluate', 'describe', 'operate'])]]);
+        const described = yield* client.describe({});
+        const event = yield* client.events().pipe(Stream.runHead, Effect.timeout('5 seconds'));
+        assert.deepStrictEqual(evaluated, { result: Option.some('suppressed') });
+        assert.deepStrictEqual(described.pointer, { tool: 'suppressed' });
+        assert.deepStrictEqual(event, Option.some({ name: 'pointer', target: Option.none(), detail: Option.some({ tool: 'interactive' }) }));
+        assert.deepStrictEqual([between, yield* seen, host.level, Array.map(yield* links.peers, Struct.get('requests'))], ['interactive', ['suppressed', 'suppressed', 'interactive'], 'interactive', [new Set(['events', 'evaluate', 'describe', 'operate'])]]);
     }),
 );
 

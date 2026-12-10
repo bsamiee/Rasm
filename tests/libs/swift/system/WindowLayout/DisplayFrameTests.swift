@@ -1,8 +1,7 @@
-import CoreGraphics
-import CustomDump
-import Foundation
-import Testing
-import WindowLayout
+internal import CoreGraphics
+internal import CustomDump
+internal import Testing
+internal import WindowLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,5 +57,37 @@ struct DisplayFrameTests {
         let policy = PaddingPolicy(outer: PaddingInsets(top: 10, bottom: 10, left: 12, right: 12), externalBar: 20, windowGap: 8, ignoreNotch: false, minimumDiagonalInches: 14)
         let padded = notched.paddedBounds(using: policy, stageManagerStripWidth: 500)
         expectNoDifference(padded, CGRect(x: 262, y: 68, width: 1454, height: 1039))
+    }
+
+    @Test
+    func outerEdgeRoutingFollowsSourceRowNotAnUnrelatedExteriorDisplay() {
+        let upper = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let source = DisplayFrame(id: 2, bounds: CGRect(x: 0, y: 900, width: 500, height: 700))
+        let middle = DisplayFrame(id: 3, bounds: CGRect(x: 500, y: 1000, width: 900, height: 600))
+        let exterior = DisplayFrame(id: 4, bounds: CGRect(x: 1600, y: 1000, width: 800, height: 800))
+        let displays = [upper, exterior, source, middle]
+
+        #expect(DisplayFrame.outerEdgeDisplay(for: .maxXEdge, from: source.id, in: displays)?.id == exterior.id)
+        #expect(DisplayFrame.outerEdgeDisplay(for: .maxXEdge, from: upper.id, in: displays)?.id == upper.id)
+        #expect(DisplayFrame.outerEdgeDisplay(for: .minXEdge, from: exterior.id, in: displays)?.id == source.id)
+    }
+
+    @Test
+    func verticallyOverlappingMonitorsFormARowDespiteUnequalOrigins() {
+        let right = DisplayFrame(id: 1, bounds: CGRect(x: 1200, y: 0, width: 900, height: 900))
+        let left = DisplayFrame(id: 2, bounds: CGRect(x: 0, y: 240, width: 1200, height: 700))
+        let lower = DisplayFrame(id: 3, bounds: CGRect(x: 0, y: 940, width: 900, height: 700))
+
+        #expect(DisplayFrame.zOrdered([right, lower, left]).map(\.id) == [2, 1, 3])
+    }
+
+    @Test
+    func stackTargetPrefersMainDisplayWhenTheWindowIsEquallySplit() {
+        let main = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), isMain: true)
+        let other = DisplayFrame(id: 9, bounds: CGRect(x: 800, y: 0, width: 800, height: 600))
+        let frame = CGRect(x: 700, y: 100, width: 200, height: 100)
+
+        #expect(DisplayFrame.stackTarget(for: frame, in: [other, main])?.id == main.id)
+        #expect(DisplayFrame.stackTarget(for: frame, in: [main, other], minimumOverlapFraction: 0.4)?.id == main.id)
     }
 }

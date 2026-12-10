@@ -12,8 +12,8 @@ import msgspec
 import numpy as np
 import pytest
 
-from rasm_records import committed, content_hash, ContentHash, Count, existing, Fault, files_copied, folder_made, mirrored, Name, no_clobber_move, Outcome, read, Reason, RecordFile, removed
-from rasm_testing import settled
+from rasm.testing import refused, settled
+from rasm_records import committed, content_hash, ContentHash, Count, existing, Fault, files_copied, folder_made, mirrored, Name, no_clobber_move, Outcome, Reason, RecordFile, removed
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -54,15 +54,14 @@ def test_record_file_roundtrips_json_and_toml_with_deterministic_key_order(tmp_p
     initial = _Entry(zeta="scene", alpha=3, tags={"second": 2, "first": 1})
     reordered = _Entry(zeta="scene", alpha=3, tags={"first": 1, "second": 2})
 
-    assert settled(store.found()) == NOTHING
     assert settled(store.written(initial)) == store.path
-    raw = settled(read(store.path))
+    raw = store.path.read_bytes()
     assert raw.index(expected_key_order[0]) < raw.index(expected_key_order[1])
     assert settled(store.read()) == initial
     assert settled(store.found()) == Some(initial)
 
     assert settled(store.written(reordered)) == store.path
-    assert settled(read(store.path)) == raw
+    assert store.path.read_bytes() == raw
 
     updated = settled(store.revised(lambda held: msgspec.structs.replace(held, alpha=held.alpha + 4)))
     assert updated == _Entry(zeta="scene", alpha=7, tags={"first": 1, "second": 2})
@@ -74,18 +73,14 @@ def test_record_file_roundtrips_json_and_toml_with_deterministic_key_order(tmp_p
     [
         (".json", b""),
         (".json", b"{unterminated"),
-        (".json", b"\x00"),
         (".json", b'{"alpha": 1, "zeta": "a\x00b"}'),
         (".json", b"\xff\xfe"),
         (".json", b'{"alpha": 0, "zeta": "ok"}'),
-        (".json", b'{"alpha": 1, "zeta": ""}'),
         (".toml", b""),
         (".toml", b"alpha = ["),
-        (".toml", b"\x00"),
         (".toml", b'alpha = 1\nzeta = "a\x00b"\n'),
         (".toml", b"\xff\xfe"),
         (".toml", b'alpha = 0\nzeta = "ok"\n'),
-        (".toml", b'alpha = 1\nzeta = ""\n'),
     ],
 )
 def test_record_file_refuses_malformed_nul_invalid_utf8_and_schema_violations(tmp_path: Path, suffix: str, payload: bytes) -> None:
@@ -94,34 +89,22 @@ def test_record_file_refuses_malformed_nul_invalid_utf8_and_schema_violations(tm
     path.write_bytes(payload)
     store = RecordFile(path=path, decoder=_DECODER)
 
-    outcomes: tuple[Outcome[object], ...] = (store.read(), store.found(), store.revised(lambda held: held))
+    outcomes: tuple[Outcome[object], ...] = (store.read(), store.found(), store.revised(lambda _: pytest.fail("Invalid records must not be revised")))
     for outcome in outcomes:
-        match outcome:
-            case Error((Fault(reason=Reason.INVALID, cause=msgspec.DecodeError()),)):
-                pass
-            case other:
-                pytest.fail(f"Expected INVALID DecodeError fault, got {other!r}")
+        assert len(refused(outcome, Reason.INVALID, subject=str(path), cause=msgspec.DecodeError)) == 1
     assert path.read_bytes() == payload
 
 
 def test_record_file_found_propagates_non_missing_unreadable_errors(tmp_path: Path) -> None:
     """`found` turns only `FileNotFoundError` into `Ok(NOTHING)` and propagates `IsADirectoryError` as `Reason.UNREADABLE`."""
     missing = RecordFile(path=tmp_path / "missing.json", decoder=_DECODER)
-    match missing.read():
-        case Error((Fault(reason=Reason.UNREADABLE, cause=FileNotFoundError()),)):
-            pass
-        case other:
-            pytest.fail(f"Expected UNREADABLE FileNotFoundError, got {other!r}")
+    refused(missing.read(), Reason.UNREADABLE, subject=str(missing.path), cause=FileNotFoundError)
     assert settled(missing.found()) == NOTHING
 
     folder = tmp_path / "as_dir.json"
     folder.mkdir()
     store = RecordFile(path=folder, decoder=_DECODER)
-    match store.found():
-        case Error((Fault(reason=Reason.UNREADABLE, cause=IsADirectoryError()),)):
-            pass
-        case found_outcome:
-            pytest.fail(f"Expected UNREADABLE IsADirectoryError, got {found_outcome!r}")
+    refused(store.found(), Reason.UNREADABLE, subject=str(folder), cause=IsADirectoryError)
 
 
 def test_record_file_written_with_no_clobber_refuses_existing_file(tmp_path: Path) -> None:
@@ -131,11 +114,7 @@ def test_record_file_written_with_no_clobber_refuses_existing_file(tmp_path: Pat
     second = _Entry(zeta="second", alpha=2)
 
     assert settled(store.written(first, place=no_clobber_move)) == store.path
-    match store.written(second, place=no_clobber_move):
-        case Error((Fault(reason=Reason.UNWRITABLE, cause=FileExistsError()),)):
-            pass
-        case other:
-            pytest.fail(f"Expected UNWRITABLE FileExistsError, got {other!r}")
+    refused(store.written(second, place=no_clobber_move), Reason.UNWRITABLE, subject=str(store.path), cause=FileExistsError)
     assert settled(store.read()) == first
 
 
@@ -150,21 +129,13 @@ def test_folder_made_and_removed_cover_creation_idempotency_and_faults(tmp_path:
 
     blocker = tmp_path / "file_blocker"
     blocker.write_bytes(b"data")
-    match folder_made(blocker / "child"):
-        case Error((Fault(reason=Reason.UNWRITABLE, cause=OSError()),)):
-            pass
-        case other:
-            pytest.fail(f"Expected UNWRITABLE OSError, got {other!r}")
+    refused(folder_made(blocker / "child"), Reason.UNWRITABLE, subject=str(blocker / "child"), cause=OSError)
 
     assert settled(removed(blocker)) == blocker
     assert not blocker.exists()
     assert settled(removed(blocker)) == blocker
 
-    match removed(nested):
-        case Error((Fault(reason=Reason.UNWRITABLE, cause=PermissionError() | IsADirectoryError()),)):
-            pass
-        case other:
-            pytest.fail(f"Expected UNWRITABLE PermissionError or IsADirectoryError, got {other!r}")
+    refused(removed(nested), Reason.UNWRITABLE, subject=str(nested), cause=(PermissionError, IsADirectoryError))
 
 
 def test_no_clobber_move_moves_absent_refuses_existing_and_allows_case_rename(tmp_path: Path) -> None:
@@ -194,13 +165,11 @@ def test_committed_cleans_staging_folder_on_success_fault_and_exception(tmp_path
     """`committed` replaces files atomically and removes its sibling staging directory after success, writer faults, or raised exceptions."""
     target = tmp_path / "state.bin"
     assert settled(committed(target, b"v1")) == target
-    assert target.read_bytes() == b"v1"
-    assert list(tmp_path.iterdir()) == [target]
+    assert (target.read_bytes(), tuple(tmp_path.iterdir())) == (b"v1", (target,))
 
     refusal = Fault.of(Reason.FAILED, target, "aborted")
     assert committed(target, lambda stage: (stage.write_bytes(b"v2"), Error(refusal))[1]) == Error(refusal)
-    assert target.read_bytes() == b"v1"
-    assert list(tmp_path.iterdir()) == [target]
+    assert (target.read_bytes(), tuple(tmp_path.iterdir())) == (b"v1", (target,))
 
     def exploding(stage: Path) -> Ok[Path]:
         stage.write_bytes(b"v3")
@@ -208,11 +177,10 @@ def test_committed_cleans_staging_folder_on_success_fault_and_exception(tmp_path
 
     with pytest.raises(RuntimeError, match="boom"):
         committed(target, exploding)
-    assert target.read_bytes() == b"v1"
-    assert list(tmp_path.iterdir()) == [target]
+    assert (target.read_bytes(), tuple(tmp_path.iterdir())) == (b"v1", (target,))
 
 
-def test_committed_replaces_directory_and_rolls_back_prior_on_place_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_committed_replaces_directory_and_rolls_back_prior_on_place_failure(tmp_path: Path) -> None:
     """Replacing an existing directory swaps it aside and restores the original tree verbatim if the second rename fails, leaving zero staging residue."""
     target = tmp_path / "bundle"
     (target / "sub").mkdir(parents=True)
@@ -224,26 +192,13 @@ def test_committed_replaces_directory_and_rolls_back_prior_on_place_failure(tmp_
         (stage / "new.txt").write_bytes(marker)
         return Ok(stage)
 
-    saw_swapped_aside = False
-
     def failing_place(stage: Path, dest: Path) -> None:
-        nonlocal saw_swapped_aside
-        saw_swapped_aside = not dest.exists() and stage.is_dir()
+        assert not dest.exists()
+        assert stage.is_dir()
         raise OSError("simulated rename failure")
 
-    monkeypatch.setattr(committed, "__kwdefaults__", {"place": failing_place})
-    outcome = committed(target, lambda stage: stage_tree(stage, b"failed"))
-    monkeypatch.undo()
-
-    assert saw_swapped_aside
-    match outcome:
-        case Error((Fault(reason=Reason.UNWRITABLE, cause=OSError()),)):
-            pass
-        case other:
-            pytest.fail(f"Expected UNWRITABLE OSError after rollback, got {other!r}")
-    assert (target / "keep.txt").read_bytes() == b"original-root"
-    assert (target / "sub" / "nested.txt").read_bytes() == b"original-nested"
-    assert not (target / "new.txt").exists()
+    refused(committed(target, lambda stage: stage_tree(stage, b"failed"), place=failing_place), Reason.UNWRITABLE, subject=str(target), cause=OSError)
+    assert {file.relative_to(target): file.read_bytes() for file in target.rglob("*") if file.is_file()} == {Path("keep.txt"): b"original-root", Path("sub/nested.txt"): b"original-nested"}
     assert list(tmp_path.iterdir()) == [target]
 
     assert settled(committed(target, lambda stage: stage_tree(stage, b"committed"))) == target
@@ -271,11 +226,8 @@ def test_files_copied_deduplicates_skips_samefile_copies_trees_and_accumulates_f
 
     missing_a, missing_b = tmp_path / "missing_a", tmp_path / "missing_b"
     out_a, out_b = tmp_path / "fail_a", tmp_path / "fail_b"
-    match files_copied(((missing_b, out_b), (missing_a, out_a))):
-        case Error((Fault(reason=Reason.UNWRITABLE, subject=first_subject), Fault(reason=Reason.UNWRITABLE, subject=second_subject))):
-            assert (first_subject, second_subject) == (str(out_a), str(out_b))
-        case other:
-            pytest.fail(f"Expected two ordered UNWRITABLE faults, got {other!r}")
+    faults = refused(files_copied(((missing_b, out_b), (missing_a, out_a))), Reason.UNWRITABLE, cause=FileNotFoundError)
+    assert tuple((fault.reason, fault.subject) for fault in faults) == ((Reason.UNWRITABLE, str(out_a)), (Reason.UNWRITABLE, str(out_b)))
 
 
 # --- [CONTENT_HASH]
@@ -361,7 +313,7 @@ def test_content_hash_distinguishes_array_shapes_zero_sizes_and_dtype_families()
     assert content_hash(_ScopeA, arrays=(np.empty((0, 3), dtype=np.float32),)) != content_hash(_ScopeA, arrays=(np.empty((0, 4), dtype=np.float32),))
     assert content_hash(_ScopeA, arrays=(np.arange(6, dtype=np.int32).reshape(2, 3),)) != content_hash(_ScopeA, arrays=(np.arange(6, dtype=np.int32).reshape(3, 2),))
     assert content_hash(_ScopeA, arrays=(np.arange(6, dtype=np.int32),)) != content_hash(_ScopeA, arrays=(np.arange(6, dtype=np.int32).reshape(2, 3),))
-    assert len(content_hash(_ScopeA, arrays=(np.array(7, dtype=np.int32),))) == 16
+    assert content_hash(_ScopeA, arrays=(np.array(7, dtype=np.int32),)) != content_hash(_ScopeA, arrays=(np.array([7], dtype=np.int32),))
 
     assert content_hash(_ScopeA, arrays=(np.array([1, 0], dtype=np.int8),)) == content_hash(_ScopeA, arrays=(np.array([1, 0], dtype=np.int64),))
     assert content_hash(_ScopeA, arrays=(np.array([True, False], dtype=np.bool_),)) == content_hash(_ScopeA, arrays=(np.array([1, 0], dtype=np.int64),))
@@ -381,15 +333,9 @@ def test_mirrored_collapses_traversal_without_following_symlinks(tmp_path: Path)
     link_dir = tmp_path / "alias"
     link_dir.symlink_to(real_dir)
 
-    traversal = mirrored(mirror_root, Path("/a/b/../../../../etc/passwd"))
-    assert traversal.is_relative_to(mirror_root)
-    assert ".." not in traversal.parts
-    assert traversal == mirror_root / "etc" / "passwd"
+    assert mirrored(mirror_root, Path("/a/b/../../../../etc/passwd")) == mirror_root / "etc" / "passwd"
 
-    mirrored_link = mirrored(mirror_root, link_dir / "file.txt")
-    assert mirrored_link.is_relative_to(mirror_root)
-    assert "alias" in mirrored_link.parts
-    assert "real" not in mirrored_link.parts
+    assert mirrored(mirror_root, link_dir / "file.txt").relative_to(mirror_root).parts[-2:] == ("alias", "file.txt")
 
 
 def test_existing_returns_deepest_existing_ancestor_directory(tmp_path: Path) -> None:

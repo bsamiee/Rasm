@@ -170,9 +170,9 @@ struct WindowHUDSurfacesTests {
 
     @Test
     func focusBorderStrategyAlignmentAndFunctionConstants() {
-        let fastRim = FocusBorderCapabilities(hasLayerRim: true, hasCAContext: true, hasWindowManagementOrdering: true)
-        let shapeOnly = FocusBorderCapabilities(hasLayerRim: false, hasCAContext: true, hasWindowManagementOrdering: false)
-        let shaderOnly = FocusBorderCapabilities(hasLayerRim: false, hasCAContext: false, hasWindowManagementOrdering: false)
+        let fastRim = FocusBorderCapabilities(hasLayerRim: true, hasCAContext: true)
+        let shapeOnly = FocusBorderCapabilities(hasLayerRim: false, hasCAContext: true)
+        let shaderOnly = FocusBorderCapabilities(hasLayerRim: false, hasCAContext: false)
 
         expectNoDifference(
             FocusBorderRenderStrategy.select(
@@ -433,11 +433,6 @@ struct WindowHUDSurfacesTests {
         let panel = ActiveGlassPanel.makePanel(forcesActiveGlassAppearance: true)
         #expect(panel.allowsKeyFocus)
 
-        let highlight = StatusItemHighlight()
-        expectNoDifference(highlight.activeCount, 0)
-        highlight.endAll()
-        expectNoDifference(highlight.activeCount, 0)
-
         let zeroSession = LockScreenSpaceSession(connectionID: 0)
         expectNoDifference(zeroSession.spaceID, nil)
         expectNoDifference(zeroSession.ensureSpace(), nil)
@@ -546,7 +541,7 @@ struct WindowHUDSurfacesTests {
     @Test
     @MainActor
     func focusBorderAndRadialControllersHonorHeadlessCapabilitiesAndUpdates() {
-        let capabilities = FocusBorderCapabilities(hasLayerRim: false, hasCAContext: false, hasWindowManagementOrdering: false)
+        let capabilities = FocusBorderCapabilities(hasLayerRim: false, hasCAContext: false)
         let focusController = FocusBorderOverlayController(
             configuration: FocusBorderConfiguration(style: .rotatingGradient, glowRadius: 8, fadeDuration: 0),
             capabilities: capabilities,

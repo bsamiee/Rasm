@@ -47,11 +47,21 @@ public enum JSONLines: Sendable {
 
     // --- [CODING]
 
-    public static func encoder(sortedKeys: Bool = false) -> JSONEncoder {
+    public enum KeyOrder: Sendable { case unspecified, sorted }
+
+    public static func encoder(keyOrder: KeyOrder = .unspecified) -> JSONEncoder {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = sortedKeys ? [.sortedKeys, .withoutEscapingSlashes] : [.withoutEscapingSlashes]
+        encoder.outputFormatting =
+            switch keyOrder {
+                case .unspecified: [.withoutEscapingSlashes]
+                case .sorted: [.sortedKeys, .withoutEscapingSlashes]
+            }
         encoder.dateEncodingStrategy = .custom { date, target in try date.formatted(iso8601Format).encode(to: target) }
         return encoder
+    }
+
+    public static func encoder(sortedKeys: Bool) -> JSONEncoder {
+        encoder(keyOrder: sortedKeys ? .sorted : .unspecified)
     }
 
     public static func encode(_ value: some Encodable, using encoder: JSONEncoder = Self.encoder()) throws -> Data {
@@ -68,7 +78,9 @@ public enum JSONLines: Sendable {
         guard !body.contains(where: { byte in byte == 0 || byte == newline }) else {
             throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Expected one JSON line"))
         }
-        if case .failure(let error) = Result(catching: { _ = try UTF8Span(validating: body.span) }) {
+        do {
+            _ = try UTF8Span(validating: body.span)
+        } catch {
             throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Invalid UTF-8", underlyingError: error))
         }
         return try decoder.decode(type, from: body)
@@ -97,9 +109,10 @@ public struct LineOverflowError: Error, Equatable, Sendable, LocalizedError {
 
 extension Date {
     public init(iso8601 text: String) throws {
-        switch Result(catching: { try Date(text, strategy: JSONLines.iso8601Format) }) {
-            case .success(let date): self = date
-            case .failure: self = try Date(text, strategy: .iso8601)
+        do {
+            self = try Date(text, strategy: JSONLines.iso8601Format)
+        } catch {
+            self = try Date(text, strategy: .iso8601)
         }
     }
 }

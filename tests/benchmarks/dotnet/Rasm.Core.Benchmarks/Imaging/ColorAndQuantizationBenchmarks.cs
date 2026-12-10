@@ -1,15 +1,21 @@
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using BenchmarkDotNet.Attributes;
+using Microsoft.IO;
 using Rasm.Benchmarks.Harness;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
 using Wacton.Unicolour;
 
 namespace Rasm.Core.Benchmarks.Imaging;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum SwatchScale { Swatches256 = 0, Swatches16384 = 1 }
+public enum FrameTier { Square256 = 0, FullHd = 1, UltraHd = 2 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,41 +31,13 @@ public class ColorAndQuantizationBenchmarks {
     private static readonly ImmutableArray<Unicolour> s_swatchesHard = BuildSwatches(16_384, seed: 83u);
     private static readonly ChartSamples s_chartSource = ChartSamples.Reference(ColorChart.ColorCheckerClassic, Gamut.StandardRgb);
     private static readonly ChartSamples s_chartTarget = ChartSamples.Reference(ColorChart.ColorCheckerClassic, Gamut.Acescg);
-    private static readonly Matrix4x4 s_acesToP3 = Gamut.Acescg.ToXyz * InvertMatrix(Gamut.DisplayP3.ToXyz);
-
-    private Vector4[] _pixelsL2 = [];
-    private Vector4[] _pixelsL3 = [];
-    private Vector4[] _pixelsDram = [];
-    private Vector4[] _workL2 = [];
-    private Vector4[] _workL3 = [];
-    private Vector4[] _workDram = [];
-    private byte[] _packedL2 = [];
-    private byte[] _packedL3 = [];
-    private byte[] _packedDram = [];
-
     [GlobalSetup]
-    public void PrepareBuffers() {
-        _pixelsL2 = ProceduralFixtures.CreateHdrPlate(256, 256, seed: 91u);
-        _pixelsL3 = ProceduralFixtures.CreateHdrPlate(1_920, 1_080, seed: 92u);
-        _pixelsDram = ProceduralFixtures.CreateHdrPlate(3_840, 2_160, seed: 93u);
-        _workL2 = new Vector4[_pixelsL2.Length];
-        _workL3 = new Vector4[_pixelsL3.Length];
-        _workDram = new Vector4[_pixelsDram.Length];
-        _packedL2 = new byte[_pixelsL2.Length * 4];
-        _packedL3 = new byte[_pixelsL3.Length * 4];
-        _packedDram = new byte[_pixelsDram.Length * 4];
-
+    public void VerifyOracles() {
         DigestValidator.Require("Imaging.Lut.Cube33Vs65", DecodeCubeLut(edge: 65) > DecodeCubeLut(edge: 33));
         DigestValidator.Require("Imaging.Lut.Spi1d", DecodeSpi1dLut() is 4_096);
-        DigestValidator.RequireFiniteInRange("Imaging.Unicolour.Easy", ConvertGamutBatch(hard: false), -1e9d, 1e9d);
+        DigestValidator.RequireFiniteInRange("Imaging.Unicolour.Easy", ConvertGamutBatch(SwatchScale.Swatches256), -1e9d, 1e9d);
+        DigestValidator.RequireFiniteInRange("Imaging.Unicolour.Hard", ConvertGamutBatch(SwatchScale.Swatches16384), -1e9d, 1e9d);
         DigestValidator.RequireFiniteInRange("Imaging.ChartFit.Svd", SolveCalibrationChartFit(), 0.1d, 1_000d);
-
-        ulong dL2 = SimdColorMatrixAndQuantize(tier: 0);
-        ulong dL3 = SimdColorMatrixAndQuantize(tier: 1);
-        ulong dDram = SimdColorMatrixAndQuantize(tier: 2);
-        DigestValidator.RequireNonZeroDigest("Imaging.SimdQuantize.L2", dL2);
-        DigestValidator.RequireNonZeroDigest("Imaging.SimdQuantize.L3", dL3);
-        DigestValidator.RequireNonZeroDigest("Imaging.SimdQuantize.Dram", dDram);
     }
 
     // --- [BENCHMARKS]
@@ -80,10 +58,10 @@ public class ColorAndQuantizationBenchmarks {
     }
 
     [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public double ConvertGamutBatch(bool hard) {
-        ReadOnlySpan<Unicolour> swatches = (hard ? s_swatchesHard : s_swatchesEasy).AsSpan();
+    [Arguments(SwatchScale.Swatches256)]
+    [Arguments(SwatchScale.Swatches16384)]
+    public double ConvertGamutBatch(SwatchScale scale) {
+        ReadOnlySpan<Unicolour> swatches = (scale is SwatchScale.Swatches16384 ? s_swatchesHard : s_swatchesEasy).AsSpan();
         double checksum = 0d;
         for (int index = 0; index < swatches.Length; index++) {
             Vector4 linear = Gamut.DisplayP3.Linear(swatches[index]);
@@ -95,51 +73,78 @@ public class ColorAndQuantizationBenchmarks {
     [Benchmark]
     public double SolveCalibrationChartFit() => ChartFit.Solve(s_chartSource, s_chartTarget).ThrowIfFail().Condition;
 
-    [Benchmark]
-    [Arguments(0)]
-    [Arguments(1)]
-    [Arguments(2)]
-    public ulong SimdColorMatrixAndQuantize(int tier) {
-        (Vector4[] source, Vector4[] scratch, byte[] packed) = tier switch {
-            0 => (_pixelsL2, _workL2, _packedL2),
-            1 => (_pixelsL3, _workL3, _packedL3),
-            _ => (_pixelsDram, _workDram, _packedDram),
-        };
-        Matrix4x4 matrix = s_acesToP3;
-        Vector128<float> row0 = Vector128.Create(matrix.M11, matrix.M12, matrix.M13, 0f);
-        Vector128<float> row1 = Vector128.Create(matrix.M21, matrix.M22, matrix.M23, 0f);
-        Vector128<float> row2 = Vector128.Create(matrix.M31, matrix.M32, matrix.M33, 0f);
-        Vector128<float> alphaMask = Vector128.Create(0f, 0f, 0f, 1f);
-        for (int index = 0; index < source.Length; index++) {
-            Vector128<float> pixel = source[index].AsVector128();
-            Vector128<float> r = Vector128.Shuffle(pixel, Vector128.Create(0));
-            Vector128<float> g = Vector128.Shuffle(pixel, Vector128.Create(1));
-            Vector128<float> b = Vector128.Shuffle(pixel, Vector128.Create(2));
-            Vector128<float> rgb = (row0 * r) + (row1 * g) + (row2 * b);
-            scratch[index] = (rgb + (pixel * alphaMask)).AsVector4();
-        }
-        Span<float> scalars = MemoryMarshal.Cast<Vector4, float>(scratch.AsSpan());
-        TensorPrimitives.Clamp(scalars, 0f, 1f, scalars);
-        TensorPrimitives.Multiply(scalars, 255f, scalars);
-        TensorPrimitives.Round(scalars, MidpointRounding.AwayFromZero, scalars);
-        TensorPrimitives.ConvertSaturating(scalars, packed.AsSpan());
-        return DigestValidator.HashBytes(packed.AsSpan(0, int.Min(4_096, packed.Length)));
-    }
-
     // --- [GENERATORS]
 
-    private static Matrix4x4 InvertMatrix(Matrix4x4 source) =>
-        Matrix4x4.Invert(source, out Matrix4x4 inverted) ? inverted : throw new InvalidOperationException("Singular gamut matrix.");
+    private static ImmutableArray<Unicolour> BuildSwatches(int count, uint seed) =>
+        new DeterministicLcg(seed).Generate(count, static (rng, _) => {
+            (double r, rng) = rng.NextUnit();
+            (double g, rng) = rng.NextUnit();
+            (double b, rng) = rng.NextUnit();
+            return (new Unicolour(Gamut.Acescg.Configuration, ColourSpace.RgbLinear, r * 1.5d, g * 1.5d, b * 1.5d), rng);
+        }).Items;
+}
 
-    private static ImmutableArray<Unicolour> BuildSwatches(int count, uint seed) {
-        ImmutableArray<Unicolour>.Builder builder = ImmutableArray.CreateBuilder<Unicolour>(count);
-        DeterministicRng rng = new(seed);
-        for (int index = 0; index < count; index++) {
-            (double r, rng) = rng.NextDouble();
-            (double g, rng) = rng.NextDouble();
-            (double b, rng) = rng.NextDouble();
-            builder.Add(new Unicolour(Gamut.Acescg.Configuration, ColourSpace.RgbLinear, r * 1.5d, g * 1.5d, b * 1.5d));
+[BenchmarkCategory("Imaging", "Quantization")]
+public class QuantizedTiffBenchmarks {
+
+    // --- [FIXTURES]
+
+    private readonly RecyclableMemoryStream _packed = ProceduralFixtures.Streams.GetStream(nameof(QuantizedTiffBenchmarks));
+    private ImageFile.Tiff? _target;
+
+    [Params(FrameTier.Square256, FrameTier.FullHd, FrameTier.UltraHd)]
+    public FrameTier Tier { get; init; }
+
+    [GlobalSetup]
+    public void PrepareFrame() {
+        (int width, int height, uint seed) = Tier switch {
+            FrameTier.Square256 => (256, 256, 91u),
+            FrameTier.FullHd => (1_920, 1_080, 92u),
+            FrameTier.UltraHd => (3_840, 2_160, 93u),
+
+        };
+        _target = new(ImagingFixtures.Frame(width, height, seed), OutputDepth.UInt8, Some(ImageFile.ReadEncoding), Alpha: true);
+        long size = WriteQuantizedTiffRows();
+        ulong digest = DigestValidator.HashSpan<byte>(_packed.ToArray());
+        DigestValidator.Require("Imaging.Quantize.TiffSize", size > 4_096L);
+        DigestValidator.RequireNonZeroDigest(Tier.ToString(), digest);
+        DigestValidator.RequireEqual(Tier.ToString(), size, WriteQuantizedTiffRows());
+        DigestValidator.RequireEqual(Tier.ToString(), digest, DigestValidator.HashSpan<byte>(_packed.ToArray()));
+        VerifyQuantizedPixels();
+    }
+
+    [GlobalCleanup]
+    public void Cleanup() => _packed.Dispose();
+
+    // --- [BENCHMARKS]
+
+    [Benchmark]
+    public long WriteQuantizedTiffRows() {
+        _packed.Position = 0;
+        _packed.SetLength(0);
+        _ = ProceduralFixtures.Required(_target).Write(ImagingFixtures.Metadata, _packed).Run();
+        return _packed.Length;
+    }
+
+    // --- [ORACLES]
+
+    private void VerifyQuantizedPixels() {
+        string path = Path.Combine(Path.GetTempPath(), $"rasm-quantization-benchmark-{Guid.NewGuid():N}.tiff");
+        try {
+            _packed.Position = 0;
+            using (FileStream encoded = File.Create(path))
+                _packed.CopyTo(encoded);
+            PixelFrame decoded = ImageFile.Read(path).Run();
+            DigestValidator.RequireEqual("Imaging.Quantization.Width", ProceduralFixtures.Required(_target).Frame.Extent.Width, decoded.Extent.Width);
+            DigestValidator.RequireEqual("Imaging.Quantization.Height", ProceduralFixtures.Required(_target).Frame.Extent.Height, decoded.Extent.Height);
+            ReadOnlySpan<Vector4> expected = MemoryMarshal.Cast<float, Vector4>(ProceduralFixtures.Required(_target).Frame.Block);
+            ReadOnlySpan<Vector4> actual = MemoryMarshal.Cast<float, Vector4>(decoded.Block);
+            for (int index = 0; index < actual.Length; index += int.Max(1, actual.Length / 257)) {
+                Vector4 target = Vector4.Clamp(expected[index], Vector4.Zero, Vector4.One);
+                DigestValidator.Require("Imaging.Quantization.ChannelSamples", Vector4.Distance(target, actual[index]) < 0.025f);
+            }
+        } finally {
+            File.Delete(path);
         }
-        return builder.MoveToImmutable();
     }
 }

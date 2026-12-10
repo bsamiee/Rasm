@@ -1,10 +1,10 @@
-import AppKit
-import CoreGraphics
-import CustomDump
-import Motion
-import Pointer
-import SwiftUI
-import Testing
+internal import AppKit
+internal import CoreGraphics
+internal import CustomDump
+internal import Motion
+internal import Pointer
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

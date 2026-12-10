@@ -1,4 +1,3 @@
-using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
 using Xunit;
@@ -13,9 +12,7 @@ public sealed class TitleBlocksTests {
 
     [Fact]
     public void RevisionAlphabetsHoldDocumentedCountsAndBoundaryMappings() {
-        Assert.Equal(20, RevisionAlphabet.Asme.Symbols.Length);
         Assert.Equal(8_420, RevisionAlphabet.Asme.Count);
-        Assert.Equal(24, RevisionAlphabet.Iso.Symbols.Length);
         Assert.Equal(14_424, RevisionAlphabet.Iso.Count);
 
         Assert.Equal("A", RevisionIndex.Validated(RevisionAlphabet.Iso, 1).ThrowIfFail().ToString());
@@ -35,20 +32,19 @@ public sealed class TitleBlocksTests {
         Expect.FailedReason(RevisionIndex.Validated(RevisionAlphabet.Asme, 8_420).ThrowIfFail().Next(), DraftingReason.RevisionOrdinal);
     }
 
-    [Theory]
-    [InlineData(true, "")]
-    [InlineData(true, "AAAA")]
-    [InlineData(true, "I")]
-    [InlineData(true, "O")]
-    [InlineData(true, "A1")]
-    [InlineData(false, "Q")]
-    [InlineData(false, "S")]
-    [InlineData(false, "X")]
-    [InlineData(false, "Z")]
-    public void RevisionIndexFromLettersRejectsExcludedLettersAndInvalidLengths(bool isIso, string letters) {
-        RevisionAlphabet alphabet = isIso ? RevisionAlphabet.Iso : RevisionAlphabet.Asme;
-        Expect.FailedReason(RevisionIndex.FromLetters(alphabet, letters), DraftingReason.RevisionLetters);
-    }
+    [Fact]
+    public void RevisionIndexFromLettersRejectsExcludedLettersAndInvalidLengths() =>
+        Assert.All(Seq<(RevisionAlphabet Alphabet, string Letters)>(
+            (RevisionAlphabet.Iso, ""),
+            (RevisionAlphabet.Iso, "AAAA"),
+            (RevisionAlphabet.Iso, "I"),
+            (RevisionAlphabet.Iso, "O"),
+            (RevisionAlphabet.Iso, "A1"),
+            (RevisionAlphabet.Asme, "Q"),
+            (RevisionAlphabet.Asme, "S"),
+            (RevisionAlphabet.Asme, "X"),
+            (RevisionAlphabet.Asme, "Z")),
+            static row => Expect.FailedReason(RevisionIndex.FromLetters(row.Alphabet, row.Letters), DraftingReason.RevisionLetters));
 
     [Fact]
     public void RevisionIndexNormalizesLowercaseLetters() {
@@ -60,47 +56,18 @@ public sealed class TitleBlocksTests {
     // --- [PROPERTIES]
 
     [Fact]
-    public void RevisionIndexFormsBijectionBetweenOrdinalsAndLettersAcrossBothAlphabets() {
-        Gen.Int[1, RevisionAlphabet.Iso.Count].Sample(static ordinal => {
-            RevisionIndex index = RevisionIndex.Validated(RevisionAlphabet.Iso, ordinal).ThrowIfFail();
-            Assert.Equal(index, RevisionIndex.FromLetters(RevisionAlphabet.Iso, index.ToString()).ThrowIfFail());
-            if (ordinal < RevisionAlphabet.Iso.Count)
+    public void RevisionIndexFormsBijectionBetweenOrdinalsAndLettersAcrossBothAlphabets() =>
+        Assert.All(Seq(RevisionAlphabet.Iso, RevisionAlphabet.Asme), static alphabet =>
+            Gen.Int[1, alphabet.Count - 1].Sample(ordinal => {
+                RevisionIndex index = RevisionIndex.Validated(alphabet, ordinal).ThrowIfFail();
+                Assert.Equal(index, RevisionIndex.FromLetters(alphabet, index.ToString()).ThrowIfFail());
                 Assert.Equal(ordinal + 1, index.Next().ThrowIfFail().Ordinal);
-        });
-
-        Gen.Int[1, RevisionAlphabet.Asme.Count].Sample(static ordinal => {
-            RevisionIndex index = RevisionIndex.Validated(RevisionAlphabet.Asme, ordinal).ThrowIfFail();
-            Assert.Equal(index, RevisionIndex.FromLetters(RevisionAlphabet.Asme, index.ToString()).ThrowIfFail());
-            if (ordinal < RevisionAlphabet.Asme.Count)
-                Assert.Equal(ordinal + 1, index.Next().ThrowIfFail().Ordinal);
-        });
-    }
-
-    [Fact]
-    public void StandardNameCompareToSatisfiesStrictWeakOrderingAxioms() {
-        Gen<StandardName> udsGen =
-            Gen.Int[0, Discipline.Items.Count - 1].Select(Gen.Int[0, 9], Gen.Int[0, 99], Gen.Bool, static (disc, sheetType, seq, hasSuffix) => {
-                string code = Discipline.Items[disc].Key;
-                string suffix = hasSuffix ? "-A1" : "";
-                string text = string.Create(CultureInfo.InvariantCulture, $"{code}-{sheetType}{seq:00}{suffix}");
-                return StandardName.From(NamingStandard.Uds, text).ThrowIfFail();
-            });
-
-        udsGen.Select(udsGen, udsGen).Sample(static (a, b, c) => {
-            Assert.Equal(0, a.CompareTo(a));
-            Assert.Equal(-Math.Sign(a.CompareTo(b)), Math.Sign(b.CompareTo(a)));
-            if (a.CompareTo(b) <= 0 && b.CompareTo(c) <= 0)
-                Assert.True(a.CompareTo(c) <= 0);
-            if (a.CompareTo(b) < 0 && b.CompareTo(c) <= 0)
-                Assert.True(a.CompareTo(c) < 0);
-        });
-    }
+            }));
 
     // --- [TITLE_BLOCK_VALIDATION]
 
     [Fact]
     public void TitleFieldCustomValidatesBlankAndIso7200Collisions() {
-        Assert.Equal(19, TitleField.Iso7200.Items.Count);
         Expect.FailedReason(TitleField.Custom.Validated("  ", mandatory: false, TitleFormat.Text), DraftingReason.Blank);
         Expect.FailedReason(TitleField.Custom.Validated("Title", mandatory: false, TitleFormat.Text), DraftingReason.Repeated);
 
@@ -129,7 +96,7 @@ public sealed class TitleBlocksTests {
         Fault<DraftingReason> badDate = Expect.FailedReason(
             TitleBlock.Validated(schema, RevisionAlphabet.Iso, HashMap<TitleField, string>((TitleField.Iso7200.Title, "Plan"), (TitleField.Iso7200.DateOfIssue, "04/15/2026"))),
             DraftingReason.TitleInvalid);
-        Assert.True(badDate.Inner.IsSome);
+        Assert.Equal(DraftingReason.IssueDate, Assert.IsType<Fault<DraftingReason>>(badDate.Inner.IfNone(static () => throw new InvalidOperationException())).Reason);
 
         Expect.FailedReason(
             TitleBlock.Validated(schema, RevisionAlphabet.Iso, validEntries.Add(TitleField.Custom.Client, "Acme")),

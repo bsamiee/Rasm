@@ -84,7 +84,11 @@ inline auto ideal(const rasm_metal_lens_distortion_parameters lens, const float2
         const float mixed = rise * guess.x * guess.y + 2.0F * lens.p1 * guess.x + 2.0F * lens.p2 * guess.y;
         const metal::float2x2 jacobian = metal::float2x2(float2(scale + rise * guess.x * guess.x + 2.0F * lens.p1 * guess.y + 6.0F * lens.p2 * guess.x, mixed),
                                                          float2(mixed, scale + rise * guess.y * guess.y + 6.0F * lens.p1 * guess.y + 2.0F * lens.p2 * guess.x));
-        guess -= (metal::float2x2(float2(jacobian[1][1], -jacobian[0][1]), float2(-jacobian[1][0], jacobian[0][0])) / metal::determinant(jacobian)) * residual;
+        const float determinant = metal::determinant(jacobian);
+        if (determinant == 0.0F || !metal::isfinite(determinant)) {
+            return {guess, false};
+        }
+        guess -= (metal::float2x2(float2(jacobian[1][1], -jacobian[0][1]), float2(-jacobian[1][0], jacobian[0][0])) / determinant) * residual;
         residual = applied(lens, guess) - distorted;
         error = metal::length(residual);
     }

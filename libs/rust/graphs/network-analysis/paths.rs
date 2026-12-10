@@ -74,7 +74,6 @@ where G: Network + IntoEdgesDirected {
         let tolerance = tolerance.map_or_default(f64::from);
         let leg = Cell::new(None::<(R, f64, f64)>);
         let origin = Reached { distance: 0.0, extent: 0.0, paths: 1.0, predecessors: Vec::new() };
-        let mut current = (origin.distance, origin.extent, origin.paths);
         let mut settled = IndexMap::from([(source, origin)]);
         let mut frontier = HashMap::<H::NodeId, Vec<(R, f64, f64, f64)>>::new();
         dijkstra_search(
@@ -88,7 +87,7 @@ where G: Network + IntoEdgesDirected {
             },
             |event| match event {
                 DijkstraEvent::Discover(node, distance) => {
-                    let tied = frontier.remove(&node).into_iter().flatten().filter(|&(_, arrival, _, _)| arrival - distance <= tolerance * distance);
+                    let tied = frontier.remove(&node).into_iter().flatten().filter(|&(_, arrival, _, _)| arrival <= distance || arrival - distance <= tolerance * distance);
                     let reached = tied.fold(None, |reached, (edge, _, spanned, paths)| match reached {
                         None => Some(Reached { distance, extent: spanned, paths, predecessors: vec![edge] }),
                         Some(Reached { extent: least, paths: counted, mut predecessors, .. }) => {
@@ -96,21 +95,23 @@ where G: Network + IntoEdgesDirected {
                             Some(Reached { distance, extent: least.min(spanned), paths: counted + paths, predecessors })
                         }
                     });
-                    if let Some(reached) = reached {
-                        current = (reached.distance, reached.extent, reached.paths);
-                        settled.insert(node, reached);
+                    match reached {
+                        Some(reached) => {
+                            settled.insert(node, reached);
+                            Control::<()>::Continue
+                        }
+                        None if node == source => Control::Continue,
+                        None => Control::Prune,
                     }
-                    Control::<()>::Continue
                 }
-                DijkstraEvent::EdgeRelaxed(_, to, _) | DijkstraEvent::EdgeNotRelaxed(_, to, _) => {
-                    let (base, spent, paths) = current;
-                    match leg.take().map(|(edge, step, span)| (edge, base + step, spent + span)) {
-                        Some((_, _, spanned)) if radius.is_some_and(|bound| spanned > bound.get()) => Control::Prune,
-                        Some((edge, arrival, spanned)) => {
+                DijkstraEvent::EdgeRelaxed(from, to, _) | DijkstraEvent::EdgeNotRelaxed(from, to, _) => {
+                    match leg.take().and_then(|(edge, step, span)| settled.get(&from).map(|before| (edge, before.distance + step, before.extent + span, before.paths))) {
+                        Some((_, _, spanned, _)) if radius.is_some_and(|bound| spanned > bound.get()) => Control::Prune,
+                        Some((edge, arrival, spanned, paths)) => {
                             frontier.entry(to).or_default().push((edge, arrival, spanned, paths));
                             Control::Continue
                         }
-                        None => Control::Continue,
+                        None => Control::Prune,
                     }
                 }
                 DijkstraEvent::ExamineEdge(..) | DijkstraEvent::Finish(_) => Control::Continue,

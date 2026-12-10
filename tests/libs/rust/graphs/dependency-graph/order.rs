@@ -1,10 +1,9 @@
 use core::iter;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use nonempty_collections::nev;
 use petgraph::Direction;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
-use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _};
 use proptest::property_test;
 use rasm_dependency_graph::{evaluation, layers, redundant, topological};
 use rstest::rstest;
@@ -44,7 +43,16 @@ fn layers_group_activities_by_longest_predecessor_chain(
     let nodes: Vec<NodeIndex> = iter::repeat_with(|| graph.add_node(())).take(count).collect();
     graph.extend_with_edges(edges.iter().map(|&(source, target)| (nodes[source], nodes[target])));
     let network = evaluation(graph)?;
-    let unpack = |found: Vec<nonempty_collections::NEVec<NodeIndex>>| found.into_iter().map(|layer| layer.into_iter().map(NodeIndex::index).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let unpack = |found: Vec<nonempty_collections::NEVec<NodeIndex>>| {
+        found
+            .into_iter()
+            .map(|layer| {
+                let mut indices = layer.into_iter().map(NodeIndex::index).collect::<Vec<_>>();
+                indices.sort_unstable();
+                indices
+            })
+            .collect::<Vec<_>>()
+    };
     assert_eq!(unpack(layers(&network, Direction::Outgoing)), expected_out, "outgoing layers");
     assert_eq!(unpack(layers(&network, Direction::Incoming)), expected_in, "incoming layers");
     Ok(())
@@ -80,15 +88,17 @@ fn topological_orders_every_edge_and_breaks_ties_by_key(
     let network = evaluation(graph)?;
     for direction in [Direction::Outgoing, Direction::Incoming] {
         let ordered = topological(&network, |node| (network[node], node.index()), direction).map_err(|err| proptest::test_runner::TestCaseError::fail(format!("{err:?}")))?;
-        proptest::prop_assert_eq!(ordered.len(), nodes.len(), "every node appears once");
-        let positions: BTreeMap<NodeIndex, usize> = ordered.iter().enumerate().map(|(pos, &node)| (node, pos)).collect();
-        for edge in network.edge_references() {
-            let (before, after) = match direction {
-                Direction::Outgoing => (edge.source(), edge.target()),
-                Direction::Incoming => (edge.target(), edge.source()),
-            };
-            proptest::prop_assert!(positions[&before] < positions[&after], "topological order respects edge");
+        let mut remaining = nodes.iter().copied().collect::<BTreeSet<_>>();
+        for node in ordered {
+            let expected = remaining
+                .iter()
+                .copied()
+                .filter(|&candidate| network.neighbors_directed(candidate, direction.opposite()).all(|prior| !remaining.contains(&prior)))
+                .min_by_key(|candidate| (network[*candidate], candidate.index()));
+            proptest::prop_assert_eq!(Some(node), expected, "next vertex is the least key among ready vertices in {:?}", direction);
+            remaining.remove(&node);
         }
+        proptest::prop_assert!(remaining.is_empty(), "every vertex occurs in the ordering");
     }
 }
 
@@ -121,7 +131,12 @@ fn redundant_edges_preserve_reachability_and_reduce_idempotently(
         graph.remove_edge(edge);
     }
     let after = reachability(&graph);
-    proptest::prop_assert_eq!(after, before, "removing redundant edges preserves exact transitive reachability");
+    proptest::prop_assert_eq!(&after, &before, "removing redundant edges preserves exact transitive reachability");
+    for edge in graph.edge_indices() {
+        let mut without_edge = graph.clone();
+        without_edge.remove_edge(edge);
+        proptest::prop_assert_ne!(&reachability(&without_edge), &before, "retained edge {:?} is necessary", edge);
+    }
     let reduced = evaluation(graph)?;
     proptest::prop_assert!(redundant(&reduced).is_empty(), "transitive reduction is idempotent");
 }

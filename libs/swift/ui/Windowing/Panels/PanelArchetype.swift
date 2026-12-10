@@ -206,7 +206,7 @@ public enum PanelWindowLevel: Hashable, Sendable {
             case .mainMenu: .mainMenu
             case .popUpMenu: .popUpMenu
             case .screenSaver: .screenSaver
-            case .custom(let rawValue): NSWindow.Level(rawValue)
+            case .custom(let level): NSWindow.Level(level)
         }
     }
 }

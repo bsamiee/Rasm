@@ -1,10 +1,11 @@
 use core::iter;
+use std::borrow::Cow;
 
 use kurbo::{Affine, BezPath, Line, PathSeg, Point, QuadSpline, Shape as _};
 use nonempty_collections::NEVec;
 use rasm_drawing::{Anchor, Baseline, Placement, Width};
 
-use crate::text::{Frame, Typesetter};
+use crate::text::{Frame, Label, Typesetter};
 use crate::{Content, DraftingError, Graphics, Head, Terminator, bounds, drawn, indexed, joined, polyline, stroked, tipped, transformed};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,12 +48,12 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let (side, anchor) = if tips.iter().map(|tip| elbow.x - tip.x).sum::<f64>() < 0.0 { (-1.0_f64, Anchor::End) } else { (1.0_f64, Anchor::Start) };
     let along = |distance: f64| Point::new(side.mul_add(distance, elbow.x), elbow.y);
     let end = along(style.leader.landing.into_inner());
-    let underlined = match content {
-        Content::Label(label) => label.frame == Some(Frame::Underline),
-        Content::Symbol(_) | Content::Control(_) => false,
+    let (underlined, body) = match content {
+        Content::Label(label) if label.frame == Some(Frame::Underline) => (true, Cow::Owned(Content::Label(Label { frame: None, ..label.clone() }))),
+        Content::Label(_) | Content::Symbol(_) | Content::Control(_) => (false, Cow::Borrowed(content)),
     };
     let (at, baseline) = if underlined { (Point::new(end.x, end.y - style.gap.into_inner()), Baseline::Bottom) } else { (end, Baseline::Middle) };
-    let drawn = drawn(typesetter, style, placement, content, at, anchor, baseline)?;
+    let drawn = drawn(typesetter, style, placement, &body, at, anchor, baseline)?;
     let extent = bounds(&drawn, Affine::IDENTITY);
     let [near, far] = match (drawn.masks.iter().all(|mask| mask.contours().is_empty()), anchor) {
         (true, Anchor::Start | Anchor::Middle | Anchor::End) => [end.x; 2],

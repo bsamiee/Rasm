@@ -1,10 +1,10 @@
-import CustomDump
-import Foundation
-import Processes
-import System
-import Testing
+internal import CustomDump
+internal import Foundation
+internal import Processes
+internal import System
+internal import Testing
 
-@testable import Diagnostics
+@testable internal import Diagnostics
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,6 +51,6 @@ final class ProcessSamplerTests {
         let error = await #expect(throws: DiagnosticError.self) {
             try await ProcessSampler.sample(missing, for: .seconds(1), in: folder)
         }
-        expectNoDifference(error?.reason, DiagnosticError.Reason.system(.noSuchProcess))
+        expectNoDifference(error?.reason, DiagnosticReason.system(.noSuchProcess))
     }
 }

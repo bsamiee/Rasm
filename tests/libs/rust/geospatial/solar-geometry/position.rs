@@ -24,11 +24,8 @@ use crate::Failure;
 
 pub(crate) fn golden(refraction: Option<Refraction>, delta_t: Option<SignedDuration>) -> Result<(Sun, TimeZone), Failure> {
     let zone = TimeZone::fixed(Offset::from_hours(-7)?);
-    let place = Place {
-        position: Position::try_new(Angle::new::<degree>(39.742_476), Angle::new::<degree>(-105.1786))?,
-        elevation: Elevation::try_new(Length::new::<meter>(1830.14))?,
-        zone: zone.clone(),
-    };
+    let place =
+        Place { position: Position::try_new(Angle::new::<degree>(39.742_476), Angle::new::<degree>(-105.1786))?, elevation: Elevation::try_new(Length::new::<meter>(1830.14))?, zone: zone.clone() };
     Ok((Sun::new(place, refraction, delta_t)?, zone))
 }
 
@@ -80,11 +77,7 @@ fn lapsed_matches_standard_atmosphere(#[case] rise: f64, #[case] expected_kelvin
 
 #[test]
 fn standard_refraction_refuses_extreme_altitude_below_absolute_zero() -> Result<(), Failure> {
-    let place = Place {
-        position: Position::try_new(Angle::new::<degree>(0.0), Angle::new::<degree>(0.0))?,
-        elevation: Elevation::try_new(Length::new::<meter>(50_000.0))?,
-        zone: TimeZone::UTC,
-    };
+    let place = Place { position: Position::try_new(Angle::new::<degree>(0.0), Angle::new::<degree>(0.0))?, elevation: Elevation::try_new(Length::new::<meter>(50_000.0))?, zone: TimeZone::UTC };
     let outcome = Sun::new(place, Some(Refraction::Standard), None);
     assert_matches!(outcome, Err(SolarError::Positioning { operation: Operation::Atmosphere(_), .. }), "extreme altitude lapses below 0 K and is refused");
     Ok(())

@@ -46,6 +46,14 @@ extension View {
         modifier(FirstTextMidlineGuideModifier(capHeight: capHeight))
     }
 
+    public func firstTextMidlineGuide(font: Font) -> some View {
+        modifier(FirstTextMidlineGuideModifier(font: font))
+    }
+
+    public func firstTextMidlineGuide(role: Typography.Role) -> some View {
+        modifier(FirstTextMidlineGuideModifier(role: role))
+    }
+
     public func alignmentGuideOffset(_ alignment: HorizontalAlignment, offset: CGFloat) -> some View {
         modifier(AlignmentGuideOffsetModifier(alignment, offset: offset))
     }
@@ -58,29 +66,47 @@ extension View {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct FirstTextMidlineGuideModifier: ViewModifier {
-    private let explicitCapHeight: CGFloat?
+    private enum Reference {
+        case inherited
+        case capHeight(CGFloat)
+        case font(Font)
+        case role(Typography.Role)
+    }
+
+    private let reference: Reference
     @Environment(\.theme) private var theme
     @Environment(\.font) private var font
     @Environment(\.fontResolutionContext) private var fontResolutionContext
     @Environment(\.pixelLength) private var pixelLength
 
     public init(capHeight: CGFloat? = nil) {
-        explicitCapHeight = capHeight.flatMap { value in value.isFinite && value > 0 ? value : nil }
+        reference = capHeight.flatMap { value in value.isFinite && value > 0 ? .capHeight(value) : nil } ?? .inherited
+    }
+
+    public init(font: Font) {
+        reference = .font(font)
+    }
+
+    public init(role: Typography.Role) {
+        reference = .role(role)
     }
 
     public func body(content: Content) -> some View {
-        let capHeight = explicitCapHeight ?? resolvedCapHeight
+        let capHeight =
+            switch reference {
+                case .inherited:
+                    font.map { VerticalTextMetrics.capHeight(of: $0, in: fontResolutionContext) }
+                        ?? theme.typography.opticalCapHeight(for: .body, in: fontResolutionContext)
+                case .capHeight(let height): height
+                case .font(let explicitFont): VerticalTextMetrics.capHeight(of: explicitFont, in: fontResolutionContext)
+                case .role(let role): theme.typography.opticalCapHeight(for: role, in: fontResolutionContext)
+            }
         let pixel = pixelLength
         content.alignmentGuide(.firstTextMidline) { dimensions in
             let baseline = dimensions[.firstTextBaseline]
-            let raw = baseline.isFinite ? baseline - capHeight * 0.5 : dimensions[VerticalAlignment.center]
-            return VerticalTextMetrics.snappedToPixel(raw, pixelLength: pixel)
+            let midpoint = baseline.isFinite ? baseline - capHeight * 0.5 : dimensions[VerticalAlignment.center]
+            return VerticalTextMetrics.snappedToPixel(midpoint, pixelLength: pixel)
         }
-    }
-
-    private var resolvedCapHeight: CGFloat {
-        font.map { current in VerticalTextMetrics.capHeight(of: current, in: fontResolutionContext) }
-            ?? theme.typography.opticalCapHeight(for: .body, in: fontResolutionContext)
     }
 }
 

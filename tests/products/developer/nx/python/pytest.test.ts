@@ -1,15 +1,13 @@
 import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import python from '@rasm/nx-python';
+import { bench } from '@rasm/nx-python/executors/bench/executor';
+import { Suite } from '@rasm/nx/benchmark/suite';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { Record } from 'effect';
+import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Commanded = Schema.Struct({ command: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -50,16 +48,20 @@ describe('pytest and benchmark targets', () => {
         expect(result.success).toBe(false);
     });
 
-    test.for(['.', 'nested'])('infers uncached bench under benchmarkPath, excludes hosted blender members from pytest targets, and separates tests from benchmarks with a uv root at %s', async (folder, { workspace }) => {
-        const files = uv.workspace(['mypy'], [], ['pytest>=9']);
+    test.for(['.', 'nested'])('infers uncached bench under benchmarkPath, excludes hosted blender members from pytest targets, and separates tests from benchmarks with a uv root at %s', { timeout: 120_000 }, async (folder, { workspace }) => {
+        const files = uv.workspace(['mypy'], [], ['pytest>=9', 'pytest-timeout']);
         uv.lock(
             workspace,
             {
                 ...uv.library,
                 ...uv.tested,
-                [posix.join(folder, 'pyproject.toml')]: files['pyproject.toml'].replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]\n\n[tool.uv.workspace]').replace('proj/*', posix.join(posix.relative(folder, '.'), 'proj/*')),
-                'pytest.toml': '[pytest]\npython_files = ["*.py"]\n',
-                'proj/library/tests/bench_library.py': 'from library import one\n\n\ndef test_bench(benchmark) -> None:\n    assert benchmark(one) == 1\n',
+                [posix.join(folder, 'pyproject.toml')]:
+                    `${files['pyproject.toml'].replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1", "bench-support"]\n\n[tool.uv.workspace]').replace('proj/*', posix.join(posix.relative(folder, '.'), 'proj/*'))}bench-support = { workspace = true }\n`,
+                'proj/bench-support/pyproject.toml': `[project]\nname = "bench-support"\nversion = "0.1.0"\n[project.entry-points.pytest11]\nrasm_bench = "bench_support"\nmemray = "bench_support.memory"\n${uv.built}`,
+                'proj/bench-support/src/bench_support/__init__.py': 'import pytest\n\n@pytest.fixture\ndef bench_probe():\n    return 17\n',
+                'proj/bench-support/src/bench_support/memory.py': '',
+                'pytest.toml': '[pytest]\npython_files = ["*.py"]\nstrict = true\ntimeout = "30"\n',
+                'proj/library/tests/bench_library.py': 'from library import one\n\n\ndef test_bench(benchmark, bench_probe) -> None:\n    assert benchmark(one) == 1\n    assert bench_probe == 17\n',
                 'proj/hosted/pyproject.toml': '[project]\nname = "hosted"\nversion = "0.1.0"\n',
                 'proj/hosted/blender_manifest.toml': 'id = "hosted"\nversion = "0.1.0"\n',
                 'proj/hosted/case_blender.py': 'def test_blender() -> None:\n    assert True\n',
@@ -67,31 +69,64 @@ describe('pytest and benchmark targets', () => {
             },
             folder,
         );
-        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' });
-        const { command } = await Workspace.targetOptions(Commanded, { graph, project: 'library', target: 'bench' });
+        const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', baselinesPath: 'tests/benchmarks/baselines/python' });
+        const benchTarget = graph.nodes['library']?.data.targets?.['bench'];
+        const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
         const hostedTargets = graph.nodes['hosted']?.data.targets ?? {};
 
         const tested = await workspace.run({ graph, project: 'library', target: 'test' });
-        vi.stubEnv('PYTEST_ADDOPTS', '--benchmark-disable');
-        const bench = await workspace.run({ graph, project: 'library', target: 'bench' });
+        const smoked = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' });
+        const timed = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'update' });
 
         expect({
-            storageFlag: command.includes('--benchmark-autosave --benchmark-storage'),
-            benchCache: graph.nodes['library']?.data.targets?.['bench']?.cache,
+            benchExecutor: benchTarget?.executor,
+            benchCache: benchTarget?.cache,
+            benchParallelism: benchTarget?.parallelism,
+            benchConfigs: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
+            benchOutputDir: benchOptions.outputDir,
+            benchBaselinesDir: benchOptions.baselinesDir,
+            retainsTimeoutConfig: benchOptions.timeoutPlugin,
+            benchTags: graph.nodes['library']?.data.tags,
             hostedRoot: graph.nodes['hosted']?.data.root,
             hostedTargets: ['test' in hostedTargets, 'bench' in hostedTargets, 'check' in hostedTargets],
             testPassed: tested.success && tested.terminalOutput.includes('1 passed'),
-            benchPassed: bench.success && bench.terminalOutput.includes('1 passed') && !bench.terminalOutput.includes('Saved benchmark data'),
+            benchPassed: smoked.success && timed.success,
+            recordedBaseline: existsSync(Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines/python'), suite: 'library' })),
             artifactsWritten: [existsSync(join(workspace.root, '.artifacts/pytest-benchmark/library')), existsSync(join(workspace.root, folder, '.benchmarks'))],
         }).toStrictEqual({
-            storageFlag: true,
+            benchExecutor: '@rasm/nx-python:bench',
             benchCache: false,
+            benchParallelism: false,
+            benchConfigs: ['memory', 'smoke', 'update'],
+            benchOutputDir: '.artifacts/pytest-benchmark/library',
+            benchBaselinesDir: 'tests/benchmarks/baselines/python',
+            retainsTimeoutConfig: true,
+            benchTags: ['bench:headless', 'release'],
             hostedRoot: 'proj/hosted',
             hostedTargets: [false, false, true],
             testPassed: true,
             benchPassed: true,
+            recordedBaseline: true,
             artifactsWritten: [true, false],
         });
+    });
+
+    test('skips bare pytest for configured host suite globs and retains test runners that provide the host CLI', async ({ workspace }) => {
+        uv.lock(workspace, {
+            ...uv.workspace(['mypy'], [], ['pytest>=9']),
+            'proj/host-suite/pyproject.toml': '[project]\nname = "host-suite"\nversion = "0.1.0"\n',
+            'proj/host-suite/test_host.py': 'def test_host(): pass\n',
+            'proj/host-harness/pyproject.toml': `[project]\nname = "host-harness"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "host_harness:main"\n${uv.built}`,
+            'proj/host-harness/src/host_harness/__init__.py': 'def main(): pass\n',
+            'proj/host-harness/test_support.py': 'def test_support(): pass\n',
+            ...uv.tested,
+        });
+        const graph = await workspace.graph(python, { skipPytest: ['proj/*-suite'] });
+
+        expect(graph.nodes['host-suite']?.data.targets).toHaveProperty('check');
+        expect(graph.nodes['host-suite']?.data.targets).not.toHaveProperty('test');
+        expect(graph.nodes['host-harness']?.data.targets).toHaveProperty('test');
+        expect(graph.nodes['library']?.data.targets).toHaveProperty('test');
     });
 
     test('fails when a discovered test file collects zero cases', async ({ workspace }) => {

@@ -7,7 +7,7 @@ import { OriginPolicy } from '@rasm/http/policy/origin';
 import { RpcError } from '@rasm/rpc/errors';
 import { Peer } from '@rasm/rpc/transport/peer';
 import { Subprocess } from '@rasm/rpc/transport/subprocess';
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Function, flow, Layer, MutableRef, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream, Struct } from 'effect';
+import { Array, Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Function, flow, Layer, MutableRef, Number, Option, PlatformError, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream, Struct } from 'effect';
 import { Headers, HttpRouter, HttpServer, ProblemDetails } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { ChildProcessSpawner } from 'effect/process';
@@ -33,14 +33,14 @@ const RequestFrame = Schema.TaggedStruct('Request', { id: Schema.Union([Schema.S
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const linked = Peer.listen(Asked, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), peer: Identity, key: Struct.get('name') });
-const listening = Effect.fnUntraced(function* <A, R>(listener: Effect.Effect<A, never, R>, port = 0, serialization = RpcSerialization.layerJson) {
+const listening = Effect.fnUntraced(function* <A, R>(listener: Effect.Effect<A, never, R>, serialization = RpcSerialization.layerJson) {
     const ready = yield* Deferred.make<A>();
     const routes = listener.pipe(
         Effect.provide(serialization),
         Effect.flatMap((links) => Deferred.succeed(ready, links)),
         Layer.effectDiscard,
     );
-    const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port })), Layer.build);
+    const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build);
     const { address } = Context.get(services, HttpServer.HttpServer);
     assertTrue(NetAddress.isInetAddress(address), 'the peer listener must bind to an IP address');
     return { links: yield* Deferred.await(ready), port: address.port };
@@ -90,12 +90,13 @@ const answering = (links: Pick<Effect.Success<typeof linked>, 'peers' | 'changes
         Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(instance, `peer ${instance} never answered over the link within 5 seconds`)) }),
     );
 const makeResponder = Effect.fnUntraced(function* (answer: (n: number) => string) {
-    const [spawns, killFirst] = yield* Effect.all([Ref.make(0), Deferred.make<void>()]);
+    const [spawns, killFirst, restarted] = yield* Effect.all([Ref.make(0), Deferred.make<void>(), Deferred.make<void>()]);
     const spawn = Effect.gen(function* () {
         const count = yield* Ref.updateAndGet(spawns, Number.increment);
         const [requests, exit] = yield* Effect.all([Queue.unbounded<unknown, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
         yield* Deferred.await(killFirst).pipe(Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1))), Effect.andThen(Queue.end(requests)), Effect.forkScoped, Effect.when(Effect.succeed(count === 1)));
         const parser = RpcSerialization.ndjson.makeUnsafe();
+        yield* Deferred.succeed(restarted, undefined).pipe(Effect.when(Effect.succeed(count === 2)));
         return {
             stdin: Sink.forEach((bytes: Uint8Array) => Queue.offerAll(requests, parser.decode(bytes))),
             stdout: Stream.fromQueue(requests).pipe(
@@ -107,7 +108,7 @@ const makeResponder = Effect.fnUntraced(function* (answer: (n: number) => string
             exitCode: Deferred.await(exit),
         };
     });
-    return { spawns: Ref.get(spawns), spawn, crashFirst: Deferred.succeed(killFirst, undefined) };
+    return { spawns: Ref.get(spawns), spawn, crashFirst: Deferred.succeed(killFirst, undefined), restarted: Deferred.await(restarted) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -171,7 +172,7 @@ describe(Peer.listen, () => {
         'serves RPC calls over binary Schema serialization',
         Effect.fnUntraced(function* () {
             const binary = RpcSerialization.layerSchemaBinary();
-            const { links, port } = yield* listening(linked, 0, binary);
+            const { links, port } = yield* listening(linked, binary);
             yield* dialing(port, 'binary', { serialization: binary });
             const answered = yield* answering(links, 'binary');
             assert.deepStrictEqual(answered, Option.some(Option.some('binary')));
@@ -210,9 +211,7 @@ describe(Peer.listen, () => {
             const denied = yield* upgraded(port, { origin: ORIGIN, 'x-token': 'wrong' });
             assert.strictEqual(denied, 401);
 
-            const timedOut = yield* Effect.flip(links.waitFor((peer) => peer.key === 'extension', Duration.millis(20)));
-            assert.strictEqual(timedOut._tag, 'RpcError');
-            assert.strictEqual(timedOut.reason._tag, 'DeadlineExceeded');
+            assert.deepStrictEqual(yield* links.peers, []);
 
             const sockets = Layer.succeed(Socket.WebSocketConstructor)((url) => new globalThis.WebSocket(url, { headers: { origin: ORIGIN, 'x-token': 'valid' } }));
             const handlers = Asked.toLayer({ instance: () => Effect.succeed('authed'), notices: () => Stream.empty, crash: () => Effect.void });
@@ -221,6 +220,26 @@ describe(Peer.listen, () => {
             const matched = yield* links.waitFor((peer) => peer.key === 'extension', Duration.seconds(5));
             const hookResult = yield* Deferred.await(greeted);
             assert.deepStrictEqual([matched.identity.instance, hookResult], ['authed', 'authed']);
+        }),
+    );
+
+    it.effect(
+        'waitFor expires at its requested deadline for an absent peer',
+        Effect.fnUntraced(function* () {
+            const listener = yield* Deferred.make<Effect.Success<typeof linked>>();
+            const routes = linked.pipe(
+                Effect.tap((links) => Deferred.succeed(listener, links)),
+                Layer.effectDiscard,
+                Layer.provide(RpcSerialization.layerJson),
+            );
+            const web = HttpRouter.toWebHandler(routes);
+            yield* Effect.acquireRelease(Effect.promise(web.ready), () => Effect.promise(web.dispose));
+            const links = yield* Deferred.await(listener);
+            const wait = yield* links.waitFor(({ key }) => key === 'extension', '2 seconds').pipe(Effect.flip, Effect.forkChild);
+            yield* TestClock.adjust('1999 millis');
+            assert.isUndefined(wait.pollUnsafe());
+            yield* TestClock.adjust('1 millis');
+            assert.deepStrictEqual([(yield* Fiber.join(wait)).reason, yield* Clock.currentTimeMillis], [{ _tag: 'DeadlineExceeded', duration: Duration.seconds(2) }, 2000]);
         }),
     );
 
@@ -250,16 +269,63 @@ describe(Peer.listen, () => {
 
 describe(Peer.dial, () => {
     it.live(
-        'dials again, reading its identity again, after its server closes and another listens on the port',
+        'redials immediately after a normal close and publishes the replacement identity',
         Effect.fnUntraced(function* () {
-            const first = yield* Effect.flatMap(Effect.scope, Scope.fork);
-            const { links, port } = yield* listening(linked).pipe(Scope.provide(first));
-            const peer = yield* dialing(port, 'kept');
-            yield* answering(links, 'kept');
-            yield* Scope.close(first, Exit.void);
-            const second = yield* listening(linked, port);
-            const answered = yield* answering(second.links, 'kept');
-            assert.deepStrictEqual([answered, Number.isGreaterThan(yield* peer.dials, 1)], [Option.some(Option.some('kept')), true]);
+            const disconnected = yield* Deferred.make<Identity>();
+            const listener = Peer.listen(Asked, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), peer: Identity, key: Struct.get('name'), onDisconnect: ({ identity }) => Deferred.succeed(disconnected, identity).pipe(Effect.asVoid) });
+            const { links, port } = yield* listening(listener);
+            const count = yield* Ref.make(0);
+            yield* dialing(port, 'kept', { identity: Ref.updateAndGet(count, Number.increment).pipe(Effect.map((attempt) => ({ name: 'extension', instance: String(attempt) }))) });
+            const first = yield* links.waitFor(({ identity }) => identity.instance === '1', '5 seconds');
+            assert.strictEqual(yield* first.client.instance(), 'kept');
+            yield* first.disconnect();
+            assert.deepStrictEqual(yield* Deferred.await(disconnected), { name: 'extension', instance: '1' });
+            const second = yield* links.waitFor(({ identity }) => identity.instance === '2', '5 seconds');
+            assert.strictEqual(yield* second.client.instance(), 'kept');
+        }),
+    );
+
+    it.live(
+        'sends the going-away close code when the listener scope ends',
+        Effect.fnUntraced(function* () {
+            const server = yield* Effect.flatMap(Effect.scope, Scope.fork);
+            const { links, port } = yield* listening(linked).pipe(Scope.provide(server));
+            const { closed } = yield* dialing(port, 'closing');
+            yield* answering(links, 'closing');
+            const closing = yield* closed.pipe(Effect.forkChild({ startImmediately: true }));
+            yield* Scope.close(server, Exit.void);
+            assert.deepStrictEqual(yield* Fiber.join(closing), [1001]);
+        }),
+    );
+
+    it.effect(
+        'restarts an exhausted retry budget after a successful connection closes',
+        Effect.fnUntraced(function* () {
+            const attempts = yield* Queue.unbounded<EventTarget>();
+            const sockets = Layer.succeed(Socket.WebSocketConstructor)(() => {
+                const events = Object.assign(new EventTarget(), { readyState: 0, close: Function.constVoid, send: Function.constVoid });
+                Queue.offerUnsafe(attempts, events);
+                return events;
+            });
+            const handlers = Asked.toLayer({ instance: () => Effect.succeed('unused'), notices: () => Stream.empty, crash: () => Effect.void });
+            yield* Layer.build(Peer.dial(Asked, { url: new URL(PATH, 'ws://suite.test'), redial: Schedule.recurs(1).pipe(Schedule.addDelay(() => Effect.succeed('1 second'))) }).pipe(Layer.provide([handlers, sockets, RpcSerialization.layerJson])));
+            const next = Queue.take(attempts).pipe(Effect.tap(() => TestClock.adjust(Duration.zero)));
+            const refused = yield* next;
+            refused.dispatchEvent(new Event('error'));
+            yield* TestClock.adjust('999 millis');
+            assert.deepStrictEqual(yield* Queue.poll(attempts), Option.none());
+            yield* TestClock.adjust('1 millis');
+            const connected = yield* next;
+            connected.dispatchEvent(new Event('open'));
+            yield* TestClock.adjust(Duration.zero);
+            connected.dispatchEvent(new CloseEvent('close', { code: 1000 }));
+            const again = yield* next;
+            again.dispatchEvent(new Event('error'));
+            yield* TestClock.adjust('1 second');
+            const last = yield* next;
+            last.dispatchEvent(new Event('error'));
+            yield* TestClock.adjust('10 seconds');
+            assert.deepStrictEqual(yield* Queue.poll(attempts), Option.none());
         }),
     );
 
@@ -275,7 +341,7 @@ describe(Peer.dial, () => {
 });
 
 describe(Subprocess.layerProtocol, () => {
-    it.live(
+    it.effect(
         'completes RPC calls over subprocess stdio',
         Effect.fnUntraced(function* () {
             const { spawn, spawns } = yield* makeResponder(() => 'stdio');
@@ -285,7 +351,7 @@ describe(Subprocess.layerProtocol, () => {
         }, Effect.scoped),
     );
 
-    it.live(
+    it.effect(
         'stops with SocketOpenError and does not respawn when the child exits before answering',
         Effect.fnUntraced(function* () {
             const spawns = yield* Ref.make(0);
@@ -297,45 +363,61 @@ describe(Subprocess.layerProtocol, () => {
         }, Effect.scoped),
     );
 
-    it.live(
+    it.effect(
         'respawns after a post-answer crash and serves the next call',
         Effect.fnUntraced(function* () {
-            const { spawn, spawns, crashFirst } = yield* makeResponder((count) => `spawn-${count}`);
+            const { spawn, spawns, crashFirst, restarted } = yield* makeResponder((count) => `spawn-${count}`);
             const protocol = yield* Layer.build(Subprocess.layerProtocol(spawn).pipe(Layer.provide(RpcSerialization.layerNdjson)));
             const client = yield* RpcClient.make(Asked).pipe(Effect.provide(protocol));
             const first = yield* client.instance();
             yield* crashFirst;
-            const second = yield* client.instance().pipe(Effect.retry({ times: 20, schedule: Schedule.spaced('20 millis') }));
+            yield* TestClock.adjust('100 millis');
+            yield* restarted;
+            const second = yield* client.instance();
             assert.deepStrictEqual([first, second, yield* spawns], ['spawn-1', 'spawn-2', 2]);
         }, Effect.scoped),
     );
 });
 
 describe(Subprocess.socket, () => {
-    it.live(
-        'captures bounded stderr crash tail, invokes onStderr, and closes Subprocess.stdio cleanly on stdin EOF',
-        Effect.fnUntraced(function* () {
-            const seenStderr = yield* Ref.make('');
-            const spawn = Effect.succeed({
-                stdin: Sink.drain,
-                stdout: Stream.empty,
-                stderr: Stream.make(new TextEncoder().encode('fatal: boom')),
-                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(2)),
-            });
-            const sock = yield* Subprocess.socket(spawn, {
-                stderrTailBytes: 1024,
-                onStderr: (chunk) => Ref.update(seenStderr, (prev) => prev + new TextDecoder().decode(chunk)),
-            });
+    it.effect.each([
+        { limit: 0, reason: 'exit code 2' },
+        { limit: 4, reason: 'exit code 2: tail' },
+        { limit: 6, reason: 'exit code 2: tail' },
+        { limit: 64, reason: 'exit code 2: prefix🌞tail' },
+    ])(
+        'drains all stderr but reports only $limit tail bytes, discarding a truncated codepoint',
+        Effect.fnUntraced(function* ({ limit, reason }) {
+            const stderr = ['prefix', '🌞tail'].map((text) => new TextEncoder().encode(text));
+            const seen = yield* Ref.make<readonly Uint8Array[]>([]);
+            const sock = yield* Subprocess.socket(Effect.succeed({ stdin: Sink.drain, stdout: Stream.empty, stderr: Stream.fromIterable(stderr), exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(2)) }), { stderrTailBytes: limit, onStderr: (chunk) => Ref.update(seen, Array.append(chunk)) });
             const reader = yield* sock.reader;
             const failed = yield* Effect.flip(reader.pull);
-            assert.strictEqual(failed.reason._tag, 'SocketCloseError');
-            assert.isTrue(failed.reason._tag === 'SocketCloseError' && (failed.reason.closeReason ?? '').includes('fatal: boom'));
-            assert.strictEqual(yield* Ref.get(seenStderr), 'fatal: boom');
+            assert.deepStrictEqual(failed.reason, Socket.SocketCloseError.make({ code: 1006, closeReason: reason }));
+            assert.deepStrictEqual(yield* Ref.get(seen), stderr);
+        }),
+    );
 
+    it.effect(
+        'reports the underlying broken pipe when the child stops accepting input',
+        Effect.fnUntraced(function* () {
+            const failure = PlatformError.systemError({ _tag: 'WriteZero', module: 'ChildProcessSpawner', method: 'stdin', syscall: 'write', description: 'fixture pipe closed' });
+            const socket = yield* Subprocess.socket(Effect.succeed({ stdin: Sink.fail(failure), stdout: Stream.never, exitCode: Effect.never }));
+            yield* socket.reader;
+            const writer = yield* socket.writer;
+            yield* TestClock.adjust(Duration.zero);
+            const refused = yield* Effect.flip(writer.write('request'));
+            assert.deepStrictEqual(refused.reason, Socket.SocketWriteError.make({ cause: failure }));
+        }),
+    );
+
+    it.effect(
+        'closes stdio normally at stdin EOF',
+        Effect.fnUntraced(function* () {
             const stdioSocket = yield* Subprocess.stdio.pipe(Effect.provide(Stdio.layerTest({ stdin: Stream.empty })));
-            const stdioReader = yield* stdioSocket.reader;
-            const eof = yield* Effect.flip(stdioReader.pull);
-            assert.strictEqual(eof.reason._tag, 'SocketCloseError');
-        }, Effect.scoped),
+            const reader = yield* stdioSocket.reader;
+            const failed = yield* Effect.flip(reader.pull);
+            assert.deepStrictEqual(failed.reason, Socket.SocketCloseError.make({ code: 1000 }));
+        }),
     );
 });

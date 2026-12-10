@@ -1,11 +1,11 @@
-import CasePathsCore
-import Clocks
-import CustomDump
-import Foundation
-import Processes
-import Testing
+internal import CasePathsCore
+internal import Clocks
+internal import CustomDump
+internal import Foundation
+internal import Processes
+internal import Testing
 
-@testable import Diagnostics
+@testable internal import Diagnostics
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -11,24 +11,16 @@ public sealed class CurvesTests {
 
     // --- [PARAMETER_SPAN]
 
-    [Theory]
-    [InlineData(2d, 2d, true)]
-    [InlineData(3d, 1d, true)]
-    [InlineData(double.NaN, 1d, false)]
-    [InlineData(0d, double.PositiveInfinity, false)]
-    [InlineData(double.NegativeInfinity, 1d, false)]
-    public void ParameterSpanRejectsInvalidOrderAndNonFiniteBounds(double start, double end, bool isOrder) =>
-        Expect.FailedReason(ParameterSpan.Validated(start, end), isOrder ? GeometryRule.Order : GeometryRule.Range);
-
     [Fact]
-    public void ParameterSpanRejectsExtremeSpanWhoseLengthOverflowsToInfinity() =>
-        Expect.FailedReason(ParameterSpan.Validated(-1e308, 1e308), GeometryRule.Range);
-
-    [Fact]
-    public void ParameterSpanComputesExactLength() {
-        ParameterSpan span = ParameterSpan.Validated(-2.5d, 7.25d).ThrowIfFail();
-        Assert.Equal(9.75d, span.Length, 1e-12);
-    }
+    public void ParameterSpanRejectsInvalidOrderNonFiniteAndOverflowingBounds() =>
+        Assert.All(Seq<(double Start, double End, GeometryRule Expected)>(
+            (2d, 2d, GeometryRule.Order),
+            (3d, 1d, GeometryRule.Order),
+            (double.NaN, 1d, GeometryRule.Range),
+            (0d, double.PositiveInfinity, GeometryRule.Range),
+            (double.NegativeInfinity, 1d, GeometryRule.Range),
+            (-1e308, 1e308, GeometryRule.Range)),
+            static row => Expect.FailedReason(ParameterSpan.Validated(row.Start, row.End), row.Expected));
 
     // --- [TROCHOID]
 
@@ -109,10 +101,10 @@ public sealed class CurvesTests {
     public void SuperformulaReducesToUnitCircleAndPlacesCuspJoinsForSmallExponents() {
         AnalyticCurve.Superformula circle = AnalyticCurve.Superformula.Validated(4, 1, 2d, 2d, 2d, 1d, 1d).ThrowIfFail();
         Assert.Equal([0d, double.Tau], circle.Joins);
-        for (int step = 0; step <= 8; step++) {
+        Assert.All(Enumerable.Range(0, 9), step => {
             double angle = step * double.Tau / 8d;
             TransformsTests.Close(new(double.Cos(angle), double.Sin(angle), 0d), circle.At(angle), 1e-12, string.Create(CultureInfo.InvariantCulture, $"unit circle angle={angle}"));
-        }
+        });
 
         AnalyticCurve.Superformula cuspedBoth = AnalyticCurve.Superformula.Validated(4, 1, 1d, 0.5d, 0.5d, 1d, 1d).ThrowIfFail();
         Assert.Equal(5, cuspedBoth.Joins.Count);
@@ -123,21 +115,19 @@ public sealed class CurvesTests {
         Assert.Equal(4, cuspedN2Only.Joins.Count);
     }
 
-    [Theory]
-    [InlineData(0, 1, 1d, 1d, 1d, 1d, 1d, true)]
-    [InlineData(1, 0, 1d, 1d, 1d, 1d, 1d, true)]
-    [InlineData(4, 1, 0d, 1d, 1d, 1d, 1d, false)]
-    [InlineData(4, 1, double.NaN, 1d, 1d, 1d, 1d, false)]
-    [InlineData(4, 1, 1d, double.PositiveInfinity, 1d, 1d, 1d, false)]
-    [InlineData(4, 1, 1d, 1d, double.PositiveInfinity, 1d, 1d, false)]
-    [InlineData(4, 1, 1d, 1d, 1d, double.PositiveInfinity, 1d, false)]
-    [InlineData(4, 1, 1d, 1d, 1d, 1d, double.PositiveInfinity, false)]
-    [InlineData(4, 1, 1d, -1d, 1d, 1d, 1d, false)]
-    public void SuperformulaRejectsInvalidCountsZeroAndNonFiniteExponentsOrRadii(
-        int num, int den, double n1, double n2, double n3, double a, double b, bool isCount) =>
-        Expect.FailedReason(
-            AnalyticCurve.Superformula.Validated(num, den, n1, n2, n3, a, b),
-            isCount ? GeometryRule.Count : GeometryRule.Range);
+    [Fact]
+    public void SuperformulaRejectsInvalidCountsZeroAndNonFiniteExponentsOrRadii() =>
+        Assert.All(Seq<(int Num, int Den, double N1, double N2, double N3, double A, double B, GeometryRule Expected)>(
+            (0, 1, 1d, 1d, 1d, 1d, 1d, GeometryRule.Count),
+            (1, 0, 1d, 1d, 1d, 1d, 1d, GeometryRule.Count),
+            (4, 1, 0d, 1d, 1d, 1d, 1d, GeometryRule.Range),
+            (4, 1, double.NaN, 1d, 1d, 1d, 1d, GeometryRule.Range),
+            (4, 1, 1d, double.PositiveInfinity, 1d, 1d, 1d, GeometryRule.Range),
+            (4, 1, 1d, 1d, double.PositiveInfinity, 1d, 1d, GeometryRule.Range),
+            (4, 1, 1d, 1d, 1d, double.PositiveInfinity, 1d, GeometryRule.Range),
+            (4, 1, 1d, 1d, 1d, 1d, double.PositiveInfinity, GeometryRule.Range),
+            (4, 1, 1d, -1d, 1d, 1d, 1d, GeometryRule.Range)),
+            static row => Expect.FailedReason(AnalyticCurve.Superformula.Validated(row.Num, row.Den, row.N1, row.N2, row.N3, row.A, row.B), row.Expected));
 
     // --- [INTRINSIC]
 

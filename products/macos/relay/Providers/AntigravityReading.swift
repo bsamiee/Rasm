@@ -1,6 +1,4 @@
-import Encoding
-import Errors
-import Foundation
+internal import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -67,20 +65,12 @@ nonisolated struct AntigravityReading: Sendable {
         }
         guard !samples.isEmpty else { return nil }
         let ordered = samples.sorted { lhs, rhs in (KnownBucket.positions[lhs.id] ?? .max, lhs.id) < (KnownBucket.positions[rhs.id] ?? .max, rhs.id) }
-        let windows = try AggregateError.traverse(ordered) { sample in
-            AggregateError.lift(
-                Result { () throws(AccountError) in
-                    let label = KnownBucket(rawValue: sample.id)?.label ?? sample.id
-                    guard (0...1).contains(sample.remaining) else { throw AccountError(subject: "\(label) remaining fraction \(sample.remaining)", reason: .outOfRange) }
-                    return try RateLimitWindow(kind: .model(label), percent: 100 - sample.remaining * 100, resetsAt: sample.resetsAt)
-                },
-                \.self,
-            )
+        let usage = try AccountUsage(windows: ordered, subject: "Antigravity usage", ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: nil) { sample throws(AccountError) in
+            let label = KnownBucket(rawValue: sample.id)?.label ?? sample.id
+            guard (0...1).contains(sample.remaining) else { throw AccountError(subject: "\(label) remaining fraction \(sample.remaining)", reason: .outOfRange) }
+            return try RateLimitWindow(kind: .model(label), percent: 100 - sample.remaining * 100, resetsAt: sample.resetsAt)
         }
-        .mapError { causes in AccountError(subject: "Antigravity usage", reason: .invalid(causes)) }
-        .get()
         let identity = try AccountIdentity(accountID: email.lowercased(), organizationID: nil, email: email, plan: status.planTier)
-        let usage = AccountUsage(windows: windows, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: nil)
         return Self(identity: identity, usage: usage)
     }
 }

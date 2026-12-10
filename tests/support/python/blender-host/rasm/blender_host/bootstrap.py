@@ -1,0 +1,293 @@
+"""In-Blender `--python` entrypoint: verifies host isolation, injects locked test site-packages, and drives pytest in headless or UI timer mode."""
+
+import argparse
+from collections.abc import Callable, Generator
+from dataclasses import dataclass
+import inspect
+import os
+from pathlib import Path
+import site
+import sys
+import time
+import tomllib
+from zipfile import ZipFile
+
+import bpy
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _inject_site_paths(paths: tuple[str, ...], /) -> None:
+    for entry in paths:
+        if entry not in sys.path:
+            site.addsitedir(entry)
+
+
+def _enable_extension(package: str, /) -> None:
+    preferences = bpy.context.preferences
+    if preferences is None:
+        raise RuntimeError("Blender context holds no preferences")
+    if not any(entry.module == package for entry in preferences.addons):
+        result = bpy.ops.preferences.addon_enable(module=package)
+        if "FINISHED" not in result:
+            raise RuntimeError(f"Failed to enable extension {package}: {result}")
+
+
+def _verify_host(expected_build: str | None, /) -> tuple[str, Path]:
+    build = bpy.app.build_hash.decode("ascii")
+    preferences = bpy.context.preferences
+    raw_resource = os.environ.get("BLENDER_USER_RESOURCES") or ""
+    pre_checks = (
+        (bool(expected_build) and build != expected_build, f"Blender build {build}, expected {expected_build}"),
+        (bpy.app.online_access, "Blender launched with online access enabled"),
+        (preferences is None, "Blender context holds no preferences"),
+        (not raw_resource, "BLENDER_USER_RESOURCES is not set"),
+    )
+    if failures := tuple(message for refused, message in pre_checks if refused):
+        raise RuntimeError("\n".join(failures))
+    assert preferences is not None
+    resource_root = Path(raw_resource).resolve()
+    config_root = Path(bpy.utils.user_resource("CONFIG")).resolve()
+    (repository,) = (repo for repo in preferences.extensions.repos if repo.module == "user_default")
+    directory = Path(repository.directory).resolve()
+    expected_dir = resource_root / "extensions" / "user_default"
+    path_checks = (
+        (config_root != resource_root / "config", f"Blender config resource {config_root} does not match isolated profile {resource_root / 'config'}"),
+        (directory != expected_dir, f"user_default repo {directory} does not match isolated profile {expected_dir}"),
+    )
+    if failures := tuple(message for refused, message in path_checks if refused):
+        raise RuntimeError("\n".join(failures))
+    return build, directory
+
+
+def _build_pytest_args(pytest_args: tuple[str, ...], *, archive: Path | None, package: str | None, artifacts: Path, mode: str, gpu_backend: str | None) -> list[str]:
+    return [
+        "-p",
+        "rasm_blender_host",
+        *(("-p", "benchmark", "-p", "rasm_bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "memray") if sys.platform != "win32" else ())) if mode in {"bench", "viewport"} else ()),
+        *((f"--blender-archive={archive}",) if archive is not None else ()),
+        *((f"--blender-extension={package}",) if package is not None else ()),
+        f"--blender-artifacts={artifacts}",
+        f"--blender-mode={mode}",
+        *((f"--blender-gpu-backend={gpu_backend}",) if gpu_backend is not None else ()),
+        *pytest_args,
+    ]
+
+
+def _parse_argv(raw: list[str], /) -> tuple[argparse.Namespace, tuple[str, ...]]:
+    after_blender = raw[raw.index("--") + 1 :] if "--" in raw else []
+    split = after_blender.index("--") if "--" in after_blender else len(after_blender)
+    own_args, pytest_args = after_blender[:split], tuple(after_blender[split + 1 :])
+    parser = argparse.ArgumentParser(prog="rasm-blender-bootstrap")
+    parser.add_argument("--site-path", action="append", default=[])
+    parser.add_argument("--expected-build", default=None)
+    parser.add_argument("--archive", type=Path, default=None)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--verdict", type=Path, required=True)
+    parser.add_argument("--mode", required=True)
+    parser.add_argument("--gpu-backend", default=None)
+    return parser.parse_args(own_args), pytest_args
+
+
+def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None], /) -> None:
+    from _pytest.config import get_config
+    import pytest
+
+    @dataclass(frozen=True, slots=True)
+    class UiReady:
+        """Idle cursor positioned at `index` within the collected test items."""
+
+        index: int = 0
+
+    @dataclass(frozen=True, slots=True)
+    class UiActive:
+        """Running generator test item stepped across Blender timer callbacks."""
+
+        index: int
+        active: Generator[float]
+        item: pytest.Function
+        started: float
+
+    type UiPhase = UiReady | UiActive
+
+    if bpy.context.preferences is not None:
+        bpy.context.preferences.view.show_splash = False
+
+    config = get_config(pytest_args)
+    config.parse(pytest_args)
+    session = pytest.Session.from_config(config)
+    phase: UiPhase | None = None
+
+    def _window() -> bpy.types.Window:
+        manager = bpy.context.window_manager
+        if manager is None or not manager.windows:
+            raise RuntimeError("Blender UI window closed before pytest completed")
+        return manager.windows[0]
+
+    def _next_item(index: int) -> pytest.Item | None:
+        return session.items[index + 1] if index + 1 < len(session.items) else None
+
+    def _reported(item: pytest.Item, call: pytest.CallInfo[object]) -> pytest.TestReport:
+        report = item.ihook.pytest_runtest_makereport(item=item, call=call)
+        item.ihook.pytest_runtest_logreport(report=report)
+        return report
+
+    def _teardown(item: pytest.Item, index: int) -> None:
+        _reported(item, pytest.CallInfo.from_call(lambda: item.ihook.pytest_runtest_teardown(item=item, nextitem=_next_item(index)), when="teardown"))
+        item.ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
+
+    def _finish_generator(phase: UiActive, excinfo: pytest.ExceptionInfo[BaseException] | None) -> None:
+        stop = time.perf_counter()
+        _reported(phase.item, pytest.CallInfo(result=None, excinfo=excinfo, start=phase.started, stop=stop, duration=stop - phase.started, when="call", _ispytest=True))
+        _teardown(phase.item, phase.index)
+
+    def _finalize(code: int) -> None:
+        try:
+            config.hook.pytest_sessionfinish(session=session, exitstatus=code)
+            config._ensure_unconfigure()
+        finally:
+            on_complete(code)
+            bpy.ops.wm.quit_blender()
+
+    def _start_item(index: int) -> UiPhase:
+        current = session.items[index]
+        if isinstance(current, pytest.Function) and inspect.isgeneratorfunction(current.obj):
+            current.ihook.pytest_runtest_logstart(nodeid=current.nodeid, location=current.location)
+            setup = _reported(current, pytest.CallInfo.from_call(lambda: current.ihook.pytest_runtest_setup(item=current), when="setup"))
+            if not setup.passed:
+                _teardown(current, index)
+                return UiReady(index=index + 1)
+            params = inspect.signature(current.obj).parameters
+            funcargs = {name: current.funcargs[name] for name in params if name in current.funcargs}
+            return UiActive(index=index, active=current.obj(**funcargs), item=current, started=time.perf_counter())
+        if config.getoption("--blender-mode") == "viewport":
+            raise RuntimeError(f"Viewport benchmark {current.nodeid} must be a blender_ui generator yielding to Blender's event loop")
+        current.ihook.pytest_runtest_protocol(item=current, nextitem=_next_item(index))
+        return UiReady(index=index + 1)
+
+    def _advance(active: UiActive, /) -> tuple[UiPhase, float]:
+        step_call = pytest.CallInfo.from_call(lambda: next(active.active), when="call")
+        if step_call.excinfo is None:
+            delay = step_call.result
+            return active, float(delay) if isinstance(delay, int | float) and delay >= 0 else 0.0
+        excinfo = None if step_call.excinfo.errisinstance(StopIteration) else step_call.excinfo
+        _finish_generator(active, excinfo)
+        return UiReady(index=active.index + 1), 0.0
+
+    def _step() -> float | None:
+        nonlocal phase
+        try:
+            match phase:
+                case None:
+                    config._do_configure()
+                    config.hook.pytest_sessionstart(session=session)
+                    config.hook.pytest_collection(session=session)
+                    phase = UiReady()
+                    if session.testsfailed:
+                        session.shouldfail = f"{session.testsfailed} errors during collection"
+                    return 0.0
+                case UiActive() as active:
+                    with bpy.context.temp_override(window=_window()):
+                        phase, delay = _advance(active)
+                        return delay
+                case UiReady(index=index) if index >= len(session.items) or session.shouldfail or session.shouldstop:
+                    code = pytest.ExitCode.TESTS_FAILED if session.testsfailed else (pytest.ExitCode.NO_TESTS_COLLECTED if session.testscollected == 0 else pytest.ExitCode.OK)
+                case UiReady(index=index):
+                    with bpy.context.temp_override(window=_window()):
+                        phase = _start_item(index)
+                    return 0.0
+        except BaseException:
+            _finalize(int(pytest.ExitCode.INTERNAL_ERROR))
+            raise
+        _finalize(int(code))
+        return None
+
+    bpy.app.timers.register(_step, first_interval=0.0, persistent=True)
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+def main() -> None:
+    """Bootstraps pytest inside Blender using the arguments passed by `runner.py`."""
+    started = time.perf_counter()
+    parsed, pytest_args = _parse_argv(sys.argv)
+    site_paths = tuple(str(entry) for entry in parsed.site_path)
+    expected_build: str | None = parsed.expected_build
+    archive: Path | None = parsed.archive
+    artifacts: Path = parsed.artifacts
+    verdict_path: Path = parsed.verdict
+    mode: str = parsed.mode
+    gpu_backend: str | None = parsed.gpu_backend
+
+    build, repo_dir = _verify_host(expected_build)
+    package: str | None = None
+    origins_dict: dict[str, object] | None = None
+
+    if archive is not None:
+        with ZipFile(archive) as packed:
+            names = frozenset(packed.namelist())
+            manifest_data = tomllib.loads(packed.read("blender_manifest.toml").decode("utf-8"))
+        extension_id = str(manifest_data["id"])
+        package = f"bl_ext.{repo_dir.name}.{extension_id}"
+        if "rasm_extension/__init__.py" in names:
+            _enable_extension(package)
+            _inject_site_paths(site_paths)
+        else:
+            _inject_site_paths(site_paths)
+            _enable_extension(package)
+
+        import msgspec
+
+        from rasm.blender_host.archive import verify_installed_archive
+        from rasm.testing import settled
+
+        origins = settled(verify_installed_archive(archive, repo_dir / extension_id, package, blender_version=bpy.app.version_string, blender_build_hash=build, blender_binary=bpy.app.binary_path))
+        origins_dict = msgspec.to_builtins(origins)
+    else:
+        _inject_site_paths(site_paths)
+
+    import msgspec
+    import pytest
+
+    if mode in {"bench", "viewport"} and sys.flags.ignore_environment and sys.flags.hash_randomization:
+        sys.stderr.write("Blender embedded Python ignores PYTHONHASHSEED; benchmarks must not depend on hash ordering.\n")
+
+    full_args = _build_pytest_args(pytest_args, archive=archive, package=package, artifacts=artifacts, mode=mode, gpu_backend=gpu_backend)
+
+    def _record_verdict(exit_code: int) -> None:
+        from rasm.blender_host.plugin import record_pre_teardown_peak
+        from rasm.testing.bench import darwin_counters
+
+        peak = record_pre_teardown_peak()
+        counters = darwin_counters()
+        pcore_ratio = None if counters is None or counters.instructions == 0 else counters.pinstructions / counters.instructions
+        verdict = {
+            "exit_code": exit_code,
+            "duration_seconds": time.perf_counter() - started,
+            "ru_maxrss_bytes": peak.ru_maxrss_bytes,
+            "undo_memory_bytes": peak.undo_memory_bytes,
+            "datablock_counts": dict(peak.datablock_counts),
+            "phys_footprint_bytes": peak.phys_footprint_bytes,
+            "interval_max_phys_footprint_bytes": peak.interval_max_phys_footprint_bytes,
+            "instructions": None if counters is None else counters.instructions,
+            "pcore_ratio": pcore_ratio,
+            "energy_nj": None if counters is None else counters.energy_nj,
+            "blender_version": bpy.app.version_string,
+            "blender_build_hash": build,
+            "origins": origins_dict,
+        }
+        verdict_path.write_bytes(msgspec.json.format(msgspec.json.encode(verdict), indent=2) + b"\n")
+
+    if bpy.app.background:
+        code = int(pytest.main(full_args))
+        _record_verdict(code)
+        if code != 0:
+            sys.exit(code)
+        return
+
+    _drive_ui_session(full_args, _record_verdict)
+
+
+if __name__ == "__main__":
+    main()

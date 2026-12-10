@@ -68,7 +68,7 @@ const fee = Payment.match({
 
 - `Match.type<A>()` and `Match.fn((a, b) => ({ a, b }))` over arguments test past the tag (`Match.when({ amount: Number.isLessThan(0) }, f)`)
 - `Match.withReturnType<R>()` opens tuple or literal arms, and `tagsExhaustive` or `discriminatorsExhaustive('type')` closes a union by its key
-- Object patterns over `unknown` accept any key, so a guard (`Match.when(Schema.is(Payment), f)`) narrows the value before a field is read
+- Object patterns over `unknown` and `Predicate.isTagged` accept any name, `Match.when(Schema.is(Payment), f)` and `payment._tag === 'Card'` check it
 
 Conditionals fitting a row take its member, `Match` joins arms of different types, other choices stay ternaries, a guard around its whole `??` chain:
 
@@ -87,17 +87,17 @@ Conditionals fitting a row take its member, `Match` joins arms of different type
 
 Each loop shape has one member naming it, threading state or stopping early without a mutable cell:
 
-| [INDEX] | [SHAPE]                       | [MEMBER]                                                                                        |
-| :-----: | :---------------------------- | :---------------------------------------------------------------------------------------------- |
-|  [01]   | Running value, threaded state | `Array.scan`, `Array.mapAccum`, `Stream.scan`, `Stream.mapAccum`                                |
-|  [02]   | Generate to stop, fixed point | `Array.unfold`, `Stream.paginate`, `Iterable.unfold` until `Equal.equals`                       |
-|  [03]   | Prefixes, runs, windows       | `Array.span`, `Array.chop`, `Array.groupWith`, `Array.chunksOf`, `Array.window`                 |
-|  [04]   | Buckets, counts, splits       | `Array.groupBy`, `Array.countBy`, one `Array.partition` to a `Result` per item, passes first    |
-|  [05]   | Stop at first hit or miss     | `Array.findFirst` with an `Option` mapper, over thunks for fallbacks, `Iterable.filterMapWhile` |
-|  [06]   | Lazy or lockstep pull         | `Iterator.zipKeyed`, `Iterator.concat`, then `.filter`, `.flatMap`, `.take`, `.toArray`         |
-|  [07]   | Filter, map, and flatten      | One `flatMap` returning `[]` for a dropped item, `Array.filterMap` over a `Filter`              |
-|  [08]   | One append per event          | `Chunk.append`, read once by `Chunk.toReadonlyArray`, as an array append copies the list        |
-|  [09]   | Tokens of delimited text      | `text.replaceAll(Item, rewrite)` or `matchAll`, one pattern matching an item with its escapes   |
+| [INDEX] | [SHAPE]                       | [MEMBER]                                                                                              |
+| :-----: | :---------------------------- | :---------------------------------------------------------------------------------------------------- |
+|  [01]   | Running value, threaded state | `Array.scan`, `Array.mapAccum`, `Stream.scan`, `Stream.mapAccum`                                      |
+|  [02]   | Generate to stop, fixed point | `Array.unfold`, `Stream.paginate`, `Iterable.unfold` until `Equal.equals`                             |
+|  [03]   | Prefixes, runs, windows       | `Array.span`, `Array.chop`, `Array.groupWith`, `Array.chunksOf`, `Array.window`                       |
+|  [04]   | Buckets, counts, splits       | `Array.groupBy`, `Array.countBy`, one `Array.partition` to a `Result` per item, passes first          |
+|  [05]   | Stop at first hit or miss     | `Array.findFirst` with an `Option` mapper over thunks or `Iterable.makeBy`, `Iterable.filterMapWhile` |
+|  [06]   | Lazy or lockstep pull         | `Iterator.zipKeyed`, `Iterator.concat`, then `.filter`, `.flatMap`, `.take`, `.toArray`               |
+|  [07]   | Filter, map, and flatten      | One `flatMap` returning `[]` for a dropped item, `Array.filterMap` over a `Filter`                    |
+|  [08]   | One append per event          | `Chunk.append`, read once by `Chunk.toReadonlyArray`, as an array append copies the list              |
+|  [09]   | Tokens of delimited text      | `text.replaceAll(Item, rewrite)` or `matchAll`, one pattern matching an item with its escapes         |
 
 ```ts
 const extent = UndefinedOr.makeReducer(Struct.makeCombiner({ low: Number.ReducerMin, high: Number.ReducerMax, total: Number.ReducerSum }));
@@ -176,11 +176,11 @@ const parse = <K extends keyof typeof Formats>(raw: string, format: K) => Schema
 ```
 
 - `(typeof Formats)[K]` types a result by its row, `as const satisfies Record<keyof typeof Row.fields, number>` fails to compile when a key lacks one
-- Arms sharing a body become rows of what they differ in (value, optional step, function in place of flags), and `Record.map` makes each row a handler
+- Arms sharing a body become rows of what differs (value, optional step, function in place of flags), and `Record.map` makes each a handler or field
 - Values a rule produces come from the rule (`Array.makeBy(steps, (step) => base * ratio ** step)`), never a list of its outputs
 - Module-level schemas compile once and derive `toEquivalence`, `toFormatter`, `toJsonSchemaDocument`, `toCodecJson`, and `Arbitrary.schema`
 - `Struct.makeOrder`, `Struct.makeCombiner`, and `Struct.evolve` lift per-key members to a record, and `Struct.Lambda` types keys of `Struct.map`
-- `Record.map` and `mapEntries` keep literal keys, while `filter`, `filterMap`, `getSomes`, and `fromEntries` of `Record` widen them to `string`
+- `Struct.Record(keys, x)`, `Record.map`, `mapEntries` keep literal keys, `Record.filter`, `filterMap`, `getSomes`, `fromEntries` widen to `string`
 
 ## [08]-[SMELLS]
 
@@ -196,4 +196,4 @@ Each smell beside its rebuild:
 |  [06]   | Getter returning a fresh value on a data class                 | Method, or `Schema.extendTo` field, as `Equal` and `Hash` read getters  |
 |  [07]   | `Option.isSome(o) ? f(o.value) : b`, nested `Option.match`     | One `Option.match` over `Option.all({ a, b })`, or `Option.gen`         |
 |  [08]   | Readiness flag or `Deferred` tested in every handler           | Opening step run to its result before the loop starts                   |
-|  [09]   | `find`, `includes`, or a name lookup inside a loop             | `Map` or `Set` built once before it, `Function.memoize` per object key  |
+|  [09]   | `find`, `includes`, or a matcher built inside a loop           | `Map` or `Set` built once, `Array.difference`, `Function.memoize`       |

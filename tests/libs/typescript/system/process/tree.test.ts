@@ -1,33 +1,46 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { assertDefined, assertNone, assertTrue } from '@effect/vitest/utils';
+import { assertDefined, assertTrue } from '@effect/vitest/utils';
 import { ProcessTree } from '@rasm/process/tree';
-import { Array, ByteSize, DateTime, Duration, Effect, FileSystem, Match, Number, Option, PlatformError, Ref, Sink, Stream } from 'effect';
+import { ByteSize, DateTime, Duration, Effect, FileSystem, Number, Option, PlatformError, Sink, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { vi } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const OK = { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) } as const;
+const EARLIER = DateTime.makeUnsafe('2026-01-01T00:00:10.000Z');
+const LATER = DateTime.makeUnsafe('2026-01-01T00:00:20.000Z');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encode = (text: string) => new TextEncoder().encode(text);
+const row = (pid: number, parent: number, { seconds = 0, command = 'fixture' }: { readonly seconds?: number; readonly command?: string } = {}) => ({ pid, parent, cpu: Duration.seconds(seconds), command });
 
-const makeHandle = (stdout: string, stderr: string, exitStatus: ChildProcessSpawner.ExitStatus) =>
-    ChildProcessSpawner.makeHandle({
+const tree = new ProcessTree({ processes: [row(1, 0, { seconds: 1 }), row(10, 1, { seconds: 2 }), row(20, 10, { seconds: 3 }), row(30, 20, { seconds: 5 }), row(40, 1, { seconds: 7 })] });
+
+const replying = (stdout: string, stderr = '', status: ChildProcessSpawner.ExitStatus = OK) => {
+    const handle = ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitStatus._tag === 'Exited' ? exitStatus.code : 1)),
-        exitStatus: Effect.succeed(exitStatus),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(status._tag === 'Exited' ? status.code : 1)),
+        exitStatus: Effect.succeed(status),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
-        stdout: Stream.make(encode(stdout)),
-        stderr: Stream.make(encode(stderr)),
+        stdout: Stream.make(new TextEncoder().encode(stdout)),
+        stderr: Stream.make(new TextEncoder().encode(stderr)),
         all: Stream.empty,
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
         unref: Effect.succeed(Effect.void),
     });
 
-const makeFileInfo = (mtime: Date | undefined): FileSystem.File.Info => ({
+    const respond = vi.fn<Parameters<typeof ChildProcessSpawner.make>[0]>(() => Effect.succeed(handle));
+    return { respond, service: ChildProcessSpawner.make(respond) };
+};
+
+const makeFileInfo = (mtime: DateTime.Utc | undefined): FileSystem.File.Info => ({
     type: 'File',
-    mtime: Option.fromUndefinedOr(mtime),
+    mtime: Option.map(Option.fromUndefinedOr(mtime), DateTime.toDate),
     atime: Option.none(),
     birthtime: Option.none(),
     dev: 0n,
@@ -42,231 +55,390 @@ const makeFileInfo = (mtime: Date | undefined): FileSystem.File.Info => ({
     blocks: Option.none(),
 });
 
+const filesystem = (stat: FileSystem.FileSystem['stat']) => FileSystem.make(FileSystem.makeNoop({ stat }));
+
+const errorAt = (tag: PlatformError.SystemErrorTag, path: string) => PlatformError.systemError({ _tag: tag, module: 'FileSystem', method: 'stat', pathOrDescriptor: path });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(ProcessTree, () => {
-    it.effect(
-        'reads ps with LC_ALL=C and args=, parses all CPU formats, and navigates subtree and ancestors',
-        Effect.fnUntraced(function* () {
-            const seen = yield* Ref.make<readonly ChildProcess.StandardCommand[]>([]);
-            const psOutput = [
-                '    0     0    00:00.00 kernel_task',
-                '    1     0 1-02:03:04.50 /sbin/init --flag value',
-                '   10     1    00:12.25 /usr/bin/parent --title a:b',
-                '   20    10       01:02:03 /usr/bin/child arg1',
-                '   30    20          00:05.00 /usr/bin/grandchild',
-                '   40     1          00:01.00 /usr/bin/sibling',
-                'malformed line ignored',
-                '',
-            ].join('\n');
-            const spawner = ChildProcessSpawner.make((command) => Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))).pipe(Effect.as(makeHandle(psOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }))));
-            const tree = yield* ProcessTree.read.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-            const [psCommand] = yield* Ref.get(seen);
-            assertDefined(psCommand);
-            assert.strictEqual(psCommand.command, 'ps');
-            assert.deepStrictEqual(psCommand.args, ['-Aww', '-o', 'pid=,ppid=,time=,args=']);
-            assert.strictEqual(psCommand.options.env?.['LC_ALL'], 'C');
-            assert.strictEqual(tree.processes.length, 6);
-            assert.deepStrictEqual(
-                Option.map(tree.get(1), ({ cpu, command }) => ({ ms: Duration.toMillis(cpu), command })),
-                Option.some({ ms: (1 * 86_400 + 2 * 3600 + 3 * 60 + 4) * 1000 + 500, command: '/sbin/init --flag value' }),
-            );
-            assertNone(tree.get(999));
-            assert.deepStrictEqual(new ProcessTree({ processes: [] }).cpu, Duration.zero);
-
-            const sub = tree.subtree(10);
-            assertTrue(Option.isSome(sub));
-            assert.deepStrictEqual(sub.value.processes.map(({ pid }) => pid).toSorted(Number.Order), [10, 20, 30]);
-            assert.strictEqual(Duration.toMillis(sub.value.cpu), 12_250 + (3600 + 120 + 3) * 1000 + 5000);
-            assertNone(tree.subtree(999));
-
-            assert.deepStrictEqual(
-                Option.map(
-                    tree.ancestor(30, ({ pid }) => pid === 10 || pid === 1),
-                    ({ pid }) => pid,
-                ),
-                Option.some(10),
-            );
-            assertNone(tree.ancestor(10, ({ pid }) => pid === 10));
-            assertNone(tree.ancestor(20, ({ pid }) => pid === 40 || pid === 30));
-            assertNone(tree.ancestor(999, () => true));
+    it.effect.each([
+        { name: 'minutes and fractional seconds', line: '   10     1    00:12.25 /usr/bin/parent --title a:b', pid: 10, parent: 1, time: 12_250, command: '/usr/bin/parent --title a:b' },
+        { name: 'hours', line: '   20    10    01:02:03 /usr/bin/child arg1', pid: 20, parent: 10, time: 3_723_000, command: '/usr/bin/child arg1' },
+        { name: 'days with hours and fractional seconds', line: '    1     0 1-02:03:04.50 /sbin/init --flag value', pid: 1, parent: 0, time: 93_784_500, command: '/sbin/init --flag value' },
+        { name: 'zero PID and zero CPU', line: '    0     0    00:00.00 kernel_task', pid: 0, parent: 0, time: 0, command: 'kernel_task' },
+    ])(
+        'parses ps $name',
+        Effect.fnUntraced(function* ({ line, pid, parent, time, command }) {
+            const observed = yield* ProcessTree.read.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, replying(line).service));
+            assert.deepStrictEqual(observed.processes, [{ pid, parent, cpu: Duration.millis(time), command }]);
         }),
     );
 
     it.effect(
-        'parses lsof NUL records, passes -b -p pids, deduplicates stat calls, skips missing/denied/unmodified/orphan files, and sorts descending',
+        'requests an untruncated locale-independent process table',
         Effect.fnUntraced(function* () {
-            const seen = yield* Ref.make<readonly ChildProcess.StandardCommand[]>([]);
-            const stated = yield* Ref.make<readonly string[]>([]);
-            const lsofOutput = [
-                'f1\0aw\0tREG\0n/tmp/before-owner.log\0',
-                'p10\0R1\0',
-                'f3\0aw\0tREG\0n/tmp/shared.log\0',
-                'f4\0aw\0tREG\0n/tmp/shared.log\0',
-                'f5\0ar\0tREG\0n/tmp/readonly.log\0',
-                'f6\0au\0tCHR\0n/dev/tty\0',
-                'f7\0au\0tREG\0n/tmp/missing.log\0',
-                'f8\0aw\0tREG\0n/tmp/denied.log\0',
-                'f9\0aw\0tREG\0n/tmp/no-mtime.log\0',
-                'f10\0aw\0tREG\0n\0',
-                'p20\0R10\0',
-                'f3\0au\0tREG\0n/tmp/shared.log\0',
-                'f4\0aw\0tREG\0n/tmp/newer.log\0',
-                'p30\0',
-                'f3\0aw\0tREG\0n/tmp/orphan.log\0',
-            ].join('\n');
-            const mtimes: Readonly<Record<string, Date>> = {
-                '/tmp/shared.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:10.000Z')),
-                '/tmp/newer.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:20.000Z')),
-            };
-            const spawner = ChildProcessSpawner.make((command) => Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))).pipe(Effect.as(makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }))));
-            const fs = FileSystem.makeNoop({
-                stat: (path) =>
-                    Ref.update(stated, Array.append(path)).pipe(
-                        Effect.andThen(() =>
-                            Match.value(path).pipe(
-                                Match.when('/tmp/missing.log', () => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'stat', pathOrDescriptor: path }))),
-                                Match.when('/tmp/denied.log', () => Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'FileSystem', method: 'stat', pathOrDescriptor: path }))),
-                                Match.orElse(() => Effect.succeed(makeFileInfo(mtimes[path]))),
-                            ),
-                        ),
-                    ),
-            });
-            const tree = new ProcessTree({
-                processes: [
-                    { pid: 10, parent: 1, cpu: Duration.zero, command: 'a' },
-                    { pid: 20, parent: 10, cpu: Duration.zero, command: 'b' },
-                ],
-            });
-            const writes = yield* tree.openWrites().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.provideService(FileSystem.FileSystem, fs));
-            const [lsofCommand] = yield* Ref.get(seen);
-            assertDefined(lsofCommand);
-            assert.strictEqual(lsofCommand.command, 'lsof');
-            assert.deepStrictEqual(lsofCommand.args, ['-w', '-n', '-P', '-F', 'pRftan0', '-b', '-p', '10,20']);
-            assert.deepStrictEqual(writes, [
-                { pid: 20, parent: 10, path: '/tmp/newer.log', modified: DateTime.makeUnsafe('2026-01-01T00:00:20.000Z') },
-                { pid: 10, parent: 1, path: '/tmp/shared.log', modified: DateTime.makeUnsafe('2026-01-01T00:00:10.000Z') },
-                { pid: 20, parent: 10, path: '/tmp/shared.log', modified: DateTime.makeUnsafe('2026-01-01T00:00:10.000Z') },
-            ]);
-            assert.deepStrictEqual((yield* Ref.get(stated)).toSorted(), ['/tmp/denied.log', '/tmp/missing.log', '/tmp/newer.log', '/tmp/no-mtime.log', '/tmp/shared.log']);
+            const reply = replying('1 0 00:02.00 init\nmalformed line ignored\n2 1 00:01.00 worker\n');
+            const observed = yield* ProcessTree.read.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service));
+            assert.deepStrictEqual(observed.processes, [row(1, 0, { seconds: 2, command: 'init' }), row(2, 1, { seconds: 1, command: 'worker' })]);
+            const [call] = reply.respond.mock.calls;
+            assertDefined(call);
+            const [command] = call;
+            assertTrue(ChildProcess.isStandardCommand(command));
+            assert.strictEqual(command.command, 'ps');
+            assert.deepStrictEqual(command.args, ['-Aww', '-o', 'pid=,ppid=,time=,args=']);
+            assert.strictEqual(command.options.env?.['LC_ALL'], 'C');
         }),
     );
 
-    it.effect(
-        'ProcessTree.openWrites deduplicates paths, filters missing files, and passes -- separator to lsof',
-        Effect.fnUntraced(function* () {
-            const seen = yield* Ref.make<readonly ChildProcess.StandardCommand[]>([]);
-            const checked = yield* Ref.make<readonly string[]>([]);
-            const lsofOutput = ['p55\0R1\0', 'f3\0aw\0tREG\0n/tmp/a.log\0', 'f4\0au\0tREG\0n/tmp/b.log\0'].join('\n');
-            const mtimes: Readonly<Record<string, Date>> = {
-                '/tmp/a.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:05.000Z')),
-                '/tmp/b.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:15.000Z')),
-            };
-            const spawner = ChildProcessSpawner.make((command) => Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))).pipe(Effect.as(makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }))));
-            const fs = FileSystem.make({
-                ...FileSystem.makeNoop({}),
-                access: (path) =>
-                    Ref.update(checked, Array.append(path)).pipe(
-                        Effect.filterOrFail(
-                            () => path in mtimes,
-                            () => PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'access', pathOrDescriptor: path }),
-                        ),
-                    ),
-                stat: (path) => Effect.succeed(makeFileInfo(mtimes[path])),
-            });
-            const writes = yield* ProcessTree.openWrites(['/tmp/a.log', '/tmp/missing.log', '/tmp/a.log', '/tmp/b.log']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.provideService(FileSystem.FileSystem, fs));
-            const [lsofCommand] = yield* Ref.get(seen);
-            assertDefined(lsofCommand);
-            assert.strictEqual(lsofCommand.command, 'lsof');
-            assert.deepStrictEqual(lsofCommand.args, ['-w', '-n', '-P', '-F', 'pRftan0', '--', '/tmp/a.log', '/tmp/b.log']);
-            assert.deepStrictEqual((yield* Ref.get(checked)).toSorted(), ['/tmp/a.log', '/tmp/b.log', '/tmp/missing.log']);
-            assert.deepStrictEqual(writes, [
-                { pid: 55, parent: 1, path: '/tmp/b.log', modified: DateTime.makeUnsafe('2026-01-01T00:00:15.000Z') },
-                { pid: 55, parent: 1, path: '/tmp/a.log', modified: DateTime.makeUnsafe('2026-01-01T00:00:05.000Z') },
-            ]);
-        }),
-    );
+    it('gets the process by PID rather than parent', () => {
+        assert.deepStrictEqual(tree.get(20), Option.some(row(20, 10, { seconds: 3 })));
+    });
 
-    it.effect(
-        'treats lsof exit 1 with empty stderr as empty, fails on exit 2, stderr, signal, or non-missing stat error, and skips spawn on empty inputs',
-        Effect.fnUntraced(function* () {
-            const spawned = yield* Ref.make(0);
-            const neverSpawn = ChildProcessSpawner.make(() => spawned.pipe(Ref.update(Number.increment), Effect.as(makeHandle('', '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }))));
-            const emptyTreeWrites = yield* new ProcessTree({ processes: [] }).openWrites().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, neverSpawn), Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})));
-            const emptyPathWrites = yield* ProcessTree.openWrites(['/no/such/file']).pipe(
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, neverSpawn),
-                Effect.provideService(FileSystem.FileSystem, FileSystem.make({ ...FileSystem.makeNoop({}), access: () => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'access' })) })),
-            );
-            assert.deepStrictEqual([emptyTreeWrites, emptyPathWrites, yield* Ref.get(spawned)], [[], [], 0]);
+    it('returns no process for an absent PID', () => {
+        assert.deepStrictEqual(tree.get(999), Option.none());
+    });
 
-            const tree = new ProcessTree({ processes: [{ pid: 99, parent: 1, cpu: Duration.zero, command: 'x' }] });
-            const exitOneClean = yield* tree.openWrites().pipe(
-                Effect.provideService(
-                    ChildProcessSpawner.ChildProcessSpawner,
-                    ChildProcessSpawner.make(() => Effect.succeed(makeHandle('', '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(1) }))),
-                ),
-                Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
-            );
-            const exitTwoClean = yield* Effect.flip(
-                tree.openWrites().pipe(
-                    Effect.provideService(
-                        ChildProcessSpawner.ChildProcessSpawner,
-                        ChildProcessSpawner.make(() => Effect.succeed(makeHandle('', '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(2) }))),
-                    ),
-                    Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
-                ),
-            );
-            const exitOneStderr = yield* Effect.flip(
-                tree.openWrites().pipe(
-                    Effect.provideService(
-                        ChildProcessSpawner.ChildProcessSpawner,
-                        ChildProcessSpawner.make(() => Effect.succeed(makeHandle('', 'lsof: bad option', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(1) }))),
-                    ),
-                    Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
-                ),
-            );
-            const signaled = yield* Effect.flip(
-                tree.openWrites().pipe(
-                    Effect.provideService(
-                        ChildProcessSpawner.ChildProcessSpawner,
-                        ChildProcessSpawner.make(() => Effect.succeed(makeHandle('', '', { _tag: 'Signaled', signal: 'SIGKILL' }))),
-                    ),
-                    Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
-                ),
-            );
-            const badStat = yield* Effect.flip(
-                tree.openWrites().pipe(
-                    Effect.provideService(
-                        ChildProcessSpawner.ChildProcessSpawner,
-                        ChildProcessSpawner.make(() => Effect.succeed(makeHandle('p99\0R1\0\nf3\0aw\0tREG\0n/tmp/bad.log\0', '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }))),
-                    ),
+    it('sums CPU over every process', () => {
+        assert.strictEqual(Duration.toMillis(tree.cpu), 18_000);
+    });
+
+    it('gives an empty tree zero CPU', () => {
+        assert.deepStrictEqual(new ProcessTree({ processes: [] }).cpu, Duration.zero);
+    });
+
+    it('includes all descendants but excludes other branches from a subtree', () => {
+        const sub = tree.subtree(10);
+        assertTrue(Option.isSome(sub));
+        assert.deepStrictEqual(sub.value.processes.map(({ pid }) => pid).toSorted(Number.Order), [10, 20, 30]);
+        assert.strictEqual(Duration.toMillis(sub.value.cpu), 10_000);
+    });
+
+    it('returns no subtree for an absent root', () => {
+        assert.deepStrictEqual(tree.subtree(999), Option.none());
+    });
+
+    it.each([
+        { name: 'nearest matching ancestor', pid: 30, matching: [10, 1], expected: Option.some(10) },
+        { name: 'the process itself is excluded', pid: 10, matching: [10], expected: Option.none() },
+        { name: 'siblings and descendants are excluded', pid: 20, matching: [40, 30], expected: Option.none() },
+        { name: 'unknown root has no ancestors', pid: 999, matching: [1, 10], expected: Option.none() },
+    ])('finds ancestors: $name', ({ pid, matching, expected }) => {
+        assert.deepStrictEqual(
+            Option.map(
+                tree.ancestor(pid, (process) => matching.includes(process.pid)),
+                (entry) => entry.pid,
+            ),
+            expected,
+        );
+    });
+
+    it('does not follow edges to a missing parent', () => {
+        const orphan = new ProcessTree({ processes: [row(20, 99), row(99_000, 0)] });
+        assert.deepStrictEqual(
+            orphan.ancestor(20, () => true),
+            Option.none(),
+        );
+    });
+
+    it('excludes a self-loop from ancestry', () => {
+        const self = new ProcessTree({ processes: [row(10, 10)] });
+        assert.deepStrictEqual(
+            self.ancestor(10, () => true),
+            Option.none(),
+        );
+    });
+
+    it('visits each member of a cyclic parent chain only once', () => {
+        const cyclic = new ProcessTree({ processes: [row(4, 6), row(5, 4), row(6, 5)] });
+        const sub = cyclic.subtree(4);
+        assertTrue(Option.isSome(sub));
+        assert.deepStrictEqual(sub.value.processes.map(({ pid }) => pid).toSorted(Number.Order), [4, 5, 6]);
+    });
+
+    it('does not return the starting PID as its ancestor in a cycle', () => {
+        const cyclic = new ProcessTree({ processes: [row(4, 6), row(5, 4), row(6, 5)] });
+        assert.deepStrictEqual(
+            cyclic.ancestor(4, ({ pid }) => pid === 4),
+            Option.none(),
+        );
+    });
+
+    it('uses the last row for a duplicate PID without retaining stale ancestry', () => {
+        const duplicated = new ProcessTree({ processes: [row(1, 0), row(2, 0), row(10, 1, { seconds: 2, command: 'stale' }), row(10, 2, { seconds: 3, command: 'current' })] });
+        assert.deepStrictEqual(duplicated.get(10), Option.some(row(10, 2, { seconds: 3, command: 'current' })));
+        assert.deepStrictEqual(
+            duplicated.ancestor(10, ({ pid }) => pid === 1),
+            Option.none(),
+        );
+        assert.deepStrictEqual(
+            duplicated.ancestor(10, ({ pid }) => pid === 2),
+            Option.some(row(2, 0)),
+        );
+    });
+
+    describe('openWrites', () => {
+        it.effect(
+            'requests NUL-delimited fields for the specified process IDs',
+            Effect.fnUntraced(function* () {
+                const reply = replying('');
+                yield* tree.openWrites().pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service),
                     Effect.provideService(
                         FileSystem.FileSystem,
-                        FileSystem.makeNoop({
-                            stat: (path) => Effect.fail(PlatformError.systemError({ _tag: 'BadResource', module: 'FileSystem', method: 'stat', pathOrDescriptor: path })),
-                        }),
+                        filesystem(() => Effect.die('unexpected stat')),
                     ),
-                ),
-            );
-            assert.deepStrictEqual(exitOneClean, []);
-            assertTrue(exitTwoClean._tag === 'ExitError');
-            assert.deepStrictEqual(exitTwoClean.reason, { _tag: 'Exited', code: 2 });
-            assertTrue(exitOneStderr._tag === 'ExitError');
-            assert.deepStrictEqual(exitOneStderr.reason, { _tag: 'Exited', code: 1 });
-            assertTrue(signaled._tag === 'ExitError');
-            assert.deepStrictEqual(signaled.reason, { _tag: 'Signaled', signal: 'SIGKILL' });
-            assertTrue(badStat._tag === 'PlatformError');
-            assert.strictEqual(badStat.reason._tag, 'BadResource');
-        }),
-    );
+                );
+                const [call] = reply.respond.mock.calls;
+                assertDefined(call);
+                const [command] = call;
+                assertTrue(ChildProcess.isStandardCommand(command));
+                assert.strictEqual(command.command, 'lsof');
+                assert.deepStrictEqual(command.args, ['-w', '-n', '-P', '-F', 'pRftan0', '-b', '-p', '1,10,20,30,40']);
+            }),
+        );
 
-    it.layer(layer, { excludeTestServices: true })('live OS tree', (suite) => {
-        suite.effect(
-            'finds the current process in the live OS process table',
+        it.effect.each([
+            { name: 'write-only regular file', fields: 'aw\0tREG\0n/tmp/fixture.log\0', expected: [{ pid: 10, parent: 1, path: '/tmp/fixture.log', modified: EARLIER }] },
+            { name: 'read/write regular file', fields: 'au\0tREG\0n/tmp/fixture.log\0', expected: [{ pid: 10, parent: 1, path: '/tmp/fixture.log', modified: EARLIER }] },
+            { name: 'read-only file', fields: 'ar\0tREG\0n/tmp/fixture.log\0', expected: [] },
+            { name: 'character device', fields: 'au\0tCHR\0n/dev/tty\0', expected: [] },
+            { name: 'empty name', fields: 'aw\0tREG\0n\0', expected: [] },
+            { name: 'missing access mode', fields: 'tREG\0n/tmp/fixture.log\0', expected: [] },
+        ])(
+            'classifies $name by its lsof fields',
+            Effect.fnUntraced(function* ({ fields, expected }) {
+                const reply = replying(`p10\0R1\0\nf3\0${fields}`);
+                const writes = yield* tree.openWrites().pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service),
+                    Effect.provideService(
+                        FileSystem.FileSystem,
+                        filesystem(() => EARLIER.pipe(makeFileInfo, Effect.succeed)),
+                    ),
+                );
+                assert.deepStrictEqual(writes, expected);
+            }),
+        );
+
+        it.effect.each([
+            { name: 'file preceding its process record', output: 'f3\0aw\0tREG\0n/tmp/fixture.log\0' },
+            { name: 'process record without parent', output: 'p30\0\nf3\0aw\0tREG\0n/tmp/fixture.log\0' },
+            { name: 'parent of a previous process must not flow into a new one', output: 'p10\0R1\0\np30\0\nf3\0aw\0tREG\0n/tmp/fixture.log\0' },
+        ])(
+            'excludes an ownerless record: $name',
+            Effect.fnUntraced(function* ({ output }) {
+                const reply = replying(output);
+                const writes = yield* tree.openWrites().pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service),
+                    Effect.provideService(
+                        FileSystem.FileSystem,
+                        filesystem(() => Effect.die('ownerless file was inspected')),
+                    ),
+                );
+                assert.deepStrictEqual(writes, []);
+            }),
+        );
+
+        it.effect(
+            'deduplicates repeated file descriptors while preserving distinct owning processes and statting each path once',
             Effect.fnUntraced(function* () {
-                const tree = yield* ProcessTree.read;
-                assert.isTrue(Option.isSome(tree.get(process.pid)));
-                assert.isTrue(Option.isSome(tree.subtree(process.pid)));
+                const reply = replying('p10\0R1\0\nf3\0aw\0tREG\0n/tmp/shared.log\0\nf4\0aw\0tREG\0n/tmp/shared.log\0\np20\0R10\0\nf3\0au\0tREG\0n/tmp/shared.log\0');
+                const stat = vi.fn<FileSystem.FileSystem['stat']>(() => EARLIER.pipe(makeFileInfo, Effect.succeed));
+                const writes = yield* tree.openWrites().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service), Effect.provideService(FileSystem.FileSystem, filesystem(stat)));
+                assert.deepStrictEqual(
+                    writes.toSorted((left, right) => Number.Order(left.pid, right.pid)),
+                    [
+                        { pid: 10, parent: 1, path: '/tmp/shared.log', modified: EARLIER },
+                        { pid: 20, parent: 10, path: '/tmp/shared.log', modified: EARLIER },
+                    ],
+                );
+                assert.deepStrictEqual(stat.mock.calls, [['/tmp/shared.log']]);
+            }),
+        );
+
+        it.effect(
+            'sorts files newest first even when lsof lists older files before newer ones',
+            Effect.fnUntraced(function* () {
+                const reply = replying('p10\0R1\0\nf3\0aw\0tREG\0n/tmp/older.log\0\nf4\0aw\0tREG\0n/tmp/newer.log\0');
+                const mtimes = new Map([
+                    ['/tmp/older.log', EARLIER],
+                    ['/tmp/newer.log', LATER],
+                ]);
+                const writes = yield* tree.openWrites().pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service),
+                    Effect.provideService(
+                        FileSystem.FileSystem,
+                        filesystem((path) => Effect.succeed(makeFileInfo(mtimes.get(path)))),
+                    ),
+                );
+                assert.deepStrictEqual(writes, [
+                    { pid: 10, parent: 1, path: '/tmp/newer.log', modified: LATER },
+                    { pid: 10, parent: 1, path: '/tmp/older.log', modified: EARLIER },
+                ]);
+            }),
+        );
+
+        it.effect.each([
+            { name: 'missing path', tag: 'NotFound' as const },
+            { name: 'permission denied', tag: 'PermissionDenied' as const },
+        ])(
+            'skips an unstatable file: $name',
+            Effect.fnUntraced(function* ({ tag }) {
+                const reply = replying('p10\0R1\0\nf3\0aw\0tREG\0n/tmp/fixture.log\0');
+                const stat = vi.fn<FileSystem.FileSystem['stat']>((path) => Effect.fail(errorAt(tag, path)));
+                const writes = yield* tree.openWrites().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service), Effect.provideService(FileSystem.FileSystem, filesystem(stat)));
+                assert.deepStrictEqual(stat.mock.calls, [['/tmp/fixture.log']]);
+                assert.deepStrictEqual(writes, []);
+            }),
+        );
+
+        it.effect(
+            'skips a file with no modification time',
+            Effect.fnUntraced(function* () {
+                const reply = replying('p10\0R1\0\nf3\0aw\0tREG\0n/tmp/fixture.log\0');
+                const stat = vi.fn<FileSystem.FileSystem['stat']>(() => Effect.succeed(makeFileInfo(undefined)));
+                const writes = yield* tree.openWrites().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service), Effect.provideService(FileSystem.FileSystem, filesystem(stat)));
+                assert.deepStrictEqual(stat.mock.calls, [['/tmp/fixture.log']]);
+                assert.deepStrictEqual(writes, []);
+            }),
+        );
+
+        it.effect(
+            'passes only unique existing paths after the option separator',
+            Effect.fnUntraced(function* () {
+                const reply = replying('p55\0R1\0\nf3\0aw\0tREG\0n/tmp/a.log\0\nf4\0au\0tREG\0n/tmp/b.log\0');
+                const mtimes = new Map([
+                    ['/tmp/a.log', EARLIER],
+                    ['/tmp/b.log', LATER],
+                ]);
+                const access = vi.fn<FileSystem.FileSystem['access']>((path) =>
+                    Effect.succeed(path).pipe(
+                        Effect.filterOrFail(
+                            (candidate) => mtimes.has(candidate),
+                            () => PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'access', pathOrDescriptor: path }),
+                        ),
+                        Effect.asVoid,
+                    ),
+                );
+                const fs = FileSystem.make(FileSystem.makeNoop({ access, stat: (path) => Effect.succeed(makeFileInfo(mtimes.get(path))) }));
+                const writes = yield* ProcessTree.openWrites(['/tmp/a.log', '/tmp/missing.log', '/tmp/a.log', '/tmp/b.log']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service), Effect.provideService(FileSystem.FileSystem, fs));
+                const [call] = reply.respond.mock.calls;
+                assertDefined(call);
+                const [command] = call;
+                assertTrue(ChildProcess.isStandardCommand(command));
+                assert.strictEqual(command.command, 'lsof');
+                assert.deepStrictEqual(command.args, ['-w', '-n', '-P', '-F', 'pRftan0', '--', '/tmp/a.log', '/tmp/b.log']);
+                assert.deepStrictEqual(access.mock.calls.map(([path]) => path).toSorted(), ['/tmp/a.log', '/tmp/b.log', '/tmp/missing.log']);
+                assert.deepStrictEqual(writes, [
+                    { pid: 55, parent: 1, path: '/tmp/b.log', modified: LATER },
+                    { pid: 55, parent: 1, path: '/tmp/a.log', modified: EARLIER },
+                ]);
+            }),
+        );
+
+        it.effect(
+            'returns empty for an empty process tree without spawning lsof',
+            Effect.fnUntraced(function* () {
+                const reply = replying('');
+                const writes = yield* new ProcessTree({ processes: [] }).openWrites().pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service),
+                    Effect.provideService(
+                        FileSystem.FileSystem,
+                        filesystem(() => Effect.die('unexpected stat')),
+                    ),
+                );
+                assert.deepStrictEqual(reply.respond.mock.calls, []);
+                assert.deepStrictEqual(writes, []);
+            }),
+        );
+
+        it.effect.each([[], ['/tmp/missing.log']])(
+            'returns empty without spawning lsof when no paths exist (%j)',
+            Effect.fnUntraced(function* (paths) {
+                const reply = replying('');
+                const fs = FileSystem.make(FileSystem.makeNoop({ access: (path) => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'access', pathOrDescriptor: path })) }));
+                const writes = yield* ProcessTree.openWrites(paths).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service), Effect.provideService(FileSystem.FileSystem, fs));
+                assert.deepStrictEqual(reply.respond.mock.calls, []);
+                assert.deepStrictEqual(writes, []);
+            }),
+        );
+
+        it.effect(
+            'treats lsof exit 1 with empty stderr as no open files',
+            Effect.fnUntraced(function* () {
+                const reply = replying('', '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(1) });
+                const writes = yield* tree.openWrites().pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service),
+                    Effect.provideService(
+                        FileSystem.FileSystem,
+                        filesystem(() => Effect.die('unexpected stat')),
+                    ),
+                );
+                assert.deepStrictEqual(writes, []);
+            }),
+        );
+
+        it.effect.each([
+            { name: 'exit 2', stderr: '', status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(2) } as const },
+            { name: 'exit 1 with diagnostics', stderr: 'lsof: bad option', status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(1) } as const },
+            { name: 'signal', stderr: '', status: { _tag: 'Signaled', signal: 'SIGKILL' } as const },
+        ])(
+            'propagates lsof failure on $name',
+            Effect.fnUntraced(function* ({ stderr, status }) {
+                const error = yield* tree.openWrites().pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, replying('', stderr, status).service),
+                    Effect.provideService(
+                        FileSystem.FileSystem,
+                        filesystem(() => Effect.die('unexpected stat')),
+                    ),
+                    Effect.flip,
+                );
+                assertTrue(error._tag === 'ExitError');
+                assert.deepStrictEqual(error.reason, status);
+                assert.strictEqual(error.stderr, stderr);
+            }),
+        );
+
+        it.effect(
+            'propagates unexpected file stat errors',
+            Effect.fnUntraced(function* () {
+                const reply = replying('p10\0R1\0\nf3\0aw\0tREG\0n/tmp/fixture.log\0');
+                const error = yield* tree.openWrites().pipe(
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, reply.service),
+                    Effect.provideService(
+                        FileSystem.FileSystem,
+                        filesystem((path) => Effect.fail(errorAt('BadResource', path))),
+                    ),
+                    Effect.flip,
+                );
+                assertTrue(error._tag === 'PlatformError');
+                assert.strictEqual(error.reason._tag, 'BadResource');
+            }),
+        );
+    });
+
+    it.layer(layer, { excludeTestServices: true })('live own-process probes', (suite) => {
+        suite.effect(
+            'reads the current process with its actual parent',
+            Effect.fnUntraced(function* () {
+                const observed = yield* ProcessTree.read;
+                const own = observed.get(process.pid);
+                assertTrue(Option.isSome(own));
+                assert.strictEqual(own.value.parent, process.ppid);
+            }),
+        );
+
+        suite.effect(
+            'finds the scoped temporary file open for writing in the current process',
+            Effect.fnUntraced(function* () {
+                const fs = yield* FileSystem.FileSystem;
+                const path = yield* fs.makeTempFileScoped({ prefix: 'rasm-process-test-' }).pipe(Effect.flatMap(fs.realPath));
+                const file = yield* fs.open(path, { flag: 'w' });
+                yield* file.writeAll(new TextEncoder().encode('test fixture'));
+                const { mtime } = yield* fs.stat(path);
+                assertTrue(Option.isSome(mtime));
+                const observed = yield* ProcessTree.openWrites([path]);
+                assert.deepStrictEqual(observed, [{ pid: process.pid, parent: process.ppid, path, modified: DateTime.fromDateUnsafe(mtime.value) }]);
             }),
         );
     });

@@ -1,11 +1,84 @@
 import Carbon.OpenScripting
 import CoreServices.AE
+import Dispatch
 package import Foundation
 import Processes
+import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-let appleEventQueue = DispatchQueue(label: "AppleEvents", attributes: .concurrent)
+let appleEventQueue = DispatchSerialQueue(label: "AppleEvents")
+
+private actor AppleEventExecutor {
+    private final class PendingEvent: Sendable {
+        private let slot: Mutex<NSAppleEventDescriptor?>
+
+        init(_ event: sending NSAppleEventDescriptor) {
+            slot = Mutex(event)
+        }
+
+        func take() -> sending NSAppleEventDescriptor? {
+            slot.withLock { held in held.take() }
+        }
+    }
+
+    static let shared = AppleEventExecutor()
+
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+        unsafe appleEventQueue.asUnownedSerialExecutor()
+    }
+
+    nonisolated func enqueue<Value: Sendable>(
+        _ event: sending NSAppleEventDescriptor,
+        subject: String,
+        timeout: TimeInterval,
+        options: NSAppleEventDescriptor.SendOptions,
+        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)?,
+        reading: @escaping @Sendable (NSAppleEventDescriptor) -> Value,
+        deliver: AsyncStream<Result<Value, AppleEventError>>.Continuation,
+    ) -> @Sendable () -> Void {
+        let pending = PendingEvent(event)
+        let worker = Task { [self] in
+            let result = await send(
+                pending,
+                subject: subject,
+                timeout: timeout,
+                options: options,
+                formatOffending: formatOffending,
+                reading: reading,
+            )
+            deliver.yield(result)
+            deliver.finish()
+        }
+        return {
+            worker.cancel()
+            deliver.finish()
+        }
+    }
+
+    private func send<Value: Sendable>(
+        _ pending: PendingEvent,
+        subject: String,
+        timeout: TimeInterval,
+        options: NSAppleEventDescriptor.SendOptions,
+        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)?,
+        reading: @Sendable (NSAppleEventDescriptor) -> Value,
+    ) -> Result<Value, AppleEventError> {
+        guard !Task.isCancelled, let event = pending.take() else {
+            return .failure(AppleEventError(subject: subject, reason: .cancelled))
+        }
+        do {
+            let reply = try event.sendEvent(options: options, timeout: timeout)
+            let status = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr
+            return status == noErr
+                ? .success(reading(reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null()))
+                : .failure(event.classifyError(subject: subject, status: status, thrown: false, reply: reply, formatOffending: formatOffending))
+        } catch {
+            let status = OSStatus(truncatingIfNeeded: (error as NSError).code)
+            return .failure(event.classifyError(subject: subject, status: status, thrown: true, reply: nil, formatOffending: formatOffending))
+        }
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +119,7 @@ extension NSAppleEventDescriptor {
         return pid.flatMap(ProcessInstance.name(of:)).map { name in "\(code) (\(name))" } ?? code
     }
 
-    private func classifyError(
+    fileprivate func classifyError(
         subject: String,
         status: OSStatus,
         thrown: Bool,
@@ -89,29 +162,19 @@ extension NSAppleEventDescriptor {
         guard !Task.isCancelled else { throw AppleEventError(subject: subject, reason: .cancelled) }
         let (replies, answer) = AsyncStream<Result<Value, AppleEventError>>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let timeout: TimeInterval = deadline.map { duration in max(duration / .seconds(1), 0) } ?? NSAppleEventTimeOutDefault
-        let worker = Task(executorPreference: appleEventQueue) { [event] in
-            guard !Task.isCancelled else {
-                answer.finish()
-                return
-            }
-            let outcome: (reply: NSAppleEventDescriptor?, thrown: OSStatus?) =
-                switch Result(catching: { try event.sendEvent(options: options, timeout: timeout) }) {
-                    case .success(let reply): (reply, nil)
-                    case .failure(let error): (nil, OSStatus(truncatingIfNeeded: (error as NSError).code))
-                }
-            let status = outcome.thrown ?? outcome.reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr
-            let result: Result<Value, AppleEventError> =
-                status == noErr
-                ? .success(reading(outcome.reply?.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null()))
-                : .failure(event.classifyError(subject: subject, status: status, thrown: outcome.thrown != nil, reply: outcome.reply, formatOffending: formatOffending))
-            answer.yield(result)
-            answer.finish()
-        }
+        let cancel = AppleEventExecutor.shared.enqueue(
+            event,
+            subject: subject,
+            timeout: timeout,
+            options: options,
+            formatOffending: formatOffending,
+            reading: reading,
+            deliver: answer,
+        )
         return try await withTaskCancellationHandler { () async throws(AppleEventError) -> Value in
             try (await replies.first { _ in true } ?? .failure(AppleEventError(subject: subject, reason: .cancelled))).get()
         } onCancel: {
-            worker.cancel()
-            answer.finish()
+            cancel()
         }
     }
 

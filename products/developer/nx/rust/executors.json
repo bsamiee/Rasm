@@ -1,5 +1,10 @@
 {
     "executors": {
+        "bench": {
+            "implementation": "./dist/executors/bench/executor#bench",
+            "schema": "./executors/bench/schema.json",
+            "description": "Runs isolated Criterion, allocation, counter, and Tango benchmarks with statistical regression gating"
+        },
         "cargo": {
             "implementation": "./dist/executors/cargo/executor#runCargo",
             "batchImplementation": "./dist/executors/cargo/executor#runCargo",

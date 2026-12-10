@@ -1,7 +1,7 @@
-import CustomDump
-import Foundation
-import Search
-import Testing
+internal import CustomDump
+internal import Foundation
+internal import Search
+internal import Testing
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,6 +22,7 @@ struct SearchTests {
             Entry(title: "Alpha", keywords: ["open"], subtitle: nil),
             Entry(title: "o__p__e__n", keywords: [], subtitle: nil),
             Entry(title: "o_p_e_n", keywords: [], subtitle: nil),
+            Entry(title: "n", keywords: [], subtitle: nil),
             Entry(title: "Reopen Window", keywords: [], subtitle: nil),
             Entry(title: "Open Window", keywords: [], subtitle: nil),
             Entry(title: "Open", keywords: [], subtitle: nil),
@@ -39,14 +40,11 @@ struct SearchTests {
     }
 
     @Test
-    func selectsMinimalWindowsForRepeatedLettersAndRequiresDistinctOccurrencesForRepeatedTokens() {
+    func selectsMinimalWindowsForRepeatedLettersAndRequiresDistinctOccurrencesForRepeatedTokens() throws {
         let repeatedLetters = SearchMatcher("ab", locale: Locale(identifier: "en_US_POSIX"))
-        let longGap = repeatedLetters.score(title: "a____b")
-        let tightWindow = repeatedLetters.score(title: "a____a_b")
-        #expect(tightWindow != nil && longGap != nil)
-        if let tightWindow, let longGap {
-            #expect(tightWindow < longGap)
-        }
+        let longGap = try #require(repeatedLetters.score(title: "a____b"))
+        let tightWindow = try #require(repeatedLetters.score(title: "a____a_b"))
+        #expect(tightWindow < longGap)
         let windowTitle = "a____a_b"
         let highlighted = repeatedLetters.emphasis(title: windowTitle)
         expectNoDifference(highlighted.title.map { range in String(windowTitle[range]) }, ["a", "b"])
@@ -65,6 +63,8 @@ struct SearchTests {
         let title = "  Ｃａｆé   Menu  "
         let highlighted = matcher.emphasis(title: title, keywords: [], subtitle: nil)
         expectNoDifference(highlighted.title.map { range in String(title[range]) }, ["Ｃａｆé"])
+        let phrase = SearchMatcher("cafe menu", locale: Locale(identifier: "en_US_POSIX"))
+        expectNoDifference(phrase.emphasis(title: title).title.map { range in String(title[range]) }, ["Ｃａｆé   Menu"])
 
         let ligature = SearchMatcher("ff", locale: Locale(identifier: "en_US_POSIX"))
         let expandedTitle = "ﬀ" + String(repeating: "x", count: 64)
@@ -80,24 +80,31 @@ struct SearchTests {
     }
 
     @Test
-    func handlesEmptyQueryLimitZeroOrdinalTieBreakingAndNonFiniteScores() {
+    func handlesEmptyQuery() {
         let empty = SearchMatcher("   ", locale: Locale(identifier: "en_US_POSIX"))
         #expect(empty.isEmpty)
         expectNoDifference(empty.score(title: "Anything"), 0)
         expectNoDifference(empty.emphasis(title: "Anything").title, [])
+    }
 
-        expectNoDifference(SearchRanking.ranked(["a", "b"], limit: 0) { _ in 1.0 }, [])
-        expectNoDifference(SearchRanking.ranked(["first", "second", "third"]) { _ in 1.0 }, ["first", "second", "third"])
-        expectNoDifference(SearchRanking.ranked(["first", "second", "third"], limit: 2) { _ in 1.0 }, ["first", "second"])
-        expectNoDifference(
-            SearchRanking.ranked(["nan", "ok", "inf"]) { item in
-                switch item {
-                    case "nan": .nan
-                    case "inf": .infinity
-                    default: 1.0
-                }
-            },
-            ["ok"],
-        )
+    @Test(arguments: [nil, 0, -1, 1, 2, 4, 100] as [Int?])
+    func ranksFiniteScoresStablyWithOrWithoutALimit(limit: Int?) {
+        let entries = ["nan", "worst", "first", "ignored", "second", "best", "inf", "negativeInf", "third"]
+        let expected = ["best", "first", "second", "third", "worst"]
+        var visited: [String] = []
+        let ranked = SearchMatcher.ranked(entries, limit: limit) { item in
+            visited.append(item)
+            return switch item {
+                case "nan": .nan
+                case "inf": .infinity
+                case "negativeInf": -.infinity
+                case "ignored": nil
+                case "worst": 5.0
+                case "best": -1.0
+                default: 1.0
+            }
+        }
+        expectNoDifference(ranked, Array(expected.prefix(max(0, limit ?? expected.count))))
+        expectNoDifference(visited, (limit ?? 1) > 0 ? entries : [])
     }
 }

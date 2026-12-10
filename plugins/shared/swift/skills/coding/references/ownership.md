@@ -68,26 +68,30 @@ Swift 6.4 `Iterable` and `BorrowingIteratorProtocol` expose batched span iterati
 ```swift
 struct SegmentTable: ~Copyable {
     private var entries: [Int64]
-    init(entries: [Int64]) { self.entries = entries }
+    private var head: Int64
+    init(entries: [Int64], head: Int64) { self.entries = entries; self.head = head }
 
-    var firstEntry: Int64? { borrow { entries.first } }
+    var allEntries: [Int64] { borrow { entries } }
     var headSlot: Int64 {
-        borrow { entries[0] }
-        mutate { &entries[0] }
+        borrow { head }
+        mutate { &head }
     }
 
     func sum(maxBatch: Int) -> Int64 {
-        var iterator = entries.span.makeBorrowingIterator()
-        return sequence(state: ()) { _ in
-            let chunk = iterator.nextSpan(maxCount: maxBatch)
-            return chunk.isEmpty ? nil : chunk.indices.reduce(Int64(0)) { $0 &+ chunk[$1] }
-        }.reduce(0, &+)
+        let span = entries.span
+        var iterator = span.makeBorrowingIterator()
+        var total: Int64 = 0
+        while case let chunk = iterator.nextSpan(maxCount: maxBatch), !chunk.isEmpty {
+            for index in chunk.indices { total &+= chunk[index] }
+        }
+        return total
     }
 }
 ```
 
 - `borrow` accessors return read-only projections of stored properties directly without coroutine frame allocation
-- `mutate` accessors require a paired `borrow` accessor (`borrow { storage[i] } mutate { &storage[i] }`) without `yield` statements
+- `mutate` accessors pair with `borrow` and return stored or `borrow`-accessor properties (`borrow { head } mutate { &head }`), not subscripts
+- Bind `let span = entries.span` before `span.makeBorrowingIterator()` so the `~Escapable` iterator outlives no temporary span or `@escaping` closure
 - `extension Container: Copyable where Element: Copyable {}` restores copyability conditionally on generic `~Copyable` containers
 - `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` hold `~Copyable` values; `Array` and tuples reject them
 
@@ -136,7 +140,7 @@ func detachReceivePort(_ port: consuming Mach.Port<Mach.ReceiveRight>) -> mach_p
 }
 ```
 
-- `Mach.Port<Mach.ReceiveRight>` guards the port on `init` and unguards plus deallocates in `deinit`
+- `Mach.Port<Mach.ReceiveRight>` guards the port on `init` and unguards and deallocates in `deinit`
 - `makeSendRight()` and `makeSendOnceRight()` derive linear `SendRight` and `SendOnceRight` handles backed by kernel reference counts
 - `withBorrowedName(_:)` borrows `mach_port_name_t` synchronously without transferring ownership
 - `relinquish()` or `unguardAndRelinquish()` hands raw ownership to a C SPI (bootstrap server or Mach message) without `deinit` teardown

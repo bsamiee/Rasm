@@ -23,7 +23,7 @@ use crate::CommandError;
 #[derive(Args, Debug)]
 #[group(skip)]
 pub struct Layers {
-    #[arg(long, global = true, env, value_name = "PATH", value_hint = ValueHint::FilePath)]
+    #[arg(long, global = true, env = crate::DERIVED, value_name = "PATH", value_hint = ValueHint::FilePath)]
     #[arg(help = "Settings file layered over earlier ones and field defaults")]
     pub settings: Vec<Utf8PathBuf>,
 }
@@ -61,29 +61,34 @@ pub struct Provenance {
 impl Provenance {
     #[must_use]
     pub fn origin<P>(&self, path: P) -> Option<Origin>
-    where P: IntoIterator<Item: Borrow<Segment>> + Copy {
-        self.layers
+    where P: IntoIterator<Item: Borrow<Segment>> {
+        let roots = self
+            .layers
             .iter()
-            .filter_map(|(file, text)| {
+            .rev()
+            .map(|(file, text)| {
                 let (table, _) = DeTable::parse_recoverable(text);
-                let root = Spanned::new(table.span(), DeValue::Table(table.into_inner()));
-                let held = path
-                    .into_iter()
-                    .scan(&root, |value, segment| {
-                        let next = match segment.borrow() {
-                            Segment::Map { key } | Segment::Enum { variant: key } => value.get_ref().get(key),
-                            Segment::Seq { index } => value.get_ref().get(*index),
-                            Segment::Unknown => None,
-                        }?;
-                        *value = next;
-                        Some(next.span())
-                    })
-                    .enumerate()
-                    .last();
-                held.map(|held| (held, file, text))
+                (Spanned::new(table.span(), DeValue::Table(table.into_inner())), file, text)
             })
-            .max_by_key(|((depth, _), _, _)| *depth)
-            .map(|((_, span), file, text)| Origin { path: Utf8PathBuf::clone(file), text: Arc::clone(text), span: Some(span) })
+            .collect::<Vec<_>>();
+        let candidates = roots.iter().map(|(root, file, text)| (root, *file, *text)).collect::<Vec<_>>();
+        path.into_iter()
+            .scan(candidates, |held, segment| {
+                let mut next = held.iter().filter_map(|&(value, file, text)| {
+                    let child = match segment.borrow() {
+                        Segment::Map { key } | Segment::Enum { variant: key } => value.get_ref().get(key),
+                        Segment::Seq { index } => value.get_ref().get(*index),
+                        Segment::Unknown => None,
+                    }?;
+                    Some((child, file, text))
+                });
+                let first = next.next()?;
+                let (value, file, text) = first;
+                *held = if value.get_ref().is_table() { iter::once(first).chain(next.take_while(|(candidate, _, _)| candidate.get_ref().is_table())).collect() } else { vec![first] };
+                Some((value.span(), file, text))
+            })
+            .last()
+            .map(|(span, file, text)| Origin { path: file.clone(), text: Arc::clone(text), span: Some(span) })
     }
 }
 

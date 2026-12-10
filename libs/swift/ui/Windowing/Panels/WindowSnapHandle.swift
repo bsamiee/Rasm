@@ -122,7 +122,7 @@ public final class WindowSnapHandle: NSView {
             initialOrigin: initialWindowOrigin,
             quartzTranslation: sample.translation,
         )
-        window.setFrameOrigin(PixelAlignedWindowLayout.alignOrigin(nextOrigin, backingScaleFactor: window.backingScaleFactor))
+        window.setFrameOrigin(nextOrigin.pixelAligned(scale: window.backingScaleFactor))
 
         let resolved = resolveSnapCandidate(
             quartzCursor: sample.location,
@@ -130,20 +130,20 @@ public final class WindowSnapHandle: NSView {
             previous: activeSnap,
         )
         activeSnap = resolved?.snap
-        if let resolved {
-            showPreview(frame: resolved.appKitFrame, snap: resolved.snap)
-        } else {
-            dismissPreview()
+        switch resolved {
+            case let resolved?: showPreview(frame: resolved.appKitFrame, snap: resolved.snap)
+            case nil: dismissPreview()
         }
     }
 
     private func commitActiveSnap() {
         guard let snap = activeSnap, let frame = appKitPreviewFrame(for: snap) else { return }
-        if let acceptSnap {
-            acceptSnap(frame, snap)
-        } else {
-            let targetWindow = unsafe window
-            targetWindow?.setFrame(frame, display: true, animate: false)
+        switch acceptSnap {
+            case let acceptSnap?:
+                acceptSnap(frame, snap)
+            case nil:
+                let targetWindow = unsafe window
+                targetWindow?.setFrame(frame, display: true, animate: false)
         }
     }
 
@@ -182,25 +182,21 @@ public final class WindowSnapHandle: NSView {
             previewHandle = handle
             return
         }
-        let panel = resolvedFallbackPreviewPanel()
-        if panel.isPresented {
-            panel.updateFrame(at: .frame(frame), size: frame.size)
-        } else {
-            panel.show(at: .frame(frame), size: frame.size)
+        let panel =
+            fallbackPreviewPanel
+            ?? {
+                var hudProfile = PanelArchetype.hud.profile
+                hudProfile.level = .floating
+                let created = SurfacePanel(archetype: .hud, profileOverride: hudProfile) {
+                    DefaultZonePreviewView()
+                }
+                fallbackPreviewPanel = created
+                return created
+            }()
+        switch panel.isPresented {
+            case true: panel.updateFrame(at: .frame(frame), size: frame.size)
+            case false: panel.show(at: .frame(frame), size: frame.size)
         }
-    }
-
-    private func resolvedFallbackPreviewPanel() -> SurfacePanel<DefaultZonePreviewView> {
-        if let existing = fallbackPreviewPanel {
-            return existing
-        }
-        var hudProfile = PanelArchetype.hud.profile
-        hudProfile.level = .floating
-        let created = SurfacePanel(archetype: .hud, profileOverride: hudProfile) {
-            DefaultZonePreviewView()
-        }
-        fallbackPreviewPanel = created
-        return created
     }
 
     private func dismissPreview() {
@@ -249,7 +245,7 @@ public enum WindowSnapCoordinateMath: Sendable {
         in workArea: Desktop.Display.WorkArea,
     ) -> CGRect {
         let converted = quartzRect.applying(workArea.toAppKit)
-        return PixelAlignedWindowLayout.alignRect(converted, backingScaleFactor: CGFloat(workArea.scale))
+        return converted.pixelAligned(scale: CGFloat(workArea.scale))
     }
 }
 

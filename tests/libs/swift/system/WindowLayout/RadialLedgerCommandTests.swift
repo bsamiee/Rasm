@@ -1,9 +1,9 @@
-import CoreGraphics
-import CustomDump
-import Foundation
-import Search
-import Testing
-import WindowLayout
+internal import CoreGraphics
+internal import CustomDump
+internal import Foundation
+internal import Search
+internal import Testing
+internal import WindowLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ struct RadialLedgerCommandTests {
     }
 
     @Test
-    func managesUndoStackScreenRetargetingCycleCursorAndStashConflict() {
+    func preservesInitialFrameAcrossDisplayRetargetingAndUndoRedo() {
         let displayA = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let displayB = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 2000, height: 1000))
         let ledger = WindowLedger<Int>()
@@ -42,15 +42,260 @@ struct RadialLedgerCommandTests {
         expectNoDifference(undone.frame, CGRect(x: 100, y: 100, width: 400, height: 500))
         let redone = undone.ledger.redo(for: 7)
         expectNoDifference(redone.frame, CGRect(x: 0, y: 0, width: 500, height: 1000))
+    }
 
+    @Test
+    func evictsOverlappingStashAndRetainsPersistedCommand() {
+        let displayA = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let command = WindowCommand.stash(edge: .minX)
         let stash = StashLedger<Int>()
             .stashing(1, edge: .minX, restoredFrame: CGRect(x: 0, y: 0, width: 400, height: 400), on: displayA, peekSize: 24)
             .stashing(2, edge: .minX, restoredFrame: CGRect(x: 0, y: 100, width: 400, height: 400), on: displayA, peekSize: 24, lastCommand: command)
-        expectNoDifference(stash.entries.count, 1)
+        expectNoDifference(Set(stash.entries.keys), [2])
         expectNoDifference(stash.stashedFrame(for: 2, in: displayA.bounds), CGRect(x: -376, y: 100, width: 400, height: 400))
         expectNoDifference(stash.persistedCommand(for: 2), command)
         expectNoDifference(stash.clearingPersistedCommand(for: 2).persistedCommand(for: 2), nil)
+    }
+
+    @Test
+    func historyDiscardsOldestUndoWhenPolicyCapacityIsReached() {
+        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let a = CGRect(x: 10, y: 20, width: 300, height: 400)
+        let b = CGRect(x: 100, y: 20, width: 300, height: 400)
+        let c = CGRect(x: 200, y: 20, width: 300, height: 400)
+        let d = CGRect(x: 300, y: 20, width: 300, height: 400)
+        let ledger = WindowLedger<Int>(policy: LedgerPolicy(maxUndoDepth: 2))
+            .recording(b, previousFrame: a, for: 7, in: display)
+            .recording(c, previousFrame: b, for: 7, in: display)
+            .recording(d, previousFrame: c, for: 7, in: display)
+        let first = ledger.undo(for: 7)
+        let second = first.ledger.undo(for: 7)
+        #expect(first.frame == c)
+        #expect(second.frame == b)
+        #expect(second.ledger.undo(for: 7).frame == nil)
+        #expect(second.ledger.initialFrame(for: 7, mappedTo: display) == a)
+    }
+
+    @Test(arguments: [LayoutEdge.minX, .maxX])
+    func verticalStashesRequireActualEdgeGap(_ edge: LayoutEdge) {
+        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let existing = CGRect(x: 0, y: 30, width: 200, height: 300)
+        let stash = StashLedger<Int>().stashing(1, edge: edge, restoredFrame: existing, on: display)
+        let tooClose = stash.stashingWithEvictions(
+            2,
+            edge: edge,
+            restoredFrame: CGRect(x: 0, y: 429, width: 200, height: 100),
+            on: display,
+        )
+        let enough = stash.stashingWithEvictions(
+            2,
+            edge: edge,
+            restoredFrame: CGRect(x: 0, y: 430, width: 200, height: 100),
+            on: display,
+        )
+        #expect(tooClose.evicted[1]?.restoredFrame == existing)
+        #expect(Set(tooClose.ledger.entries.keys) == [2])
+        #expect(enough.evicted.isEmpty)
+        #expect(Set(enough.ledger.entries.keys) == [1, 2])
+    }
+
+    @Test(arguments: [LayoutEdge.minY, .maxY])
+    func horizontalStashesRequireActualEdgeGap(_ edge: LayoutEdge) {
+        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let existing = CGRect(x: 50, y: 0, width: 200, height: 200)
+        let stash = StashLedger<Int>().stashing(1, edge: edge, restoredFrame: existing, on: display)
+        let tooClose = stash.stashingWithEvictions(
+            2,
+            edge: edge,
+            restoredFrame: CGRect(x: 349, y: 0, width: 300, height: 100),
+            on: display,
+        )
+        let enough = stash.stashingWithEvictions(
+            2,
+            edge: edge,
+            restoredFrame: CGRect(x: 350, y: 0, width: 300, height: 100),
+            on: display,
+        )
+        #expect(tooClose.evicted[1]?.restoredFrame == existing)
+        #expect(Set(tooClose.ledger.entries.keys) == [2])
+        #expect(enough.evicted.isEmpty)
+        #expect(Set(enough.ledger.entries.keys) == [1, 2])
+    }
+
+    @Test
+    func zeroCoexistenceGapAllowsTouchingEdgesButRejectsOverlap() {
+        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let policy = StashPolicy(coexistenceGap: 0)
+        let existing = CGRect(x: 0, y: 50, width: 200, height: 250)
+        let stash = StashLedger<Int>().stashing(1, edge: .minX, restoredFrame: existing, on: display, policy: policy)
+        let overlapping = stash.stashingWithEvictions(
+            2,
+            edge: .minX,
+            restoredFrame: CGRect(x: 0, y: 299, width: 150, height: 200),
+            on: display,
+            policy: policy,
+        )
+        let touching = stash.stashingWithEvictions(
+            2,
+            edge: .minX,
+            restoredFrame: CGRect(x: 0, y: 300, width: 150, height: 200),
+            on: display,
+            policy: policy,
+        )
+        #expect(overlapping.evicted[1]?.restoredFrame == existing)
+        #expect(Set(overlapping.ledger.entries.keys) == [2])
+        #expect(touching.evicted.isEmpty)
+        #expect(Set(touching.ledger.entries.keys) == [1, 2])
+    }
+
+    @Test
+    func restashingDoesNotEvictSameWindowOrStashesOnOtherDisplaysAndEdges() {
+        let a = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let b = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 800))
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let stash = StashLedger<Int>()
+            .stashing(1, edge: .minX, restoredFrame: frame, on: a)
+            .stashing(2, edge: .maxX, restoredFrame: frame, on: a)
+            .stashing(3, edge: .minX, restoredFrame: frame, on: b)
+        let result = stash.stashingWithEvictions(1, edge: .minX, restoredFrame: frame, on: a)
+        #expect(result.evicted.isEmpty)
+        #expect(Set(result.ledger.entries.keys) == [1, 2, 3])
+    }
+
+    @Test
+    func stashClampsPerpendicularOriginAfterDisplayShrinksAndUsesPolicyPeek() {
+        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let resized = CGRect(x: 100, y: 50, width: 500, height: 400)
+        let policy = StashPolicy(peekWidth: 30)
+        let vertical = StashLedger<Int>().stashing(
+            1,
+            edge: .minX,
+            restoredFrame: CGRect(x: 0, y: 500, width: 200, height: 150),
+            on: display,
+            policy: policy,
+        )
+        let horizontal = StashLedger<Int>().stashing(
+            2,
+            edge: .maxY,
+            restoredFrame: CGRect(x: 0, y: 500, width: 200, height: 150),
+            on: display,
+            policy: policy,
+        )
+        #expect(vertical.stashedFrame(for: 1, in: resized, policy: policy) == CGRect(x: -70, y: 300, width: 200, height: 150))
+        #expect(horizontal.stashedFrame(for: 2, in: resized, policy: policy) == CGRect(x: 100, y: 420, width: 200, height: 150))
+        let afterResize = vertical.stashingWithEvictions(
+            3,
+            edge: .minX,
+            restoredFrame: CGRect(x: 100, y: 140, width: 200, height: 150),
+            on: DisplayFrame(id: display.id, bounds: resized),
+            policy: policy,
+        )
+        #expect(Set(afterResize.evicted.keys) == [1])
+        #expect(Set(afterResize.ledger.entries.keys) == [3])
+    }
+
+    @Test
+    func stashPeekCannotExceedWindowExtent() {
+        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let stash = StashLedger<Int>().stashing(
+            1,
+            edge: .minX,
+            restoredFrame: CGRect(x: 100, y: 100, width: 12, height: 50),
+            on: display,
+        )
+        #expect(stash.stashedFrame(for: 1, in: display.bounds) == CGRect(x: 0, y: 100, width: 12, height: 50))
+    }
+
+    @Test
+    func hoveringRevealsAndLeavingHysteresisHidesStashedWindow() {
+        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let policy = StashPolicy(revealHysteresis: 10)
+        let stash = StashLedger<Int>().stashing(
+            1,
+            edge: .maxX,
+            restoredFrame: CGRect(x: 100, y: 100, width: 100, height: 200),
+            on: display,
+            policy: policy,
+        )
+        let revealed = stash.updatingReveal(for: 1, cursor: CGPoint(x: 980, y: 200), in: display.bounds, policy: policy)
+        let held = revealed.updatingReveal(for: 1, cursor: CGPoint(x: 891, y: 200), in: display.bounds, policy: policy)
+        let hidden = held.updatingReveal(for: 1, cursor: CGPoint(x: 889, y: 200), in: display.bounds, policy: policy)
+        #expect(revealed.stashedFrame(for: 1, in: display.bounds, policy: policy) == CGRect(x: 900, y: 100, width: 100, height: 200))
+        #expect(held == revealed)
+        #expect(hidden == stash)
+    }
+
+    @Test
+    func explicitRevealAndReanchoringPreserveRestoredGeometryAndCommand() {
+        let a = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        let b = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 800, height: 600))
+        let restored = CGRect(x: 1100, y: 80, width: 300, height: 250)
+        let command = WindowCommand.stash(edge: .maxX)
+        let hidden = StashLedger<Int>().stashing(1, edge: .maxX, restoredFrame: CGRect(x: 50, y: 50, width: 300, height: 250), on: a, lastCommand: command)
+        let revealed = hidden.settingRevealed(true, for: 1).reanchoring(1, to: b, frame: restored)
+        #expect(revealed.entries[1]?.displayID == b.id)
+        #expect(revealed.stashedFrame(for: 1, in: b.bounds) == CGRect(x: 1500, y: 80, width: 300, height: 250))
+        let rehidden = revealed.settingRevealed(false, for: 1)
+        #expect(rehidden.stashedFrame(for: 1, in: b.bounds) == CGRect(x: 1776, y: 80, width: 300, height: 250))
+        #expect(rehidden.unstashing(1).restoredFrame == restored)
+        #expect(rehidden.persistedCommand(for: 1) == command)
+        #expect(rehidden.settingRevealed(true, for: 9) == rehidden)
+    }
+
+    @Test
+    func cycleContinuesLongerChordProgressButRestartsAfterDifferentOrigin() {
+        let key = CycleKey(windowID: 1, cycleID: "longer")
+        let prefix = CycleKey(windowID: 1, cycleID: "prefix")
+        let unrelated = CycleKey(windowID: 1, cycleID: "unrelated")
+        let actions = ["left", "right", "center"]
+        let first = CycleProgressStore<Int, String, String>().stepping(key: key, actionIDs: actions, sequenceOriginActionID: "session-A")
+        let intermediate = first.store.stepping(key: prefix, actionIDs: ["top", "bottom"], sequenceOriginActionID: "session-A")
+        let second = intermediate.store.stepping(key: key, actionIDs: actions, sequenceOriginActionID: "session-A")
+        let interrupted = second.store.stepping(key: unrelated, actionIDs: ["fill"], sequenceOriginActionID: "session-B")
+        let restarted = interrupted.store.stepping(key: key, actionIDs: actions, sequenceOriginActionID: "session-A")
+        let nextOrigin = restarted.store.stepping(key: key, actionIDs: actions, sequenceOriginActionID: "session-C")
+        #expect(first.actionID == "left")
+        #expect(second.actionID == "right")
+        #expect(restarted.actionID == "left")
+        #expect(nextOrigin.actionID == "left")
+        #expect(nextOrigin.store.cursors[key]?.sequenceOriginActionID == "session-C")
+    }
+
+    @Test
+    func screenChangeDoesNotAdvanceCycleOrDiscardDuplicateOccurrence() {
+        let key = CycleKey(windowID: 3, cycleID: "sequence")
+        let actions = ["a", "b", "a", "c"]
+        let selected = CycleProgressStore<Int, String, String>(
+            cursors: [key: CycleCursor(childActionID: "a", lastKnownIndex: 2, sequenceOriginActionID: "origin")]
+        )
+        let screenChange = selected.stepping(key: key, actionIDs: actions, triggeredFromScreenChange: true)
+        #expect(screenChange.selectedIndex == 2)
+        #expect(screenChange.store == selected)
+        let resumed = screenChange.store.stepping(key: key, actionIDs: actions)
+        #expect(resumed.actionID == "c")
+    }
+
+    @Test
+    func workspaceSnapshotRoundTripsMultipleZonesAndDecodesSingleZone() throws {
+        let uuid = try #require(UUID(uuidString: "3406A9C4-56CF-4F47-A62B-40BADC8DF7D9"))
+        let snapshot = WorkspaceAppSnapshot(
+            bundleID: "example.editor",
+            displayUUID: uuid,
+            normalizedFrame: CGRect(x: 0, y: 0, width: 0.8, height: 0.5),
+            zoneIndices: [0, 2, 3],
+        )
+        let encoded = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(WorkspaceAppSnapshot.self, from: encoded)
+        #expect(decoded == snapshot)
+        #expect(decoded.zoneIndices == [0, 2, 3])
+        let legacy = Data(
+            """
+            {"bundleID":"example.editor","displayUUID":"3406A9C4-56CF-4F47-A62B-40BADC8DF7D9","normalizedFrame":[[0,0],[0.8,0.5]],"zoneIndex":4}
+            """.utf8
+        )
+        let single = try JSONDecoder().decode(WorkspaceAppSnapshot.self, from: legacy)
+        #expect(single.zoneIndices == [4])
+        #expect(single.zoneIndex == 4)
     }
 
     @Test

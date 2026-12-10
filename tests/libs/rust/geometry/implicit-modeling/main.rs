@@ -1,4 +1,4 @@
-#![feature(default_field_values, float_conversions)]
+#![feature(default_field_values)]
 
 use rasm_implicit_modeling::ImplicitError;
 

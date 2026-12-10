@@ -5,13 +5,13 @@ import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import type { Platform } from '@rasm/nx/workspace/platform';
 import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { benchmarkTargets } from '#/benchmark-targets';
 import { CMakeLists } from '#/cmake-lists';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SOURCES = ['default', '^default'] as const;
 const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }] as const;
-const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -97,7 +97,7 @@ const plugin = Plugin({
                                 const roots = new Set(kept.map(Struct.get('root')));
                                 const portOf = new Map(ports.flatMap(({ root, artifacts }) => artifacts.map((artifact) => [artifact, root] as const)));
                                 const ownById = new Map(reply.targets.map((target) => [target.id, target] as const));
-                                const benchmarkIds = new Set(reply.imported.filter(({ name }) => BENCHMARK_TARGETS.has(name)).map(Struct.get('id')));
+                                const benchmarksByRoot = benchmarkTargets(reply);
                                 const portById = new Map(
                                     reply.imported.flatMap((target) =>
                                         Option.toArray(Array.findFirst([...(target.artifacts ?? []).map(({ path }) => reply.built(path)), ...target.backtraceGraph.files.map(reply.source)], (path) => Option.fromUndefinedOr(portOf.get(path)))).map(
@@ -141,18 +141,15 @@ const plugin = Plugin({
                                         Effect.fnUntraced(function* (member) {
                                             const own = reply.targets.filter((target) => target.root === member.root);
                                             const buildable = own.filter(({ abstract }) => abstract !== true);
+                                            const benchmarks = benchmarksByRoot[member.root] ?? [];
                                             const packed = member.manifest.endsWith(CMakeLists.filename) && (yield* fs.exists(join(workspaceRoot, member.directory, 'CPackConfig.cmake')));
                                             return {
                                                 ...member,
                                                 packed,
                                                 versioned: packed && (yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, member.manifest)), (text) => Effect.isSuccess(new CMakeLists({ text, file: member.manifest }).version))),
                                                 targets: Array.dedupe(buildable.map(Struct.get('name'))),
-                                                executables: Array.dedupe(
-                                                    buildable
-                                                        .filter(({ type, linkLibraries = [] }) => type === 'EXECUTABLE' && linkLibraries.some(({ id = '' }) => benchmarkIds.has(id)))
-                                                        .flatMap(({ artifacts = [] }) => artifacts)
-                                                        .map(({ path }) => reply.built(path)),
-                                                ),
+                                                executables: Array.dedupe(benchmarks.flatMap(Struct.get('artifacts')).map(({ path }) => reply.built(path))),
+                                                hostedBenchmarks: benchmarks.some(({ hosted }) => hosted),
                                                 languages: Array.dedupe(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language')))),
                                                 hasAbstractTargets: own.length > buildable.length,
                                                 artifacts: [...member.artifacts, ...Array.dedupe(buildable.flatMap(({ artifacts = [] }) => artifacts).map(({ path }) => reply.built(path)))],
@@ -332,7 +329,7 @@ const plugin = Plugin({
                                             parallelism: false,
                                             cache: false,
                                             ...base,
-                                            configurations: { ...base.configurations, update: { updateBaseline: true } },
+                                            configurations: { ...base.configurations, update: { updateBaseline: true }, smoke: { smoke: true } },
                                             inputs: hashed(owned(held)),
                                             metadata: describe(`Runs Release Google Benchmark executables of ${name} with Mann-Whitney U-test regression gating`, 'cmake --build', '--updateBaseline'),
                                         },
@@ -397,6 +394,7 @@ const plugin = Plugin({
                         const cached = configuring ? Array.dedupe(readings.flatMap(Struct.get('cachePatterns'))) : [];
                         const project = {
                             name,
+                            ...(benchmarking.length > 0 && { tags: [benchmarking.some(({ member }) => member.hostedBenchmarks) ? 'bench:host' : 'bench:headless'] }),
                             ...(platforms !== undefined && { metadata: { platforms } }),
                             ...(versioned && { release: {} }),
                             ...((configuring || manifests.length > 0) && {

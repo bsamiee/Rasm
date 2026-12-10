@@ -15,7 +15,6 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx           = { workspace = true }
 calamine         = { workspace = true }
 ironcalc         = { workspace = true }
 jiff             = { workspace = true }

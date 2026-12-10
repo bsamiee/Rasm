@@ -27,8 +27,7 @@ private:
 
 - `using Quantity = Refined<int, [](int n) { return n > 0; }>;` takes `Quantity count = 3;` and refuses `-2` while compiling
 - `inputs | Quantity::refine` keeps each valid input, and `std::optional{raw} | Quantity::refine` holds at most one
-- Types read once stay inferred through `auto` and structured bindings, and option records go, leaving parameters the target cannot supply
-- Shapes restating an owner derive from it: mirrors (`Raw`, columns) by `define_aggregate` in a `consteval` block, a variant's kind by `index()`
+- Types read once stay inferred, and restatements derive from their owner: mirrors by `consteval` `define_aggregate`, a variant's kind by `index()`
 - Classes differing by a predicate or state become one template, kinds carrying data one `std::variant`, kinds carrying rows one annotated enumeration
 - `Order<State = std::variant<Draft, Placed, Paid>>` holds the runtime sum, and `pay(Order<Placed>, Receipt) -> Order<Paid>` takes a proven state
 - `enum class Account_id : std::uint64_t {};` is a newtype: `Account_id{42}` builds it, arithmetic refuses it, and `std::to_underlying` reads it
@@ -64,9 +63,7 @@ inline constexpr Overloaded dual{
 - `Overloaded` is one overload set and one range adaptor closure, so `visit` takes it as arms and `|` pipes a range into it
 - `sum_of = dual<f>` runs `sum_of(items, key)` and `items | sum_of(key)`, as overload resolution prefers the arm constrained on `f` accepting them
 - Operations are `inline constexpr` lambdas, as templates and overload sets are no values, and lambdas pass as template arguments
-- Calls differing by values share one lambda taking them as parameters, and a function receiving the lambda passes in values it computes
 - Callables enter as `std::invocable<Item> auto` to inline, `std::function_ref<R(Item) const>` to borrow, or `std::copyable_function` to own
-- `optional` and `expected` share `transform` and `and_then`, so `[=](auto held) { return std::move(held).transform(step); }` lifts over both
 
 ## [03]-[BRANCHING]
 
@@ -76,8 +73,10 @@ C++26 has no match expression, so branches become sums visited exhaustively, pre
 - `every(tests...)` returns `[=](const auto& value) { return (std::invoke(tests, value) && ...); }` over predicates and `bool` members alike
 - Choices on a `bool` take `?:` (`holds ? std::optional{value} : std::nullopt`), and choices by comparison `ranges::min`, `max`, or `clamp`
 - Held `optional` and `expected` values take `transform(arm).value_or(fallback)`, and effects over an `optional` `for (Item& item : found)`
+- Lookups one arm reads stay inside it (`exact ? find(key).transform(arm).value_or(0) : scan(key)`), as a name above the branch runs them for both
+- Behavior per enumerator takes a `switch` returning from every `case` with no `default`, so a new enumerator warns, and ends in `std::unreachable()`
 - Modes enter as `std::cw<Mode::exact>`, and overloads taking `std::constant_wrapper<Mode::exact>` select while compiling, so no body tests a flag
-- Trusted values meet `pre` contracts and untrusted values decode into `std::expected`, so no function opens with an early return
+- Trusted values meet `pre` contracts and untrusted values decode into `std::expected`, so early returns stay only in handlers refusing an event
 
 ## [04]-[ITERATION]
 
@@ -99,7 +98,8 @@ inline constexpr auto total = [](this const auto& self, const Line& line) -> dou
 - Successive states -> `flux::ref(r).scan(f, init)`, `prescan(f, init)`, `scan_first(f)`, `flux::unfold(step, seed)`, or `std::generator`
 - Counters, parallel arrays, or neighbors -> `views::indices(n)`, `enumerate`, `zip`, `zip_transform`, `pairwise_transform`, `adjacent_transform<N>`
 - Batches, windows, strides, key runs, or products -> `chunk(n)`, `slide(n)`, `stride(n)`, `chunk_by(same)`, `cartesian_product`, `concat`
-- `break` -> `take_while`, `find_if`, `find_last_if`, or `contains`, and a filter after a costly `transform` -> `views::cache_latest`
+- `break` -> `take_while`, `find_if`, `find_last_if`, or `contains`, and a filter on a computed value -> `join` over `optional` results of `transform`
+- Neighbors of one index -> `std::min(room(i - 1), room(i + 1))`, calls of one lambda testing its own bounds
 - Parallel fold -> `std::transform_reduce(std::execution::par_unseq, first, last, init, reduce, map)` with an associative, commutative `reduce`
 - `filter`, `drop_while`, and `chunk_by` cache `begin()` and refuse `const` iteration, so functions take views as `auto&&` or by value
 
@@ -126,7 +126,7 @@ constexpr auto catching(Work work, Map map) noexcept -> decltype(std::expected<v
 }
 ```
 
-- `transform` takes total steps, `and_then` failing ones, `transform_error` widens an error into a variant, and `or_else` recovers
+- `optional` and `expected` take total steps by `transform`, failing ones by `and_then`, recovery by `or_else`, a wider error by `transform_error`
 - `traverse` decodes nothing past the first failure, and `immer::vector` appends to an rvalue in place, so the fold copies no prefix
 - Folds keeping every error call `or_else` before `and_then` per step, so a failed prefix appends the step's error and a valid one continues
 - `catching` lifts `work` through `expected<void, E>{}.transform`, so `void` and valued work share its function-try-block
@@ -156,6 +156,7 @@ auto quote(std::execution::scheduler auto pool, const Order<>& order) {
 - `task<T, Env>` writes a sender as a coroutine, and `co_yield with_error{e}` completes it by an error its `error_types` lists
 - Paired host calls sit in one function taking `std::invocable auto work`, which invokes `work` while a `boost::scope::scope_exit` holds the second
 - Owners allocate at construction what their release needs, so release paths are `noexcept` and hold no step that fails
+- Conditional writes stay `if (slot != next) { slot = next; }`, as `slot = test ? next : slot` writes either way, and event loops `while (!answer)`
 - `std::exchange(slot, next)` reads an old value and writes a new one in one expression, for handoffs, one-time releases, and list walks
 - C calls take arrays as `std::array{a, b}.data()`, alive until the full expression ends, and fill the object their caller returns
 
@@ -176,7 +177,7 @@ constexpr auto derive(Enum value) {
 - `derive<Project>` builds one row per enumerator while compiling, `Project` a `consteval` lambda over the enumerator's `std::meta::info`
 - Projections returning `identifier_of(e)` name a tier, and ones returning `extract<Rate>(annotations_of_with_type(e, ^^Rate)[0])` read its rate
 - `enum class Tier { gold [[=Rate{0.1}]] }` keeps each row on its enumerator, and boundary decoders refuse values no enumerator names
-- `const auto& [... fields] = record;` binds members as a pack in a template, a fold over `fields...` derives a hash or codec, and `==` defaults
+- `const auto& [... fields] = record;` binds members as a pack in a template, folds derive hashes or codecs, and `Record{mix(a, b)...}` blends 2 packs
 - `template for` repeats a statement per element of a constant range, the statement form C++ keeps for bodies no fold expression holds
 
 ## [08]-[SMELLS]
@@ -188,12 +189,11 @@ Each smell sits beside the rebuild that deletes it:
 |  [01]   | Class per refined value or state, `status` field methods test  | `Refined<Value, Holds>` over a predicate, `Order<State>` over a state  |
 |  [02]   | Base class with a `kind` field, `dynamic_cast`, or `accept`    | `std::variant` visited by `Overloaded`, `std::polymorphic` when open   |
 |  [03]   | Function pointer with a `void*` context, holder field per type | `std::shared_ptr<Base>`, which keeps each object's own deleter         |
-|  [04]   | Accessor overloads per reference qualifier                     | One `this auto&& self` accessor returning `std::forward_like`          |
-|  [05]   | Copy and move members all deleted by name                      | Deleted move constructor and assignment, which delete the copies too   |
-|  [06]   | Wrapper class per C handle with a destructor                   | `std::unique_ptr` with a lambda deleter type, filled by `std::out_ptr` |
-|  [07]   | `switch` per enumerator, or a table parallel to the enum       | `derive` over identifiers or annotations                               |
-|  [08]   | Loop with `push_back` and an early `return` on failure         | `traverse(range, decode)`                                              |
-|  [09]   | Out-parameters filled into mutable locals                      | Returned tuple bound by `auto [...]`, or a `std::inplace_vector`       |
-|  [10]   | `bool` or enumeration parameter switching behavior inside      | Overloads on `std::constant_wrapper<mode>`, or one function per mode   |
-|  [11]   | Sentinel return (`-1`, `nullptr`, end iterator)                | `std::optional<T&>`, `std::optional<T>`, or `std::expected<T, E>`      |
-|  [12]   | `views::transform(&Item::price)` over prvalue elements         | Lambda returning the member by value, as the projection dangles        |
+|  [04]   | Copy and move members all deleted by name                      | Deleted move constructor and assignment, which delete the copies too   |
+|  [05]   | Wrapper class per C handle with a destructor                   | `std::unique_ptr` with a lambda deleter type, filled by `std::out_ptr` |
+|  [06]   | `switch` of constants, or a table parallel to the enum         | `derive` over identifiers or annotations                               |
+|  [07]   | Loop with `push_back` and an early `return` on failure         | `traverse(range, decode)`                                              |
+|  [08]   | Out-parameters filled into mutable locals                      | Returned tuple bound by `auto [...]`, or a `std::inplace_vector`       |
+|  [09]   | Sentinel return (`-1`, `nullptr`, end iterator)                | `std::optional<T&>`, `std::optional<T>`, or `std::expected<T, E>`      |
+|  [10]   | `views::transform(&Item::price)` over prvalue elements         | Lambda returning the member by value, as the projection dangles        |
+|  [11]   | `return *found` on a local `std::optional<T&>`                 | `std::optional<T&>` returned whole, or an iterator's element           |

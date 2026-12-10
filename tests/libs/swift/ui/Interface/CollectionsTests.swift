@@ -1,13 +1,13 @@
-import AppKit
-import CustomDump
-import Foundation
-import Interaction
-import Interface
-import OrderedCollections
-import SnapshotTestSupport
-import SnapshotTesting
-import SwiftUI
-import Testing
+internal import AppKit
+internal import CustomDump
+internal import Foundation
+internal import Interaction
+internal import Interface
+internal import OrderedCollections
+internal import SnapshotTestSupport
+internal import SnapshotTesting
+internal import SwiftUI
+internal import Testing
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -155,7 +155,7 @@ struct CollectionsTests {
             selectionModel: model,
             query: "bet",
             candidate: { item in SearchableCandidate(title: item.title, keywords: item.keywords, subtitle: item.subtitle) },
-            scrollStyle: .fitted(maxHeight: 200),
+            maxFittedHeight: 200,
         ) { item, isSelected, isHighlighted in
             CollectionRow(
                 Text(verbatim: item.title),

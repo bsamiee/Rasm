@@ -1,12 +1,28 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public protocol ErrorReason: Equatable {
+    static var errorTag: String { get }
     var wireCase: (label: String, words: String, values: [String]) { get }
     var underlyingErrors: [any Error] { get }
+    func recoverySuggestion(for subject: String) -> String?
 }
 
 extension ErrorReason {
+    public static var errorTag: String {
+        let name = String(describing: Self.self).prefix { character in character != "<" }
+        guard name == "Reason" else {
+            return name.hasSuffix("Reason") ? "\(name.dropLast("Reason".count))Error" : "\(name)Error"
+        }
+        let qualification = String(reflecting: Self.self).split(separator: ".")
+        return (qualification.count > 2 ? qualification.dropLast().last : nil)
+            .flatMap { owner in
+                owner.allSatisfy { character in character.isLetter || character.isNumber || character == "_" } ? String(owner) : nil
+            } ?? "ReasonError"
+    }
+
     public var underlyingErrors: [any Error] { [] }
+
+    public func recoverySuggestion(for _: String) -> String? { nil }
 
     static func formatDescription(words: String, values: [String]) -> String {
         values.isEmpty ? words : "\(words) \(values.joined(separator: ", "))"

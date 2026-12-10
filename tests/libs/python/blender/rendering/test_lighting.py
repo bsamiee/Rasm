@@ -2,29 +2,23 @@
 
 import math
 
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import NOTHING, Option, Some
 from hypothesis import given, strategies
 import numpy as np
 import PyOpenColorIO
 import pytest
 
+from rasm.testing import refused, settled
 from rasm_imaging import Lighting, LightingReading, PaletteEntry
-from rasm_records import Fault, Reason
+from rasm_records import Reason
 from rasm_rendering import AmbientLight, Arranged, Disk, Light, LightRole, Matched, PlacedLight, Point, Rig, RIGS, Spot, Sun
-from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _config() -> PyOpenColorIO.Config:
-    return PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")
 
 
 def _reading(
     *,
     key: tuple[float, float, float] = (0.8, 0.4, 0.2),
-    fill: tuple[float, float, float] = (0.2, 0.3, 0.4),
-    ambient: tuple[float, float, float] = (0.1, 0.1, 0.2),
     rim: Option[tuple[float, float, float]] = NOTHING,
     backlight: Option[float] = NOTHING,
     contrast: float = 2.0,
@@ -34,8 +28,8 @@ def _reading(
 ) -> LightingReading:
     return LightingReading(
         key=np.asarray(key, dtype=np.float64),
-        fill=np.asarray(fill, dtype=np.float64),
-        ambient=np.asarray(ambient, dtype=np.float64),
+        fill=np.asarray((0.2, 0.3, 0.4), dtype=np.float64),
+        ambient=np.asarray((0.1, 0.1, 0.2), dtype=np.float64),
         rim=rim.map(lambda color: np.asarray(color, dtype=np.float64)),
         contrast=contrast,
         dynamic_range=contrast,
@@ -72,13 +66,8 @@ def test_emitter_power_obeys_solid_angle_radiometry(emitter: Disk | Point | Spot
 )
 def test_radiometric_ratios_hold_across_emitters(reach: float, size: float, irradiance: float) -> None:
     """Point and Spot emit four times Disk power at every reach and angular size, while Sun equals irradiance."""
-    disk = settled(PlacedLight(light=Light(emitter=Disk(), size=size), reach=reach, irradiance=irradiance).power)
-    point = settled(PlacedLight(light=Light(emitter=Point(), size=size), reach=reach, irradiance=irradiance).power)
-    spot = settled(PlacedLight(light=Light(emitter=Spot(), size=size), reach=reach, irradiance=irradiance).power)
-    sun = settled(PlacedLight(light=Light(emitter=Sun(), size=size), reach=reach, irradiance=irradiance).power)
-    assert point == pytest.approx(4.0 * disk, rel=1e-12, abs=1e-12)
-    assert spot == pytest.approx(point, rel=1e-12, abs=1e-12)
-    assert sun == pytest.approx(irradiance, rel=1e-12, abs=1e-12)
+    disk, point, spot, sun = (settled(PlacedLight(light=Light(emitter=emitter, size=size), reach=reach, irradiance=irradiance).power) for emitter in (Disk(), Point(), Spot(), Sun()))
+    assert (point, spot, sun) == pytest.approx((4.0 * disk, 4.0 * disk, irradiance), rel=1e-12, abs=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -90,7 +79,6 @@ def test_light_direction_and_location_match_spherical_axes(azimuth: float, eleva
     light = Light(azimuth=azimuth, elevation=elevation)
     placed = PlacedLight(light=light, reach=4.5, irradiance=1.0)
     assert light.direction == pytest.approx(expected, abs=1e-12)
-    assert math.hypot(*light.direction) == pytest.approx(1.0, abs=1e-12)
     assert placed.location == pytest.approx(tuple(4.5 * component for component in expected), abs=1e-12)
 
 
@@ -147,60 +135,49 @@ def test_accents_map_palette_past_key_and_respect_light_count() -> None:
     truncated = settled(Matched(count=3, rim=0.0, ambient=None).arranged(reading))
     assert tuple(light.role for light in full.lights) == (LightRole.KEY, LightRole.FILL, LightRole.RIM, LightRole.ACCENT, LightRole.ACCENT)
     assert tuple(light.role for light in truncated.lights) == (LightRole.KEY, LightRole.FILL, LightRole.RIM)
-    first_accent, second_accent = full.lights[3], full.lights[4]
-    assert (first_accent.azimuth, first_accent.elevation) == pytest.approx((math.pi / 2.0, -math.pi / 2.0), abs=1e-12)
-    assert first_accent.stops == pytest.approx(-1.0, abs=1e-12)
-    assert (second_accent.azimuth, second_accent.elevation) == pytest.approx((-math.pi / 2.0, math.pi / 2.0), abs=1e-12)
-    assert second_accent.stops == pytest.approx(-2.0, abs=1e-12)
+    for accent, expected in zip(full.lights[3:], ((math.pi / 2.0, -math.pi / 2.0, -1.0), (-math.pi / 2.0, math.pi / 2.0, -2.0)), strict=True):
+        assert (accent.azimuth, accent.elevation, accent.stops) == pytest.approx(expected, abs=1e-12)
 
 
-@pytest.mark.parametrize("ambient", [None, 2.0])
-def test_matched_rig_delivers_irradiance_and_optional_world(ambient: float | None) -> None:
+@pytest.mark.parametrize("ambient, world_radiance", [(None, ()), (2.0, (8.0 / math.pi, 1.0, 1.0, 1.0))])
+def test_matched_rig_delivers_irradiance_and_optional_world(ocio_config: PyOpenColorIO.Config, ambient: float | None, world_radiance: tuple[float, ...]) -> None:
     """A block of light spanning one quarter of the frame yields a two-stop contrast and exact world radiance."""
-    config = _config()
     plane = np.full((16, 16, 3), 0.125, dtype=np.float32)
     plane[:, 12:] = 0.5
-    (reading,) = settled(Lighting().read(config, plane)).to_list()
+    (reading,) = settled(Lighting().read(ocio_config, plane)).to_list()
     rig = Rig(irradiance=8.0, distance=3.0, layout=Matched(count=2, fill=-1.0, rim=None, ambient=ambient))
-    (placed,) = settled(rig.placements(config, 2.0, Some(reading))).to_list()
+    (placed,) = settled(rig.placements(ocio_config, 2.0, Some(reading))).to_list()
     key, fill = placed.lights
     assert reading.contrast == pytest.approx(2.0)
     assert (key.light.role, fill.light.role) == (LightRole.KEY, LightRole.FILL)
     assert (math.hypot(*key.location), math.hypot(*fill.location)) == pytest.approx((6.0, 6.0))
     assert (key.irradiance, fill.irradiance) == pytest.approx((8.0, 4.0))
-    if ambient is None:
-        assert placed.background.is_none()
-    else:
-        (world,) = placed.background.to_list()
-        assert world.strength == pytest.approx(8.0 / math.pi)
-        assert world.color == pytest.approx((1.0, 1.0, 1.0), abs=1e-6)
+    assert tuple(component for world in placed.background.to_list() for component in (world.strength, *world.color)) == pytest.approx(world_radiance, abs=1e-6)
 
 
 # --- [PLACEMENTS_AND_GRADING]
 
 
-def test_layout_dispatch_handles_absent_reading() -> None:
+def test_layout_dispatch_handles_absent_reading(ocio_config: PyOpenColorIO.Config) -> None:
     """Arranged rigs place lights without a reading, whereas Matched rigs return NOTHING."""
-    config = _config()
     arranged_rig = Rig(irradiance=4.0, distance=2.0, layout=Arranged(lights=(Light(stops=1.0),)))
     matched_rig = Rig(layout=Matched())
-    (placed,) = settled(arranged_rig.placements(config, 3.0, NOTHING)).to_list()
+    (placed,) = settled(arranged_rig.placements(ocio_config, 3.0, NOTHING)).to_list()
     assert len(placed.lights) == 1
     assert placed.lights[0].reach == pytest.approx(6.0)
     assert placed.lights[0].irradiance == pytest.approx(8.0)
-    assert settled(matched_rig.placements(config, 3.0, NOTHING)) == NOTHING
+    assert settled(matched_rig.placements(ocio_config, 3.0, NOTHING)) == NOTHING
 
 
-def test_color_strength_and_saturation_transform_light_colors() -> None:
+def test_color_strength_and_saturation_transform_light_colors(ocio_config: PyOpenColorIO.Config) -> None:
     """Zero strength flattens to white, unit preserves color, zero saturation preserves CIE luminance while equalizing channels, and boost clamps negatives."""
-    config = _config()
     source = (0.8, 0.3, 0.1)
     layout = Arranged(lights=(Light(color=source),))
-    (flattened,) = settled(Rig(color_strength=0.0, color_saturation=1.0, layout=layout).placements(config, 1.0, NOTHING)).to_list()
-    (identity,) = settled(Rig(color_strength=1.0, color_saturation=1.0, layout=layout).placements(config, 1.0, NOTHING)).to_list()
-    (achromatic,) = settled(Rig(color_strength=1.0, color_saturation=0.0, layout=layout).placements(config, 1.0, NOTHING)).to_list()
-    (boosted,) = settled(Rig(color_strength=3.0, color_saturation=1.0, layout=layout).placements(config, 1.0, NOTHING)).to_list()
-    to_xyz = config.getProcessor(
+    (flattened,) = settled(Rig(color_strength=0.0, color_saturation=1.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
+    (identity,) = settled(Rig(color_strength=1.0, color_saturation=1.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
+    (achromatic,) = settled(Rig(color_strength=1.0, color_saturation=0.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
+    (boosted,) = settled(Rig(color_strength=3.0, color_saturation=1.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
+    to_xyz = ocio_config.getProcessor(
         PyOpenColorIO.GroupTransform([
             PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
             PyOpenColorIO.BuiltinTransform("UTILITY - ACES-AP0_to_CIE-XYZ-D65_BFD"),
@@ -226,32 +203,24 @@ def test_color_strength_and_saturation_transform_light_colors() -> None:
         (Rig(irradiance=1e200, layout=Arranged(lights=(), ambient=AmbientLight(stops=800.0))), 1.0),
     ],
 )
-def test_scaling_overflow_returns_failed_fault(rig: Rig, radius: float) -> None:
+def test_scaling_overflow_returns_failed_fault(ocio_config: PyOpenColorIO.Config, rig: Rig, radius: float) -> None:
     """Float64 overflow in reach, light irradiance, or world strength returns a FAILED fault."""
-    match rig.placements(_config(), radius, NOTHING):
-        case Error((Fault(reason=Reason.FAILED), *_)):
-            pass
-        case unexpected:
-            pytest.fail(f"expected FAILED fault, got {unexpected}")
+    assert refused(rig.placements(ocio_config, radius, NOTHING), Reason.FAILED)[0].reason is Reason.FAILED
 
 
 def test_placed_light_power_overflow_returns_failed_fault() -> None:
     """Float64 overflow in radiant power computation returns a FAILED fault."""
-    match PlacedLight(light=Light(emitter=Point()), reach=1e200, irradiance=1e200).power:
-        case Error((Fault(reason=Reason.FAILED),)):
-            pass
-        case unexpected:
-            pytest.fail(f"expected FAILED fault, got {unexpected}")
+    (_,) = refused(PlacedLight(light=Light(emitter=Point()), reach=1e200, irradiance=1e200).power, Reason.FAILED)
 
 
 # --- [PRESETS]
 
 
 @pytest.mark.parametrize("name, rig", list(RIGS.items()))
-def test_every_preset_rig_places_finite_lights_and_power(name: str, rig: Rig) -> None:
+def test_every_preset_rig_places_finite_lights_and_power(ocio_config: PyOpenColorIO.Config, name: str, rig: Rig) -> None:
     """Every catalog rig produces finite non-negative light colors, unit directions, and finite radiant power."""
     reading = _reading(rim=Some((0.9, 0.85, 0.8)), backlight=Some(-0.5))
-    outcome = settled(rig.placements(_config(), 1.5, Some(reading)))
+    outcome = settled(rig.placements(ocio_config, 1.5, Some(reading)))
     (placed,) = outcome.to_list()
     assert placed.lights, name
     for entry in placed.lights:
@@ -262,4 +231,4 @@ def test_every_preset_rig_places_finite_lights_and_power(name: str, rig: Rig) ->
         assert power >= 0.0, name
     if isinstance(rig.layout, Arranged):
         assert placed.lights[0].irradiance == pytest.approx(rig.irradiance, rel=1e-12), name
-        assert rig.placements(_config(), 1.5, NOTHING) != Ok(NOTHING)
+        assert settled(rig.placements(ocio_config, 1.5, NOTHING)).is_some()

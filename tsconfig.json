@@ -418,6 +418,48 @@
         },
         {
             "path": "./tests/libs/typescript/adobe/applications/acrobat"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/libraries"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/adobe"
+        },
+        {
+            "path": "./tests/benchmarks/typescript/nx"
+        },
+        {
+            "path": "./tests/libs/typescript/messaging/schema-registry"
+        },
+        {
+            "path": "./tests/libs/typescript/observability/telemetry"
+        },
+        {
+            "path": "./tests/libs/typescript/messaging/cloudevents"
+        },
+        {
+            "path": "./tests/libs/typescript/ai/automation-tools"
+        },
+        {
+            "path": "./tests/libs/typescript/ai/claude-harness"
+        },
+        {
+            "path": "./tests/libs/typescript/messaging/chat"
+        },
+        {
+            "path": "./tests/libs/typescript/web/extension"
+        },
+        {
+            "path": "./tests/libs/typescript/data/quran"
+        },
+        {
+            "path": "./tests/libs/typescript/system/tui"
+        },
+        {
+            "path": "./tests/libs/typescript/web/media"
+        },
+        {
+            "path": "./tests/libs/typescript/web/ui"
         }
     ]
 }

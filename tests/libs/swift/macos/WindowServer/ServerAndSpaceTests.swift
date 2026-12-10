@@ -3,6 +3,7 @@ import CustomDump
 import Desktop
 import Foundation
 import Synchronization
+import System
 import Testing
 import TestSupport
 import WindowLayout
@@ -43,7 +44,7 @@ private final class TestServerTransport: Sendable {
                 }
             },
             connectionVersion: { _ in (99, 7) },
-            applyTransaction: { [self] operations, connectionID in
+            applyTransaction: { [self] operations, connectionID, _ in
                 state.withLock { current in
                     current.transactionBatches.append(operations)
                     for case .alpha(let wid, let alpha) in operations {
@@ -89,70 +90,66 @@ private final class TestServerTransport: Sendable {
 
 private final class TestSpaceState: Sendable {
     struct State: Sendable {
-        var bridgeAvailable = true
+        var spacesAvailable = true
+        var failMoveWindows = false
         var createdSpaces: [SpaceID] = []
         var destroyedSpaces: [SpaceID] = []
         var movedCalls: [(windowIDs: [CGWindowID], spaceID: SpaceID)] = []
         var removedCalls: [(windowIDs: [CGWindowID], spaceIDs: [SpaceID])] = []
-        var enabledHotKeys: Set<UInt32> = [118]
-        var hotKeyStateHistory: [(hotKeyID: UInt32, enabled: Bool)] = []
-        var postedTargets: [NativeSpaceTarget] = []
+        var switchedSpaces: [(displayUUID: String, spaceID: SpaceID)] = []
+        var visibilityUpdates: [(spaceIDs: [SpaceID], visible: Bool)] = []
     }
 
     let state = Mutex(State())
 
-    func makeClient() -> SpaceOverlayClient {
-        SpaceOverlayClient(
-            isOverlayBridgeAvailable: { [self] in
-                state.withLock { current in current.bridgeAvailable }
+    func makeUnmanagedClient() -> UnmanagedSpaceClient {
+        UnmanagedSpaceClient(
+            isSpacesAvailable: { [self] in
+                state.withLock { current in current.spacesAvailable }
             },
-            createUnmanagedSpace: { [self] _ in
+            createUnmanagedSpace: { [self] _, _ in
                 state.withLock { current in
-                    guard current.bridgeAvailable else { return nil }
+                    guard current.spacesAvailable else { return nil }
                     let id = SpaceID(900 + current.createdSpaces.count)
                     current.createdSpaces.append(id)
                     return id
                 }
             },
-            destroyUnmanagedSpace: { [self] spaceID in
+            destroySpace: { [self] _, spaceID in
                 state.withLock { current in
                     current.destroyedSpaces.append(spaceID)
                     return true
                 }
             },
-            moveWindows: { [self] windowIDs, spaceID in
+            moveWindows: { [self] _, windowIDs, spaceID in
                 state.withLock { current in
+                    guard !current.failMoveWindows else { return false }
                     current.movedCalls.append((windowIDs, spaceID))
                     return true
                 }
             },
-            removeWindows: { [self] windowIDs, spaceIDs in
+            removeWindows: { [self] _, windowIDs, spaceIDs in
                 state.withLock { current in
                     current.removedCalls.append((windowIDs, spaceIDs))
                     return true
                 }
             },
-            addAndRemoveWindows: { _, _, _ in true },
-            windowSpaces: { _, _ in [] },
-            setWindowOrderRelative: { _, _, _ in true },
-            setWindowCaptureIgnored: { _, _, _ in .success },
-            isSymbolicHotKeyEnabled: { [self] hotKeyID in
-                state.withLock { current in current.enabledHotKeys.contains(hotKeyID) }
-            },
-            setSymbolicHotKey: { [self] hotKeyID, enabled in
+            addAndRemoveWindows: { _, _, _, _ in true },
+        )
+    }
+
+    func makeSwitchClient(displays: [ManagedDisplayRecord]) -> SpaceSwitchClient {
+        SpaceSwitchClient(
+            managedDisplays: { displays },
+            setCurrentSpace: { [self] _, displayUUID, spaceID in
                 state.withLock { current in
-                    current.hotKeyStateHistory.append((hotKeyID, enabled))
-                    if enabled {
-                        current.enabledHotKeys.insert(hotKeyID)
-                    } else {
-                        current.enabledHotKeys.remove(hotKeyID)
-                    }
-                    return .success
+                    current.switchedSpaces.append((displayUUID, spaceID))
+                    return true
                 }
             },
-            postSymbolicHotKey: { [self] target in
+            setSpacesVisible: { [self] _, spaceIDs, visible in
                 state.withLock { current in
-                    current.postedTargets.append(target)
+                    current.visibilityUpdates.append((spaceIDs, visible))
                     return true
                 }
             },
@@ -169,19 +166,22 @@ struct ServerAndSpaceTests {
         let double = TestServerTransport()
         let connection = try ServerConnection(transport: double.makeTransport())
         expectNoDifference(connection.sharedConnectionID, 1)
-        expectNoDifference(connection.eventConnectionID, 100)
-        expectNoDifference(connection.transactionConnectionID, 101)
+        expectNoDifference(connection.transactionConnectionID, 1)
+        expectNoDifference(connection.queryConnectionID, 100)
+        expectNoDifference(connection.eventConnectionID, 101)
 
         try connection.setWindowAlpha(55, alpha: 0.75)
         let alphaUpdates = double.state.withLock(\.alphaUpdates)
         expectNoDifference(alphaUpdates.count, 1)
-        expectNoDifference(alphaUpdates.first?.connectionID, 101)
+        expectNoDifference(alphaUpdates.first?.connectionID, 1)
 
         connection.scheduleWindowNotifications(for: [10, 20, 10])
         connection.scheduleWindowNotifications(for: [20, 30])
         connection.flushScheduledWindowNotifications()
+        connection.removeObservedWindows([20])
+        connection.flushScheduledWindowNotifications()
         let batches = double.state.withLock(\.notificationBatches)
-        expectNoDifference(batches, [[10, 20, 30]])
+        expectNoDifference(batches, [[10, 20, 30], [10, 30]])
 
         double.state.withLock { current in current.exposeShieldVisible = true }
         expectNoDifference(connection.isMissionControlActive, true)
@@ -262,40 +262,78 @@ struct ServerAndSpaceTests {
     }
 
     @Test
-    func spaceControllerParksToUnmanagedSpaceFallsBackOffscreenAndRecoversJournal() async throws {
+    func unmanagedSpaceRegistryParksFallsBackRetainsFailedJournalAndSwitchesSpaces() async throws {
         try await withTemporaryDirectory { dir in
             let connection = try ServerConnection(transport: TestServerTransport().makeTransport())
             let spaceDouble = TestSpaceState()
             let journalURL = dir.appending(component: "park-journal.json")
+            let journalPath = FilePath(journalURL.path(percentEncoded: false))
             let clock = DeterministicClock()
 
-            let controller = SpaceController(
+            let registry = UnmanagedSpaceRegistry(
                 connection: connection,
-                client: spaceDouble.makeClient(),
+                client: spaceDouble.makeUnmanagedClient(),
                 policy: .automatic(level: 400),
-                journalURL: journalURL,
+                journalPath: journalPath,
                 now: { clock.now },
             )
             let frame = CGRect(x: 100, y: 120, width: 640, height: 480)
             let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-            let parked = try controller.park(windowID: 77, originalFrame: frame, displayBounds: display, currentSpaceID: 5)
+            let parked = try registry.park(windowID: 77, originalFrame: frame, displayBounds: display, currentSpaceID: 5)
             expectNoDifference(parked.destination, .unmanagedSpace(spaceID: 900))
             expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
-            let relaunched = SpaceController(connection: connection, client: spaceDouble.makeClient(), journalURL: journalURL)
+            spaceDouble.state.withLock { current in current.failMoveWindows = true }
+            let failingRelaunch = UnmanagedSpaceRegistry(
+                connection: connection,
+                client: spaceDouble.makeUnmanagedClient(),
+                journalPath: journalPath,
+            )
+            let failedRecovery = try failingRelaunch.recoverPendingJournal()
+            expectNoDifference(failedRecovery.isEmpty, true)
+            expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
+
+            spaceDouble.state.withLock { current in current.failMoveWindows = false }
+            let relaunched = UnmanagedSpaceRegistry(
+                connection: connection,
+                client: spaceDouble.makeUnmanagedClient(),
+                journalPath: journalPath,
+            )
             let recovered = try relaunched.recoverPendingJournal()
             expectNoDifference(recovered.map(\.windowID), [77])
             expectNoDifference(spaceDouble.state.withLock(\.movedCalls).last?.spaceID, 5)
             expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900])
 
-            spaceDouble.state.withLock { current in current.bridgeAvailable = false }
+            spaceDouble.state.withLock { current in current.spacesAvailable = false }
             let fallback = try relaunched.park(windowID: 88, originalFrame: frame, displayBounds: display)
             expectNoDifference(fallback.destination, .offscreenCorner(CGPoint(x: 1919, y: 1079)))
 
-            try relaunched.switchToNativeSpace(.space(2))
-            let history = spaceDouble.state.withLock(\.hotKeyStateHistory)
-            expectNoDifference(history.map(\.hotKeyID), [119, 119])
-            expectNoDifference(history.map(\.enabled), [true, false])
+            let displayUUID = UUID()
+            let switcher = SpaceSwitcher(
+                connection: connection,
+                client: spaceDouble.makeSwitchClient(
+                    displays: [
+                        ManagedDisplayRecord(
+                            displayUUID: displayUUID,
+                            spaces: [
+                                SpaceRecord(id: 201, attributes: [.orderedIn]),
+                                SpaceRecord(id: 202),
+                            ],
+                        )
+                    ]
+                ),
+            )
+            try switcher.switchToNativeSpace(.space(2))
+            let switched = spaceDouble.state.withLock(\.switchedSpaces)
+            expectNoDifference(switched.count, 1)
+            expectNoDifference(switched.first?.displayUUID, displayUUID.uuidString)
+            expectNoDifference(switched.first?.spaceID, 202)
+
+            try switcher.setSpacesVisible(true, spaceIDs: [201, 202])
+            let visibility = spaceDouble.state.withLock(\.visibilityUpdates)
+            expectNoDifference(visibility.count, 1)
+            expectNoDifference(visibility.first?.spaceIDs, [201, 202])
+            expectNoDifference(visibility.first?.visible, true)
         }
     }
 
@@ -324,7 +362,7 @@ struct ServerAndSpaceTests {
     }
 
     @Test
-    func readsDraggingFrameAndRoundTripsCursorShapeWireFormat() throws {
+    func readsDraggingFrameAndRoundTripsCursorShapeWireFormat() async throws {
         let connection = try ServerConnection(transport: TestServerTransport().makeTransport())
         let cursorController = CursorController(
             connection: connection,
@@ -338,6 +376,8 @@ struct ServerAndSpaceTests {
             ),
         )
 
+        expectNoDifference(cursorController.cursorLocation(), CGPoint(x: 320, y: 240))
+
         let draggingWindow = WindowRecord(
             id: 41,
             ownerPID: 501,
@@ -345,7 +385,7 @@ struct ServerAndSpaceTests {
             level: DesktopCursor.draggingWindowLevel,
             alpha: 1,
         )
-        let cursor = cursorController.currentCursor(windows: [draggingWindow])
+        let cursor = await cursorController.currentCursor(windows: [draggingWindow])
         expectNoDifference(cursor?.draggingFrame, CGRect(x: 100, y: 200, width: 64, height: 48))
         expectNoDifference(cursor?.shape, .system(name: "pointingHand"))
 

@@ -1,0 +1,48 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-testing"
+version           = "0.1.0"
+description       = "Shared pytest fixtures, assertions, and benchmark oracles"
+license           = "MIT"
+authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
+classifiers       = ["Framework :: Pytest", "Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Software Development :: Testing"]
+requires-python   = ">=3.13"
+import-names      = ["rasm.testing"]
+import-namespaces = ["rasm"]
+dependencies      = ["expression", "hypothesis", "msgspec", "pytest", "rasm-records"]
+
+[project.optional-dependencies]
+arrays    = ["numpy"]
+fonts     = ["fonttools"]
+hosting   = ["anyio", "hypercorn", "pytest-socket"]
+ocio      = ["opencolorio; python_version == '3.13'"]
+telemetry = ["opentelemetry-test-utils", "structlog"]
+
+[project.entry-points.pytest11]
+rasm_testing   = "rasm.testing.plugin"
+rasm_hosting   = "rasm.testing.hosting"
+rasm_telemetry = "rasm.testing.telemetry"
+rasm_bench     = "rasm.testing.bench"
+rasm_ocio      = "rasm.testing.ocio"
+
+[project.urls]
+Homepage = "https://github.com/bsamiee/Rasm/tree/main/tests/support/python/testing"
+Source   = "https://github.com/bsamiee/Rasm"
+Issues   = "https://github.com/bsamiee/Rasm/issues"
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "rasm.testing"
+module-root = ""
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"
+namespace-packages = ["rasm"]

@@ -1,9 +1,9 @@
-import AppKit
-import CoreGraphics
-import CustomDump
-import Pointer
-import SwiftUI
-import Testing
+internal import AppKit
+internal import CoreGraphics
+internal import CustomDump
+internal import Pointer
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -68,7 +68,7 @@ struct DragAndInputTests {
         let session = Drag.Session(configuration: .init(minimumDistance: 4, button: .left))
         var recorded: [(Drag.Phase, Drag.Session.ReleaseReason?)] = []
 
-        let rawDown = NSEvent.mouseEvent(
+        let downEvent = NSEvent.mouseEvent(
             with: .leftMouseDown,
             location: NSPoint(x: 20, y: 20),
             modifierFlags: [],
@@ -79,7 +79,7 @@ struct DragAndInputTests {
             clickCount: 1,
             pressure: 1,
         )
-        let down = try #require(rawDown)
+        let down = try #require(downEvent)
         #expect(
             session.begin(with: down, in: view, coordinateMode: .viewLocal) { transition, reason in
                 recorded.append((transition.phase, reason))
@@ -87,7 +87,7 @@ struct DragAndInputTests {
         )
         #expect(session.isActive)
 
-        let rawDragged = NSEvent.mouseEvent(
+        let draggedEvent = NSEvent.mouseEvent(
             with: .leftMouseDragged,
             location: NSPoint(x: 35, y: 20),
             modifierFlags: [],
@@ -98,10 +98,10 @@ struct DragAndInputTests {
             clickCount: 1,
             pressure: 1,
         )
-        let dragged = try #require(rawDragged)
+        let dragged = try #require(draggedEvent)
         #expect(session.update(with: dragged))
 
-        let rawWrongButtonUp = NSEvent.mouseEvent(
+        let wrongButtonUpEvent = NSEvent.mouseEvent(
             with: .rightMouseUp,
             location: NSPoint(x: 35, y: 20),
             modifierFlags: [],
@@ -112,11 +112,11 @@ struct DragAndInputTests {
             clickCount: 1,
             pressure: 0,
         )
-        let wrongButtonUp = try #require(rawWrongButtonUp)
+        let wrongButtonUp = try #require(wrongButtonUpEvent)
         #expect(!session.end(with: wrongButtonUp))
         #expect(session.isActive)
 
-        let rawRightButtonUp = NSEvent.mouseEvent(
+        let rightButtonUpEvent = NSEvent.mouseEvent(
             with: .leftMouseUp,
             location: NSPoint(x: 40, y: 20),
             modifierFlags: [],
@@ -127,7 +127,7 @@ struct DragAndInputTests {
             clickCount: 1,
             pressure: 0,
         )
-        let rightButtonUp = try #require(rawRightButtonUp)
+        let rightButtonUp = try #require(rightButtonUpEvent)
         #expect(session.end(with: rightButtonUp))
         #expect(!session.isActive)
         expectNoDifference(recorded.map(\.0), [.pending, .active, .ended])

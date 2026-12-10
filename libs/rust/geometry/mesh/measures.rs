@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+
+use itertools::Itertools as _;
 use parry3d_f64::mass_properties::MassProperties;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::{TriMesh, TriMeshFlags};
@@ -31,6 +34,15 @@ pub fn measure(solid: &Solid) -> Measures {
 
 pub fn curvature(solid: &Solid) -> Result<(TriMesh, Vec<Curvature>), MeshError> {
     let buffers = solid.0.calculate_curvature(0, 1).get_mesh_glp::<f64, u32>(-1);
-    let (vertices, values) = buffers.vert_properties.as_chunks::<5>().0.iter().map(|&[x, y, z, gaussian, mean]| (Vector::new(x, y, z), Curvature { gaussian, mean })).unzip();
+    let merged = buffers.merge_from_vert.into_iter().zip(buffers.merge_to_vert).collect::<HashMap<_, _>>();
+    let canonical = |vertex| merged.get(&vertex).copied().unwrap_or(vertex);
+    let degrees = buffers.tri_verts.iter().map(|&vertex| (canonical(vertex), 1.0)).into_grouping_map().sum();
+    let (vertices, values) = (0_u32..)
+        .zip(buffers.vert_properties.as_chunks::<5>().0)
+        .map(|(index, &[x, y, z, gaussian, mean])| {
+            let barycentric_scale = 6.0 / degrees[&canonical(index)];
+            (Vector::new(x, y, z), Curvature { gaussian: gaussian * barycentric_scale, mean: mean * barycentric_scale })
+        })
+        .unzip();
     crate::trimesh(vertices, buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, values))
 }

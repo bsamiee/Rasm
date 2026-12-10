@@ -1,0 +1,103 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "config": {
+            "type": "string",
+            "description": "Vitest configuration relative to the workspace root, its folder the working directory"
+        },
+        "projects": {
+            "type": "array",
+            "description": "Names of Vitest projects to run",
+            "items": {
+                "type": "string"
+            }
+        },
+        "attachmentsDir": {
+            "type": "string",
+            "description": "Folder of test attachments, relative to the workspace root"
+        },
+        "benchmark": {
+            "type": "boolean",
+            "description": "Runs matching benchmark files instead of test files"
+        },
+        "outputDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root where benchmark JSON output is written"
+        },
+        "suiteArtifactsDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Dedicated directory of provider-written Suite JSON artifacts, cleared before each round and checked against measured task coverage"
+        },
+        "baselinesDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root holding committed baseline JSON files"
+        },
+        "ecosystem": {
+            "type": "string",
+            "minLength": 1
+        },
+        "ledgerPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional TSV ledger file relative to the workspace root recording benchmark comparisons"
+        },
+        "rounds": {
+            "type": "integer",
+            "maximum": 9007199254740991,
+            "exclusiveMinimum": 0
+        },
+        "alpha": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+        },
+        "minDeltaRatio": {
+            "type": "number",
+            "minimum": 0
+        },
+        "noiseFloorNs": {
+            "type": "number",
+            "minimum": 0
+        },
+        "tailRatio": {
+            "type": "number",
+            "minimum": 0
+        },
+        "allocTolerance": {
+            "type": "number",
+            "minimum": 0
+        },
+        "allocToleranceBytes": {
+            "type": "number",
+            "minimum": 0
+        },
+        "updateBaseline": {
+            "type": "boolean"
+        },
+        "forceBaselineReset": {
+            "type": "boolean"
+        },
+        "smoke": {
+            "type": "boolean"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["config", "projects"],
+    "additionalProperties": true,
+    "description": "Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, and @rasm/nx/benchmark statistical floor-guard gating"
+}

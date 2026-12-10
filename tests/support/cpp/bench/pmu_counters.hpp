@@ -8,6 +8,8 @@
 #include <limits>
 #include <optional>
 
+#include "bench/allocation_tracker.hpp"
+
 namespace rasm::bench {
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -61,14 +63,17 @@ class Pmu_scope final {
 public:
     explicit Pmu_scope(benchmark::State& state [[clang::lifetimebound]]);
 
-    Pmu_scope(const Pmu_scope&) = delete;
     Pmu_scope(Pmu_scope&&) = delete;
-    auto operator=(const Pmu_scope&) -> Pmu_scope& = delete;
     auto operator=(Pmu_scope&&) -> Pmu_scope& = delete;
 
     ~Pmu_scope() noexcept;
 
+    auto pause() noexcept -> void;
+    auto resume() noexcept -> void;
+
 private:
+    auto accumulate_segment() noexcept -> void;
+
     benchmark::State& state_;
     benchmark::Counter* instructions_{nullptr};
     benchmark::Counter* cycles_{nullptr};
@@ -83,6 +88,32 @@ private:
     benchmark::Counter* interval_max_phys_footprint_{nullptr};
     benchmark::Counter* idle_wakeups_{nullptr};
     Pmu_sample start_{};
+    Pmu_delta accumulated_{};
+    bool paused_{false};
+};
+
+class Scoped_measurement_pause final {
+public:
+    Scoped_measurement_pause(benchmark::State& state [[clang::lifetimebound]], Pmu_scope& pmu [[clang::lifetimebound]]) noexcept
+        : state_{state}, timing_{state}, pmu_{pmu} {
+        pmu_.pause();
+        pause_allocation_window();
+    }
+
+    Scoped_measurement_pause(Scoped_measurement_pause&&) = delete;
+    auto operator=(Scoped_measurement_pause&&) -> Scoped_measurement_pause& = delete;
+
+    ~Scoped_measurement_pause() noexcept {
+        if (!state_.skipped()) {
+            resume_allocation_window();
+            pmu_.resume();
+        }
+    }
+
+private:
+    benchmark::State& state_;
+    benchmark::ScopedPauseTiming timing_;
+    Pmu_scope& pmu_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -109,8 +140,24 @@ constexpr auto pmu_delta(Pmu_sample before, Pmu_sample after) noexcept -> Pmu_de
     };
 }
 
+constexpr auto combine_pmu_deltas(Pmu_delta prior, Pmu_delta segment) noexcept -> Pmu_delta {
+    return Pmu_delta{
+        .instructions = prior.instructions + segment.instructions,
+        .cycles = prior.cycles + segment.cycles,
+        .p_instructions = prior.p_instructions + segment.p_instructions,
+        .p_cycles = prior.p_cycles + segment.p_cycles,
+        .energy_nj = prior.energy_nj + segment.energy_nj,
+        .p_energy_nj = prior.p_energy_nj + segment.p_energy_nj,
+        .phys_footprint_bytes = segment.phys_footprint_bytes,
+        .interval_max_phys_footprint_bytes = std::ranges::max(prior.interval_max_phys_footprint_bytes, segment.interval_max_phys_footprint_bytes),
+        .lifetime_max_phys_footprint_bytes = std::ranges::max(prior.lifetime_max_phys_footprint_bytes, segment.lifetime_max_phys_footprint_bytes),
+        .pkg_idle_wakeups = prior.pkg_idle_wakeups + segment.pkg_idle_wakeups,
+        .phys_footprint_delta_bytes = prior.phys_footprint_delta_bytes + segment.phys_footprint_delta_bytes,
+        .version = prior.version == 0U ? segment.version : std::ranges::min(prior.version, segment.version),
+    };
+}
+
 auto read_pmu_sample() noexcept -> std::optional<Pmu_sample>;
-auto publish_pmu_counters(benchmark::State& state, Pmu_delta delta) -> void;
 auto pin_performance_core() noexcept -> bool;
 
 }

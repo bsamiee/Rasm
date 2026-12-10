@@ -1,6 +1,7 @@
-import CasePaths
-import Foundation
-import OrderedCollections
+internal import CasePaths
+internal import Errors
+internal import Foundation
+internal import OrderedCollections
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -8,6 +9,7 @@ nonisolated let readingSeparator: String = " · "
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+@CasePathable
 nonisolated enum RateLimitKind: Hashable, Codable, Sendable {
     case weekly
     case secondaryWeekly
@@ -82,26 +84,31 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     let signInExpiresAt: Date?
 
     init(
-        windows: OrderedDictionary<RateLimitKind, RateLimitWindow>,
-        ordinaryUsageAllowed: Bool?,
-        observedAt: Date,
-        signInExpiresAt: Date?,
-    ) {
-        (self.windows, self.ordinaryUsageAllowed, self.observedAt, self.signInExpiresAt) = (windows, ordinaryUsageAllowed, observedAt, signInExpiresAt)
-    }
-
-    init(
         windows: some Sequence<RateLimitWindow>,
         ordinaryUsageAllowed: Bool?,
         observedAt: Date,
         signInExpiresAt: Date?,
     ) {
-        self.init(
-            windows: OrderedDictionary(windows.map { window in (window.kind, window) }, uniquingKeysWith: RateLimitWindow.moreRestrictive),
-            ordinaryUsageAllowed: ordinaryUsageAllowed,
-            observedAt: observedAt,
-            signInExpiresAt: signInExpiresAt,
-        )
+        self.windows = OrderedDictionary(windows.map { window in (window.kind, window) }, uniquingKeysWith: RateLimitWindow.moreRestrictive)
+        (self.ordinaryUsageAllowed, self.observedAt, self.signInExpiresAt) = (ordinaryUsageAllowed, observedAt, signInExpiresAt)
+    }
+
+    init<Item>(
+        windows source: some Sequence<Item>,
+        subject: String,
+        ordinaryUsageAllowed: Bool?,
+        observedAt: Date,
+        signInExpiresAt: Date?,
+        _ window: (Item) throws(AccountError) -> RateLimitWindow,
+    ) throws(AccountError) {
+        do throws(AggregateError<AccountError>) {
+            let windows = try AggregateError.traverse(source) { item in
+                AggregateError.lift(Result(catching: { () throws(AccountError) in try window(item) }), \.self)
+            }.get()
+            self.init(windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: signInExpiresAt)
+        } catch {
+            throw AccountError(subject: subject, reason: .invalid(error))
+        }
     }
 
     init(from decoder: any Decoder) throws {
@@ -149,4 +156,11 @@ enum UsageState: Sendable {
             case .current(let usage), .stale(let usage): usage
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+nonisolated extension FormatStyle where Self == Date.FormatStyle {
+    static var monthDay: Self { .dateTime.month(.abbreviated).day() }
+    static var detail: Self { .dateTime.weekday(.wide).month().day().hour().minute() }
 }

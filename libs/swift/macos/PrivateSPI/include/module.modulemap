@@ -3,28 +3,44 @@ module PrivateSPI {
         header "accessibility.h"
         export *
     }
-    explicit module SkyLightSession {
-        header "sky_light_session.h"
+    explicit module TCC {
+        header "tcc.h"
+        export *
+    }
+    explicit module SkyLightConnection {
+        header "sky_light_connection.h"
+        export *
+    }
+    explicit module SkyLightQuery {
+        header "sky_light_query.h"
+        export *
+    }
+    explicit module SkyLightCursor {
+        header "sky_light_cursor.h"
         export *
     }
     explicit module SkyLightProcesses {
         header "sky_light_processes.h"
         export *
     }
+    explicit module SkyLightSpaces {
+        header "sky_light_spaces.h"
+        export *
+    }
+    explicit module LayerSurface {
+        header "layer_surface.h"
+        export *
+    }
+    explicit module WindowCapture {
+        header "window_capture.h"
+        export *
+    }
     explicit module LaunchServices {
         header "launch_services.h"
         export *
     }
-    explicit module TCC {
-        header "tcc.h"
-        export *
-    }
     explicit module Multitouch {
         header "multitouch.h"
-        export *
-    }
-    explicit module WindowOverlay {
-        header "window_overlay.h"
         export *
     }
 }

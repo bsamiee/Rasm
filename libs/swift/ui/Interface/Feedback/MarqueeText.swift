@@ -2,6 +2,19 @@ public import Foundation
 internal import Motion
 public import SwiftUI
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Text {
+    public func marquee(
+        speed: CGFloat = 32,
+        gap: CGFloat = 32,
+        pauseDuration: TimeInterval = 1.5,
+        fadeWidth: CGFloat = 12,
+    ) -> some View {
+        MarqueeText(self, speed: speed, gap: gap, pauseDuration: pauseDuration, fadeWidth: fadeWidth)
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct MarqueeText: View {
@@ -17,7 +30,7 @@ public struct MarqueeText: View {
 
     @State private var containerWidth: CGFloat = 0
     @State private var contentWidth: CGFloat = 0
-    @State private var anchorDate = Date.distantPast
+    @State private var anchorDate: Date?
 
     public init(
         _ text: Text,
@@ -55,72 +68,69 @@ public struct MarqueeText: View {
 
     public var body: some View {
         let overflows = contentWidth > containerWidth + 1 && containerWidth > 0
-        let animates = overflows && motionPolicy.permitsAmbientMotion && !renderActivity.isPaused
         let cycleDistance = contentWidth + gap
         let travelDuration = cycleDistance > 0 ? TimeInterval(cycleDistance / speed) : 0
         let totalCycle = pauseDuration + travelDuration
+        let animates = overflows && totalCycle.isFinite && totalCycle > 0 && motionPolicy.permitsAmbientMotion && !renderActivity.isPaused
 
-        Group {
-            if animates, totalCycle > 0 {
-                TimelineView(.animation(paused: false)) { context in
-                    let elapsed = max(0, context.date.timeIntervalSince(anchorDate)).truncatingRemainder(dividingBy: totalCycle)
-                    let travel = max(0, elapsed - pauseDuration)
-                    let rawOffset = CGFloat(travel) * speed
-                    let signedOffset = layoutDirection == .rightToLeft ? rawOffset : -rawOffset
-                    HStack(spacing: gap) {
-                        singleLineText
-                        singleLineText
-                            .accessibilityHidden(true)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .offset(x: signedOffset)
-                }
-            } else {
-                singleLineText
-                    .truncationMode(.tail)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
-        .mask {
-            if animates, fadeWidth > 0, containerWidth > fadeWidth * 2 {
-                let stop = min(0.25, Double(fadeWidth / containerWidth))
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: stop),
-                        .init(color: .black, location: 1 - stop),
-                        .init(color: .clear, location: 1),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing,
-                )
-            } else {
-                Rectangle()
-            }
-        }
-        .background {
-            singleLineText
-                .fixedSize(horizontal: true, vertical: false)
-                .hidden()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
-                    if width.isFinite { contentWidth = width }
-                }
-        }
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
-            if width.isFinite { containerWidth = width }
-        }
-        .onAppear {
-            anchorDate = Date()
-        }
-        .onChange(of: overflows) { _, isOverflowing in
-            if isOverflowing { anchorDate = Date() }
-        }
-    }
-
-    private var singleLineText: some View {
         text.lineLimit(1)
+            .truncationMode(.tail)
+            .opacity(animates ? 0 : 1)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                if animates {
+                    TimelineView(.animation(minimumInterval: renderActivity.frameInterval)) { context in
+                        let elapsed = max(0, context.date.timeIntervalSince(anchorDate ?? context.date)).truncatingRemainder(dividingBy: totalCycle)
+                        let distance = CGFloat(max(0, elapsed - pauseDuration)) * speed
+                        HStack(spacing: gap) {
+                            text.lineLimit(1)
+                            text.lineLimit(1)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .offset(x: layoutDirection == .rightToLeft ? distance : -distance)
+                    }
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                }
+            }
+            .clipped()
+            .mask {
+                if animates, fadeWidth > 0, containerWidth > fadeWidth * 2 {
+                    let stop = min(0.25, Double(fadeWidth / containerWidth))
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: stop),
+                            .init(color: .black, location: 1 - stop),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing,
+                    )
+                } else {
+                    Rectangle()
+                }
+            }
+            .background {
+                text.lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .hidden()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
+                        if width.isFinite { contentWidth = width }
+                    }
+            }
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
+                if width.isFinite { containerWidth = width }
+            }
+            .onChange(of: animates, initial: true) { _, running in
+                anchorDate = running ? Date() : nil
+            }
+            .onChange(of: totalCycle) { _, _ in
+                if animates { anchorDate = Date() }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
     }
 }

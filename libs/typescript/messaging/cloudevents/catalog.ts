@@ -82,7 +82,8 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     encode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<CloudEvent, CloudEventError> {
         return Result.gen(this, function* () {
             const { data, extensions } = yield* this.#definition(event.type);
-            const encoded = yield* event.with({ data: yield* Result.transposeMapOption(event.data, (value) => Result.mapError(Schema.encodeUnknownResult(data)(value, options), CloudEventError.from({ _tag: 'Malformed' }, 'data'))) });
+            const value = yield* Result.mapError(Schema.encodeUnknownResult(data)(Option.getOrUndefined(event.data), options), CloudEventError.from({ _tag: 'Malformed' }, 'data'));
+            const encoded = yield* event.with({ data: Option.fromUndefinedOr(value) });
             return yield* Option.match(extensions, { onNone: () => Result.succeed(encoded), onSome: (extension) => Result.flatMap(extension.read(encoded), (values) => extension.write(values)(encoded)) });
         });
     }
@@ -90,7 +91,7 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     is(event: CloudEvent): event is CloudEvent<Decoded<Definitions[keyof Definitions]>['data']> {
         return Result.isSuccess(
             this.#definition(event.type).pipe(
-                Result.filterOrFail(({ data }) => Schema.is(Schema.Option(data))(event.data), CloudEventError.from({ _tag: 'Malformed' }, 'data')),
+                Result.filterOrFail(({ data }) => event.data.pipe(Option.getOrUndefined, Schema.is(data)), CloudEventError.from({ _tag: 'Malformed' }, 'data')),
                 Result.flatMap(({ extensions }) => Result.transposeMapOption(extensions, (extension) => extension.read(event))),
             ),
         );

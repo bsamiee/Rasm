@@ -4,11 +4,10 @@ public import Effects
 internal import Foundation
 internal import MetalPipeline
 internal import Motion
-internal import PrivateSPI.SkyLightSession
-internal import PrivateSPI.WindowOverlay
 internal import QuartzCore
 public import SwiftUI
 public import WindowLayout
+public import WindowServer
 public import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,24 +41,30 @@ public enum FocusBorderRenderStrategy: Equatable, Sendable {
 public struct FocusBorderCapabilities: Equatable, Sendable {
     public let hasLayerRim: Bool
     public let hasCAContext: Bool
-    public let hasWindowManagementOrdering: Bool
+    public let hasGlassVariant: Bool
+    public let hasCASDFLayer: Bool
 
     public static var live: Self {
-        Self(
-            hasLayerRim: rasm_layer_rim_available_check(),
-            hasCAContext: rasm_ca_context_available_check(),
-            hasWindowManagementOrdering: rasm_wm_ordering_available_check(),
-        )
+        Self(OverlaySurface.capabilities)
+    }
+
+    public init(_ surface: OverlaySurfaceCapabilities) {
+        self.hasLayerRim = surface.hasLayerRim
+        self.hasCAContext = surface.hasCAContext
+        self.hasGlassVariant = surface.hasGlassVariant
+        self.hasCASDFLayer = surface.hasCASDFLayer
     }
 
     public init(
         hasLayerRim: Bool,
         hasCAContext: Bool,
-        hasWindowManagementOrdering: Bool,
+        hasGlassVariant: Bool = false,
+        hasCASDFLayer: Bool = false,
     ) {
         self.hasLayerRim = hasLayerRim
         self.hasCAContext = hasCAContext
-        self.hasWindowManagementOrdering = hasWindowManagementOrdering
+        self.hasGlassVariant = hasGlassVariant
+        self.hasCASDFLayer = hasCASDFLayer
     }
 }
 
@@ -84,6 +89,7 @@ public struct FocusBorderConfiguration: Equatable, Sendable {
     public let railSpan: Float
     public let fadeDuration: CFTimeInterval
     public let preferFastPath: Bool
+    public let softRim: Bool
     public let ignoreForScreencapture: Bool
 
     public init(
@@ -105,6 +111,7 @@ public struct FocusBorderConfiguration: Equatable, Sendable {
         railSpan: Float = 0,
         fadeDuration: CFTimeInterval = 0.14,
         preferFastPath: Bool = true,
+        softRim: Bool = false,
         ignoreForScreencapture: Bool = true,
     ) {
         self.style = style
@@ -125,6 +132,7 @@ public struct FocusBorderConfiguration: Equatable, Sendable {
         self.railSpan = max(0, railSpan)
         self.fadeDuration = max(0, fadeDuration)
         self.preferFastPath = preferFastPath
+        self.softRim = softRim
         self.ignoreForScreencapture = ignoreForScreencapture
     }
 
@@ -154,20 +162,21 @@ public struct FocusBorderTarget: Equatable, Sendable {
 @MainActor
 @Observable
 public final class FocusBorderOverlayController {
-    private static let orderAbove: Int32 = 1
     private static let opacityAnimationKey = "opacity"
 
     public private(set) var target: FocusBorderTarget?
     public private(set) var activeStrategy: FocusBorderRenderStrategy?
     public private(set) var isVisible = false
 
+    public var fastSurfaceWindowID: CGWindowID? {
+        overlaySurface?.windowID
+    }
+
     private var configuration: FocusBorderConfiguration
     private let capabilities: FocusBorderCapabilities
-    private let connectionID: Int32
-    private var skyLightWindowID: UInt32?
-    private var skyLightWindowFrame: CGRect?
-    private var caContext: CFTypeRef?
-    private var hostLayer: CALayer?
+    private let connectionID: Int32?
+    private let serverConnection: ServerConnection?
+    private var overlaySurface: OverlaySurface?
     private var shapeLayer: CAShapeLayer?
     private var backingScale: CGFloat = 2
     private var teardownGeneration: UInt64 = 0
@@ -177,13 +186,15 @@ public final class FocusBorderOverlayController {
         configuration: FocusBorderConfiguration = .default,
         capabilities: FocusBorderCapabilities = .live,
         connectionID: Int32? = nil,
+        connection: ServerConnection? = nil,
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
         spaceBinder: @escaping WindowSpaceBinder = { _ in },
         presenter: SurfacePanelPresenter = .live,
     ) {
         self.configuration = configuration
         self.capabilities = capabilities
-        self.connectionID = connectionID ?? (capabilities.hasCAContext ? rasm_sls_main_connection_get() : 0)
+        self.connectionID = connectionID ?? connection?.sharedConnectionID
+        self.serverConnection = connection
         self.shaderPanel = SurfacePanel(
             archetype: .hud,
             profileOverride: .hudOverlay(),
@@ -212,8 +223,8 @@ public final class FocusBorderOverlayController {
             backingScale = referenceScreen.backingScaleFactor
         }
         teardownGeneration &+= 1
-        hostLayer?.removeAnimation(forKey: Self.opacityAnimationKey)
-        hostLayer?.opacity = 1
+        overlaySurface?.layer.removeAnimation(forKey: Self.opacityAnimationKey)
+        overlaySurface?.layer.opacity = 1
         target = nextTarget
         let strategy = FocusBorderRenderStrategy.select(
             style: configuration.style,
@@ -244,7 +255,7 @@ public final class FocusBorderOverlayController {
         target = nil
         activeStrategy = nil
         teardownGeneration &+= 1
-        if let hostLayer, animated, configuration.fadeDuration > 0 {
+        if let hostLayer = overlaySurface?.layer, animated, configuration.fadeDuration > 0 {
             let generation = teardownGeneration
             CATransaction.begin()
             CATransaction.setCompletionBlock { [weak self] in
@@ -275,28 +286,18 @@ public final class FocusBorderOverlayController {
             alignment: configuration.alignment,
             glowRadius: 0,
         )
-        guard let wid = ensureSkyLightWindow(frame: outerBounds) else { return false }
+        guard let surface = ensureOverlaySurface(frame: outerBounds) else { return false }
         let cgColor = FocusBorderGeometry.makeCGColor(
             configuration.primaryColor,
             fallback: NSColor.controlAccentColor,
         )
-        let layer = ensureFastLayer(bounds: CGRect(origin: .zero, size: outerBounds.size))
-        configureFastLayer(layer, bounds: outerBounds, radii: radii, color: cgColor, useLayerRim: useLayerRim)
-        if let caContext {
-            _ = rasm_ca_context_layer_set(caContext, layer)
-            _ = rasm_sls_window_layer_context_set(connectionID, wid, caContext)
-        }
-        if configuration.ignoreForScreencapture {
-            _ = rasm_sls_window_capture_ignore_set(connectionID, wid, true)
-        }
-        if let relativeID = nextTarget.relativeWindowID, relativeID != kCGNullWindowID,
-            let transaction = rasm_sls_transaction_create(connectionID)
-        {
-            _ = rasm_sls_transaction_window_order_set(transaction, wid, Self.orderAbove, relativeID)
-            _ = rasm_sls_transaction_commit(transaction, 0)
+        configureFastLayer(surface, bounds: outerBounds, radii: radii, color: cgColor, useLayerRim: useLayerRim)
+        try? surface.setIgnoreForScreenCapture(configuration.ignoreForScreencapture)
+        if let relativeID = nextTarget.relativeWindowID, relativeID != kCGNullWindowID {
+            try? surface.order(.above, relativeTo: relativeID)
         }
         if fadeIn, configuration.fadeDuration > 0 {
-            animateLayerOpacity(layer, from: 0, to: 1, duration: configuration.fadeDuration)
+            animateLayerOpacity(surface.layer, from: 0, to: 1, duration: configuration.fadeDuration)
         }
         return true
     }
@@ -310,79 +311,62 @@ public final class FocusBorderOverlayController {
         )
         shaderPanel.updateContent(FocusBorderShaderView(target: nextTarget, configuration: configuration))
         shaderPanel.presentOrUpdate(frame: outerBounds, referenceScreen: referenceScreen)
-        if let panelWindow = shaderPanel.panelWindow {
-            if configuration.ignoreForScreencapture, panelWindow.windowNumber > 0, connectionID != 0 {
-                _ = rasm_sls_window_capture_ignore_set(connectionID, UInt32(panelWindow.windowNumber), true)
+        guard let panelWindow = shaderPanel.panelWindow else { return }
+        if configuration.ignoreForScreencapture {
+            panelWindow.sharingType = .none
+            if panelWindow.windowNumber > 0 {
+                try? serverConnection?.setWindowCaptureIgnored(true, for: CGWindowID(panelWindow.windowNumber))
             }
-            if let relativeID = nextTarget.relativeWindowID, relativeID != kCGNullWindowID {
-                let orderedWithWM =
-                    capabilities.hasWindowManagementOrdering
-                    && rasm_wm_window_order_relative(panelWindow, Self.orderAbove, relativeID)
-                if !orderedWithWM {
-                    panelWindow.order(.above, relativeTo: Int(relativeID))
-                }
-            }
+        }
+        if let relativeID = nextTarget.relativeWindowID, relativeID != kCGNullWindowID {
+            panelWindow.order(.above, relativeTo: Int(relativeID))
         }
     }
 
-    private func ensureSkyLightWindow(frame: CGRect) -> UInt32? {
-        if let skyLightWindowID, skyLightWindowFrame == frame {
-            return skyLightWindowID
+    private func ensureOverlaySurface(frame: CGRect) -> OverlaySurface? {
+        if let existing = overlaySurface {
+            do throws(WindowServerError) {
+                try existing.updateFrame(frame, backingScale: backingScale)
+                return existing
+            } catch {
+                tearDownFastSurface()
+            }
         }
-        if skyLightWindowID != nil {
-            tearDownFastSurface()
-        }
-        var createdID: UInt32 = 0
-        let status = unsafe rasm_sls_window_create(
-            connectionID,
-            frame,
-            Int32(NSWindow.BackingStoreType.buffered.rawValue),
-            &createdID,
-        )
-        guard status == CGError.success.rawValue, createdID != 0 else { return nil }
-        guard let context = rasm_ca_context_create(connectionID, nil) else {
-            _ = rasm_sls_window_release(connectionID, createdID)
-            return nil
-        }
-        _ = rasm_ca_context_color_space_set(context, CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
-        skyLightWindowID = createdID
-        skyLightWindowFrame = frame
-        caContext = context
-        return createdID
-    }
-
-    private func ensureFastLayer(bounds: CGRect) -> CALayer {
-        if let hostLayer {
-            hostLayer.frame = bounds
-            hostLayer.contentsScale = backingScale
-            return hostLayer
-        }
-        let layer = CALayer()
-        layer.frame = bounds
-        layer.contentsScale = backingScale
-        hostLayer = layer
-        return layer
+        guard
+            let created = try? OverlaySurface(
+                frame: frame,
+                connectionID: connectionID,
+                backingScale: backingScale,
+                ignoreForScreenCapture: configuration.ignoreForScreencapture,
+            )
+        else { return nil }
+        overlaySurface = created
+        return created
     }
 
     private func configureFastLayer(
-        _ layer: CALayer,
+        _ surface: OverlaySurface,
         bounds: CGRect,
         radii: BezelRadii,
         color: CGColor,
         useLayerRim: Bool,
     ) {
+        let layer = surface.layer
         let localBounds = CGRect(origin: .zero, size: bounds.size)
-        layer.frame = localBounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         if useLayerRim {
             shapeLayer?.removeFromSuperlayer()
             shapeLayer = nil
-            let spiRadii = OverlayCornerRadii(
-                top_leading: radii.topLeading,
-                top_trailing: radii.topTrailing,
-                bottom_trailing: radii.bottomTrailing,
-                bottom_leading: radii.bottomLeading,
+            let rim = OverlayRimConfiguration(
+                cornerRadii: radii,
+                color: color,
+                width: Double(configuration.thickness),
+                opacity: 1,
+                softRim: configuration.softRim,
             )
-            if rasm_layer_rim_set(layer, spiRadii, color, Double(configuration.thickness), 1) {
+            if surface.configureRim(rim) {
                 return
             }
         }
@@ -413,12 +397,8 @@ public final class FocusBorderOverlayController {
     private func tearDownFastSurface() {
         shapeLayer?.removeFromSuperlayer()
         shapeLayer = nil
-        hostLayer = nil
-        caContext.take().map(rasm_ca_context_invalidate)
-        if let windowID = skyLightWindowID.take(), connectionID != 0 {
-            _ = rasm_sls_window_release(connectionID, windowID)
-        }
-        skyLightWindowFrame = nil
+        overlaySurface?.invalidate()
+        overlaySurface = nil
     }
 }
 

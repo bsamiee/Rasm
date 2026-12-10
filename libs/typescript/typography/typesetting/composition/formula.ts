@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Data, Effect, Function, Match, Number, Option, Order, Predicate, Record, Struct } from 'effect';
+import { Array, Data, Effect, Function, Match, Number, Option, Order, Predicate, Record, Struct, UndefinedOr } from 'effect';
 import { OperatorDictionary } from '#/composition/operator-dictionary';
 import { Paragraph } from '#/composition/paragraph';
 import { TypographyError } from '#/errors';
@@ -41,7 +41,6 @@ type Element = Data.TaggedEnum<{
     Munderover: { readonly base: Element; readonly under: Element; readonly over: Element; readonly accentunder: boolean; readonly accent: boolean };
     Mtable: { readonly rows: readonly (readonly { readonly children: readonly Element[]; readonly attributes: Partial<Record<'columnspan' | 'rowspan', number>> }[])[] };
 }>;
-type Glyph = { readonly glyph: number; readonly x: number; readonly y: number; readonly size: number };
 type Operator = Entry & { readonly axis: Axis };
 type Stretch = { readonly axis: 'vertical'; readonly ascent: number; readonly descent: number } | { readonly axis: 'horizontal'; readonly size: number };
 type Scope = {
@@ -55,7 +54,7 @@ type Scope = {
     readonly form: Form;
     readonly stretch: Option.Option<Stretch>;
 };
-type Laid = { readonly width: number; readonly ascent: number; readonly descent: number; readonly italic: number; readonly accent: number; readonly operator: Option.Option<Operator>; readonly glyphs: readonly Glyph[]; readonly rules: readonly Box[]; readonly missing: readonly string[] };
+type Laid = Record<'width' | 'ascent' | 'descent' | 'italic' | 'accent', number> & { readonly operator: Option.Option<Operator>; readonly glyphs: readonly (Point & { readonly glyph: number; readonly size: number })[]; readonly rules: readonly Box[]; readonly missing: readonly string[] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -93,7 +92,6 @@ const SIDES = {
         stretchy: { shift: 'STRETCH_STACK_BOTTOM_SHIFT_DOWN', gap: 'STRETCH_STACK_GAP_ABOVE_MIN' },
         bar: { gap: 'UNDERBAR_VERTICAL_GAP', extra: 'UNDERBAR_EXTRA_DESCENDER' },
         accent: () => 0,
-        extend: (script: Laid, extra: number) => ({ ...script, descent: script.descent + extra }),
         left: (script: Laid, italic: number) => -(script.width + italic) / 2,
     },
     over: {
@@ -104,38 +102,27 @@ const SIDES = {
         stretchy: { shift: 'STRETCH_STACK_TOP_SHIFT_UP', gap: 'STRETCH_STACK_GAP_BELOW_MIN' },
         bar: { gap: 'OVERBAR_VERTICAL_GAP', extra: 'OVERBAR_EXTRA_ASCENDER' },
         accent: (scope: Scope, base: Laid) => Math.max(0, read(scope, 'ACCENT_BASE_HEIGHT') - base.ascent),
-        extend: (script: Laid, extra: number) => ({ ...script, ascent: script.ascent + extra }),
         left: (script: Laid, italic: number) => italic / 2 - script.accent,
     },
-} as const satisfies Record<
-    string,
-    Record<'largeop' | 'stretchy', Record<'shift' | 'gap', Constant>> & {
-        readonly sign: number;
-        readonly edge: 'ascent' | 'descent';
-        readonly inner: 'ascent' | 'descent';
-        readonly bar: Record<'gap' | 'extra', Constant>;
-        accent(scope: Scope, base: Laid): number;
-        extend(script: Laid, extra: number): Laid;
-        left(script: Laid, italic: number): number;
-    }
->;
-const AXES = {
-    horizontal: { place: (offset: number) => ({ x: offset, y: 0 }) },
-    vertical: { place: (offset: number) => ({ x: 0, y: offset }) },
-} as const satisfies Record<Axis, { place(offset: number): Pick<Glyph, 'x' | 'y'> }>;
+} as const;
+const AXES = { horizontal: 'x', vertical: 'y' } as const satisfies Record<Axis, keyof Point>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Element = Data.taggedEnum<Element>();
 const Scriptlevel = Data.taggedEnum<Scriptlevel>();
 
-class Formula extends Data.Class<{ readonly width: number; readonly ascent: number; readonly descent: number; readonly glyphs: readonly Glyph[]; readonly rules: readonly Box[] }> {
+class Formula extends Data.Class<Pick<Laid, 'width' | 'ascent' | 'descent' | 'glyphs' | 'rules'>> {
     static readonly Element = Element;
     static readonly Scriptlevel = Scriptlevel;
     static readonly of = Effect.fn('Formula.of')(function* (element: Element, table: MathTable, { style = CharacterStyle.make({}), display = 'inline' }: { readonly style?: CharacterStyle; readonly display?: 'block' | 'inline' } = {}) {
-        const laid = row({ table, style, direction: Option.getOrElse(style.direction, () => 'LTR' as const), size: style.size, depth: 0, mathStyle: ({ block: 'normal', inline: 'compact' } as const)[display], mathShift: 'normal', form: 'infix', stretch: Option.none() }, [element], true);
-        const missing = Array.dedupe(laid.missing);
-        return yield* Array.isReadonlyArrayNonEmpty(missing) ? TypographyError.of({ _tag: 'Unmapped', characters: missing }, `formula in ${table.face.name()}`) : Effect.succeed(new Formula(Struct.pick(laid, ['width', 'ascent', 'descent', 'glyphs', 'rules'])));
+        const scope: Scope = { table, style, direction: Option.getOrElse(style.direction, () => 'LTR' as const), size: style.size, depth: 0, mathStyle: ({ block: 'normal', inline: 'compact' } as const)[display], mathShift: 'normal', form: 'infix', stretch: Option.none() };
+        const inner = row(scope, [element]);
+        const laid = Option.match(inner.operator, { onNone: () => inner, onSome: ({ lspace, rspace }) => assemble(scope, [{ laid: inner, x: lspace, y: 0 }], { width: lspace + inner.width + rspace }) });
+        return yield* Array.match(Array.dedupe(laid.missing), {
+            onEmpty: () => Effect.succeed(new Formula(Struct.pick(laid, ['width', 'ascent', 'descent', 'glyphs', 'rules']))),
+            onNonEmpty: (characters) => TypographyError.of({ _tag: 'Unmapped', characters }, `formula in ${table.face.name()}`),
+        });
     });
 
     inline(at: number) {
@@ -152,75 +139,69 @@ const spaceLike: (element: Element) => boolean = Match.type<Element>().pipe(
 );
 const read = (scope: Scope, name: Constant) => scope.table.constants[name] * scope.size;
 const largest = (values: readonly number[]) => Array.match(values, { onEmpty: () => 0, onNonEmpty: Array.max(Order.Number) });
-const within = (scope: Scope, changes: Partial<Scope> = {}): Scope => ({ ...scope, form: 'infix', stretch: Option.none(), ...changes });
-const deeper = (scope: Scope, by: number, { sized = true, ...changes }: Partial<Scope> & { readonly sized?: boolean } = {}): Scope => {
-    const [from, to] = [Math.min(scope.depth, scope.depth + by), Math.max(scope.depth, scope.depth + by)];
+const deeper = (scope: Scope, by: number, changes: Partial<Scope> = {}): Scope => {
     const { SCRIPT_PERCENT_SCALE_DOWN: script, SCRIPT_SCRIPT_PERCENT_SCALE_DOWN: scriptScript } = scope.table.constants;
-    const [factor, steps] = Match.value({ from, to }).pipe(
-        Match.when(
-            ({ from: low, to: high }) => low === high,
-            () => [1, 0] as const,
-        ),
-        Match.when(
-            ({ from: low, to: high }) => low <= 0 && high >= 2,
-            () => [scriptScript, 2] as const,
-        ),
-        Match.when({ from: 1 }, () => [scriptScript / script, 1] as const),
-        Match.when({ to: 1 }, () => [script, 1] as const),
-        Match.orElse(() => [1, 0] as const),
+    const scale = Match.type<number>().pipe(
+        Match.when(1, () => script),
+        Match.when(Number.isGreaterThanOrEqualTo(2), (depth) => scriptScript * 0.71 ** (depth - 2)),
+        Match.orElse((depth) => 0.71 ** depth),
     );
-    return within(scope, { depth: scope.depth + by, size: sized ? scope.size * (factor * 0.71 ** (to - from - steps)) ** Math.sign(by) : scope.size, mathStyle: 'compact', ...changes });
+    const depth = scope.depth + by;
+    return { ...scope, form: 'infix', stretch: Option.none(), depth, size: scope.size * (scale(depth) / scale(scope.depth)), mathStyle: 'compact', ...changes };
 };
-const blank = (width: number, ascent = 0, descent = 0): Laid => ({ width, ascent, descent, italic: 0, accent: width / 2, operator: Option.none(), glyphs: [], rules: [], missing: [] });
-const bar = (width: number, thickness: number): Laid => ({ ...blank(width, thickness), rules: [Box.make({ x: 0, y: 0, width, height: thickness })] });
-const lone = (glyphs: readonly Glyph[]) => Option.map(Option.liftPredicate(glyphs, Predicate.isTupleOf(1)), ([only]) => only.glyph);
+const blank = (fields: Pick<Laid, 'width'> & Partial<Laid>): Laid => ({ ascent: 0, descent: 0, italic: 0, accent: fields.width / 2, operator: Option.none(), glyphs: [], rules: [], missing: [], ...fields });
+const bar = (width: number, thickness: number) => blank({ width, ascent: thickness, rules: [Box.make({ x: 0, y: 0, width, height: thickness })] });
+const lone = (glyphs: Laid['glyphs']) => Option.map(Option.liftPredicate(glyphs, Predicate.isTupleOf(1)), ([only]) => only.glyph);
 const stretchable = (laid: Laid, axis: Axis) => Option.exists(laid.operator, (operator) => operator.stretchy && operator.axis === axis);
 const centered = (laid: Laid, middle: number): Laid => {
     const by = (laid.ascent - laid.descent) / 2 - middle;
-    return { ...laid, ascent: laid.ascent - by, descent: laid.descent + by, glyphs: laid.glyphs.map((glyph) => ({ ...glyph, y: glyph.y - by })) };
+    return Struct.evolve(laid, { ascent: Number.subtract(by), descent: Number.sum(by), glyphs: Array.map((glyph) => ({ ...glyph, y: glyph.y - by })) });
 };
-const assemble = (scope: Scope, parts: readonly { readonly laid: Laid; readonly x: number; readonly y: number }[], { width, ...fields }: Pick<Laid, 'width'> & Partial<Pick<Laid, 'italic' | 'operator'>>): Laid => {
-    const placed = parts.map((part) => ({ ...part, x: Direction.toVisual(scope.direction, part.x, width - part.x - part.laid.width)[0] }));
-    return {
-        ...blank(width, largest(placed.map(({ laid, y }) => y + laid.ascent)), largest(placed.map(({ laid, y }) => laid.descent - y))),
-        ...fields,
+const assemble = (scope: Scope, parts: readonly { readonly laid: Laid; readonly x: number; readonly y: number }[], fields: Parameters<typeof blank>[0]) => {
+    const placed = parts.map((part) => ({ ...part, x: Direction.toVisual(scope.direction, part.x, fields.width - part.x - part.laid.width)[0] }));
+    return blank({
+        ascent: largest(placed.map(({ laid, y }) => y + laid.ascent)),
+        descent: largest(placed.map(({ laid, y }) => laid.descent - y)),
         glyphs: placed.flatMap(({ laid, x, y }) => laid.glyphs.map((glyph) => ({ ...glyph, x: glyph.x + x, y: glyph.y + y }))),
         rules: placed.flatMap(({ laid, x, y }) => laid.rules.map((rule) => Box.make({ ...rule, x: rule.x + x, y: rule.y + y }))),
         missing: placed.flatMap(({ laid }) => laid.missing),
-    };
+        ...fields,
+    });
 };
-const token = (scope: Scope, text: string, transform: CharacterStyle['transform']): Laid => {
+const token = (scope: Scope, text: string, transform = scope.style.transform) => {
     const mapped = TextTransform.of(text, [{ span: Span.of(text), style: { transform, language: scope.style.language } }]).text;
     const shaped = ShapedText.of(scope.table.face, ShapedText.Run.make({ text: mapped, direction: Option.liftPredicate(scope.direction, () => [...mapped].length === 1) }), CharacterStyle.make({ ...scope.style, size: scope.size, direction: Option.none() }));
     const glyphs = shaped.placed(Point.zero).map(({ glyph, pen, xOffset, yOffset }) => ({ glyph, x: pen.x + xOffset, y: pen.y + yOffset, size: scope.size }));
     const ink = Option.getOrElse(shaped.extents(), () => Box.zero);
-    const width = shaped.advance();
-    return {
-        ...blank(width, ink.maxY, -ink.minY),
-        italic: Option.match(lone(glyphs), { onNone: () => 0, onSome: (glyph) => scope.table.italicCorrection(glyph) * scope.size }),
-        accent: Option.match(lone(glyphs), { onNone: () => width / 2, onSome: (glyph) => scope.table.topAccent(glyph) * scope.size }),
+    return blank({
+        width: shaped.advance(),
+        ascent: ink.maxY,
+        descent: -ink.minY,
+        ...Option.match(lone(glyphs), { onNone: () => ({}), onSome: (glyph) => ({ italic: scope.table.italicCorrection(glyph) * scope.size, accent: scope.table.topAccent(glyph) * scope.size }) }),
         glyphs,
         missing: shaped.missing,
-    };
+    });
 };
-const stretched = (scope: Scope, glyph: number, { axis, size }: { readonly axis: Axis; readonly size: number }): Laid => {
+const stretched = (scope: Scope, glyph: number, { axis, size }: { readonly axis: Axis; readonly size: number }) => {
     const { glyphs, advance, ascent, descent, italicCorrection } = scope.table.stretch(glyph, axis, size / scope.size);
-    return {
-        ...blank(advance * scope.size, ascent * scope.size, descent * scope.size),
+    return blank({
+        width: advance * scope.size,
+        ascent: ascent * scope.size,
+        descent: descent * scope.size,
         italic: italicCorrection * scope.size,
-        glyphs: glyphs.map((part) => ({ glyph: part.glyph, size: scope.size, ...AXES[axis].place(part.offset * scope.size) })),
-    };
+        glyphs: glyphs.map((part) => ({ glyph: part.glyph, size: scope.size, x: 0, y: 0, [AXES[axis]]: part.offset * scope.size })),
+    });
 };
-const row = (scope: Scope, elements: readonly Element[], root: boolean): Laid => {
+const row = (scope: Scope, elements: readonly Element[]): Laid => {
     const solid = elements.flatMap((element, index) => (spaceLike(element) ? [] : [index]));
     const children = elements.map((element, index) => {
-        const form = Match.value({ count: solid.length, index }).pipe(
+        const form = Match.value({ count: solid.length, first: index === solid[0], last: index === solid.at(-1) }).pipe(
             Match.when({ count: 1 }, () => scope.form),
-            Match.when({ index: solid[0] ?? -1 }, () => 'prefix' as const),
-            Match.when({ index: solid.at(-1) ?? -1 }, () => 'postfix' as const),
+            Match.when({ first: true }, () => 'prefix' as const),
+            Match.when({ last: true }, () => 'postfix' as const),
             Match.orElse(() => 'infix' as const),
         );
-        return (stretch: Option.Option<Stretch>) => lay(element, within(scope, { stretch, form }));
+        return (stretch: Option.Option<Stretch>) => lay(element, { ...scope, stretch, form });
     });
     const loose = children.map((child) => child(Option.none()));
     const target = Option.orElse(scope.stretch, () => {
@@ -234,24 +215,23 @@ const row = (scope: Scope, elements: readonly Element[], root: boolean): Laid =>
         return Option.some<Stretch>({ axis: 'vertical', ascent: largest(measured.map(Struct.get('ascent'))), descent: largest(measured.map(Struct.get('descent'))) });
     });
     const laids = Array.zipWith(loose, children, (laid, child) => ((Option.isSome(scope.stretch) ? Option.isSome(laid.operator) : stretchable(laid, 'vertical')) ? child(target) : laid));
-    const operator = solid.length === 1 ? Option.flatMap(Array.get(laids, solid[0] ?? 0), Struct.get('operator')) : Option.none();
-    const spaced = root || Option.isNone(operator);
+    const operator = Option.flatMap(Option.liftPredicate(solid, Predicate.isTupleOf(1)), ([only]) => Array.getUnsafe(laids, only).operator);
     const [end, parts] = Array.mapAccum(laids, { offset: 0, italic: 0 }, (state, laid) => {
-        const slanted = Option.isNone(laid.operator) && laid.italic !== 0;
-        const space = laid.operator.pipe(
-            Option.filter(() => spaced),
+        const italic = Option.match(laid.operator, { onNone: () => laid.italic, onSome: () => 0 });
+        const { lspace, rspace } = laid.operator.pipe(
+            Option.filter(() => Option.isNone(operator)),
             Option.getOrElse(() => ({ lspace: 0, rspace: 0 })),
         );
-        const x = state.offset + (slanted ? 0 : state.italic) + space.lspace;
+        const x = state.offset + (italic === 0 ? state.italic : 0) + lspace;
         return [
-            { offset: x + laid.width + space.rspace, italic: slanted ? laid.italic : 0 },
+            { offset: x + laid.width + rspace, italic },
             { laid, x, y: 0 },
         ] as const;
     });
     return assemble(scope, parts, { width: end.offset + end.italic, italic: end.italic, operator });
 };
 const attach = (scope: Scope, base: Laid, scripts: Record<'prescripts' | 'postscripts', readonly Scripts<Laid>[]>): Laid => {
-    const [below, above] = Option.exists(base.operator, Struct.get('largeop')) ? [base.italic, 0] : [0, base.italic];
+    const italic = Option.exists(base.operator, Struct.get('largeop')) ? { sub: -base.italic, sup: 0 } : { sub: 0, sup: base.italic };
     const space = read(scope, 'SPACE_AFTER_SCRIPT');
     const shifts = [...scripts.prescripts, ...scripts.postscripts].map(({ sub, sup }) => {
         const low = Option.map(sub, (laid) => ({ laid, shift: Math.max(read(scope, 'SUBSCRIPT_SHIFT_DOWN'), laid.ascent - read(scope, 'SUBSCRIPT_TOP_MAX'), read(scope, 'SUBSCRIPT_BASELINE_DROP_MIN') + base.descent) }));
@@ -266,39 +246,36 @@ const attach = (scope: Scope, base: Laid, scripts: Record<'prescripts' | 'postsc
         });
     });
     const y = { sub: -largest(Array.getSomes(shifts.map(Struct.get('sub')))), sup: largest(Array.getSomes(shifts.map(Struct.get('sup')))) };
-    const place = (pair: Scripts<Laid>, x: Record<keyof Scripts<Laid>, (laid: Laid) => number>) => Array.getSomes(Record.collect(pair, (key, script) => Option.map(script, (laid) => ({ laid, x: x[key](laid), y: y[key] }))));
+    const place = (pair: Scripts<Laid>, at: (laid: Laid, key: keyof Scripts<Laid>) => number) => Array.getSomes(Record.collect(pair, (key, script) => Option.map(script, (laid) => ({ laid, x: at(laid, key), y: y[key] }))));
     const [start, before] = Array.mapAccum(scripts.prescripts, 0, (offset, pair) => {
-        const end = offset + space + largest(Record.values(pair).flatMap(Option.toArray).map(Struct.get('width')));
-        return [end, place(pair, { sub: (laid) => end - laid.width, sup: (laid) => end - laid.width })] as const;
+        const end = offset + space + largest(Array.getSomes(Record.values(pair)).map(Struct.get('width')));
+        return [end, place(pair, (laid) => end - laid.width)] as const;
     });
     const [width, after] = Array.mapAccum(scripts.postscripts, start + base.width, (offset, pair) => {
-        const placed = place(pair, { sub: () => offset - below, sup: () => offset + above });
+        const placed = place(pair, (_, key) => offset + italic[key]);
         return [largest([offset, ...placed.map(({ laid, x }) => x + laid.width)]) + space, placed] as const;
     });
     return assemble(scope, [...before.flat(), { laid: base, x: start, y: 0 }, ...after.flat()], { width, operator: base.operator });
 };
-const scripted = (scope: Scope, base: Element, scripts: Record<'prescripts' | 'postscripts', readonly Scripts<Element>[]>) =>
-    attach(
+const scripted = (scope: Scope, base: Element, scripts: Record<'prescripts' | 'postscripts', readonly Scripts<Element>[]>) => {
+    const inner = { sub: deeper(scope, 1, { form: 'postfix', mathShift: 'compact' }), sup: deeper(scope, 1, { form: 'postfix' }) };
+    return attach(
         scope,
-        lay(base, within(scope, { form: scope.form, stretch: scope.stretch })),
-        Record.map(scripts, (pairs) =>
-            pairs.map(({ sub, sup }) => ({
-                sub: Option.map(sub, (element) => lay(element, deeper(scope, 1, { form: 'postfix', mathShift: 'compact' }))),
-                sup: Option.map(sup, (element) => lay(element, deeper(scope, 1, { form: 'postfix' }))),
-            })),
-        ),
+        lay(base, scope),
+        Record.map(scripts, (pairs) => pairs.map((pair) => Record.map(pair, (script, key) => Option.map(script, (element) => lay(element, inner[key]))))),
     );
+};
 const limits = (scope: Scope, base: Element, scripts: Record<keyof typeof SIDES, Option.Option<{ readonly element: Element; readonly accent: boolean }>>): Laid => {
-    const nucleus = (stretch: Option.Option<Stretch>) => lay(base, within(scope, { form: scope.form, stretch, mathShift: Option.exists(scripts.over, Struct.get('accent')) ? 'compact' : scope.mathShift }));
+    const nucleus = (stretch: Option.Option<Stretch>) => lay(base, { ...scope, stretch, mathShift: Option.exists(scripts.over, Struct.get('accent')) ? 'compact' : scope.mathShift });
     const first = nucleus(scope.stretch);
     const loose = Record.map(
         scripts,
         Option.map(({ element, accent }) => {
-            const again = (stretch: Option.Option<Stretch>) => lay(element, deeper(scope, 1, { sized: !accent, form: 'postfix', stretch }));
+            const again = (stretch: Option.Option<Stretch>) => lay(element, deeper(scope, 1, { form: 'postfix', stretch, ...(accent ? { size: scope.size } : {}) }));
             return { accent, again, laid: again(Option.none()) };
         }),
     );
-    const candidates = [...(Option.isSome(scope.stretch) ? [] : [first]), ...Array.getSomes([loose.under, loose.over]).map(Struct.get('laid'))];
+    const candidates = [...(Option.isSome(scope.stretch) ? [] : [first]), ...Array.getSomes(Record.values(loose)).map(Struct.get('laid'))];
     const target = Option.some<Stretch>({ axis: 'horizontal', size: largest(candidates.filter((laid) => !stretchable(laid, 'horizontal')).map(Struct.get('width'))) });
     const body = Option.isNone(scope.stretch) && stretchable(first, 'horizontal') ? nucleus(target) : first;
     const italic = Option.exists(body.operator, Struct.get('largeop')) ? body.italic : 0;
@@ -310,34 +287,36 @@ const limits = (scope: Scope, base: Element, scripts: Record<keyof typeof SIDES,
             Match.option,
         ),
     );
-    const place = (key: keyof typeof SIDES, { accent, again, laid: settled }: Option.Option.Value<(typeof loose)[typeof key]>) => {
-        const side = SIDES[key];
-        const laid = stretchable(settled, 'horizontal') ? again(target) : settled;
-        const shift = Option.match(kind, { onSome: (limit) => Math.max(read(scope, side[limit].shift), read(scope, side[limit].gap) + laid[side.inner]), onNone: () => laid[side.inner] + (accent ? side.accent(scope, body) : read(scope, side.bar.gap)) });
-        return { laid: side.extend(laid, Option.isNone(kind) ? read(scope, side.bar.extra) : 0), left: side.left(laid, italic), y: side.sign * (body[side.edge] + shift) };
-    };
-    const placed = Array.prepend(Array.getSomes([loose.under.pipe(Option.map((script) => place('under', script))), loose.over.pipe(Option.map((script) => place('over', script)))]), { laid: body, left: -body.width / 2, y: 0 });
+    const placed = Array.prepend(
+        Array.getSomes(
+            Record.collect(loose, (key, script) =>
+                Option.map(script, ({ accent, again, laid: settled }) => {
+                    const side = SIDES[key];
+                    const laid = stretchable(settled, 'horizontal') ? again(target) : settled;
+                    const { shift, extra } = Option.match(kind, {
+                        onNone: () => ({ shift: laid[side.inner] + (accent ? side.accent(scope, body) : read(scope, side.bar.gap)), extra: read(scope, side.bar.extra) }),
+                        onSome: (limit) => ({ shift: Math.max(read(scope, side[limit].shift), read(scope, side[limit].gap) + laid[side.inner]), extra: 0 }),
+                    });
+                    return { laid: { ...laid, [side.edge]: laid[side.edge] + extra }, left: side.left(laid, italic), y: side.sign * (body[side.edge] + shift) };
+                }),
+            ),
+        ),
+        { laid: body, left: -body.width / 2, y: 0 },
+    );
     const start = Array.min(Array.map(placed, Struct.get('left')), Order.Number);
     return Option.exists(first.operator, Struct.get('movablelimits')) && scope.mathStyle === 'compact'
         ? attach(scope, first, { prescripts: [], postscripts: [{ sub: Option.map(loose.under, Struct.get('laid')), sup: Option.map(loose.over, Struct.get('laid')) }] })
         : assemble(
               scope,
               placed.map(({ laid, left, y }) => ({ laid, x: left - start, y })),
-              {
-                  width:
-                      Array.max(
-                          Array.map(placed, ({ laid, left }) => left + laid.width),
-                          Order.Number,
-                      ) - start,
-                  operator: body.operator,
-              },
+              { width: largest(placed.map(({ laid, left }) => left + laid.width)) - start, operator: body.operator },
           );
 };
 const radical = (scope: Scope, base: Element, index: Option.Option<Element>): Laid => {
-    const inner = within(scope, { mathShift: 'compact' });
+    const inner = deeper(scope, 0, { mathStyle: scope.mathStyle, mathShift: 'compact' });
     const body = lay(base, inner);
     const [gap, rule, extra] = [read(scope, STYLES[scope.mathStyle].radicalGap), read(scope, 'RADICAL_RULE_THICKNESS'), read(scope, 'RADICAL_EXTRA_ASCENDER')];
-    const sign = token(scope, '√', scope.style.transform);
+    const sign = token(scope, '√');
     const surd = Option.match(lone(sign.glyphs), { onNone: () => sign, onSome: (glyph) => stretched(scope, glyph, { axis: 'vertical', size: rule + gap + body.ascent + body.descent }) });
     const ascent = body.ascent + gap + rule + extra;
     const root = assemble(
@@ -346,7 +325,7 @@ const radical = (scope: Scope, base: Element, index: Option.Option<Element>): La
             { laid: surd, x: 0, y: ascent - extra - surd.ascent },
             { laid: body, x: surd.width, y: 0 },
             { laid: bar(body.width, rule), x: surd.width, y: ascent - extra - rule },
-            { laid: blank(0, ascent), x: 0, y: 0 },
+            { laid: blank({ width: 0, ascent }), x: 0, y: 0 },
         ],
         { width: surd.width + body.width },
     );
@@ -370,39 +349,27 @@ const radical = (scope: Scope, base: Element, index: Option.Option<Element>): La
 const lay = (element: Element, scope: Scope): Laid =>
     Element.$match(element, {
         Mi: ({ text }) => token(scope, text, { case: 'math-auto', fullWidth: false, fullSizeKana: false }),
-        Mn: ({ text }) => token(scope, text, scope.style.transform),
-        Mtext: ({ text }) => token(scope, text, scope.style.transform),
-        Mspace: ({ attributes: { width = 0, height = 0, depth = 0 } }) => blank(Math.max(0, width) * scope.size, Math.max(0, height) * scope.size, (Math.max(0, height + depth) - Math.max(0, height)) * scope.size),
-        Mrow: ({ children }) => row(scope, children, false),
-        Mstyle: ({ children, attributes: { displaystyle, scriptlevel } }) =>
-            row(
-                deeper(scope, Option.match(Option.fromUndefinedOr(scriptlevel), { onNone: () => 0, onSome: Scriptlevel.$match({ Add: Struct.get('by'), Set: ({ level }) => level - scope.depth }) }), {
-                    form: scope.form,
-                    stretch: scope.stretch,
-                    mathStyle: Option.match(Option.fromUndefinedOr(displaystyle), { onNone: () => scope.mathStyle, onSome: (normal) => (normal ? 'normal' : 'compact') }),
-                }),
-                children,
-                false,
-            ),
-        Mphantom: ({ children }) => ({ ...row(scope, children, false), glyphs: [], rules: [] }),
-        Mpadded: ({ children, attributes }) => {
-            const inner = row(scope, children, false);
-            const requested = (name: Exclude<keyof typeof attributes, 'voffset'>, otherwise: number) => Option.match(Option.fromUndefinedOr(attributes[name]), { onNone: () => otherwise, onSome: (em) => Math.max(0, em * scope.size) });
-            return { ...assemble(scope, [{ laid: inner, x: requested('lspace', 0), y: (attributes.voffset ?? 0) * scope.size }], { width: requested('width', inner.width), operator: inner.operator }), ascent: requested('height', inner.ascent), descent: requested('depth', inner.descent) };
+        Mn: ({ text }) => token(scope, text),
+        Mtext: ({ text }) => token(scope, text),
+        Mspace: ({ attributes: { width = 0, height = 0, depth = 0 } }) => blank({ width: Math.max(0, width) * scope.size, ascent: Math.max(0, height) * scope.size, descent: (Math.max(0, height + depth) - Math.max(0, height)) * scope.size }),
+        Mrow: ({ children }) => row(scope, children),
+        Mstyle: ({ children, attributes: { displaystyle = scope.mathStyle === 'normal', scriptlevel = Scriptlevel.Add({ by: 0 }) } }) =>
+            row(deeper(scope, Scriptlevel.$match(scriptlevel, { Add: Struct.get('by'), Set: ({ level }) => level - scope.depth }), { ...Struct.pick(scope, ['form', 'stretch']), mathStyle: displaystyle ? 'normal' : 'compact' }), children),
+        Mphantom: ({ children }) => ({ ...row(scope, children), glyphs: [], rules: [] }),
+        Mpadded: ({ children, attributes: { width, height, depth, lspace = 0, voffset = 0 } }) => {
+            const inner = row(scope, children);
+            const requested = UndefinedOr.map((em: number) => Math.max(0, em * scope.size));
+            return assemble(scope, [{ laid: inner, x: Math.max(0, lspace * scope.size), y: voffset * scope.size }], { width: requested(width) ?? inner.width, ascent: requested(height) ?? inner.ascent, descent: requested(depth) ?? inner.descent, operator: inner.operator });
         },
-        Mo: ({ text, attributes }) => {
+        Mo: ({ text, attributes: { form, minsize, maxsize = Infinity, ...stated } }) => {
             const content = text.length === 2 && OVERLAYS.has(text.charAt(1)) ? text.charAt(0) : text;
-            const { lspace, rspace, ...flags } = {
-                ...Option.fromUndefinedOr(attributes.form).pipe(
-                    Option.match({ onSome: Array.of, onNone: () => [scope.form, 'infix', 'postfix', 'prefix'] as const }),
-                    Array.findFirst((form) => Option.fromUndefinedOr(OperatorDictionary.entries[content]?.[form])),
-                    Option.getOrElse(() => OperatorDictionary.fallback),
-                ),
-                ...Struct.omit(attributes, ['form', 'minsize', 'maxsize']),
-            };
+            const entry = Array.findFirst(UndefinedOr.match(form, { onUndefined: () => [scope.form, 'infix', 'postfix', 'prefix'] as const, onDefined: Array.of }), (key) => Option.fromUndefinedOr(OperatorDictionary.entries[content]?.[key]));
             const single = Predicate.isTupleOf(Array.fromIterable(text), 1);
-            const operator: Operator = { ...flags, lspace: lspace * scope.size, rspace: rspace * scope.size, axis: single && OperatorDictionary.inline.has(text.codePointAt(0) ?? 0) ? 'horizontal' : 'vertical' };
-            const plain = token(scope, text, scope.style.transform);
+            const operator: Operator = {
+                ...Struct.evolve({ ...Option.getOrElse(entry, () => OperatorDictionary.fallback), ...stated }, { lspace: Number.multiply(scope.size), rspace: Number.multiply(scope.size) }),
+                axis: single && OperatorDictionary.inline.has(text.codePointAt(0) ?? 0) ? 'horizontal' : 'vertical',
+            };
+            const plain = token(scope, text);
             const axisHeight = read(scope, 'AXIS_HEIGHT');
             const laid = lone(plain.glyphs).pipe(
                 Option.filter(() => single),
@@ -419,18 +386,17 @@ const lay = (element: Element, scope: Scope): Laid =>
                             Match.when({ constraint: { axis: 'horizontal' } }, ({ constraint }) => stretched(scope, glyph, constraint)),
                             Match.when({ constraint: { axis: 'vertical' } }, ({ constraint }) => {
                                 const reach = Math.max(constraint.ascent - axisHeight, constraint.descent + axisHeight);
-                                const [ascent, descent] = operator.symmetric ? [reach + axisHeight, reach - axisHeight] : [constraint.ascent, constraint.descent];
-                                const least = Math.max(0, Option.match(Option.fromUndefinedOr(attributes.minsize), { onNone: () => plain.ascent + plain.descent, onSome: (em) => em * scope.size }));
-                                const most = Math.max(least, (attributes.maxsize ?? globalThis.Number.POSITIVE_INFINITY) * scope.size);
-                                const bounded = (size: number) => {
-                                    const top = Math.max(0, ((ascent - axisHeight) * size) / (ascent + descent) + axisHeight);
-                                    return [top, size - top] as const;
-                                };
+                                const { ascent, descent } = operator.symmetric ? { ascent: reach + axisHeight, descent: reach - axisHeight } : constraint;
+                                const least = Math.max(0, UndefinedOr.map(minsize, Number.multiply(scope.size)) ?? plain.ascent + plain.descent);
+                                const bounds = { minimum: least, maximum: Math.max(least, maxsize * scope.size) };
                                 const [top, bottom] = Match.value(ascent + descent).pipe(
                                     Match.when(Number.isLessThanOrEqualTo(0), () => [least / 2 + axisHeight, least / 2 - axisHeight] as const),
-                                    Match.when(Number.isLessThan(least), () => bounded(least)),
-                                    Match.when(Number.isGreaterThan(most), () => bounded(most)),
-                                    Match.orElse(() => [ascent, descent] as const),
+                                    Match.when(Number.between(bounds), () => [ascent, descent] as const),
+                                    Match.orElse((total) => {
+                                        const size = Number.clamp(total, bounds);
+                                        const upper = Math.max(0, ((ascent - axisHeight) * size) / total + axisHeight);
+                                        return [upper, size - upper] as const;
+                                    }),
                                 );
                                 return centered(stretched(scope, glyph, { axis: 'vertical', size: top + bottom }), (top - bottom) / 2);
                             }),
@@ -445,18 +411,22 @@ const lay = (element: Element, scope: Scope): Laid =>
             return { ...laid, operator: Option.some(operator) };
         },
         Mfrac: ({ numerator, denominator, thickness }) => {
-            const inner = deeper(scope, scope.mathStyle === 'compact' ? 1 : 0);
-            const top = lay(numerator, { ...inner, form: scope.form, stretch: scope.stretch });
+            const inner = deeper(scope, { normal: 0, compact: 1 }[scope.mathStyle]);
+            const top = lay(numerator, { ...inner, ...Struct.pick(scope, ['form', 'stretch']) });
             const bottom = lay(denominator, { ...inner, mathShift: 'compact' });
-            const rule = Math.max(0, Option.match(thickness, { onNone: () => read(scope, 'FRACTION_RULE_THICKNESS'), onSome: (em) => em * scope.size }));
+            const width = Math.max(top.width, bottom.width);
+            const rule = Math.max(0, Option.match(thickness, { onNone: () => read(scope, 'FRACTION_RULE_THICKNESS'), onSome: Number.multiply(scope.size) }));
             const [axisHeight, names] = [read(scope, 'AXIS_HEIGHT'), STYLES[scope.mathStyle]];
             const lacking = Math.max(0, read(scope, names.stackGap) - (read(scope, names.bottom) - bottom.ascent + read(scope, names.top) - top.descent));
-            const [up, down] =
+            const { up, down, bars } =
                 rule > 0
-                    ? [Math.max(read(scope, names.numerator), axisHeight + rule / 2 + read(scope, names.numeratorGap) + top.descent), Math.max(read(scope, names.denominator), rule / 2 + read(scope, names.denominatorGap) + bottom.ascent - axisHeight)]
-                    : [read(scope, names.top) + lacking / 2, read(scope, names.bottom) + lacking / 2];
-            const width = Math.max(top.width, bottom.width);
-            return assemble(scope, [{ laid: top, x: (width - top.width) / 2, y: up }, { laid: bottom, x: (width - bottom.width) / 2, y: -down }, { laid: blank(0), x: 0, y: 0 }, ...(rule > 0 ? [{ laid: bar(width, rule), x: 0, y: axisHeight - rule / 2 }] : [])], { width, operator: top.operator });
+                    ? {
+                          up: Math.max(read(scope, names.numerator), axisHeight + rule / 2 + read(scope, names.numeratorGap) + top.descent),
+                          down: Math.max(read(scope, names.denominator), rule / 2 + read(scope, names.denominatorGap) + bottom.ascent - axisHeight),
+                          bars: [{ laid: bar(width, rule), x: 0, y: axisHeight - rule / 2 }],
+                      }
+                    : { up: read(scope, names.top) + lacking / 2, down: read(scope, names.bottom) + lacking / 2, bars: [] };
+            return assemble(scope, [{ laid: top, x: (width - top.width) / 2, y: up }, { laid: bottom, x: (width - bottom.width) / 2, y: -down }, { laid: blank({ width: 0 }), x: 0, y: 0 }, ...bars], { width, operator: top.operator });
         },
         Msqrt: ({ base }) => radical(scope, base, Option.none()),
         Mroot: ({ base, index }) => radical(scope, base, Option.some(index)),
@@ -468,24 +438,22 @@ const lay = (element: Element, scope: Scope): Laid =>
         Mover: ({ base, over, accent }) => limits(scope, base, { under: Option.none(), over: Option.some({ element: over, accent }) }),
         Munderover: ({ base, under, over, accentunder, accent }) => limits(scope, base, { under: Option.some({ element: under, accent: accentunder }), over: Option.some({ element: over, accent }) }),
         Mtable: ({ rows }) => {
-            const inner = within(scope, { mathStyle: 'compact' });
+            const inner = deeper(scope, 0);
             const padding = { inline: 0.4 * scope.size, block: 0.5 * scope.table.face.aspect('ex-height') * scope.size };
             const [, grid] = Array.mapAccum(rows, Array.empty<{ readonly column: number; readonly columns: number; readonly until: number }>(), (held, cells, line) => {
                 const spanning = held.filter(({ until }) => until > line).toSorted(Order.mapInput(Order.Number, Struct.get('column')));
                 const [, placed] = Array.mapAccum(cells, 0, (cursor, { children, attributes: { columnspan = 1, rowspan = 1 } }) => {
                     const column = spanning.reduce((at, taken) => (taken.column <= at && at < taken.column + taken.columns ? taken.column + taken.columns : at), cursor);
                     const columns = Number.clamp(Math.trunc(columnspan), { minimum: 1, maximum: 1000 });
-                    const content = row(inner, children, false);
-                    const lines = Match.value(Math.trunc(rowspan)).pipe(
-                        Match.when(0, () => rows.length - line),
-                        Match.orElse((count) => Number.clamp(count, { minimum: 1, maximum: rows.length - line })),
-                    );
-                    return [column + columns, { content, column, columns, line, lines, width: content.width + 2 * padding.inline, ascent: content.ascent + padding.block, descent: content.descent + padding.block }] as const;
+                    const content = row(inner, children);
+                    const count = Math.trunc(rowspan);
+                    const lines = Number.clamp(count === 0 ? rows.length : count, { minimum: 1, maximum: rows.length - line });
+                    return [column + columns, { content, column, columns, line, lines, until: line + lines, width: content.width + 2 * padding.inline, ascent: content.ascent + padding.block, descent: content.descent + padding.block }] as const;
                 });
-                return [spanning.concat(placed.filter(({ lines }) => lines > 1).map((cell) => ({ column: cell.column, columns: cell.columns, until: cell.line + cell.lines }))), placed] as const;
+                return [spanning.concat(placed), placed] as const;
             });
             const cells = grid.flat();
-            const starts = new Set(cells.map(Struct.get('column')));
+            const starts = Map.groupBy(cells, Struct.get('column'));
             const widths = cells
                 .filter(({ columns }) => columns > 1)
                 .toSorted(Order.Struct({ columns: Order.Number, column: Order.Number }))
@@ -496,39 +464,24 @@ const lay = (element: Element, scope: Scope): Laid =>
                         const total = Number.sumAll(spanned);
                         return held.map((width, index) => (shared(index) ? width + Math.max(0, cell.width - total) * (total > 0 ? width / total : 1 / spanned.length) : width));
                     },
-                    globalThis.Array.from({ length: largest(cells.map(({ column, columns }) => column + columns)) }, (_, index) => largest(cells.filter(({ column, columns }) => columns === 1 && column === index).map(Struct.get('width')))),
+                    globalThis.Array.from({ length: largest(cells.map(({ column, columns }) => column + columns)) }, (_, index) => largest((starts.get(index) ?? []).filter(({ columns }) => columns === 1).map(Struct.get('width')))),
                 );
-            const enclosed = (nested: (typeof cells)[number], around: (typeof cells)[number]) => nested.line >= around.line && nested.line + nested.lines <= around.line + around.lines;
+            const enclosed = (nested: (typeof cells)[number], around: (typeof cells)[number]) => nested.line >= around.line && nested.until <= around.until;
             const measured = grid.map((placed) => ({ baseline: largest(placed.map(Struct.get('ascent'))), descent: largest(placed.filter(({ lines }) => lines === 1).map(Struct.get('descent'))), spanning: placed.some(({ lines }) => lines > 1) }));
             const heights = cells
                 .filter(({ lines }) => lines > 1)
-                .toSorted(
-                    Order.make((self, that) =>
-                        Match.value({ same: self.line === that.line && self.lines === that.lines, inside: enclosed(self, that), outside: enclosed(that, self) }).pipe(
-                            Match.when({ same: true }, () => Order.Number(that.ascent + that.descent, self.ascent + self.descent)),
-                            Match.when({ inside: true }, () => -1 as const),
-                            Match.when({ outside: true }, () => 1 as const),
-                            Match.orElse(() => Order.Number(self.line, that.line)),
-                        ),
-                    ),
-                )
+                .toSorted(Order.combineAll([Order.make((self, that) => Order.Boolean(enclosed(that, self), enclosed(self, that))), Order.mapInput(Order.Number, Struct.get('line')), Order.mapInput(Order.flip(Order.Number), ({ ascent, descent }) => ascent + descent)]))
                 .reduce(
                     (held, cell) => {
-                        const indices = Array.range(cell.line, cell.line + cell.lines - 1);
+                        const indices = Array.range(cell.line, cell.until - 1);
                         const weights = new Map(
-                            Option.firstSomeOf([
-                                Option.liftPredicate(
-                                    indices.filter((index) => index !== cell.line && Array.getUnsafe(measured, index).spanning).map((index) => [index, 1] as const),
-                                    Array.isArrayNonEmpty,
-                                ),
-                                Option.liftPredicate(
-                                    indices.map((index) => [index, Array.getUnsafe(held, index)] as const).filter(([, height]) => height > 0),
-                                    Array.isArrayNonEmpty,
-                                ),
-                            ]).pipe(Option.getOrElse(() => [[Array.lastNonEmpty(indices), 1] as const])),
+                            Array.findFirst([indices.filter((index) => index !== cell.line && Array.getUnsafe(measured, index).spanning).map((index) => [index, 1] as const), indices.map((index) => [index, Array.getUnsafe(held, index)] as const).filter(([, height]) => height > 0)], Array.isArrayNonEmpty).pipe(
+                                Option.getOrElse(() => [[Array.lastNonEmpty(indices), 1] as const]),
+                            ),
                         );
-                        const excess = Math.max(0, cell.ascent + cell.descent - Number.sumAll(indices.map((index) => Array.getUnsafe(held, index))));
-                        return held.map((height, index) => height + (excess * (weights.get(index) ?? 0)) / Number.sumAll(weights.values()));
+                        const total = Number.sumAll(weights.values());
+                        const excess = Math.max(0, cell.ascent + cell.descent - Number.sumAll(held.slice(cell.line, cell.until)));
+                        return held.map((height, index) => height + (excess * (weights.get(index) ?? 0)) / total);
                     },
                     measured.map(({ baseline, descent }) => baseline + descent),
                 );
@@ -538,7 +491,7 @@ const lay = (element: Element, scope: Scope): Laid =>
             return assemble(
                 scope,
                 [
-                    { laid: blank(width, ascent, height - ascent), x: 0, y: 0 },
+                    { laid: blank({ width, ascent, descent: height - ascent }), x: 0, y: 0 },
                     ...cells.map((cell) => ({
                         laid: cell.content,
                         x: Array.getUnsafe(lefts, cell.column) + (Number.sumAll(widths.slice(cell.column, cell.column + cell.columns)) - cell.content.width) / 2,

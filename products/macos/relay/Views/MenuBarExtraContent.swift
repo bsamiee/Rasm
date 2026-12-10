@@ -1,14 +1,15 @@
-import AppKit
-import CasePathsCore
-import DeveloperToolsSupport
-import Foundation
-import Interaction
-import Interface
-import OrderedCollections
-import Overlays
-import Processes
-import SwiftUI
-import Windowing
+internal import AppKit
+internal import Appearance
+internal import CasePathsCore
+internal import DeveloperToolsSupport
+internal import Foundation
+internal import Interaction
+internal import Interface
+internal import OrderedCollections
+internal import Overlays
+internal import Processes
+internal import SwiftUI
+internal import Windowing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,14 +23,9 @@ extension Provider {
     }
 }
 
-nonisolated extension FormatStyle where Self == Date.FormatStyle {
-    static var monthDay: Self { .dateTime.month(.abbreviated).day() }
-    static var detail: Self { .dateTime.weekday(.wide).month().day().hour().minute() }
-}
-
 // --- [VIEWS] ---------------------------------------------------------------------------
 
-struct AddAccountMenu: View {
+private struct AddAccountMenu: View {
     let store: AccountStore
 
     var body: some View {
@@ -47,10 +43,10 @@ struct AddAccountMenu: View {
 }
 
 struct RelayMenuItems: View {
-    let store: AccountStore?
+    let store: @MainActor () -> AccountStore?
 
     var body: some View {
-        if let store {
+        if let store = store() {
             AddAccountMenu(store: store)
             Divider()
         }
@@ -59,7 +55,7 @@ struct RelayMenuItems: View {
     }
 }
 
-struct AccountMenuItems: View {
+private struct AccountMenuItems: View {
     let store: AccountStore
     let model: AccountModel
     let remove: () -> Void
@@ -75,77 +71,99 @@ struct AccountMenuItems: View {
         Button("Remove Account", role: .destructive, action: remove)
             .disabled(!store.canRemove(model))
         Divider()
-        RelayMenuItems(store: store)
+        RelayMenuItems(store: { store })
     }
 }
 
 struct MenuBarExtraContent: View {
-    let store: Result<AccountStore, ProcessError>?
-    let overlays: OverlayController?
+    @Environment(\.theme) private var theme
+    @Environment(OverlayController.self) private var overlays: OverlayController?
 
-    init(store: Result<AccountStore, ProcessError>?, overlays: OverlayController? = nil) {
-        self.store = store
-        self.overlays = overlays
-    }
+    let store: @MainActor () -> Result<AccountStore, ProcessError>?
 
     var body: some View {
-        let activeStore = store?[case: \.success]
-        OverlayCanvas(controller: overlays) {
-            FittedScrollPanel(maximumHeight: 960, spacing: 8) {
-                ActivityTimelineView(.everyMinute) { context in
-                    accounts(at: context.date)
-                }
-                .padding(.horizontal, 16)
+        let current = store()
+        let activeStore = current?[case: \.success]
+        let hasStatus = activeStore.map { active in active.authentication != nil || active.antigravityNotice != nil } == true
+        ActivityTimelineView(.everyMinute) { context in
+            ScrollHost(
+                style: ScrollViewportStyle(
+                    scrollerChrome: .overlayNoSlot,
+                    elasticity: .clamped,
+                    sizing: .fitted(maxHeight: 960),
+                    edgeFadeStyle: .soft,
+                    floatingAccessories: hasStatus ? .bottomFooter : [],
+                )
+            ) {
+                accounts(current, at: context.date)
+                    .environment(overlays)
+                    .theme(theme)
+                    .padding(.horizontal, theme.spacing.lg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } footer: {
-                if let activeStore {
+                if hasStatus, let activeStore {
                     StatusRow(store: activeStore)
-                        .padding(.horizontal, 16)
+                        .theme(theme)
+                        .padding(.horizontal, theme.spacing.lg)
+                        .padding(.top, theme.spacing.item)
                 }
             }
-            .padding(.vertical, 16)
-            .frame(width: 384)
-            .contentShape(.interaction, .rect)
-            .contextMenu { RelayMenuItems(store: activeStore) }
+        }
+        .padding(.vertical, theme.spacing.lg)
+        .frame(width: 384)
+        .contentShape(.interaction, .rect)
+        .contextMenu { RelayMenuItems(store: { activeStore }) }
+    }
+
+    @ContentBuilder
+    private func accounts(_ store: Result<AccountStore, ProcessError>?, at now: Date) -> some View {
+        switch store {
+            case .success(let store):
+                switch store.storageState {
+                    case .available:
+                        if store.accounts.isEmpty {
+                            AddAccountMenu(store: store)
+                                .fixedSize()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, theme.spacing.item)
+                        } else {
+                            AccountCards(accounts: store.accounts, store: store, now: now)
+                        }
+                    case .loading:
+                        loading
+                    case .unavailable(let error):
+                        ContentUnavailableView("Accounts Could Not Be Loaded", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
+                }
+            case .none:
+                loading
+            case .failure(let error):
+                ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
         }
     }
 
-    private func accounts(at now: Date) -> some View {
-        Group {
-            switch store {
-                case .success(let store) where store.storageState != .loading:
-                    if store.accounts.isEmpty {
-                        AddAccountMenu(store: store)
-                            .fixedSize()
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                    } else {
-                        AccountCards(accounts: store.accounts, store: store, now: now)
-                    }
-                case .success, .none:
-                    ProgressView().controlSize(.small)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                case .failure(let error):
-                    ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
-            }
-        }
+    private var loading: some View {
+        ProgressView().controlSize(.small)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, theme.spacing.item)
     }
 }
 
 private struct StatusRow: View {
+    @Environment(\.theme) private var theme
+
     let store: AccountStore
 
     var body: some View {
         Group {
             if let pending = store.authentication {
-                HStack(spacing: 8) {
+                HStack(spacing: theme.spacing.item) {
                     switch pending.phase {
                         case .pending, .cancelling: ProgressView().controlSize(.small)
                         case .refused: Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
                     }
                     Text(description(of: pending))
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: theme.spacing.item)
                     let help: LocalizedStringKey =
                         switch pending.phase {
                             case .refused: "Dismiss"
@@ -170,8 +188,8 @@ private struct StatusRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .font(.callout)
-        .foregroundStyle(.secondary)
+        .font(theme.typography.callout)
+        .foregroundStyle(theme.colors.secondary)
     }
 
     private func description(of pending: AuthenticationPresentation) -> String {
@@ -189,72 +207,77 @@ private struct StatusRow: View {
 }
 
 struct AccountCards: View {
+    @Environment(\.theme) private var theme
     @Environment(OverlayController.self) private var overlays: OverlayController?
+    @State private var removalTask: Task<Void, Never>?
 
     let accounts: [AccountModel]
     let store: AccountStore
     let now: Date
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: theme.spacing.xl) {
             ForEach(accounts, id: \.account.id) { model in
                 AccountCard(model: model, store: store, now: now, remove: { confirmRemoval(of: model) })
             }
             .reorderable()
         }
-        .alignedColumnGroup()
         .reorderContainer(for: AccountModel.self, itemID: \.account.id, isEnabled: accounts.count > 1) { difference in
             guard let move = difference.move(in: accounts.map(\.account.id)) else { return }
             store.moveAccounts(from: move.from, to: move.to)
         }
+        .onDisappear { removalTask?.cancel() }
     }
 
     private func confirmRemoval(of model: AccountModel) {
-        guard store.canRemove(model), let overlays else { return }
+        guard removalTask == nil, store.canRemove(model), let overlays else { return }
+        let email = model.account.identity.email
+        let tool = model.account.provider.tool
+        let wasActive = model.isActive
+        let message: LocalizedStringResource =
+            switch (model.account.provider, wasActive) {
+                case (.antigravity, _): "Relay stops tracking \(email)."
+                case (.claude, true), (.openAI, true): "Relay deletes the credential for \(email) and signs \(tool) out."
+                case (.claude, false), (.openAI, false): "Relay deletes the credential for \(email)."
+            }
         let configuration = OverlayConfirmConfiguration(
             "Remove Account",
-            message: removalMessage(for: model),
+            message: message,
             confirmLabel: "Remove Account",
             cancelLabel: "Cancel",
             isDestructive: true,
         )
-        Task(name: "Confirm Account Removal") {
-            if case .success(true) = await Result(catching: { () async throws(CancellationError) in
-                try await overlays.confirm(configuration)
-            }) {
-                store.remove(model.account.id)
-            }
-        }
-    }
-
-    private func removalMessage(for model: AccountModel) -> LocalizedStringResource {
-        let email = model.account.identity.email
-        let tool = model.account.provider.tool
-        return switch (model.account.provider, model.isActive) {
-            case (.antigravity, _): "Relay stops tracking \(email)."
-            case (.claude, true), (.openAI, true): "Relay deletes the credential for \(email) and signs \(tool) out."
-            case (.claude, false), (.openAI, false): "Relay deletes the credential for \(email)."
+        removalTask = Task(name: "Confirm Account Removal") {
+            defer { removalTask = nil }
+            guard
+                case .success(true) = await Result(catching: { () async throws(CancellationError) in
+                    try await overlays.confirm(configuration)
+                }), !Task.isCancelled, store.accounts.contains(where: { $0 === model }), store.canRemove(model),
+                model.account.identity.email == email,
+                model.account.provider == .antigravity || model.isActive == wasActive
+            else { return }
+            store.remove(model.account.id)
         }
     }
 }
 
 struct AccountCard: View {
     @Environment(\.controlSize) private var controlSize
-    @Environment(\.fontResolutionContext) private var fontResolutionContext
+    @Environment(\.theme) private var theme
 
     let model: AccountModel
     let store: AccountStore
     let now: Date
     let remove: () -> Void
 
-    private var metrics: (glyphExtent: CGFloat, firstLineFont: Font) {
+    private var glyphExtent: CGFloat {
         switch controlSize {
-            case .mini: (20, .caption)
-            case .small: (24, .caption)
-            case .regular: (28, .subheadline)
-            case .large: (32, .body)
-            case .extraLarge: (36, .body)
-            @unknown default: (28, .subheadline)
+            case .mini: 20
+            case .small: 24
+            case .regular: 28
+            case .large: 32
+            case .extraLarge: 36
+            @unknown default: 28
         }
     }
 
@@ -279,44 +302,42 @@ struct AccountCard: View {
     }
 
     var body: some View {
-        let cardMetrics = metrics
-        let capHeight = VerticalTextMetrics.capHeight(of: cardMetrics.firstLineFont, in: fontResolutionContext)
-        VStack(alignment: .leading, spacing: 8) {
+        let role = MeterProgressViewStyle.headerRole(for: controlSize)
+        VStack(alignment: .leading, spacing: theme.spacing.item) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(model.account.identity.email) \(Text(model.account.provider.name).foregroundStyle(.secondary))")
+                Text("\(model.account.identity.email) \(Text(model.account.provider.name).foregroundStyle(theme.colors.secondary))")
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 12)
+                Spacer(minLength: theme.spacing.md)
                 if let expiry = model.usage.usage?.signInExpiresAt, expiry > now {
                     let tooltip = "Sign-in expires \(expiry.formatted(.detail))"
                     Text(expiry, format: .monthDay)
-                        .font(.caption)
+                        .font(theme.typography.caption)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.colors.secondary)
                         .help(tooltip)
                         .accessibilityLabel(tooltip)
                 }
             }
-            HStack(alignment: .firstTextMidline, spacing: 12) {
-                providerGlyph(extent: cardMetrics.glyphExtent)
-                VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {
+                providerGlyph
+                VStack(alignment: .leading, spacing: theme.spacing.item) {
                     gauges
                     if let note {
                         Text(note)
-                            .font(cardMetrics.firstLineFont)
-                            .foregroundStyle(.secondary)
+                            .font(theme.typography.font(for: role))
+                            .foregroundStyle(theme.colors.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .alignedColumn(1, alignment: .leading, sizing: .flexible)
-                .firstTextMidlineGuide(capHeight: capHeight)
+                .firstTextMidlineGuide(role: role)
             }
         }
         .contentShape(.interaction, .rect)
         .contextMenu { AccountMenuItems(store: store, model: model, remove: remove) }
     }
 
-    private func providerGlyph(extent: CGFloat) -> some View {
+    private var providerGlyph: some View {
         let requiresSignIn = model.signIn != nil || expiredSignIn != nil
         return Group {
             switch (requiresSignIn, model.isActive) {
@@ -347,41 +368,35 @@ struct AccountCard: View {
             }
         }
         .buttonStyle(.accessoryBar)
-        .foregroundStyle(model.isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-        .frame(width: extent, height: extent, alignment: .center)
-        .alignedColumn(0, alignment: .center, sizing: .fit)
+        .foregroundStyle(theme.colors[model.isActive ? .accent : .secondary])
+        .frame(width: glyphExtent, height: glyphExtent, alignment: .center)
         .overlay(alignment: .center) {
             if let kind = model.running?.kind, [.activate, .signIn].contains(kind) { ProgressView().controlSize(.mini) }
         }
     }
 
-    @ViewBuilder
+    @ContentBuilder
     private var gauges: some View {
         if let usage = model.usage.usage, !usage.windows.isEmpty {
             let isCurrent = model.usage.is(\.current)
-            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 8) {
+            VStack(alignment: .leading, spacing: theme.spacing.item) {
                 ForEach(usage.windows.values, id: \.kind) { window in
-                    GridRow {
-                        let reading = window.reading(at: now)
-                        let detail = window.resetsAt.map { reset in reset.formatted(.detail) } ?? "No reset"
-                        let hasReset = window.hasReset(at: now)
-                        let activeReading = isCurrent && !hasReset
-                        let fraction = hasReset ? 0 : window.fraction
-                        ProgressView(value: fraction) {
-                            Text(window.kind.name)
-                                .lineLimit(1)
-                                .foregroundStyle(activeReading ? .primary : .secondary)
-                        } currentValueLabel: {
-                            Text(reading)
-                                .lineLimit(1)
-                                .foregroundStyle(activeReading ? .secondary : .tertiary)
-                                .layoutPriority(1)
-                        }
-                        .progressViewStyle(.meter)
-                        .saturation(activeReading ? 1 : 0)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .help(detail)
+                    let hasReset = window.hasReset(at: now)
+                    let activeReading = isCurrent && !hasReset
+                    ProgressView(value: hasReset ? 0 : window.fraction) {
+                        Text(window.kind.name)
+                            .lineLimit(1)
+                            .foregroundStyle(theme.colors[activeReading ? .primary : .secondary])
+                    } currentValueLabel: {
+                        Text(window.reading(at: now))
+                            .lineLimit(1)
+                            .foregroundStyle(theme.colors[activeReading ? .secondary : .muted])
+                            .layoutPriority(1)
                     }
+                    .progressViewStyle(.meter)
+                    .saturation(activeReading ? 1 : 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(window.resetsAt.map { reset in reset.formatted(.detail) } ?? "No reset")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

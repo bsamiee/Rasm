@@ -19,14 +19,19 @@
             "options": {
                 "outputPath": ".artifacts/uv/{projectName}",
                 "environmentPath": ".cache/uv-environments/{projectName}",
-                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}"
+                "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}",
+                "skipPytest": ["tests/libs/python/blender/extension", "tests/products/apps/blender/*", "tests/benchmarks/python/blender/*"]
             }
         },
         {
             "plugin": "@rasm/nx-blender",
             "options": {
                 "outputPath": ".artifacts/blender/{projectName}",
-                "testSupport": "tests/support/blender"
+                "testSupport": "tests/support/python/blender-host",
+                "suites": {
+                    "tests/benchmarks/python/blender/darkroom": "products/apps/blender/darkroom/blender_manifest.toml",
+                    "tests/benchmarks/python/blender/extension": "tests/support/python/blender-host/probe_extension/blender_manifest.toml"
+                }
             }
         },
         {

@@ -13,23 +13,17 @@ namespace Rasm.Rhino.Objects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Emission(Color4f Light, double Luminance);
-
-[ComplexValueObject]
-[ValidationError<Fault<RhinoReason>>]
+[ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class ColorFilter {
     public double Red { get; }
     public double Green { get; }
     public double Blue { get; }
 
-    public Emission Light => Lights.Peaked(Red, Green, Blue);
+    public Unicolour Light => Lights.Peaked(new Unicolour(ColourSpace.RgbLinear, Red, Green, Blue));
 
-    public static Fin<ColorFilter> Validated(double red, double green, double blue) => TryCreate(red, green, blue, out ColorFilter? filter, out Fault<RhinoReason>? fault) ? filter : fault;
-
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref double red, ref double green, ref double blue) =>
-        validationError = Math.Min(red, Math.Min(green, blue)) >= 0d && Math.Max(red, Math.Max(green, blue)) is > 0d and < double.PositiveInfinity
-            ? null
-            : Fault.Of(RhinoReason.OutOfRange, (red, green, blue));
+    public static Fin<ColorFilter> Validated(double red, double green, double blue) =>
+        Fault.Unless(double.Min(red, double.Min(green, blue)) >= 0d && double.Max(red, double.Max(green, blue)) is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (red, green, blue))
+            .Map(_ => new ColorFilter(red, green, blue));
 }
 
 [RegularUnion]
@@ -42,42 +36,38 @@ public abstract partial record LightShape {
         rectangularLight: static _ => LightStyle.WorldRectangular,
         ambientLight: static _ => LightStyle.Ambient);
 
-    internal abstract void Write(Light light);
+    internal void Write(Light light) =>
+        Switch(
+            light,
+            pointLight: static (target, point) => (target.Location, target.Radius) = (point.Location, point.Radius),
+            spotLight: static (target, spot) => (target.Location, target.Direction, target.SpotAngleRadians, target.HotSpot, target.Radius) =
+                (spot.Location, spot.Direction, spot.Angle.Radians.ToDouble(), spot.HotSpot, spot.Radius),
+            directionalLight: static (target, directional) => (target.Location, target.Direction, target.Radius) =
+                (directional.Location, directional.Direction, directional.Angle.Degrees.ToDouble()),
+            linearLight: static (target, linear) => (target.Location, target.Length, target.Width) = (linear.Location, linear.Length, linear.Width),
+            rectangularLight: static (target, rectangular) => (target.Location, target.Length, target.Width, target.Direction) =
+                (rectangular.Location, rectangular.Length, rectangular.Width, rectangular.Direction),
+            ambientLight: static (_, _) => { });
 
-    public sealed record PointLight(Point3d Location, double Radius, bool CameraRelative) : LightShape {
-        internal override void Write(Light light) => (light.Location, light.Radius) = (Location, Radius);
-    }
+    public sealed record PointLight(Point3d Location, double Radius, bool CameraRelative) : LightShape;
 
-    public sealed record SpotLight(Point3d Location, Vector3d Direction, Angle Angle, double HotSpot, double Radius, bool CameraRelative)
-        : LightShape {
-        internal override void Write(Light light) =>
-            (light.Location, light.Direction, light.SpotAngleRadians, light.HotSpot, light.Radius) = (Location, Direction, Angle.Radians.ToDouble(), HotSpot, Radius);
-    }
+    public sealed record SpotLight(Point3d Location, Vector3d Direction, Angle Angle, double HotSpot, double Radius, bool CameraRelative) : LightShape;
 
-    public sealed record DirectionalLight(Point3d Location, Vector3d Direction, Angle Angle, bool CameraRelative)
-        : LightShape {
-        internal override void Write(Light light) => (light.Location, light.Direction, light.Radius) = (Location, Direction, Angle.Degrees.ToDouble());
-    }
+    public sealed record DirectionalLight(Point3d Location, Vector3d Direction, Angle Angle, bool CameraRelative) : LightShape;
 
-    public sealed record LinearLight(Point3d Location, Vector3d Length, Vector3d Width) : LightShape {
-        internal override void Write(Light light) => (light.Location, light.Length, light.Width) = (Location, Length, Width);
-    }
+    public sealed record LinearLight(Point3d Location, Vector3d Length, Vector3d Width) : LightShape;
 
-    public sealed record RectangularLight(Point3d Location, Vector3d Length, Vector3d Width, Vector3d Direction) : LightShape {
-        internal override void Write(Light light) => (light.Location, light.Length, light.Width, light.Direction) = (Location, Length, Width, Direction);
-    }
+    public sealed record RectangularLight(Point3d Location, Vector3d Length, Vector3d Width, Vector3d Direction) : LightShape;
 
-    public sealed record AmbientLight() : LightShape {
-        internal override void Write(Light light) { }
-    }
+    public sealed record AmbientLight : LightShape;
 
     public static Option<LightShape> Of(Light light) =>
         light.LightStyle switch {
-            LightStyle.CameraPoint or LightStyle.WorldPoint => new PointLight(light.Location, light.Radius, light.LightStyle is LightStyle.CameraPoint),
+            LightStyle.CameraPoint or LightStyle.WorldPoint => new PointLight(light.Location, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera),
             LightStyle.CameraSpot or LightStyle.WorldSpot => new SpotLight(
-                light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)), light.HotSpot, light.Radius, light.LightStyle is LightStyle.CameraSpot),
+                light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)), light.HotSpot, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera),
             LightStyle.CameraDirectional or LightStyle.WorldDirectional =>
-                new DirectionalLight(light.Location, light.Direction, Angle.FromDegrees(Quantities.Exact(light.Radius)), light.LightStyle is LightStyle.CameraDirectional),
+                new DirectionalLight(light.Location, light.Direction, Angle.FromDegrees(Quantities.Exact(light.Radius)), light.CoordinateSystem is CoordinateSystem.Camera),
             LightStyle.WorldLinear => new LinearLight(light.Location, light.Length, light.Width),
             LightStyle.WorldRectangular => new RectangularLight(light.Location, light.Length, light.Width, light.Direction),
             LightStyle.Ambient => new AmbientLight(),
@@ -85,48 +75,32 @@ public abstract partial record LightShape {
         };
 }
 
-[RegularUnion]
-public abstract partial record LightColor {
-    internal abstract (Color Diffuse, double Gain) Emitted(float gamma);
-
-    public sealed record Rgb(Color Diffuse) : LightColor {
-        internal override (Color Diffuse, double Gain) Emitted(float gamma) => (Diffuse, 1d);
-    }
-
-    public sealed record Blackbody(UnitsNet.Temperature Kelvin) : LightColor {
-        internal override (Color Diffuse, double Gain) Emitted(float gamma) => Lights.Emitted(Lights.Blackbody((double)Kelvin.Kelvins), gamma);
-    }
-
-    public sealed record Linear(ColorFilter Filter) : LightColor {
-        internal override (Color Diffuse, double Gain) Emitted(float gamma) => Lights.Emitted(Filter.Light, gamma);
-    }
+[AdHocUnion<Color, UnitsNet.Temperature, ColorFilter>(T1Name = "Rgb", T2Name = "Blackbody", T3Name = "Linear")]
+public sealed partial class LightColor {
+    internal (Color Diffuse, double Gain) Emitted(float gamma) =>
+        Switch(
+            gamma,
+            rgb: static (_, diffuse) => (diffuse, 1d),
+            blackbody: static (exponent, temperature) => Lights.Emitted(Lights.Peaked(new Unicolour(temperature.Kelvins.ToDouble())), exponent),
+            linear: static (exponent, filter) => Lights.Emitted(filter.Light, exponent));
 }
 
-[RegularUnion]
-public abstract partial record LightPower {
-    internal abstract void Write(Light light);
-
-    public sealed record Watts(Power Value) : LightPower {
-        internal override void Write(Light light) => light.PowerWatts = Value.Watts.ToDouble();
-    }
-
-    public sealed record Lumens(LuminousFlux Value) : LightPower {
-        internal override void Write(Light light) => light.PowerLumens = Value.Lumens.ToDouble();
-    }
-
-    public sealed record Candela(LuminousIntensity Value) : LightPower {
-        internal override void Write(Light light) => light.PowerCandela = Value.Candela.ToDouble();
-    }
+[AdHocUnion<Power, LuminousFlux, LuminousIntensity>]
+public sealed partial class LightPower {
+    internal void Write(Light light) =>
+        Switch(
+            light,
+            power: static (target, power) => target.PowerWatts = power.Watts.ToDouble(),
+            luminousFlux: static (target, flux) => target.PowerLumens = flux.Lumens.ToDouble(),
+            luminousIntensity: static (target, intensity) => target.PowerCandela = intensity.Candela.ToDouble());
 
     public static Option<LightPower> Of(Light light) =>
-        Conversions.Present(light.PowerWatts > 0d, (LightPower)new Watts(Power.FromWatts(Quantities.Exact(light.PowerWatts))));
+        Conversions.Present<LightPower>(light.PowerWatts > 0d, Power.FromWatts(Quantities.Exact(light.PowerWatts)));
 }
 
 public sealed record LightSpec(Option<string> Name, bool Enabled, LightShape Shape, LightColor Color, double Intensity, Option<LightPower> Power, double ShadowIntensity, Vector3d AttenuationVector);
 
 public sealed record LightState(Guid Id, LightSpec Spec);
-
-public sealed record ManagedLight(LightState Light, bool Solo, string Description);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -134,26 +108,15 @@ public static class Lights {
 
     // --- [EMISSION]
 
-    public static Emission Peaked(double red, double green, double blue) =>
-        Peaked(new Unicolour(Configuration.Default, ColourSpace.RgbLinear, red, green, blue));
-
-    public static Emission Blackbody(double kelvins) =>
-        Peaked(new Unicolour(Configuration.Default, kelvins, Locus.Blackbody));
-
-    private static Emission Peaked(Unicolour light) =>
-        Scaled(Scaled(light).MapToRgbGamut()) switch {
-            var peaked => new Emission(new Color4f((float)peaked.RgbLinear.R, (float)peaked.RgbLinear.G, (float)peaked.RgbLinear.B, 1f), peaked.Xyz.Y),
-        };
+    public static Unicolour Peaked(Unicolour light) => Scaled(Scaled(light).MapToRgbGamut());
 
     private static Unicolour Scaled(Unicolour light) =>
-        light.RgbLinear switch {
-            var rgb => double.Max(double.Abs(rgb.R), double.Max(double.Abs(rgb.G), double.Abs(rgb.B))) switch {
-                var peak => new Unicolour(light.Configuration, ColourSpace.RgbLinear, rgb.R / peak, rgb.G / peak, rgb.B / peak),
-            },
+        (light.RgbLinear, Peak: double.Abs(double.MaxMagnitude(light.RgbLinear.R, double.MaxMagnitude(light.RgbLinear.G, light.RgbLinear.B)))) switch {
+            var (rgb, peak) => new Unicolour(light.Configuration, ColourSpace.RgbLinear, rgb.R / peak, rgb.G / peak, rgb.B / peak),
         };
 
-    internal static (Color Diffuse, double Gain) Emitted(Emission emission, float gamma) =>
-        (Color4f.ApplyGamma(emission.Light, 1f / gamma).AsSystemColor(), 1d / emission.Luminance);
+    internal static (Color Diffuse, double Gain) Emitted(Unicolour light, float gamma) =>
+        (Color4f.ApplyGamma(new Color4f((float)light.RgbLinear.R, (float)light.RgbLinear.G, (float)light.RgbLinear.B, 1f), 1f / gamma).AsSystemColor(), 1d / light.Xyz.Y);
 
     public static IO<float> PreProcessGamma(RhinoDoc doc) =>
         (from settings in use(() => doc.RenderSettings)
@@ -165,35 +128,34 @@ public static class Lights {
          from flow in use(() => settings.LinearWorkflow)
          from effects in use(Products.Of(() => settings.PostEffects))
          from held in Products.Acquired(Products.Many(() => effects, required: false))
-         select Some(flow.PostProcessGamma).Filter(_ => held.Exists(static data => data.Id == PostEffectUuids.Gamma && data.On && data.Shown))).Bracket();
+         select Conversions.Present(held.Exists(static data => data.Id == PostEffectUuids.Gamma && data.On && data.Shown), flow.PostProcessGamma)).Bracket();
 
     // --- [STAGES]
 
     public static Step<Light> Written(LightSpec spec, float gamma) =>
-        Step.Then<Light>(staged => Written(staged, spec, spec.Color.Emitted(gamma)));
-
-    private static Light Written(Light light, LightSpec spec, (Color Diffuse, double Gain) emitted) {
-        (light.LightStyle, light.Name, light.IsEnabled, light.Diffuse, light.Intensity, light.PowerWatts, light.ShadowIntensity, light.AttenuationVector) =
-            (spec.Shape.Style, Conversions.Unset(spec.Name), spec.Enabled, emitted.Diffuse, spec.Intensity * emitted.Gain, 0d, spec.ShadowIntensity, spec.AttenuationVector);
-        spec.Shape.Write(light);
-        spec.Power.Iter(power => power.Write(light));
-        return light;
-    }
+        Step.Then<Light>(light => {
+            (light.Diffuse, double gain) = spec.Color.Emitted(gamma);
+            (light.LightStyle, light.Name, light.IsEnabled, light.Intensity, light.PowerWatts, light.ShadowIntensity, light.AttenuationVector) =
+                (spec.Shape.Style, Conversions.Unset(spec.Name), spec.Enabled, spec.Intensity * gain, 0d, spec.ShadowIntensity, spec.AttenuationVector);
+            spec.Shape.Write(light);
+            spec.Power.Iter(power => power.Write(light));
+            return light;
+        });
 
     // --- [READS]
 
     public static Fin<LightState> State(Light light) =>
         Conversions.Required(LightShape.Of(light)).Map(shape => new LightState(light.Id, new LightSpec(
-            Conversions.Present(light.Name), light.IsEnabled, shape, new LightColor.Rgb(light.Diffuse), light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector)));
+            Conversions.Present(light.Name), light.IsEnabled, shape, light.Diffuse, light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector)));
 
     public static IO<Seq<LightState>> States(RhinoDoc doc) =>
         IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Map(static row => row.LightGeometry).Strict().Traverse(State).As());
 
-    public static IO<(Seq<Error> Fails, Seq<ManagedLight> Succs)> Managed(RhinoDoc doc) =>
+    public static IO<(Seq<Error> Fails, Seq<(LightState Light, bool Solo, string Description)> Succs)> Managed(RhinoDoc doc) =>
         (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
          from lights in use(client.GetLights)
          select toSeq(Range(0, lights.Count())).Map(lights.ElementAt)
-             .Map(light => State(light).Map(state => new ManagedLight(state, client.GetLightSolo(light), client.LightDescription(light)))).Strict().Partition()).Bracket();
+             .Map(light => State(light).Map(state => (Light: state, Solo: client.GetLightSolo(light), Description: client.LightDescription(light)))).Strict().Partition()).Bracket();
 
     // --- [WRITES]
 
@@ -226,8 +188,7 @@ public static class Lights {
                          from keyed in Products.Accepted(() => attributes.SetUserString(key, light.Slot))
                          from id in Add(doc, light.Spec, Some(attributes))
                          select (light.Slot, Id: id, Created: true)).Bracket())).As()
-        let kept = toHashSet(lights.Map(static light => light.Slot))
-        from removed in toSeq<(string Key, Guid Value)>(held).Filter(row => !kept.Contains(row.Key)).TraverseM(row =>
-            Found(doc, row.Value).Bind(found => Products.Accepted(() => doc.Lights.Delete(found.Index, quiet: true)))).As()
+        from removed in toSeq(held.Except(lights.Map(static light => light.Slot)).Values).TraverseM(id =>
+            Found(doc, id).Bind(found => Products.Accepted(() => doc.Lights.Delete(found)))).As()
         select placed;
 }

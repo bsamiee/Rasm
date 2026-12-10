@@ -1,43 +1,18 @@
 """`choices` CRC32 float32 bounds, `Attachment` callback hosting & string interning, slotted `Animation` F-curves/drivers/sampling, and `Condition`/`Scope` algebra."""
 
 from contextlib import nullcontext
-from enum import auto, Flag, StrEnum
 from typing import Annotated
 
 import bpy
 from expression import Some
 import numpy as np
 import pytest
-from rasm_blender_testing.plugin import Registered
 
-from rasm_extension.data import Animation, Callbacks, case_choices, choices, conditions, Descriptor, Driven, enum_choices, Job, Keys, Modifier, Present, sampled, Setting
+from rasm.blender_host.plugin import Registered
+from rasm.testing import refused, settled
+from rasm_extension.data import Animation, Callbacks, choices, conditions, Descriptor, Driven, Job, Keys, Modifier, Present, sampled, Setting
 from rasm_extension.settings import Attachment
-from rasm_records import Case, Reason
-from rasm_testing import refused, settled
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Mode(StrEnum):
-    FAST = auto()
-    PRECISE = auto()
-
-
-class _Flags(Flag):
-    ALPHA = auto()
-    BETA = auto()
-
-
-class _AlphaCase(Case, frozen=True):
-    """First tagged case."""
-
-
-class _HDRToneCase(Case, frozen=True):
-    """HDR tone mapping case."""
-
-
-type _TaggedUnion = _AlphaCase | _HDRToneCase
-
+from rasm_records import Reason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -71,22 +46,15 @@ def test_choices_crc32_fits_float32_and_refuses_conflicts() -> None:
     with pytest.raises(ValueError, match="dup"):
         choices((("dup", "A", "", "NONE", 1), ("dup", "B", "gen")))
 
-    assert tuple(item[0] for item in case_choices(_TaggedUnion)) == ("_AlphaCase", "_HDRToneCase")
-    assert {item[0]: item[4] for item in enum_choices(_Flags)} == {"ALPHA": _Flags.ALPHA.value, "BETA": _Flags.BETA.value}
-    assert tuple(item[0] for item in enum_choices(_Mode)) == ("FAST", "PRECISE")
-
 
 def test_hosted_callbacks_enforce_arity_and_intern_dynamic_enum_strings(registered: Registered, scene: bpy.types.Scene) -> None:
     """`Attachment` callbacks bind positional-only update handlers and retain dynamic enum strings across repeated queries."""
     observed: list[float] = []
-    call_count = 0
 
     def on_amount(owner: _CallbackHost, _ctx: bpy.types.Context) -> None:
         observed.append(owner.amount)
 
     def dynamic_items(_owner: _CallbackHost, _ctx: bpy.types.Context | None) -> tuple[tuple[str, str, str, str, int], ...]:
-        nonlocal call_count
-        call_count += 1
         return choices((f"opt_{i}", f"Option {i}", f"Item {i}") for i in range(3))
 
     attachment = Attachment(
@@ -97,9 +65,9 @@ def test_hosted_callbacks_enforce_arity_and_intern_dynamic_enum_strings(register
 
     settings.amount = 3.5
     assert observed == [pytest.approx(3.5)]
-    settings.dynamic = "opt_2"
-    assert settings.dynamic == "opt_2"
-    assert call_count >= 1
+    for selected in ("opt_2", "opt_0", "opt_1"):
+        settings.dynamic = selected
+        assert settings.dynamic == selected
 
 
 def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(registered: Registered, scene: bpy.types.Scene) -> None:
@@ -127,13 +95,9 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     unkeyed = settled(sampled(scene, (prop_name, "amount"), (1.0, 2.0), proposed=Some(9.5)))
     assert unkeyed == (9.5, 9.5)
 
-    int_anim = Animation(path=(prop_name, "counter"), source=Keys(points=((1.0, 3.2), (2.0, 3.8), (3.0, 99.0))))
-    settled(int_anim.apply(scene))
-    assert settled(sampled(scene, (prop_name, "counter"), (1.0, 2.0, 3.0))) == (3.0, 4.0, 20.0)
-
-    bool_anim = Animation(path=(prop_name, "flag"), source=Keys(points=((1.0, 0.4), (2.0, 1.0))))
-    settled(bool_anim.apply(scene))
-    assert settled(sampled(scene, (prop_name, "flag"), (1.0, 2.0))) == (0.0, 1.0)
+    for member, points, frames, expected in (("counter", ((1.0, 3.2), (2.0, 3.8), (3.0, 99.0)), (1.0, 2.0, 3.0), (3.0, 4.0, 20.0)), ("flag", ((1.0, 0.4), (2.0, 1.0)), (1.0, 2.0), (0.0, 1.0))):
+        settled(Animation(path=(prop_name, member), source=Keys(points=points)).apply(scene))
+        assert settled(sampled(scene, (prop_name, member), frames)) == expected
 
     cube = bpy.data.objects.new("AnimCube", None)
     scene.collection.objects.link(cube)

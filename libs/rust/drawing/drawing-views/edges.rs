@@ -49,9 +49,20 @@ pub fn edges(view: &View) -> Result<Vec<Edge>, NEVec<ViewsError>> {
 }
 
 pub fn strokes(edges: impl IntoIterator<Item = Edge>, styles: &EnumMap<Class, (Pen, Option<Linetype>)>, tolerance: StrictlyPositiveFinite) -> Result<Vec<Element>, NEVec<ViewsError>> {
+    let priority = |class: Class| {
+        (
+            class.visibility,
+            Reverse(match class.kind {
+                EdgeKind::Cut => 3,
+                EdgeKind::Silhouette => 2,
+                EdgeKind::Boundary => 1,
+                EdgeKind::Crease => 0,
+            }),
+        )
+    };
     let ranked = edges
         .into_iter()
-        .sorted_by_key(|edge| (edge.class.visibility, Reverse(edge.class.kind)))
+        .sorted_by_key(|edge| priority(edge.class))
         .map(|Edge { path, class, .. }| {
             let (pen, linetype) = &styles[class];
             Element::Stroke { path, pen: pen.clone(), linetype: linetype.clone() }

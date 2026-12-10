@@ -1,9 +1,8 @@
-import CustomDump
-import Darwin
-import Foundation
-import Testing
+internal import CustomDump
+internal import Darwin
+internal import Testing
 
-@testable import Processes
+@testable internal import Processes
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,6 +13,24 @@ struct ResourceUsageTests {
         _ = unsafe mach_timebase_info(&info)
         let nanos = UInt64(duration.components.seconds) * 1_000_000_000 + UInt64(duration.components.attoseconds / 1_000_000_000)
         return nanos * UInt64(info.denom) / UInt64(info.numer)
+    }
+
+    @Test
+    func comparesMeaningfulKernelFieldsRatherThanReservedBytes() {
+        let instance = ProcessInstance(pid: 99, started: 1_000)
+        let instant = SuspendingClock().systemEpoch
+        let baseline = ResourceUsage(instance: instance, usage: rusage_info_current(), task: proc_taskinfo(), descriptors: 3, at: instant)
+
+        var usage = rusage_info_current()
+        usage.ri_reserved.0 = 1
+        #expect(baseline == ResourceUsage(instance: instance, usage: usage, task: proc_taskinfo(), descriptors: 3, at: instant))
+
+        usage.ri_page_cache_hits = 1
+        #expect(baseline != ResourceUsage(instance: instance, usage: usage, task: proc_taskinfo(), descriptors: 3, at: instant))
+
+        var task = proc_taskinfo()
+        task.pti_policy = 1
+        #expect(baseline != ResourceUsage(instance: instance, usage: rusage_info_current(), task: task, descriptors: 3, at: instant))
     }
 
     @Test

@@ -129,16 +129,15 @@ public sealed class ValueSetsAndHistoryTests {
         });
         Assert.Equal(3, capped.Done.Count);
 
-        ValueSet toward = splitAtBoundary.Toward(splitAtBoundary.Done[1].Serial).IfNone(ValueSet.Empty);
-        Assert.Equal(HashMap((keyA, "0")), toward.Entries);
+        Assert.Equal(Some(new ValueSet(HashMap((keyA, "0")))), splitAtBoundary.Toward(splitAtBoundary.Done[1].Serial));
     }
 
     // --- [HISTORY_BINDING]
 
     [Fact]
-    public async Task HistoryBindingCommitsUndoesRedoesRestoresAndRevertsInApplicationScope() {
-        int current = 1;
-        Preference<int> pref = Preference.Property(() => current, value => current = value);
+    public async Task HistoryBindingCommitsUndoesRedoesAndRevertsInApplicationScope() {
+        Atom<int> current = Atom(1);
+        Preference<int> pref = Preference.Property(() => current.Value, value => ignore(current.Swap(_ => value)));
         ValueBinding binding = ValueBinding.Of("box", 1, pref);
         BindingGroup group = new([binding]);
         Atom<HashMap<Guid, ValueHistory>> registry = Atom(HashMap<Guid, ValueHistory>());
@@ -146,21 +145,21 @@ public sealed class ValueSetsAndHistoryTests {
         HistoryBinding history = new(Guid.NewGuid(), "Box", group, new HistoryScope.ApplicationScope(registry), new HistoryLimits(8, Duration.FromSeconds(2)), clock);
 
         ValueDiff first = await history.Commit(ValueSet.Fields("box", 5), []).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(5, current);
-        Assert.False(first.Changes.IsEmpty);
+        Assert.Equal(5, current.Value);
+        Assert.Equal(ValueSet.Fields("box", 1).Diff(ValueSet.Fields("box", 5)), first);
 
         clock.Advance(TimeSpan.FromSeconds(5));
         _ = await history.Commit(ValueSet.Fields("box", 9), []).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(9, current);
+        Assert.Equal(9, current.Value);
 
         _ = await history.Undo.RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(5, current);
+        Assert.Equal(5, current.Value);
 
         _ = await history.Redo.RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(9, current);
+        Assert.Equal(9, current.Value);
 
         _ = await history.Revert(new EntryKey("box", [])).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(5, current);
+        Assert.Equal(5, current.Value);
 
         await history.Clear.RunAsync(TestContext.Current.CancellationToken);
         ValueHistory cleared = await history.History.RunAsync(TestContext.Current.CancellationToken);

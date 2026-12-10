@@ -1,0 +1,20 @@
+{
+    "name": "@rasm/test-claude-harness",
+    "private": true,
+    "description": "@rasm/claude-harness lifecycle, host adapters and session contracts against synthetic hosts",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/claude-harness": "workspace:*",
+        "@rasm/shell": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "sh-syntax": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

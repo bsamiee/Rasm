@@ -1,12 +1,11 @@
-use core::f64::consts::FRAC_PI_4;
 use core::range::RangeInclusive;
 
 use approx::assert_abs_diff_eq;
 use bounded_integer::BoundedU32;
-use nalgebra::{DMatrix, DVector, Isometry3, Point3, UnitQuaternion, Vector3};
+use nalgebra::{DMatrix, Isometry3, Point3, UnitQuaternion, Vector3};
 use nlopt::Algorithm;
 use nonempty_collections::NEBTreeMap;
-use rasm_form_finding::{Goal, Measure, Network, Node, densities, optima};
+use rasm_form_finding::{Goal, Measure, Network, Node, optima};
 use rasm_optimization::{Optimizer, Settings};
 use rasm_stats::Bounds;
 use rstest::rstest;
@@ -34,8 +33,8 @@ fn lbfgs_settings() -> Result<Settings<'static>, Failure> {
         optimizer: Optimizer {
             algorithm: Algorithm::Lbfgs,
             maxeval: BoundedU32::const_new::<400>(),
-            ftol_abs: Some(StrictlyPositiveFinite::try_from(1e-14)?),
-            xtol_rel: Some(StrictlyPositiveFinite::try_from(1e-12)?),
+            ftol_abs: Some(StrictlyPositiveFinite::try_from(1.0e-14)?),
+            xtol_rel: Some(StrictlyPositiveFinite::try_from(1.0e-12)?),
             ..
         },
         seed: 7,
@@ -43,108 +42,126 @@ fn lbfgs_settings() -> Result<Settings<'static>, Failure> {
     })
 }
 
-fn cobyla_settings() -> Result<Settings<'static>, Failure> {
-    Ok(Settings {
-        optimizer: Optimizer {
-            algorithm: Algorithm::Cobyla,
-            maxeval: BoundedU32::const_new::<4_000>(),
-            ftol_abs: Some(StrictlyPositiveFinite::try_from(1e-12)?),
-            xtol_rel: Some(StrictlyPositiveFinite::try_from(1e-10)?),
-            ..
-        },
-        seed: 7,
-        ..
-    })
+fn reference_geometry(left: f64, right: f64) -> (Point3<f64>, [f64; 4], [f64; 4]) {
+    let total = 2.0 * (left + right);
+    let center = Point3::new((right - left).mul_add(2.0, 0.4) / total, -0.2 / total, -3.0 / total);
+    let lengths = [
+        (center.x + 1.0).hypot(center.y + 1.0).hypot(center.z),
+        (center.x - 1.0).hypot(center.y + 1.0).hypot(center.z),
+        (center.x - 1.0).hypot(center.y - 1.0).hypot(center.z),
+        (center.x + 1.0).hypot(center.y - 1.0).hypot(center.z),
+    ];
+    let forces = [left * lengths[0], right * lengths[1], right * lengths[2], left * lengths[3]];
+    (center, lengths, forces)
 }
 
-fn measure_value(form: &rasm_form_finding::Form, goal: Goal) -> f64 {
-    let residual = match goal.measure {
-        Measure::Position { node, target } => (form.positions[node] - target).norm(),
-        Measure::Plane { node, plane } => plane.inverse_transform_point(&form.positions[node]).z,
-        Measure::Length { edge, target } => form.lengths[edge] - target,
-        Measure::Force { edge, target } => form.forces[edge] - target,
-    };
-    goal.weight * residual * residual
+fn reference_cost(left: f64, right: f64, goals: &[Goal]) -> f64 {
+    let (center, lengths, forces) = reference_geometry(left, right);
+    goals
+        .iter()
+        .map(|goal| {
+            let squared = match goal.measure {
+                Measure::Position { target, .. } => (center - target).norm_squared(),
+                Measure::Plane { plane, .. } => (center.coords - plane.translation.vector).dot(&(plane.rotation * Vector3::z())).powi(2),
+                Measure::Length { edge, target } => (lengths[edge] - target).powi(2),
+                Measure::Force { edge, target } => (forces[edge] - target).powi(2),
+            };
+            goal.weight * squared
+        })
+        .sum()
+}
+
+fn displaced_plane(offset: f64) -> Isometry3<f64> {
+    let rotation = UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 0.4);
+    let translation = Vector3::new(0.05, -0.025, -0.375) + rotation * Vector3::z() * offset;
+    Isometry3::from_parts(translation.into(), rotation)
 }
 
 #[rstest]
-#[case::position(0)]
-#[case::plane(1)]
-#[case::length(2)]
-#[case::force(3)]
-fn inverse_form_finding_recovers_exact_target_for_every_measure(#[case] mode: usize) -> Result<(), Failure> {
+#[case::position([
+    Goal { weight: 2.0, measure: Measure::Position { node: 4, target: Point3::new(-0.05, -0.075, -0.575) } },
+    Goal { weight: 1.0, measure: Measure::Position { node: 4, target: Point3::new(0.25, 0.075, 0.025) } },
+], 0.315)]
+#[case::plane([
+    Goal { weight: 2.0, measure: Measure::Plane { node: 4, plane: displaced_plane(-0.1) } },
+    Goal { weight: 1.0, measure: Measure::Plane { node: 4, plane: displaced_plane(0.2) } },
+], 0.06)]
+#[case::length([
+    Goal { weight: 2.0, measure: Measure::Length { edge: 0, target: 2.19375_f64.sqrt() - 0.1 } },
+    Goal { weight: 1.0, measure: Measure::Length { edge: 0, target: 2.19375_f64.sqrt() + 0.2 } },
+], 0.06)]
+#[case::force([
+    Goal { weight: 2.0, measure: Measure::Force { edge: 0, target: 2.0_f64.mul_add(2.19375_f64.sqrt(), -0.2) } },
+    Goal { weight: 1.0, measure: Measure::Force { edge: 0, target: 2.0_f64.mul_add(2.19375_f64.sqrt(), 0.4) } },
+], 0.24)]
+fn every_measure_recovers_known_density_and_is_stationary_at_nonzero_residual(#[case] goals: [Goal; 2], #[case] expected_cost: f64) -> Result<(), Failure> {
     let network = tent_network()?;
-    let target_q = DVector::from_vec(vec![2.2, 3.1, 2.2, 3.1]);
-    let target_form = densities::equilibrium(&network, target_q.as_view())?;
-    let tilted = Isometry3::from_parts(target_form.positions[4].coords.into(), UnitQuaternion::from_axis_angle(&Vector3::x_axis(), FRAC_PI_4));
-    let goals: Vec<Goal> = match mode {
-        0 => vec![Goal { weight: 2.0, measure: Measure::Position { node: 4, target: target_form.positions[4] } }],
-        1 => vec![Goal { weight: 2.0, measure: Measure::Plane { node: 4, plane: tilted } }],
-        2 => vec![
-            Goal { weight: 1.5, measure: Measure::Length { edge: 0, target: target_form.lengths[0] } },
-            Goal { weight: 1.5, measure: Measure::Length { edge: 1, target: target_form.lengths[1] } },
-        ],
-        _ => vec![
-            Goal { weight: 1.0, measure: Measure::Force { edge: 0, target: target_form.forces[0] } },
-            Goal { weight: 1.0, measure: Measure::Force { edge: 1, target: target_form.forces[1] } },
-        ],
-    };
     let bounds = Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?;
-    let mut space = NEBTreeMap::new("first", bounds);
-    space.insert("second", bounds);
-    let starts = DMatrix::from_column_slice(2, 2, &[1.0, 1.2, 4.5, 5.0]);
-    let outcomes = optima(&network, &goals, &space, &["first", "second", "first", "second"], starts.as_view(), &lbfgs_settings()?)?;
-    assert_eq!(outcomes.len(), 2, "one result per starting column");
+    let space = NEBTreeMap::new("all", bounds);
+    let starts = DMatrix::from_row_slice(1, 2, &[1.0, 4.5]);
+    let outcomes = optima(&network, &goals, &space, &["all"; 4], starts.as_view(), &lbfgs_settings()?)?;
+    assert_eq!(outcomes.len(), 2);
     for outcome in outcomes {
         let optimum = outcome?;
-        assert_abs_diff_eq!(optimum.solution.objective, 0.0, epsilon = 1e-11);
-        let recomputed: f64 = goals.iter().map(|&goal| measure_value(&optimum.form, goal)).sum();
-        assert_abs_diff_eq!(recomputed, optimum.solution.objective, epsilon = 1e-12);
+        let density = optimum.solution.point[0];
+        assert_abs_diff_eq!(density, 2.0, epsilon = 1.0e-6);
+        assert_abs_diff_eq!(optimum.solution.objective, expected_cost, epsilon = 1.0e-12);
+        assert_abs_diff_eq!(reference_cost(density, density, &goals), optimum.solution.objective, epsilon = 1.0e-12);
+        let step = 1.0e-6;
+        let slope = (reference_cost(density + step, density + step, &goals) - reference_cost(density - step, density - step, &goals)) / (2.0 * step);
+        assert_abs_diff_eq!(slope, 0.0, epsilon = 1.0e-7);
+        let center = Point3::new(0.05, -0.025, -0.375);
+        assert_abs_diff_eq!(optimum.form.positions[4].coords.as_slice(), center.coords.as_slice(), epsilon = 1.0e-6);
     }
     Ok(())
 }
 
 #[test]
-fn adjoint_gradient_optimum_agrees_with_derivative_free_solver_and_finite_differences() -> Result<(), Failure> {
+fn grouped_adjoint_recovers_two_independent_densities_from_mixed_measures() -> Result<(), Failure> {
     let network = tent_network()?;
-    let tilted = Isometry3::from_parts(Vector3::new(0.1, -0.1, -0.35).into(), UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 0.4));
+    let (center, lengths, forces) = reference_geometry(2.2, 3.1);
+    let plane = Isometry3::from_parts(center.coords.into(), UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 0.4));
     let goals = [
-        Goal { weight: 3.0, measure: Measure::Position { node: 4, target: Point3::new(0.15, -0.1, -0.32) } },
-        Goal { weight: 2.0, measure: Measure::Plane { node: 4, plane: tilted } },
-        Goal { weight: 1.5, measure: Measure::Length { edge: 0, target: 1.5 } },
-        Goal { weight: 0.5, measure: Measure::Force { edge: 1, target: 3.6 } },
+        Goal { weight: 3.0, measure: Measure::Position { node: 4, target: center } },
+        Goal { weight: 2.0, measure: Measure::Plane { node: 4, plane } },
+        Goal { weight: 1.5, measure: Measure::Length { edge: 0, target: lengths[0] } },
+        Goal { weight: 0.5, measure: Measure::Force { edge: 1, target: forces[1] } },
     ];
-    let bounds = Bounds::try_new(RangeInclusive { start: 0.1, last: 10.0 })?;
-    let mut space = NEBTreeMap::new("first", bounds);
-    space.insert("second", bounds);
-    let starts = DMatrix::from_column_slice(2, 1, &[1.5, 1.5]);
-    let grad_opt = optima(&network, &goals, &space, &["first", "second", "first", "second"], starts.as_view(), &lbfgs_settings()?)?
-        .into_iter()
-        .next()
-        .ok_or(Failure::Missing("lbfgs optimum"))??;
-    let free_opt = optima(&network, &goals, &space, &["first", "second", "first", "second"], starts.as_view(), &cobyla_settings()?)?
-        .into_iter()
-        .next()
-        .ok_or(Failure::Missing("cobyla optimum"))??;
+    let bounds = Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?;
+    let mut space = NEBTreeMap::new("left", bounds);
+    space.insert("right", bounds);
+    let starts = DMatrix::from_column_slice(2, 1, &[1.5, 4.5]);
+    let optimum = optima(&network, &goals, &space, &["left", "right", "right", "left"], starts.as_view(), &lbfgs_settings()?)?.into_iter().next().ok_or(Failure::Missing("grouped optimum"))??;
+    let (left, right) = (optimum.solution.point[0], optimum.solution.point[1]);
+    assert_abs_diff_eq!(left, 2.2, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(right, 3.1, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(optimum.solution.objective, 0.0, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(optimum.form.positions[4].coords.as_slice(), center.coords.as_slice(), epsilon = 1.0e-6);
+    assert_abs_diff_eq!(optimum.form.lengths.as_slice(), lengths.as_slice(), epsilon = 1.0e-6);
+    assert_abs_diff_eq!(optimum.form.forces.as_slice(), forces.as_slice(), epsilon = 1.0e-6);
+    let step = 1.0e-6;
+    let left_slope = (reference_cost(left + step, right, &goals) - reference_cost(left - step, right, &goals)) / (2.0 * step);
+    let right_slope = (reference_cost(left, right + step, &goals) - reference_cost(left, right - step, &goals)) / (2.0 * step);
+    assert_abs_diff_eq!(left_slope, 0.0, epsilon = 1.0e-7);
+    assert_abs_diff_eq!(right_slope, 0.0, epsilon = 1.0e-7);
+    Ok(())
+}
 
-    assert!(grad_opt.solution.objective > 1e-4, "problem has non-zero residual so stationarity tests exact adjoint");
-    assert!(
-        (0.2..9.0).contains(&grad_opt.solution.point[0]) && (0.2..9.0).contains(&grad_opt.solution.point[1]),
-        "optimum lies strictly inside bounds: {:?}",
-        grad_opt.solution.point
-    );
-    assert_abs_diff_eq!(grad_opt.solution.objective, free_opt.solution.objective, epsilon = 1e-7);
-    assert_abs_diff_eq!(grad_opt.solution.point[0], free_opt.solution.point[0], epsilon = 1e-4);
-    assert_abs_diff_eq!(grad_opt.solution.point[1], free_opt.solution.point[1], epsilon = 1e-4);
-
-    let eval_at = |first: f64, second: f64| -> Result<f64, Failure> {
-        let form = densities::equilibrium(&network, DVector::from_vec(vec![first, second, first, second]).as_view())?;
-        Ok(goals.iter().map(|&goal| measure_value(&form, goal)).sum())
-    };
-    let (first, second, step) = (grad_opt.solution.point[0], grad_opt.solution.point[1], 1e-6);
-    let first_slope = (eval_at(first + step, second)? - eval_at(first - step, second)?) / (2.0 * step);
-    let second_slope = (eval_at(first, second + step)? - eval_at(first, second - step)?) / (2.0 * step);
-    assert_abs_diff_eq!(first_slope, 0.0, epsilon = 1e-5);
-    assert_abs_diff_eq!(second_slope, 0.0, epsilon = 1e-5);
+#[test]
+fn collapsed_edge_goals_have_zero_directional_derivative() -> Result<(), Failure> {
+    let network =
+        Network::new(vec![Node::Support(Point3::origin()), Node::Support(Point3::origin()), Node::Free { position: Point3::origin(), load: Vector3::new(0.0, 0.0, -1.0) }], vec![[0, 1], [0, 2]])?;
+    let goals = [
+        Goal { weight: 1.0, measure: Measure::Position { node: 2, target: Point3::new(0.0, 0.0, -0.5) } },
+        Goal { weight: 1.0, measure: Measure::Length { edge: 0, target: 1.0 } },
+        Goal { weight: 1.0, measure: Measure::Force { edge: 0, target: 2.0 } },
+    ];
+    let space = NEBTreeMap::new("all", Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?);
+    let starts = DMatrix::from_element(1, 1, 1.0);
+    let optimum = optima(&network, &goals, &space, &["all"; 2], starts.as_view(), &lbfgs_settings()?)?.into_iter().next().ok_or(Failure::Missing("collapsed-edge optimum"))??;
+    assert_abs_diff_eq!(optimum.solution.point[0], 2.0, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(optimum.solution.objective, 5.0, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(optimum.form.lengths[0], 0.0, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(optimum.form.forces[0], 0.0, epsilon = 1.0e-12);
     Ok(())
 }

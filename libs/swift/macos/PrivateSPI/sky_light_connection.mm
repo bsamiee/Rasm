@@ -76,8 +76,9 @@ rasm_raw_sls_new_window(std::int32_t connection, std::int32_t backing_type, floa
                                                                     std::int32_t not_used,
                                                                     std::int32_t flags,
                                                                     const CGAffineTransform* transform) __asm__("_SLSTransactionSetWindowTransform") __attribute__((weak_import));
-[[gnu::nothrow]] void rasm_raw_sls_transaction_order_window(rasm_sls_transaction transaction, std::uint32_t window_id, std::int32_t mode, std::uint32_t relative_window_id)
-    __asm__("_SLSTransactionOrderWindow") __attribute__((weak_import));
+[[gnu::nothrow]] void
+rasm_raw_sls_transaction_order_window(rasm_sls_transaction transaction, std::uint32_t window_id, std::int32_t mode, std::uint32_t relative_window_id) __asm__("_SLSTransactionOrderWindow")
+    __attribute__((weak_import));
 [[gnu::nothrow]] void rasm_raw_sls_transaction_set_window_shape(rasm_sls_transaction transaction, std::uint32_t window_id, CFTypeRef region) __asm__("_SLSTransactionSetWindowShape")
     __attribute__((weak_import));
 [[gnu::nothrow]] void rasm_raw_sls_transaction_set_window_corner_radius(rasm_sls_transaction transaction, std::uint32_t window_id, double radius) __asm__("_SLSTransactionSetWindowCornerRadius")
@@ -98,7 +99,6 @@ rasm_raw_sls_new_window(std::int32_t connection, std::int32_t backing_type, floa
 [[gnu::nothrow]] void rasm_raw_sl_event_set_window_location(CGEventRef event, CGPoint location) __asm__("_SLEventSetWindowLocation") __attribute__((weak_import));
 [[gnu::nothrow]] const Rasm_sls_event_record* _Nullable rasm_raw_sl_event_record_pointer(CGEventRef event) __asm__("_SLEventRecordPointer") __attribute__((weak_import));
 [[gnu::nothrow]] void rasm_raw_sl_event_set_authentication_message(CGEventRef event, SLSEventAuthenticationMessage* message) __asm__("_SLEventSetAuthenticationMessage") __attribute__((weak_import));
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -262,13 +262,10 @@ extern "C" std::int32_t rasm_sls_window_notifications_request(const std::int32_t
     if (count > static_cast<std::size_t>(INT_MAX)) {
         return static_cast<std::int32_t>(kCGErrorIllegalArgument);
     }
-    return rasm::private_spi::invoke_weak<&rasm_raw_sls_request_notifications_for_windows>(
-        static_cast<std::int32_t>(kCGErrorNotImplemented), connection, window_ids, static_cast<std::int32_t>(count));
+    return rasm::private_spi::invoke_weak<&rasm_raw_sls_request_notifications_for_windows>(static_cast<std::int32_t>(kCGErrorNotImplemented), connection, window_ids, static_cast<std::int32_t>(count));
 }
 
-extern "C" void rasm_sls_event_window_location_set(const CGEventRef event, const CGPoint location) noexcept {
-    rasm::private_spi::invoke_weak<&rasm_raw_sl_event_set_window_location>(event, location);
-}
+extern "C" void rasm_sls_event_window_location_set(const CGEventRef event, const CGPoint location) noexcept { rasm::private_spi::invoke_weak<&rasm_raw_sl_event_set_window_location>(event, location); }
 
 extern "C" bool rasm_sls_event_authenticate(const CGEventRef event, const std::int32_t pid, const std::uint32_t version) noexcept {
     return rasm::private_spi::contain(false, [&] {

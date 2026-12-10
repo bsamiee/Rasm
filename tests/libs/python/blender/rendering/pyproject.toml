@@ -14,7 +14,7 @@ dependencies = [
     "pytest",                # Fixtures, parameters, and raised refusals
     "rasm-records",          # Faults returned from failed notice delivery
     "rasm-rendering",        # Render notices and publishing
-    "rasm-testing[hosting]", # HTTP server a test hosts, its answers, the requests it received, and the exception a refused outcome raises
+    "rasm-testing[hosting,ocio]", # HTTP server a test hosts, its answers, the requests it received, and the exception a refused outcome raises
 
     # --- [PROTOCOL]
 

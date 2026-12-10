@@ -8,17 +8,14 @@
     },
     "devDependencies": {
         "@axe-core/playwright": "catalog:",
-        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@playwright/test": "catalog:",
         "@rasm/object-storage": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
-        "@types/selenium-webdriver": "catalog:",
         "effect": "catalog:",
         "miniflare": "catalog:",
-        "selenium-webdriver": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },

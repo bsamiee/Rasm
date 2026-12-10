@@ -1,4 +1,4 @@
-import Foundation
+internal import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,34 +45,16 @@ private struct FiniteEncoder: Encoder {
     }
 }
 
-private struct FiniteKeyedContainer<Key: CodingKey>: KeyedEncodingContainerProtocol {
+private struct FiniteKeyedContainer<Key: CodingKey>: KeyedEncodingProxy {
     var base: KeyedEncodingContainer<Key>
 
-    var codingPath: [any CodingKey] { base.codingPath }
-
-    mutating func encodeNil(forKey key: Key) throws { try base.encodeNil(forKey: key) }
-    mutating func encode(_ value: Bool, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: String, forKey key: Key) throws { try base.encode(value, forKey: key) }
     mutating func encode(_ value: Double, forKey key: Key) throws { try base.encode(sanitized(value), forKey: key) }
     mutating func encode(_ value: Float, forKey key: Key) throws { try base.encode(sanitized(value), forKey: key) }
-    mutating func encode(_ value: Int, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: Int8, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: Int16, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: Int32, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: Int64, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: Int128, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: UInt, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: UInt8, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: UInt16, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: UInt32, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: UInt64, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: UInt128, forKey key: Key) throws { try base.encode(value, forKey: key) }
 
     mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws {
-        if isDirectValue(value) {
-            try base.encode(value, forKey: key)
-        } else {
-            try base.encode(FiniteFloatEncoder(value), forKey: key)
+        switch value {
+            case _ where isDirectValue(value): try base.encode(value, forKey: key)
+            default: try base.encode(FiniteFloatEncoder(value), forKey: key)
         }
     }
 
@@ -88,45 +70,25 @@ private struct FiniteKeyedContainer<Key: CodingKey>: KeyedEncodingContainerProto
     mutating func superEncoder(forKey key: Key) -> any Encoder { FiniteEncoder(base: base.superEncoder(forKey: key)) }
 }
 
-private protocol FiniteScalarContainer {
-    mutating func writeNil() throws
-    mutating func writeDirect<T: Encodable>(_ value: T) throws
-}
-
-extension FiniteScalarContainer {
-    mutating func encodeNil() throws { try writeNil() }
-    mutating func encode(_ value: Bool) throws { try writeDirect(value) }
-    mutating func encode(_ value: String) throws { try writeDirect(value) }
-    mutating func encode(_ value: Double) throws { try writeDirect(sanitized(value)) }
-    mutating func encode(_ value: Float) throws { try writeDirect(sanitized(value)) }
-    mutating func encode(_ value: Int) throws { try writeDirect(value) }
-    mutating func encode(_ value: Int8) throws { try writeDirect(value) }
-    mutating func encode(_ value: Int16) throws { try writeDirect(value) }
-    mutating func encode(_ value: Int32) throws { try writeDirect(value) }
-    mutating func encode(_ value: Int64) throws { try writeDirect(value) }
-    mutating func encode(_ value: UInt) throws { try writeDirect(value) }
-    mutating func encode(_ value: UInt8) throws { try writeDirect(value) }
-    mutating func encode(_ value: UInt16) throws { try writeDirect(value) }
-    mutating func encode(_ value: UInt32) throws { try writeDirect(value) }
-    mutating func encode(_ value: UInt64) throws { try writeDirect(value) }
-
-    mutating func encode<T: Encodable>(_ value: T) throws {
-        if isDirectValue(value) {
-            try writeDirect(value)
-        } else {
-            try writeDirect(FiniteFloatEncoder(value))
-        }
-    }
-}
-
-private struct FiniteUnkeyedContainer: UnkeyedEncodingContainer, FiniteScalarContainer {
+private struct FiniteUnkeyedContainer: UnkeyedEncodingContainer, UniformScalarEncodingContainer {
     var base: any UnkeyedEncodingContainer
 
     var codingPath: [any CodingKey] { base.codingPath }
     var count: Int { base.count }
 
     mutating func writeNil() throws { try base.encodeNil() }
-    mutating func writeDirect<T: Encodable>(_ value: T) throws { try base.encode(value) }
+    mutating func writeValue<T: Encodable>(_ value: T) throws { try base.encode(value) }
+    mutating func encode(_ value: Double) throws { try base.encode(sanitized(value)) }
+    mutating func encode(_ value: Float) throws { try base.encode(sanitized(value)) }
+    mutating func encode(_ value: Int128) throws { try base.encode(value) }
+    mutating func encode(_ value: UInt128) throws { try base.encode(value) }
+
+    mutating func encode<T: Encodable>(_ value: T) throws {
+        switch value {
+            case _ where isDirectValue(value): try base.encode(value)
+            default: try base.encode(FiniteFloatEncoder(value))
+        }
+    }
 
     mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> {
         KeyedEncodingContainer(FiniteKeyedContainer<NestedKey>(base: base.nestedContainer(keyedBy: keyType)))
@@ -139,13 +101,24 @@ private struct FiniteUnkeyedContainer: UnkeyedEncodingContainer, FiniteScalarCon
     mutating func superEncoder() -> any Encoder { FiniteEncoder(base: base.superEncoder()) }
 }
 
-private struct FiniteSingleContainer: SingleValueEncodingContainer, FiniteScalarContainer {
+private struct FiniteSingleContainer: SingleValueEncodingContainer, UniformScalarEncodingContainer {
     var base: any SingleValueEncodingContainer
 
     var codingPath: [any CodingKey] { base.codingPath }
 
     mutating func writeNil() throws { try base.encodeNil() }
-    mutating func writeDirect<T: Encodable>(_ value: T) throws { try base.encode(value) }
+    mutating func writeValue<T: Encodable>(_ value: T) throws { try base.encode(value) }
+    mutating func encode(_ value: Double) throws { try base.encode(sanitized(value)) }
+    mutating func encode(_ value: Float) throws { try base.encode(sanitized(value)) }
+    mutating func encode(_ value: Int128) throws { try base.encode(value) }
+    mutating func encode(_ value: UInt128) throws { try base.encode(value) }
+
+    mutating func encode<T: Encodable>(_ value: T) throws {
+        switch value {
+            case _ where isDirectValue(value): try base.encode(value)
+            default: try base.encode(FiniteFloatEncoder(value))
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

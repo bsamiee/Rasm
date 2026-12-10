@@ -1,0 +1,128 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "cwd": {
+            "type": "string"
+        },
+        "uvArgs": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Locked uv run prefix arguments up to pytest",
+            "items": [
+                {
+                    "type": "string",
+                    "minLength": 1
+                }
+            ],
+            "additionalItems": {
+                "type": "string",
+                "minLength": 1
+            }
+        },
+        "targets": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Target directories relative to cwd holding benchmark suites",
+            "items": [
+                {
+                    "type": "string",
+                    "minLength": 1
+                }
+            ],
+            "additionalItems": {
+                "type": "string",
+                "minLength": 1
+            }
+        },
+        "cacheDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Pytest cache directory relative to the workspace root"
+        },
+        "timeoutPlugin": {
+            "type": "boolean"
+        },
+        "dryRun": {
+            "type": "boolean",
+            "description": "Default from NX_DRY_RUN"
+        },
+        "env": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string"
+            },
+            "description": "Environment variables supplied to the commands"
+        },
+        "outputDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root where pytest-benchmark JSON output is written"
+        },
+        "baselinesDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root holding committed baseline JSON files"
+        },
+        "suite": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Baseline suite name, defaulting to the Nx project name"
+        },
+        "mode": {
+            "type": "string",
+            "enum": ["bench", "smoke", "memory"]
+        },
+        "ledgerPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional TSV ledger file relative to the workspace root recording benchmark comparisons"
+        },
+        "alpha": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+        },
+        "minDeltaRatio": {
+            "type": "number",
+            "minimum": 0
+        },
+        "noiseFloorNs": {
+            "type": "number",
+            "minimum": 0
+        },
+        "tailRatio": {
+            "type": "number",
+            "minimum": 0
+        },
+        "allocTolerance": {
+            "type": "number",
+            "minimum": 0
+        },
+        "allocToleranceBytes": {
+            "type": "number",
+            "minimum": 0
+        },
+        "updateBaseline": {
+            "type": "boolean"
+        },
+        "forceBaselineReset": {
+            "type": "boolean"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["uvArgs", "targets", "outputDir"],
+    "additionalProperties": true,
+    "description": "Runs pytest-benchmark with raw sample export, deterministic thread pinning, memory and smoke modes, and statistical floor-guard gating"
+}

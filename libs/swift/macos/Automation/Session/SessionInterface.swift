@@ -306,7 +306,7 @@ extension ApplicationSession {
         let front: String? = {
             guard !instance.isActive else { return nil }
             do throws(AutomationError) {
-                return try ProcessSerial.frontProcess().flatMap { pid in ServerConnection.processDisplayName(of: pid) }
+                return try AutomationError.mapping { try ProcessSerial.frontProcess() }.flatMap { pid in ServerConnection.processDisplayName(of: pid) }
             } catch {
                 send(.failure(error))
                 return nil
@@ -368,7 +368,7 @@ extension ApplicationSession {
                 let catalog = WindowCatalog(connection: connection)
                 let records = catalog.allWindows(options: [.spaces])
                 let draggingFrame = read.windows.first { row in row.layer == DesktopCursor.draggingWindowLevel && row.onScreen }?.frame
-                let desktopCursor = instance.isActive ? CursorController(connection: connection).currentCursor(windows: records) : nil
+                let desktopCursor = instance.isActive ? await CursorController(connection: connection).currentCursor(windows: records) : nil
                 let pointer = InterfaceTree.Pointer(desktopCursor: desktopCursor, draggingFrame: draggingFrame)
                 return InterfaceTree(sequence: tree.sequence, containers: fresh + held, located: tree.located, pointer: pointer)
             case .container(let ref):

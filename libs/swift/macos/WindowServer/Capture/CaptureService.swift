@@ -1,13 +1,14 @@
+internal import CasePathsCore
 public import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
+internal import CoreImage.CIFilterBuiltins
 @unsafe @preconcurrency internal import CoreMedia
 @unsafe @preconcurrency internal import CoreVideo
 internal import Foundation
 public import Imaging
 @unsafe @preconcurrency public import IOSurface
 @unsafe @preconcurrency internal import Metal
-internal import PrivateSPI.SkyLightSession
-internal import PrivateSPI.WindowOverlay
+internal import PrivateSPI.WindowCapture
 @unsafe @preconcurrency public import ScreenCaptureKit
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,12 +30,16 @@ public struct WindowCaptureOptions: OptionSet, Hashable, Sendable {
     public static let ignoreGlobalClipShape = Self(rawValue: 1 << 11)
 
     fileprivate var spi: SLSWindowCaptureOptions {
-        var options = SLSWindowCaptureOptions()
-        if contains(.bestResolution) { options.insert(.bestResolution) }
-        if contains(.ignoreGlobalClipShape) { options.insert(.ignoreGlobalClipShape) }
-        return options
+        SLSWindowCaptureOptions(rawValue: rawValue)
     }
 }
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private let cgImageCachingTransient: UInt32 = 2
+private let fallbackCIContext = CIContext(options: [.cacheIntermediates: false])
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 public struct CapturePolicy: Equatable, Sendable {
     // --- [PROPERTIES]
@@ -66,14 +71,43 @@ public struct CapturePolicy: Equatable, Sendable {
     }
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+public struct CaptureRequestOptions: Sendable {
+    // --- [PROPERTIES]
+
+    public let sourceRect: CGRect?
+    public let longestSide: Int?
+    public let ignoreShadows: Bool
+    public let fallbackDisplays: [SCDisplay]
+
+    // --- [CONSTANTS]
+
+    public static let `default` = Self()
+
+    // --- [INITIALIZATION]
+
+    public init(
+        sourceRect: CGRect? = nil,
+        longestSide: Int? = nil,
+        ignoreShadows: Bool = true,
+        fallbackDisplays: [SCDisplay] = [],
+    ) {
+        self.sourceRect = sourceRect
+        self.longestSide = longestSide
+        self.ignoreShadows = ignoreShadows
+        self.fallbackDisplays = fallbackDisplays
+    }
+}
 
 public struct CapturedWindowFrame: Sendable {
+    // --- [PROPERTIES]
+
     public let windowID: CGWindowID
     public let image: CGImage
     public let capturedBounds: CGRect
     public let childWindowIDs: [CGWindowID]
     public let surface: IOSurfaceRef?
+
+    // --- [INITIALIZATION]
 
     public init(
         windowID: CGWindowID,
@@ -89,15 +123,17 @@ public struct CapturedWindowFrame: Sendable {
         self.surface = surface
     }
 
+    // --- [TEXTURES]
+
     public func makeTexture(using queue: ImagingQueue, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {
         if let surface {
-            do {
+            do throws(ImagingError) {
                 return try queue.makeTexture(from: surface, pixelFormat: pixelFormat)
             } catch {
                 throw WindowServerError(subject: "window \(windowID) texture", reason: .foundation(error as NSError))
             }
         }
-        do {
+        do throws(ImagingError) {
             let texture = try queue.makeTexture(
                 width: max(1, image.width),
                 height: max(1, image.height),
@@ -112,34 +148,77 @@ public struct CapturedWindowFrame: Sendable {
     }
 }
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+public struct StreamedWindowFrame: Sendable {
+    // --- [PROPERTIES]
 
-private let cgImageCachingTransient: UInt32 = 2
+    public let windowID: CGWindowID
+    public let capturedBounds: CGRect
+    public let surface: IOSurfaceRef
+
+    // --- [INITIALIZATION]
+
+    public init(
+        windowID: CGWindowID,
+        capturedBounds: CGRect,
+        surface: IOSurfaceRef,
+    ) {
+        self.windowID = windowID
+        self.capturedBounds = capturedBounds
+        self.surface = surface
+    }
+
+    // --- [PROJECTIONS]
+
+    public func makeTexture(using queue: ImagingQueue, pixelFormat: MTLPixelFormat? = nil) throws(WindowServerError) -> any MTLTexture {
+        do throws(ImagingError) {
+            return try queue.makeTexture(from: surface, pixelFormat: pixelFormat)
+        } catch {
+            throw WindowServerError(subject: "window \(windowID) stream texture", reason: .foundation(error as NSError))
+        }
+    }
+
+    public func makeCGImage(using queue: ImagingQueue) -> CGImage? {
+        let ciImage = CIImage(ioSurface: surface)
+        guard let cgImage = try? queue.createCGImage(from: ciImage) else { return nil }
+        rasm_window_image_caching_flags_set(cgImage, cgImageCachingTransient)
+        return cgImage
+    }
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package struct WindowCaptureSource: Sendable {
     package var captureBackingStore: @Sendable ([CGWindowID], WindowCaptureOptions, Int32) -> [CGImage]
-    package var captureViaScreenCaptureKit: @Sendable (CGWindowID, CGRect?, Double) async throws(WindowServerError) -> CGImage
+    package var captureViaScreenCaptureKit: @Sendable (CGWindowID, CGRect?, Double, CaptureRequestOptions) async throws(WindowServerError) -> CGImage
+    package var captureScreenshot: @Sendable (SCContentFilter, SCScreenshotConfiguration, String) async throws(WindowServerError) -> CGImage
     package var markTransient: @Sendable (CGImage) -> Void
-    package var streamWindow: @Sendable (CGWindowID, SCStreamConfiguration, CIContext?) -> AsyncStream<CapturedWindowFrame>
+    package var streamWindow: @Sendable (CGWindowID, SCStreamConfiguration) -> AsyncStream<StreamedWindowFrame>
 
     package init(
         captureBackingStore: @escaping @Sendable ([CGWindowID], WindowCaptureOptions, Int32) -> [CGImage] = { _, _, _ in [] },
         captureViaScreenCaptureKit:
-            @escaping @Sendable (CGWindowID, CGRect?, Double) async throws(WindowServerError) -> CGImage = {
+            @escaping @Sendable (CGWindowID, CGRect?, Double, CaptureRequestOptions) async throws(WindowServerError) -> CGImage = {
                 windowID,
+                _,
                 _,
                 _ throws(WindowServerError) in
                 throw WindowServerError(subject: "window \(windowID)", reason: .absent)
             },
+        captureScreenshot:
+            @escaping @Sendable (SCContentFilter, SCScreenshotConfiguration, String) async throws(WindowServerError) -> CGImage = {
+                filter,
+                configuration,
+                subject async throws(WindowServerError) in
+                try await Self.liveCaptureScreenshot(contentFilter: filter, configuration: configuration, subject: subject)
+            },
         markTransient: @escaping @Sendable (CGImage) -> Void = { _ in },
-        streamWindow: @escaping @Sendable (CGWindowID, SCStreamConfiguration, CIContext?) -> AsyncStream<CapturedWindowFrame> = { _, _, _ in
+        streamWindow: @escaping @Sendable (CGWindowID, SCStreamConfiguration) -> AsyncStream<StreamedWindowFrame> = { _, _ in
             AsyncStream { continuation in continuation.finish() }
         },
     ) {
         self.captureBackingStore = captureBackingStore
         self.captureViaScreenCaptureKit = captureViaScreenCaptureKit
+        self.captureScreenshot = captureScreenshot
         self.markTransient = markTransient
         self.streamWindow = streamWindow
     }
@@ -147,28 +226,34 @@ package struct WindowCaptureSource: Sendable {
     package static let live = Self(
         captureBackingStore: { windowIDs, options, connectionID in
             guard !windowIDs.isEmpty else { return [] }
-            let rawImages = rasm_window_capture_backing_store_copy(connectionID, windowIDs.span, options.spi.rawValue)
+            let rawImages = rasm_window_capture_backing_store_copy(connectionID, windowIDs.span, options.spi)
             guard let list = rawImages as? [AnyObject] else { return [] }
             return list.compactMap { item in
                 unsafe CFGetTypeID(item) == CGImage.typeID ? unsafeDowncast(item, to: CGImage.self) : nil
             }
         },
-        captureViaScreenCaptureKit: { windowID, captureRect, scale async throws(WindowServerError) in
-            try await captureViaScreenCaptureKit(windowID: windowID, captureRect: captureRect, scale: scale)
+        captureViaScreenCaptureKit: { windowID, captureRect, scale, options async throws(WindowServerError) in
+            try await captureWindowViaScreenCaptureKit(
+                windowID: windowID,
+                captureRect: captureRect,
+                scale: scale,
+                options: options,
+            )
+        },
+        captureScreenshot: { filter, configuration, subject async throws(WindowServerError) in
+            try await liveCaptureScreenshot(contentFilter: filter, configuration: configuration, subject: subject)
         },
         markTransient: { image in
             rasm_window_image_caching_flags_set(image, cgImageCachingTransient)
         },
-        streamWindow: { windowID, configuration, ciContext in
-            let fallbackContext = ciContext ?? CIContext(options: [.cacheIntermediates: false])
-            return AsyncStream { continuation in
+        streamWindow: { windowID, configuration in
+            AsyncStream { continuation in
                 let (stopSignals, stopContinuation) = AsyncStream<Void>.makeStream()
                 let task = Task {
                     guard
                         let stream = await startCaptureStream(
                             windowID: windowID,
                             configuration: configuration,
-                            ciContext: fallbackContext,
                             continuation: continuation,
                         )
                     else {
@@ -188,36 +273,84 @@ package struct WindowCaptureSource: Sendable {
         },
     )
 
-    private static func captureViaScreenCaptureKit(
+    private static func captureWindowViaScreenCaptureKit(
         windowID: CGWindowID,
         captureRect: CGRect?,
         scale: Double,
+        options: CaptureRequestOptions,
     ) async throws(WindowServerError) -> CGImage {
-        do {
-            let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            guard let targetWindow = shareable.windows.first(where: { window in window.windowID == windowID }) else {
-                throw WindowServerError(subject: "window \(windowID)", reason: .absent)
-            }
-            let filter = SCContentFilter(desktopIndependentWindow: targetWindow)
-            let config = SCStreamConfiguration()
-            config.scalesToFit = false
-            config.width = max(1, Int(((captureRect?.width ?? targetWindow.frame.width) * scale).rounded()))
-            config.height = max(1, Int(((captureRect?.height ?? targetWindow.frame.height) * scale).rounded()))
-            config.showsCursor = false
-
-            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        } catch let error as WindowServerError {
-            throw error
-        } catch {
-            throw WindowServerError(subject: "SCScreenshotManager(\(windowID))", reason: .foundation(error as NSError))
+        let subject = "SCScreenshotManager(\(windowID))"
+        let shareable = try await runScreenCaptureKit(subject: subject) {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         }
+        guard let targetWindow = shareable.windows.first(where: { window in window.windowID == windowID }) else {
+            throw WindowServerError(subject: "window \(windowID)", reason: .absent)
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: targetWindow)
+        let targetBounds = options.sourceRect ?? captureRect ?? targetWindow.frame
+        let effectiveScale = scale > 0 ? CGFloat(scale) : CGFloat(filter.pointPixelScale)
+        let configuration = makeScreenshotConfiguration(
+            frame: targetBounds,
+            filter: filter,
+            scale: effectiveScale,
+            longestSide: options.longestSide,
+            ignoreShadows: options.ignoreShadows,
+            applySourceRect: options.sourceRect != nil,
+        )
+        return try await liveCaptureScreenshot(contentFilter: filter, configuration: configuration, subject: subject)
+    }
+
+    fileprivate static func liveCaptureScreenshot(
+        contentFilter filter: SCContentFilter,
+        configuration: SCScreenshotConfiguration,
+        subject: String,
+    ) async throws(WindowServerError) -> CGImage {
+        let output = try await runScreenCaptureKit(subject: subject) {
+            try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
+        }
+        guard let image = output.sdrImage ?? output.hdrImage else {
+            throw WindowServerError(subject: subject, reason: .absent)
+        }
+        return image
+    }
+
+    private static func runScreenCaptureKit<Value>(
+        subject: String,
+        _ work: () async throws -> Value,
+    ) async throws(WindowServerError) -> Value {
+        do {
+            return try await work()
+        } catch is CancellationError {
+            throw WindowServerError(subject: subject, reason: .cancelled)
+        } catch {
+            throw WindowServerError(subject: subject, reason: .foundation(error as NSError))
+        }
+    }
+
+    fileprivate static func makeScreenshotConfiguration(
+        frame: CGRect,
+        filter: SCContentFilter,
+        scale: CGFloat,
+        longestSide: Int?,
+        ignoreShadows: Bool,
+        applySourceRect: Bool,
+    ) -> SCScreenshotConfiguration {
+        let size = fittedPixelSize(for: frame, at: scale, longestSide: longestSide)
+        let configuration = SCScreenshotConfiguration()
+        configuration.showsCursor = false
+        configuration.ignoreShadows = ignoreShadows
+        configuration.width = size.width
+        configuration.height = size.height
+        if applySourceRect {
+            configuration.sourceRect = frame.offsetBy(dx: -filter.contentRect.minX, dy: -filter.contentRect.minY)
+        }
+        return configuration
     }
 
     private static func startCaptureStream(
         windowID: CGWindowID,
         configuration: SCStreamConfiguration,
-        ciContext: CIContext,
-        continuation: AsyncStream<CapturedWindowFrame>.Continuation,
+        continuation: AsyncStream<StreamedWindowFrame>.Continuation,
     ) async -> SCStream? {
         do {
             let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -228,7 +361,6 @@ package struct WindowCaptureSource: Sendable {
             let output = StreamSampleOutput(
                 windowID: windowID,
                 bounds: targetWindow.frame,
-                ciContext: ciContext,
                 continuation: continuation,
             )
             let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
@@ -284,7 +416,11 @@ public final class CaptureService: Sendable {
 
     // --- [CAPTURE]
 
-    public func captureWindow(_ windowID: CGWindowID, scale: Double = 2) async throws(WindowServerError) -> CapturedWindowFrame {
+    public func captureWindow(
+        _ windowID: CGWindowID,
+        scale: Double = 2,
+        options: CaptureRequestOptions = .default,
+    ) async throws(WindowServerError) -> CapturedWindowFrame {
         let windows = catalog.allWindows(options: [.spaces])
         let composite = Self.compositeRegion(for: windowID, in: windows, includeChildren: policy.includeChildSheets)
         let fallbackBounds = windows.first { window in window.id == windowID }?.bounds ?? .zero
@@ -298,6 +434,7 @@ public final class CaptureService: Sendable {
                     childIDs: childIDs,
                     bounds: targetBounds,
                     windows: windows,
+                    options: options,
                 )
             case .screenCaptureKit:
                 return try await captureFromScreenCaptureKit(
@@ -305,27 +442,112 @@ public final class CaptureService: Sendable {
                     childIDs: childIDs,
                     bounds: targetBounds,
                     scale: scale,
+                    options: options,
                 )
             case .automatic:
-                if let frame = try? captureFromBackingStore(
-                    windowID: windowID,
-                    childIDs: childIDs,
-                    bounds: targetBounds,
-                    windows: windows,
-                ) {
-                    return frame
+                do throws(WindowServerError) {
+                    return try await captureFromScreenCaptureKit(
+                        windowID: windowID,
+                        childIDs: childIDs,
+                        bounds: targetBounds,
+                        scale: scale,
+                        options: options,
+                    )
+                } catch let scError where !scError.reason.is(\.cancelled) {
+                    do throws(WindowServerError) {
+                        return try captureFromBackingStore(
+                            windowID: windowID,
+                            childIDs: childIDs,
+                            bounds: targetBounds,
+                            windows: windows,
+                            options: options,
+                        )
+                    } catch {
+                        throw WindowServerError(subject: "window \(windowID)", reason: .attempts([scError, error]))
+                    }
                 }
-                return try await captureFromScreenCaptureKit(
-                    windowID: windowID,
-                    childIDs: childIDs,
-                    bounds: targetBounds,
-                    scale: scale,
-                )
         }
     }
 
-    public func streamWindow(_ windowID: CGWindowID, configuration: SCStreamConfiguration = SCStreamConfiguration()) -> AsyncStream<CapturedWindowFrame> {
-        source.streamWindow(windowID, configuration, imagingQueue?.ciContext)
+    public func captureFilter(
+        _ filter: SCContentFilter,
+        frame: CGRect,
+        scale: Double? = nil,
+        options: CaptureRequestOptions = .default,
+        subject: String = "SCContentFilter",
+    ) async throws(WindowServerError) -> CGImage {
+        let targetFrame = options.sourceRect ?? frame
+        let density: CGFloat = scale.map { value in CGFloat(value) } ?? CGFloat(filter.pointPixelScale)
+        let configuration = WindowCaptureSource.makeScreenshotConfiguration(
+            frame: targetFrame,
+            filter: filter,
+            scale: density,
+            longestSide: options.longestSide,
+            ignoreShadows: options.ignoreShadows,
+            applySourceRect: true,
+        )
+        do throws(WindowServerError) {
+            let image = try await source.captureScreenshot(filter, configuration, subject)
+            if policy.markTransientCache {
+                source.markTransient(image)
+            }
+            return image
+        } catch let firstError where firstError.reason.is(\.foundation) && !options.fallbackDisplays.isEmpty {
+            let regions: [(filter: SCContentFilter, frame: CGRect)] = options.fallbackDisplays.compactMap { display in
+                let intersected = targetFrame.intersection(display.frame)
+                return intersected.isEmpty ? nil : (SCContentFilter(display: display, excludingWindows: []), intersected)
+            }
+            guard !regions.isEmpty else { throw firstError }
+            do throws(WindowServerError) {
+                return try await captureRegions(regions, in: targetFrame, options: options, subject: subject)
+            } catch let secondError where secondError.reason.is(\.foundation) {
+                throw WindowServerError(subject: subject, reason: .attempts([firstError, secondError]))
+            }
+        }
+    }
+
+    public func captureRegions(
+        _ parts: [(filter: SCContentFilter, frame: CGRect)],
+        in totalFrame: CGRect,
+        options: CaptureRequestOptions = .default,
+        subject: String = "regions",
+    ) async throws(WindowServerError) -> CGImage {
+        guard !parts.isEmpty, totalFrame.width > 0, totalFrame.height > 0 else {
+            throw WindowServerError(subject: subject, reason: .absent)
+        }
+        let density = CGFloat(parts.map(\.filter.pointPixelScale).max() ?? 1)
+        let size = fittedPixelSize(for: totalFrame, at: density, longestSide: options.longestSide)
+        let across = CGFloat(size.width) / totalFrame.width
+        let down = CGFloat(size.height) / totalFrame.height
+        let capture = source.captureScreenshot
+        let ignoreShadows = options.ignoreShadows
+
+        let shots = try await captureRegionPartsConcurrently(
+            parts,
+            across: across,
+            down: down,
+            ignoreShadows: ignoreShadows,
+            subject: subject,
+            capture: capture,
+        )
+
+        let resolved: CGImage =
+            if shots.count == 1, let only = shots.first, only.frame == totalFrame {
+                only.image
+            } else if let composed = Self.compositeRegionImages(shots, in: totalFrame, size: size, ciContext: imagingQueue?.ciContext) {
+                composed
+            } else {
+                throw WindowServerError(subject: subject, reason: .absent)
+            }
+
+        if policy.markTransientCache {
+            source.markTransient(resolved)
+        }
+        return resolved
+    }
+
+    public func streamWindow(_ windowID: CGWindowID, configuration: SCStreamConfiguration = SCStreamConfiguration()) -> AsyncStream<StreamedWindowFrame> {
+        source.streamWindow(windowID, configuration)
     }
 
     public func makeTexture(from frame: CapturedWindowFrame) async throws(WindowServerError) -> any MTLTexture {
@@ -333,6 +555,13 @@ public final class CaptureService: Sendable {
             throw WindowServerError(subject: "ImagingQueue", reason: .notOpen)
         }
         return try await frame.makeTexture(using: queue)
+    }
+
+    public func makeTexture(from frame: StreamedWindowFrame, pixelFormat: MTLPixelFormat? = nil) throws(WindowServerError) -> any MTLTexture {
+        guard let queue = imagingQueue else {
+            throw WindowServerError(subject: "ImagingQueue", reason: .notOpen)
+        }
+        return try frame.makeTexture(using: queue, pixelFormat: pixelFormat)
     }
 
     // --- [GEOMETRY]
@@ -379,53 +608,65 @@ public final class CaptureService: Sendable {
 
         let rootBounds = windows.first { window in window.id == windowIDs.first }?.bounds ?? targetBounds
         let scale: CGFloat = rootBounds.width > 0 ? CGFloat(primary.width) / rootBounds.width : 1
-        let canvasBounds = CGRect(
-            x: 0,
-            y: 0,
-            width: max(1, (targetBounds.width * scale).rounded()),
-            height: max(1, (targetBounds.height * scale).rounded()),
+        let size = (
+            width: max(1, Int((targetBounds.width * scale).rounded())),
+            height: max(1, Int((targetBounds.height * scale).rounded())),
         )
-
-        let layers = zip(windowIDs, images).map { wid, cgImage -> CIImage in
-            let frame = windows.first { window in window.id == wid }?.bounds ?? targetBounds
-            let offsetX = (frame.minX - targetBounds.minX) * scale
-            let offsetY = (targetBounds.maxY - frame.maxY) * scale
-            let ci = CIImage(cgImage: cgImage)
-            let targetWidth = max(1, frame.width * scale)
-            let targetHeight = max(1, frame.height * scale)
-            let sx = ci.extent.width > 0 ? targetWidth / ci.extent.width : 1
-            let sy = ci.extent.height > 0 ? targetHeight / ci.extent.height : 1
-            return ci.transformed(by: CGAffineTransform(scaleX: sx, y: sy).translatedBy(x: offsetX / sx, y: offsetY / sy))
+        let parts = zip(windowIDs, images).map { wid, cgImage in
+            (image: cgImage, frame: windows.first { window in window.id == wid }?.bounds ?? targetBounds)
         }
-
-        let composed = layers.dropFirst().reduce(layers[0]) { base, sheet in
-            sheet.composited(over: base)
-        }
-        let context = ciContext ?? CIContext(options: [.cacheIntermediates: false])
-        return context.createCGImage(composed, from: canvasBounds) ?? primary
+        return compositeRegionImages(parts, in: targetBounds, size: size, ciContext: ciContext) ?? primary
     }
 
-    public static func hasVisibleAlpha(_ image: CGImage) -> Bool {
-        guard image.width > 0, image.height > 0 else { return false }
-        let sampleSize = 8
-        var alphaPixels = [UInt8](repeating: 0, count: sampleSize * sampleSize)
-        let rendered = alphaPixels.withUnsafeMutableBytes { rawBuffer -> Bool in
-            guard
-                let context = unsafe CGContext(
-                    data: rawBuffer.baseAddress,
-                    width: sampleSize,
-                    height: sampleSize,
-                    bitsPerComponent: 8,
-                    bytesPerRow: sampleSize,
-                    space: CGColorSpaceCreateDeviceGray(),
-                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.alphaOnly.rawValue),
-                )
-            else { return false }
-            context.interpolationQuality = .low
-            context.draw(image, in: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
-            return true
+    public static func compositeRegionImages(
+        _ parts: [(image: CGImage, frame: CGRect)],
+        in totalFrame: CGRect,
+        size: (width: Int, height: Int),
+        ciContext: CIContext? = nil,
+    ) -> CGImage? {
+        guard let firstPart = parts.first, size.width > 0, size.height > 0, totalFrame.width > 0, totalFrame.height > 0 else { return nil }
+        let scaleX = CGFloat(size.width) / totalFrame.width
+        let scaleY = CGFloat(size.height) / totalFrame.height
+        let canvasBounds = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+
+        let layers = parts.map { part -> CIImage in
+            let offsetX = (part.frame.minX - totalFrame.minX) * scaleX
+            let offsetY = (totalFrame.maxY - part.frame.maxY) * scaleY
+            let ci = CIImage(cgImage: part.image)
+            let targetWidth = max(1, part.frame.width * scaleX)
+            let targetHeight = max(1, part.frame.height * scaleY)
+            let sx = ci.extent.width > 0 ? targetWidth / ci.extent.width : 1
+            let sy = ci.extent.height > 0 ? targetHeight / ci.extent.height : 1
+            return ci.transformed(by: CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: offsetX, ty: offsetY))
         }
-        return !rendered || alphaPixels.contains { byte in byte > 0 }
+
+        let composed = layers.dropFirst().reduce(layers[0]) { base, overlay in
+            overlay.composited(over: base)
+        }
+        let context = ciContext ?? fallbackCIContext
+        let rawSpace = firstPart.image.colorSpace
+        let colorSpace = (rawSpace?.model == .rgb ? rawSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)
+        return context.createCGImage(composed, from: canvasBounds, format: .RGBA8, colorSpace: colorSpace)
+    }
+
+    public static func hasVisibleAlpha(_ image: CGImage, using context: CIContext? = nil) -> Bool {
+        guard image.width > 0, image.height > 0 else { return false }
+        let ciImage = CIImage(cgImage: image)
+        let filter = CIFilter.areaMaximumAlpha()
+        filter.inputImage = ciImage
+        filter.extent = ciImage.extent
+        guard let output = filter.outputImage else { return true }
+        var pixel: SIMD4<UInt8> = .zero
+        let activeContext = context ?? fallbackCIContext
+        unsafe activeContext.render(
+            output,
+            toBitmap: &pixel,
+            rowBytes: MemoryLayout<SIMD4<UInt8>>.size,
+            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+            format: .RGBA8,
+            colorSpace: nil,
+        )
+        return pixel.w > 0
     }
 
     // --- [PRIVATE_HELPERS]
@@ -435,9 +676,12 @@ public final class CaptureService: Sendable {
         childIDs: [CGWindowID],
         bounds: CGRect,
         windows: [WindowRecord],
+        options: CaptureRequestOptions,
     ) throws(WindowServerError) -> CapturedWindowFrame {
         let requestedIDs = [windowID] + (policy.includeChildSheets ? childIDs : [])
-        let images = source.captureBackingStore(requestedIDs, policy.captureOptions, connection.sharedConnectionID)
+        let images = connection.withQueryConnection { queryID in
+            source.captureBackingStore(requestedIDs, policy.captureOptions, queryID)
+        }
         guard
             let composed = Self.compositeWindowImages(
                 images,
@@ -449,12 +693,18 @@ public final class CaptureService: Sendable {
         else {
             throw WindowServerError(subject: "window \(windowID) backing store", reason: .noBackingStore)
         }
+        let adjusted = try applyCropAndScale(
+            to: composed,
+            sourceBounds: bounds,
+            options: options,
+            subject: "window \(windowID) backing store",
+        )
         return try finalizeFrame(
             windowID: windowID,
-            image: composed,
-            bounds: bounds,
+            image: adjusted,
+            bounds: options.sourceRect ?? bounds,
             childIDs: childIDs,
-            surface: nil,
+            checkZeroAlpha: policy.rejectZeroAlphaBackingStore,
         )
     }
 
@@ -463,19 +713,62 @@ public final class CaptureService: Sendable {
         childIDs: [CGWindowID],
         bounds: CGRect,
         scale: Double,
+        options: CaptureRequestOptions,
     ) async throws(WindowServerError) -> CapturedWindowFrame {
+        let captureRect = options.sourceRect ?? (policy.includeChildSheets && !childIDs.isEmpty ? bounds : nil)
         let image = try await source.captureViaScreenCaptureKit(
             windowID,
-            policy.includeChildSheets && !childIDs.isEmpty ? bounds : nil,
+            captureRect,
             scale,
+            options,
         )
         return try finalizeFrame(
             windowID: windowID,
             image: image,
-            bounds: bounds,
+            bounds: options.sourceRect ?? bounds,
             childIDs: childIDs,
-            surface: nil,
+            checkZeroAlpha: false,
         )
+    }
+
+    private func applyCropAndScale(
+        to image: CGImage,
+        sourceBounds: CGRect,
+        options: CaptureRequestOptions,
+        subject: String,
+    ) throws(WindowServerError) -> CGImage {
+        let cropped: CGImage =
+            if let targetRect = options.sourceRect, targetRect != sourceBounds, sourceBounds.width > 0, sourceBounds.height > 0 {
+                try Self.crop(image, to: targetRect, within: sourceBounds, subject: subject)
+            } else {
+                image
+            }
+        guard let longestSide = options.longestSide, longestSide > 0 else { return cropped }
+        do throws(ImagingError) {
+            return try cropped.scaled(longestSide: longestSide, using: imagingQueue?.ciContext ?? fallbackCIContext)
+        } catch {
+            throw WindowServerError(subject: subject, reason: .foundation(error as NSError))
+        }
+    }
+
+    private static func crop(
+        _ image: CGImage,
+        to targetRect: CGRect,
+        within sourceBounds: CGRect,
+        subject: String,
+    ) throws(WindowServerError) -> CGImage {
+        let scaleX = CGFloat(image.width) / sourceBounds.width
+        let scaleY = CGFloat(image.height) / sourceBounds.height
+        let pixelCrop = CGRect(
+            x: (targetRect.minX - sourceBounds.minX) * scaleX,
+            y: (targetRect.minY - sourceBounds.minY) * scaleY,
+            width: targetRect.width * scaleX,
+            height: targetRect.height * scaleY,
+        ).integral
+        guard !pixelCrop.isEmpty, let clipped = image.cropping(to: pixelCrop) else {
+            throw WindowServerError(subject: subject, reason: .absent)
+        }
+        return clipped
     }
 
     private func finalizeFrame(
@@ -483,9 +776,9 @@ public final class CaptureService: Sendable {
         image: CGImage,
         bounds: CGRect,
         childIDs: [CGWindowID],
-        surface: IOSurfaceRef?,
+        checkZeroAlpha: Bool,
     ) throws(WindowServerError) -> CapturedWindowFrame {
-        if policy.rejectZeroAlphaBackingStore, !Self.hasVisibleAlpha(image) {
+        if checkZeroAlpha, !Self.hasVisibleAlpha(image, using: imagingQueue?.ciContext) {
             throw WindowServerError(subject: "window \(windowID) backing store", reason: .noBackingStore)
         }
         if policy.markTransientCache {
@@ -496,43 +789,103 @@ public final class CaptureService: Sendable {
             image: image,
             capturedBounds: bounds,
             childWindowIDs: childIDs,
-            surface: surface,
+            surface: nil,
         )
     }
-    // --- [STREAM_DELEGATE]
+
+    private func captureRegionPartsConcurrently(
+        _ parts: [(filter: SCContentFilter, frame: CGRect)],
+        across: CGFloat,
+        down: CGFloat,
+        ignoreShadows: Bool,
+        subject: String,
+        capture: @escaping @Sendable (SCContentFilter, SCScreenshotConfiguration, String) async throws(WindowServerError) -> CGImage,
+    ) async throws(WindowServerError) -> [(image: CGImage, frame: CGRect)] {
+        if parts.count == 1, let only = parts.first {
+            let configuration = makeRegionConfiguration(part: only.frame, filter: only.filter, across: across, down: down, ignoreShadows: ignoreShadows)
+            return [(try await capture(only.filter, configuration, subject), only.frame)]
+        }
+        let outcome = await withTaskGroup(of: (Int, Result<(image: CGImage, frame: CGRect), WindowServerError>).self) { group -> Result<[(image: CGImage, frame: CGRect)], WindowServerError> in
+            for (index, part) in parts.enumerated() {
+                group.addTask {
+                    let configuration = makeRegionConfiguration(part: part.frame, filter: part.filter, across: across, down: down, ignoreShadows: ignoreShadows)
+                    let result = await Result { () async throws(WindowServerError) -> (image: CGImage, frame: CGRect) in
+                        (try await capture(part.filter, configuration, subject), part.frame)
+                    }
+                    return (index, result)
+                }
+            }
+            var ordered = [(image: CGImage, frame: CGRect)?](repeating: nil, count: parts.count)
+            for await (index, itemResult) in group {
+                switch itemResult {
+                    case .success(let shot):
+                        ordered[index] = shot
+                    case .failure(let error):
+                        group.cancelAll()
+                        return .failure(error)
+                }
+            }
+            return .success(ordered.compactMap(\.self))
+        }
+        return try outcome.get()
+    }
 }
 
 private final class StreamSampleOutput: NSObject, SCStreamOutput, Sendable {
     private let windowID: CGWindowID
     private let bounds: CGRect
-    private let ciContext: CIContext
-    private let continuation: AsyncStream<CapturedWindowFrame>.Continuation
+    private let continuation: AsyncStream<StreamedWindowFrame>.Continuation
 
     init(
         windowID: CGWindowID,
         bounds: CGRect,
-        ciContext: CIContext,
-        continuation: AsyncStream<CapturedWindowFrame>.Continuation,
+        continuation: AsyncStream<StreamedWindowFrame>.Continuation,
     ) {
         self.windowID = windowID
         self.bounds = bounds
-        self.ciContext = ciContext
         self.continuation = continuation
     }
 
     func stream(_ _: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let surface = unsafe CVPixelBufferGetIOSurface(pixelBuffer)?.takeUnretainedValue()
-        let ciImage = CIImage(cvImageBuffer: pixelBuffer)
-        guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return }
-        rasm_window_image_caching_flags_set(cgImage, cgImageCachingTransient)
+        guard
+            type == .screen,
+            let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+            let surface = unsafe CVPixelBufferGetIOSurface(pixelBuffer)?.takeUnretainedValue()
+        else { return }
         continuation.yield(
-            CapturedWindowFrame(
+            StreamedWindowFrame(
                 windowID: windowID,
-                image: cgImage,
                 capturedBounds: bounds,
                 surface: surface,
             )
         )
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func fittedPixelSize(for frame: CGRect, at scale: CGFloat, longestSide: Int?) -> (width: Int, height: Int) {
+    let longest = max(frame.width, frame.height) * scale
+    let limitFactor = longestSide.flatMap { limit in (limit > 0 && longest > 0) ? CGFloat(limit) / longest : nil } ?? 1
+    let factor = scale * min(1, limitFactor)
+    return (
+        width: max(1, Int((frame.width * factor).rounded())),
+        height: max(1, Int((frame.height * factor).rounded())),
+    )
+}
+
+private func makeRegionConfiguration(
+    part: CGRect,
+    filter: SCContentFilter,
+    across: CGFloat,
+    down: CGFloat,
+    ignoreShadows: Bool,
+) -> SCScreenshotConfiguration {
+    let configuration = SCScreenshotConfiguration()
+    configuration.showsCursor = false
+    configuration.ignoreShadows = ignoreShadows
+    configuration.width = max(1, Int((part.width * across).rounded()))
+    configuration.height = max(1, Int((part.height * down).rounded()))
+    configuration.sourceRect = part.offsetBy(dx: -filter.contentRect.minX, dy: -filter.contentRect.minY)
+    return configuration
 }

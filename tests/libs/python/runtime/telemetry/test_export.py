@@ -12,6 +12,10 @@ import pytest
 
 from rasm_telemetry.export import ManualSpanProcessor, provider
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+pytestmark = pytest.mark.usefixtures("isolated_telemetry")
+
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
@@ -46,24 +50,16 @@ def test_spans_wait_for_a_flush_and_export_in_one_batch() -> None:
     assert _names(exporter) == ["frame", "render"]
 
 
-def test_an_unsampled_span_is_never_exported() -> None:
-    """A span its sampler did not record is dropped at its end."""
+@pytest.mark.parametrize("capacity, spans, expected", [(3, (("kept", True), ("unsampled", False)), ["kept"]), (2, (("a", True), ("bb", True), ("ccc", True)), ["bb", "ccc"])])
+def test_flush_exports_only_sampled_spans_within_capacity(capacity: int, spans: tuple[tuple[str, bool], ...], expected: list[str]) -> None:
+    """Drop unsampled spans and the oldest entries exceeding capacity."""
     exporter = InMemorySpanExporter()
-    processor = ManualSpanProcessor(exporter)
-    processor.on_end(_ended("kept"))
-    processor.on_end(_ended("dropped", sampled=False))
+    processor = ManualSpanProcessor(exporter, held=capacity)
+    for name, sampled in spans:
+        processor.on_end(_ended(name, sampled=sampled))
+    assert not _names(exporter)
     assert processor.force_flush()
-    assert _names(exporter) == ["kept"]
-
-
-def test_past_its_bound_the_oldest_held_span_is_dropped() -> None:
-    """A processor holding two spans keeps the newest two of three."""
-    exporter = InMemorySpanExporter()
-    processor = ManualSpanProcessor(exporter, held=2)
-    for name in ("a", "bb", "ccc"):
-        processor.on_end(_ended(name))
-    processor.force_flush()
-    assert _names(exporter) == ["bb", "ccc"]
+    assert _names(exporter) == expected
 
 
 def test_a_refused_send_keeps_the_spans_for_the_next_flush() -> None:

@@ -1,6 +1,6 @@
 ---
 name: interoperability
-description: "Use when writing, reviewing, or binding C++ or Objective-C++ that C#, Swift, or another language calls through a C API, covering interface choice, file kinds, API design, Objective-C++, Swift import, exports, allocation failures, host processes, and call cost"
+description: "Use when writing, reviewing, or binding C++ or Objective-C++ that Swift calls directly or another language calls through a C API, covering interface choice, file kinds, API design, Objective-C++, Swift import, exports, allocation failures, host processes, and call cost"
 ---
 
 # [INTEROPERABILITY]
@@ -41,19 +41,19 @@ Includes, ARC requirements, and client language readers decide each file's kind:
 |  [04]   | `.mm`  | Objective-C++26 implementation referencing Objective-C classes or Cocoa frameworks under `-fobjc-arc` |
 
 - Public C23 headers use `()`, `snake_case` types, `[[gnu::nothrow]]`, `#ifdef __cplusplus extern "C"`, and `<stdint.h>` / `<stddef.h>`
-- Swift's Clang importer and CMake C targets compile `.h` files with `-std=c23`, preserving `_Nullable` while rejecting templates
+- Set the C dialect explicitly for C targets and Swift's Clang importer; C++ interoperability parses the same headers as C++
 - Include direct defining subheaders (`<CoreFoundation/CFBase.h>`, `<dispatch/queue.h>`) in `.h` and `.cpp` files in place of umbrella headers
 - `.mm` sources open with `#if !__has_feature(objc_arc) #error ... #endif`, as a build without ARC leaks strong fields with no warning
 - Named modules (`import std;`) serve `.cpp` sources under LLVM, as Apple's toolchain holds no `clang-scan-deps`
 
 ## [03]-[BOUNDARY_FIREWALL]
 
-Every `extern "C"` entry checks raw inputs once, chains fallible steps through `std::expected`, and returns through one `boundary`, which maps each exception to a status. `require` and `Overloaded` are the forms of `cpp:coding`:
+Every fallible C entry decodes raw inputs once, chains steps through `std::expected`, and returns through the owning library's `boundary`. Its exception conversion stays at that boundary:
 
 ```cpp
-template <typename Work>
-auto boundary(Work work) noexcept -> packet_status try {
-    return std::invoke(std::move(work)).error_or(packet_status_ok);
+template <std::invocable Work>
+auto boundary(Work&& work) noexcept -> packet_status try {
+    return std::invoke(std::forward<Work>(work)).error_or(packet_status_ok);
 } catch (const std::bad_alloc&) {
     return packet_status_out_of_memory;
 } catch (...) {
@@ -62,7 +62,8 @@ auto boundary(Work work) noexcept -> packet_status try {
 
 extern "C" auto decode_packet(const packet_header* raw, const std::uint8_t* bytes, std::size_t count, std::uint64_t* out) noexcept -> packet_status {
     return boundary([&] {
-        return require(raw != nullptr && out != nullptr && std::size_t{raw->width} * raw->height == count, packet_status_invalid_argument)
+        return require(raw != nullptr && out != nullptr && (bytes != nullptr || count == 0)
+                           && std::uint64_t{raw->width} * raw->height == count, packet_status_invalid_argument)
             .and_then([&] { return parse_frame(*raw, {bytes, count}); })
             .transform([&](const Frame& frame) {
                 *out = frame.visit<std::uint64_t>(
@@ -72,60 +73,42 @@ extern "C" auto decode_packet(const packet_header* raw, const std::uint8_t* byte
 }
 ```
 
+Members `packet_header::width` and `height` are `uint32_t`, so their product fits in `uint64_t`. Callers supply readable input and writable output storage. `require` returns `std::expected<void, packet_status>`; `parse_frame` returns an expected variant of frame types. Output is written on success alone.
+
 ## [04]-[STEPS]
 
 1. List what each function passes (value, borrowed memory, owned handle, callback), setting each callback's thread, locks, and last call
 2. Compile the freestanding header as C23 and C++26, and fix each warning and padding defect in the header
 3. Inspect client projections (`swift-synthesize-interface`, ClangSharp output) and tune `.apinotes` or C23 types until signatures align
-4. Compile `.cpp` and `.mm` at default visibility with `-ftrap-function=abort` and `-fobjc-arc`, defining C entries `noexcept` behind `boundary()`
+4. Compile with `-ftrap-function=abort` and default visibility for exported symbols; add `-fobjc-arc` to Objective-C++ units
 5. Link dynamic libraries against an `-extract-api` export list until `nm -gjU` prints exact public symbols alone
-6. Run the allocation-failure harness under `leaks --atExit`, proving every allocation failure returns `OutOfMemory` with zero leaks
+6. Run allocation-failure cases for operations promising recovery, checking their specified outcome and leaks with `leaks --atExit`
 7. Run AddressSanitizer and ThreadSanitizer suites across self-removing callbacks and concurrent callers
-8. Run each client inside the host process, where exit `134` marks a trap or uncaught exception reaching `noexcept`
+8. Run each client inside its host process; distinguish signals and exceptions from returned statuses
 
 ```bash
-echo '#include "<header>"' | xcrun -sdk macosx clang -x c -std=c23 -Weverything -Werror -Wno-nullability-extension -I <include> -fsyntax-only -
-echo '#include "<header>"' | xcrun -sdk macosx clang++ -x c++ -std=c++26 -Weverything -Werror -Wno-nullability-extension -I <include> -fsyntax-only -
+echo '#include "<header>"' | xcrun -sdk macosx clang -x c -std=c23 <warnings> -I <include> -fsyntax-only -
+echo '#include "<header>"' | xcrun -sdk macosx clang++ -x c++ -std=c++26 <warnings> -I <include> -fsyntax-only -
 xcrun swift-synthesize-interface -module-name <Module> -I <include> -Xcc -std=c23 -module-cache-path <dir>/modules -sdk "$(xcrun --show-sdk-path)" -target "arm64-apple-macos$(xcrun --show-sdk-version)"
 xcrun -sdk macosx clang++ -std=c++26 -ftrap-function=abort -c <source> -o <object>
 xcrun clang -extract-api -x c-header "$PWD/<header>" --product-name=<Module> -isysroot "$(xcrun --show-sdk-path)" -o <dir>/api.json
 jq -r '.symbols[] | select(.kind.identifier == "c.func") | "_" + .names.title' <dir>/api.json > <dir>/exports.txt
 xcrun -sdk macosx clang++ -dynamiclib <objects> -framework <Framework> -install_name @rpath/lib<name>.dylib -Wl,-exported_symbols_list,<dir>/exports.txt -o lib<name>.dylib
-nm -gjU lib<name>.dylib && leaks --atExit -- <test-program>
+nm -gjU lib<name>.dylib
+leaks --atExit -- <test-program>
 ```
 
+- `<warnings>` is the project's warning list from `cpp:build`
 - Export lists of exact names fail the link on a missing definition, and wildcards (`_prefix_*`) link an empty dylib
 - Listed names compiled with `-fvisibility=hidden` stay unexported, and the link reports nothing
 
 ## [05]-[COST]
 
-Native boundary calls relative to an indirect C function pointer call:
-
-| [INDEX] | [CALL]                          | [RATIO] |
-| :-----: | :------------------------------ | :------ |
-|  [01]   | Block, cached `IMP`, Swift `@c` | 1       |
-|  [02]   | C function in another dylib     | 1.3     |
-|  [03]   | Objective-C message send        | 2       |
-|  [04]   | `respondsToSelector:`           | 4       |
-|  [05]   | Empty `@autoreleasepool`        | 6.7     |
-|  [06]   | `CFRetain` and `CFRelease`      | 8       |
-
-.NET calls relative to a `LibraryImport` of blittable types under `DisableRuntimeMarshalling`:
-
-| [INDEX] | [CALL]                                                   | [RATIO]      |
-| :-----: | :------------------------------------------------------- | :----------- |
-|  [01]   | `LibraryImport`, `delegate*` from `NativeLibrary`        | 1            |
-|  [02]   | Function marked `SuppressGCTransition`                   | 0.55 to 0.75 |
-|  [03]   | Function taking pinned UTF-16 text                       | 1.25         |
-|  [04]   | `UnmanagedCallersOnly` callback from native code         | 2.1 to 2.4   |
-|  [05]   | Delegate callback from native code                       | 3.5 to 3.7   |
-|  [06]   | Function taking a `SafeHandle`                           | 5 to 7       |
-|  [07]   | Function marshalling a 21-character `string` to UTF-8    | 6.7          |
-|  [08]   | Call per element of 1024, against one call over all 1024 | 55 to 60     |
-
-- Bulk operations cross the ABI once with a pointer and count, and calls per frame or event cross alone
-- `SuppressGCTransition` stalls garbage collection for its call duration and aborts if native code calls back into managed code
-- Enclose loops inside one `@autoreleasepool`, adding a per-iteration pool only when each step allocates autoreleased objects
+Measure native and managed boundary costs against a call through a function pointer or a blittable `LibraryImport` on the target host:
+- Separate dispatch, ownership transitions, marshalling, and batch size in benchmark cases
+- Bulk operations cross the ABI once with a pointer and count
+- Microsoft limits `SuppressGCTransition` to calls under one microsecond that neither block, lock, throw, nor call managed code
+- Enclose loops inside one `@autoreleasepool`; use per-iteration pools when autoreleased allocations otherwise accumulate
 
 ## [06]-[ANTI_PATTERNS]
 

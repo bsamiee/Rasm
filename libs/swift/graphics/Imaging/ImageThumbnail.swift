@@ -1,6 +1,7 @@
 public import CoreGraphics
+public import Errors
 public import Foundation
-import ImageIO
+internal import ImageIO
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,16 +23,16 @@ public enum ImageThumbnail: Sendable {
     public func properties() throws(ImagingError) -> ImageProperties {
         let source = try openSource()
         let index = CGImageSourceGetPrimaryImageIndex(source)
-        guard let raw = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else {
             throw ImagingError(subject: subjectDescription, reason: .unreadableImage)
         }
         let auxiliary = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kCGImageAuxiliaryDataTypeHDRGainMap)
         return ImageProperties(
-            pixelWidth: raw[kCGImagePropertyPixelWidth] as? Int ?? 0,
-            pixelHeight: raw[kCGImagePropertyPixelHeight] as? Int ?? 0,
-            orientation: raw[kCGImagePropertyOrientation] as? Int ?? 1,
-            hasAlpha: raw[kCGImagePropertyHasAlpha] as? Bool ?? false,
-            colorProfileName: raw[kCGImagePropertyProfileName] as? String,
+            pixelWidth: properties[kCGImagePropertyPixelWidth] as? Int ?? 0,
+            pixelHeight: properties[kCGImagePropertyPixelHeight] as? Int ?? 0,
+            orientation: properties[kCGImagePropertyOrientation] as? Int ?? 1,
+            hasAlpha: properties[kCGImagePropertyHasAlpha] as? Bool ?? false,
+            colorProfileName: properties[kCGImagePropertyProfileName] as? String,
             hasHDRGainMap: auxiliary != nil,
         )
     }
@@ -39,15 +40,11 @@ public enum ImageThumbnail: Sendable {
     @concurrent
     public func decode(maximumPixelDimension: Int) async throws(ImagingError) -> CGImage {
         guard maximumPixelDimension > 0 else {
-            throw ImagingError(subject: subjectDescription, reason: .invalidDimension(width: maximumPixelDimension, height: maximumPixelDimension))
+            throw ImagingError(subject: subjectDescription, reason: .invalidInput("maximum pixel dimension \(maximumPixelDimension) must be positive"))
         }
-        guard !Task.isCancelled else {
-            throw ImagingError(subject: subjectDescription, reason: .cancelled)
-        }
+        try checkImagingCancellation(subject: subjectDescription)
         let source = try openSource()
-        guard !Task.isCancelled else {
-            throw ImagingError(subject: subjectDescription, reason: .cancelled)
-        }
+        try checkImagingCancellation(subject: subjectDescription)
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -57,9 +54,7 @@ public enum ImageThumbnail: Sendable {
         guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), options as CFDictionary) else {
             throw ImagingError(subject: subjectDescription, reason: .unreadableImage)
         }
-        guard !Task.isCancelled else {
-            throw ImagingError(subject: subjectDescription, reason: .cancelled)
-        }
+        try checkImagingCancellation(subject: subjectDescription)
         return thumbnail
     }
 

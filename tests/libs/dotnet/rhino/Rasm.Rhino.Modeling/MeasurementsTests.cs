@@ -45,15 +45,9 @@ public sealed class MeasurementsTests {
         Assert.Equal(0d, MassSubject.Validated(new MassSource.Shape(point), 0d, []).ThrowIfFail().Density);
     }
 
-    [Fact]
-    public void NegativeDensityFailsAsOutOfRange() =>
-        Gen.Int[1, 1000].Sample(static density => {
-            using Point point = new(Point3d.Origin);
-            Assert.Equal(RhinoReason.OutOfRange, Expect<Fault<RhinoReason>>.Failed(MassSubject.Validated(new MassSource.Shape(point), -density * 0.01, [])).Reason);
-        });
-
     [Theory]
     [InlineData(-double.Epsilon)]
+    [InlineData(-1d)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     [InlineData(double.NegativeInfinity)]

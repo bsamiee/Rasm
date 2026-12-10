@@ -145,8 +145,11 @@ public abstract partial record Law {
 
         public static Fin<Through> Validated(Seq<(double At, double Value)> keys) =>
             toSeq(keys.DistinctBy(static key => key.At).OrderBy(static key => key.At)) switch {
-                var sorted => Fault.Unless(sorted.Count >= 2 && sorted.ForAll(static key => double.IsFinite(key.At) && double.IsFinite(key.Value)), RhinoReason.OutOfRange, sorted.Count)
-                    .Map(_ => new Through(sorted, CubicSpline.InterpolatePchipSorted([.. sorted.Map(static key => key.At)], [.. sorted.Map(static key => key.Value)]))),
+                var sorted =>
+                    from valid in Fault.Unless(sorted.Count >= 2 && sorted.ForAll(static key => double.IsFinite(key.At) && double.IsFinite(key.Value)), RhinoReason.OutOfRange, sorted.Count)
+                    let x = sorted.Map(static key => key.At).ToArray()
+                    let y = sorted.Map(static key => key.Value).ToArray()
+                    select new Through(sorted, sorted.Count is 2 ? LinearSpline.InterpolateSorted(x, y) : CubicSpline.InterpolatePchipSorted(x, y)),
             };
     }
 }

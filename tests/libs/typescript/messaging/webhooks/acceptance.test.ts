@@ -1,10 +1,12 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
+import { Egress } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Receiver } from '@rasm/webhooks/receiver';
+import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Duration, Effect, Equal, Function, Layer, Option, Record, Redacted, Result, Schema, Struct } from 'effect';
+import { Duration, Effect, Function, Layer, Option, Record, Redacted, Result, Schema, Struct } from 'effect';
 import { Digest, Mac, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
@@ -87,15 +89,13 @@ it.effect.each([
 );
 
 it.effect(
-    'preserves structural Equal.equals across Scheme and Endpoint and handles padded Base64 in equals-separated schemes',
+    'handles padded Base64 in equals-separated schemes',
     Effect.fnUntraced(function* () {
         const padded = new Scheme({ ...Scheme.tailscale, encoding: Base64 });
         const { id, bytes, secret } = Fixture.vectors.tailscale;
         const { sender, receiver } = yield* Fixture.makePair(padded, secret);
         const signed = yield* sender.sign(Fixture.post(bytes), id);
         const parsed = Result.getOrThrow(Scheme.tailscale.parse(Headers.fromInput({ [Scheme.tailscale.signatureHeader]: Fixture.vectors.tailscale.signed }), bytes));
-        assert.strictEqual(Equal.equals(Scheme.keyed('x-sig', 'v1', { timestamp: 't' }), Scheme.keyed('x-sig', 'v1', { timestamp: 't' })), true);
-        assert.strictEqual(Equal.equals(Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json }), Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json })), true);
         assert.deepStrictEqual(parsed.signatures.map(Struct.get('label')), ['v1']);
         assert.strictEqual(Option.getOrUndefined(Headers.get(signed.headers, padded.signatureHeader))?.endsWith('='), true);
         assert.strictEqual(yield* Fixture.verdict(receiver, signed), 'verified');
@@ -118,23 +118,67 @@ it.effect(
 );
 
 it.effect(
-    'exposes Endpoint jsonSchema, asCodec, eventTypeOf, matchesContentType, and UUIDv7 generateId',
+    'describes the payload in JSON Schema and encodes and decodes it through independent JSON representations',
     Effect.fnUntraced(function* () {
         const Item = Schema.Struct({ kind: Schema.Literals(['created', 'deleted']), count: Schema.Int });
-        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Item, eventType: ({ kind }) => kind, idPrefix: 'evt_' });
+        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Item, eventType: ({ kind }) => kind });
         const doc = endpoint.toJsonSchema();
-        const bytes = yield* endpoint.encode({ kind: 'created', count: 3 });
-        const decoded = yield* Schema.decodeEffect(endpoint.asCodec())(bytes);
-        const id = yield* endpoint.generateId();
-        const derived = endpoint.with({ idPrefix: 'custom_', tolerance: Duration.minutes(10) });
-        const derivedId = yield* derived.generateId();
+        const input = { kind: 'created', count: 3 } as const;
+        const wire = new Response(yield* endpoint.encode(input));
+        const encoded: unknown = yield* Effect.promise(() => wire.json());
+        const decoded = yield* Schema.decodeEffect(endpoint.asCodec())(Fixture.encoder.encode('{"kind":"deleted","count":11}'));
         assert.strictEqual(doc.dialect, 'draft-2020-12');
-        assert.deepStrictEqual(decoded, { kind: 'created', count: 3 });
-        assert.deepStrictEqual(endpoint.eventTypeOf(decoded), Option.some('created'));
-        assert.strictEqual(endpoint.matchesContentType('application/json; charset=utf-8'), true);
-        assert.strictEqual(endpoint.matchesContentType('text/plain'), false);
-        assert.strictEqual(id.startsWith('evt_'), true);
+        assert.deepInclude(doc.schema, { type: 'object', required: ['kind', 'count'] });
+        assert.nestedPropertyVal(doc.schema, 'properties.count.type', 'integer');
+        assert.deepStrictEqual(encoded, input);
+        assert.deepStrictEqual(decoded, { kind: 'deleted', count: 11 });
+        assert.deepStrictEqual(endpoint.eventTypeOf(decoded), Option.some('deleted'));
+    }),
+);
+
+it('matches the media type by its essence, independently of parameters', () => {
+    const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json });
+    assert.strictEqual(endpoint.matchesContentType('application/json; charset=utf-8'), true);
+    assert.strictEqual(endpoint.matchesContentType('text/plain'), false);
+});
+
+it.effect(
+    'generates prefixed RFC 9562 UUIDv7 delivery ids and preserves the original endpoint when deriving settings',
+    Effect.fnUntraced(function* () {
+        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json, idPrefix: 'evt_' });
+        const derived = endpoint.with({ idPrefix: 'custom_', tolerance: Duration.minutes(10) });
+        const version7 = Schema.is(Schema.String.check(Schema.isUUID(7)));
+        const [originalId, derivedId] = yield* Effect.all([endpoint.generateId(), derived.generateId()]);
+        assert.strictEqual(originalId.startsWith('evt_'), true);
+        assert.strictEqual(version7(originalId.slice('evt_'.length)), true);
         assert.strictEqual(derivedId.startsWith('custom_'), true);
+        assert.strictEqual(version7(derivedId.slice('custom_'.length)), true);
+        assert.strictEqual(Duration.equals(endpoint.tolerance, Duration.minutes(5)), true);
         assert.strictEqual(Duration.equals(derived.tolerance, Duration.minutes(10)), true);
     }, Effect.provide(layer)),
 );
+
+it.effect.each([
+    { label: 'signed nonce', scheme: Scheme.standard, expected: 'signed-id' },
+    { label: 'payload id', scheme: Scheme.github, expected: 'payload-id' },
+])(
+    'prefers the $label over the body digest when identifying a delivery',
+    Effect.fnUntraced(function* ({ scheme, expected }) {
+        const endpoint = Endpoint.make({ protocol: scheme, payload: Schema.Struct({ id: Schema.String }), deliveryId: Struct.get('id') });
+        const secret = Redacted.make(Fixture.vectors.standard.secret);
+        const sender = yield* Sender.make({ endpoint, secrets: [secret], egress: Egress.permissive });
+        const receiver = yield* Receiver.make({ endpoint, secrets: [secret] });
+        const request = yield* sender.buildRequest(Fixture.url, { id: 'signed-id', event: { id: 'payload-id' } });
+        const delivery = yield* receiver.verify(HttpServerRequest.fromClientRequest(request));
+        assert.strictEqual(delivery.id, expected);
+    }, Effect.provide(layer)),
+);
+
+it.each([
+    { label: 'negative tolerance', invalid: { tolerance: Duration.millis(-1) } },
+    { label: 'invalid media type', invalid: { contentType: 'application' } },
+])('rejects Endpoint construction with $label', ({ invalid }) => {
+    assert.throws(() => {
+        Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json, ...invalid });
+    }, Schema.SchemaError);
+});

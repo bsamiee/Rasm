@@ -1,12 +1,17 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { PremierePro } from '@rasm/premierepro/scripting/application';
-import { Effect, Layer, Path, Schema } from 'effect';
+import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
+import { Deferred, Effect, Function, Layer, Option, Path, Schema } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FRAME = { width: 1920, height: 1080 } as const;
 const WRITTEN = { name: 'rendered.png', nativePath: '/private/var/folders/plugin-temp/rendered.png' } as const;
+const Constants = {
+    ProjectEvent: { OPENED: 'projectOpened', ACTIVATED: 'projectActivated', CLOSED: 'projectClosed' },
+    SequenceEvent: { ACTIVATED: 'sequenceActivated', CLOSED: 'sequenceClosed' },
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,14 +61,43 @@ class Project {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hosted = (answer: boolean) => {
+const hosted = (
+    answer: boolean,
+    options: {
+        readonly activeProject?: () => Promise<unknown>;
+        readonly beforeListen?: (name: string | number) => void;
+        readonly constants?: {
+            readonly ProjectEvent: Record<keyof typeof Constants.ProjectEvent, string | number>;
+            readonly SequenceEvent: Record<keyof typeof Constants.SequenceEvent, string | number>;
+        };
+    } = {},
+) => {
     const sequences = [new Sequence('Assembly', 'a1', 2), new Sequence('Final', 'b2', 5)] as const;
-    const exportSequenceFrame = vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(() => Promise.resolve(answer));
-    const module = { Project: { getActiveProject: () => Promise.resolve(new Project(sequences)) }, Exporter: { exportSequenceFrame }, EventManager: {}, Constants: {} };
+    const project = new Project(sequences);
+    const exportSequenceFrame = vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(Function.constant(Promise.resolve(answer)));
+    const ready = Deferred.makeUnsafe<void>();
+    const emitter: EventTarget & { readonly listenerCount: (name?: string) => number } = UxpHostFixture.makeEmitter({
+        onAdd: () => {
+            Option.liftPredicate(emitter.listenerCount(), (count) => count === 5).pipe(Option.match({ onNone: Function.constVoid, onSome: () => Deferred.doneUnsafe(ready, Effect.void) }));
+        },
+    });
+    const EventManager = {
+        addGlobalEventListener: vi.fn((name: string | number, listener: EventListener) => {
+            options.beforeListen?.(name);
+            emitter.addEventListener(String(name), listener);
+        }),
+        removeGlobalEventListener: vi.fn((name: string | number, listener: EventListener) => emitter.removeEventListener(String(name), listener)),
+    };
+    const getActiveProject = options.activeProject ?? (() => Promise.resolve(project));
+    const module = { Project: { getActiveProject }, Exporter: { exportSequenceFrame }, EventManager, Constants: options.constants ?? Constants };
     return {
         sequences,
+        project,
         exportSequenceFrame,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', (id: string): unknown => (id === 'premierepro' ? module : undefined))).pipe(Effect.andThen(Effect.provide(effect, Layer.merge(PremierePro.layer, Path.layer))), Effect.scoped),
+        emitter,
+        ready: Deferred.await(ready),
+        listeners: EventManager,
+        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(Layer.merge(PremierePro.layer, Path.layer)), UxpHostFixture.withHostRequire({ premierepro: module })),
     };
 };
 const requested = Schema.decodeEffect(Specifier.FromString);

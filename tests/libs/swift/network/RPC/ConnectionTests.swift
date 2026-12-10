@@ -1,9 +1,9 @@
-import CasePathsCore
-import CustomDump
-import Encoding
-import Foundation
-import RPC
-import Testing
+internal import CasePathsCore
+internal import CustomDump
+internal import Encoding
+internal import Foundation
+internal import RPC
+internal import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -119,14 +119,21 @@ struct ConnectionTests {
 
     @Test
     func endsPendingRequestsWhenInputCloses() async throws {
-        let (answer, ending) = try await Peer.connect { connection, peer in
+        let (answer, endings) = try await Peer.connect { connection, peer in
             async let answer = Result { () async throws(RPCError) in try await connection.request(.sum) }
+            async let first = connection.waitUntilClosed()
+            async let second = connection.waitUntilClosed()
             _ = try await peer.sent()
             peer.incoming.finish()
-            return (await answer, await connection.waitUntilClosed())
+            let early = await [first, second]
+            #expect(connection.isClosed)
+            let late = await connection.waitUntilClosed()
+            return (await answer, early + [late])
         }
         let pending = try #require(answer[case: \.failure])
-        #expect(pending.reason.is(\.closed) && ending.reason.is(\.closed))
+        #expect(pending.reason.is(\.closed))
+        expectNoDifference(pending.subject, Method.sum.rawValue)
+        expectNoDifference(endings.map(\.reason), [.closed, .closed, .closed])
     }
 
     @Test

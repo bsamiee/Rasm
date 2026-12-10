@@ -87,10 +87,11 @@ pub async fn serve(
     grace: Duration,
 ) -> Result<(), HttpError> {
     let closing = CancellationToken::new();
+    let _closing_guard = closing.drop_guard_ref();
     let router = router(closing.clone());
     let servers = listeners.into_iter().map(|(_, listener)| axum::serve(listener, router.clone()).with_graceful_shutdown(closing.clone().cancelled_owned()).into_future());
     let servers = servers.collect::<JoinSet<_>>();
-    let mut requests = pin!(requests);
+    let mut requests = pin!(requests.fuse());
     let requested = tokio::select! {
         Some(_) = requests.next() => true,
         () = ended => false,

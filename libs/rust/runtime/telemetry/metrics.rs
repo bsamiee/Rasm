@@ -92,7 +92,7 @@ where I: IntoIterator<Item = u32> {
         let (system, pids, refreshed) = &mut *guard;
         if refreshed.is_none_or(|at| at.elapsed() >= MINIMUM_CPU_UPDATE_INTERVAL) {
             let named = Vec::from_iter(listed().into_iter().map(Pid::from_u32));
-            system.refresh_processes_specifics(ProcessesToUpdate::Some(&named), true, ProcessRefreshKind::nothing().with_memory().with_cpu().with_disk_usage());
+            system.refresh_processes_specifics(ProcessesToUpdate::Some(&named), true, ProcessRefreshKind::nothing().with_memory().with_cpu().with_disk_usage().with_tasks());
             *pids = named.into_iter().map(|pid| (pid, Usage::read(pid))).collect();
             *refreshed = Some(Instant::now());
         }
@@ -105,7 +105,7 @@ where I: IntoIterator<Item = u32> {
     let levels: &[(&str, &str, fn(&Process, Usage) -> Option<i64>)] = &[
         (PROCESS_MEMORY_USAGE, BYTES, |process, _| Some(process.memory().saturating_cast())),
         (PROCESS_MEMORY_VIRTUAL, BYTES, |process, _| Some(process.virtual_memory().saturating_cast())),
-        (PROCESS_THREAD_COUNT, "{thread}", |process, usage| usage.threads.or_else(|| process.tasks().map(|tasks| tasks.len().saturating_cast()))),
+        (PROCESS_THREAD_COUNT, "{thread}", |process, usage| usage.threads.or_else(|| process.tasks().map(|tasks| tasks.len().saturating_add(1).saturating_cast()))),
         #[cfg(unix)]
         (PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, "{file_descriptor}", |process, _| process.open_files().map(usize::saturating_cast)),
     ];

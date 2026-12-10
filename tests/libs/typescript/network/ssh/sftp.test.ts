@@ -6,7 +6,7 @@ import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const largePayload = Uint8Array.from({ length: 2 * 1024 * 1024 + 137 }, (_, index) => (index * 31 + 17) & 0xff);
+const largePayload = Uint8Array.from({ length: 2 * 1024 * 1024 + 137 }, (_, index) => (index ^ (index >>> 8) ^ (index >>> 16)) & 0xff);
 const largeDigest = hash('sha256', largePayload);
 const files = { top: new TextEncoder().encode('top file\n'.repeat(4096)), nested: new TextEncoder().encode('nested file\n'.repeat(4096)) };
 const digests = { top: hash('sha256', files.top), nested: hash('sha256', files.nested) };
@@ -15,23 +15,34 @@ const digests = { top: hash('sha256', files.top), nested: hash('sha256', files.n
 
 it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (methods) => {
     methods.effect(
-        'transfers multi-megabyte files via pipelined SFTP and supports OpenSSH extensions and symlink order',
+        'transfers multi-megabyte files and reads a range across packet boundaries',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-core'), sshd.scratch]);
             const sftp = yield* ssh.sftp(host);
-            assert.isAbove(sftp.limits.maxReadLength, 0);
-            assert.isAbove(sftp.limits.maxWriteLength, 0);
             const bigFile = `${dir}/big.bin`;
             yield* sftp.writeFile(bigFile, largePayload, { mode: 0o640 });
             const readBack = yield* sftp.readFile(bigFile);
             assert.strictEqual(readBack.byteLength, largePayload.byteLength);
             assert.strictEqual(hash('sha256', readBack), largeDigest);
+            assert.strictEqual((yield* ssh.run(host, ['sha256sum', bigFile])).trim(), `${largeDigest}  ${bigFile}`);
             const bigStat = yield* sftp.stat(bigFile);
             assert.strictEqual(bigStat.type, 'File');
             assert.strictEqual(ByteSize.toBigInt(bigStat.size), BigInt(largePayload.byteLength));
-            const streamed = yield* sftp.readStream(bigFile, { offset: 1024n, bytesToRead: 4096n }).pipe(Stream.runCollect);
-            assert.deepStrictEqual(Bytes.concat(streamed), largePayload.subarray(1024, 5120));
+            assert.strictEqual(bigStat.mode & 0o777, 0o640);
+            const streamed = yield* sftp.readStream(bigFile, { offset: 1027n, bytesToRead: 4099n }).pipe(Stream.runCollect);
+            assert.deepStrictEqual(Bytes.concat(streamed), largePayload.subarray(1027, 5126));
+        }),
+    );
+
+    methods.effect(
+        'copies files including empty files and leaves a file unchanged when copied onto itself',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-copy'), sshd.scratch]);
+            const sftp = yield* ssh.sftp(host);
+            const bigFile = `${dir}/big.bin`;
+            yield* sftp.writeFile(bigFile, largePayload);
             const copied = `${dir}/big-copy.bin`;
             yield* sftp.copyRemote(bigFile, copied);
             assert.strictEqual(hash('sha256', yield* sftp.readFile(copied)), largeDigest);
@@ -41,12 +52,25 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (m
             yield* sftp.writeFile(emptyFile, new Uint8Array());
             yield* sftp.copyRemote(emptyFile, `${dir}/empty-copy.bin`);
             assert.strictEqual((yield* sftp.readFile(`${dir}/empty-copy.bin`)).byteLength, 0);
+        }),
+    );
+
+    methods.effect(
+        'preserves content through hardlink and rename operations and resolves symbolic links',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-link'), sshd.scratch]);
+            const sftp = yield* ssh.sftp(host);
+            const bigFile = `${dir}/big.bin`;
+            yield* sftp.writeFile(bigFile, new TextEncoder().encode('linked-content'));
             const linked = `${dir}/big-hard.bin`;
             yield* sftp.hardlink(bigFile, linked);
             const renamed = `${dir}/big-renamed.bin`;
-            yield* sftp.rename(linked, copied);
-            yield* sftp.rename(copied, renamed);
+            yield* sftp.writeFile(renamed, new TextEncoder().encode('replaced-content'));
+            yield* sftp.rename(linked, renamed);
+            assert.strictEqual(new TextDecoder().decode(yield* sftp.readFile(renamed)), 'linked-content');
             assert.strictEqual((yield* sftp.stat(renamed)).type, 'File');
+            assert.deepStrictEqual(yield* Effect.option(sftp.stat(linked)), Option.none());
             const sym = `${dir}/big-link`;
             yield* sftp.symlink('big.bin', sym);
             assert.strictEqual(yield* sftp.readLink(sym), 'big.bin');
@@ -54,15 +78,24 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (m
             assert.strictEqual(yield* sftp.realPath(sym), `${dir}/big.bin`);
             const vfs = yield* sftp.statvfs(dir);
             assert.isTrue(vfs.bsize > 0n);
+        }),
+    );
+
+    methods.effect(
+        'creates nested directories, streams contents, lists entries and removes the tree recursively',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-directory'), sshd.scratch]);
+            const sftp = yield* ssh.sftp(host);
             const nested = `${dir}/a/b/c`;
             yield* sftp.makeDirectory(nested, { recursive: true });
             yield* Stream.make(new TextEncoder().encode('streamed-write')).pipe(Stream.run(sftp.writeSink(`${nested}/note.txt`, { mode: 0o600 })));
             assert.strictEqual(new TextDecoder().decode(yield* sftp.readFile(`${nested}/note.txt`)), 'streamed-write');
             const entries = yield* sftp.readDirectory(dir);
-            assert.isTrue(entries.some(({ name }) => name === 'big.bin'));
+            assert.deepStrictEqual(entries.map(({ name }) => name).toSorted(), ['a']);
             yield* sftp.remove(`${dir}/a`, { recursive: true });
             yield* sftp.remove(`${dir}/does-not-exist`, { force: true });
-            assert.isTrue(Option.isNone(yield* Effect.option(sftp.stat(`${dir}/a`))));
+            assert.deepStrictEqual(yield* Effect.option(sftp.stat(`${dir}/a`)), Option.none());
         }),
     );
 
@@ -102,10 +135,10 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (m
     );
 
     methods.effect(
-        'exposes a complete remote Effect FileSystem over SFTP',
+        'reads, writes, seeks, truncates, and streams a remote file',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-fs'), sshd.scratch]);
+            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-handle'), sshd.scratch]);
             const remoteFs = yield* ssh.fileSystem(host);
             const filePath = `${dir}/handle.txt`;
             yield* remoteFs.writeFileString(filePath, 'hello world');
@@ -129,6 +162,19 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (m
                     assert.strictEqual(new TextDecoder().decode(buf), 'hello effect');
                 }),
             );
+            const sinkResult = yield* remoteFs.stream(filePath).pipe(Stream.run(Sink.collect()));
+            assert.strictEqual(new TextDecoder().decode(Bytes.concat(sinkResult)), 'hello effect');
+        }),
+    );
+
+    methods.effect(
+        'sets remote file times in seconds and as Date values',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-times'), sshd.scratch]);
+            const remoteFs = yield* ssh.fileSystem(host);
+            const filePath = `${dir}/stamp`;
+            yield* remoteFs.writeFileString(filePath, 'timestamped');
             const epochSec = 1_700_000_000;
             yield* remoteFs.utimes(filePath, epochSec, epochSec);
             const afterNum = yield* remoteFs.stat(filePath);
@@ -137,6 +183,15 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (m
             yield* remoteFs.utimes(filePath, targetDate, targetDate);
             const afterDate = yield* remoteFs.stat(filePath);
             assert.strictEqual(Option.getOrThrow(afterDate.mtime).getTime(), 1_710_000_000_000);
+        }),
+    );
+
+    methods.effect(
+        'lists and copies remote directory trees with their file timestamps',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-fs-tree'), sshd.scratch]);
+            const remoteFs = yield* ssh.fileSystem(host);
             const tree = `${dir}/tree`;
             yield* remoteFs.makeDirectory(`${tree}/sub`, { recursive: true });
             yield* remoteFs.writeFileString(`${tree}/a.ts`, 'export const a = 1;');
@@ -145,11 +200,22 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (m
             assert.deepStrictEqual(recursiveEntries, ['a.ts', 'sub', 'sub/b.ts']);
             const globbed = (yield* remoteFs.glob('**/*.ts', { root: tree })).toSorted();
             assert.deepStrictEqual(globbed, ['a.ts', 'sub/b.ts']);
+            yield* remoteFs.utimes(`${tree}/sub/b.ts`, 1_700_000_000, 1_700_000_000);
             const copiedTree = `${dir}/tree-copy`;
             yield* remoteFs.copy(tree, copiedTree, { overwrite: true, preserveTimestamps: true });
             assert.strictEqual(yield* remoteFs.readFileString(`${copiedTree}/sub/b.ts`), 'export const b = 2;');
+            assert.strictEqual(Option.getOrThrow((yield* remoteFs.stat(`${copiedTree}/sub/b.ts`)).mtime).getTime(), 1_700_000_000_000);
             const selfCopyErr = yield* Effect.flip(remoteFs.copy(tree, `${tree}/nested-self`));
             assert.isTrue(PlatformError.isPlatformError(selfCopyErr) && selfCopyErr.reason._tag === 'BadArgument');
+        }),
+    );
+
+    methods.effect(
+        'removes temporary remote files and directories when their scopes close',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-temp'), sshd.scratch]);
+            const remoteFs = yield* ssh.fileSystem(host);
             const tempPath = yield* Effect.scoped(
                 Effect.gen(function* () {
                     const tmpDir = yield* remoteFs.makeTempDirectoryScoped({ directory: dir, prefix: 'tmp-' });
@@ -160,8 +226,37 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sftp', (m
                 }),
             );
             assert.isFalse(yield* remoteFs.exists(tempPath));
-            const sinkResult = yield* remoteFs.stream(filePath).pipe(Stream.run(Sink.collect()));
-            assert.strictEqual(new TextDecoder().decode(Bytes.concat(sinkResult)), 'hello effect');
+        }),
+    );
+
+    methods.effect(
+        'refuses non-overwriting file operations and preserves existing content',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-exclusive'), sshd.scratch]);
+            const remoteFs = yield* ssh.fileSystem(host);
+            const source = `${dir}/source`;
+            const target = `${dir}/target`;
+            yield* remoteFs.writeFileString(source, 'source');
+            yield* remoteFs.writeFileString(target, 'target');
+            const exclusive = yield* Effect.flip(remoteFs.open(target, { flag: 'wx' }));
+            const copy = yield* Effect.flip(remoteFs.copy(source, target, { overwrite: false }));
+            assert.deepStrictEqual([exclusive.reason._tag, copy.reason._tag, yield* remoteFs.readFileString(target)], ['AlreadyExists', 'AlreadyExists', 'target']);
+        }),
+    );
+
+    methods.effect(
+        'refuses non-recursive removal of a non-empty directory',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('sftp-nonempty'), sshd.scratch]);
+            const remoteFs = yield* ssh.fileSystem(host);
+            const tree = `${dir}/tree`;
+            yield* remoteFs.makeDirectory(tree);
+            yield* remoteFs.writeFileString(`${tree}/note`, 'retained');
+            const failed = yield* Effect.flip(remoteFs.remove(tree));
+            assert.strictEqual(failed.reason._tag, 'DirectoryNotEmpty');
+            assert.strictEqual(yield* remoteFs.readFileString(`${tree}/note`), 'retained');
         }),
     );
 

@@ -1,7 +1,7 @@
-import AppKit
-import Motion
-import SwiftUI
-import Testing
+internal import AppKit
+internal import Motion
+internal import SwiftUI
+internal import Testing
 @testable import Windowing
 
 @MainActor
@@ -56,10 +56,22 @@ struct PanelsTests {
         concentric.perCornerRadii = SurfaceCornerRadii(topLeft: 4, topRight: 4, bottomLeft: 16, bottomRight: 16)
         _ = concentric.resolvedCornerConfiguration()
 
-        let clearInteractive = SurfaceGlassView(chrome: PanelChromeConfiguration(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: 20), isInteractiveGlass: true))
+        let clearInteractive = SurfaceGlassView(
+            chrome: PanelChromeConfiguration(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: 20), isInteractiveGlass: true),
+            tintColor: .systemBlue,
+        )
         let isClear = clearInteractive.style == .clear
         #expect(isClear)
         #expect(clearInteractive.effectIsInteractive)
+        #expect(clearInteractive.tintColor == .systemBlue)
+
+        let tintedHost =
+            SurfaceChrome.makeGlassHost(
+                chrome: PanelChromeConfiguration(glassStyle: .regular),
+                contentView: content,
+                tintColor: .systemGreen,
+            ) as? SurfaceGlassView
+        #expect(tintedHost?.tintColor == .systemGreen)
     }
 
     @Test
@@ -86,7 +98,7 @@ struct PanelsTests {
         #expect(openingEndsUnitScale)
         #expect(closingEndsClear)
 
-        let aligned = PixelAlignedWindowLayout.alignRect(CGRect(x: 10.2, y: 20.7, width: 100.3, height: 50.6), backingScaleFactor: 2)
+        let aligned = CGRect(x: 10.2, y: 20.7, width: 100.3, height: 50.6).pixelAligned(scale: 2)
         let alignedMinX = aligned.minX == 10
         let alignedMinY = aligned.minY == 20.5
         let alignedMaxX = aligned.maxX == 110.5
@@ -102,7 +114,7 @@ struct PanelsTests {
     func surfaceSleepGatePausesForLockSleepOcclusionAndFreezesTimeline() {
         let gate = SurfaceSleepGate(initialState: .awake)
         let initialActive = gate.activity == .active
-        let noFailure = gate.lastPowerAllowanceFailure == nil
+        let noFailure = gate.lastPowerAllowanceDiagnostic == nil
         #expect(initialActive)
         #expect(noFailure)
 
@@ -367,5 +379,26 @@ struct PanelsTests {
         #expect(launcherActivatedOnce)
         #expect(launcherStaysOffScreen)
         launcherPanel.dismiss(reason: .programmatic, animated: false)
+    }
+
+    @MainActor
+    @Test
+    func immediateDismissalCompletesAnInFlightPanelDismissalOnce() {
+        var dismissals = 0
+        var reasons: [PanelDismissReason] = []
+        let panel = SurfacePanel(
+            archetype: .popover,
+            presenter: SurfacePanelPresenter(dismiss: { _ in dismissals += 1 }),
+        ) {
+            Color.black.frame(width: 100, height: 100)
+        }
+        panel.onDismiss = { reason in reasons.append(reason) }
+        panel.show(at: .center(), size: CGSize(width: 100, height: 100))
+        panel.dismiss(reason: .outsideClick)
+        panel.dismiss(reason: .programmatic, animated: false)
+
+        #expect(!panel.isPresented)
+        #expect(dismissals == 1)
+        #expect(reasons == [.outsideClick])
     }
 }

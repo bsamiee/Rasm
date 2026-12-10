@@ -1,12 +1,13 @@
-import AppKit
-import CustomDump
-import Foundation
-import Interface
-import SnapshotTestSupport
-import SnapshotTesting
-import SwiftUI
-import TestSupport
-import Testing
+internal import AppKit
+internal import CustomDump
+internal import Foundation
+internal import Interaction
+internal import Interface
+internal import SnapshotTestSupport
+internal import SnapshotTesting
+internal import SwiftUI
+internal import TestSupport
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,24 +15,28 @@ import Testing
 struct ContainersAndPickersTests {
     @MainActor
     @Test
-    func fittedScrollPanelFitsShortContentWithoutFlashingMaximumHeight() {
-        let shortPanel = FittedScrollPanel(maximumHeight: 960, spacing: 8) {
+    func fittedScrollHostFitsShortContentWithoutFlashingMaximumHeight() {
+        let shortPanel = ScrollHost(style: ScrollViewportStyle(sizing: .fitted(maxHeight: 960), floatingAccessories: [.topHeader, .bottomFooter])) {
+            VStack(spacing: 8) {
+                Text(verbatim: "Row 1")
+                Text(verbatim: "Row 2")
+            }
+        } header: {
             Text(verbatim: "Header")
-        } content: {
-            Text(verbatim: "Row 1")
-            Text(verbatim: "Row 2")
         } footer: {
             Text(verbatim: "Footer")
         }
 
-        let cappedPanel = FittedScrollPanel(maximumHeight: 120, spacing: 4) {
-            ForEach(0..<40, id: \.self) { index in
-                Text(verbatim: "Item \(index)")
-                    .frame(height: 24)
+        let cappedPanel = ScrollHost(style: .fitted(maxHeight: 120)) {
+            VStack(spacing: 4) {
+                ForEach(0..<40, id: \.self) { index in
+                    Text(verbatim: "Item \(index)")
+                        .frame(height: 24)
+                }
             }
         }
 
-        let contentAndFooterPanel = FittedScrollPanel(maximumHeight: 960, spacing: 8) {
+        let contentAndFooterPanel = ScrollHost(style: ScrollViewportStyle(sizing: .fitted(maxHeight: 960), floatingAccessories: [.bottomFooter])) {
             Text(verbatim: "Account Row")
         } footer: {
             Text(verbatim: "Status Footer")

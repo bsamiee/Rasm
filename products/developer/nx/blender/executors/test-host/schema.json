@@ -23,6 +23,11 @@
             "minLength": 1,
             "description": "Workspace-relative path to the Blender pytest support package"
         },
+        "suitePackage": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Owning uv workspace package of a host suite, whose dependencies include rasm-blender-host"
+        },
         "blenderBin": {
             "type": "string",
             "minLength": 1,
@@ -33,10 +38,18 @@
             "minLength": 1,
             "description": "Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or system temp"
         },
+        "baselinesDir": {
+            "type": "string",
+            "minLength": 1
+        },
+        "ledgerPath": {
+            "type": "string",
+            "minLength": 1
+        },
         "gpuBackend": {
             "type": "string",
-            "enum": ["metal", "vulkan", "opengl"],
-            "description": "Explicit GPU backend passed to Blender via --gpu-backend"
+            "enum": ["auto", "metal", "vulkan", "opengl"],
+            "description": "Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)"
         },
         "timeout": {
             "type": "integer",
@@ -52,6 +65,40 @@
             "type": "boolean",
             "description": "Disable benchmark sampling iterations (--benchmark-disable) for fast bit-rot verification"
         },
+        "alpha": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+        },
+        "minDeltaRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Minimum relative median regression ratio for timing metrics"
+        },
+        "noiseFloorNs": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Absolute nanosecond noise floor below which latency shifts are ignored"
+        },
+        "tailRatio": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Maximum tolerated P90 tail latency regression ratio"
+        },
+        "allocTolerance": {
+            "type": "number",
+            "minimum": 0
+        },
+        "allocToleranceBytes": {
+            "type": "number",
+            "minimum": 0
+        },
+        "updateBaseline": {
+            "type": "boolean"
+        },
+        "forceBaselineReset": {
+            "type": "boolean"
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {
@@ -66,5 +113,5 @@
     },
     "required": ["manifest", "workspace", "mode", "testSupport"],
     "additionalProperties": true,
-    "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via rasm-blender-pytest and verifies session verdict and JUnit XML"
+    "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via rasm-blender-pytest and verifies session verdict, JUnit XML, and @rasm/nx/benchmark gates"
 }

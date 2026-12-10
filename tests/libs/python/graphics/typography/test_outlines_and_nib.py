@@ -1,5 +1,6 @@
-"""Quadratic contour topology, nested piece/group containment, recording pens, broad-nib sweeping with tangent splitting, extrusions, and monoline strokes."""
+"""Contour topology, dot and counter rebuilds, recording pens, and analytic nib, extrusion, and monoline geometry."""
 
+from collections.abc import Callable
 import functools
 import math
 
@@ -7,10 +8,19 @@ from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.perimeterPen import PerimeterPen
 from fontTools.pens.pointPen import PointToSegmentPen
 from fontTools.pens.recordingPen import RecordingPointPen
-from hypothesis import given, settings, strategies
+from hypothesis import given, strategies
+import pathops
 import pytest
 
-from rasm_typography import area, Binary, extruded, monoline, perimeter, pieces, Point, recorded, swept
+from rasm.testing import settled
+from rasm.testing.fonts import draw_ttf
+from rasm_typography import area, Binary, extruded, Face, imported, Joins, monoline, Outlines, perimeter, pieces, Point, recorded, Source, swept, TextNaskh, Values
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
+BEH = {"uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130)))}
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -25,7 +35,7 @@ def _rect(xmin: float, ymin: float, xmax: float, ymax: float, *, cw: bool = Fals
 # --- [CONTOURS_AND_PIECES]
 
 
-def test_pieces_pairs_holes_with_smallest_outer_and_binary_groups_nested_islands(font: functools.partial[bytes]) -> None:
+def test_pieces_pairs_holes_with_smallest_outer_and_binary_groups_nested_islands() -> None:
     """`pieces` keeps a donut as one piece and splits a nested bullseye into outer ring + inner island, while `Binary.pieces` groups nested islands with their enclosing ring."""
     donut = (_rect(0, 0, 400, 400), _rect(100, 100, 300, 300, cw=True))
     donut_pieces = pieces(donut)
@@ -40,7 +50,7 @@ def test_pieces_pairs_holes_with_smallest_outer_and_binary_groups_nested_islands
     degenerate = ((Point(x=0.0, y=0.0), Point(x=100.0, y=0.0), Point(x=0.0, y=0.0)),)
     assert not pieces(degenerate)
 
-    data = font({"uni0628": (700, ((0, 0, 600, 600), (200, 200, 400, 400), (620, 0, 680, 60)))}, {0x0628: "uni0628"})
+    data = draw_ttf({"uni0628": (700, ((0, 0, 600, 600), (200, 200, 400, 400), (620, 0, 680, 60)))}, {0x0628: "uni0628"})
     grouped = Binary(data=data).pieces("uni0628")
     assert len(grouped) == 2
     assert grouped[0][0] == pytest.approx(600.0**2)
@@ -72,7 +82,6 @@ def test_all_off_curve_and_implicit_midpoint_quadratic_contours_match_fonttools_
 # --- [NIB_SWEEP]
 
 
-@settings(max_examples=35, deadline=None)
 @given(
     length=strategies.floats(min_value=60.0, max_value=400.0, allow_nan=False),
     seg_deg=strategies.floats(min_value=-180.0, max_value=180.0, allow_nan=False),
@@ -108,7 +117,6 @@ def test_swept_closed_contour_includes_closing_edge() -> None:
 # --- [EXTRUSION_AND_MONOLINE]
 
 
-@settings(max_examples=35, deadline=None)
 @given(
     width=strategies.floats(min_value=40.0, max_value=250.0, allow_nan=False),
     height=strategies.floats(min_value=40.0, max_value=250.0, allow_nan=False),
@@ -121,7 +129,6 @@ def test_extruded_rectangle_matches_analytic_shadow_area(width: float, height: f
     assert area(shadow) == pytest.approx(width * height + abs(dx) * height + abs(dy) * width, rel=1e-2, abs=6.0)
 
 
-@settings(max_examples=35, deadline=None)
 @given(
     length=strategies.floats(min_value=40.0, max_value=350.0, allow_nan=False),
     angle=strategies.floats(min_value=-math.pi, max_value=math.pi, allow_nan=False),
@@ -144,3 +151,69 @@ def test_monoline_closed_square_matches_analytic_rounded_frame_area() -> None:
     assert len(parts[0]) == 2
     expected = (side + width) ** 2 - (4.0 - math.pi) * (width / 2) ** 2 - (side - width) ** 2
     assert area(frame) == pytest.approx(expected, rel=1e-2, abs=6.0)
+
+
+# --- [OUTLINE_REBUILDS]
+
+
+@pytest.mark.parametrize(
+    "name, dots, expected_count, elongation",
+    [
+        pytest.param("uni06CC", ((150, -220, 210, -160), (290, -220, 350, -160)), 3, 1.0, id="narrow-dots-not-spurs"),
+        pytest.param("uni062A", ((190, 250, 310, 300),), 2, 2.4, id="two-dot-dash-not-round"),
+        pytest.param("uni062B", ((180, 250, 240, 310), (250, 250, 310, 310)), 3, 1.0, id="redrawn-dots-apart"),
+    ],
+)
+def test_outlines_preserve_dot_topology_and_shape(
+    arabic_probe: functools.partial[bytes],
+    rebuilt: functools.partial[Source],
+    outers: Callable[[Source, str], tuple[tuple[float, float], ...]],
+    name: str,
+    dots: tuple[tuple[int, int, int, int], ...],
+    expected_count: int,
+    elongation: float,
+) -> None:
+    """Narrow dots survive spur-cutting, enlarged dots remain separate, and a two-dot dash retains its shape."""
+    body = (0, 0, 500, 150)
+    source = rebuilt(NASKH, arabic_probe(BEH | {name: (500, (body,)), f"{name}.medi": (500, (body, *dots))}), Outlines)
+    measured = outers(source, f"{name}.medi")
+    assert len(measured) == expected_count
+    assert measured[0][1] == pytest.approx(elongation, rel=0.02)
+
+
+def test_floor_holds_each_side_of_a_letter_apart(arabic_probe: functools.partial[bytes], rebuilt: functools.partial[Source]) -> None:
+    """A flourish drawn 10 units over a beh's body rises off it while the dot under the body stays at -200, as Shabtab's crescent and star do, never dragged through the body as one group."""
+    glyphs = BEH | {"uni0628.medi": (600, ((0, 0, 600, 150), (200, 160, 400, 200), (265, -200, 335, -130)))}
+    path = pathops.Path()
+    rebuilt(NASKH, arabic_probe(glyphs), Outlines).drawn("uni0628.medi").draw(path.getPen())
+    dot, body, flourish = sorted((contour.bounds for contour in path.contours), key=lambda bounds: bounds[1])
+    assert (dot[1], body[1:4:2]) == (pytest.approx(-200, abs=1), (0, 150))
+    assert flourish[1] > 160
+    assert flourish[3] - flourish[1] == pytest.approx(40, abs=1)
+
+
+def test_join_bridge_leaves_a_dot_inside_the_band_apart(arabic_probe: functools.partial[bytes], rebuilt: functools.partial[Source]) -> None:
+    """A final jeem's dot inside the band height near its joining edge stays a dot, the bridge running from the stroke at the edge, as Abnus ExtraBold's `ج` and `ن` keep theirs."""
+    glyphs = BEH | {"uni0628.medi": (600, ((0, 0, 600, 150),)), **dict.fromkeys(("uni062C", "uni062C.fina"), (600, ((480, 0, 600, 150), (0, -300, 600, -200), (420, 30, 460, 90))))}
+    source = rebuilt(NASKH, arabic_probe(glyphs), Joins)
+    assert len(pieces(source.drawn("uni062C.fina").contours)) == 3
+
+
+def test_outlines_snaps_straight_art_drops_slivers_and_opens_narrow_counters(arabic_probe: functools.partial[bytes]) -> None:
+    """Straight-art vertices within `snap` collapse to their run mean, slivers under `sliver * upm` drop, and narrow letter counters widen to `opened * upm`."""
+    slivered = arabic_probe({"uni0628": (600, ((0, 0, 600, 150), (100, 250, 102, 260)))})
+    cleaned = settled(Outlines(snap=0.01, sliver=0.005).applied(settled(imported(slivered, NASKH, frozendict()))))
+    assert len(pieces(cleaned.drawn("uni0628").contours)) == 1
+
+    jittered = settled(imported(draw_ttf({"uni0628": (600, (((0, 0), (600, 3), (597, 150), (2, 148)),))}, {0x0628: "uni0628"}), NASKH, frozendict()))
+    snapped = settled(Outlines(snap=0.01).applied(jittered))
+    assert len({round(pt.x, 3) for contour in snapped.drawn("uni0628").contours for pt in contour}) == 2
+    assert len({round(pt.y, 3) for contour in snapped.drawn("uni0628").contours for pt in contour}) == 2
+
+    face = Face(family="Probe", style="Regular", genre=TextNaskh(), values=Values(counter=0.08))
+    ring = (((0, 0), (400, 0), (400, 400), (0, 400)), ((180, 180), (180, 220), (220, 220), (220, 180)))
+    base = settled(imported(draw_ttf(BEH | {"uni0645": (500, ring)}, {0x0628: "uni0628", 0x0645: "uni0645"}), face, frozendict()))
+    opened = settled(Outlines(opened=0.08, letters=(0x0645,)).applied(base))
+    inner_contour = min(opened.drawn("uni0645").contours, key=lambda contour: max(pt.x for pt in contour) - min(pt.x for pt in contour))
+    hole_width = max(pt.x for pt in inner_contour) - min(pt.x for pt in inner_contour)
+    assert hole_width == pytest.approx(80.0, abs=1.5)

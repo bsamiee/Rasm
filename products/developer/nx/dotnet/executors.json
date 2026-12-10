@@ -21,6 +21,11 @@
             "implementation": "./dist/executors/install-yak/executor#installYak",
             "schema": "./executors/install-yak/schema.json",
             "description": "Installs built Rhino Yak archives on macOS or Windows after uninstalling any earlier version"
+        },
+        "bench": {
+            "implementation": "./dist/executors/bench/executor#bench",
+            "schema": "./executors/bench/schema.json",
+            "description": "Builds and runs Release BenchmarkDotNet assemblies, decodes Full JSON reports, and gates regressions via @rasm/nx/benchmark"
         }
     }
 }

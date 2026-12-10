@@ -15,12 +15,30 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx        = { workspace = true }
-proptest      = { workspace = true }
-rasm-drafting = { workspace = true }
-rasm-testing  = { workspace = true }
-rstest        = { workspace = true }
-thiserror     = { workspace = true }
+approx                     = { workspace = true }
+color                      = { workspace = true }
+colorgrad                  = { workspace = true }
+enum-map                   = { workspace = true }
+indexmap                   = { workspace = true }
+insta                      = { workspace = true }
+itertools                  = { workspace = true }
+kurbo                      = { workspace = true }
+linebender_resource_handle = { workspace = true }
+linesweeper                = { workspace = true }
+nonempty-collections       = { workspace = true }
+parlance                   = { workspace = true }
+proptest                   = { workspace = true }
+rasm-drafting              = { workspace = true }
+rasm-drawing               = { workspace = true }
+rstest                     = { workspace = true }
+rust_decimal               = { workspace = true }
+stacksafe                  = { workspace = true }
+strict-num                 = { workspace = true }
+thiserror                  = { workspace = true }
+ttf-parser                 = { workspace = true }
+typed_floats               = { workspace = true }
+typst-kit                  = { workspace = true, features = ["embedded-fonts"] }
+uom                        = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

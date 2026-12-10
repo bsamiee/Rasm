@@ -115,7 +115,7 @@ package actor SessionRegistry {
                 let watcher = Task {
                     if isWindowed, let owner {
                         let initial = catalog.allWindows(options: []).filter { record in record.ownerPID == owner }.map(\.id)
-                        connection.scheduleWindowNotifications(for: initial)
+                        connection.addObservedWindows(initial)
                     }
                     let events = connection.notifications(for: slsKinds)
                     for await event in events {
@@ -124,10 +124,12 @@ package actor SessionRegistry {
                             case (let window?, _, let expected?):
                                 let windowOwner = catalog.window(id: window)?.ownerPID
                                 guard windowOwner == expected || parsed.notification == .destroyed else { continue }
-                                if parsed.notification == .created { connection.scheduleWindowNotifications(for: [window]) }
+                                if parsed.notification == .created { connection.addObservedWindows([window]) }
+                                if parsed.notification == .destroyed { connection.removeObservedWindows([window]) }
                                 continuation.yield(.success(Notice(notification: parsed.notification, window: window, owner: windowOwner)))
                             case (let window?, _, nil):
-                                if parsed.notification == .created { connection.scheduleWindowNotifications(for: [window]) }
+                                if parsed.notification == .created { connection.addObservedWindows([window]) }
+                                if parsed.notification == .destroyed { connection.removeObservedWindows([window]) }
                                 continuation.yield(.success(Notice(notification: parsed.notification, window: window, owner: nil)))
                             case (nil, let eventOwner?, let expected?) where eventOwner == expected:
                                 continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: eventOwner)))
@@ -359,10 +361,16 @@ package actor SessionRegistry {
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (geometryEvents, geometryEvent) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (noticeFailures, noticeFailure) = AsyncStream<AutomationError>.makeStream()
-        let observations: [NSKeyValueObservation] = [
-            NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in recount.yield() },
-            NSWorkspace.shared.observe(\.frontmostApplication) { _, _ in relist.yield() },
+        let workspace = NSWorkspace.shared
+        let workspaceCenter = workspace.notificationCenter
+        let observations: [NotificationCenter.ObservationToken] = [
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.WillLaunchApplicationMessage.self) { _ in recount.yield() },
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidLaunchApplicationMessage.self) { _ in recount.yield() },
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidTerminateApplicationMessage.self) { _ in recount.yield() },
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in relist.yield() },
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidDeactivateApplicationMessage.self) { _ in relist.yield() },
         ]
+        recount.yield()
         let windowed = notices(of: Self.structuralNotifications.union(Self.geometryNotifications))
         let relisting = Task {
             for await delivered in windowed {
@@ -381,17 +389,20 @@ package actor SessionRegistry {
                 relist.yield()
             }
         }
-        let catalog: WindowCatalog? =
+        let catalogResult: Result<WindowCatalog, AutomationError> = serverConnection.map(WindowCatalog.init(connection:))
+        let connectionID: Int32 =
             switch serverConnection {
-                case .success(let connection): WindowCatalog(connection: connection)
-                case .failure: nil
+                case .success(let connection): connection.sharedConnectionID
+                case .failure: 0
             }
-        let bars: Result<[InstanceState.Window], AutomationError> = Result { () throws(AutomationError) in
-            try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll, catalog: catalog))
+        let bars: Result<[InstanceState.Window], AutomationError> = catalogResult.flatMap { catalog in
+            Result { () throws(AutomationError) in
+                try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll, catalog: catalog))
+            }
         }
         let hosts: [Result<ElementObservation, AutomationError>] = Set((bars[case: \.success] ?? []).map(\.owner)).map { host in
             Result { () throws(AutomationError) in
-                let observer = try ElementObservation(process: host) { _, _, _ in recount.yield() }
+                let observer = try ElementObservation(process: host, connectionID: connectionID) { _, _, _ in recount.yield() }
                 let application = AXUIElement.application(for: host)
                 let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed]
                     .map { name in observer.addNotification(name, for: application) }
@@ -414,8 +425,10 @@ package actor SessionRegistry {
                 held.change = .listed(trigger.map { _ in [:] })
                 return
             }
-            let listing: Result<[InstanceState.Window], AutomationError> = Result { () throws(AutomationError) in
-                try InstanceState.Window.all(.optionAll, catalog: catalog)
+            let listing: Result<[InstanceState.Window], AutomationError> = catalogResult.flatMap { catalog in
+                Result { () throws(AutomationError) in
+                    try InstanceState.Window.all(.optionAll, catalog: catalog)
+                }
             }
             if recount {
                 held.counts = Result { () throws(AutomationError) in
@@ -440,7 +453,7 @@ package actor SessionRegistry {
                         uniqueKeysWithValues: listed.instances.map { instance in
                             let read = Result { () throws(AutomationError) -> InstanceState.Activity in
                                 let serial: ProcessSerial? = ProcessSerial(process: instance.process.pid)
-                                let pending: Duration? = try serial.flatMap { serial throws(AutomationError) -> Duration? in try serial.pendingEventAge() }
+                                let pending: Duration? = try AutomationError.mapping { try serial?.pendingEventAge() }
                                 let thread: MainThread.Status? =
                                     switch Result(catching: { () throws(Errno) -> MainThread.Status? in
                                         try pending.map { _ throws(Errno) -> MainThread.Status in try MainThread(of: instance.process).state }
@@ -517,7 +530,7 @@ package actor SessionRegistry {
         }
         delivery.onTermination = { _ in
             _ = activeObservers
-            for observation in observations { observation.invalidate() }
+            for token in observations { NSWorkspace.shared.notificationCenter.removeObserver(token) }
             relisting.cancel()
             debouncedGeometry.cancel()
             runner.cancel()

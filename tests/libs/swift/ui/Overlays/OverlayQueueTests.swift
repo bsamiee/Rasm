@@ -1,83 +1,10 @@
-import Foundation
-import SwiftUI
-import Testing
+internal import Foundation
+internal import SwiftUI
+internal import Testing
 
 @testable import Overlays
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-@MainActor
-private final class OverlaySource {
-    var isBound = true
-    var builds = 0
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-@MainActor @Test
-func withdrawnOverlaySkipsItsBuilderAndAdmitsNextRequest() {
-    let controller = OverlayController(defaultQueue: .oneByOne, panelHost: .headless())
-    let mountID = UUID()
-    controller.attach(mountID, active: true)
-    let first = controller.present(OverlayDescriptor(lane: .popover)) { Text("First") }
-
-    let source = OverlaySource()
-    let withdrawn = controller.submit(
-        OverlayDescriptor<Void>(lane: .popover),
-        replacement: nil,
-        refreshSource: { _ in source.isBound ? .current(disablesAnimations: false) : .withdrawn },
-    ) { _ in
-        source.builds += 1
-        return Text("Withdrawn")
-    }
-    let next = controller.present(OverlayDescriptor(lane: .popover)) { Text("Next") }
-
-    let withdrawnQueued = withdrawn.state == .queued
-    let nextQueued = next.state == .queued
-    #expect(withdrawnQueued)
-    #expect(nextQueued)
-
-    source.isBound = false
-    first.dismiss()
-
-    let wasWithdrawn = withdrawn.state == .finished(.withdrawn)
-    let nextPresenting = next.state == .presenting
-    let zeroBuilds = source.builds == 0
-    #expect(wasWithdrawn)
-    #expect(nextPresenting)
-    #expect(zeroBuilds)
-}
-
-@MainActor @Test
-func withdrawnReplacementKeepsDisplayedOverlay() throws {
-    let controller = OverlayController(defaultQueue: .oneByOne, panelHost: .headless())
-    let mountID = UUID()
-    controller.attach(mountID, active: true)
-    let first = controller.present(OverlayDescriptor(lane: .dialog, interaction: .modal())) { Text("First") }
-    let firstEntry = try #require(controller.entry(for: first.id))
-    controller.install(firstEntry, mountID: mountID)
-    controller.didPresent(firstEntry, mountID: mountID)
-
-    let source = OverlaySource()
-    let replacement = controller.submit(
-        OverlayDescriptor<Void>(lane: .dialog, interaction: .modal()),
-        replacement: .preferred(first.id),
-        refreshSource: { _ in source.isBound ? .current(disablesAnimations: false) : .withdrawn },
-    ) { _ in Text("Replacement") }
-
-    let replacementEntry = try #require(controller.entry(for: replacement.id))
-    try #require(controller.prepare(replacementEntry, mountID: mountID))
-
-    source.isBound = false
-    controller.install(replacementEntry, mountID: mountID)
-
-    let firstStayedPresented = first.state == .presented
-    let replacementWithdrawn = replacement.state == .finished(.withdrawn)
-    let ownerKeptFirst = controller.backdropState.owner?.id == first.id
-    #expect(firstStayedPresented)
-    #expect(replacementWithdrawn)
-    #expect(ownerKeptFirst)
-}
 
 @MainActor @Test
 func oneByOneWaitFinishHoldsNextUntilRemovalCompletes() throws {
@@ -140,45 +67,10 @@ func multipleQueueLifoPresentsWithinCapacityAndDrainsNewestFirst() {
     #expect(fourthQueued)
 
     first.dismiss()
-    let fourthAdmittedNext = fourth.state == .presenting
+    let fourthPromotedNext = fourth.state == .presenting
     let thirdStillWaiting = third.state == .queued
-    #expect(fourthAdmittedNext)
+    #expect(fourthPromotedNext)
     #expect(thirdStillWaiting)
-}
-
-@MainActor @Test
-func deferredOverlayWaitsUntilSourceDidChangeReevaluates() throws {
-    let controller = OverlayController(defaultQueue: .oneByOne, panelHost: .headless())
-    let mountID = UUID()
-    controller.attach(mountID, active: true)
-
-    let source = OverlaySource()
-    source.isBound = false
-    let deferred = controller.submit(
-        OverlayDescriptor<Void>(lane: .popover),
-        replacement: nil,
-        refreshSource: { _ in source.isBound ? .current(disablesAnimations: false) : .deferred },
-    ) { _ in
-        source.builds += 1
-        return Text("Deferred")
-    }
-
-    let lookedUpEntry = controller.entry(for: deferred.id)
-    let entry = try #require(lookedUpEntry)
-    let preparedWhileDeferred = controller.prepare(entry, mountID: mountID)
-    let stayedPresentingPendingRefresh = deferred.state == .presenting
-    let zeroBuildsBeforeChange = source.builds == 0
-    #expect(!preparedWhileDeferred)
-    #expect(stayedPresentingPendingRefresh)
-    #expect(zeroBuildsBeforeChange)
-
-    source.isBound = true
-    controller.sourceDidChange(for: deferred.id)
-    controller.install(entry, mountID: mountID)
-    controller.didPresent(entry, mountID: mountID)
-
-    let presentedAfterChange = deferred.state == .presented
-    #expect(presentedAfterChange)
 }
 
 @MainActor @Test
@@ -202,4 +94,86 @@ func dismissAllScopesToLaneAndInvalidateRejectsFutureSubmissions() {
     let rejected = controller.present(OverlayDescriptor(lane: .toast)) { Text("AfterInvalidate") }
     let rejectedImmediately = rejected.state == .finished(.invalidated)
     #expect(rejectedImmediately)
+}
+
+@Test
+func escapeArmingPublishesOnlyTransitionsAcrossTopEntryChangesAndDismissal() {
+    let mountID = UUID()
+    let firstID = UUID()
+    let peerID = UUID()
+    let now = OverlayInstant()
+    let first = OverlayRequestState(
+        id: firstID,
+        lane: .popover,
+        band: .floating,
+        backend: .inWindow,
+        placement: .center,
+        priority: 0,
+        queue: .oneByOne,
+        interaction: .modal(),
+        requiresTwoStageEscape: true,
+        hasCloseVeto: true,
+    )
+    let peer = OverlayRequestState(
+        id: peerID,
+        lane: .dialog,
+        band: .modal,
+        backend: .inWindow,
+        placement: .center,
+        priority: 0,
+        queue: .oneByOne,
+        interaction: .modal(),
+        requiresTwoStageEscape: true,
+    )
+    var state = OverlayReducerState()
+    let events: [(OverlayEvent, [OverlayEffect])] = [
+        (.attach(mountID: mountID, isActive: true, clickThrough: false, now: now), []),
+        (.submit(first, now: now), []),
+        (.install(id: firstID, mountID: mountID, now: now), []),
+        (.didPresent(id: firstID, mountID: mountID, now: now), []),
+        (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: true)]),
+        (.setActive(isActive: true, clickThrough: false, mountID: mountID, now: now), []),
+        (.disarmEscape(id: firstID), [.publishEscapeArmed(id: firstID, isArmed: false)]),
+        (.disarmEscape(id: firstID), []),
+        (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: true)]),
+        (.submit(peer, now: now), []),
+        (.install(id: peerID, mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: false)]),
+        (.didPresent(id: peerID, mountID: mountID, now: now), []),
+        (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: peerID, isArmed: true)]),
+        (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: peerID, isArmed: false)]),
+        (.didRemove(id: peerID, mountID: mountID, now: now), []),
+        (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: true)]),
+        (.escapePressed(mountID: mountID, now: now), []),
+        (.closeVetoResolved(id: firstID, reason: .escape, decision: .refuse, now: now), [.publishEscapeArmed(id: firstID, isArmed: false)]),
+        (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: true)]),
+        (.setActive(isActive: false, clickThrough: false, mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: false)]),
+        (.setActive(isActive: true, clickThrough: false, mountID: mountID, now: now), []),
+        (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: true)]),
+        (.detach(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: false)]),
+        (.attach(mountID: mountID, isActive: true, clickThrough: false, now: now), []),
+        (.install(id: firstID, mountID: mountID, now: now), []),
+        (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: true)]),
+        (.invalidate(now: now), [.publishEscapeArmed(id: firstID, isArmed: false)]),
+    ]
+    for (event, expected) in events {
+        let publications = OverlayReducer.reduce(&state, event: event).filter { effect in
+            if case .publishEscapeArmed = effect { true } else { false }
+        }
+        #expect(publications == expected, "\(event)")
+    }
+}
+
+@Test
+func invalidatedReducerRejectsLeaseAcquisitionAndRelease() {
+    let now = OverlayInstant()
+    let leaseID = UUID()
+    var state = OverlayReducerState()
+    _ = OverlayReducer.reduce(&state, event: .invalidate(now: now))
+
+    let effects = OverlayReducer.reduce(&state, event: .acquireLease(id: leaseID, lane: .dialog, priority: 1, now: now))
+    #expect(effects.isEmpty)
+    #expect(state.leases.isEmpty)
+
+    let release = OverlayReducer.reduce(&state, event: .releaseLease(id: leaseID, now: now))
+    #expect(release.isEmpty)
 }

@@ -3,22 +3,21 @@
 import math
 
 import colour
-from expression import Error, NOTHING
-from hypothesis import given, settings, strategies
+from expression import NOTHING
+from hypothesis import given, strategies
 import numpy as np
 import PyOpenColorIO
 import pytest
 
+from rasm.testing import refused, settled
 from rasm_imaging import colorimetry, WhitePoint
-from rasm_records import Fault, Reason
-from rasm_testing import settled
+from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [WHITE_POINT]
 
 
-@settings(max_examples=40, deadline=None)
 @given(
     temperature=strategies.floats(min_value=WhitePoint.coolest + 25.0, max_value=WhitePoint.hottest - 25.0, allow_nan=False),
     duv=strategies.floats(min_value=-0.04, max_value=0.04, allow_nan=False),
@@ -48,8 +47,7 @@ def test_observer_spectral_samples_and_diagram_extent_satisfy_cie_bounds() -> No
     rows = colorimetry.observer()
     assert not rows.flags.writeable
     assert rows.shape == (471, 4)
-    assert rows[0, 0] == 360.0
-    assert rows[-1, 0] == 830.0
+    np.testing.assert_array_equal(rows[:, 0], np.arange(360, 831))
     assert rows[555 - 360, 2] == pytest.approx(1.0, abs=1e-6)
 
     samples = colorimetry.spectral_samples(10)
@@ -59,7 +57,7 @@ def test_observer_spectral_samples_and_diagram_extent_satisfy_cie_bounds() -> No
     locus = colorimetry.spectral_locus()
     extent = colorimetry.diagram_extent()
     assert not extent.flags.writeable
-    assert np.all(locus <= extent[None, :])
+    assert np.all(locus <= extent)
     np.testing.assert_allclose(extent, [0.8, 0.9], atol=1e-12)
 
 
@@ -88,29 +86,23 @@ def test_coordinates_produce_exact_xy_and_nan_for_nonpositive_sum() -> None:
 @pytest.mark.parametrize(
     "space, expected_xy", [("sRGB - Display", [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06], [0.3127, 0.3290]]), ("Display P3 - Display", [[0.68, 0.32], [0.265, 0.690], [0.15, 0.06], [0.3127, 0.3290]])]
 )
-def test_chromaticities_match_published_cie_primaries_and_d65_white(space: str, expected_xy: list[list[float]]) -> None:
+def test_chromaticities_match_published_cie_primaries_and_d65_white(ocio_config: PyOpenColorIO.Config, space: str, expected_xy: list[list[float]]) -> None:
     """Measured primaries and white of standard display spaces agree with published CIE xy coordinates."""
-    config = PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")
-    xy = settled(colorimetry.chromaticities(config, space))
+    xy = settled(colorimetry.chromaticities(ocio_config, space))
     np.testing.assert_allclose(xy, expected_xy, atol=2e-4)
 
 
-def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis() -> None:
+def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis(ocio_config: PyOpenColorIO.Config) -> None:
     """Spectral matching columns integrate to one; singular bases fail and zero spectra refuse INVALID."""
-    config = PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")
     obs = colorimetry.observer()[:, 1:]
-    weights = settled(colorimetry.matching(config, "lin_rec709_scene", obs))
+    weights = settled(colorimetry.matching(ocio_config, "lin_rec709_scene", obs))
     np.testing.assert_allclose(weights.sum(axis=0), [1.0, 1.0, 1.0], atol=1e-12)
 
     d65 = np.asarray(colour.xy_to_XYZ([0.3127, 0.3290]), dtype=np.float64)[None, :]
-    neutral = settled(colorimetry.rgb(config, "lin_rec709_scene", d65))
+    neutral = settled(colorimetry.rgb(ocio_config, "lin_rec709_scene", d65))
     np.testing.assert_allclose(neutral[0], [1.0, 1.0, 1.0], atol=5e-4)
 
-    match colorimetry.matching(config, "lin_rec709_scene", np.zeros((5, 3), dtype=np.float64)):
-        case Error((Fault(reason=Reason.INVALID),)):
-            pass
-        case other:
-            pytest.fail(f"Expected INVALID fault for zero spectrum, got {other!r}")
+    assert len(refused(colorimetry.matching(ocio_config, "lin_rec709_scene", np.zeros((5, 3), dtype=np.float64)), Reason.INVALID)) == 1
 
     singular_config = PyOpenColorIO.Config()
     singular_config.setVersion(2, 0)
@@ -119,11 +111,7 @@ def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis() ->
     singular_config.addColorSpace(interchange)
     singular_config.addColorSpace(singular)
     singular_config.setRole(PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, "CIE-XYZ-D65")
-    match colorimetry.rgb(singular_config, "Singular", d65):
-        case Error((Fault(reason=Reason.FAILED),)):
-            pass
-        case other:
-            pytest.fail(f"Expected FAILED fault for singular basis, got {other!r}")
+    assert len(refused(colorimetry.rgb(singular_config, "Singular", d65), Reason.FAILED)) == 1
 
 
 def test_bradford_adaptation_satisfies_identity_white_mapping_inverse_and_scale_invariance() -> None:

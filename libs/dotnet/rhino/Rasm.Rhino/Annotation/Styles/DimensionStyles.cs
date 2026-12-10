@@ -7,6 +7,7 @@ using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Persistence;
 using Rhino;
 using Rhino.DocObjects;
+using DistanceDisplayMode = Rhino.UI.DistanceDisplayMode;
 
 namespace Rasm.Rhino.Annotation.Styles;
 
@@ -155,7 +156,9 @@ public static class DimensionStyles {
              select written).Bracket());
 
     private static int Digits(DimensionStyle.LengthDisplay display, Resolution resolution, UnitSystem system) =>
-        resolution.Precision(display is DimensionStyle.LengthDisplay.InchesFractional or DimensionStyle.LengthDisplay.FeetAndInches, LengthUnit.FromKnownUnitSystem(system));
+        resolution.Precision(
+            display is DimensionStyle.LengthDisplay.InchesFractional or DimensionStyle.LengthDisplay.FeetAndInches ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal,
+            LengthUnit.FromKnownUnitSystem(system));
 
     private static IO<double> Advance(DimensionStyle staged) =>
         (from probe in use(() => staged.Duplicate())

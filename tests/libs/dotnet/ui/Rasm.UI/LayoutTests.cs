@@ -1,7 +1,6 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
-using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Hosting;
 using Rasm.UI.Input;
 using Rasm.UI.Layout;
@@ -9,6 +8,7 @@ using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
@@ -87,9 +87,9 @@ public sealed class LayoutTests {
         ]) { Key = new Key.Named("wrap"), Wraps = true };
         Scene scene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Empty, host.Root), wrapped, host, shaping).ThrowIfFail();
 
-        SKRect frameA = scene.Frame([new Key.Named("a")]).IfNone(SKRect.Empty);
-        SKRect frameB = scene.Frame([new Key.Named("b")]).IfNone(SKRect.Empty);
-        SKRect frameC = scene.Frame([new Key.Named("c")]).IfNone(SKRect.Empty);
+        SKRect frameA = Require(scene.Frame([new Key.Named("a")]), "frame a");
+        SKRect frameB = Require(scene.Frame([new Key.Named("b")]), "frame b");
+        SKRect frameC = Require(scene.Frame([new Key.Named("c")]), "frame c");
         Assert.Equal(frameA.Top, frameB.Top, precision: 3);
         Assert.True(frameC.Top >= frameA.Bottom);
 
@@ -111,8 +111,8 @@ public sealed class LayoutTests {
         View row = new View.Flex(PhysicalAxis.Horizontal, [small, large]) { Baseline = Baseline.First };
         Scene scene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Base, host.Root), row, host, shaping).ThrowIfFail();
 
-        SKRect smallFrame = scene.Frame([new Key.Named("small")]).IfNone(SKRect.Empty);
-        SKRect largeFrame = scene.Frame([new Key.Named("large")]).IfNone(SKRect.Empty);
+        SKRect smallFrame = Require(scene.Frame([new Key.Named("small")]), "small frame");
+        SKRect largeFrame = Require(scene.Frame([new Key.Named("large")]), "large frame");
         Assert.True(smallFrame.Top > largeFrame.Top);
     }
 
@@ -147,10 +147,10 @@ public sealed class LayoutTests {
         ]);
         Scene scene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Empty, host.Root), grid, host, shaping).ThrowIfFail();
 
-        SKRect tall = scene.Frame([new Key.Named("tall")]).IfNone(SKRect.Empty);
-        SKRect r0c1 = scene.Frame([new Key.Named("r0c1")]).IfNone(SKRect.Empty);
-        SKRect r1c1 = scene.Frame([new Key.Named("r1c1")]).IfNone(SKRect.Empty);
-        SKRect r1c2 = scene.Frame([new Key.Named("r1c2")]).IfNone(SKRect.Empty);
+        SKRect tall = Require(scene.Frame([new Key.Named("tall")]), "tall frame");
+        SKRect r0c1 = Require(scene.Frame([new Key.Named("r0c1")]), "r0c1 frame");
+        SKRect r1c1 = Require(scene.Frame([new Key.Named("r1c1")]), "r1c1 frame");
+        SKRect r1c2 = Require(scene.Frame([new Key.Named("r1c2")]), "r1c2 frame");
 
         Assert.Equal(0f, tall.Left, precision: 3);
         Assert.Equal(60f, tall.Height, precision: 3);
@@ -180,8 +180,8 @@ public sealed class LayoutTests {
         Assert.Contains(items[0], visible);
         Assert.True(visible.Count < items.Count);
 
-        SKRect reserved0 = Layouts.Reserved(lazyNode, lazy, items[0]).IfNone(SKRect.Empty);
-        SKRect reserved4 = Layouts.Reserved(lazyNode, lazy, items[4]).IfNone(SKRect.Empty);
+        SKRect reserved0 = Require(Layouts.Reserved(lazyNode, lazy, items[0]), "reserved 0");
+        SKRect reserved4 = Require(Layouts.Reserved(lazyNode, lazy, items[4]), "reserved 4");
         Assert.Equal(20f, reserved0.Height, precision: 3);
         Assert.Equal(20f, reserved4.Top - reserved0.Top, precision: 3);
     }
@@ -195,15 +195,9 @@ public sealed class LayoutTests {
             Key = new Key.Named("zero-list"),
             Extent = 0f,
         };
-        View view = new Part.Choice(items, Selection.Empty, static _ => IO.pure(unit)).Drawn(
-            static key => new View.Box { Key = key },
-            PhysicalAxis.Vertical,
-            new Tracks([new Sizing.Fixed(100f)]),
-            []) with { Extent = 0f, Key = new Key.Named("zero-list") };
 
-        Scene scene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Empty, host.Root), view, host, shaping).ThrowIfFail();
-        LayoutNode lazyNode = scene.Layout;
-        Seq<Key> visible = Layouts.Visible(scene, lazyNode, lazy);
+        Scene scene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Empty, host.Root), lazy, host, shaping).ThrowIfFail();
+        Seq<Key> visible = Layouts.Visible(scene, scene.Layout, lazy);
         Assert.NotEmpty(visible);
     }
 
@@ -249,13 +243,13 @@ public sealed class LayoutTests {
 
         Mount mounted = Mount.Create(host, StyleSheet.Empty, scroll, shaping).ThrowIfFail();
         Mount scrolled = mounted.Receive(new InputEvent.Scroll(new SKPoint(50f, 50f), Edit.Of(EditPhase.Step, new Vector2(0f, -60f))), Duration.FromMilliseconds(10));
-        SKRect headerFrame = scrolled.Scene.Frame([new Key.Named("content"), new Key.Named("header")]).IfNone(SKRect.Empty);
+        SKRect headerFrame = Require(scrolled.Scene.Frame([new Key.Named("content"), new Key.Named("header")]), "header frame");
         Assert.Equal(0f, headerFrame.Top, precision: 2);
 
         Place transformed = new(SKPoint.Empty, SKRect.Create(0f, 0f, 100f, 100f), None) {
             Transform = SKMatrix.CreateScaleTranslation(2f, 2f, 10f, 20f),
         };
-        SKPoint local = transformed.Local(new SKPoint(30f, 50f)).IfNone(SKPoint.Empty);
+        SKPoint local = Require(transformed.Local(new SKPoint(30f, 50f)), "inverted local point");
         Assert.Equal(10f, local.X, precision: 3);
         Assert.Equal(15f, local.Y, precision: 3);
     }
@@ -291,15 +285,18 @@ public sealed class LayoutTests {
         ]);
         Scene scene = Scene.Of(Cascade.Root(host.Theme, StyleSheet.Empty, host.Root), positioned, host, shaping).ThrowIfFail();
 
-        SKRect anchorRect = scene.Frame([new Key.Named("wrap"), new Key.Named("anchor")]).IfNone(SKRect.Empty);
-        SKRect flippedRect = scene.Frame([new Key.Named("wrap"), new Key.Named("flip-layer")]).IfNone(SKRect.Empty);
-        SKRect unflippedRect = scene.Frame([new Key.Named("wrap"), new Key.Named("noflip-layer")]).IfNone(SKRect.Empty);
+        SKRect anchorRect = Require(scene.Frame([new Key.Named("wrap"), new Key.Named("anchor")]), "anchor frame");
+        SKRect flippedRect = Require(scene.Frame([new Key.Named("wrap"), new Key.Named("flip-layer")]), "flipped frame");
+        SKRect unflippedRect = Require(scene.Frame([new Key.Named("wrap"), new Key.Named("noflip-layer")]), "unflipped frame");
 
         Assert.True(flippedRect.Bottom <= anchorRect.Top + 0.01f);
         Assert.True(unflippedRect.Top >= anchorRect.Bottom - 0.01f);
 
-        LayoutNode noFlipNode = scene.Layers.Find(static l => l.Path.Last == Some<Key>(new Key.Named("noflip-layer"))).IfNone(scene.Layout);
+        LayoutNode noFlipNode = Require(scene.Layers.Find(static l => l.Path.Last == Some<Key>(new Key.Named("noflip-layer"))), "noflip-layer node");
         Option<Hosted> popup = LayerStack.Popup(noFlipNode, SKRect.Create(host.Size));
         Assert.True(popup.Exists(static hosted => hosted is Hosted.Popup));
     }
+
+    private static T Require<T>(Option<T> value, string label) =>
+        value.IfNone(() => throw FailException.ForFailure($"expected {label}"));
 }

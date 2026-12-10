@@ -3,9 +3,9 @@ use core::future::ready;
 
 use bytes::Bytes;
 use futures::stream;
-use rasm_mcp::{DeclarationError, Hub, IntoResourceContents as _, ResourceRouter, RouterError, Routers, Server, Settings};
+use rasm_mcp::{DeclarationError, Hub, ResourceRouter, RouterError, Routers, Server, Settings};
 use rmcp::Json;
-use rmcp::model::{ErrorCode, Implementation, Resource, ResourceContents, ResourceTemplate};
+use rmcp::model::{ErrorCode, Implementation, Resource, ResourceTemplate};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -120,9 +120,11 @@ async fn unsupported_rfc6570_templates_are_refused_at_registration(#[case] templ
 #[tokio::test]
 async fn duplicate_static_resource_uri_is_refused_as_route_conflict() {
     let outcome = Hub::routed(Implementation::new("dup", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| {
-        let router = ResourceRouter::default()
-            .resource(Resource::new("app://same", "A"), |_| ready("a".to_owned()), |_| stream::pending())
-            .resource(Resource::new("app://same", "B"), |_| ready("b".to_owned()), |_| stream::pending());
+        let router = ResourceRouter::default().resource(Resource::new("app://same", "A"), |_| ready("a".to_owned()), |_| stream::pending()).resource(
+            Resource::new("app://same", "B"),
+            |_| ready("b".to_owned()),
+            |_| stream::pending(),
+        );
         routers.resources(router)?;
         Ok(ResourceApp)
     })
@@ -132,13 +134,4 @@ async fn duplicate_static_resource_uri_is_refused_as_route_conflict() {
         Err(rasm_mcp::McpError::Router(RouterError::Declarations { errors })) if errors.iter().any(|err| matches!(err, DeclarationError::Route { .. })),
         "duplicate URI reported as Route conflict",
     );
-}
-
-#[test]
-fn into_resource_contents_handles_vec_and_result() -> Result<(), Failure> {
-    let direct = vec![ResourceContents::text("hi", "app://x")].into_resource_contents("app://x".to_owned(), None)?;
-    assert_eq!(direct.len(), 1, "Vec<ResourceContents> passes through");
-    let ok_val = Ok::<_, rmcp::ErrorData>("hello".to_owned()).into_resource_contents("app://y".to_owned(), Some("text/plain".to_owned()))?;
-    assert_eq!(ok_val.len(), 1, "Result<String> wraps text content");
-    Ok(())
 }

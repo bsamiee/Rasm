@@ -37,7 +37,7 @@ struct PluginRegistry: CompilerPlugin {
 ```
 
 - Narrow `names:` specifiers (`named(...)`, `prefixed(...)`, `suffixed(...)`, `arbitrary`) to preserve incremental build speed
-- `ExtensionMacro` receives unconfirmed protocols in `conformingTo:`; return `[]` when empty to prevent duplicate conformance errors
+- `ExtensionMacro` receives unconformed protocols in `conformingTo:`; return `[]` when empty to prevent duplicate conformance errors
 - Macros inspect syntactic AST alone without semantic type resolution; never assume resolution of typealiases or imported extensions
 - Override `Macro.formatMode` to `.disabled` for verbatim whitespace-sensitive code; `.auto` formats via `SwiftBasicFormat`
 
@@ -46,7 +46,7 @@ struct PluginRegistry: CompilerPlugin {
 Replacing `Mirror(reflecting:)` with an `@attached(extension)` / `@attached(member)` macro generates compile-time exhaustive `switch` branches for domain error reasons under `.strictMemorySafety()` with zero runtime reflection overhead:
 
 ```swift
-struct ErrorReasonFormatterMacro: MemberMacro {
+struct CaseLabelMacro: MemberMacro {
     static func expansion(
         of node: AttributeSyntax,
         providingMembersOf declaration: some DeclGroupSyntax,
@@ -56,16 +56,14 @@ struct ErrorReasonFormatterMacro: MemberMacro {
         guard let enumDecl = declaration.as(EnumDeclSyntax.self) else { return [] }
         let arms = enumDecl.memberBlock.members
             .compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }.flatMap(\.elements)
-            .map { element in
-                let bind = (element.parameterClause?.parameters.isEmpty ?? true) ? "" : "(let value)"
-                return "case .\(element.name.text)\(bind): (\"\(element.name.text)\", \"\(element.name.text)\")"
-            }.joined(separator: "\n")
-        return ["var wireCase: (label: String, words: String) { switch self { \(raw: arms) } }"]
+            .map { "case .\($0.name.text): \"\($0.name.text)\"" }
+            .joined(separator: "\n")
+        return ["var caseLabel: String { switch self { \(raw: arms) } }"]
     }
 }
 ```
 
-- Propagate declaration ACL (`public`, `package`, `internal`) from `declaration.modifiers` onto synthesized `wireCase` properties
+- Propagate declaration ACL (`public`, `package`, `internal`) from `declaration.modifiers` onto synthesized `caseLabel` properties
 - Inspect `OptionalTypeSyntax` / `Optional<...>` to omit `nil` values cleanly inside synthesized value arrays without existential boxing
 - Detect `indirect case` and nested tuples directly from `EnumCaseParameterSyntax` during expansion
 - Handle empty enums explicitly via `context.diagnose(...)` instead of emitting uncompilable empty `switch` bodies
@@ -88,7 +86,14 @@ struct FlatTaggedEncodableMacro: ExtensionMacro {
             .compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }.flatMap(\.elements)
             .map { "case .\($0.name.text): try container.encode(\"\($0.name.text)\", forKey: _TagKey(stringValue: \"_tag\"))" }
             .joined(separator: "\n")
-        let ext: DeclSyntax = "extension \(type.trimmed): Encodable { func encode(to encoder: any Encoder) throws { \(raw: arms) } }"
+        let ext: DeclSyntax = """
+        extension \(type.trimmed): Encodable {
+            func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: _TagKey.self)
+                switch self { \(raw: arms) }
+            }
+        }
+        """
         return [ext.cast(ExtensionDeclSyntax.self)]
     }
 }
@@ -96,7 +101,7 @@ struct FlatTaggedEncodableMacro: ExtensionMacro {
 
 - Single-field unlabeled payloads (`case moved(RectPayload)`) call `payload.encode(to: encoder)` directly so fields flatten beside `_tag`
 - `Optional` associated parameters emit `encodeIfPresent` and `decodeIfPresent` so absent keys decode to `nil` without failing
-- Nested types carrying `@TaggedDecodable` enforce `>= fileprivate` access on synthesized nested `CodingKeys` per SE-0169
+- Nested types carrying flat-tagged decoding macros enforce `>= fileprivate` access on synthesized nested `CodingKeys` per SE-0169
 - Escape Swift keywords on synthesized `CodingKeys` enum cases (`case `default` = "default"`) while emitting unescaped wire literals (`"default"`)
 
 ## [04]-[STATIC_MEMBER_VALIDATION_MACROS]
@@ -134,7 +139,7 @@ Emit actionable compiler errors via `SwiftDiagnostics` attached to offending chi
 enum MacroIssue: String, DiagnosticMessage {
     case expectedEnum, emptyEnum
 
-    var diagnosticID: MessageID { MessageID(domain: "CodingMacros", id: rawValue) }
+    var diagnosticID: MessageID { MessageID(domain: "EnumMacros", id: rawValue) }
     var severity: DiagnosticSeverity { .error }
     var message: String {
         switch self { case .expectedEnum: "Enum only"; case .emptyEnum: "Declare at least one case" }
@@ -166,9 +171,10 @@ func combineChecks<each Value: Sendable, Failure: Error & Sendable>(
 ) -> Result<(repeat each Value), PackFailure<Failure>> {
     var failures: [Failure] = []
     for case .failure(let error) in repeat each checks { failures.append(error) }
-    return failures.isEmpty
-        ? Result { () throws(Failure) in (repeat try (each checks).get()) }.mapError { PackFailure(errors: [$0]) }
-        : .failure(PackFailure(errors: failures))
+    return switch failures.isEmpty {
+        case true: Result { () throws(Failure) in (repeat try (each checks).get()) }.mapError { PackFailure(errors: [$0]) }
+        case false: .failure(PackFailure(errors: failures))
+    }
 }
 ```
 

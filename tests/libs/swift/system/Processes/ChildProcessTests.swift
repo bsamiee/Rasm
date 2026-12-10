@@ -1,30 +1,30 @@
-import Clocks
-import CustomDump
-import Foundation
-import Subprocess
-import TestSupport
-import Testing
+internal import Clocks
+internal import CustomDump
+internal import Darwin
+internal import Subprocess
+internal import TestSupport
+internal import Testing
 
-@testable import Processes
+@testable internal import Processes
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1)))
 struct ChildProcessTests {
-    @Test
-    func failsWithTheExitStatusAndWholeStandardErrorOfAChildExitingNonzero() async throws {
+    @Test(arguments: [TerminationStatus.exited(3), .signaled(SIGTERM)])
+    func failsWithTheExitStatusAndWholeStandardErrorOfAnUnsuccessfulChild(status: TerminationStatus) async throws {
         let failure = await #expect(throws: ProcessError.self) {
-            try await Configuration.execute(subject: "/bin/sh -c exit 3", within: .seconds(10), clock: TestClock()) {
-                (.exited(3), "first\nlast\n \n", ())
+            try await Configuration.execute(subject: "child", within: .seconds(10), clock: TestClock()) {
+                (status, "first\nlast\n \n", ())
             }
         }
-        expectNoDifference(failure?.reason, .exit(.exited(3), standardError: "first\nlast\n \n"))
+        expectNoDifference(failure?.reason, .exit(status, standardError: "first\nlast\n \n"))
     }
 
     @Test
     func reportsCancellationInPlaceOfTheSignalItsTeardownSent() async {
         let (started, markStarted) = AsyncStream<Void>.makeStream()
-        let task = Task { () async -> ProcessError.Reason? in
+        let task = Task { () async -> ProcessReason? in
             do throws(ProcessError) {
                 try await Configuration.execute(subject: "sleep 60", clock: TestClock()) {
                     markStarted.yield()

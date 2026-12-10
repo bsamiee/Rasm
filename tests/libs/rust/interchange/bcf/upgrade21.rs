@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use enum_map::EnumMap;
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
-use rasm_bcf::{Document, Extension, IfcGuid, Project, Text, Topic, Uuid, ViewSetupHint, presentation, read};
+use newtype_uuid::GenericUuid as _;
+use rasm_bcf::{CommentUuid, Document, Extension, IfcGuid, Project, Text, Topic, Uuid, ViewSetupHint, presentation, read};
+use rstest::rstest;
 
 use crate::{Failure, PNG_1X1, text, topic_uuid, viewpoint_uuid, zip_bytes};
 
@@ -18,7 +21,7 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
     let tid = topic_uuid(0x2101);
     let vid = viewpoint_uuid(0x2102);
     let cid = Uuid::from_u128(0x2103);
-    let project = r#"<?xml version="1.0" encoding="UTF-8"?>
+    let project_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <ProjectExtension>
   <Project ProjectId="P21"><Name>Legacy Building</Name></Project>
   <ExtensionSchema>extensions.xsd</ExtensionSchema>
@@ -91,7 +94,7 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
     );
     let bytes = zip_bytes(&[
         ("bcf.version", VERSION_21.as_bytes()),
-        ("project.bcfp", project.as_bytes()),
+        ("project.bcfp", project_xml.as_bytes()),
         ("extensions.xsd", xsd.as_bytes()),
         ("doc.pdf", b"%PDF-1.4\n"),
         (&format!("{tid}/markup.bcf"), markup.as_bytes()),
@@ -100,29 +103,35 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
         (&format!("{tid}/snap.png"), PNG_1X1),
     ])?;
     let issues = read(Cursor::new(bytes))?;
-    assert_eq!(AsRef::<Option<Project>>::as_ref(&issues).as_ref().map(|p| p.id.as_str()), Some("P21"));
+    assert_eq!(AsRef::<Option<Project>>::as_ref(&issues).as_ref().map(|project| project.id.as_str()), Some("P21"));
     let extensions = AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&issues);
-    assert!(extensions[Extension::TopicType].contains(&text("Issue")?), "namespaced XSD TopicType");
-    assert!(extensions[Extension::TopicType].contains(&text("Request")?), "namespaced XSD Request");
-    assert!(extensions[Extension::TopicStatus].contains(&text("Active")?), "namespaced XSD TopicStatus");
-    assert!(extensions[Extension::User].contains(&text("legacy@example.com")?), "namespaced XSD UserIdType");
+    assert_eq!(extensions[Extension::TopicType], IndexSet::from([text("Issue")?, text("Request")?]), "namespaced XSD TopicType");
+    assert_eq!(extensions[Extension::TopicStatus], IndexSet::from([text("Active")?]), "namespaced XSD TopicStatus");
+    assert_eq!(extensions[Extension::User], IndexSet::from([text("legacy@example.com")?]), "namespaced XSD UserIdType");
     let docs = AsRef::<IndexMap<_, Document>>::as_ref(&issues);
     assert_eq!(docs.len(), 1, "internal ../doc.pdf promoted to Document");
     let doc = docs.values().next().ok_or(Failure::Missing("upgraded document"))?;
     assert_eq!(doc.filename.as_str(), "doc.pdf");
     assert_eq!(doc.content.as_ref(), b"%PDF-1.4\n");
     let topic = AsRef::<IndexMap<_, Topic>>::as_ref(&issues).get(&tid).ok_or(Failure::Missing("topic"))?;
-    assert_eq!(topic.files.len(), 1);
+    assert_eq!(topic.files.iter().map(|file| file.reference.as_ref().map(|resource| (resource.reference.as_str(), resource.content.as_deref()))).collect::<Vec<_>>(), vec![Some(("arch.ifc", Some(b"IFC".as_slice())))]);
+    assert_eq!(topic.labels, IndexSet::from([text("Arch")?]));
+    assert_eq!(topic.reference_links, vec![text("https://example.com/issue/1")?]);
+    assert_eq!(topic.comments[&CommentUuid::from_untyped_uuid(cid)].remark, EitherOrBoth::Both(text("Check clearance")?, vid));
     assert_eq!(topic.document_references.len(), 2);
     assert!(topic.document_references.values().any(|r| matches!(&r.target, Either::Right(url) if url.as_str() == "https://example.com/ext.pdf")));
     assert!(topic.document_references.values().any(|r| matches!(r.target, Either::Left(id) if docs.contains_key(&id))));
     let vis = topic.viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing("visualization"))?;
+    assert_eq!(topic.viewpoints[&vid].snapshot.as_ref().map(AsRef::<[u8]>::as_ref), Some(PNG_1X1));
     assert_eq!(vis.camera.aspect_ratio.into_inner(), 1.0, "missing BCF 2.1 AspectRatio defaults to 1.0");
     Ok(())
 }
 
-#[test]
-fn bcf21_view_setup_hints_without_visibility_preserves_default_visibility_true() -> Result<(), Failure> {
+#[rstest]
+#[case::omitted("", true)]
+#[case::explicit_true(r#"<Visibility DefaultVisibility="true"/>"#, true)]
+#[case::explicit_false(r#"<Visibility DefaultVisibility="false"/>"#, false)]
+fn bcf21_view_setup_hints_preserve_default_and_category_visibility(#[case] stated: &str, #[case] expected_default: bool) -> Result<(), Failure> {
     let tid = topic_uuid(0x2110);
     let vid = viewpoint_uuid(0x2111);
     let markup = format!(
@@ -138,9 +147,10 @@ fn bcf21_view_setup_hints_without_visibility_preserves_default_visibility_true()
 </Markup>"#
     );
     let bcfv = format!(
-        r#"<VisualizationInfo Guid="{vid}">
+        r#"<VisualizationInfo xmlns="http://www.buildingsmart-tech.org/bcf/visinfo/2" Guid="{vid}">
   <Components>
     <ViewSetupHints SpacesVisible="true" OpeningsVisible="false"/>
+    {stated}
   </Components>
   <PerspectiveCamera>
     <CameraViewPoint><X>0</X><Y>0</Y><Z>5</Z></CameraViewPoint>
@@ -154,12 +164,11 @@ fn bcf21_view_setup_hints_without_visibility_preserves_default_visibility_true()
     let issues = read(Cursor::new(bytes))?;
     let vis = AsRef::<IndexMap<_, Topic>>::as_ref(&issues)[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing("visualization"))?;
     let visibility = vis.components.visibility.as_ref().ok_or(Failure::Missing("visibility"))?;
-    assert!(visibility.default, "omitted BCF 2.1 <Visibility> must keep DefaultVisibility=true");
-    assert!(visibility.view_setup_hints.contains(&ViewSetupHint::Spaces));
-    assert!(!visibility.view_setup_hints.contains(&ViewSetupHint::Openings));
+    assert_eq!(visibility.default, expected_default, "BCF 2.1 default for {stated}");
+    assert_eq!(visibility.view_setup_hints, BTreeSet::from([ViewSetupHint::Spaces]));
     let wall = EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(0x0001)));
     let present = presentation(&vis.components);
-    assert!(present(Some(&wall), None).is_some(), "regular component must remain visible");
+    assert_eq!(present(Some(&wall), None).is_some(), expected_default, "regular component visibility");
     assert!(present(Some(&wall), Some(ViewSetupHint::Spaces)).is_some(), "SpacesVisible=true must remain visible");
     assert!(present(Some(&wall), Some(ViewSetupHint::Openings)).is_none(), "OpeningsVisible=false must stay hidden");
     Ok(())

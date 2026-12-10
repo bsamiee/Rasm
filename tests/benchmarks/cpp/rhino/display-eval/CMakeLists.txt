@@ -1,51 +1,34 @@
-if(
-    NOT "benchmark" IN_LIST VCPKG_MANIFEST_FEATURES
-    OR NOT TARGET rasm-rhino-runtime
-    OR NOT TARGET rasm-bench-support
-    OR NOT APPLE
-)
+if(NOT "benchmark" IN_LIST VCPKG_MANIFEST_FEATURES OR NOT TARGET rasm-rhino OR NOT TARGET rasm-bench-support OR NOT APPLE)
     return()
 endif()
 
-find_package(rhino_sdk_cpp QUIET)
-if(NOT rhino_sdk_cpp_FOUND)
-    return()
-endif()
-
-project(rasm-rhino-display-eval-bench LANGUAGES CXX)
+project(rasm-rhino-display-eval-bench LANGUAGES CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_package(benchmark CONFIG REQUIRED)
+find_package(rhino_sdk_cpp REQUIRED)
 find_package(magic_enum CONFIG REQUIRED)
+find_package(boost_scope CONFIG REQUIRED)
+find_library(app_kit AppKit NO_CACHE REQUIRED)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_executable(rasm-rhino-display-eval-bench main.cpp)
-target_include_directories(
-    rasm-rhino-display-eval-bench
-    PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp"
-)
-target_include_directories(
-    rasm-rhino-display-eval-bench
-    SYSTEM
-    PRIVATE "${rhino_sdk_cpp_INCLUDE_DIR}/../openNURBS"
-)
-target_compile_definitions(
-    rasm-rhino-display-eval-bench
-    PRIVATE OPENNURBS_IMPORTS ON_RUNTIME_APPLE
-)
-target_link_libraries(
-    rasm-rhino-display-eval-bench
-    PRIVATE
-        rasm-rhino-runtime
-        rhino_sdk_cpp::OpenNURBS
-        magic_enum::magic_enum
-        rasm-bench-support
-)
+get_target_property(rhino_units rasm-rhino SOURCES)
+get_target_property(rhino_source rasm-rhino SOURCE_DIR)
+list(FILTER rhino_units INCLUDE REGEX "^display/.*\\.mm$")
+set(units "")
+foreach(unit IN LISTS rhino_units)
+    cmake_path(ABSOLUTE_PATH unit BASE_DIRECTORY "${rhino_source}" OUTPUT_VARIABLE absolute_unit)
+    list(APPEND units "${absolute_unit}")
+endforeach()
+add_library(rasm-rhino-bench-production STATIC ${units})
+target_compile_definitions(rasm-rhino-bench-production PRIVATE "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
+target_link_libraries(rasm-rhino-bench-production PUBLIC rasm-rhino-runtime rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope PRIVATE "${app_kit}")
+
+add_executable(rasm-rhino-display-eval-bench main.mm)
+target_link_libraries(rasm-rhino-display-eval-bench PRIVATE rasm-rhino-bench-production rasm-bench-support)
 set_target_properties(
     rasm-rhino-display-eval-bench
-    PROPERTIES
-        BUILD_RPATH
-            "/Applications/Rhino 9.app/Contents/MacOS;$<TARGET_FILE_DIR:rasm-bench-interposer>"
+    PROPERTIES BUILD_RPATH "/Applications/Rhino 9.app/Contents/Frameworks;/Applications/Rhino 9.app/Contents/MacOS;$<TARGET_FILE_DIR:rasm-bench-interposer>"
 )

@@ -40,7 +40,7 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
         Spanned(Decades(QuantityValue.FromPowerOfTen(1, -decimals)), static count => count.ToDouble(), format, span);
 
     public static Seq<Graduation> Stations(UnitsAndTolerances units, double span, double interval) =>
-        Number(units.Resolution.Precision(fractional: false, units.LengthUnit), span, new ValueFormat.Split(Piece(interval, "+")));
+        Number(units.Resolution.Precision(DistanceDisplayMode.Decimal, units.LengthUnit), span, new ValueFormat.Split(Piece(interval, "+")));
 
     // --- [LENGTHS]
 

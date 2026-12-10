@@ -42,18 +42,22 @@ pub struct Scan {
 
 // --- [WRITES]
 
-pub fn properties(schema: &Schema, settings: &WriterProperties) -> Result<WriterProperties, TablesError> {
+pub fn properties(schema: &Schema, settings: Option<&WriterProperties>) -> Result<WriterProperties, TablesError> {
+    let settings = match settings {
+        Some(settings) => return Ok(settings.clone()),
+        None => WriterProperties::default(),
+    };
     Ok(ArrowSchemaConverter::new()
         .with_coerce_types(settings.coerce_types())
         .convert(schema)?
         .columns()
         .iter()
-        .filter(|column| column.logical_type_ref() == Some(&LogicalType::Uuid) && settings.bloom_filter_properties(column.path()).is_none())
-        .fold(settings.clone().into_builder(), |builder, column| builder.set_column_bloom_filter_enabled(column.path().clone(), true))
+        .filter(|column| column.logical_type_ref() == Some(&LogicalType::Uuid))
+        .fold(settings.into_builder(), |builder, column| builder.set_column_bloom_filter_enabled(column.path().clone(), true))
         .build())
 }
 
-pub async fn write<T, W, S, E>(async_writer: W, rows: S, settings: &WriterProperties) -> Result<ParquetMetaData, E>
+pub async fn write<T, W, S, E>(async_writer: W, rows: S, settings: Option<&WriterProperties>) -> Result<ParquetMetaData, E>
 where
     T: Record + Serialize,
     W: AsyncFileWriter,

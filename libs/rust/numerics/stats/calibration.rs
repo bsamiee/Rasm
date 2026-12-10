@@ -51,8 +51,10 @@ struct Posterior<'call, K, F> {
     scratch: (Vec<f64>, Vec<(f64, f64, f64)>),
 }
 
-impl<K, F> HasDims for Posterior<'_, K, F> {
-    fn dim_sizes(&self) -> HashMap<String, u64> { HashMap::from([(String::from("unconstrained_parameter"), nalgebra::convert::<usize, u64>(self.space.len().get()))]) }
+impl<K, F> HasDims for Posterior<'_, K, F>
+where F: Fn(&[f64], &mut [f64]) -> f64
+{
+    fn dim_sizes(&self) -> HashMap<String, u64> { HashMap::from([(String::from("unconstrained_parameter"), nalgebra::convert(self.dim()))]) }
 }
 
 impl<K, F> CpuLogpFunc for Posterior<'_, K, F>
@@ -123,7 +125,7 @@ where
             let (draws, progress): (Vec<_>, Vec<_>) = iter::repeat_with(|| sampler.draw().map_err(failed))
                 .take(settings.hint_num_tune().saturating_add(settings.hint_num_draws()))
                 .process_results(|drawn| drawn.take_while_inclusive(|(_, progress)| stop(progress).is_continue()).filter(|(_, progress)| !progress.tuning).unzip())?;
-            let constrained = draws.iter().flat_map(|draw| iter::zip(draw, space.values()).map(|(&z, bounds)| bounded(z, bounds).0));
+            let constrained = draws.into_iter().flat_map(|draw| iter::zip(draw, space.values()).map(|(z, bounds)| bounded(z, bounds).0));
             Ok(Trace { draws: DMatrix::from_iterator(dimensions, progress.len(), constrained), progress })
         })
         .collect::<Validated<Vec<Trace>, StatsError>>()
@@ -150,21 +152,29 @@ where K: Ord {
     let chains = traces.len() * 2;
     let padded = (half * 2 - 1).next_power_of_two();
     let stages = nalgebra::convert::<u32, usize>(padded.ilog2());
-    let [draws, size, bins] = [half, half * chains, padded].map(nalgebra::convert::<usize, f64>);
+    let [split_length, size, bins] = [half, half * chains, padded].map(nalgebra::convert::<usize, f64>);
     let normal = Normal::standard();
     let scores = |data: &mut Data<Vec<f64>>| data.ranks(RankTieBreaker::Average).into_iter().map(|rank| normal.inverse_cdf((rank - 0.375) / (size + 0.25))).collect::<Vec<_>>();
     let split = |values: Vec<f64>| {
         let moments = values.chunks_exact(half).map(|chain| chain.iter().collect::<Variance>()).collect::<Vec<_>>();
         let within = moments.iter().map(Variance::sample_variance).collect::<Mean>().mean();
-        let plus = within.mul_add((draws - 1.0) / draws, moments.iter().map(Variance::mean).collect::<Variance>().sample_variance());
-        ((plus / within).sqrt(), (values, moments, within, plus))
+        let plus = within.mul_add((split_length - 1.0) / split_length, moments.iter().map(Variance::mean).collect::<Variance>().sample_variance());
+        let rhat = match (within, plus) {
+            (0.0, 0.0) => None,
+            (0.0, _) => Some(f64::INFINITY),
+            _ => Some((plus / within).sqrt()),
+        };
+        (rhat, (values, moments, within, plus))
     };
-    let (mut planner, mut buffer, mut scratch) = (FftPlanner::<f64>::new(), Vec::new(), Vec::new());
+    let transform = LazyCell::new(|| FftPlanner::<f64>::new().plan_fft_forward(padded));
+    let (mut buffer, mut scratch) = (Vec::new(), Vec::new());
     let mut ess = |(values, moments, within, plus): (Vec<f64>, Vec<Variance>, f64, f64)| {
+        if within == 0.0 {
+            return 0.0;
+        }
         let means = moments.iter().flat_map(|chain| iter::repeat_n(chain.mean(), half));
         let centered = DMatrix::from_vec(half, chains, iter::zip(values, means).map(|(value, mean)| value - mean).collect());
         let spectrum = LazyCell::new(|| {
-            let transform = planner.plan_fft_forward(padded);
             scratch.resize(transform.get_inplace_scratch_len(), Complex64::ZERO);
             let mut power = DVector::<Complex64>::zeros(padded);
             for chain in centered.column_iter() {
@@ -183,10 +193,9 @@ where K: Ord {
         };
         let pairs = iter::once(1.0 + autocorrelation(1))
             .chain((1..half / 2).map(|pair| autocorrelation(pair * 2) + autocorrelation(pair * 2 + 1)))
-            .take_while(|&sum| sum > 0.0)
             .scan(f64::INFINITY, |floor, sum| {
                 *floor = floor.min(sum);
-                Some(*floor)
+                (sum > 0.0).then_some(*floor)
             })
             .sum::<f64>();
         size / 2.0_f64.mul_add(pairs, -1.0).max(size.log10().recip())
@@ -203,7 +212,8 @@ where K: Ord {
             let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| ordered.quantile(tail));
             let (folded, _) = split(scores(&mut Data::new(values.iter().map(|value| (value - median).abs()).collect())));
             let [below, above] = [low, high].map(|quantile| ess(split(values.iter().map(|&value| f64::from(value <= quantile)).collect()).1));
-            Ok((key, Convergence { rhat: rhat.max(folded), ess_bulk: ess(bulk), ess_tail: below.min(above) }))
+            let rhat = rhat.unwrap_or(f64::INFINITY);
+            Ok((key, Convergence { rhat: folded.map_or(rhat, |folded| rhat.max(folded)), ess_bulk: ess(bulk), ess_tail: below.min(above) }))
         })
         .collect()
 }
@@ -213,14 +223,15 @@ where K: Ord {
 pub fn fit(pairs: impl IntoIterator<Item = (f64, f64)>, parameters: u32) -> Result<Fit, StatsError> {
     let ((measurements, residuals, squares), skipped): ((Mean, Mean, Mean), Vec<()>) = pairs.into_iter().partition_map(|(measured, simulated)| {
         let residual = measured - simulated;
-        if measured.is_finite() && simulated.is_finite() { Either::Left((measured, residual, residual.powi(2))) } else { Either::Right(()) }
+        let squared = residual.powi(2);
+        if measured.is_finite() && squared.is_finite() { Either::Left((measured, residual, squared)) } else { Either::Right(()) }
     });
     (measurements.len() > u64::from(parameters)).ok_or(StatsError::Pairs { found: measurements.len(), parameters })?;
     let scale = measurements.mean().abs();
     (scale > 0.0).ok_or(StatsError::Zero(Moment::Mean))?;
     let count = nalgebra::convert::<u64, f64>(measurements.len());
-    let dof = count - f64::from(parameters);
-    Ok(Fit { nmbe: count * residuals.mean() / (dof * scale), cv_rmse: (count * squares.mean() / dof).sqrt() / scale, non_finite: nalgebra::convert::<usize, u64>(skipped.len()) })
+    let correction = count / (count - f64::from(parameters));
+    Ok(Fit { nmbe: residuals.mean() / scale * correction, cv_rmse: squares.mean().sqrt() / scale * correction.sqrt(), non_finite: nalgebra::convert::<usize, u64>(skipped.len()) })
 }
 
 #[must_use]

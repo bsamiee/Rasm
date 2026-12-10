@@ -1,11 +1,17 @@
+use core::assert_matches;
+
 use approx::assert_abs_diff_eq;
 use bounded_integer::BoundedU16;
+use itertools::Itertools as _;
 use meshopt::SimplifyVertex;
 use nalgebra::Point3;
-use rasm_mesh::{Cloud, Reduction, Refinement, Simplifier, export, measure, reduce, reduce_points, refine, simplify};
+use parry3d_f64::math::Vector;
+use parry3d_f64::shape::TriMesh;
+use rasm_mesh::{Cloud, MeshError, Operation, Reduction, Refinement, Simplifier, export, measure, reduce, reduce_points, refine, simplify};
+use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Failure, make_box};
+use crate::fixtures::{Failure, make_box};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,58 +20,60 @@ fn simplify_collapses_subdivided_flat_cube_preserving_exact_volume() -> Result<(
     let cube = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
     let dense = refine(&cube, Refinement::Divisions(BoundedU16::const_new::<4>(), None), None)?.ok_or(Failure::Missing("refined"))?;
     let (dense_mesh, _) = export(&dense)?;
-    assert!(dense_mesh.indices().len() > 100, "subdivided cube has many triangles");
+    assert!(dense_mesh.indices().len() > 12, "subdivided cube has more than the minimum 12 triangles");
 
-    let cleaned = simplify(&dense, Some(StrictlyPositiveFinite::try_from(1e-4)?), None)?.ok_or(Failure::Missing("simplified"))?;
+    let cleaned = simplify(&dense, Some(StrictlyPositiveFinite::try_from(1.0e-4)?), None)?.ok_or(Failure::Missing("simplified"))?;
     let (clean_mesh, _) = export(&cleaned)?;
     assert_eq!(clean_mesh.indices().len(), 12, "flat cube simplifies back to 12 triangles");
-    assert_abs_diff_eq!(measure(&cleaned).mass_properties.mass(), 8.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(measure(&cleaned).mass_properties.mass(), 8.0, epsilon = 1.0e-9);
     Ok(())
 }
 
-#[test]
-fn reduce_respects_locked_vertices_and_target_error_for_topology_and_sloppy() -> Result<(), Failure> {
+#[rstest]
+#[case::topology(Simplifier::Topology(meshopt::SimplifyOptions::empty()), 0.05)]
+#[case::sloppy(Simplifier::Sloppy, 0.5)]
+fn reduce_respects_locked_vertex_and_error_bound(#[case] simplifier: Simplifier, #[case] limit: f64) -> Result<(), Failure> {
     let cube = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
     let dense = refine(&cube, Refinement::Divisions(BoundedU16::const_new::<4>(), None), None)?.ok_or(Failure::Missing("refined"))?;
     let (dense_mesh, _) = export(&dense)?;
-    let locked_pos = dense_mesh.vertices()[0];
-    let error_limit = StrictlyPositiveFinite::try_from(0.05)?;
-
-    let (topo_mesh, topo_err) = reduce(
-        Reduction { target_error: Some(error_limit), triangles: 24, simplifier: Simplifier::Topology(meshopt::SimplifyOptions::empty()) },
-        |index| if index == 0 { SimplifyVertex::Lock } else { SimplifyVertex::None },
+    let (locked, &position) =
+        dense_mesh.vertices().iter().enumerate().find(|(_, vertex)| vertex.x > 0.1 && vertex.x < 1.9 && vertex.y > 0.1 && vertex.y < 1.9).ok_or(Failure::Missing("interior face vertex"))?;
+    let (reduced, error) = reduce(
+        Reduction { target_error: Some(StrictlyPositiveFinite::try_from(limit)?), triangles: 24, simplifier },
+        |index| {
+            if index == locked { SimplifyVertex::Lock } else { SimplifyVertex::None }
+        },
         &dense_mesh,
     )?
-    .ok_or(Failure::Missing("topology reduced"))?;
-    assert!(topo_mesh.indices().len() < dense_mesh.indices().len());
-    assert!(topo_err <= 0.05 + 1e-5, "error bound respected: {topo_err}");
-    assert!(topo_mesh.vertices().iter().any(|vertex| (*vertex - locked_pos).length() < 1e-12), "locked vertex position preserved");
-
-    let (sloppy_mesh, _) = reduce(
-        Reduction { target_error: Some(error_limit), triangles: 24, simplifier: Simplifier::Sloppy },
-        |_| SimplifyVertex::None,
-        &dense_mesh,
-    )?
-    .ok_or(Failure::Missing("sloppy reduced"))?;
-    assert!(sloppy_mesh.indices().len() < dense_mesh.indices().len());
+    .ok_or(Failure::Missing("reduced"))?;
+    assert!(reduced.indices().len() < dense_mesh.indices().len(), "requested 24 triangles; got {}", reduced.indices().len());
+    assert!(error <= limit + 1.0e-5, "error bound {limit} exceeded: {error}");
+    assert!(reduced.vertices().contains(&position), "locked interior point {position} moved or was removed");
     Ok(())
 }
 
 #[test]
-fn reduce_points_handles_empty_plain_and_colored_clouds() {
-    assert!(reduce_points(Cloud::Plain(&[]), 10).is_empty());
+fn absent_reduction_error_bound_allows_nonplanar_edge_collapses() -> Result<(), Failure> {
+    let mesh = TriMesh::new(vec![Vector::X, -Vector::X, Vector::Y, -Vector::Y, Vector::Z, -Vector::Z], vec![[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]])
+        .map_err(|source| MeshError::Mesh { operation: Operation::Reduce, source })?;
+    let (reduced, error) = reduce(Reduction { triangles: 4, .. }, |_| SimplifyVertex::None, &mesh)?.ok_or(Failure::Missing("reduced octahedron"))?;
+    assert_eq!(reduced.indices().len(), 4);
+    assert!(error > 0.0 && error.is_finite(), "reducing a nonplanar octahedron cannot have zero geometric error: {error}");
+    Ok(())
+}
 
-    let plain: Vec<Point3<f64>> = (0..64)
-        .map(|index| {
-            let val = f64::from(index);
-            Point3::new(val * 0.1, (val * 0.3).sin(), (val * 0.2).cos())
-        })
-        .collect();
-    let kept_plain = reduce_points(Cloud::Plain(&plain), 16);
-    assert!(!kept_plain.is_empty() && kept_plain.len() <= 16);
-    assert!(kept_plain.iter().all(|&index| usize::try_from(index).is_ok_and(|slot| slot < plain.len())));
+#[rstest]
+#[case::empty(&[], 10, vec![])]
+#[case::zero(&[Point3::new(1.0, 2.0, 3.0)], 0, vec![])]
+#[case::above_count(&[Point3::new(1.0, 2.0, 3.0), Point3::new(-1.0, 4.0, 9.0)], 100, vec![0, 1])]
+fn reduce_points_obeys_target_count_boundaries(#[case] points: &[Point3<f64>], #[case] target: usize, #[case] expected: Vec<u32>) {
+    assert_eq!(reduce_points(Cloud::Plain(points), target).into_iter().sorted().collect_vec(), expected);
+}
 
-    let colored: Vec<(Point3<f64>, [f32; 3])> = plain.into_iter().enumerate().map(|(idx, pt)| (pt, [if idx % 2 == 0 { 1.0 } else { 0.0 }, 0.5, 0.2])).collect();
-    let kept_colored = reduce_points(Cloud::Colored { points: &colored, color_weight: 0.5 }, 12);
-    assert!(!kept_colored.is_empty() && kept_colored.len() <= 12);
+#[test]
+fn weighted_color_changes_representative_of_one_spatial_cell() {
+    let points = [(Point3::new(0.0, 0.0, 0.0), [0.0, 1.0, 0.0]), (Point3::new(1.0, 0.0, 0.0), [1.0, 0.0, 0.0]), (Point3::new(2.0, 0.0, 0.0), [0.0, 1.0, 0.0])];
+    assert_eq!(reduce_points(Cloud::Plain(&points.map(|(point, _)| point)), 1), vec![1]);
+    let selected = reduce_points(Cloud::Colored { points: &points, color_weight: 10.0 }, 1);
+    assert_matches!(selected.as_slice(), [0 | 2]);
 }

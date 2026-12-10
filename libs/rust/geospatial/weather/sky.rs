@@ -88,7 +88,6 @@ struct ClearnessBin {
 
 pub fn matrix<K>(hours: &Hours<Sun>, sky: Sky, key: impl Fn(civil::DateTime, &Hour) -> Option<K>) -> Result<(Vec<(K, Time)>, Matrix), WeatherError>
 where K: Ord + Hash {
-    const NIGHT: f64 = 1.0e-4;
     const GENERAL: [[f64; 5]; 15] = [
         [4.0, -0.70, 0.0, -1.0, 0.00],
         [4.0, -0.70, 2.0, -1.5, 0.15],
@@ -106,7 +105,7 @@ where K: Ord + Hash {
         [-1.0, -0.15, 16.0, -3.0, 0.30],
         [-1.0, -0.15, 24.0, -2.8, 0.15],
     ];
-    fn perez(horizontal: f64, normal: f64, zenith: f64, extraterrestrial: f64) -> (f64, usize, &'static ClearnessBin) {
+    fn perez(horizontal: f64, normal: f64, zenith: f64, extraterrestrial: f64) -> (f64, f64, usize, &'static ClearnessBin) {
         static PEREZ: [ClearnessBin; 8] = [
             ClearnessBin {
                 lower: 1.0,
@@ -203,7 +202,7 @@ where K: Ord + Hash {
         let measured = (horizontal / 0.15_f64.mul_add((93.885 - zenith.to_degrees()).powf(-1.253), zenith.cos()) / extraterrestrial).max(0.01);
         let brightness = if clearness > held.lower && clearness < released.lower { measured.max(0.2) } else { measured };
         let bin = PEREZ.partition_point(|row| clearness >= row.lower) - 1;
-        (brightness, bin, &PEREZ[bin])
+        (measured, brightness, bin, &PEREZ[bin])
     }
 
     fn coefficients(brightness: f64, zenith: f64, bin: usize, rows: [[f64; 4]; 5]) -> [f64; 5] {
@@ -221,6 +220,7 @@ where K: Ord + Hash {
     }
     let Sky { model, spectrum, light, subdivision, reflectance } = sky;
     let dome = patches(subdivision, UnitQuaternion::identity()).collect_vec();
+    let horizontal_uniform = dome.iter().skip(1).map(|patch| patch.direction.z * patch.solid_angle.get::<steradian>()).sum::<f64>();
     let groups = hours
         .records
         .iter()
@@ -242,7 +242,7 @@ where K: Ord + Hash {
                 .zip(hour.direct_irradiance)
                 .map(|(horizontal, normal)| perez(horizontal.get::<watt_per_square_meter>(), normal.get::<watt_per_square_meter>(), zenith, extraterrestrial(prepared).get::<watt_per_square_meter>()));
             let water = hour.precipitable_water.map(|depth| depth.get::<centimeter>()).or_else(|| hour.dew_point.map(|dew| 0.07_f64.mul_add(dew.get::<degree_celsius>(), -0.075).exp()));
-            let efficacies = measured.zip(water).map(|((brightness, _, row), water)| {
+            let efficacies = measured.zip(water).map(|((brightness, _, _, row), water)| {
                 let [[direct, moisture, angular, bright], [scattered, wet, overhead, luminous]] = row.efficacy;
                 [
                     bright.mul_add(brightness, angular.mul_add(5.73_f64.mul_add(zenith, -5.0).exp(), moisture.mul_add(water, direct))).max(0.0),
@@ -259,7 +259,7 @@ where K: Ord + Hash {
                 ),
             };
             let distribution = match model {
-                Model::Perez => measured.map(|(brightness, bin, row)| (coefficients(brightness, zenith, bin, row.distribution), 1.0, zenith)),
+                Model::Perez => measured.map(|(_, brightness, bin, row)| (coefficients(brightness, zenith, bin, row.distribution), 1.0, zenith)),
                 Model::Cie(kind) => {
                     let coefficients @ [_, _, circumsolar, width, _] = GENERAL[usize::from(kind.get()) - 1];
                     Some((coefficients, circumsolar.mul_add(-(width * FRAC_PI_2).exp(), 1.0), position.zenith_angle().clamp(0.0, 90.0).to_radians()))
@@ -283,7 +283,7 @@ where K: Ord + Hash {
                 .as_ref()
                 .right()
                 .copied()
-                .filter(|&beam| beam > NIGHT && position.elevation_angle() > 0.0)
+                .filter(|&beam| beam > 0.0 && position.elevation_angle() > 0.0)
                 .map(|beam| (column, direction(Angle::new::<degree>(position.azimuth()), Angle::new::<degree>(position.elevation_angle()), UnitQuaternion::identity()), beam * share))
         })
         .collect();
@@ -293,7 +293,7 @@ where K: Ord + Hash {
         Vec::<f64>::new,
         |luminance, (mut column, run)| {
             let lit = run.iter().filter_map(|(member, reading, (_, position))| {
-                reading.as_ref().left().copied().filter(|&(diffuse, beam, _)| diffuse + beam > NIGHT).map(|distribution| (member, distribution, position))
+                reading.as_ref().left().copied().filter(|&(diffuse, beam, _)| diffuse + beam > 0.0).map(|distribution| (member, distribution, position))
             });
             for ((_, _, hour, share), (diffuse, beam, ([horizon, gradient, circumsolar, width, backscatter], baseline, zenith)), position) in lit {
                 let toward = direction(Angle::new::<degree>(position.azimuth()), Angle::new::<radian>(FRAC_PI_2 - zenith), UnitQuaternion::identity());
@@ -306,7 +306,7 @@ where K: Ord + Hash {
                     (*relative * patch.direction.z).mul_add(patch.solid_angle.get::<steradian>(), total)
                 });
                 let ground = beam.mul_add(cos_zenith(position), diffuse) * reflectance.or(hour.albedo).map_or(0.2, |albedo| albedo.get::<ratio>()) / PI;
-                iter::zip(column.iter_mut(), iter::once(ground).chain(luminance.iter().map(|&relative| if horizontal > 0.0 { relative * diffuse / horizontal } else { diffuse / PI })))
+                iter::zip(column.iter_mut(), iter::once(ground).chain(luminance.iter().map(|&relative| if horizontal > 0.0 { relative * diffuse / horizontal } else { diffuse / horizontal_uniform })))
                     .for_each(|(cell, value)| *cell = value.mul_add(*share, *cell));
             }
         },

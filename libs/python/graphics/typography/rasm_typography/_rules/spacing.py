@@ -85,12 +85,12 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
                 vowels = tuple(*measures.vowels(source, script.recipes, side) for side in Side)
                 outlines = tuple((glyph.contours, paths.union(glyph.contours, measures.seated(glyph, vowels)) if glyph.name.form is not Form.MEDI else ()) for glyph in letters)
                 frame = reduce(paths.Box.__or__, tuple(box for pair in outlines for outline in pair if (box := paths.bounds(outline))) or (stem,))
-                strips = frame.strips(self.rows, axis="y")
+                strips = frame.strips(self.rows, axis=1)
                 starts, ends = (
                     np
                     .array(
                         [
-                            (box.xmin, box.xmax - glyph.advance) if (box := paths.bounds(paths.strip(outline, strip.ymin, strip.ymax, axis="y"))) else (math.inf, -math.inf)
+                            (box.xmin, box.xmax - glyph.advance) if (box := paths.bounds(paths.strip(outline, strip.ymin, strip.ymax, axis=1))) else (math.inf, -math.inf)
                             for glyph, pair in zip(letters, outlines, strict=True)
                             for outline in pair
                             for strip in strips

@@ -1,10 +1,10 @@
 """Outline geometry the rebuilds share: Mohreh Italic boolean regressions, affine area/winding equivariance, boolean inclusion-exclusion, and analytic mitered offset laws."""
 
+from itertools import pairwise
 import math
 
 from fontTools.misc.transform import Transform
-from hypothesis import given, settings, strategies
-import pathops
+from hypothesis import given, strategies
 import pytest
 
 from rasm_typography import area, offset, perimeter, Point, union
@@ -13,6 +13,10 @@ from rasm_typography import area, offset, perimeter, Point, union
 
 _ELL = ((Point(x=0.0, y=0.0), Point(x=240.0, y=0.0), Point(x=240.0, y=80.0), Point(x=90.0, y=80.0), Point(x=90.0, y=320.0), Point(x=0.0, y=320.0)),)
 _ELL_AREA = 240.0 * 80.0 + 90.0 * 240.0
+
+_COORD = strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False)
+_EXTENT = strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False)
+_RECTANGLE = strategies.tuples(_COORD, _COORD, _EXTENT, _EXTENT)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -27,26 +31,8 @@ def _mapped(outline: tuple[tuple[Point, ...], ...], matrix: Transform, /) -> tup
     return tuple(tuple(Point(x=x, y=y, on=point.on) for (x, y), point in zip(matrix.transformPoints(tuple((point.x, point.y) for point in contour)), contour, strict=True)) for contour in outline)
 
 
-def _path(outline: tuple[tuple[Point, ...], ...], /) -> pathops.Path:
-    built = pathops.Path()
-    for contour in outline:
-        built.moveTo(contour[0].x, contour[0].y)
-        for point in contour[1:]:
-            built.lineTo(point.x, point.y)
-        built.close()
-    return built
-
-
-def _overlap_area(first: tuple[tuple[Point, ...], ...], second: tuple[tuple[Point, ...], ...], /) -> float:
-    return float(
-        pathops.op(
-            pathops.simplify(_path(first), fix_winding=True, clockwise=False),
-            pathops.simplify(_path(second), fix_winding=True, clockwise=False),
-            pathops.PathOp.INTERSECTION,
-            fix_winding=True,
-            clockwise=False,
-        ).area
-    )
+def _signed_area(contour: tuple[Point, ...], /) -> float:
+    return math.fsum(a.x * b.y - a.y * b.x for a, b in pairwise((*contour, contour[0]))) / 2
 
 
 # --- [REGRESSIONS]
@@ -121,13 +107,12 @@ def test_union_of_near_coincident_seam_parts_keeps_both() -> None:
             Point(x=9072.0, y=313.0),
         ),
     )
-    assert area(union(first, second)) == pytest.approx(area(first) + (9072.0 - 9066.6669921875) * (313.0 - 258.0), abs=2.0)
+    assert area(union(first, second)) == pytest.approx(5797.0, abs=2.0)
 
 
 # --- [INVARIANTS]
 
 
-@settings(max_examples=40, deadline=None)
 @given(
     sx=strategies.floats(min_value=0.35, max_value=2.5, allow_nan=False),
     sy=strategies.floats(min_value=0.35, max_value=2.5, allow_nan=False),
@@ -146,31 +131,21 @@ def test_area_scales_by_affine_determinant_and_union_normalizes_winding(sx: floa
     assert area(mapped) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
     normalized = union(mapped)
     assert area(normalized) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
-    assert all(not contour.clockwise for contour in _path(normalized).contours)
+    assert all(_signed_area(contour) > 0 for contour in normalized)
 
 
-@settings(max_examples=40, deadline=None)
-@given(
-    ax=strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False),
-    ay=strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False),
-    aw=strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False),
-    ah=strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False),
-    bx=strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False),
-    by=strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False),
-    bw=strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False),
-    bh=strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False),
-)
-def test_union_satisfies_inclusion_exclusion_and_commutativity_against_pathops(ax: float, ay: float, aw: float, ah: float, bx: float, by: float, bw: float, bh: float) -> None:
-    """`union` is commutative, idempotent, and satisfies `A(a U b) + A(a & b) == A(a) + A(b)` against an independent `skia-pathops` intersection oracle."""
+@given(a=_RECTANGLE, b=_RECTANGLE)
+def test_union_satisfies_inclusion_exclusion_and_commutativity_for_rectangles(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> None:
+    """`union` is commutative, idempotent, and satisfies `A(a U b) + A(a & b) == A(a) + A(b)` against analytic rectangular overlap."""
+    (ax, ay, aw, ah), (bx, by, bw, bh) = a, b
     first, second = _rect(ax, ay, ax + aw, ay + ah), _rect(bx, by, bx + bw, by + bh)
-    overlap = _overlap_area(first, second)
+    overlap = max(0.0, min(ax + aw, bx + bw) - max(ax, bx)) * max(0.0, min(ay + ah, by + bh) - max(ay, by))
     joined = union(first, second)
     assert area(joined) == pytest.approx(area(union(second, first)), abs=1.0)
     assert area(union(joined, joined)) == pytest.approx(area(joined), abs=1.0)
     assert area(joined) + overlap == pytest.approx(aw * ah + bw * bh, rel=1e-3, abs=2.0)
 
 
-@settings(max_examples=30, deadline=None)
 @given(
     width=strategies.floats(min_value=60.0, max_value=300.0, allow_nan=False),
     height=strategies.floats(min_value=60.0, max_value=300.0, allow_nan=False),

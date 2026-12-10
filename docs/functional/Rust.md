@@ -76,7 +76,7 @@ impl Order {
 - Tests on a binding move into its arm (`X(v) => test(v).then_some(v)`) when failure yields `None`, and a flag adjusting a value is a guard arm
 - Flags a caller names become an enum, a computed boolean the fact it reads (`a.cmp(&b)`, `0..18`), and a threshold an `Ord` rank (`None < Some(n)`)
 - Patterns nest to fields an arm reads, `deref_patterns` crossing `Box` and `Vec`, `next_array` an iterator, and guards derive the rest by `&& let`
-- Cases of one shape are one arm: `(0..n).fold(..)` repeats a counted step, an `if let` guard derives a difference, and a row holds data no rule gives
+- Cases of one shape are one arm: `kind @ (A | B) if ..` joins equal results, `if let` guards derive a difference, `(0..n).fold(..)` repeats a step
 
 ## [04]-[ITERATION]
 
@@ -103,18 +103,18 @@ pub fn priced(bundle: &Bundle) -> Result<Decimal, Overflow> {
 - Cursors no adapter names are a `gen` block (`gen_blocks`) owning its state in place of an `Iterator` struct, yielding each item before expanding it
 - `become f(..)` (`explicit_tail_calls`) reuses the caller's frame when signatures match, and `extern "tail" fn` pairs (`rust_tail_cc`) lift that rule
 
-Adapter families replace each loop shape, and a `for` runs one effect over items an adapter selected:
+Adapter families replace each loop shape, a `for` runs one effect over items an adapter selected, and `_ = call(..)` discards an infallible return:
 
-| [INDEX] | [FAMILY]  | [MEMBERS]                                                     | [SELECTION]                                                  |
-| :-----: | :-------- | :------------------------------------------------------------ | :----------------------------------------------------------- |
-|  [01]   | Unfold    | `successors`, `itertools::iterate`, `gen` blocks              | `successors` ends at the first `None` step                   |
-|  [02]   | Thread    | `scan`, `map_while`, `try_fold` over `ControlFlow`, `fold_ok` | `scan` emits each state, `try_fold` runs the fallible step   |
-|  [03]   | Neighbors | `array_windows`, `map_windows`, `coalesce`, `chunk_by`        | `coalesce` keeps a pair apart through `Err((a, b))`          |
-|  [04]   | Split     | `into_grouping_map_by`, `partition_map`, `Vec::extract_if`    | Keys fold in one pass, `extract_if` groups by pairwise test  |
-|  [05]   | Merge     | `merge_join_by`, `kmerge_by`, `entry(key).or_insert_with`     | Sorted inputs join by `Ordering`, fallbacks fill absent keys |
-|  [06]   | Select    | `exactly_one`, `collect_array`, `find_or_first`, `k_smallest` | Errors hold the surplus, `find_or_first` falls back to first |
-|  [07]   | Parallel  | `map_init`, `fold` then `reduce`, `try_reduce`                | `map_init` builds scratch once per rayon job                 |
-|  [08]   | Reduce    | `sum`, `product`, `fold`                                      | Empty float `sum` is `-0.0`, output totals fold from `0.0`   |
+| [INDEX] | [FAMILY]  | [MEMBERS]                                                       | [SELECTION]                                                |
+| :-----: | :-------- | :-------------------------------------------------------------- | :--------------------------------------------------------- |
+|  [01]   | Unfold    | `successors`, `itertools::iterate`, `gen` blocks                | `successors` ends at the first `None` step                 |
+|  [02]   | Thread    | `scan`, `map_while`, `take_while_inclusive`, `try_fold`         | `scan` emits each state, `try_fold` ends by `ControlFlow`  |
+|  [03]   | Neighbors | `array_windows`, `map_windows`, `coalesce`, `chunk_by`          | `coalesce` keeps a pair apart through `Err((a, b))`        |
+|  [04]   | Split     | `into_grouping_map_by`, `partition_map`, `Vec::extract_if`      | Keys fold in one pass, `extract_if` groups by a pair test  |
+|  [05]   | Merge     | `merge_join_by`, `kmerge_by`, `match map.entry(key)`            | `Ordering` joins sorted inputs, `Occupied` guards keep one |
+|  [06]   | Select    | `exactly_one`, `all_equal_value`, `find_or_first`, `k_smallest` | Errors hold the surplus, `all_equal_value` none if empty   |
+|  [07]   | Parallel  | `map_init`, `walk_tree_prefix`, `fold` then `reduce`            | `map_init` builds scratch once per rayon job               |
+|  [08]   | Reduce    | `sum`, `product`, `fold`                                        | Empty float `sum` is `-0.0`, output totals fold from `0.0` |
 
 ## [05]-[FAILURE]
 
@@ -129,10 +129,10 @@ pub fn read(form: &Form) -> Result<Order, NEVec<OrderError>> {
 }
 ```
 
-- `map3` and `collect::<Validated<_, _>>` over `Result` items join every failure, `try_collect` and `try_map` stop at one, `ok()?` feeds a later step
+- `map3` and `collect::<Validated<(Vec<_>, Vec<_>), _>>` over `Result` pairs join every failure, `try_collect` stops at one, and `ok()?` feeds a step
 - Checks finish before any copy or allocation, in an order callers rely on, and a factory returns the work as `Result<impl FnOnce(A) -> B, E>`
 - `?` ends a closure early (`let code = stated?;`) or a `try bikeshed Result<T, E> { .. }` (`try_blocks_heterogeneous`), converting by `#[from]`
-- Lifts name what a conditional decides: `test.then(|| work)?` defers work, `bool::ok_or` a failure, `then_some(v).map_or_else(f, Ok)` a fallback
+- Lifts name what a test decides: `then(|| work)?` defers work, `bool::ok_or` a failure, `then_some(v).map_or_else(f, Ok)` a fallback, `if` an effect
 
 ## [06]-[EFFECTS]
 
@@ -175,7 +175,7 @@ macro_rules! Columns {
 
 - `#[derive(Columns)]` (`macro_derive`) writes names and a row constructor sized by `${count}` (`macro_metavar_expr`), `${concat}` replacing `paste`
 - Macro arms parse what they rewrite and forward the rest as `$($rest:tt)*`, and a row overrides a trait's default `const` by `$(, $value:expr)?`
-- Type parameters replace an enum if no collection mixes its variants, const ones (`usize`, `ConstParamTy` by `min_adt_const_params`) one fn per kind
+- Type parameters replace an enum no collection mixes, const ones (`bool`, `ConstParamTy` by `min_adt_const_params`) one fn or one default per kind
 - Derives replace hand impls: strum `EnumString`, `IntoStaticStr`, `VariantArray`, `EnumTryAs`, derive_more `From`, `Add`, `Sum`, serde `try_from`
 - Repeated field attributes are one `serde_with::apply`, `skip_serializing_none`, or `rename_all_fields`, and `Option` needs no `#[serde(default)]`
 

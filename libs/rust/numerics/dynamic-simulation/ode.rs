@@ -2,8 +2,9 @@ use core::iter;
 
 use diffsol::matrix::MatrixRef;
 use diffsol::{
-    AdjointOdeSolverMethod, CheckpointingPath, Context as _, DefaultDenseMatrix, DefaultSolver, DenseMatrix, DiffsolError, OdeEquations, OdeEquationsAdjoint, OdeEquationsImplicit,
+    AdjointOdeSolverMethod, CheckpointingPath, Context as _, DefaultDenseMatrix, DefaultSolver, DenseMatrix, DiffsolError, NonLinearOp as _, OdeEquations, OdeEquationsAdjoint, OdeEquationsImplicit,
     OdeEquationsImplicitAdjoint, OdeEquationsImplicitSens, OdeSolverMethod, OdeSolverProblem, OdeSolverState, OdeSolverStopReason, SensitivitiesOdeSolverMethod, Vector, VectorRef, VectorView as _,
+    VectorViewMut as _,
 };
 use itertools::Itertools as _;
 use nalgebra::{DMatrix, DMatrixView};
@@ -41,8 +42,8 @@ fn reached(instants: &[Time], reason: OdeSolverStopReason<f64>) -> (&[Time], Opt
 
 fn recorded(instants: &[Time], reason: OdeSolverStopReason<f64>) -> (Vec<usize>, Vec<Time>, Option<Stop>) {
     let (written, root) = reached(instants, reason);
-    let appended = instants.get(written.len()).and(root).map(|(instant, _)| (written.len(), instant));
-    let (columns, times) = written.iter().copied().enumerate().filter(|&(_, earlier)| appended.is_none_or(|(_, instant)| earlier < instant)).chain(appended).unzip();
+    let appended = root.filter(|(instant, _)| written.last().is_none_or(|earlier| earlier < instant)).map(|(instant, _)| (written.len(), instant));
+    let (columns, times) = written.iter().copied().enumerate().chain(appended).unzip();
     (columns, times, root.map(|(_, function)| Stop::Root { function }))
 }
 
@@ -156,10 +157,21 @@ where
         Solver: OdeSolverMethod<'problem, Eqn>,
         Adjoint: AdjointOdeSolverMethod<'problem, Eqn, Solver>,
     {
-        let (path, values, reason) = forward.solve_dense_with_checkpointing(&t_eval(grid.as_ref()), max_steps_between_checkpoints)?;
-        let (written, _) = reached(grid.as_ref(), reason);
+        let (path, mut values, reason) = forward.solve_dense_with_checkpointing(&t_eval(grid.as_ref()), max_steps_between_checkpoints)?;
         let trajectory = {
-            let (columns, times, stop) = recorded(written, reason);
+            let (columns, times, stop) = recorded(grid.as_ref(), reason);
+            if let Some(&column) = columns.last()
+                && let OdeSolverStopReason::RootFound(root, _) = reason
+                && grid.as_ref()[column].get::<second>() > root
+            {
+                let state = forward.state();
+                let mut view = values.column_mut(column);
+                match (forward.problem().integrate_out, forward.problem().eqn.out()) {
+                    (true, _) => view.copy_from(state.g),
+                    (false, Some(out)) => view.copy_from(&out.call(state.y, state.t)),
+                    (false, None) => view.copy_from(state.y),
+                }
+            }
             let values = selected(&values, &columns);
             finite(&times, [&values])?;
             Trajectory { times, values, stop }
@@ -188,7 +200,8 @@ where
             })
             .collect::<Vec<_>>();
         let count = lanes.len();
-        let (state, _) = backward(path, forward, (count != 0).then_some(count))?.solve_adjoint_backwards_pass(&t_eval(if count == 0 { &[] } else { written }), &lanes.iter().collect::<Vec<_>>())?;
+        let (state, _) =
+            backward(path, forward, (count != 0).then_some(count))?.solve_adjoint_backwards_pass(&t_eval(if count == 0 { &[] } else { &trajectory.times }), &lanes.iter().collect::<Vec<_>>())?;
         let sg = OdeSolverState::as_ref(&state).sg;
         let gradient = DMatrix::from_vec(sg.len(), sg.context().nbatch(), sg.clone_as_vec());
         gradient.iter().all(|entry| entry.is_finite()).ok_or(DynamicsError::Diverged { time: None })?;

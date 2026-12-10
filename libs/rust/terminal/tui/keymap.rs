@@ -52,8 +52,10 @@ impl<K> From<&Binding<K>> for KeyEvent {
 #[must_use]
 pub(crate) fn normalized(key: KeyEvent) -> KeyEvent {
     match key.code {
-        KeyCode::Char(typed) if key.modifiers.contains(KeyModifiers::SHIFT) =>
-            KeyEvent::new(KeyCode::Char(typed.to_uppercase().collect_array().map_or(typed, |[upper]| upper)), key.modifiers.difference(KeyModifiers::SHIFT)),
+        KeyCode::Char(typed)
+            if key.modifiers.contains(KeyModifiers::SHIFT)
+                && let Some([upper]) = typed.to_uppercase().collect_array() =>
+            KeyEvent::new(KeyCode::Char(upper), key.modifiers.difference(KeyModifiers::SHIFT)),
         KeyCode::BackTab => KeyEvent::new(key.code, key.modifiers.difference(KeyModifiers::SHIFT)),
         _ => KeyEvent::new(key.code, key.modifiers),
     }

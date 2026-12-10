@@ -29,10 +29,10 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.AreEqual(0.3f, meanColor.Value.Y, 1e-4f);
         Assert.AreEqual(0.4f, meanColor.Value.Z, 1e-4f);
 
-        foreach (FrameStatistic stat in FrameStatistic.Items) {
+        toSeq(FrameStatistic.Items).Iter(stat => {
             MeasuredValue.Statistic measured = Assert.IsInstanceOfType<MeasuredValue.Statistic>(PassEncoder.Measure(data, new Measurement.Luminance(stat, Gamut.StandardRgb)).Run());
             Assert.IsTrue(float.IsFinite(measured.Value.X));
-        }
+        });
 
         PixelPass gray = MetalTests.Data([.. Enumerable.Repeat(new Vector4(0.36f, 0.36f, 0.36f, 1f), 64)], extent).Opaque;
         MeasuredValue.Stops stops = Assert.IsInstanceOfType<MeasuredValue.Stops>(PassEncoder.Measure(gray, new Measurement.Metering(Metering.Validated(0f, 1f, 0f, Vector2.Zero, Vector2.One).ThrowIfFail(), Gamut.StandardRgb)).Run());
@@ -44,7 +44,7 @@ public sealed class StatisticsAndMeasurementsTests {
 
         Vector4[] shifted = [.. pixels.Select(static p => p with { X = p.X + 0.1f })];
         MeasuredValue.Comparison comparison = Assert.IsInstanceOfType<MeasuredValue.Comparison>(PassEncoder.Measure(MetalTests.Data(shifted, extent).Opaque, new Measurement.Comparison(data)).Run());
-        Assert.IsGreaterThan(15d, comparison.Psnr);
+        Assert.AreEqual(24.7712d, comparison.Psnr, 0.1d);
         Assert.IsTrue(comparison.Nrmse.IsSome);
 
         PixelPass white = MetalTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
@@ -70,10 +70,10 @@ public sealed class StatisticsAndMeasurementsTests {
             Scope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, 1f).ThrowIfFail(),
             new Scope.Chromaticity(plot, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())),
         ];
-        foreach (Scope scope in scopes) {
+        toSeq(scopes).Iter(scope => {
             MeasuredValue.Counts counts = Assert.IsInstanceOfType<MeasuredValue.Counts>(PassEncoder.Measure(data, new Measurement.Scope(scope)).Run());
             Assert.AreEqual(scope.Planes, counts.Planes.Count);
-        }
+        });
 
         MeasuredValue.Palette palette = Assert.IsInstanceOfType<MeasuredValue.Palette>(PassEncoder.Measure(data, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
         Assert.AreEqual(2, palette.Entries.Count);

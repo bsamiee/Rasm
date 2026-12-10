@@ -4,28 +4,24 @@ public import MetalPipeline
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct ImagingError: ModuleError, Equatable {
-    @ErrorReason
-    public enum Reason: Equatable, Sendable {
-        case metalPipeline(MetalPipelineError)
-        case colorSpaceUnavailable(String)
-        case unreadableImage
-        case invalidDimension(width: Int, height: Int)
-        case invalidByteStride(expectedAtLeast: Int, actual: Int)
-        case invalidTilePayload(byteCount: Int, maxBytes: Int)
-        case renderFailed(NSError?)
-        case textureAllocationFailed(width: Int, height: Int)
-        case stagingBufferAllocationFailed(Int)
-        case exportFailed(NSError?)
-        case processorValidationFailed(String)
-        case cancelled
-    }
+public typealias ImagingError = DomainError<ImagingReason>
 
-    public let subject: String
-    public let reason: Reason
+@ErrorReason
+public enum ImagingReason: Equatable, Sendable {
+    case metalPipeline(MetalPipelineError)
+    case colorSpaceUnavailable(String)
+    case unreadableImage
+    case invalidInput(String)
+    case allocationFailed(String)
+    case renderFailed(NSError?)
+    case exportFailed(NSError?)
+    case cancelled
+}
 
-    public init(subject: String, reason: Reason) {
-        self.subject = subject
-        self.reason = reason
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+func checkImagingCancellation(subject: String) throws(ImagingError) {
+    guard !Task.isCancelled else {
+        throw ImagingError(subject: subject, reason: .cancelled)
     }
 }

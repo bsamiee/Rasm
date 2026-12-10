@@ -61,15 +61,7 @@ PCHUsage = PCHUsageMode.NoPCHs;
 - ARC beside a shared precompiled header fails every source with `Objective-C automated reference counting was disabled in precompiled file`
 - Both rules apply to every source of the module, its C++ sources included
 
-Foundation imported after an engine header fails with `definition of type 'FVector' conflicts with type alias`, as CarbonCore declares its own `FVector`, and the engine's wrapper around the import clears it:
-
-```objcpp
-#pragma push_macro("FVector")
-#define FVector FVectorWorkaround
-#import <Foundation/Foundation.h>
-#undef FVector
-#pragma pop_macro("FVector")
-```
+Include `Mac/MacSystemIncludes.h` for Apple system headers. It imports Cocoa under Objective-C++ and isolates CarbonCore's conflicting `FVector` declaration.
 
 Launcher option Editor symbols for debugging installs engine symbols, and engine frames without them print `debug map object file "/Users/build/..." containing debug info does not exist`.
 
@@ -99,7 +91,9 @@ Headless runs take the `-Cmd` binary of a build's configuration, `UnrealEditor-C
 |  [03]   | None                                          | Editor serving `[05]` and MCP | 0 after `unreal.SystemLibrary.quit_editor()` |
 
 - Unless `UseCommandletResultAsExitCode` is set, logged errors change a zero commandlet result to 1
-- `Test Completed. Result={<result>} Name={<name>} Path={<test>}` names each test that ran, and `No automation tests matched` an empty filter
+- `-ReportExportPath="<dir>"` exports structured automation results to `index.json`
+- Confirm each intended test completed and passed, as an exit status alone does not prove test selection or execution
+- `Test Completed. Result={<result>} Name={<name>} Path={<test>}` names each completed test, and `No automation tests matched` an empty filter
 - `-ExecCmds` splits console commands at commas, and `;` outside `Automation RunTests` joins its neighbors into one unknown command
 - Remote execution, MCP, and console commands run on the game thread, so a running Python call or a debugger stop holds every other answer
 - Calls that reach a debugger stop run from a background task, as the stop holds them until `resume`
@@ -118,8 +112,7 @@ Attaches go to a running engine by PID, as a launch under LLDB stops in Python's
         "breakpoints": [{ "function": "<Class>::<Method>" }],
         "settings": {
             "initCommands": [
-                "command script import \"<engine>/Extras/LLDBDataFormatters/UEDataFormatters_2ByteChars.py\"",
-                "type summary delete -w UEDataFormatters FName$"
+                "command script import \"<engine>/Extras/LLDBDataFormatters/UEDataFormatters_2ByteChars.py\""
             ]
         }
     }
@@ -131,10 +124,10 @@ Attaches go to a running engine by PID, as a launch under LLDB stops in Python's
 - `-WaitForDebugger` -> `EXC_BREAKPOINT` stop in `GuardedMain` once attached, which `continue` passes
 - Editor with a window -> `<engine>/Binaries/Mac/UnrealEditor-Mac-DebugGame.app/Contents/MacOS/UnrealEditor-Mac-DebugGame`
 
-`UEDataFormatters_2ByteChars.py` formats `FString`, `TArray`, `TMap`, and `TSet`, as `TCHAR` is `char16_t` on a Mac. Its `FName` summary recurses to Python's limit on every name without engine symbols, so step 2 deletes it.
+`UEDataFormatters_2ByteChars.py` formats engine types, as `TCHAR` is `char16_t` on a Mac. If its `FName` summary recurses to Python's limit without engine symbols, run `type summary delete -w UEDataFormatters FName$`.
 
 Assertion stops name their kind by the line they stop on:
-- `EXC_BREAKPOINT` on a `check` or `checkf` line -> failed check, which `continue` passes and a later exit status 0 hides
+- `EXC_BREAKPOINT` on a `check` or `checkf` line -> failed invariant, fix its cause before running further
 - `EXC_BREAKPOINT` on an `ensure` line or inside its lambda -> failed ensure, which logs `Ensure condition failed` and continues
 
 Engine types read through repl commands:
@@ -147,7 +140,7 @@ Engine types read through repl commands:
 
 ## [05]-[PYTHON]
 
-Engine interpreters start isolated (`sys.flags.isolated` is 1), so `sys.path` takes `UE_PYTHONPATH` and the Python settings' `AdditionalPaths` in place of `PYTHONPATH`.
+Embedded Python starts isolated by default, so `sys.path` takes `UE_PYTHONPATH` and the Python settings' `AdditionalPaths` in place of `PYTHONPATH`.
 
 Remote execution runs Python in an initialized editor, headless or with a window, once its command line or the same section of `Config/DefaultEngine.ini` enables it:
 
@@ -222,7 +215,8 @@ debugpy.wait_for_client()
 runpy.run_path("<absolute script path>", run_name="__main__")
 ```
 
-- `-ExecutePythonScript="<startup.py>"` on a headless launch runs it with Editor Scripting Utilities enabled, and the editor quits as it returns
+- `-ExecutePythonScript="<startup.py>"` runs in an initialized editor with Python Script Plugin enabled
+- Editor quits after the script unless `unreal.EditorPythonScriptingLibrary.set_keep_python_script_alive(True)` keeps it open
 - `debugpy_unreal.start()` blocks the editor in `wait_for_client()` on its calling thread
 - `debugpy_unreal.install_debugpy()` runs `pip` into engine folders
 - Frozen-modules notices of debugpy log as `LogPython: Error` rows, which change no breakpoint and exit a commandlet 1
@@ -234,7 +228,8 @@ Edited C++ reaches a running editor through Hot Reload, as Live Coding builds fo
 2. Log lines `Reloading module <module> after successful compile` and `Reload/Re-instancing Complete` confirm the load
 3. Remote execution calls the changed function, and its new result proves new code runs
 
-- Function bodies, new `UFUNCTION`s, and new `UPROPERTY` members reload, and a new member re-instances each object of its class
+- `Module Recompile` passes `-FailIfGeneratedCodeChanges` to UnrealHeaderTool
+- Changes to reflected declarations or object layout take a rebuild and editor restart, not Hot Reload
 - `Module Recompile` builds and loads on the game thread, so its remote execution call returns once a new module runs
 - Reloaded modules keep their automation tests' first build, logging `Failed to register test ... already registered`, so test edits take a restart
 - Shell builds while an `.app` editor runs write numbered files that editor reloads, unless they pass `-NoHotReload`

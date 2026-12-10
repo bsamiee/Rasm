@@ -10,6 +10,7 @@
 	<tool name="Single Row Marquee Tool" type="1" key="1936878964"></tool>
 	<tool name="Selection Brush Tool" type="1" key="1936482930">L</tool>
 	<tool name="Brush Tool" type="1" key="1886286946">B</tool>
+	<tool name="Zoom Tool" type="1" key="2054123373">Shift+Z</tool>
 	<tool name="Default Foreground/Background Colors" type="2">D</tool>
 	<taskspace name="Select and Mask">
 		<taskspace-tool name="Refine Edge Brush Tool" type="1" key="1397518949">R</taskspace-tool>

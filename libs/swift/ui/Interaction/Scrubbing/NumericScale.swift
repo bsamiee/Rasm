@@ -1,5 +1,4 @@
-import Algorithms
-import Foundation
+internal import Algorithms
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -71,26 +70,8 @@ public struct NumericScale: Equatable, Hashable, Sendable {
     ) {
         guard step.map({ value in value.isFinite && value > 0 }) ?? true else { return nil }
 
-        switch (bounds, step) {
-            case (.bounded(let range), let step?):
-                let rangeSpan = range.upperBound - range.lowerBound
-                let lowerRes = range.lowerBound.nextUp - range.lowerBound
-                let upperRes = range.upperBound - range.upperBound.nextDown
-                let intervals = rangeSpan / step
-                guard range.lowerBound.isFinite,
-                    range.upperBound.isFinite,
-                    rangeSpan.isFinite,
-                    rangeSpan > 0,
-                    neutralDetent.map({ detent in range.contains(detent.value) }) ?? true,
-                    step >= max(lowerRes, upperRes),
-                    intervals < 1 / Double.ulpOfOne,
-                    let estimated = Int(exactly: intervals.rounded(.up))
-                else { return nil }
-                let lastIndex = (0..<(estimated + 1)).partitioningIndex { index in
-                    range.lowerBound.addingProduct(Double(index), step) >= range.upperBound
-                }
-                grid = Grid(step: step, lastIndex: lastIndex)
-            case (.bounded(let range), nil):
+        switch bounds {
+            case .bounded(let range):
                 let rangeSpan = range.upperBound - range.lowerBound
                 guard range.lowerBound.isFinite,
                     range.upperBound.isFinite,
@@ -98,11 +79,21 @@ public struct NumericScale: Equatable, Hashable, Sendable {
                     rangeSpan > 0,
                     neutralDetent.map({ detent in range.contains(detent.value) }) ?? true
                 else { return nil }
-                grid = nil
-            case (.unbounded, let step?):
-                grid = Grid(step: step, lastIndex: nil)
-            case (.unbounded, nil):
-                grid = nil
+                guard let step else {
+                    grid = nil
+                    break
+                }
+                let intervals = rangeSpan / step
+                guard step >= max(range.lowerBound.nextUp - range.lowerBound, range.upperBound - range.upperBound.nextDown),
+                    intervals < 1 / Double.ulpOfOne,
+                    let estimated = Int(exactly: intervals.rounded(.up))
+                else { return nil }
+                let lastIndex = (0..<(estimated + 1)).partitioningIndex { index in
+                    range.lowerBound.addingProduct(Double(index), step) >= range.upperBound
+                }
+                grid = Grid(step: step, lastIndex: lastIndex)
+            case .unbounded:
+                grid = step.map { Grid(step: $0, lastIndex: nil) }
         }
 
         self.bounds = bounds
@@ -189,7 +180,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         let scaledSteps = steps * scaleMultiplier
         guard scaledSteps.isFinite, scaledSteps != 0 else { return clamped }
 
-        guard snaps, let grid else {
+        guard snaps, let grid, abs(scaleMultiplier) >= 1, scaledSteps == scaledSteps.rounded(.towardZero) else {
             let next = clamp(clamped.addingProduct(scaledSteps, defaultIncrement))
             return next == clamped ? clamp(scaledSteps > 0 ? clamped.nextUp : clamped.nextDown) : next
         }
@@ -211,9 +202,9 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         }
     }
 
-    public func dragged(from start: Double, by steps: Double) -> Double? {
+    public func dragged(from start: Double, by steps: Double, precision: ScrubPrecision = .standard) -> Double? {
         guard let cursor = shifted(from: start, by: steps) else { return nil }
-        return cursor == start ? start : selection(at: cursor, from: start, moving: steps.sign)
+        return cursor == start || precision == .fine ? cursor : selection(at: cursor, from: start, moving: steps.sign)
     }
 
     public func scrolled(
@@ -221,12 +212,17 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         cursor: Double,
         by steps: Double,
         isPrecise: Bool,
+        precision: ScrubPrecision = .standard,
     ) -> (value: Double, cursor: Double)? {
         let current = clamp(value)
         if let range = boundedRange,
             (steps > 0 && current == range.upperBound) || (steps < 0 && current == range.lowerBound)
         {
             return nil
+        }
+        if precision == .fine {
+            guard let next = shifted(from: current, by: steps), next != current else { return nil }
+            return (next, next)
         }
         if !isPrecise, steps == steps.rounded(.towardZero) {
             let next = advance(current, steps: steps)
@@ -257,12 +253,12 @@ public struct NumericScale: Equatable, Hashable, Sendable {
 
     private func shifted(from start: Double, by steps: Double) -> Double? {
         guard steps.isFinite else { return nil }
-        let raw = start.addingProduct(steps, defaultIncrement)
-        switch bounds {
+        let candidate = start.addingProduct(steps, defaultIncrement)
+        return switch bounds {
             case .bounded:
-                return clamp(raw)
+                clamp(candidate)
             case .unbounded:
-                return raw.isFinite ? raw : nil
+                candidate.isFinite ? candidate : nil
         }
     }
 

@@ -142,5 +142,6 @@ extension View {
             scoped.colors.accentOverride = theme.colors.accentOverride ?? inherited.colors.accentOverride
             inherited = scoped
         }
+        .environment(\.motionScale, theme.motion)
     }
 }

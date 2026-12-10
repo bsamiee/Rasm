@@ -30,7 +30,6 @@ public enum RovingFocus: Sendable {
         offset: Int,
         boundary: RovingBoundary = .clamp,
     ) -> ID? {
-        guard !eligible.isEmpty else { return nil }
         guard let current, let index = eligible.firstIndex(of: current) else {
             return offset < 0 ? eligible.last : eligible.first
         }
@@ -61,21 +60,20 @@ public enum RovingFocus: Sendable {
     ) -> ID? {
         let nonEmptyRows = rows.filter { row in !row.isEmpty }
         guard !nonEmptyRows.isEmpty else { return nil }
-        let flat = nonEmptyRows.flatMap(\.self)
         guard let current,
             let coordinates = coordinates(of: current, in: nonEmptyRows)
         else {
             return switch delta {
-                case .end: flat.last
-                case .up, .down, .left, .right, .home, .pageUp, .pageDown: flat.first
+                case .end: nonEmptyRows.last?.last
+                case .up, .down, .left, .right, .home, .pageUp, .pageDown: nonEmptyRows.first?.first
             }
         }
         let horizontalSign = layoutDirection == .leftToRight ? 1 : -1
         return switch delta {
             case .home:
-                flat.first
+                nonEmptyRows.first?.first
             case .end:
-                flat.last
+                nonEmptyRows.last?.last
             case .left:
                 step(in: nonEmptyRows[coordinates.row], current: current, offset: -horizontalSign, boundary: boundary)
             case .right:
@@ -97,7 +95,6 @@ public enum RovingFocus: Sendable {
         in items: [(id: ID, frame: CGRect)],
         layoutDirection: LayoutDirection = .leftToRight,
     ) -> ID? {
-        guard !items.isEmpty else { return nil }
         guard let current, let anchor = items.first(where: { item in item.id == current })?.frame else {
             return items.first?.id
         }

@@ -6,16 +6,16 @@ use std::io;
 
 use grib::codetables::grib2::Table4_4;
 use grib::def::grib2::table::{ScanningMode, StatisticalProcessType};
-use grib::def::grib2::template::param_set::{DateTime, EarthShape, EnsembleForecast, GaussianGrid, LatLonGrid, Statistical, StatisticalProcess, TimeRange};
+use grib::def::grib2::template::param_set::{DateTime, EarthShape, EnsembleForecast, Grid as GeographicGrid, Rotation, Statistical, StatisticalProcess, TimeRange};
 use grib::def::grib2::template::{Template3_0, Template3_1, Template3_10, Template3_20, Template3_30, Template3_40, Template3_41, Template4_0, Template4_1, Template4_8, Template4_11};
 use grib::def::grib2::{GridDefinitionTemplate, ProductDefinitionTemplate};
 use grib::projection::{self, Lcc, LccParams, Merc, MercParams, Project, Stere, StereParams};
-use grib::{Grib2Read, Grib2SubmessageDecoder, LatLons as _, SubMessage};
+use grib::{Grib2Read, Grib2SubmessageDecoder, GridPointIndex, LatLons, SubMessage};
 use indexmap::IndexMap;
 use itertools::{Either, Itertools as _};
 use jiff::tz::Offset;
 use jiff::{SignedDuration, Span, Timestamp, civil};
-use nalgebra::{Rotation2, Vector2};
+use nalgebra::{Rotation2, Rotation3, Vector2, Vector3};
 use ndarray::{aview1, aview2};
 use ndarray_interp::InterpolateError;
 use ndarray_interp::interp2d::Interp2D;
@@ -57,12 +57,14 @@ enum Field {
     SnowDepth,
     Albedo,
     Precipitation,
+    PrecipitationRate,
     Orography,
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RESOLUTION: f64 = 1.0e-6;
+const GRID_RELATIVE: u8 = 0b0000_1000;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -143,9 +145,9 @@ where
                     (1, 64, ATMOSPHERE, None, Field::PrecipitableWater),
                     (1, 11, GROUND, None, Field::SnowDepth),
                     (19, 1, GROUND, None, Field::Albedo),
-                    (1, 7, GROUND, None, Field::Precipitation),
+                    (1, 7, GROUND, None, Field::PrecipitationRate),
                     (1, 8, GROUND, None, Field::Precipitation),
-                    (1, 52, GROUND, None, Field::Precipitation),
+                    (1, 52, GROUND, None, Field::PrecipitationRate),
                 ]
             };
             fn stamped(time: &DateTime, after: Span) -> Result<Timestamp, Malformed> {
@@ -214,21 +216,18 @@ where
             return Ok(Vec::new());
         };
         let grid = cache.get_or_try_init(|| -> Result<_, Malformed> {
-            const GRID_RELATIVE: u8 = 0b0000_1000;
             let section = message.section3()?;
-            let (flags, positive) = match &section.payload.template {
-                GridDefinitionTemplate::_3_0(Template3_0 { lat_lon: LatLonGrid { scanning_mode, .. }, .. })
-                | GridDefinitionTemplate::_3_40(Template3_40 { gaussian: GaussianGrid { scanning_mode, .. }, .. }) => (None, scanning_mode.scans_positively_for_i()),
-                GridDefinitionTemplate::_3_1(Template3_1 { lat_lon: LatLonGrid { grid, scanning_mode, .. }, .. })
-                | GridDefinitionTemplate::_3_41(Template3_41 { gaussian: GaussianGrid { grid, scanning_mode, .. }, .. }) =>
-                    (Some(grid.resolution_and_component_flags.0), scanning_mode.scans_positively_for_i()),
-                GridDefinitionTemplate::_3_10(Template3_10 { resolution_and_component_flags, scanning_mode, .. })
-                | GridDefinitionTemplate::_3_20(Template3_20 { resolution_and_component_flags, scanning_mode, .. })
-                | GridDefinitionTemplate::_3_30(Template3_30 { resolution_and_component_flags, scanning_mode, .. }) => (Some(resolution_and_component_flags.0), scanning_mode.scans_positively_for_i()),
+            let sites = match &section.payload.template {
+                GridDefinitionTemplate::_3_0(Template3_0 { lat_lon, .. }) => geographic(lat_lon, None, locations),
+                GridDefinitionTemplate::_3_40(Template3_40 { gaussian, .. }) => geographic(gaussian, None, locations),
+                GridDefinitionTemplate::_3_1(Template3_1 { lat_lon, rotation, .. }) => geographic(lat_lon, Some(rotated(&lat_lon.grid, rotation)?), locations),
+                GridDefinitionTemplate::_3_41(Template3_41 { gaussian, rotation, .. }) => geographic(gaussian, Some(rotated(&gaussian.grid, rotation)?), locations),
+                GridDefinitionTemplate::_3_10(Template3_10 { resolution_and_component_flags, .. })
+                | GridDefinitionTemplate::_3_20(Template3_20 { resolution_and_component_flags, .. })
+                | GridDefinitionTemplate::_3_30(Template3_30 { resolution_and_component_flags, .. }) =>
+                    projected(&message, &section.payload.template, resolution_and_component_flags.0 & GRID_RELATIVE != 0, locations),
                 _ => return Err(Malformed::Grid),
-            };
-            let sign = if positive { 1.0 } else { -1.0 };
-            let sites = flags.map_or_else(|| geographic(&message, sign, locations), |flags| projected(&message, &section.payload.template, flags & GRID_RELATIVE != 0, locations))?;
+            }?;
             let wanted = sites.iter().flatten().flat_map(|cell| cell.corners).collect::<HashSet<_>>();
             let indices = message.ij()?.enumerate().filter_map(|(index, (column, row))| wanted.contains(&(row, column)).then_some((index, (row, column)))).collect_vec();
             Ok(Grid { sites, indices })
@@ -283,6 +282,7 @@ where
                     | Field::SnowDepth
                     | Field::Albedo
                     | Field::Precipitation
+                    | Field::PrecipitationRate
                     | Field::Orography => interpolated(&lattice)?,
                 };
                 Ok(Reading { site, member: product.member, field: product.field, interval: product.interval, value: value.is_finite().then_some(value * product.weight), rotation })
@@ -327,7 +327,7 @@ where
             let [infrared, global_irradiance, beam] =
                 [Field::Infrared, Field::GlobalIrradiance, Field::DirectHorizontal].map(|field| value(field).map(|flux| HeatFluxDensity::new::<watt_per_square_meter>(flux.max(0.0))));
             let wind = value(Field::Eastward).zip(value(Field::Northward)).map(|(eastward, northward)| -(rotation.unwrap_or_else(Rotation2::identity) * Vector2::new(eastward, northward)));
-            let precipitation = mean(Field::Precipitation).map(|rate| Length::new::<millimeter>((rate * elapsed.as_secs_f64()).max(0.0)));
+            let precipitation = mean(Field::Precipitation).or_else(|| value(Field::PrecipitationRate)).map(|rate| Length::new::<millimeter>((rate * elapsed.as_secs_f64()).max(0.0)));
             Hour {
                 interval,
                 dry_bulb,
@@ -355,16 +355,16 @@ where
 
     let locations = places.iter().map(|place| (place.position.latitude().get::<degree>(), place.position.longitude().get::<degree>())).collect_vec();
     let parsed = files.into_iter().map(grib::from_reader).collect::<Result<Vec<_>, _>>()?;
-    let grids = parsed
+    let readings = parsed
         .iter()
         .enumerate()
         .flat_map(|(file, grib)| grib.submessages().enumerate().map(move |(message, (_, submessage))| (Record::Message { file, message }, submessage)))
-        .chunk_by(|(_, message)| message.grid_def().clone());
-    let readings = (&grids)
-        .into_iter()
-        .flat_map(|(_, grid)| {
-            let locations = locations.as_slice();
-            grid.scan(OnceCell::new(), move |cache, (record, message)| Some(sampled(cache, locations, message).map_err(|malformed| (record, malformed))))
+        .scan((None, OnceCell::new()), |(previous, cache), (record, message)| {
+            if previous.as_ref() != Some(message.grid_def()) {
+                *previous = Some(message.grid_def().clone());
+                *cache = OnceCell::new();
+            }
+            Some(sampled(cache, &locations, message).map_err(|malformed| (record, malformed)))
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()?
@@ -392,12 +392,27 @@ where
         .collect()
 }
 
-fn geographic<R>(message: &SubMessage<'_, R>, sign: f64, locations: &[(f64, f64)]) -> Result<Vec<Option<Cell>>, Malformed> {
+fn rotated(grid: &GeographicGrid, rotation: &Rotation) -> Result<(Rotation3<f64>, bool), Malformed> {
+    let unit = match (grid.initial_production_domain_basic_angle, grid.basic_angle_subdivisions) {
+        (0, _) => RESOLUTION,
+        (_, 0 | u32::MAX) => return Err(Malformed::Grid),
+        (basic, subdivisions) => f64::from(basic) / f64::from(subdivisions),
+    };
+    let latitude = f64::from(rotation.south_pole_lat).mul_add(unit, 90.0).to_radians();
+    let longitude = (f64::from(rotation.south_pole_lon) * unit).to_radians();
+    let around_pole = |angle| Rotation3::from_axis_angle(&Vector3::z_axis(), angle);
+    let basis = around_pole(longitude) * Rotation3::from_axis_angle(&Vector3::y_axis(), -latitude) * around_pole(-f64::from(rotation.rot_angle).to_radians());
+    Ok((basis, grid.resolution_and_component_flags.0 & GRID_RELATIVE != 0))
+}
+
+fn geographic<G>(grid: &G, basis: Option<(Rotation3<f64>, bool)>, locations: &[(f64, f64)]) -> Result<Vec<Option<Cell>>, Malformed>
+where G: GridPointIndex + LatLons {
     let full = Angle::FULL_TURN.get::<degree>();
-    let (ni, nj) = message.grid_shape()?;
+    let (ni, nj) = grid.grid_shape();
     (ni >= 2 && nj >= 2).ok_or(Malformed::Grid)?;
-    let (rows, columns): (Vec<_>, Vec<_>) = Validated::from(message.ij())
-        .map2(Validated::from(message.latlons()), Iterator::zip)
+    let sign: f64 = if grid.scanning_mode().scans_positively_for_i() { 1.0 } else { -1.0 };
+    let (rows, columns): (Vec<_>, Vec<_>) = Validated::from(grid.ij())
+        .map2(Validated::from(grid.latlons()), Iterator::zip)
         .ok()
         .map_err(Malformed::Decode)?
         .flat_map(|((column, row), (latitude, longitude))| iter::chain((column == 0).then_some(Either::Left((row, latitude))), (row == 0).then_some(Either::Right((column, longitude)))))
@@ -420,16 +435,26 @@ fn geographic<R>(message: &SubMessage<'_, R>, sign: f64, locations: &[(f64, f64)
     locations
         .iter()
         .map(|&(latitude, longitude)| {
+            let (latitude, longitude, rotation) = basis.map_or((latitude, longitude, None), |(basis, relative)| {
+                let [(sin_latitude, cos_latitude), (sin_longitude, cos_longitude)] = [latitude, longitude].map(|angle| angle.to_radians().sin_cos());
+                let radial = Vector3::new(cos_latitude * cos_longitude, cos_latitude * sin_longitude, sin_latitude);
+                let native = basis.inverse_transform_vector(&radial);
+                let native_latitude = native.z.atan2(native.x.hypot(native.y));
+                let native_longitude = native.y.atan2(native.x);
+                let rotation = relative.then(|| {
+                    let (sine, cosine) = native_longitude.sin_cos();
+                    let grid_east = basis * Vector3::new(-sine, cosine, 0.0);
+                    let true_east = Vector3::new(-sin_longitude, cos_longitude, 0.0);
+                    let true_north = Vector3::new(-sin_latitude * cos_longitude, -sin_latitude * sin_longitude, cos_latitude);
+                    Rotation2::new(grid_east.dot(&true_north).atan2(grid_east.dot(&true_east)))
+                });
+                (native_latitude.to_degrees(), native_longitude.to_degrees(), rotation)
+            });
             let longitude = longitudes.first().map_or(longitude, |&(_, first)| first + (longitude - first).rem_euclid(full));
             let (Some([south, north]), Some([west, east])) = (bracket(&latitudes, latitude), bracket(&longitudes, longitude)) else {
                 return Err(Malformed::Grid);
             };
-            Ok(Some(Cell {
-                corners: [(south.0, west.0), (south.0, east.0), (north.0, west.0), (north.0, east.0)],
-                axes: [[south.1, north.1], [west.1, east.1]],
-                at: (latitude, longitude),
-                rotation: None,
-            }))
+            Ok(Some(Cell { corners: [(south.0, west.0), (south.0, east.0), (north.0, west.0), (north.0, east.0)], axes: [[south.1, north.1], [west.1, east.1]], at: (latitude, longitude), rotation }))
         })
         .collect()
 }
@@ -504,10 +529,8 @@ fn projected<R>(message: &SubMessage<'_, R>, template: &GridDefinitionTemplate, 
             let (x, y) = forward(site)?;
             let rotation = relative
                 .then(|| {
-                    projection
-                        .project(&(x + dx.abs(), y), true)
-                        .map(|(east, north)| Rotation2::rotation_between(&Vector2::x(), &Vector2::new((east - site.0).sin() * site.1.cos(), north - site.1)))
-                        .map_err(Malformed::Projection)
+                    let [(south_x, south_y), (north_x, north_y)] = [0.0, 1.0_f64.to_radians()].try_map(|meridian_latitude| forward((site.0, meridian_latitude)))?;
+                    Ok::<_, Malformed>(Rotation2::rotation_between(&Vector2::new(north_x - south_x, north_y - south_y), &Vector2::y()))
                 })
                 .transpose()?;
             Ok(cell((y - origin.1) / dy, nj).zip(cell((x - origin.0) / dx, ni)).map(|((south, row_at), (west, column_at))| {

@@ -19,10 +19,9 @@ const viewers = {
     owner: shown.extend<{ readonly viewed: Page }>({ viewed: ({ owner }, use) => use(owner) }),
 };
 
-Rendering.cases.forEach(({ viewer, path, shows, width, read, expected }) =>
-    viewers[viewer](`${viewer} at ${width}: ${shows}`, async ({ viewed }) => {
-        await viewed.setViewportSize({ width, height: 900 });
-        await viewed.goto(path);
-        await expect.poll(() => viewed.evaluate(read), { timeout: 10_000 }).toStrictEqual(expected);
+Rendering.cases.forEach((row) =>
+    viewers[row.viewer](`${row.viewer} at ${row.width}: ${row.shows}`, async ({ viewed }) => {
+        await Rendering.visit(viewed, row);
+        await expect.poll(() => viewed.evaluate(row.read), { timeout: 10_000 }).toStrictEqual(row.expected);
     }),
 );

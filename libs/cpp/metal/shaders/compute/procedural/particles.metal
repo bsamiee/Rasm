@@ -73,8 +73,9 @@ inline auto mote_swept(constant Particle_parameters& particles, const Mote mote,
 inline auto mote_moved(constant Particle_parameters& particles, const Mote mote, const float delay) -> float2 {
     const float2 at = mote_carried(particles, mote, delay);
     const float4 sample = float4(at / (mote.scale * particles.eddy), particles.evolution * (particles.time + delay), 0.0F);
-    const auto wind = [&](const uint axis) { return noise_sample(particles.wind, sample, branch(seeded(particles.seed), axis)).value; };
-    return particles.turbulence == 0.0F ? at : at + particles.turbulence * mote.scale * metal::clamp(2.0F * float2(wind(2U), wind(3U)) - 1.0F, -1.0F, 1.0F);
+    const uint2 fields = uint2(branch(seeded(particles.seed), 2U), branch(seeded(particles.seed), 3U));
+    const float2 wind = particles.turbulence == 0.0F ? float2(0.0F) : float2(noise_sample(particles.wind, sample, fields.x).value, noise_sample(particles.wind, sample, fields.y).value);
+    return at + particles.turbulence * mote.scale * metal::clamp(2.0F * wind - 1.0F, -1.0F, 1.0F);
 }
 
 inline auto mote_placed(const rasm_metal_table_texture lattices, const uint index) -> uint2 {

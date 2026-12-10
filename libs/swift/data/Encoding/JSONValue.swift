@@ -38,15 +38,12 @@ public enum JSONValue: Codable, Hashable, Sendable {
     private static func decodeNumber(from container: some SingleValueDecodingContainer) throws -> Self? {
         guard let number = try container.decodeIfMatching(Double.self) else { return nil }
         func decodeExact<Value: Decodable>(_ type: Value.Type) throws -> Value? {
-            switch Result(catching: { try container.decode(type) }) {
-                case .success(let value): value
-                case .failure(let error as DecodingError):
-                    switch error {
-                        case .dataCorrupted, .typeMismatch: nil
-                        default: throw error
-                    }
-                case .failure(let error) where (error as NSError).domain == "Foundation.JSONError": nil
-                case .failure(let error): throw error
+            do {
+                return try container.decode(type)
+            } catch DecodingError.dataCorrupted, DecodingError.typeMismatch {
+                return nil
+            } catch  where (error as NSError).domain == "Foundation.JSONError" {
+                return nil
             }
         }
         return try decodeExact(Int64.self).map(Self.integer)

@@ -1,11 +1,10 @@
 import { assert, it } from '@effect/vitest';
 import { Egress } from '@rasm/http/policy/egress';
-import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { TwilioSignature } from '@rasm/webhooks/signing/twilio';
-import { Bytes, Cause, DateTime, Duration, Effect, Function, type Layer, Option, Record, Redacted, Schema } from 'effect';
+import { Bytes, Cause, DateTime, Duration, Effect, Function, type Layer, Option, Record, Redacted } from 'effect';
 import { type Digest, Mac, type SecureRandom, Signature } from 'effect/crypto';
 import { Hex } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
@@ -20,8 +19,17 @@ const { default: Stripe } = await import('stripe');
 const octokit = await import('@octokit/webhooks-methods');
 const label = /\bv1a?\b|sha256/u;
 const tail = /.{4}$/u;
+const providerBody = '{"fixture": "café", "count": 17}\n';
+const providerAt = 1_731_705_121;
+const providerId = 'fixture-message-17';
+const twilioDocs = 'https://www.twilio.com/docs/usage/security';
+const twilioUrl = 'https://hooks.example.com/twilio/sms';
+const twilioJsonUrl = 'https://hooks.example.com/twilio/events?bodySHA256=a751a3b4031e2f8c35bd42267bb583f88a44cbcc7ffbf1083c78514fb94fdb78';
+const twilioSecret = 'twilio-fixture-secret';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const form = (url: string, body: string, contentType = 'application/x-www-form-urlencoded') => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(Fixture.encoder.encode(body), contentType));
 
 const references = {
     standardwebhooks: {
@@ -124,134 +132,251 @@ const signatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.D
         }, Effect.provide(crypto)),
     );
 
-    it.effect(
-        'signs and verifies slack, shopify, linear, and discord schemes across WebCrypto and NodeCrypto',
-        Effect.fnUntraced(function* () {
-            const body = Fixture.post(Fixture.encoder.encode(Fixture.vectors.standard.body));
-            yield* Duration.seconds(Fixture.vectors.standard.at).pipe(Duration.toMillis, TestClock.setTime);
-            const [slack, shopify, linear] = yield* Effect.all([Fixture.makePair(Scheme.slack, 'slack_signing_secret'), Fixture.makePair(Scheme.shopify, 'shopify_secret'), Fixture.makePair(Scheme.linear, 'linear_secret')]);
-            const [slackSigned, shopifySigned, linearSigned] = yield* Effect.all([slack.sender.sign(body, Fixture.vectors.standard.id), shopify.sender.sign(body, Fixture.vectors.standard.id), linear.sender.sign(body, Fixture.vectors.standard.id)]);
-            const sigService = yield* Signature.Signature;
-            const generated = yield* sigService.generateKeyPair(Signature.ed25519);
-            const discordPubHex = Hex.encode(yield* Signature.toBytes(generated.publicKey));
-            const discordEndpoint = Fixture.makeEndpoint(Scheme.discord);
-            const [discordSender, discordReceiver] = yield* Effect.all([Sender.make({ endpoint: discordEndpoint, secrets: [generated.privateKey], egress: Egress.permissive }), Receiver.make({ endpoint: discordEndpoint, secrets: [Redacted.make(discordPubHex)] })]);
-            const discordSigned = yield* discordSender.sign(body, Fixture.vectors.standard.id);
-            const results = yield* Effect.all([
-                Fixture.verdict(slack.receiver, slackSigned),
-                Fixture.verdict(shopify.receiver, shopifySigned),
-                Fixture.verdict(linear.receiver, linearSigned),
-                Fixture.verdict(discordReceiver, discordSigned),
-                Fixture.verdict(discordReceiver, HttpClientRequest.bodyUint8Array(discordSigned, Fixture.encoder.encode('{"tampered":true}'), 'application/json')),
-            ]);
-            assert.deepStrictEqual(results, ['verified', 'verified', 'verified', 'verified', 'Mismatch']);
-            assert.strictEqual(Option.getOrUndefined(Headers.get(slackSigned.headers, 'x-slack-signature'))?.startsWith('v0='), true);
-            assert.strictEqual(Option.isSome(Headers.get(shopifySigned.headers, 'x-shopify-hmac-sha256')), true);
-            assert.strictEqual(Option.isSome(Headers.get(linearSigned.headers, 'linear-signature')), true);
+    it.effect.each([
+        {
+            provider: 'Shopify',
+            source: 'https://shopify.dev/docs/apps/build/webhooks/verify-deliveries',
+            scheme: Scheme.shopify,
+            secret: 'shopify-fixture-secret',
+            headers: { 'x-shopify-hmac-sha256': 'Wwdzc0FbYx/va83gNIp16P/cfL2n9ruTgHTrEbNAdKs=', 'x-shopify-webhook-id': providerId },
+        },
+        {
+            provider: 'Linear',
+            source: 'https://linear.app/developers/webhooks',
+            scheme: Scheme.linear,
+            secret: 'linear-fixture-secret',
+            headers: { 'linear-signature': '2f8daf4f1019f6950247011e4042d7fc60f80d0032a30d46e6b7d40965874066', 'linear-delivery': providerId },
+        },
+        {
+            provider: 'Paddle',
+            source: 'https://developer.paddle.com/webhooks/about/signature-verification/',
+            scheme: Scheme.paddle,
+            secret: 'paddle-fixture-secret',
+            headers: { 'paddle-signature': 'ts=1731705121;h1=cc331b159f8aff5d45336ba410d251837eb9f306dcc21e4fac21f436380cc5f0' },
+        },
+        {
+            provider: 'Cloudflare Stream',
+            source: 'https://developers.cloudflare.com/stream/manage-video-library/using-webhooks/',
+            scheme: Scheme.cloudflareStream,
+            secret: 'cloudflareStream-fixture-secret',
+            headers: { 'webhook-signature': 'time=1731705121,sig1=df286776d26b3697ca9f41371b0858403682fea7840e1fea32bc1838682a3da0' },
+        },
+        {
+            provider: 'Doppler',
+            source: 'https://docs.doppler.com/docs/webhooks',
+            scheme: Scheme.doppler,
+            secret: 'doppler-fixture-secret',
+            headers: { 'x-doppler-signature': 'sha256=a56fc3e00a5a207a108917f779d4c90bed82ecdf71d983b37b755e72fdaabb03' },
+        },
+        {
+            provider: 'Pulumi',
+            source: 'https://www.pulumi.com/docs/deployments/concepts/webhooks/',
+            scheme: Scheme.pulumi,
+            secret: 'pulumi-fixture-secret',
+            headers: { 'pulumi-webhook-signature': 'ed561bc80ac06f67637f5c8992742e0b94333bd79af59de7932090f4eebfc668', 'pulumi-webhook-id': providerId },
+        },
+        {
+            provider: 'Vercel',
+            source: 'https://vercel.com/docs/webhooks/webhooks-api',
+            scheme: Scheme.vercel,
+            secret: 'vercel-fixture-secret',
+            headers: { 'x-vercel-signature': '2c0ef393d6f40b68b82438971371e365de0de505' },
+        },
+    ])(
+        '$provider matches a constructed Python hmac known answer ($source)',
+        Effect.fnUntraced(function* ({ scheme, secret, headers }) {
+            yield* Duration.seconds(providerAt).pipe(Duration.toMillis, TestClock.setTime);
+            const { sender, receiver } = yield* Fixture.makePair(scheme, secret);
+            const body = Fixture.post(Fixture.encoder.encode(providerBody));
+            const ours = yield* sender.sign(body, providerId);
+            const reference = HttpClientRequest.setHeaders(body, headers);
+            assert.include(ours.headers, headers);
+            assert.strictEqual(yield* Fixture.verdict(receiver, reference), 'verified');
+            assert.strictEqual(yield* Fixture.verdict(receiver, HttpClientRequest.bodyUint8Array(reference, Fixture.encoder.encode('{"fixture":"changed"}'), 'application/json')), 'Mismatch');
         }, Effect.provide(crypto)),
     );
 
     it.effect(
-        'signs and verifies bearer, cloudflare, cloudflareStream, doppler, gitlab, paddle, pulumi, and vercel schemes across Node and workerd',
+        'Slack matches its published form signature (https://docs.slack.dev/authentication/verifying-requests-from-slack/)',
         Effect.fnUntraced(function* () {
-            const bytes = Fixture.encoder.encode(Fixture.vectors.standard.body);
-            const body = Fixture.post(bytes);
-            yield* Duration.seconds(Fixture.vectors.standard.at).pipe(Duration.toMillis, TestClock.setTime);
-            const [bearer, cloudflare, cloudflareStream, doppler, gitlab, paddle, pulumi, vercel] = yield* Effect.all([
-                Fixture.makePair(Scheme.bearer, 'bearer-secret-token'),
-                Fixture.makePair(Scheme.cloudflare, 'cf-secret'),
-                Fixture.makePair(Scheme.cloudflareStream, 'cf-stream-secret'),
-                Fixture.makePair(Scheme.doppler, 'doppler-secret'),
-                Fixture.makePair(Scheme.gitlab, 'gitlab-secret'),
-                Fixture.makePair(Scheme.paddle, 'paddle-secret'),
-                Fixture.makePair(Scheme.pulumi, 'pulumi-secret'),
-                Fixture.makePair(Scheme.vercel, 'vercel-secret'),
-            ]);
-            const [bearerSigned, cfSigned, cfStreamSigned, dopplerSigned, gitlabSigned, paddleSigned, pulumiSigned, vercelSigned] = yield* Effect.all([
-                bearer.sender.sign(body, Fixture.vectors.standard.id),
-                cloudflare.sender.sign(body, Fixture.vectors.standard.id),
-                cloudflareStream.sender.sign(body, Fixture.vectors.standard.id),
-                doppler.sender.sign(body, Fixture.vectors.standard.id),
-                gitlab.sender.sign(body, Fixture.vectors.standard.id),
-                paddle.sender.sign(body, Fixture.vectors.standard.id),
-                pulumi.sender.sign(body, Fixture.vectors.standard.id),
-                vercel.sender.sign(body, Fixture.vectors.standard.id),
-            ]);
-            const results = yield* Effect.all([
-                Fixture.verdict(bearer.receiver, bearerSigned),
-                Fixture.verdict(bearer.receiver, HttpClientRequest.setHeader(body, 'authorization', 'bearer bearer-secret-token')),
-                Fixture.verdict(bearer.receiver, HttpClientRequest.setHeader(body, 'authorization', 'Bearer ')),
-                Fixture.verdict(bearer.receiver, Fixture.post(bytes, 'https://hooks.example.com/in?access_token=bearer-secret-token')),
-                Fixture.verdict(bearer.receiver, Fixture.post(bytes, '/in?access_token=bearer-secret-token')),
-                Fixture.verdict(bearer.receiver, Fixture.post(bytes, 'https://hooks.example.com/in?access_token=')),
-                Fixture.verdict(bearer.receiver, HttpClientRequest.setHeader(body, 'authorization', 'Bearer wrong')),
-                Fixture.verdict(cloudflare.receiver, cfSigned),
-                Fixture.verdict(cloudflareStream.receiver, cfStreamSigned),
-                Fixture.verdict(doppler.receiver, dopplerSigned),
-                Fixture.verdict(gitlab.receiver, gitlabSigned),
-                Fixture.verdict(paddle.receiver, paddleSigned),
-                Fixture.verdict(paddle.receiver, HttpClientRequest.setHeader(paddleSigned, 'paddle-signature', Option.getOrElse(Headers.get(paddleSigned.headers, 'paddle-signature'), Function.constant('')).replace(';', '; '))),
-                Fixture.verdict(pulumi.receiver, pulumiSigned),
-                Fixture.verdict(vercel.receiver, vercelSigned),
-                Fixture.verdict(paddle.receiver, HttpClientRequest.bodyUint8Array(paddleSigned, Fixture.encoder.encode('{"tampered":true}'), 'application/json')),
-            ]);
-            const sha1Key = yield* Mac.key(Mac.hmacSha1, Fixture.encoder.encode('wrong-algo-secret'));
-            const wrongAlgo = yield* Effect.all([Effect.match(Scheme.standard.loadKey(sha1Key), { onSuccess: Function.constant('loaded'), onFailure: ({ _tag }) => _tag }), Effect.match(Scheme.stripe.loadKey(sha1Key), { onSuccess: Function.constant('loaded'), onFailure: ({ _tag }) => _tag })]);
-            assert.deepStrictEqual(results, ['verified', 'verified', 'Mismatch', 'verified', 'verified', 'Unsigned', 'Mismatch', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'verified', 'Mismatch']);
-            assert.deepStrictEqual(wrongAlgo, ['CryptoError', 'CryptoError']);
-            assert.strictEqual(Option.getOrUndefined(Headers.get(bearerSigned.headers, 'authorization')), 'Bearer bearer-secret-token');
-            assert.strictEqual(Option.getOrUndefined(Headers.get(paddleSigned.headers, 'paddle-signature'))?.includes(';h1='), true);
-            assert.strictEqual(Option.getOrUndefined(Headers.get(dopplerSigned.headers, 'x-doppler-signature'))?.startsWith('sha256='), true);
-            assert.strictEqual(Option.getOrUndefined(Headers.get(cfStreamSigned.headers, 'webhook-signature'))?.includes(',sig1='), true);
+            const body =
+                'token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c';
+            const headers = { 'x-slack-request-timestamp': '1531420618', 'x-slack-signature': 'v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503' };
+            yield* TestClock.setTime(1_531_420_618_000);
+            const scheme = Scheme.slack;
+            const key = yield* scheme.loadKey(Redacted.make('8f742231b10e8888abcd99yyyzzz85a5'));
+            const request = form(Fixture.url, body);
+            const ours = yield* scheme.sign([key], request, { nonce: providerId });
+            assert.include(ours.headers, headers);
+            assert.strictEqual(yield* Fixture.outcome(scheme.verify([key], request.pipe(HttpClientRequest.setHeaders(headers), HttpServerRequest.fromClientRequest), Fixture.tolerance)), 'verified');
         }, Effect.provide(crypto)),
     );
 
     it.effect(
-        'signs and verifies TwilioSignature for form-urlencoded and JSON bodySHA256 across Node and workerd',
+        'Paddle verifies horizontal whitespace between signature entries',
         Effect.fnUntraced(function* () {
-            const secret = Redacted.make('twilio-auth-token');
-            const formUrl = 'https://hooks.example.com/twilio/sms';
-            const form = (bytes: Uint8Array, contentType = 'application/x-www-form-urlencoded') => HttpClientRequest.post(formUrl).pipe(HttpClientRequest.bodyUint8Array(bytes, contentType));
-            const formEndpoint = Endpoint.make({ protocol: TwilioSignature.sha1, payload: Schema.String, contentType: 'application/x-www-form-urlencoded' });
-            const jsonEndpoint = Endpoint.make({ protocol: TwilioSignature.sha256, payload: Schema.Json });
-            const [formSender, formReceiver, jsonSender, jsonReceiver, loadedSha1] = yield* Effect.all([
-                Sender.make({ endpoint: formEndpoint, secrets: [secret], egress: Egress.permissive }),
-                Receiver.make({ endpoint: formEndpoint, secrets: [secret] }),
-                Sender.make({ endpoint: jsonEndpoint, secrets: [secret], egress: Egress.permissive }),
-                Receiver.make({ endpoint: jsonEndpoint, secrets: [secret] }),
-                TwilioSignature.sha1.loadKey(secret),
-            ]);
-            const twilio = (request: HttpClientRequest.HttpClientRequest) => Fixture.outcome(TwilioSignature.sha1.verify([loadedSha1], HttpServerRequest.fromClientRequest(request)));
-            const [formSigned, repeatedSigned, getSigned] = yield* Effect.all([
-                formSender.sign(form(Fixture.encoder.encode('To=%2B15558675310&From=%2B15017122661&Body=Hello+World'), 'application/x-www-form-urlencoded; charset=utf-8'), Fixture.vectors.standard.id),
-                formSender.sign(form(Fixture.encoder.encode('b=2&a=3&a=1&a=3')), Fixture.vectors.standard.id),
-                formSender.sign(HttpClientRequest.get(formUrl), Fixture.vectors.standard.id),
-            ]);
-            const formResults = yield* Effect.all([
-                twilio(formSigned),
-                repeatedSigned.pipe(HttpClientRequest.bodyUint8Array(Fixture.encoder.encode('a=1&a=3&b=2'), 'application/x-www-form-urlencoded'), twilio),
-                formSigned.pipe(HttpClientRequest.bodyUint8Array(Fixture.invalidUtf8Json, 'application/x-www-form-urlencoded'), twilio),
-                Fixture.verdict(formReceiver, HttpClientRequest.bodyUint8Array(formSigned, Fixture.encoder.encode('To=%2B1&Body=Tampered'), 'application/x-www-form-urlencoded')),
-                twilio(getSigned),
-            ]);
-            const jsonBody = Fixture.encoder.encode(Fixture.vectors.standard.body);
-            const jsonUrl = 'https://hooks.example.com/twilio/events?bodySHA256=ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
-            const jsonSigned = yield* jsonSender.sign(Fixture.post(jsonBody, jsonUrl), Fixture.vectors.standard.id);
-            const jsonResults = yield* Effect.all([
-                Fixture.verdict(jsonReceiver, jsonSigned),
-                Fixture.verdict(jsonReceiver, HttpClientRequest.bodyUint8Array(jsonSigned, Fixture.encoder.encode('{"other":1}'), 'application/json')),
-                Fixture.verdict(jsonReceiver, HttpClientRequest.setUrl(jsonSigned, `${jsonUrl}&bodySHA256=ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198`)),
-                Fixture.verdict(jsonReceiver, Fixture.post(jsonBody, jsonUrl)),
-            ]);
-            const sha256Key = yield* Mac.key(Mac.hmacSha256, Fixture.encoder.encode('twilio-auth-token'));
-            const signRefusals = yield* Effect.all([
-                Effect.match(TwilioSignature.sha1.loadKey(sha256Key), { onSuccess: Function.constant('loaded'), onFailure: ({ _tag }) => _tag }),
-                Effect.match(jsonSender.sign(Fixture.post(jsonBody, 'https://hooks.example.com/twilio/events'), Fixture.vectors.standard.id), { onSuccess: Function.constant('signed'), onFailure: ({ _tag }) => _tag }),
-                Effect.match(jsonSender.sign(Fixture.post(Fixture.encoder.encode('{"other":1}'), jsonUrl), Fixture.vectors.standard.id), { onSuccess: Function.constant('signed'), onFailure: ({ _tag }) => _tag }),
-            ]);
-            assert.deepStrictEqual(formResults, ['verified', 'verified', 'Mismatch', 'Mismatch', 'verified']);
-            assert.deepStrictEqual(jsonResults, ['verified', 'Mismatch', 'Mismatch', 'Unsigned']);
-            assert.deepStrictEqual(signRefusals, ['CryptoError', 'IllegalArgumentError', 'IllegalArgumentError']);
+            yield* Duration.seconds(providerAt).pipe(Duration.toMillis, TestClock.setTime);
+            const receiver = yield* Fixture.makeReceiver(Scheme.paddle, 'paddle-fixture-secret');
+            const request = HttpClientRequest.setHeader(Fixture.post(Fixture.encoder.encode(providerBody)), 'paddle-signature', 'ts=1731705121; h1=cc331b159f8aff5d45336ba410d251837eb9f306dcc21e4fac21f436380cc5f0');
+            assert.strictEqual(yield* Fixture.verdict(receiver, request), 'verified');
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect(
+        'Discord matches constructed Node/OpenSSL Ed25519 signature using the RFC 8032 section 7.1 test key (https://discord.com/developers/docs/interactions/overview)',
+        Effect.fnUntraced(function* () {
+            yield* Duration.seconds(providerAt).pipe(Duration.toMillis, TestClock.setTime);
+            const scheme = Scheme.discord;
+            const privateKey = yield* Signature.privateKey(Signature.ed25519, yield* Effect.fromResult(Hex.decode('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60')));
+            const endpoint = Fixture.makeEndpoint(scheme);
+            const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [privateKey], egress: Egress.permissive }), Receiver.make({ endpoint, secrets: [Redacted.make('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a')] })]);
+            const body = Fixture.post(Fixture.encoder.encode(providerBody));
+            const headers = {
+                'x-signature-timestamp': '1731705121',
+                'x-signature-ed25519': '092b307f9717926a51d2761ac77b9ccca8c1bbf9f8784e1c06b180de3919c19df9447a2cb484452aeb8614dad1b8d2eb716190e94f886cc9f5510c255186b30f',
+            };
+            assert.include((yield* sender.sign(body, providerId)).headers, headers);
+            const reference = HttpClientRequest.setHeaders(body, headers);
+            assert.strictEqual(yield* Fixture.verdict(receiver, reference), 'verified');
+            assert.strictEqual(yield* Fixture.verdict(receiver, HttpClientRequest.bodyUint8Array(reference, Fixture.encoder.encode('{"fixture":"changed"}'), 'application/json')), 'Mismatch');
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect.each([
+        { provider: 'Bearer (RFC 6750 §2.1)', scheme: Scheme.bearer, secret: 'bearer-fixture-token', headers: { authorization: 'Bearer bearer-fixture-token' } },
+        { provider: 'Cloudflare (https://developers.cloudflare.com/notifications/get-started/configure-webhooks/)', scheme: Scheme.cloudflare, secret: 'cloudflare-fixture-token', headers: { 'cf-webhook-auth': 'cloudflare-fixture-token' } },
+        { provider: 'GitLab legacy secret token (https://docs.gitlab.com/user/project/integrations/webhooks/)', scheme: Scheme.gitlab, secret: 'gitlab-fixture-token', headers: { 'x-gitlab-token': 'gitlab-fixture-token', 'x-gitlab-event-uuid': providerId } },
+    ])(
+        '$provider sends and accepts the documented token header',
+        Effect.fnUntraced(function* ({ scheme, secret, headers }) {
+            const { sender, receiver } = yield* Fixture.makePair(scheme, secret);
+            const body = Fixture.post(Fixture.encoder.encode(providerBody));
+            assert.include((yield* sender.sign(body, providerId)).headers, headers);
+            assert.strictEqual(yield* Fixture.verdict(receiver, HttpClientRequest.setHeaders(body, headers)), 'verified');
+            assert.strictEqual(yield* Fixture.verdict(receiver, body), 'Unsigned');
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect.each([
+        { name: 'case-insensitive authorization scheme', request: HttpClientRequest.setHeader('authorization', 'bearer bearer-fixture-token'), expected: 'verified' },
+        { name: 'empty authorization token', request: HttpClientRequest.setHeader('authorization', 'Bearer '), expected: 'Mismatch' },
+        { name: 'wrong authorization token', request: HttpClientRequest.setHeader('authorization', 'Bearer wrong'), expected: 'Mismatch' },
+        { name: 'absolute query URI (RFC 6750 §2.3)', request: HttpClientRequest.setUrl('https://hooks.example.com/in?access_token=bearer-fixture-token'), expected: 'verified' },
+        { name: 'origin-relative query URI', request: HttpClientRequest.setUrl('/in?access_token=bearer-fixture-token'), expected: 'verified' },
+        { name: 'empty query token', request: HttpClientRequest.setUrl('https://hooks.example.com/in?access_token='), expected: 'Unsigned' },
+    ])(
+        'Bearer: $name returns $expected',
+        Effect.fnUntraced(function* ({ request, expected }) {
+            const receiver = yield* Fixture.makeReceiver(Scheme.bearer, 'bearer-fixture-token');
+            assert.strictEqual(yield* Fixture.verdict(receiver, request(Fixture.post(Fixture.encoder.encode(providerBody)))), expected);
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect.each([
+        { scheme: Scheme.standard, name: 'standard', algorithm: Mac.hmacSha1 },
+        { scheme: Scheme.stripe, name: 'Stripe', algorithm: Mac.hmacSha1 },
+        { scheme: TwilioSignature.sha1, name: 'Twilio SHA1', algorithm: Mac.hmacSha256 },
+    ])(
+        '$name refuses a key of the wrong HMAC algorithm',
+        Effect.fnUntraced(function* ({ scheme, algorithm }) {
+            const key = yield* Mac.key(algorithm, Fixture.encoder.encode('fixture-wrong-algorithm'));
+            const loaded = scheme.loadKey(key);
+            const failure = yield* Effect.flip<Effect.Success<typeof loaded>, Effect.Error<typeof loaded>, Effect.Services<typeof loaded>>(loaded);
+            assert.strictEqual(failure._tag, 'CryptoError');
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect.each([
+        {
+            vector: 'published Twilio form',
+            source: twilioDocs,
+            secret: '12345',
+            url: 'https://example.com/myapp.php?foo=1&bar=2',
+            body: 'Digits=1234&To=%2B18005551212&From=%2B14158675310&Caller=%2B14158675310&CallSid=CA1234567890ABCDE',
+            canonical: 'CallSid=CA1234567890ABCDE&Caller=%2B14158675310&Digits=1234&From=%2B14158675310&To=%2B18005551212',
+            signature: 'L/OH5YylLD5NRKLltdqwSvS0BnU=',
+        },
+        {
+            vector: 'constructed Python hmac form with sorted unique repeated values',
+            source: 'https://github.com/twilio/twilio-node/blob/main/src/webhooks/webhooks.ts',
+            secret: twilioSecret,
+            url: twilioUrl,
+            body: 'b=2&a=3&a=1&a=3',
+            canonical: 'a=1&a=3&b=2',
+            signature: 'HD9XlNXNHotGT3tLiDo9Ra7+tK8=',
+        },
+        {
+            vector: 'constructed Python hmac form with question mark in first field name',
+            source: 'https://url.spec.whatwg.org/#concept-urlencoded-parser',
+            secret: twilioSecret,
+            url: `${twilioUrl}?a=1`,
+            body: '?alpha=13&z=2',
+            canonical: '%3Falpha=13&z=2',
+            signature: 'Tx/NDTnhmxoxuIuxe3Ha9FClAyY=',
+        },
+    ])(
+        'Twilio matches the $vector vector ($source)',
+        Effect.fnUntraced(function* ({ secret, url, body, canonical, signature }) {
+            const protocol = TwilioSignature.sha1;
+            const key = yield* protocol.loadKey(Redacted.make(secret));
+            const signed = yield* protocol.sign([key], form(url, body, 'application/x-www-form-urlencoded; charset=utf-8'));
+            const reference = HttpClientRequest.setHeader(form(url, canonical), 'x-twilio-signature', signature);
+            assert.deepStrictEqual(Headers.get(signed.headers, 'x-twilio-signature'), Option.some(signature));
+            assert.strictEqual(yield* Fixture.outcome(protocol.verify([key], HttpServerRequest.fromClientRequest(reference))), 'verified');
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect(
+        'Twilio form rejects changed and invalid UTF-8 bodies against a fixed independent signature',
+        Effect.fnUntraced(function* () {
+            const protocol = TwilioSignature.sha1;
+            const key = yield* protocol.loadKey(Redacted.make(twilioSecret));
+            const headers = { 'x-twilio-signature': 'HD9XlNXNHotGT3tLiDo9Ra7+tK8=' };
+            const changed = HttpClientRequest.setHeaders(form(twilioUrl, 'a=1&a=4&b=2'), headers);
+            const invalid = HttpClientRequest.bodyUint8Array(changed, Fixture.invalidUtf8Json, 'application/x-www-form-urlencoded');
+            const results = yield* Effect.forEach([changed, invalid], (request) => Fixture.outcome(protocol.verify([key], HttpServerRequest.fromClientRequest(request))));
+            assert.deepStrictEqual(results, ['Mismatch', 'Mismatch']);
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect(
+        'Twilio excludes the URL fragment when signing a GET (constructed Python hmac URL-only vector)',
+        Effect.fnUntraced(function* () {
+            const protocol = TwilioSignature.sha1;
+            const key = yield* protocol.loadKey(Redacted.make(twilioSecret));
+            const request = HttpClientRequest.get(`${twilioUrl}?foo=1`);
+            const signature = 'j6HjpnDXSY8aXEnYAqcCca8lMK4=';
+            assert.deepStrictEqual(Headers.get((yield* protocol.sign([key], HttpClientRequest.setHash(request, 'local-fragment'))).headers, 'x-twilio-signature'), Option.some(signature));
+            assert.strictEqual(yield* Fixture.outcome(protocol.verify([key], request.pipe(HttpClientRequest.setHeader('x-twilio-signature', signature), HttpServerRequest.fromClientRequest))), 'verified');
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect.each([
+        { protocol: TwilioSignature.sha1, name: 'documented HMAC-SHA1', signature: 'zwuhMYqAZk4xAAD3XtrpNUDOE6M=' },
+        { protocol: TwilioSignature.sha256, name: 'library HMAC-SHA256 variant', signature: 'TQUjxrRFiTb8eeMIIoINyWunuJwyY9HCS/Dl/kiFVQE=' },
+    ])(
+        `Twilio JSON $name matches a constructed Python hmac and hashlib bodySHA256 vector (${twilioDocs})`,
+        Effect.fnUntraced(function* ({ protocol, signature }) {
+            const key = yield* protocol.loadKey(Redacted.make(twilioSecret));
+            const request = Fixture.post(Fixture.encoder.encode(providerBody), twilioJsonUrl);
+            const reference = HttpClientRequest.setHeader(request, 'x-twilio-signature', signature);
+            assert.deepStrictEqual(Headers.get((yield* protocol.sign([key], request)).headers, 'x-twilio-signature'), Option.some(signature));
+            assert.strictEqual(yield* Fixture.outcome(protocol.verify([key], HttpServerRequest.fromClientRequest(reference))), 'verified');
+            const changed = HttpClientRequest.bodyUint8Array(reference, Fixture.encoder.encode('{"other":1}'), 'application/json');
+            assert.strictEqual(yield* Fixture.outcome(protocol.verify([key], HttpServerRequest.fromClientRequest(changed))), 'Mismatch');
+            assert.strictEqual(yield* Fixture.outcome(protocol.verify([key], HttpServerRequest.fromClientRequest(request))), 'Unsigned');
+        }, Effect.provide(crypto)),
+    );
+
+    it.effect.each([
+        { name: 'missing SHA256 body digest', request: Fixture.post(Fixture.encoder.encode(providerBody), 'https://hooks.example.com/twilio/events') },
+        { name: 'body does not match URL digest', request: Fixture.post(Fixture.encoder.encode('{"other":1}'), twilioJsonUrl) },
+        { name: 'ambiguous repeated body digest', request: Fixture.post(Fixture.encoder.encode(providerBody), `${twilioJsonUrl}&bodySHA256=a751a3b4031e2f8c35bd42267bb583f88a44cbcc7ffbf1083c78514fb94fdb78`) },
+    ])(
+        'Twilio refuses to sign JSON with $name',
+        Effect.fnUntraced(function* ({ request }) {
+            const key = yield* TwilioSignature.sha1.loadKey(Redacted.make(twilioSecret));
+            assert.strictEqual((yield* Effect.flip(TwilioSignature.sha1.sign([key], request)))._tag, 'IllegalArgumentError');
         }, Effect.provide(crypto)),
     );
 

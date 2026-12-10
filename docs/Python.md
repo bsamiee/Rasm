@@ -157,7 +157,7 @@ ty, ruff, and stubs:
 
 pytest suites and Blender host suites:
 - Test projects are virtual uv members under `tests/` mirroring source paths, never built or published
-- Tests import packages through editable installs as consumers do, with shared fixtures in `tests/support/python`
+- Tests import packages through editable installs as consumers do, with shared pytest fixtures in `rasm.testing` and Blender host fixtures in `rasm.blender_host` under `tests/support/python/`
 - One root `[tool.pytest]` table configures every suite because pytest takes only the first config above its path arguments
 - `strict = true` enables every strictness option of the locked pytest version
 - `pytest-timeout` enforces timeouts, `pytest-socket` blocks network access while permitting Unix sockets, and `randomly` shuffles order
@@ -169,26 +169,26 @@ Commands for Python and Blender test suites:
 - `nx test rasm-imaging-tests` runs standalone Python pytest suites in locked uv environments, failing when collection finds zero cases
 - `nx run rasm-extension-tests:test-host` and `nx run rasm-darkroom-tests:test-host` install archives in isolated Blender processes for `case_*.py`
 - `nx run rasm-extension-tests:test-host -c ui` runs `ui_*.py` in a visible Blender window and verifies JUnit reports inside `.artifacts/blender/`
-- `nx bench rasm-darkroom-tests` measures `bench_*.py` cases inside Blender
+- `nx bench rasm-darkroom-bench` measures `bench_*.py` cases inside Blender
 - Standalone imaging scripts run through `uv run --locked --only-group imaging python <script>` from repository root
 
 ## [06]-[BENCHMARKS]
 
-`nx bench rasm-imaging-tests` runs `bench_*.py` files in the locked `bench` group and writes numbered JSON reports under `.artifacts/pytest-benchmark/rasm-imaging-tests/` recording commit, working tree state, CPU, Python version, and timing statistics.
+`nx bench rasm-imaging-bench` runs `bench_*.py` files in the locked `bench` group and writes JSON reports under `.artifacts/pytest-benchmark/rasm-imaging-bench/` recording commit, working tree state, CPU, Python version, and timing statistics.
 
 Forward pytest-benchmark flags after `--` to name runs or save samples:
 
 ```sh
-nx bench rasm-imaging-tests -- --benchmark-storage="$ARTIFACTS_DIR/pytest-benchmark/rasm-imaging-tests" --benchmark-save=baseline --benchmark-save-data
+nx bench rasm-imaging-bench -- --benchmark-storage="$ARTIFACTS_DIR/pytest-benchmark/rasm-imaging-bench" --benchmark-save=baseline --benchmark-save-data
 ```
 
 List and compare saved runs on matching hardware:
 
 ```sh
 uv run --project libs/python/blender --locked --no-active --isolated --only-group bench \
-  pytest-benchmark --storage "$ARTIFACTS_DIR/pytest-benchmark/rasm-imaging-tests" list
+  pytest-benchmark --storage "$ARTIFACTS_DIR/pytest-benchmark/rasm-imaging-bench" list
 uv run --project libs/python/blender --locked --no-active --isolated --only-group bench \
-  pytest-benchmark --storage "$ARTIFACTS_DIR/pytest-benchmark/rasm-imaging-tests" compare --between=mean 0001 0002
+  pytest-benchmark --storage "$ARTIFACTS_DIR/pytest-benchmark/rasm-imaging-bench" compare --between=mean 0001 0002
 ```
 
 ## [07]-[PUBLISHING]

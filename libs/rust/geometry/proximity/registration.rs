@@ -31,8 +31,8 @@ pub enum Metric {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kernel {
-    Huber(PositiveFinite),
-    Tukey(PositiveFinite),
+    Huber(StrictlyPositiveFinite),
+    Tukey(StrictlyPositiveFinite),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -176,21 +176,26 @@ pub fn register(
             }
             .map(|fitted| (matched, fitted))
         })?;
-        let [squared, total] = pairs.iter().fold([0.0_f64; 2], |[squared, total], &Correspondence { point, corresponding, normal, weight, .. }| {
+        let [before_sq, squared, total, scale] = pairs.iter().fold([0.0_f64; 4], |[before_sq, squared, total, scale], &Correspondence { point, moved, corresponding, normal, weight }| {
+            let before_offset = moved - corresponding;
             let offset = fitted.transform_point(point) - corresponding;
-            [directions(normal).map(|direction| offset.dot(&direction).powi(2)).sum::<f64>().mul_add(weight.get(), squared), total + weight.get()]
+            let before_err = directions(normal).map(|direction| before_offset.dot(&direction).powi(2)).sum::<f64>();
+            let after_err = directions(normal).map(|direction| offset.dot(&direction).powi(2)).sum::<f64>();
+            [before_err.mul_add(weight.get(), before_sq), after_err.mul_add(weight.get(), squared), total + weight.get(), scale.max(corresponding.coords.norm()).max(moved.coords.norm())]
         });
-        Ok(Registration { pose: fitted, rms: (squared / total).sqrt(), matched, iterations: iteration, converged: false })
+        let (before_rms, rms) = ((before_sq / total).sqrt(), (squared / total).sqrt());
+        let exact = rms <= 64.0 * f64::EPSILON * scale.max(1.0);
+        let stationary = before_rms > 0.0 && (before_rms - rms).abs() <= tolerance.into_inner() * before_rms;
+        Ok(Registration { pose: fitted, rms, matched, iterations: iteration, converged: exact || stationary })
     };
     let first = try bikeshed Result<_, NEVec<ProximityError>> {
         iter::chain(initial.translation.vector.iter(), initial.rotation.coords.iter()).all(|coordinate| coordinate.is_finite()).ok_or(NEVec::new(ProximityError::Pose { pose: initial }))?;
         step(initial, NonZero::<usize>::MIN)?
     };
     iter::successors(Some(first), move |previous| match previous {
-        Ok(Registration { pose, rms, matched, iterations: done, converged: false }) => done
-            .checked_add(1)
-            .filter(|&iteration| iteration <= iterations)
-            .map(|iteration| step(*pose, iteration).map(|next| Registration { converged: next.matched == *matched && (rms - next.rms).abs() <= tolerance.into_inner() * rms, ..next })),
+        Ok(Registration { pose, rms, matched, iterations: done, converged: false }) => done.checked_add(1).filter(|&iteration| iteration <= iterations).map(|iteration| {
+            step(*pose, iteration).map(|next| Registration { converged: next.converged || (next.matched == *matched && (rms - next.rms).abs() <= tolerance.into_inner() * rms), ..next })
+        }),
         Ok(Registration { converged: true, .. }) | Err(_) => None,
     })
 }

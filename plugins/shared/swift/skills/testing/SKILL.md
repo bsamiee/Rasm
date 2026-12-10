@@ -103,7 +103,7 @@ Async tests observe events directly through `confirmation`, `AsyncStream` spies,
     let clock = TestClock()
     let (stream, continuation) = AsyncStream<Int>.makeStream()
 
-    await confirmation("emits debounced count", expectedCount: 1) { confirm in
+    try await confirmation("emits debounced count", expectedCount: 1) { confirm in
         let worker = Task {
             for await _ in stream.prefix(1) {
                 try await clock.sleep(for: .milliseconds(50))
@@ -112,7 +112,7 @@ Async tests observe events directly through `confirmation`, `AsyncStream` spies,
         }
         continuation.yield(1)
         await clock.advance(by: .milliseconds(50))
-        _ = try? await worker.value
+        try await worker.value
     }
 }
 ```

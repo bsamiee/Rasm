@@ -4,6 +4,7 @@
     "description": "@rasm/vite suites over Rolldown warnings that fail a build",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

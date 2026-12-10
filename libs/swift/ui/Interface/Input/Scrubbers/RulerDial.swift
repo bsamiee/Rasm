@@ -4,20 +4,6 @@ public import Interaction
 internal import Motion
 public import SwiftUI
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum RulerOrientation: Hashable, CaseIterable, Sendable {
-    case horizontal
-    case vertical
-
-    public var axis: Axis {
-        switch self {
-            case .horizontal: .horizontal
-            case .vertical: .vertical
-        }
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct RulerDial: View {
@@ -26,7 +12,7 @@ public struct RulerDial: View {
     private let title: LocalizedStringResource
     @Binding private var value: Double
     private let scale: NumericScale
-    private let orientation: RulerOrientation
+    private let axis: Axis
     private let majorTickStride: Int
     private let tickSpacing: CGFloat
     private let format: FloatingPointFormatStyle<Double>
@@ -38,13 +24,15 @@ public struct RulerDial: View {
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.motionPolicy) private var motionPolicy
-    @State private var lastHapticTickIndex: Int?
+    @Environment(\.layoutDirection) private var layoutDirection
+    @FocusState private var isFocused: Bool
+    @State private var lastHapticTickIndex: Double?
 
     public init(
         _ title: LocalizedStringResource,
         value: Binding<Double>,
         scale: NumericScale,
-        orientation: RulerOrientation = .horizontal,
+        axis: Axis = .horizontal,
         majorTickStride: Int = 5,
         tickSpacing: CGFloat = 10,
         format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)),
@@ -53,7 +41,7 @@ public struct RulerDial: View {
         self.title = title
         _value = value
         self.scale = scale
-        self.orientation = orientation
+        self.axis = axis
         self.majorTickStride = max(2, majorTickStride)
         self.tickSpacing = tickSpacing.isFinite ? max(4, tickSpacing) : 10
         self.format = format
@@ -61,7 +49,7 @@ public struct RulerDial: View {
     }
 
     private var stepSize: Double {
-        scale.step ?? (scale.span.map { span in span / 100 } ?? 1)
+        scale.step ?? scale.span.map { max($0 / 100, Double.leastNonzeroMagnitude) } ?? 1
     }
 
     // --- [BODY]
@@ -86,30 +74,40 @@ public struct RulerDial: View {
             }
 
             Canvas { context, size in
-                drawTicks(in: &context, size: size, currentValue: clamped, palette: resolved)
+                drawTicks(in: context, size: size, currentValue: clamped, palette: resolved)
             }
             .frame(
-                minWidth: orientation == .horizontal ? 120 : 40,
-                idealHeight: orientation == .horizontal ? 38 : 140,
-                maxHeight: orientation == .horizontal ? 38 : .infinity,
+                minWidth: axis == .horizontal ? 120 : 40,
+                idealHeight: axis == .horizontal ? 38 : 140,
+                maxHeight: axis == .horizontal ? 38 : .infinity,
             )
             .surface(.control(), in: shape)
             .valueScrubbing(
-                $value,
+                Binding(
+                    get: { value },
+                    set: { updated in
+                        value = updated
+                        let index = tickIndex(for: scale.clamp(updated))
+                        if let previous = lastHapticTickIndex, previous != index {
+                            lastHapticTickIndex = index
+                            _ = HapticGate.shared.trigger(.alignment, policy: motionPolicy)
+                        }
+                    },
+                ),
                 scale: scale,
-                axis: orientation.axis,
+                axis: axis,
                 pointsPerStep: tickSpacing,
-                onEditingChanged: onEditingChanged,
+                onEditingChanged: { editing in
+                    lastHapticTickIndex = editing ? tickIndex(for: scale.clamp(value)) : nil
+                    onEditingChanged?(editing)
+                },
             )
+            .focusVisibleRing(isFocused: isFocused)
             .focusable(isEnabled)
-            .onChange(of: clamped) { _, updated in
-                let tickIndex = Int((updated / stepSize).rounded())
-                if lastHapticTickIndex != tickIndex {
-                    lastHapticTickIndex = tickIndex
-                    _ = HapticGate.shared.trigger(.alignment, policy: motionPolicy)
-                }
-            }
+            .focused($isFocused)
+            .focusEffectDisabled()
         }
+        .trackFocusModality()
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(clamped, format: format))
@@ -117,25 +115,32 @@ public struct RulerDial: View {
 
     // --- [RENDERING]
 
+    private func tickIndex(for value: Double) -> Double {
+        (scale.coordinate(of: value) ?? ((value - (scale.boundedRange?.lowerBound ?? 0)) / stepSize)).rounded()
+    }
+
     private func drawTicks(
-        in context: inout GraphicsContext,
+        in context: GraphicsContext,
         size: CGSize,
         currentValue: Double,
         palette: ResolvedPalette,
     ) {
-        let length = orientation == .horizontal ? size.width : size.height
-        let breadth = orientation == .horizontal ? size.height : size.width
+        let length = axis == .horizontal ? size.width : size.height
+        let breadth = axis == .horizontal ? size.height : size.width
         guard length > 0, breadth > 0, stepSize > 0 else { return }
 
         let centerCoord = length * 0.5
         let halfVisibleSteps = Int(ceil(length / (2 * tickSpacing))) + 2
-        let centerIndex = currentValue / stepSize
-        let baseTick = Int(centerIndex.rounded())
+        let origin = scale.boundedRange?.lowerBound ?? 0
+        let centerIndex = scale.coordinate(of: currentValue) ?? (currentValue - origin) / stepSize
+        let baseTick = centerIndex.rounded()
+        guard baseTick.isFinite else { return }
+        let sign = axis == .horizontal ? ValueScrubbingMath.directionalSign(axis: axis, layoutDirection: layoutDirection) : -1
         let lineWidth = max(pixelLength, 1)
 
         func segment(along position: CGFloat, from start: CGFloat, to end: CGFloat) -> Path {
             var path = Path()
-            switch orientation {
+            switch axis {
                 case .horizontal:
                     path.move(to: CGPoint(x: position, y: start))
                     path.addLine(to: CGPoint(x: position, y: end))
@@ -147,17 +152,18 @@ public struct RulerDial: View {
         }
 
         for offset in (-halfVisibleSteps)...halfVisibleSteps {
-            let tickIndex = baseTick + offset
-            let tickValue = Double(tickIndex) * stepSize
+            let tickIndex = baseTick + Double(offset)
+            let candidate = scale.step == nil ? origin.addingProduct(tickIndex, stepSize) : scale.tick(at: tickIndex)
+            guard let tickValue = candidate, tickValue.isFinite else { continue }
             if let bounds = scale.boundedRange, !bounds.contains(tickValue) {
                 continue
             }
-            let deltaSteps = Double(tickIndex) - centerIndex
-            let rawPosition = centerCoord + CGFloat(deltaSteps) * tickSpacing
-            let snapped = VerticalTextMetrics.snappedToPixel(rawPosition, pixelLength: pixelLength)
+            let deltaSteps = (tickValue - currentValue) / stepSize
+            let tickPosition = centerCoord + CGFloat(deltaSteps * sign) * tickSpacing
+            let snapped = VerticalTextMetrics.snappedToPixel(tickPosition, pixelLength: pixelLength)
             guard snapped >= 0, snapped <= length else { continue }
 
-            let isMajor = tickIndex.isMultiple(of: majorTickStride)
+            let isMajor = tickIndex.truncatingRemainder(dividingBy: Double(majorTickStride)) == 0
             let isNeutral = scale.neutralDetent.map { detent in abs(tickValue - detent.value) <= stepSize * 0.25 } ?? false
             let tickStyle: (heightRatio: CGFloat, color: Color, widthMultiplier: CGFloat) =
                 switch (isNeutral, isMajor) {

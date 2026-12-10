@@ -8,7 +8,7 @@ use nalgebra::{DVector, MatrixXx3, Unit, Vector3};
 use nonempty_collections::nev;
 use num_dual::{Dual64, DualNum as _};
 use proptest::property_test;
-use rasm_numerical_analysis::{AnalysisError, Domain, Exponent, Input, Settings, Weight, integrate, weighted};
+use rasm_numerical_analysis::{AnalysisError, Domain, Exponent, ExponentError, Input, Settings, Weight, integrate, weighted};
 use rasm_stats::Bounds;
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
@@ -41,13 +41,17 @@ fn box_integrals_match_closed_forms_multipart_and_dual_derivatives() -> Result<(
     assert_relative_eq!(integral(|[x]| x.sin(), Domain::Box(nev![interval(0.0, PI)?]))?, 2.0, max_relative = 1.0e-12);
     assert_relative_eq!(integral(|[x, y]| x * y, Domain::Box(nev![interval(0.0, 1.0)?, interval(0.0, 2.0)?]))?, 1.0, max_relative = 1.0e-12);
 
-    let split = integrate(|point| DVector::from_element(1, point[0].sin()), [Domain::Box(nev![interval(0.0, FRAC_PI_2)?]), Domain::Box(nev![interval(FRAC_PI_2, PI)?])], Settings { .. }, |value: &f64| {
-        value.abs()
-    })?;
+    let split = integrate(
+        |point| DVector::from_element(1, point[0].sin()),
+        [Domain::Box(nev![interval(0.0, FRAC_PI_2)?]), Domain::Box(nev![interval(FRAC_PI_2, PI)?])],
+        Settings { .. },
+        |value: &f64| value.abs(),
+    )?;
     assert_relative_eq!(split.estimate[0], 2.0, max_relative = 1.0e-12);
 
     let param = Dual64::new(1.5, 1.0);
-    let dual_integral = integrate(|point| DVector::from_element(1, (param * point[0]).exp()), [Domain::Box(nev![interval(0.0, 1.0)?])], Settings { .. }, |value: &Dual64| value.re.abs().max(value.eps.abs()))?;
+    let dual_integral =
+        integrate(|point| DVector::from_element(1, (param * point[0]).exp()), [Domain::Box(nev![interval(0.0, 1.0)?])], Settings { .. }, |value: &Dual64| value.re.abs().max(value.eps.abs()))?;
     let expected_val = 1.5_f64.exp_m1() / 1.5;
     let expected_der = 0.5_f64.mul_add(1.5_f64.exp(), 1.0) / (1.5 * 1.5);
     assert_relative_eq!(dual_integral.estimate[0].re, expected_val, max_relative = 1.0e-12);
@@ -65,9 +69,9 @@ fn triangle_integrals_scale_by_surface_area_including_degenerate_and_extreme_fbi
     assert_relative_eq!(integral(|[_, _, _]| 1.0, Domain::Triangle(tilted))?, FRAC_1_SQRT_2, max_relative = 1.0e-12);
     assert_abs_diff_eq!(integral(|[_, _, _]| 1.0, Domain::Triangle(degenerate))?, 0.0, epsilon = 1.0e-15);
 
-    let huge = MatrixXx3::from_column_slice(&[-1.0e307, 0.0, 1.0e307, 0.0, 0.0, 1.0e307]);
-    let scaled = integral(|[_, _]| 1.0e-307, Domain::Triangle(huge))?;
-    assert_relative_eq!(scaled, 1.0e307, max_relative = 1.0e-10);
+    let huge = MatrixXx3::from_column_slice(&[-1.0e308, 0.0, 1.0e308, 0.0, 0.0, 1.0e308]);
+    let scaled = integral(|[_, _]| 1.0e-308, Domain::Triangle(huge))?;
+    assert_relative_eq!(scaled, 1.0e308, max_relative = 1.0e-10);
     Ok(())
 }
 
@@ -83,10 +87,9 @@ fn spherical_integrals_match_closed_forms_including_antiparallel_negative_z() ->
 }
 
 #[property_test]
-fn hemisphere_integral_is_rotationally_invariant(#[strategy = proptest::array::uniform3(-1.0_f64..=1.0)] raw: [f64; 3]) {
-    let vector = Vector3::from(raw);
-    proptest::prop_assume!(vector.norm() > 1.0e-3);
-    let axis = Unit::new_normalize(vector);
+fn hemisphere_integral_is_rotationally_invariant(#[strategy = 0.0_f64..TAU] azimuth: f64, #[strategy = -1.0_f64..=1.0] height: f64) {
+    let radius = height.mul_add(-height, 1.0).sqrt();
+    let axis = Unit::new_normalize(Vector3::new(radius * azimuth.cos(), radius * azimuth.sin(), height));
     let area = integral(|[_, _, _]| 1.0, Domain::Hemisphere(axis))?;
     let flux = integral(|[x, y, z]| axis.dot(&Vector3::new(x, y, z)), Domain::Hemisphere(axis))?;
     proptest::prop_assert!((area - TAU).abs() < 1.0e-10, "hemisphere area {area}");
@@ -103,7 +106,8 @@ enum WeightSpec {
 impl WeightSpec {
     fn build(self) -> Result<Weight, Failure> {
         match self {
-            Self::Jacobi { start, last, alpha, beta } => Ok(Weight::Jacobi { interval: Bounds::try_new(RangeInclusive { start, last })?, alpha: Exponent::try_new(alpha)?, beta: Exponent::try_new(beta)? }),
+            Self::Jacobi { start, last, alpha, beta } =>
+                Ok(Weight::Jacobi { interval: Bounds::try_new(RangeInclusive { start, last })?, alpha: Exponent::try_new(alpha)?, beta: Exponent::try_new(beta)? }),
             Self::Laguerre { alpha } => Ok(Weight::Laguerre { alpha: Exponent::try_new(alpha)? }),
             Self::Hermite => Ok(Weight::Hermite),
         }
@@ -121,21 +125,22 @@ impl WeightSpec {
 fn weighted_quadrature_matches_exact_moments(#[case] spec: WeightSpec, #[case] power: i32, #[case] expected: f64) -> Result<(), Failure> {
     let absolute = (expected == 0.0).then(|| StrictlyPositiveFinite::new(1.0e-12)).transpose()?;
     let found = moment(spec.build()?, power, absolute)?;
-    if expected == 0.0 {
-        assert_abs_diff_eq!(found, 0.0, epsilon = 1.0e-12);
-    } else {
-        assert_relative_eq!(found, expected, max_relative = 1.0e-12);
-    }
+    assert_relative_eq!(found, expected, epsilon = 1.0e-12, max_relative = 1.0e-12);
     Ok(())
 }
 
 #[rstest]
-#[case::at_minus_one(-1.0, false)]
-#[case::below_minus_one(-1.5, false)]
-#[case::just_above_minus_one(-0.999, true)]
-#[case::nan(f64::NAN, false)]
-fn exponent_validates_strictly_greater_than_minus_one(#[case] value: f64, #[case] valid: bool) {
-    assert_eq!(Exponent::try_new(value).is_ok(), valid, "exponent {value}");
+#[case::at_minus_one(-1.0, ExponentError::GreaterViolated)]
+#[case::nan(f64::NAN, ExponentError::FiniteViolated)]
+fn exponent_refuses_nonintegrable_weight(#[case] value: f64, #[case] expected: ExponentError) {
+    assert_eq!(Exponent::try_new(value), Err(expected), "exponent {value}");
+}
+
+#[test]
+fn exponent_accepts_the_first_float_above_the_integrability_limit() -> Result<(), Failure> {
+    let value = (-1.0_f64).next_up();
+    assert_eq!(Exponent::try_new(value)?.into_inner(), value);
+    Ok(())
 }
 
 #[test]
@@ -148,13 +153,8 @@ fn integrate_refuses_non_finite_triangle_integrand_mismatch_and_non_convergence(
     let nan_integrand = integrate(|_| DVector::from_element(1, f64::NAN), [Domain::Box(nev![interval])], Settings { .. }, |value: &f64| value.abs());
     assert_matches!(nan_integrand, Err(errors) if errors.iter().any(AnalysisError::is_function), "non-finite integrand refused");
 
-    let varying_shape = integrate(
-        |point| if point[0] < 0.5 { DVector::from_element(1, 1.0) } else { DVector::from_element(2, 1.0) },
-        [Domain::Box(nev![interval])],
-        Settings { .. },
-        |value: &f64| value.abs(),
-    );
-    assert_matches!(varying_shape, Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Shape { input: Input::Integrand, .. })), "mismatched output vector length refused");
+    let varying_shape = integrate(|point| DVector::from_element(1 + usize::from(point[0] >= 0.5), 1.0), [Domain::Box(nev![interval])], Settings { .. }, |value: &f64| value.abs());
+    assert_matches!(varying_shape, Err(errors) if errors.iter().any(|err| matches!(err, AnalysisError::Shape { input: Input::Integrand, expected: 2, found: 1 })), "mismatched output vector length refused");
 
     let tight = Settings { degree: const { NonZero::new(2).unwrap() }, relative: StrictlyPositiveFinite::new(1.0e-14)?, limit: NonZero::<usize>::MIN, .. };
     let non_convergent = integrate(|point| DVector::from_element(1, (point[0] - 0.314_159).abs()), [Domain::Box(nev![interval])], tight, |value: &f64| value.abs());

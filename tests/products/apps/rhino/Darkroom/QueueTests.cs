@@ -1,10 +1,11 @@
 using Darkroom.Chain;
 using Darkroom.Queue;
+using Microsoft.Extensions.Time.Testing;
 using Rasm.Imaging.Pixels;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
-using Rasm.Telemetry.Api;
+using Rasm.Testing;
 using Rhino.Commands;
 using Xunit;
 
@@ -64,7 +65,8 @@ public sealed class QueueTests {
             .Save(Guid.NewGuid(), Some(frame), 15)
             .End(command, 17, Result.Success);
 
-        Assert.True(events.Receipt("Perspective", 0).IsFail);
+        Assert.False(events.Resolved);
+        Expect.FailedReason(events.Receipt("Perspective", 0), DarkroomReason.Unsaved);
     }
 
     [Fact]
@@ -82,18 +84,73 @@ public sealed class QueueTests {
         Assert.Equal(Some(DarkroomReason.Unrendered), Assert.IsType<Fault<DarkroomReason>>(Assert.IsType<Fin<FrameReceipt>.Fail>(events.Receipt("Perspective", 0)).Error).Reason);
     }
 
-    [Fact]
-    public void CommandForAnotherDocumentCannotEndThisFrame() {
+    [Theory]
+    [InlineData(21u, 17u, 17u)]
+    [InlineData(17u, 21u, 17u)]
+    [InlineData(17u, 17u, 21u)]
+    public void ForeignDocumentCallbacksCannotResolveThisFrame(uint began, uint finished, uint ended) {
         Guid command = Guid.NewGuid();
         Guid frame = Guid.NewGuid();
         Guid rendered = Guid.NewGuid();
         FrameEvents events = new FrameEvents(17, command, frame)
-            .Begin(command, 17, 10)
-            .Finish(rendered, 17, succeeded: true)
+            .Begin(command, began, 10)
+            .Finish(rendered, finished, succeeded: true)
             .Save(rendered, Some(frame), 15)
-            .End(command, 21, Result.Success);
+            .End(command, ended, Result.Success);
 
-        Assert.True(events.Receipt("Perspective", 0).IsFail);
+        Assert.False(events.Resolved);
+        Expect.FailedReason(events.Receipt("Perspective", 0), DarkroomReason.Unsaved);
+    }
+
+    [Theory]
+    [InlineData(9, false)]
+    [InlineData(15, true)]
+    public void SaveCannotResolveWithoutAValidSessionAndCurrentTimestamp(long at, bool emptySession) {
+        Guid command = Guid.NewGuid();
+        Guid frame = Guid.NewGuid();
+        Guid session = emptySession ? Guid.Empty : Guid.NewGuid();
+        FrameEvents events = new FrameEvents(17, command, frame)
+            .Begin(command, 17, 10)
+            .Finish(session, 17, succeeded: true)
+            .Save(session, Some(frame), at)
+            .End(command, 17, Result.Success);
+
+        Assert.False(events.Resolved);
+        Expect.FailedReason(events.Receipt("Perspective", 0), DarkroomReason.Unsaved);
+    }
+
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(1, 2)]
+    public void RepeatedCommandCallbacksInvalidateEvenAProvenSession(int begins, int ends) {
+        Guid command = Guid.NewGuid();
+        Guid frame = Guid.NewGuid();
+        Guid session = Guid.NewGuid();
+        FrameEvents began = Enumerable.Range(0, begins).Aggregate(new FrameEvents(17, command, frame),
+            (events, _) => events.Begin(command, 17, 10));
+        FrameEvents saved = began.Finish(session, 17, succeeded: true).Save(session, Some(frame), 15);
+        FrameEvents events = Enumerable.Range(0, ends).Aggregate(saved, (current, _) => current.End(command, 17, Result.Success));
+
+        Assert.True(events.Resolved);
+        Expect.FailedReason(events.Receipt("Perspective", 0), DarkroomReason.Unsaved);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void AFailedCompletionCannotBeOverwrittenByAnotherCallback(bool first, bool second) {
+        Guid command = Guid.NewGuid();
+        Guid frame = Guid.NewGuid();
+        Guid session = Guid.NewGuid();
+        FrameEvents events = new FrameEvents(17, command, frame)
+            .Begin(command, 17, 10)
+            .Finish(session, 17, first)
+            .Finish(session, 17, second)
+            .Save(session, Some(frame), 15)
+            .End(command, 17, Result.Success);
+
+        Assert.True(events.Resolved);
+        Expect.FailedReason(events.Receipt("Perspective", 0), DarkroomReason.Unrendered);
     }
 
     [Fact]
@@ -189,7 +246,7 @@ public sealed class QueueTests {
             QueueProgress.Write(progress, completed).Run();
             QueueSettings settings = new(0, Duration.Zero, SampleEstimate: false, KeepAwake: false, ShutDownAfterSuccess: false,
                 new QueueHeartbeat(Duration.FromSeconds(1), 1), new NoticeSettings(new Uri("https://example.com"), None));
-            QueueContext context = new(progress, IO.pure(settings), TimeProvider.System,
+            QueueContext context = new(progress, IO.pure(settings), new FakeTimeProvider(),
                 static _ => IO.fail<Unit>(Error.New("A superseded relaunch cannot issue notices")));
             Relaunch pending = crashed.Relaunch.IfNone(static () => throw new InvalidOperationException("missing relaunch"));
 

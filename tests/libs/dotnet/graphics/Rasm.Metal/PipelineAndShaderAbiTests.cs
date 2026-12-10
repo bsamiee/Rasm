@@ -46,16 +46,16 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
             new ColorTransform.GamutCompression(GamutCompression.Reference),
         ];
 
-        foreach (ColorTransform forward in invertible) {
+        toSeq(invertible).Iter(forward => {
             ColorTransform roundTrip = ColorTransform.Of([forward, forward.Inverse().ThrowIfFail()]);
             PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(MetalTests.Data(input, extent).Opaque, roundTrip), extent).Run();
             Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
-            for (int i = 0; i < input.Length; i++) {
+            toSeq(Enumerable.Range(0, input.Length)).Iter(i => {
                 Assert.AreEqual(input[i].X, actual[i].X, 2e-3f, $"Failed roundtrip for {forward.GetType().Name} R[{i}]");
                 Assert.AreEqual(input[i].Y, actual[i].Y, 2e-3f, $"Failed roundtrip for {forward.GetType().Name} G[{i}]");
                 Assert.AreEqual(input[i].Z, actual[i].Z, 2e-3f, $"Failed roundtrip for {forward.GetType().Name} B[{i}]");
-            }
-        }
+            });
+        });
 
         Lut1D curve1d = Lut1D.From((float[])[0f, 0f, 0f, 0.25f, 0.5f, 0.75f, 1f, 1f, 1f], Vector3.Zero, Vector3.One).ThrowIfFail();
         ColorTransform.ChannelCurve forwardCurve = new(curve1d);
@@ -64,12 +64,12 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
 
         float[] cubeData = [.. Enumerable.Range(0, 8).SelectMany(static i => new float[] { i & 1, (i >> 1) & 1, (i >> 2) & 1 })];
         Lut3D cube = Lut3D.From(2, cubeData, Vector3.Zero, Vector3.One).ThrowIfFail();
-        foreach (LutInterpolation interp in new[] { LutInterpolation.Trilinear, LutInterpolation.Tetrahedral }) {
+        Seq(LutInterpolation.Trilinear, LutInterpolation.Tetrahedral).Iter(interp => {
             PixelFrame lutOut = PassEncoder.Rendered(new PixelPass.Point(MetalTests.Data(input, extent).Opaque, new ColorTransform.Cube(cube, interp)), extent).Run();
             Assert.AreEqual(input[0].X, lutOut.View.Span[0, 0].X, 1e-4f);
             Assert.AreEqual(input[0].Y, lutOut.View.Span[0, 0].Y, 1e-4f);
             Assert.AreEqual(input[0].Z, lutOut.View.Span[0, 0].Z, 1e-4f);
-        }
+        });
     }
 
     [TestMethod]
@@ -78,8 +78,8 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
         Vector4[] input = [.. Enumerable.Range(0, 256).Select(static i => new Vector4(0.1f + (i % 16 * 0.05f), 0.2f + (i / 16 * 0.04f), 0.3f, 1f))];
         PixelPass data = MetalTests.Data(input, extent).Opaque;
 
-        ColorTransform[] looks = [
-            (GradingPrimary.Neutral(GradingStyle.Linear) with { Exposure = new(0f, 0f, 0f, 0.5f) }).Graded(GradingStyle.Linear, Gamut.StandardRgb).Match(Some: identity, None: static () => ColorTransform.Of([])),
+        Seq<ColorTransform> looks = [
+            (GradingPrimary.Neutral(GradingStyle.Linear) with { Exposure = new(0f, 0f, 0f, 0.5f) }).Graded(GradingStyle.Linear, Gamut.StandardRgb).IfNone(static () => throw new AssertFailedException("Expected non-neutral exposure transform")),
             new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0.5f),
             new ColorTransform.PbrNeutral(),
             new ColorTransform.NegativeDesaturation(),
@@ -88,10 +88,10 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
             new ColorTransform.Photoreceptor(0f, None, 0.5f, 0.5f, Gamut.StandardRgb),
         ];
 
-        foreach (ColorTransform step in looks) {
+        looks.Iter(step => {
             PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(data, step), extent).Run();
             Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(rendered.View.Span[8, 8])));
-        }
+        });
 
         PixelPass composited = BlendingMode.Multiply.Composite(data, data, 1f, []);
         PixelFrame mulOut = PassEncoder.Rendered(composited, extent).Run();
@@ -136,19 +136,26 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
 
         Atom<Seq<double>> reports = Atom(Seq<double>());
         using ManualResetEventSlim done = new(initialState: false);
-        Progress<double> progress = new(value => {
+        IProgress<double> progress = new DirectProgress(value => {
             _ = reports.Swap(held => held.Add(value));
             if (value >= 1d - 1e-9d)
                 done.Set();
         });
 
-        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, []), Some<IProgress<double>>(progress)).Run();
+        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, []), Some(progress)).Run();
         command.Commit();
         command.WaitUntilCompleted();
         Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
         Assert.IsTrue(done.Wait(TimeSpan.FromSeconds(5), context.CancellationToken), "Expected MTLSharedEvent progress to reach 1.0");
         Seq<double> snapshot = reports.Value;
         Assert.IsFalse(snapshot.IsEmpty);
+        Assert.IsTrue(Enumerable.Range(0, snapshot.Count - 1).All(i => snapshot[i + 1] > snapshot[i]), "Expected strictly monotonic progress");
         Assert.AreEqual(1d, snapshot[^1], 1e-6d);
+    }
+
+    // --- [FIXTURES]
+
+    private sealed class DirectProgress(Action<double> onReport) : IProgress<double> {
+        public void Report(double value) => onReport(value);
     }
 }

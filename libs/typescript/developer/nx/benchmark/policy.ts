@@ -1,6 +1,6 @@
 import padjust from '@stdlib/stats-padjust';
-import { Array, Effect, Number, Option, Schema, Struct } from 'effect';
-import { numericSort, quantileSorted } from 'simple-statistics';
+import { Array, Effect, Number, Option, Schema } from 'effect';
+import { Sample } from '#/benchmark/sample';
 import type { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
 
@@ -22,6 +22,7 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
     tailRatio: ZeroDefault,
     allocTolerance: ZeroDefault,
     allocToleranceBytes: ZeroDefault,
+    fdrControl: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true)), Schema.withConstructorDefault(Effect.succeed(true))),
     fdrMethod: Schema.Literals(FDR_METHODS).pipe(Schema.withDecodingDefaultKey(Effect.succeed('bh')), Schema.withConstructorDefault(Effect.succeed('bh' as const))),
 }) {
     // --- [FORMATTING]
@@ -42,76 +43,79 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
         });
     }
 
-    evaluateMetric({ benchmark, metric, baseline, isTimed, unit, baseSample, candSample }: ReturnType<Suite['align']>['paired'][number]) {
-        const stats = baseSample.compare(candSample);
-        const minRatio = baseline.budget === 'instructions' && this.instructionMinDeltaRatio !== undefined ? Number.min(this.minDeltaRatio, this.instructionMinDeltaRatio) : this.minDeltaRatio;
-        const noiseFloor = baseline.budget === 'latency' && isTimed ? this.noiseFloorNs : 0;
-        const [hasBound, significant] = [minRatio > 0 || noiseFloor > 0, stats.pValue < this.alpha];
+    private evaluateMetric({ benchmark, metric, baseline, isTimed, unit, baseSample, candSample, baseRounds, candRounds }: ReturnType<Suite['align']>['paired'][number], stats: ReturnType<Sample['compare']>, { qValue, adjust }: { readonly qValue: number; readonly adjust: boolean }) {
+        const minRatio = baseline.budget === 'instructions' && this.instructionMinDeltaRatio !== undefined ? this.instructionMinDeltaRatio : this.minDeltaRatio;
+        const noiseFloor = isTimed ? this.noiseFloorNs : 0;
+        const [hasBound, deterministic] = [minRatio > 0 || noiseFloor > 0, baseSample.sorted.length === 1 || candSample.sorted.length === 1];
+        const bounded = baseline.budget === 'ceiling' || baseline.budget === 'zero-tolerance';
+        const significant = (adjust ? qValue : stats.pValue) < this.alpha;
         const [signedShift, signedDeltaRatio] = [stats.shift * POLARITY_SIGN[baseline.polarity], stats.deltaRatio * POLARITY_SIGN[baseline.polarity]];
-        const [absDelta, tailDelta] = [Math.abs(stats.candidateMedian - stats.baselineMedian), candSample.p90 - baseSample.p90];
+        const signedDelta = (stats.candidateMedian - stats.baselineMedian) * POLARITY_SIGN[baseline.polarity];
+        const absDelta = Math.abs(signedDelta);
+        const ceilingTolerance = isTimed ? Number.max(Math.abs(stats.baselineMedian) * minRatio, noiseFloor) : Math.abs(stats.baselineMedian) * this.allocTolerance + (unit === 'bytes' ? this.allocToleranceBytes : 0);
+        const quantile = baseline.polarity === 'lower' ? 1 : 0;
         const verdict = Option.match(
             Array.findFirst(
                 [
-                    [() => baseline.budget === 'zero-tolerance' && baseSample.max === 0 && candSample.max > 0, { status: 'regressed', reason: 'zero-tolerance' }],
-                    [() => baseline.budget === 'ceiling' && baseline.polarity === 'lower' && stats.baselineMedian >= 0 && stats.candidateMedian > stats.baselineMedian * (1 + this.allocTolerance) + this.allocToleranceBytes, { status: 'regressed', reason: 'alloc-ceiling' }],
-                    [() => significant && signedShift > 0 && hasBound && signedDeltaRatio >= minRatio && absDelta >= noiseFloor, { status: 'regressed', reason: 'median-regression' }],
+                    [() => baseline.budget === 'zero-tolerance' && (candSample.quantile(quantile) - baseSample.quantile(quantile)) * POLARITY_SIGN[baseline.polarity] > 0, { status: 'regressed', reason: 'zero-tolerance' }],
+                    [() => baseline.budget === 'ceiling' && signedDelta > ceilingTolerance, { status: 'regressed', reason: baseline.polarity === 'lower' ? 'alloc-ceiling' : 'metric-floor' }],
+                    [() => deterministic && !bounded && signedDelta > 0 && signedDeltaRatio >= minRatio && absDelta >= noiseFloor, { status: 'regressed', reason: 'deterministic-regression' }],
+                    [() => !bounded && significant && signedShift > 0 && hasBound && signedDeltaRatio >= minRatio && absDelta >= noiseFloor, { status: 'regressed', reason: 'median-regression' }],
                     [
                         () => {
-                            const stride = baseSample.sorted.length + candSample.sorted.length;
+                            const tailBound = Number.max(Math.abs(baseSample.p90) * this.tailRatio, noiseFloor);
                             return (
+                                !bounded &&
                                 baseline.polarity === 'lower' &&
                                 this.tailRatio > 0 &&
-                                tailDelta > Math.abs(baseSample.p90) * this.tailRatio &&
-                                tailDelta >= noiseFloor &&
+                                candSample.p90 - baseSample.p90 > tailBound &&
                                 baseSample.sorted.length >= 4 &&
                                 candSample.sorted.length >= 4 &&
                                 this.alpha > 0 &&
-                                quantileSorted(numericSort(Array.makeBy(1000, (iter) => drawP90(candSample.sorted, iter * stride + baseSample.sorted.length) - drawP90(baseSample.sorted, iter * stride))), this.alpha) > 0
+                                Sample.bootstrapQuantileDeltaCI(baseRounds, candRounds, { probability: 0.9, confidence: Number.max(0, 1 - 2 * this.alpha) }).lower > 0
                             );
                         },
                         { status: 'regressed', reason: 'tail-regression' },
                     ],
-                    [() => significant && signedShift > 0 && !hasBound, { status: 'regressed', reason: 'stochastic-dominance' }],
-                    [() => significant && signedShift < 0 && -signedDeltaRatio >= minRatio && absDelta >= noiseFloor, { status: 'improved', reason: 'none' }],
+                    [() => !bounded && significant && signedShift > 0 && !hasBound, { status: 'regressed', reason: 'stochastic-dominance' }],
+                    [() => (deterministic || significant) && signedDelta < 0 && -signedDeltaRatio >= minRatio && absDelta >= noiseFloor, { status: 'improved', reason: 'none' }],
                 ] as const,
                 ([matched]) => matched(),
             ),
             { onNone: () => ({ status: 'unchanged' as const, reason: 'none' as const }), onSome: ([, outcome]) => outcome },
         );
-        return { benchmark, metric, unit, polarity: baseline.polarity, budget: baseline.budget, ...verdict, baselineP90: baseSample.p90, candidateP90: candSample.p90, ...stats };
+        return { benchmark, metric, unit, polarity: baseline.polarity, budget: baseline.budget, ...verdict, baselineP90: baseSample.p90, candidateP90: candSample.p90, ...stats, qValue };
     }
 
     evaluateSuite(baseline: Suite, candidate: Suite) {
         const { errored, missingBenchmarks, addedBenchmarks, missingMetrics, paired } = baseline.align(candidate);
-        const evaluated = paired.map((pair) => this.evaluateMetric(pair));
-        const qValues = this.adjustPValues(evaluated.map(Struct.get('pValue')));
-        const comparisons = evaluated.map((row, index) => ({ ...row, qValue: qValues[index] ?? row.pValue }));
+        const statistical = paired.filter(isStatistical);
+        const adjust = this.fdrControl && statistical.filter(({ isTimed }) => isTimed).length >= 10;
+        const iterations = adjust && this.alpha > 0 ? Number.clamp(Math.ceil((2 * statistical.length) / this.alpha), { minimum: 1000, maximum: 10_000 }) : 1000;
+        const evaluated = paired.map((pair) => ({
+            pair,
+            stats: isStatistical(pair) && (pair.baseRounds.length > 1 || pair.candRounds.length > 1) ? Sample.compareRounds(pair.baseRounds, pair.candRounds, { iterations }) : pair.baseSample.compare(pair.candSample),
+        }));
+        const qValues = this.adjustPValues(evaluated.filter(({ pair }) => isStatistical(pair)).map(({ stats }) => stats.pValue));
+        const [, comparisons] = Array.mapAccum(evaluated, 0, (index, { pair, stats }) => (isStatistical(pair) ? [index + 1, this.evaluateMetric(pair, stats, { qValue: qValues[index] ?? stats.pValue, adjust })] : [index, this.evaluateMetric(pair, stats, { qValue: stats.pValue, adjust: false })]));
         const regressed = comparisons.filter(({ status }) => status === 'regressed');
         const missing = [...missingBenchmarks, ...missingMetrics.map(({ benchmark, metric }) => `${benchmark} [${metric}]`)];
         return { comparisons, regressed, errored, missing, added: addedBenchmarks, passed: regressed.length === 0 && missing.length === 0 && errored.length === 0 };
     }
 
-    gate(baseline: Suite, candidate: Suite, subject = candidate.suite) {
-        const evaluation = this.evaluateSuite(baseline, candidate);
+    static readonly accept = (evaluation: ReturnType<Policy['evaluateSuite']>, subject: string) => {
         const findings = [...evaluation.errored.map(({ benchmark, message }) => `errored benchmark: ${benchmark} (${message})`), ...evaluation.missing.map((dropped) => `missing baseline coverage: ${dropped}`), ...evaluation.regressed.map(Policy.formatComparison)];
         return Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected benchmark run', findings }, subject)) : Effect.succeed(evaluation);
+    };
+
+    gate(baseline: Suite, candidate: Suite, subject = candidate.suite) {
+        return Policy.accept(this.evaluateSuite(baseline, candidate), subject);
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const drawP90 = (sorted: readonly number[], offset: number): number =>
-    quantileSorted(
-        numericSort(
-            Array.makeBy(sorted.length, (index) => {
-                const seed = offset + index;
-                const mixed = Math.imul((seed ^ (seed >>> 16)) >>> 0, 0x7f_eb_35_2d);
-                const final = Math.imul((mixed ^ (mixed >>> 15)) >>> 0, 0x84_6c_a6_8b);
-                return sorted[Math.floor((((final ^ (final >>> 16)) >>> 0) / 4_294_967_296) * sorted.length)] ?? 0;
-            }),
-        ),
-        0.9,
-    );
+const isStatistical = ({ baseline, baseSample, candSample }: ReturnType<Suite['align']>['paired'][number]): boolean => baseline.budget !== 'ceiling' && baseline.budget !== 'zero-tolerance' && baseSample.sorted.length > 1 && candSample.sorted.length > 1;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

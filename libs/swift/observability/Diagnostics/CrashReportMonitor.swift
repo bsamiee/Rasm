@@ -1,4 +1,5 @@
-import Encoding
+internal import Encoding
+internal import Errors
 package import Foundation
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -23,12 +24,13 @@ package struct CrashReportMonitor: Sendable {
             report.kind == .crash && report.isWritten(by: bundle)
         }
         let encoded = found.reports.map { report in
-            (
-                report: report,
-                json: Result { try encoder.encode(report) }
-                    .map { data in String(decoding: data, as: UTF8.self) }
-                    .mapError { error in DiagnosticError(subject: report.url.path(percentEncoded: false), error) },
-            )
+            let json: Result<String, DiagnosticError>
+            do {
+                json = .success(String(decoding: try encoder.encode(report), as: UTF8.self))
+            } catch {
+                json = .failure(DiagnosticError(subject: report.url.path(percentEncoded: false), error))
+            }
+            return (report: report, json: json)
         }
         return Scan(reports: encoded, failures: found.failures, scannedAt: now)
     }

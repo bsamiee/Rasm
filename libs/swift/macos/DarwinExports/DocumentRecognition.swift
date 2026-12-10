@@ -2,9 +2,8 @@ import CoreGraphics
 import Encoding
 import Foundation
 import OrderedCollections
+import Synchronization
 import Vision
-
-import struct os.OSAllocatedUnfairLock
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -70,7 +69,7 @@ struct RecognizedTextLine: Encodable, Sendable {
             case accurate = "Accurate"
             case fast = "Fast"
 
-            var recognitionLevel: RecognizeTextRequest.RecognitionLevel {
+            var recognitionLevel: VNRequestTextRecognitionLevel {
                 switch self {
                     case .accurate: .accurate
                     case .fast: .fast
@@ -140,7 +139,7 @@ extension RecognizedDocument {
 }
 
 extension RecognizedTextLine {
-    init?(_ observation: RecognizedTextObservation, in size: CGSize) {
+    init?(_ observation: VNRecognizedTextObservation, in size: CGSize) {
         guard let candidate = observation.topCandidates(1).first else { return nil }
         self.init(
             text: candidate.string,
@@ -150,13 +149,22 @@ extension RecognizedTextLine {
         )
     }
 
-    static func recognize(in image: CGImage, options: Data) async throws(DarwinExportsError) -> [Self] {
+    static func recognize(in image: CGImage, options: Data) throws(DarwinExportsError) -> [Self] {
         let decoded: Options = try decodeOptions(Options.self, from: options)
         let matched: [Locale.Language] = try validateLanguages(decoded.languages, against: RecognizeTextRequest.supported)
-        let request = RecognizeTextRequest(languages: matched, words: decoded.words, level: decoded.level.recognitionLevel)
-        let observations: [RecognizedTextObservation] = try await performVision(on: image) { try await request.perform(on: image) }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = decoded.level.recognitionLevel
+        request.automaticallyDetectsLanguage = matched.isEmpty
+        if !matched.isEmpty { request.recognitionLanguages = matched.map(\.minimalIdentifier) }
+        request.customWords = decoded.words
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            throw DarwinExportsError(subject: "\(image.width)x\(image.height) image", reason: .vision(error as NSError))
+        }
         let size = CGSize(width: image.width, height: image.height)
-        return observations.compactMap { observation in Self(observation, in: size) }
+        return (request.results ?? []).compactMap { observation in Self(observation, in: size) }
     }
 }
 
@@ -167,6 +175,15 @@ extension RecognizedDocument.Quad {
             upperRight: box.topRight.toImageCoordinates(size, origin: .upperLeft),
             lowerLeft: box.bottomLeft.toImageCoordinates(size, origin: .upperLeft),
             lowerRight: box.bottomRight.toImageCoordinates(size, origin: .upperLeft),
+        )
+    }
+
+    init(_ box: VNRectangleObservation, in size: CGSize) {
+        self.init(
+            upperLeft: NormalizedPoint(normalizedPoint: box.topLeft).toImageCoordinates(size, origin: .upperLeft),
+            upperRight: NormalizedPoint(normalizedPoint: box.topRight).toImageCoordinates(size, origin: .upperLeft),
+            lowerLeft: NormalizedPoint(normalizedPoint: box.bottomLeft).toImageCoordinates(size, origin: .upperLeft),
+            lowerRight: NormalizedPoint(normalizedPoint: box.bottomRight).toImageCoordinates(size, origin: .upperLeft),
         )
     }
 }
@@ -188,10 +205,22 @@ extension Vision.RecognizedText {
     }
 }
 
+extension VNRecognizedText {
+    fileprivate func words(in size: CGSize) -> [RecognizedDocument.Word] {
+        string.ranges(of: /\S+/).compactMap { range in
+            (try? boundingBox(for: range)).map { box in
+                RecognizedDocument.Word(text: String(string[range]), quad: RecognizedDocument.Quad(box, in: size))
+            }
+        }
+    }
+}
+
 private func decodeOptions<Options: Decodable>(_ type: Options.Type, from data: Data) throws(DarwinExportsError) -> Options {
-    try Result(catching: { try JSONDecoder().decode(type, from: data) })
-        .mapError { error in DarwinExportsError(subject: "recognition options", reason: .malformed(error as NSError)) }
-        .get()
+    do {
+        return try JSONDecoder().decode(type, from: data)
+    } catch {
+        throw DarwinExportsError(subject: "recognition options", reason: .malformed(error as NSError))
+    }
 }
 
 private func validateLanguages(_ identifiers: [String], against supported: [Locale.Language]) throws(DarwinExportsError) -> [Locale.Language] {
@@ -207,44 +236,78 @@ private func performVision<Observation>(
     on image: CGImage,
     _ work: () async throws -> Observation,
 ) async throws(DarwinExportsError) -> Observation {
-    try await Result(catching: work)
-        .mapError { error in DarwinExportsError(subject: "\(image.width)x\(image.height) image", reason: .vision(error as NSError)) }
-        .get()
+    do {
+        return try await work()
+    } catch {
+        throw DarwinExportsError(subject: "\(image.width)x\(image.height) image", reason: .vision(error as NSError))
+    }
 }
 
-private func runRecognition<Outcome: Encodable & Sendable>(
+private func encodeRecognition<Outcome: Encodable & Sendable>(_ outcome: Result<Outcome, DarwinExportsError>) -> UnsafeMutableRawPointer? {
+    do {
+        let json = String(decoding: try JSONEncoder().encode(FiniteFloatEncoder(EncodedResult(outcome))), as: UTF8.self)
+        return unsafe Unmanaged.passRetained(json as CFString).toOpaque()
+    } catch {
+        return unsafe Unmanaged.passRetained(encodingFailureJSON as CFString).toOpaque()
+    }
+}
+
+private func signalCondition(_ condition: NSCondition) {
+    condition.withLock { condition.signal() }
+}
+
+private func captureOutcome<Value>(
+    _ work: () async throws(DarwinExportsError) -> Value
+) async -> Result<Value, DarwinExportsError> {
+    do throws(DarwinExportsError) {
+        return try .success(await work())
+    } catch {
+        return .failure(error)
+    }
+}
+
+private func runAsyncRecognition<Outcome: Encodable & Sendable>(
     _ image: UnsafeRawPointer,
     _ options: UnsafePointer<CChar>,
     perform: @Sendable @escaping (CGImage, Data) async throws(DarwinExportsError) -> Outcome,
 ) -> UnsafeMutableRawPointer? {
     let picture: CGImage = unsafe Unmanaged<CGImage>.fromOpaque(image).takeUnretainedValue()
-    let request = unsafe Data(bytes: options, count: strlen(options))
-    let answer = OSAllocatedUnfairLock<String?>(initialState: nil)
-    let done = DispatchSemaphore(value: 0)
-    Task {
-        let outcome: Result<Outcome, DarwinExportsError> = await Result { () async throws(DarwinExportsError) -> Outcome in
-            try await perform(picture, request)
+    let request = unsafe Data(String(cString: options).utf8)
+    let answer = Mutex<Result<Outcome, DarwinExportsError>?>(nil)
+    let condition = NSCondition()
+    Thread.detachNewThread {
+        Task.detached {
+            let outcome = await captureOutcome { () async throws(DarwinExportsError) -> Outcome in
+                try await perform(picture, request)
+            }
+            answer.withLock { held in held = outcome }
+            signalCondition(condition)
         }
-        let encoded: String = (try? JSONEncoder().encode(FiniteFloatEncoder(EncodedResult(outcome)))).map { data in String(decoding: data, as: UTF8.self) } ?? encodingFailureJSON
-        answer.withLock { held in held = encoded }
-        done.signal()
     }
-    done.wait()
-    return unsafe answer.withLock { held in held }.map { json in unsafe Unmanaged.passRetained(json as CFString).toOpaque() }
+    condition.withLock {
+        while answer.withLock({ held in held == nil }) {
+            condition.wait()
+        }
+    }
+    let outcome = answer.withLock { held in held } ?? .failure(DarwinExportsError(subject: "DarwinExports", reason: .encoding))
+    return unsafe encodeRecognition(outcome)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @c(rasm_recognize_document)
 public func recognizeDocument(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
-    unsafe runRecognition(image, options) { picture, request throws(DarwinExportsError) in
+    unsafe runAsyncRecognition(image, options) { picture, request throws(DarwinExportsError) in
         try await RecognizedDocument(recognizing: picture, options: request)
     }
 }
 
 @c(rasm_recognize_text)
 public func recognizeText(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
-    unsafe runRecognition(image, options) { picture, request throws(DarwinExportsError) in
-        try await RecognizedTextLine.recognize(in: picture, options: request)
+    let picture: CGImage = unsafe Unmanaged<CGImage>.fromOpaque(image).takeUnretainedValue()
+    let request = unsafe Data(String(cString: options).utf8)
+    let outcome = Result { () throws(DarwinExportsError) -> [RecognizedTextLine] in
+        try RecognizedTextLine.recognize(in: picture, options: request)
     }
+    return unsafe encodeRecognition(outcome)
 }

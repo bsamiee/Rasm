@@ -80,6 +80,9 @@ pub struct Solid(#[debug(skip)] Manifold);
 impl Solid {
     pub fn new(mesh: &TriMesh, import: Import<'_>, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Self>, MeshError> {
         let Import { tolerance, repair, face_id } = import;
+        if face_id.is_some_and(|ids| ids.len() != mesh.indices().len()) {
+            return Err(MeshError::Kernel { operation: Operation::Import, status: Error::FaceIdWrongLength });
+        }
         let mut buffers = MeshGLP::<f64, u32> {
             num_prop: 3,
             vert_properties: mesh.vertices().iter().flat_map(Vector::to_array).collect(),

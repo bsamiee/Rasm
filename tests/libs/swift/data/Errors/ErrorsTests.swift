@@ -1,10 +1,10 @@
-import CustomDump
-import Darwin
+internal import CustomDump
+internal import Darwin
 public import Errors
-import Foundation
-import Synchronization
-import Testing
-import notify
+internal import Foundation
+internal import Synchronization
+internal import Testing
+internal import notify
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,7 +53,7 @@ private struct CustomOverrideError: ModuleError, Equatable {
     let reason: Reason
     let overrideText: String
 
-    var errorDescription: String? { overrideText }
+    var customMessage: String? { overrideText }
 }
 
 @ErrorReason
@@ -156,6 +156,8 @@ private struct CountingError: ModuleError, Equatable {
     @ErrorReason
     enum Reason: Equatable, Sendable {
         case sampled(CountingFact)
+
+        static var errorTag: String { "CounterError" }
     }
 
     let subject: String
@@ -164,6 +166,19 @@ private struct CountingError: ModuleError, Equatable {
 
 private struct PlainLocalizedFailure: LocalizedError, Equatable {
     var errorDescription: String? { "localized failure" }
+}
+
+@ErrorReason
+private enum RecoveryReason {
+    case refused(PlainLocalizedFailure)
+    case missing
+
+    func recoverySuggestion(for subject: String) -> String? {
+        switch self {
+            case .refused: "Retry \(subject)"
+            case .missing: nil
+        }
+    }
 }
 
 private struct CustomLocalizedFailure: CustomNSError, LocalizedError {
@@ -265,10 +280,10 @@ struct ErrorsTests {
         expectNoDifference(ConstrainedGenericReason.held("ok").wireCase.values, ["ok"])
         expectNoDifference(SendableGenericReason.held("yes").wireCase.values, ["yes"])
 
-        let publicWire: (label: String, words: String, values: [String]) = PublicExtensionReasonHost.Nested.ping(4).wireCase
-        expectNoDifference(publicWire.values, ["4"])
-        let packageWire: (label: String, words: String, values: [String]) = PackageExtensionReasonHost.Nested.pong("hi").wireCase
-        expectNoDifference(packageWire.values, ["hi"])
+        let publicDetails: (label: String, words: String, values: [String]) = PublicExtensionReasonHost.Nested.ping(4).wireCase
+        expectNoDifference(publicDetails.values, ["4"])
+        let packageDetails: (label: String, words: String, values: [String]) = PackageExtensionReasonHost.Nested.pong("hi").wireCase
+        expectNoDifference(packageDetails.values, ["hi"])
 
         let topIsolated = await MainActor.run { TopLevelIsolatedReason.denied("policy") }
         expectNoDifference(topIsolated.wireCase.values, ["policy"])
@@ -279,7 +294,7 @@ struct ErrorsTests {
     }
 
     @Test
-    func encodesModuleErrorWireShapeHonoringOverridesAndEvaluatingWireCaseOnce() throws {
+    func encodesModuleErrorsHonoringOverridesAndEvaluatingReasonOnce() throws {
         let error = SampleError(subject: "session", reason: .pair(3, "items"), recoverySuggestion: "Unlock screen")
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -290,6 +305,7 @@ struct ErrorsTests {
         )
 
         let overridden = CustomOverrideError(subject: "account", reason: .denied(403), overrideText: "Custom account refusal")
+        expectNoDifference(overridden.errorDescription, "Custom account refusal")
         let overriddenJson = String(decoding: try encoder.encode(overridden), as: UTF8.self)
         expectNoDifference(
             overriddenJson,
@@ -301,6 +317,42 @@ struct ErrorsTests {
         expectNoDifference(
             countingJson,
             #"{"_tag":"CountingError","message":"probe sampled call-1","reason":"sampled","subject":"probe","values":["call-1"]}"#,
+        )
+    }
+
+    @Test
+    func domainErrorDerivesTagAndSubjectSpecificRecoveryAndPreservesUnderlyingCause() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let cause = PlainLocalizedFailure()
+        let error = DomainError(subject: "session", reason: RecoveryReason.refused(cause))
+        expectNoDifference(DomainError<RecoveryReason>.errorTag, "RecoveryError")
+        expectNoDifference((error as NSError).domain, "RecoveryError")
+        expectNoDifference(error.recoverySuggestion, "Retry session")
+        expectNoDifference(error.errorUserInfo[NSUnderlyingErrorKey] as? PlainLocalizedFailure, cause)
+        expectNoDifference(formatErrorFact(error), "session refused localized failure")
+        expectNoDifference(
+            String(decoding: try encoder.encode(error), as: UTF8.self),
+            #"{"_tag":"RecoveryError","message":"session refused localized failure","reason":"refused","recoverySuggestion":"Retry session","subject":"session","values":["localized failure"]}"#,
+        )
+        expectNoDifference(DomainError(subject: "account", reason: RecoveryReason.refused(cause)).recoverySuggestion, "Retry account")
+        let missing = DomainError(subject: "session", reason: RecoveryReason.missing)
+        expectNoDifference(
+            String(decoding: try encoder.encode(missing), as: UTF8.self),
+            #"{"_tag":"RecoveryError","message":"session missing","reason":"missing","subject":"session","values":[]}"#,
+        )
+        expectNoDifference(UnconstrainedGenericReason<Int>.errorTag, "UnconstrainedGenericError")
+        expectNoDifference(SampleError.Reason.errorTag, "SampleError")
+    }
+
+    @Test
+    func domainErrorHonorsExplicitTagAndEvaluatesReasonOnce() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let error = DomainError(subject: "probe", reason: CountingError.Reason.sampled(CountingFact()))
+        expectNoDifference(
+            String(decoding: try encoder.encode(error), as: UTF8.self),
+            #"{"_tag":"CounterError","message":"probe sampled call-1","reason":"sampled","subject":"probe","values":["call-1"]}"#,
         )
     }
 
@@ -401,6 +453,29 @@ struct ErrorsTests {
     }
 
     @Test
+    func stopsAtFirstMatchWithoutVisitingLaterSiblingsOrDeeperCauses() {
+        let root = MultiCauseError(
+            tag: 0,
+            causes: [
+                MultiCauseError(tag: 1, causes: [NSError(domain: "Test", code: 3), NSError(domain: "Test", code: 4)]),
+                MultiCauseError(tag: 2, causes: [NSError(domain: "Test", code: 5)]),
+            ],
+        )
+        var visited: [Int] = []
+        let walked = ErrorCauseWalker(root) { error in
+            let code = (error as NSError).code
+            visited.append(code)
+            return code == 4 || code == 5
+        }
+        expectNoDifference(visited, [0, 1, 2, 3, 4])
+        expectNoDifference(walked.nodes.map(\.bridged.code), [0, 1, 2, 3, 4])
+        expectNoDifference(walked.nodes.map(\.parent), [nil, 0, 0, 1, 1])
+
+        let rootMatch = ErrorCauseWalker(root) { error in (error as NSError).code == 0 }
+        expectNoDifference(rootMatch.nodes.map(\.bridged.code), [0])
+    }
+
+    @Test
     func preservesCodingContextOnDecodingAndEncodingErrors() {
         enum Keys: String, CodingKey { case item }
         let underlying = NSError(domain: "Inner", code: 7)
@@ -417,6 +492,17 @@ struct ErrorsTests {
 
 @Suite
 struct SearchErrorTests {
+    @Test
+    func encodesSearchReasonsWithPascalCaseTags() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let error: any HoistableError = SearchError(subject: "window", reason: .ambiguous, candidates: ["one", "two"])
+        expectNoDifference(
+            String(decoding: try encoder.encode(error), as: UTF8.self),
+            #"{"_tag":"SearchError","candidates":["one","two"],"message":"Multiple window, candidates: one and two","reason":{"_tag":"Ambiguous"},"subject":"window"}"#,
+        )
+    }
+
     @Test(
         arguments: [
             ([7], "7", ["c"], .success(7)),

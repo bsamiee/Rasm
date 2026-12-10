@@ -6,6 +6,7 @@ namespace Rasm.Telemetry.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[Collection(nameof(OpenTelemetryGlobals))]
 public sealed class FoldersTests {
 
     // --- [QUALIFIED_OVERRIDES]
@@ -23,7 +24,6 @@ public sealed class FoldersTests {
             ("RUNTIME_DIR", runtime),
         ]);
 
-        Assert.Equal(7, UserFolder.Items.Count);
         Assert.Equal(Path.Join(root, "log"), UserFolder.Log.Of(config, "app"));
         Assert.Equal(Path.Join(root, "image"), UserFolder.Image.Of(config, "app"));
         Assert.Equal(Path.Join(root, "video"), UserFolder.Video.Of(config, "app"));
@@ -63,6 +63,6 @@ public sealed class FoldersTests {
 
     // --- [CONFIGURATION]
 
-    private static IConfiguration Configuration(Seq<(string Key, string? Value)> values) =>
+    internal static IConfiguration Configuration(Seq<(string Key, string? Value)> values) =>
         new ConfigurationBuilder().AddInMemoryCollection(values.Map(static pair => new KeyValuePair<string, string?>(pair.Key, pair.Value))).Build();
 }

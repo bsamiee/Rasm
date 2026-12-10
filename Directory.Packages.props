@@ -769,6 +769,7 @@
         <PackageVersion Include="Dock.Serializer.SystemTextJson"                          Version="12.2.0" />                              <!-- Layout persistence serializer producing JSON -->
         <PackageVersion Include="DynamicData"                                             Version="9.5.0" />                               <!-- Reactive collection transformations, caching, and change set operators -->
         <PackageVersion Include="Eto.Forms"                                               Version="2.13.0" />                              <!-- Cross-platform native controls, drawables, and windows, the toolkit Rhino ships -->
+        <PackageVersion Include="Eto.Platform.Mac64"                                      Version="2.13.0" />                              <!-- macOS AppKit platform backend for Eto.Forms controls and windows -->
         <PackageVersion Include="FluentAvaloniaUI"                                        Version="3.1.0" />                               <!-- WinUI control ports with Fluent design theming -->
         <PackageVersion Include="FluentIcons.Avalonia"                                    Version="2.1.346-ci" />                          <!-- Icon controls and markup extensions -->
         <PackageVersion Include="FluentIcons.Common"                                      Version="2.1.346-ci" />                          <!-- Symbol enums and glyph metadata -->

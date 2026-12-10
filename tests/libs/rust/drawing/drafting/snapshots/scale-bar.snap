@@ -1,0 +1,5 @@
+---
+source: tests/libs/rust/drawing/drafting/annotations.rs
+expression: path.to_svg()
+---
+M-10,0 L20,0 L20,-2 L-10,-2 Z M-10,-2 L-10,-2.75 M-5,-2 L-5,-2.75 M0,-2 L0,-2.75 M10,-2 L10,-2.75 M20,-2 L20,-2.75

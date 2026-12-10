@@ -8,7 +8,7 @@ public struct LayoutThatFits: Layout {
     public struct CacheData: ~Sendable {
         var layoutCaches: [AnyLayout.Cache]
         var selectedIndex: Int = 0
-        var lastProposal = CGSize(width: -1, height: -1)
+        var lastProposal: ProposedViewSize?
     }
 
     // --- [CANDIDATES]
@@ -48,7 +48,7 @@ public struct LayoutThatFits: Layout {
         for index in layouts.indices {
             layouts[index].updateCache(&cache.layoutCaches[index], subviews: subviews)
         }
-        cache.lastProposal = CGSize(width: -1, height: -1)
+        cache.lastProposal = nil
     }
 
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize {
@@ -59,10 +59,7 @@ public struct LayoutThatFits: Layout {
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
         guard !layouts.isEmpty else { return }
-        let resolvedProposal = ProposedViewSize(
-            width: proposal.width ?? bounds.width,
-            height: proposal.height ?? bounds.height,
-        )
+        let resolvedProposal = ProposedViewSize(proposal.replacingUnspecifiedDimensions(by: bounds.size))
         let selected = selectLayout(for: resolvedProposal, subviews: subviews, cache: &cache)
         layouts[selected].placeSubviews(
             in: bounds,
@@ -80,8 +77,9 @@ public struct LayoutThatFits: Layout {
         cache: inout CacheData,
     ) -> CGFloat? {
         guard !layouts.isEmpty else { return nil }
-        let selected = selectLayout(for: proposal, subviews: subviews, cache: &cache)
-        return layouts[selected].explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[selected])
+        let resolvedProposal = ProposedViewSize(proposal.replacingUnspecifiedDimensions(by: bounds.size))
+        let selected = selectLayout(for: resolvedProposal, subviews: subviews, cache: &cache)
+        return layouts[selected].explicitAlignment(of: guide, in: bounds, proposal: resolvedProposal, subviews: subviews, cache: &cache.layoutCaches[selected])
     }
 
     public func explicitAlignment(
@@ -92,8 +90,9 @@ public struct LayoutThatFits: Layout {
         cache: inout CacheData,
     ) -> CGFloat? {
         guard !layouts.isEmpty else { return nil }
-        let selected = selectLayout(for: proposal, subviews: subviews, cache: &cache)
-        return layouts[selected].explicitAlignment(of: guide, in: bounds, proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[selected])
+        let resolvedProposal = ProposedViewSize(proposal.replacingUnspecifiedDimensions(by: bounds.size))
+        let selected = selectLayout(for: resolvedProposal, subviews: subviews, cache: &cache)
+        return layouts[selected].explicitAlignment(of: guide, in: bounds, proposal: resolvedProposal, subviews: subviews, cache: &cache.layoutCaches[selected])
     }
 
     public func spacing(subviews: Subviews, cache: inout CacheData) -> ViewSpacing {
@@ -109,19 +108,19 @@ public struct LayoutThatFits: Layout {
         if cache.layoutCaches.count != layouts.count {
             cache = makeCache(subviews: subviews)
         }
-        let key = CGSize(
-            width: proposal.width.flatMap { value in value.isFinite ? value : nil } ?? -2,
-            height: proposal.height.flatMap { value in value.isFinite ? value : nil } ?? -2,
-        )
-        if cache.lastProposal == key, layouts.indices.contains(cache.selectedIndex) {
+        if cache.lastProposal == proposal, layouts.indices.contains(cache.selectedIndex) {
             return cache.selectedIndex
         }
         let maxWidth = proposal.width ?? .infinity
         let maxHeight = proposal.height ?? .infinity
+        let idealProposal = ProposedViewSize(
+            width: axes.contains(.horizontal) ? nil : proposal.width,
+            height: axes.contains(.vertical) ? nil : proposal.height,
+        )
         let chosen =
             layouts.indices.first { index in
                 let fitted = layouts[index].sizeThatFits(
-                    proposal: ProposedViewSize(width: proposal.width, height: proposal.height),
+                    proposal: idealProposal,
                     subviews: subviews,
                     cache: &cache.layoutCaches[index],
                 )
@@ -129,8 +128,15 @@ public struct LayoutThatFits: Layout {
                 let fitsHeight = !axes.contains(.vertical) || fitted.height <= maxHeight + 0.5
                 return fitsWidth && fitsHeight
             } ?? (layouts.count - 1)
-        cache.selectedIndex = chosen
-        cache.lastProposal = key
+        let isProbe =
+            proposal == .unspecified
+            || [proposal.width, proposal.height].compactMap(\.self).contains { dimension in
+                !dimension.isFinite || dimension == 0
+            }
+        if !isProbe {
+            cache.selectedIndex = chosen
+            cache.lastProposal = proposal
+        }
         return chosen
     }
 }

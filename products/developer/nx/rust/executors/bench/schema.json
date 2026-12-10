@@ -1,0 +1,117 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "cwd": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Cargo workspace root relative to the Nx workspace root"
+        },
+        "package": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Selected Cargo package"
+        },
+        "targets": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Benchmark targets with instrumented or timing harness profiles",
+            "items": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^(?!\\.{1,2}$)[^\\\\/]+$"
+                        },
+                        "profile": {
+                            "type": "string",
+                            "enum": ["timing", "alloc", "counters", "paired"]
+                        }
+                    },
+                    "required": ["name", "profile"],
+                    "additionalProperties": true
+                }
+            ],
+            "additionalItems": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^(?!\\.{1,2}$)[^\\\\/]+$"
+                    },
+                    "profile": {
+                        "type": "string",
+                        "enum": ["timing", "alloc", "counters", "paired"]
+                    }
+                },
+                "required": ["name", "profile"],
+                "additionalProperties": true
+            }
+        },
+        "outputDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root for fresh raw benchmark reports"
+        },
+        "baselinesDir": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory relative to the workspace root for committed benchmark baselines"
+        },
+        "ledgerPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "TSV ledger relative to the workspace root"
+        },
+        "profile": {
+            "type": "string",
+            "enum": ["timing", "alloc", "counters", "paired", "paired-baseline", "smoke"]
+        },
+        "pairedBaseline": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Existing baseline Tango binary built from the committed source, relative to the workspace root"
+        },
+        "updateBaseline": {
+            "type": "boolean"
+        },
+        "forceBaselineReset": {
+            "type": "boolean"
+        },
+        "alpha": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+        },
+        "minDeltaRatio": {
+            "type": "number",
+            "minimum": 0
+        },
+        "noiseFloorNs": {
+            "type": "number",
+            "minimum": 0
+        },
+        "tailRatio": {
+            "type": "number",
+            "minimum": 0
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["cwd", "package", "targets", "outputDir", "baselinesDir", "ledgerPath"],
+    "additionalProperties": true,
+    "description": "Runs isolated Criterion, allocation, counter, and Tango benchmarks with statistical regression gating"
+}

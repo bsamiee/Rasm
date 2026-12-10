@@ -5,7 +5,7 @@ import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
 import { reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { Array, Effect, Layer, Predicate, Schema } from 'effect';
+import { Array, Effect, Function, Layer, Number, Predicate, Ref, Result, Schema } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { Store } from '#/reconciling';
 import { Relational } from '#/rows';
@@ -19,12 +19,14 @@ const [parent, second] = [
     { id: 'q', label: 'Second' },
 ] as const;
 const written = Array.make(parent, second);
+const interrupted = SqlError.SqlError.make({ reason: SqlError.UnknownError.make({ cause: new Error('interrupted DDL') }) });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const people = Table.make('people', { id: Schema.String, label: Schema.String });
 const persons = Table.make('persons', { id: Schema.String, title: Schema.String }, { renamedFrom: 'people', renamed: { title: 'label' } });
 const ranked = Table.make('people', { id: Schema.String, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
+const entries = Table.make('entries', { id: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -79,6 +81,30 @@ layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.pro
             const catalog = Store.declared(Relational.featured);
             yield* Catalog.reconcile(catalog);
             assert.deepStrictEqual(yield* Store.pending(catalog), { statements: [], concurrent: [] });
+        }),
+    );
+
+    it.effect.each([
+        { label: 'commits a strict subset before failing', completed: 1, attempts: 2, tables: ['entries', 'people'], result: Result.succeed({ tables: [], columns: [], indexes: [], references: [] }) },
+        { label: 'fails without committing anything', completed: 0, attempts: 1, tables: [], result: Result.fail(interrupted) },
+    ] as const)(
+        'retries only after a nontransactional execution $label',
+        Effect.fnUntraced(function* ({ completed, attempts, tables, result: expected }) {
+            const sql = yield* SqlClient.SqlClient;
+            const count = yield* Ref.make(0);
+            const catalog = Store.declared([people, entries]);
+            const result = yield* Catalog.reconcile(catalog).pipe(
+                Effect.updateService(Engine, (engine) => ({
+                    ...engine,
+                    execute: (statements) =>
+                        count.pipe(
+                            Ref.getAndUpdate(Number.increment),
+                            Effect.flatMap((attempt) => (attempt === 0 ? Effect.forEach(Array.take(statements, completed), Function.identity, { discard: true }).pipe(Effect.andThen(Effect.fail(interrupted))) : sql.batch(statements))),
+                        ),
+                })),
+                Effect.result,
+            );
+            assert.deepStrictEqual({ result, attempts: yield* Ref.get(count), tables: yield* Sqlite.tables }, { result: expected, attempts, tables });
         }),
     );
 });

@@ -1,0 +1,22 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "rasm-darkroom-bench"
+version         = "0.1.0"
+requires-python = "==3.13.*"
+
+dependencies = [
+    "expression",
+    "msgspec",
+    "numpy",
+    "pytest",
+    "rasm-blender-host",
+    "rasm-extension",
+    "rasm-rendering",
+    "rasm-testing[arrays]",
+]
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

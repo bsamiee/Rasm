@@ -1,5 +1,5 @@
+import { assert, it, onTestFinished, vi } from '@effect/vitest';
 import { Format } from '@rasm/format/format';
-import { assert, it, vi } from '@effect/vitest';
 import { BigDecimal, ByteSize, DateTime, Duration, Option } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -7,7 +7,7 @@ import { BigDecimal, ByteSize, DateTime, Duration, Option } from 'effect';
 const english = new Format({ locales: 'en', numberFormat: { maximumSignificantDigits: 3, roundingPriority: 'auto' } });
 const files = { one: 'file', other: 'files' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     { format: english, size: '0 B', shown: '0B' },
@@ -49,18 +49,16 @@ it.each([
     { amount: Number.POSITIVE_INFINITY, options: undefined, expected: '∞' },
     { amount: Number.NEGATIVE_INFINITY, options: undefined, expected: '-∞' },
     { amount: 1_234_567n, options: undefined, expected: '1,234,567' },
-    { amount: BigDecimal.make(12_345n, 2), options: { maximumFractionDigits: 2, maximumSignificantDigits: undefined, roundingPriority: undefined }, expected: '123.45' },
+    { amount: BigDecimal.make(900_719_925_474_099_312_345n, 2), options: { maximumFractionDigits: 2, maximumSignificantDigits: undefined, roundingPriority: undefined }, expected: '9,007,199,254,740,993,123.45' },
 ])('formats number $amount as $expected', ({ amount, options, expected }) => {
     assert.strictEqual(new Format({ locales: 'en' }).number(amount, options), expected);
 });
 
-it.each([
-    { items: [], type: undefined, expected: '' },
-    { items: ['a'], type: undefined, expected: 'a' },
-    { items: ['a', 'b', 'c'], type: 'conjunction' as const, expected: 'a, b, and c' },
-    { items: ['a', 'b', 'c'], type: 'disjunction' as const, expected: 'a, b, or c' },
-])('formats list $items ($type) as $expected', ({ items, type, expected }) => {
-    assert.strictEqual(new Format({ locales: 'en' }).list(items, type), expected);
+it('uses configured list type unless overridden by the caller', () => {
+    const formatter = new Format({ locales: 'en', listFormat: { type: 'disjunction' } });
+    const items = ['a', 'b', 'c'];
+    assert.strictEqual(formatter.list(items), 'a, b, or c');
+    assert.strictEqual(formatter.list(items, 'conjunction'), 'a, b, and c');
 });
 
 it.each([
@@ -102,21 +100,18 @@ it('resolves displayName for valid codes and returns None for invalid codes', ()
     assert.strictEqual(Option.getOrUndefined(formatter.displayName('US', 'region')), 'United States');
     assert.strictEqual(Option.getOrUndefined(formatter.displayName('EUR', 'currency')), 'Euro');
     assert.isTrue(Option.isNone(formatter.displayName('9999', 'region')));
-    assert.isTrue(Option.isNone(formatter.displayName('', 'language')));
+    assert.isTrue(Option.isNone(formatter.displayName('XX', 'region')));
 });
 
 it('reuses cached Intl formatter instances across repeated equivalent calls', async () => {
     vi.resetModules();
+    onTestFinished(() => vi.resetModules());
     using spy = vi.spyOn(Intl, 'NumberFormat');
     const { Format: FreshFormat } = await import('@rasm/format/format');
-    const formatter = new FreshFormat({ locales: 'en-US' });
-    formatter.number(12.34);
-    formatter.number(56.78);
-    formatter.number(90.12);
-    assert.strictEqual(spy.mock.calls.length, 1);
-
-    const localeFormatter = new FreshFormat({ locales: new Intl.Locale('en-US') });
-    localeFormatter.number(1);
-    new FreshFormat({ locales: new Intl.Locale('en-US') }).number(2);
+    const first = new FreshFormat({ locales: new Intl.Locale('en-US') });
+    const second = new FreshFormat({ locales: new Intl.Locale('en-US') });
+    assert.strictEqual(first.number(12.34), '12.34');
+    assert.strictEqual(second.number(56.78), '56.78');
+    assert.strictEqual(new FreshFormat({ locales: new Intl.Locale('ar-EG') }).number(123), '١٢٣');
     assert.strictEqual(spy.mock.calls.length, 2);
 });

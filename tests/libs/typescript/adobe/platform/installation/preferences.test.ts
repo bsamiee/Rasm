@@ -6,25 +6,30 @@ import { Effect, FileSystem, Option, Path } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WRITTEN = ['Adobe Illustrator 31.1.0 Beta Settings/en_US/.runConfig', 'Adobe Illustrator 31.0.0 Settings/en_US/.runConfig'] as const;
+const RELEASE = 'Adobe Sketch [Lab] 31.0 Settings/en_US/Beta/.runConfig';
+const BETA = 'Adobe Sketch [Lab] 31.1 Beta Settings/en_US/Beta/.runConfig';
+const BUNDLE_BETA = 'Adobe Paint [Lab] (Beta) 31.1 Beta Settings/en_US/Beta/.runConfig';
+const WRITTEN = [RELEASE, BETA, BUNDLE_BETA, 'Adobe Sketch L 31.0 Settings/en_US/Beta/.runConfig'];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('PreferencesFolder.files', () => {
+describe('PreferencesFolder.findFiles', () => {
     it.effect.each([
-        { form: 'Beta build in Beta settings folder of its bundle name', bundle: 'Adobe Illustrator (Beta)/Adobe Illustrator.app', channel: 'beta', expected: [WRITTEN[0]] },
-        { form: 'release build in release settings folder sharing its bundle name', bundle: 'Adobe Illustrator 2027/Adobe Illustrator.app', channel: 'release', expected: [WRITTEN[1]] },
-        { form: 'no file for another bundle name', bundle: 'Adobe After Effects (Beta)/Adobe After Effects (Beta).app', channel: 'beta', expected: [] },
-    ] as const)(
-        'finds $form',
+        { bundle: 'Adobe Sketch [Lab]', channel: Option.some('beta' as const), expected: [BETA] },
+        { bundle: 'Adobe Sketch [Lab]', channel: Option.some('release' as const), expected: [RELEASE] },
+        { bundle: 'Adobe Sketch [Lab]', channel: Option.none(), expected: [RELEASE] },
+        { bundle: 'Adobe Paint [Lab] (Beta)', channel: Option.none(), expected: [BUNDLE_BETA] },
+        { bundle: 'Adobe Drawing', channel: Option.some('beta' as const), expected: [] },
+    ])(
+        'finds settings under $bundle for $channel without treating a nested Beta as a channel',
         Effect.fnUntraced(function* ({ bundle, channel, expected }) {
             const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const folder = yield* files.makeTempDirectoryScoped();
             yield* Effect.forEach(WRITTEN, (file) => Effect.andThen(files.makeDirectory(path.dirname(path.join(folder, file)), { recursive: true }), files.writeFileString(path.join(folder, file), '{}')), { discard: true });
-            const listed = yield* Effect.provideService(PreferencesFolder.findFiles({ url: pathToFileURL(`/Applications/${bundle}/`), channel: Option.some(channel) }, '*/.runConfig'), PreferencesFolder, folder);
+            const listed = yield* Effect.provideService(PreferencesFolder.findFiles({ url: pathToFileURL(`/Applications/${bundle}.app/`), channel }, '**/.runConfig'), PreferencesFolder, folder);
             assert.deepStrictEqual(
                 listed.map((file) => path.relative(folder, file)),
-                [...expected],
+                expected,
             );
         }, Effect.provide(layer)),
     );

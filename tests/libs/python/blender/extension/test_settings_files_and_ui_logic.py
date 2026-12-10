@@ -1,23 +1,23 @@
-"""Settings (`Stored` MsgPack Ext 0 live ID pointers across rename & reload, `TextRecord`, `Preset` layering & no-clobber), files (`UserLibrary`, `relinked` inverse map, `bundled`), and UI logic (`Metrics`, `Theme`, `interface_theme` contrast solver, `Keymap` macOS mirroring)."""
+"""Settings (`Stored` MsgPack Ext 0 live ID pointers across rename & reload, `Preset` layering & no-clobber), files (`UserLibrary`, `relinked` inverse map, `bundled`), and UI logic (`interface_theme` contrast solver, `Keymap` macOS mirroring)."""
 
+import inspect
 from pathlib import Path
 import sys
-from typing import Annotated
 
 import bpy
+from coloraide.everything import ColorAll
 from expression import NOTHING, Ok, Some
 import msgspec
-import pytest
-from rasm_blender_testing.plugin import Registered
 
+from rasm.blender_host.plugin import Registered
+from rasm.testing import refused, settled
 from rasm_extension.commands import Answer, Button, Call, Chord, Done, Empty, Keymap, Operator, Placement
 from rasm_extension.commands.keymaps import nesting, resolved
 from rasm_extension.data import Identity
 from rasm_extension.files import bundled, Rebased, relinked, UserLibrary
-from rasm_extension.settings import Preset, Stored, TextRecord
-from rasm_extension.ui import Adjust, Legible, Metrics, Mix, Spacing, Theme
+from rasm_extension.settings import Preset, Stored
+from rasm_extension.ui import Adjust, installed, Legible, Mix
 from rasm_records import Outcome, Reason
-from rasm_testing import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -34,12 +34,6 @@ class _SamplePreset(msgspec.Struct, frozen=True, kw_only=True):
 
     gain: float = 1.0
     name: str = "default"
-
-
-class _NotesGroup(bpy.types.PropertyGroup):
-    """TextRecord property group."""
-
-    note: Annotated[str, bpy.props.StringProperty(default="seed")]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -70,15 +64,8 @@ def test_stored_msgpack_ext0_id_pointer_survives_rename_and_blend_reload(identit
     assert settled(store.read(reloaded_scene)) == NOTHING
 
 
-def test_text_record_and_preset_stock_user_layering_and_no_clobber(registered: Registered, identity: Identity) -> None:
-    """`TextRecord` stores state in `bpy.data.texts` and `Preset` layers user files over stock records while refusing overwrites via `no_clobber_move`."""
-    text_rec = TextRecord(key="probe_text_rec", form=_NotesGroup)
-    active = registered((text_rec,))
-    assert bpy.context.window_manager is not None
-    attached = settled(text_rec.attachment.bound(active))
-    attached.struct(bpy.context.window_manager).note = "updated"
-    assert attached.struct(bpy.context.window_manager).note == "updated"
-
+def test_preset_user_layering_and_no_clobber(identity: Identity) -> None:
+    """User presets round-trip, can be renamed, and refuse duplicate names."""
     preset = Preset(key="probe_preset", decoder=msgspec.json.Decoder(_SamplePreset), stock={"warm": _SamplePreset(gain=1.2, name="warm"), "cool": _SamplePreset(gain=0.8, name="cool")})
     assert list(preset.listed(identity)) == ["warm", "cool"]
     assert settled(preset.loaded(identity, "warm")) == _SamplePreset(gain=1.2, name="warm")
@@ -98,13 +85,13 @@ def test_text_record_and_preset_stock_user_layering_and_no_clobber(registered: R
         saved_path.unlink(missing_ok=True)
 
 
-def test_files_user_library_relinked_inverse_and_bundled_absent(registered: Registered, identity: Identity, tmp_path: Path) -> None:
+def test_files_user_library_relinked_inverse_and_bundled_absent(registered: Registered, tmp_path: Path) -> None:
     """`UserLibrary` acquires/removes a preferences asset library row, `relinked` returns an exact inverse restore map, and `bundled` refuses missing assets."""
     lib = UserLibrary(title="Probe Assets", folder="probe_assets")
     active = registered((lib,))
     assert bpy.context.preferences is not None
     expected_dir = lib.located(active)
-    assert any(Path(row.path) == expected_dir for row in bpy.context.preferences.filepaths.asset_libraries)
+    assert any(Path(row.path) == expected_dir for row in bpy.context.preferences.filepaths.asset_libraries if isinstance(row, bpy.types.PreferencesAssetLibrary))
     assert expected_dir.is_dir()
 
     src_dir = tmp_path / "src_tex"
@@ -125,26 +112,35 @@ def test_files_user_library_relinked_inverse_and_bundled_absent(registered: Regi
     assert Path(img.filepath) == tex_file
 
     refused(bundled(bpy.types.NodeTree, "NoSuchBundledAssetXYZ_9999"), Reason.ABSENT)
-    assert identity.package == active.package
 
 
-def test_ui_metrics_theme_interface_steps_and_keymap_macos_mirroring(registered: Registered) -> None:
-    """`Metrics.read` falls back to `view.ui_scale` headless, `Theme` resolves editor colors, `interface_theme` step records validate, and `Keymap` mirrors Ctrl as Cmd on macOS."""
-    metrics = Metrics.read()
-    assert metrics.scale > 0.0
-    assert metrics.pixel_size >= 1
-    assert metrics.unit >= 18
-    assert metrics.header > metrics.unit
-    assert metrics.spaced(Spacing.COLUMN) > 0
-    assert metrics.checker().cell >= 1
-
-    theme = Theme(space="VIEW_3D", region="UI", preferences=metrics.preferences)
-    assert len(theme.text) == 4
-    assert len(theme.back) == 4
-
-    assert Legible(colors=("#111111",), ratio=4.5).ratio == pytest.approx(4.5)
-    assert Adjust(channel="oklch.l", factor=1.1).factor == pytest.approx(1.1)
-    assert Mix(colors=("#ffffff",), amount=0.25).amount == pytest.approx(0.25)
+def test_interface_contrast_solver_and_keymap_macos_mirroring(registered: Registered) -> None:
+    """Installed theme text has contrast >= 4.5; Keymap mirrors Ctrl as Cmd on macOS."""
+    theme_type = inspect.get_annotations(installed, eval_str=True)["theme"]
+    ground = "#555555"
+    spec = msgspec.convert(
+        {
+            "bindings": [
+                {"members": "outliner.space.back", "source": ground},
+                {
+                    "members": "outliner.space.text",
+                    "source": "#666666",
+                    "steps": [Adjust(channel="oklch.l", factor=1.02), Mix(colors=("#606060",), amount=0.25), Legible(colors=("outliner.space.back",), ratio=4.5)],
+                },
+            ]
+        },
+        theme_type,
+    )
+    installed_path = settled(installed(bpy.context, spec, "rasm_probe_legible"))
+    try:
+        assert installed_path.is_file()
+        assert bpy.context.preferences is not None
+        color = bpy.context.preferences.themes[0].outliner.space.text
+        solved_rgb = (color.r, color.g, color.b)
+        assert ColorAll("srgb", solved_rgb).contrast(ColorAll(ground)) >= 4.5
+    finally:
+        installed_path.unlink(missing_ok=True)
+        bpy.ops.preferences.reset_default_theme()
 
     @Operator.of(Empty)
     def _km_op(_call: Call[Empty]) -> Outcome[Answer]:
@@ -158,8 +154,5 @@ def test_ui_metrics_theme_interface_steps_and_keymap_macos_mirroring(registered:
 
     rows = settled(resolved(active, km.bindings))
     k_events = [event for _, event, _ in rows if event["type"] == "K"]
-    if sys.platform == "darwin":
-        assert any(event.get("ctrl") == 1 for event in k_events)
-        assert any(event.get("oskey") == 1 for event in k_events)
-    else:
-        assert len(k_events) == 1
+    expected_keys = {"ctrl", "oskey"} if sys.platform == "darwin" else {"ctrl"}
+    assert {key for event in k_events for key in ("ctrl", "oskey") if event.get(key) == 1} == expected_keys

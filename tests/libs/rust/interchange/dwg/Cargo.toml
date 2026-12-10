@@ -25,8 +25,8 @@ parlance             = { workspace = true }
 proptest             = { workspace = true }
 rasm-drawing         = { workspace = true }
 rasm-dwg             = { workspace = true }
-rasm-testing         = { workspace = true }
 rstest               = { workspace = true }
+stacksafe            = { workspace = true }
 strict-num           = { workspace = true }
 thiserror            = { workspace = true }
 typed_floats         = { workspace = true }

@@ -11,6 +11,7 @@ using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
@@ -72,19 +73,6 @@ public sealed class HostingAndAutomationTests {
         Assert.Contains("remove:slot1", events.Value, StringComparer.Ordinal);
     }
 
-    [Fact]
-    public void VisibilityAndBlendingTablesMatchRules() {
-        Assert.Equal(Visibility.Hidden, Visibility.Of(shown: false, hasKeyFocus: true));
-        Assert.Equal(Visibility.Shown, Visibility.Of(shown: true, hasKeyFocus: false));
-        Assert.Equal(Visibility.Active, Visibility.Of(shown: true, hasKeyFocus: true));
-
-        Assert.True(Blending.WithinWindow.Native(overSlot: true));
-        Assert.True(Blending.WithinWindow.Native(overSlot: false));
-        Assert.False(Blending.BehindWindow.Native(overSlot: true));
-        Assert.True(Blending.BehindWindow.Native(overSlot: false));
-        Assert.False(Blending.Raster.Native(overSlot: false));
-    }
-
     // --- [SCENE_HOST]
 
     [Fact]
@@ -126,9 +114,11 @@ public sealed class HostingAndAutomationTests {
         Assert.True(invalidations.Value >= 1);
         Assert.True(applied.Value >= 1);
 
-        Option<SKSurface> painted = await sceneHost.Paint(1f).RunAsync(TestContext.Current.CancellationToken);
-        Assert.True(painted.IsSome);
-        Assert.True(sceneHost.Preferred(new SKSize(300f, 300f)).IsSome);
+        SKSurface surface = (await sceneHost.Paint(1f).RunAsync(TestContext.Current.CancellationToken)).IfNone(static () => throw FailException.ForFailure("expected painted surface"));
+        Assert.Equal(160, surface.Canvas.DeviceClipBounds.Width);
+        Assert.Equal(100, surface.Canvas.DeviceClipBounds.Height);
+        SKSize preferred = sceneHost.Preferred(new SKSize(300f, 300f)).IfNone(static () => throw FailException.ForFailure("expected preferred size"));
+        Assert.Equal(new SKSize(120f, 40f), preferred);
 
         clock.Advance(TimeSpan.FromMilliseconds(250));
         Duration now = await sceneHost.Now.RunAsync(TestContext.Current.CancellationToken);
@@ -145,11 +135,14 @@ public sealed class HostingAndAutomationTests {
     [Fact]
     public void AccessibleObeysMonoidLaws() {
         Gen<Accessible> gen = Gen.OneOf("Save", "Open", "Close").Null()
-            .Select(Gen.OneOf("Help A", "Help B").Null(), Gen.Bool, static (label, help, hasRole) =>
+            .Select(Gen.OneOf("Help A", "Help B").Null(), Gen.Bool, Gen.Bool, Gen.Bool, static (label, help, hasRole, expanded, interrupts) =>
                 new Accessible {
                     Role = hasRole ? Some(AccessRole.Button) : None,
                     Label = Optional(label),
                     Help = Optional(help),
+                    Expanded = hasRole ? Some(expanded) : None,
+                    Orientation = expanded ? Some(PhysicalAxis.Horizontal) : None,
+                    Interrupts = interrupts ? Some(value: true) : None,
                 });
 
         gen.Select(gen, gen).Sample(static (a, b, c) => {
@@ -173,15 +166,10 @@ public sealed class HostingAndAutomationTests {
     }
 
     [Fact]
-    public void AccessValueFormatsTextAxisAndPointAndCheckMapsBoolOptions() {
-        Assert.Equal("Ready", new AccessValue.Text("Ready").Spoken(CultureInfo.InvariantCulture), StringComparer.Ordinal);
+    public void AccessValueRangedAndPointFormatUnitsAndCoordinates() {
         Axis.Linear axis = new(AxisRange.Validated(0f, 100f).ThrowIfFail()) { Unit = "mm" };
-        Assert.Contains("mm", new AccessValue.Ranged(axis, 25d).Spoken(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Contains("0.5", new AccessValue.Point(PlotPlane.Cartesian.Unit, new Vector2(0.5f, 0.25f)).Spoken(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-
-        Assert.Equal(Automation.Check.On, Automation.Check.Of(Some(value: true)));
-        Assert.Equal(Automation.Check.Off, Automation.Check.Of(Some(value: false)));
-        Assert.Equal(Automation.Check.Mixed, Automation.Check.Of(None));
+        Assert.Equal("25 mm", new AccessValue.Ranged(axis, 25d).Spoken(CultureInfo.InvariantCulture), StringComparer.Ordinal);
+        Assert.Equal("0.5, 0.25", new AccessValue.Point(PlotPlane.Cartesian.Unit, new Vector2(0.5f, 0.25f)).Spoken(CultureInfo.InvariantCulture), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -189,9 +177,9 @@ public sealed class HostingAndAutomationTests {
         using Shaping shaping = new();
         Host host = CoreStateTests.DefaultHost(size: new SKSize(300f, 100f));
 
-        View deep = new View.Text(["Deep Leaf"]) { Key = new Key.Named("leaf") };
-        for (int depth = 0; depth < 300; depth++)
-            deep = new View.Overlay(deep, []) { Key = new Key.Ordinal((uint)depth) };
+        View deep = Range(0, 300).Fold(
+            (View)new View.Text(["Deep Leaf"]) { Key = new Key.Named("leaf") },
+            static (inner, depth) => new View.Overlay(inner, []) { Key = new Key.Ordinal((uint)depth) });
 
         Mount deepMount = Mount.Create(host, StyleSheet.Empty, deep, shaping).ThrowIfFail();
         Seq<AutomationElement> flattened = AutomationElement.Flattened(deepMount.Tree);

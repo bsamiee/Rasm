@@ -1,9 +1,9 @@
-import Clocks
-import Concurrency
-import CustomDump
-import Foundation
-import TestSupport
-import Testing
+internal import Clocks
+internal import Concurrency
+internal import CustomDump
+internal import Foundation
+internal import TestSupport
+internal import Testing
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -57,7 +57,10 @@ struct RaceTests {
     @Test(arguments: [Result<Int, Refusal>.success(1), .failure(Refusal(field: "host"))])
     func answersWithTheCallbackOutcomeBeforeTheTimeout(answered: Result<Int, Refusal>) async {
         let outcome = await Result { () async throws(Refusal) -> Int in
-            try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { answer in answer(answered) }
+            try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: TestClock<Duration>()) { answer in
+                answer(answered)
+                answer(.failure(Refusal(field: "duplicate")))
+            }
         }
         expectNoDifference(outcome, answered)
     }

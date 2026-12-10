@@ -1,4 +1,5 @@
-import Concurrency
+internal import Concurrency
+internal import Errors
 package import Subprocess
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -27,12 +28,16 @@ extension Configuration {
         _ spawn: @escaping @Sendable () async throws -> (status: TerminationStatus, standardError: String, value: Value),
     ) async throws(ProcessError) -> Value {
         let run: @Sendable () async throws(ProcessError) -> Value = { () async throws(ProcessError) in
-            let outcome = try await Result(catching: spawn).mapError { error in ProcessError(subject: subject, error) }.get()
-            guard !Task.isCancelled else { throw ProcessError(subject: subject, CancellationError()) }
-            guard outcome.status.isSuccess else {
-                throw ProcessError(subject: subject, reason: .exit(outcome.status, standardError: outcome.standardError))
+            do {
+                let outcome = try await spawn()
+                try Task.checkCancellation()
+                guard outcome.status.isSuccess else {
+                    throw ProcessError(subject: subject, reason: .exit(outcome.status, standardError: outcome.standardError))
+                }
+                return outcome.value
+            } catch {
+                throw ProcessError(subject: subject, error)
             }
-            return outcome.value
         }
         guard let timeout else { return try await run() }
         return try await Task.withTimeout(timeout, expired: ProcessError(subject: subject, reason: .timedOut(timeout)), clock: clock, run)

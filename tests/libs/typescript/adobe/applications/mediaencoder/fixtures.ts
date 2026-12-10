@@ -1,11 +1,16 @@
 import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
-import { Deferred, Effect, Function, Option } from 'effect';
-import { vi } from 'vitest';
+import { Specifier } from '@rasm/object-model/specifier';
+import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
+import { Deferred, Effect, Function, Option, Schema } from 'effect';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type ObservedEmitter = EventTarget & { readonly subscribeToEvent: (name: string) => boolean; readonly listenerCount: (name?: string) => number };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EVENTS = { status: 'RenderQueueStatusEvent', next: 'RenderNextJobEvent', created: 'RenderMediaInfoCreatedEvent', complete: 'RenderQueueEncodeCompleteEvent', watched: 'WatchFolderStatusEvent' } as const;
-const GROUP = { id: 'g1', getOutputCount: () => 1 } as const;
+const GROUP = { id: 'g1', getOutputCount: () => 1 };
 const JOB = '/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -25,59 +30,72 @@ class RenderJob {
         return this.#group;
     }
 }
-class Emitter extends EventTarget {
-    readonly #accepts: boolean;
-    readonly #added: (type: string) => void;
-
-    constructor(accepts: boolean, added: (type: string) => void) {
-        super();
-        this.#accepts = accepts;
-        this.#added = added;
-    }
-
-    subscribeToEvent(_name: string) {
-        return this.#accepts;
-    }
-
-    override addEventListener(...args: Parameters<EventTarget['addEventListener']>) {
-        super.addEventListener(...args);
-        this.#added(args[0]);
-    }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hosted = (accepts: boolean) => {
+const hosted = ({
+    accepts = true,
+    getJob,
+    categories,
+    items,
+    formats = ['H.264', 'QuickTime'],
+    presets,
+}: {
+    readonly accepts?: boolean | ((event: string) => boolean);
+    readonly getJob?: (id: string) => unknown;
+    readonly categories?: unknown;
+    readonly items?: unknown;
+    readonly formats?: unknown;
+    readonly presets?: (format: string) => unknown;
+} = {}) => {
     const job = new RenderJob('j1', GROUP);
-    const completing = Deferred.makeUnsafe<void>();
-    const added = vi.fn<(type: string) => void>((type) => {
-        Option.liftPredicate(type, (event) => event === EVENTS.complete).pipe(Option.match({ onNone: Function.constVoid, onSome: () => Deferred.doneUnsafe(completing, Effect.void) }));
+    const progressItem = { referenceId: 71, getProgressState: () => 'encoding' };
+    const category = { id: 'p2', getProgressItems: () => items ?? { length: 2, 0: { referenceId: 42, getProgressState: () => 'pending' }, 1: progressItem } };
+    const preset = { getID: () => 'pr2', getFormatName: () => 'QuickTime', getSummaryJSON: () => '{}' };
+    const queueReady = Deferred.makeUnsafe<void>();
+    const folderReady = Deferred.makeUnsafe<void>();
+    const queue: ObservedEmitter = UxpHostFixture.makeEmitter({
+        accepts,
+        onAdd: () => {
+            Option.liftPredicate(queue.listenerCount(), (count) => count === 4).pipe(Option.match({ onNone: Function.constVoid, onSome: () => Deferred.doneUnsafe(queueReady, Effect.void) }));
+        },
     });
-    const [queue, folder] = [new Emitter(accepts, added), new Emitter(accepts, added)];
+    const folder: ObservedEmitter = UxpHostFixture.makeEmitter({
+        accepts,
+        onAdd: () => {
+            Deferred.doneUnsafe(folderReady, Effect.void);
+        },
+    });
     const RenderQueue = Object.assign(() => undefined, {
         RENDER_QUEUE_STATUS_CHANGED: EVENTS.status,
         NEXT_JOB_ENCODING_EVENT: EVENTS.next,
         MEDIA_ITEM_CREATED_EVENT: EVENTS.created,
         ENCODE_COMPLETE_EVENT: EVENTS.complete,
         getInstance: () => queue,
-        getJob: (id: string) => (id === job.batchItemID ? job : null),
+        getJob: getJob ?? ((id: string) => (id === job.batchItemID ? job : null)),
         getJobGroup: (id: string) => (id === GROUP.id ? GROUP : null),
     });
     const WatchFolder = Object.assign(() => undefined, { WATCH_FOLDER_ENCODER_STATUS_CHANGED: EVENTS.watched, getInstance: () => folder });
-    const ProgressCategoryContainer = Object.assign(() => undefined, { getContainer: () => ({ getAllProgressCategories: () => [] }) });
-    const PresetManager = Object.assign(() => undefined, { getFormatNameList: () => [], getPresetsForFormat: () => [] });
+    const ProgressCategoryContainer = Object.assign(() => undefined, { getContainer: () => ({ getAllProgressCategories: () => categories ?? { length: 2, 0: { id: 'p1', getProgressItems: () => ({ length: 0 }) }, 1: category } }) });
+    const PresetManager = Object.assign(() => undefined, { getFormatNameList: () => formats, getPresetsForFormat: presets ?? ((format: string) => (format === 'QuickTime' ? [preset] : [{ getID: () => 'pr1', getFormatName: () => 'H.264', getSummaryJSON: () => '{}' }])) });
     const module = { RenderQueue, WatchFolder, ProgressCategoryContainer, PresetManager };
     return {
         queue,
-        added,
-        completing,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.sync(() => vi.stubGlobal('require', (id: string): unknown => (id === 'mediaencoder' ? module : undefined))).pipe(Effect.andThen(Effect.provide(effect, MediaEncoder.layer)), Effect.scoped),
+        folder,
+        ready: Effect.all([Deferred.await(queueReady), Deferred.await(folderReady)], { discard: true }),
+        group: GROUP,
+        job,
+        category,
+        progressItem,
+        preset,
+        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(MediaEncoder.layer), UxpHostFixture.withHostRequire({ mediaencoder: module })),
     };
 };
+const requested = Schema.decodeEffect(Specifier.FromString);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Fixture = { EVENTS, hosted, JOB };
+const Fixture = { hosted, JOB, requested };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

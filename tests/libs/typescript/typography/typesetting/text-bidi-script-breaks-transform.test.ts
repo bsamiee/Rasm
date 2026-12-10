@@ -1,16 +1,25 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { assert, describe, it } from '@effect/vitest';
+import { Paragraph } from '@rasm/typography/composition/paragraph';
+import { Face } from '@rasm/typography/font/face';
+import { FontStack } from '@rasm/typography/font/stack';
 import { CharacterStyle } from '@rasm/typography/style/character';
+import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Breaks } from '@rasm/typography/text/breaks';
-import { CharacterClass } from '@rasm/typography/text/character-class';
 import { Direction } from '@rasm/typography/text/direction';
-import { Joining } from '@rasm/typography/text/joining';
 import { ScriptRun } from '@rasm/typography/text/script';
 import { Span } from '@rasm/typography/text/span';
-import { TextTransform } from '@rasm/typography/text/transform';
 import { Words } from '@rasm/typography/text/words';
-import { Array, Effect, Option, Result, Schema, Struct } from 'effect';
-import { JoiningType } from 'icu';
+import { Array, Effect, Function, Layer, Option, Order, Result, Schema, Struct } from 'effect';
+import { Digest } from 'effect/crypto';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const REQUIRE = createRequire(import.meta.url);
+const INTER_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
+const FACE_LAYER = Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -21,13 +30,11 @@ describe('@rasm/typography BidiInfo, Direction, and Span', () => {
         assert.strictEqual(BidiInfo.base('\u{2068}مرحبا\u{2069} hello'), 'LTR');
         assert.strictEqual(BidiInfo.base('12345'), 'LTR');
 
-        const mixed = BidiInfo.of('abc مرحبا   ', Option.some('LTR'));
+        const mixed = BidiInfo.of('abc مرحبا   عالم abc', Option.some('LTR'));
         assert.strictEqual(mixed.base(), 'LTR');
         assert.strictEqual(mixed.baseLevel(), 0);
-        const lineLevels = mixed.line(Span.of(mixed.text));
-        assert.strictEqual(lineLevels.at(-1), 0);
-        assert.strictEqual(lineLevels.at(-2), 0);
-        assert.strictEqual(lineLevels.at(-3), 0);
+        assert.deepStrictEqual(mixed.levels.slice(9, 12), [1, 1, 1]);
+        assert.deepStrictEqual(mixed.line(Span.make({ start: 0, end: 12 })).slice(-3), [0, 0, 0]);
 
         const overridden = BidiInfo.of('abcd', Option.some('LTR'), [{ span: Span.make({ start: 1, end: 3 }), direction: 'RTL' }]);
         assert.strictEqual(overridden.directionAt(0), 'LTR');
@@ -44,8 +51,10 @@ describe('@rasm/typography BidiInfo, Direction, and Span', () => {
 
         const multiParagraph = BidiInfo.of('hello\u{2029}مرحبا', Option.none());
         assert.strictEqual(multiParagraph.paragraphs.length, 2);
-        assert.strictEqual(Direction.ofLevel(multiParagraph.paragraphs[0].level), 'LTR');
-        assert.strictEqual(Direction.ofLevel(multiParagraph.paragraphs[1]?.level ?? 0), 'RTL');
+        const [firstParagraph, secondParagraph] = multiParagraph.paragraphs;
+        assert.isDefined(secondParagraph);
+        assert.strictEqual(Direction.ofLevel(firstParagraph.level), 'LTR');
+        assert.strictEqual(Direction.ofLevel(secondParagraph.level), 'RTL');
     });
 
     it.prop(
@@ -56,10 +65,7 @@ describe('@rasm/typography BidiInfo, Direction, and Span', () => {
             const visual = info.visual(Span.of(text));
             assert.strictEqual(info.levels.length, text.length);
             assert.strictEqual(visual.length, text.length);
-            assert.deepStrictEqual(
-                visual.toSorted((a, b) => a - b),
-                Array.range(0, text.length - 1),
-            );
+            assert.deepStrictEqual(Array.sort(visual, Order.Number), Array.makeBy(text.length, Function.identity));
         },
         { arbitrary: { seed: 4301 } },
     );
@@ -77,19 +83,20 @@ describe('@rasm/typography BidiInfo, Direction, and Span', () => {
                 { text: 'gh', tag: 2, start: 6, end: 8 },
             ],
         );
-        const a = Span.make({ start: 1, end: 5 });
-        const b = Span.make({ start: 3, end: 9 });
-        assert.deepStrictEqual(Span.hull([a, b]), Span.make({ start: 1, end: 9 }));
-        assert.deepStrictEqual(Option.getOrUndefined(a.intersection(b)), Span.make({ start: 3, end: 5 }));
+        const first = Span.make({ start: 1, end: 5 });
+        const second = Span.make({ start: 3, end: 9 });
+        assert.deepStrictEqual(Span.hull([first, second]), Span.make({ start: 1, end: 9 }));
+        assert.deepStrictEqual(Option.getOrUndefined(first.intersection(second)), Span.make({ start: 3, end: 5 }));
         assert.isTrue(Option.isNone(Span.make({ start: 0, end: 2 }).intersection(Span.make({ start: 2, end: 4 }))));
     });
 });
 
-describe('@rasm/typography ScriptRun, Joining, Words, Breaks, CharacterClass, and TextTransform', () => {
-    it('partitions UAX #24 script runs with paired bracket inheritance, 32-depth cap, and spacing categories', () => {
-        const runs = ScriptRun.of('Hello (مرحبا) 東京 ภาษาไทย');
+describe('@rasm/typography ScriptRun, Words, Breaks, and locale text transforms', () => {
+    it('partitions UAX #24 script runs with paired bracket inheritance and spacing categories', () => {
+        const sample = 'Hello (مرحبا) 東京 ภาษาไทย';
+        const runs = ScriptRun.of(sample);
         assert.deepStrictEqual(
-            runs.map(({ code, spacing, span }) => ({ code, spacing, text: span.slice('Hello (مرحبا) 東京 ภาษาไทย') })),
+            runs.map(({ code, spacing, span }) => ({ code, spacing, text: span.slice(sample) })),
             [
                 { code: 'Latn', spacing: 'other', text: 'Hello (' },
                 { code: 'Arab', spacing: 'cursive', text: 'مرحبا' },
@@ -98,24 +105,6 @@ describe('@rasm/typography ScriptRun, Joining, Words, Breaks, CharacterClass, an
                 { code: 'Thai', spacing: 'clustered', text: 'ภาษาไทย' },
             ],
         );
-
-        const deep = `${'('.repeat(40)}مرحبا${')'.repeat(40)}`;
-        const deepRuns = ScriptRun.of(deep);
-        assert.strictEqual(deepRuns.map((run) => run.span.length).reduce((sum, n) => sum + n, 0), deep.length);
-    });
-
-    it('detects cursive joins across transparent marks, splits on right-joining Alif, and resolves script extenders', () => {
-        const word = 'سَلام';
-        const joins = Joining.joins(word, Span.of(word));
-        assert.deepStrictEqual(
-            joins.map((span) => span.slice(word)),
-            ['سَلا', 'م'],
-        );
-        assert.strictEqual(Option.getOrUndefined(Joining.extender('Arab')), 0x06_40);
-        assert.isTrue(Option.isNone(Joining.extender('Latn')));
-        assert.isTrue(Result.isSuccess(Schema.decodeResult(Joining.Group)('Seen')));
-        assert.isTrue(Result.isFailure(Schema.decodeResult(Joining.Group)('NotAGroup')));
-        assert.isAbove(Joining.letters(JoiningType.DualJoining).length, 20);
     });
 
     it.effect(
@@ -127,7 +116,10 @@ describe('@rasm/typography ScriptRun, Joining, Words, Breaks, CharacterClass, an
             assert.isTrue(Option.isSome(thaiDict));
 
             const thaiWords = Words.of('ภาษาไทยง่ายนิดเดียว', [{ span: Span.of('ภาษาไทยง่ายนิดเดียว'), language: Option.some('th') }], thaiDict);
-            assert.isAbove(thaiWords.words.length, 2);
+            assert.deepStrictEqual(
+                thaiWords.words.map(({ span }) => span.slice(thaiWords.text)),
+                ['ภาษา', 'ไทย', 'ง่าย', 'นิด', 'เดียว'],
+            );
 
             const softText = 'hy\u{AD}phen';
             const noneBreaks = yield* Breaks.of(softText, { lineBreak: { strictness: 'Normal', words: 'Normal' }, hyphens: 'none' }, [{ span: Span.of(softText), language: Option.some('en') }]);
@@ -139,46 +131,67 @@ describe('@rasm/typography ScriptRun, Joining, Words, Breaks, CharacterClass, an
             const autoBreaks = yield* Breaks.of(autoText, { lineBreak: { strictness: 'Normal', words: 'Normal' }, hyphens: 'auto' }, [{ span: Span.of(autoText), language: Option.some('fr') }]);
             const hyphenOffsets = autoBreaks.breaks.filter(Breaks.Break.$is('Hyphenation')).map(Struct.get('offset'));
             assert.isAbove(hyphenOffsets.length, 0);
-            assert.isTrue(hyphenOffsets.every((at) => at > 0 && at < autoText.length && autoText.charCodeAt(at) !== 0x03_01));
+            const nfc = autoText.normalize('NFC');
+            const normalized = yield* Breaks.of(nfc, { lineBreak: { strictness: 'Normal', words: 'Normal' }, hyphens: 'auto' }, [{ span: Span.of(nfc), language: Option.some('fr') }]);
+            const normalizedOffsets = normalized.breaks.filter(Breaks.Break.$is('Hyphenation')).map(Struct.get('offset'));
+            assert.deepStrictEqual(
+                hyphenOffsets,
+                normalizedOffsets.map((at) => (at <= 4 ? at : at + 1)),
+            );
         }),
     );
 
-    it('classifies CJK and Latin CharacterClass values including enclosing marks and ink-based reclassification', () => {
-        assert.strictEqual(CharacterClass.of('\u{3000}'), 'ideographic-space');
-        assert.strictEqual(CharacterClass.of('\u{30FB}'), 'middle-dot');
-        assert.strictEqual(CharacterClass.of('\u{FF1A}'), 'colon');
-        assert.strictEqual(CharacterClass.of('\u{3002}'), 'dot');
-        assert.strictEqual(CharacterClass.of('「'), 'opening');
-        assert.strictEqual(CharacterClass.of('」'), 'closing');
-        assert.strictEqual(CharacterClass.of('漢'), 'ideograph');
-        assert.strictEqual(CharacterClass.of('A'), 'letter');
-        assert.strictEqual(CharacterClass.of('7'), 'numeral');
-        assert.strictEqual(CharacterClass.of('A\u{20DD}'), 'other');
-        assert.strictEqual(CharacterClass.of('「', { ink: Option.some({ advance: 1000, left: 100, right: 400 }) }), 'narrow-opening');
-        assert.strictEqual(CharacterClass.of('「', { ink: Option.some({ advance: 1000, left: 600, right: 900 }) }), 'opening');
+    it.each([
+        { fullWidth: true, fullSizeKana: false },
+        { fullWidth: false, fullSizeKana: true },
+    ])('rejects either width or kana transform combined with math-auto (%j)', (transform) => {
+        const decode = Schema.decodeUnknownResult(CharacterStyle.fields.transform);
+        assert.isTrue(Result.isSuccess(decode({ case: 'uppercase', ...transform })));
+        assert.isTrue(Result.isSuccess(decode({ case: 'math-auto', fullWidth: false, fullSizeKana: false })));
+        assert.isTrue(Result.isFailure(decode({ case: 'math-auto', ...transform })));
     });
 
-    it('transforms text across Turkish, Greek, German, Dutch, fullWidth, fullSizeKana, and math-auto while maintaining source offsets', () => {
-        const cases = [
-            { text: 'i', language: 'tr', transform: { case: 'uppercase' as const, fullWidth: false, fullSizeKana: false }, expected: '\u{0130}' },
-            { text: 'ΟΔΟΣ', language: 'el', transform: { case: 'lowercase' as const, fullWidth: false, fullSizeKana: false }, expected: 'οδος' },
-            { text: 'straße', language: 'de', transform: { case: 'uppercase' as const, fullWidth: false, fullSizeKana: false }, expected: 'STRASSE' },
-            { text: 'ijssel', language: 'nl', transform: { case: 'capitalize' as const, fullWidth: false, fullSizeKana: false }, expected: 'IJssel' },
-            { text: 'x', language: 'en', transform: { case: 'math-auto' as const, fullWidth: false, fullSizeKana: false }, expected: '\u{1D465}' },
-            { text: 'ab', language: 'ja', transform: { case: 'none' as const, fullWidth: true, fullSizeKana: false }, expected: 'ａｂ' },
-            { text: 'ぁぃ', language: 'ja', transform: { case: 'none' as const, fullWidth: false, fullSizeKana: true }, expected: 'あい' },
-        ] as const;
-        cases.forEach(({ text, language, transform, expected }) => {
-            const transformed = TextTransform.of(text, [{ span: Span.of(text), style: { transform, language: Option.some(language) } }]);
-            assert.strictEqual(transformed.text, expected);
-            assert.strictEqual(transformed.offset(0), 0);
-            assert.strictEqual(transformed.offset(text.length), expected.length);
-        });
+    it.layer(FACE_LAYER, { excludeTestServices: true })('text transforms via Paragraph.of', (methods) => {
+        methods.effect.each([
+            { label: 'Turkish uppercase i', text: 'i', language: 'tr', transform: { case: 'uppercase' as const, fullWidth: false, fullSizeKana: false }, expected: '\u{0130}' },
+            { label: 'Greek final sigma', text: 'ΟΔΟΣ', language: 'el', transform: { case: 'lowercase' as const, fullWidth: false, fullSizeKana: false }, expected: 'οδος' },
+            { label: 'German eszett expansion', text: 'straße!', language: 'de', transform: { case: 'uppercase' as const, fullWidth: false, fullSizeKana: false }, expected: 'STRASSE!' },
+            { label: 'Dutch IJ digraph capitalize', text: 'ijssel', language: 'nl', transform: { case: 'capitalize' as const, fullWidth: false, fullSizeKana: false }, expected: 'IJssel' },
+            { label: 'math-auto italic x', text: 'x', language: 'en', transform: { case: 'math-auto' as const, fullWidth: false, fullSizeKana: false }, expected: '\u{1D465}' },
+            { label: 'full-width ASCII', text: 'ab', language: 'ja', transform: { case: 'none' as const, fullWidth: true, fullSizeKana: false }, expected: 'ａｂ' },
+            { label: 'full-size Kana', text: 'ぁぃ', language: 'ja', transform: { case: 'none' as const, fullWidth: false, fullSizeKana: true }, expected: 'あい' },
+        ] as const)(
+            'transforms $label and maintains source offsets',
+            Effect.fnUntraced(function* ({ text, language, transform, expected }) {
+                const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+                const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [
+                    Paragraph.Styled.Text({
+                        span: Span.of(text),
+                        style: CharacterStyle.make({ language: Option.some(language), transform }),
+                        font: FontStack.of([inter]),
+                    }),
+                ]);
+                assert.strictEqual(paragraph.text, expected);
+                assert.strictEqual(paragraph.offset(0), 0);
+                assert.strictEqual(paragraph.offset(text.length), expected.length);
+            }),
+        );
 
-        const expanded = TextTransform.of('straße!', [{ span: Span.of('straße!'), style: { transform: { case: 'uppercase', fullWidth: false, fullSizeKana: false }, language: Option.some('de') } }]);
-        assert.strictEqual(expanded.text, 'STRASSE!');
-        assert.strictEqual(expanded.offset(5), 6);
-        assert.strictEqual(expanded.offset(6), 7);
-        assert.isTrue(Result.isFailure(Schema.decodeUnknownResult(CharacterStyle)({ transform: { case: 'math-auto', fullWidth: true, fullSizeKana: false } })));
+        methods.effect(
+            'shifts post-expansion source offsets accurately for German eszett',
+            Effect.fnUntraced(function* () {
+                const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+                const paragraph = yield* Paragraph.of('straße!', ParagraphStyle.make({}), [
+                    Paragraph.Styled.Text({
+                        span: Span.of('straße!'),
+                        style: CharacterStyle.make({ language: Option.some('de'), transform: { case: 'uppercase', fullWidth: false, fullSizeKana: false } }),
+                        font: FontStack.of([inter]),
+                    }),
+                ]);
+                assert.strictEqual(paragraph.text, 'STRASSE!');
+                assert.strictEqual(paragraph.offset(5), 6);
+                assert.strictEqual(paragraph.offset(6), 7);
+            }),
+        );
     });
 });

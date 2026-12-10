@@ -75,14 +75,14 @@ extension AXMenuItemModifiers {
 extension NSAccessibility.Attribute {
     // --- [PRIVATE_SPI]
 
-    public static var contentSize: Self { Self(rawValue: rasm_ax_attribute_content_size_get() as String) }
-    public static var enhancedUserInterface: Self { Self(rawValue: rasm_ax_attribute_enhanced_user_interface_get() as String) }
-    public static var fullScreen: Self { Self(rawValue: rasm_ax_attribute_full_screen_get() as String) }
-    public static var preferredLanguage: Self { Self(rawValue: rasm_ax_attribute_preferred_language_get() as String) }
-    public static var sections: Self { Self(rawValue: rasm_ax_attribute_sections_get() as String) }
-    public static var supportsEventProcessedNotification: Self { Self(rawValue: rasm_ax_attribute_supports_event_processed_notification_get() as String) }
-    public static var supportsMainThreadIdleNotification: Self { Self(rawValue: rasm_ax_attribute_supports_main_thread_idle_notification_get() as String) }
-    public static var userInputLabels: Self { Self(rawValue: rasm_ax_attribute_user_input_labels_get() as String) }
+    public static var contentSize: Self { Self(rawValue: accessibilitySymbol(.attributeContentSize)) }
+    public static var enhancedUserInterface: Self { Self(rawValue: accessibilitySymbol(.attributeEnhancedUserInterface)) }
+    public static var fullScreen: Self { Self(rawValue: accessibilitySymbol(.attributeFullScreen)) }
+    public static var preferredLanguage: Self { Self(rawValue: accessibilitySymbol(.attributePreferredLanguage)) }
+    public static var sections: Self { Self(rawValue: accessibilitySymbol(.attributeSections)) }
+    public static var supportsEventProcessedNotification: Self { Self(rawValue: accessibilitySymbol(.attributeSupportsEventProcessedNotification)) }
+    public static var supportsMainThreadIdleNotification: Self { Self(rawValue: accessibilitySymbol(.attributeSupportsMainThreadIdleNotification)) }
+    public static var userInputLabels: Self { Self(rawValue: accessibilitySymbol(.attributeUserInputLabels)) }
 
     // --- [PUBLIC_ATTRIBUTES]
 
@@ -117,7 +117,7 @@ extension NSAccessibility.Role {
 }
 
 extension NSAccessibility.Subrole {
-    public static var segment: Self { Self(rawValue: rasm_ax_subrole_segment_get() as String) }
+    public static var segment: Self { Self(rawValue: accessibilitySymbol(.subroleSegment)) }
     public static let applicationAlertDialog = Self(rawValue: kAXApplicationAlertDialogSubrole)
     public static let applicationDialog = Self(rawValue: kAXApplicationDialogSubrole)
 }
@@ -125,11 +125,11 @@ extension NSAccessibility.Subrole {
 extension NSAccessibility.Notification {
     // --- [PRIVATE_SPI]
 
-    public static var eventProcessed: Self { Self(rawValue: rasm_ax_notification_event_processed_get() as String) }
-    public static var focusedTabChanged: Self { Self(rawValue: rasm_ax_notification_focused_tab_changed_get() as String) }
-    public static var mainThreadIdle: Self { Self(rawValue: rasm_ax_notification_main_thread_idle_get() as String) }
-    public static var remoteApplicationElementsAdded: Self { Self(rawValue: rasm_ax_notification_remote_application_elements_added_get() as String) }
-    public static var remoteApplicationElementsRemoved: Self { Self(rawValue: rasm_ax_notification_remote_application_elements_removed_get() as String) }
+    public static var eventProcessed: Self { Self(rawValue: accessibilitySymbol(.notificationEventProcessed)) }
+    public static var focusedTabChanged: Self { Self(rawValue: accessibilitySymbol(.notificationFocusedTabChanged)) }
+    public static var mainThreadIdle: Self { Self(rawValue: accessibilitySymbol(.notificationMainThreadIdle)) }
+    public static var remoteApplicationElementsAdded: Self { Self(rawValue: accessibilitySymbol(.notificationRemoteApplicationElementsAdded)) }
+    public static var remoteApplicationElementsRemoved: Self { Self(rawValue: accessibilitySymbol(.notificationRemoteApplicationElementsRemoved)) }
 
     // --- [PUBLIC_NOTIFICATIONS]
 
@@ -142,14 +142,14 @@ extension NSAccessibility.Notification {
 }
 
 extension NSAccessibility.NotificationUserInfoKey {
-    public static var eventSourceProcessID: Self { Self(rawValue: rasm_ax_user_info_key_event_source_process_id_get() as String) }
-    public static var eventSourceStateID: Self { Self(rawValue: rasm_ax_user_info_key_event_source_state_id_get() as String) }
-    public static var eventSourceUserData: Self { Self(rawValue: rasm_ax_user_info_key_event_source_user_data_get() as String) }
-    public static var remoteApplicationElements: Self { Self(rawValue: rasm_ax_user_info_key_remote_application_elements_get() as String) }
+    public static var eventSourceProcessID: Self { Self(rawValue: accessibilitySymbol(.userInfoKeyEventSourceProcessID)) }
+    public static var eventSourceStateID: Self { Self(rawValue: accessibilitySymbol(.userInfoKeyEventSourceStateID)) }
+    public static var eventSourceUserData: Self { Self(rawValue: accessibilitySymbol(.userInfoKeyEventSourceUserData)) }
+    public static var remoteApplicationElements: Self { Self(rawValue: accessibilitySymbol(.userInfoKeyRemoteApplicationElements)) }
 }
 
 extension NSAccessibility.ParameterizedAttribute {
-    public static var scrollToShowDescendant: Self { Self(rawValue: rasm_ax_parameterized_attribute_scroll_to_show_descendant_get() as String) }
+    public static var scrollToShowDescendant: Self { Self(rawValue: accessibilitySymbol(.parameterizedAttributeScrollToShowDescendant)) }
     public static let textMarkerRangeForUIElement = Self(rawValue: kAXTextMarkerRangeForUIElementParameterizedAttribute)
     public static let indexForTextMarker = Self(rawValue: kAXIndexForTextMarkerParameterizedAttribute)
     public static let textMarkerForIndex = Self(rawValue: kAXTextMarkerForIndexParameterizedAttribute)
@@ -158,8 +158,12 @@ extension NSAccessibility.ParameterizedAttribute {
 }
 
 public enum AccessibilitySectionKey: Sendable {
-    public static var description: String { rasm_ax_section_key_description_get() as String }
-    public static var object: String { rasm_ax_section_key_object_get() as String }
+    public static var description: String { accessibilitySymbol(.sectionKeyDescription) }
+    public static var object: String { accessibilitySymbol(.sectionKeyObject) }
+}
+
+private func accessibilitySymbol(_ symbol: AXSymbol) -> String {
+    (rasm_ax_symbol_get(symbol) as String?) ?? ""
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

@@ -17,6 +17,8 @@ const store = { tables: Sqlite.tables, fault: (error: unknown) => (SqlError.isSq
 // --- [MODELS] --------------------------------------------------------------------------
 
 const records = Table.make('_cf_records', { id: Schema.String });
+const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } });
+const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'articles', search: { columns: ['title'], tokenizer: 'trigram' } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,6 +38,30 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             yield* Table.insert(records, [{ id: 'saved' }]).pipe(Effect.provide(opened));
             assert.deepStrictEqual(yield* Effect.all({ rows: Table.select(records, { id: ['saved'] }), pending: Store.pending(catalog) }).pipe(Effect.provide(Layer.fresh(opened))), { rows: [{ id: 'saved' }], pending: { statements: [], concurrent: [] } });
         }, Effect.provide(layer)),
+    );
+
+    methods.effect(
+        'configures an opened writable database file for incremental vacuum and normal synchronous writes',
+        Effect.fnUntraced(function* () {
+            const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const pragmas = yield* SqlClient.SqlClient.use((sql) => Effect.all({ vacuum: sql`PRAGMA auto_vacuum`, synchronous: sql`PRAGMA synchronous` })).pipe(Effect.provide(Catalog.layer(Store.declared([records]), SqliteNode.layer({ filename: join(folder, 'store.sqlite') }))));
+            assert.deepStrictEqual(pragmas, { vacuum: [{ autoVacuum: 2 }], synchronous: [{ synchronous: 1 }] });
+        }, Effect.provide(layer)),
+    );
+
+    methods.effect(
+        'moves the fulltext index on table rename and removes its virtual table and triggers on retirement',
+        Effect.fnUntraced(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const row = { id: 1, title: 'Glulam frame' };
+            yield* Catalog.reconcile(Store.declared([articles]));
+            yield* Table.insert(articles, [row]);
+            yield* Catalog.reconcile(Store.declared([stories]));
+            const renamed = yield* sql`SELECT name FROM sqlite_schema WHERE name GLOB 'articles_fts*' ORDER BY name`;
+            const found = yield* Table.search(stories, { text: 'glulam', limit: 1 });
+            yield* Catalog.reconcile(Store.declared([records], ['stories']));
+            assert.deepStrictEqual({ renamed, found: found.map(({ row: matched }) => matched), retired: yield* sql`SELECT name FROM sqlite_schema WHERE name GLOB 'stories_fts*' ORDER BY name` }, { renamed: [], found: [row], retired: [] });
+        }),
     );
 
     methods.effect(

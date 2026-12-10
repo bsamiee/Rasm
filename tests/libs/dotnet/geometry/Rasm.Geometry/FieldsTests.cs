@@ -100,16 +100,11 @@ public sealed class FieldsTests {
     }
 
     [Fact]
-    public void UniformAndMeasuredExposeConstantAndBounds() {
+    public void UniformExposesConstantAndRejectsNonFinite() {
         Expect.FailedReason(ScalarField.Uniform.Validated(double.NaN), GeometryRule.Range);
         ScalarField.Uniform uniform = ScalarField.Uniform.Validated(2.5d).ThrowIfFail();
         Assert.Equal(Some(2.5d), uniform.Constant);
         Assert.Equal(2.5d, uniform.Distance(new(10d, -5d, 3d)), 1e-12);
-
-        Bounds box = Bounds.Validated(new(0d, 0d, 0d), new(1d, 1d, 1d)).ThrowIfFail();
-        ScalarField.Measured measured = new(static p => p.X + p.Y, box);
-        Assert.Equal(Some(box), measured.Bounds);
-        Assert.Equal(5d, measured.Distance(new(2d, 3d, 9d)), 1e-12);
     }
 
     // --- [COMBINATORS]
@@ -147,7 +142,7 @@ public sealed class FieldsTests {
         Expect.FailedReason(ScalarField.Blend.Validated(a, b, double.NaN), GeometryRule.Range);
         ScalarField.Blend blend = ScalarField.Blend.Validated(a, b, 2d).ThrowIfFail();
         Assert.Equal(-1.5d, blend.Distance(new(1d, 0d, 0d)), 1e-12);
-        Assert.True(blend.Bounds.IsSome);
+        Assert.Equal(Some(Bounds.Validated(new(-2.5d, -2.5d, -2.5d), new(4.5d, 2.5d, 2.5d)).ThrowIfFail()), blend.Bounds);
 
         ScalarField.Uniform grow = ScalarField.Uniform.Validated(0.5d).ThrowIfFail();
         ScalarField.Offset offset = new(a, grow);
@@ -158,6 +153,7 @@ public sealed class FieldsTests {
         ScalarField.Shell shell = new(a, thick);
         Assert.Equal(-0.2d, shell.Distance(new(2d, 0d, 0d)), 1e-12);
         Assert.Equal(1.8d, shell.Distance(new(0d, 0d, 0d)), 1e-12);
+        Assert.Equal(Some(Bounds.Validated(new(-2.2d, -2.2d, -2.2d), new(2.2d, 2.2d, 2.2d)).ThrowIfFail()), shell.Bounds);
 
         AffineMap anisotropic = AffineMap.Validated(new(2d, 0d, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), new(0d, 0d, 0d)).ThrowIfFail();
         Expect.FailedReason(ScalarField.Moved.Of(a, anisotropic, 1e-6), GeometryRule.Distortion);
@@ -166,5 +162,6 @@ public sealed class FieldsTests {
         ScalarField.Moved moved = ScalarField.Moved.Of(a, reflectedScaled, 1e-6).ThrowIfFail();
         Assert.Equal(-4d, moved.Distance(new(10d, 0d, 0d)), 1e-12);
         Assert.Equal(0d, moved.Distance(new(14d, 0d, 0d)), 1e-12);
+        Assert.Equal(Some(Bounds.Validated(new(6d, -4d, -4d), new(14d, 4d, 4d)).ThrowIfFail()), moved.Bounds);
     }
 }

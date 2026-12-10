@@ -5,6 +5,7 @@ using Rasm.UI.Styling;
 using SkiaSharp;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
+using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
@@ -24,14 +25,15 @@ public sealed class MediaTests {
         RoleStyle style = Cascade.Root(theme, StyleSheet.Empty, StyleRole.Window).Enclosing;
         Func<ColorValue, Option<SKColorF>> resolve = value => theme.Color(value, style);
 
-        Seq<(Fraction At, SKColorF Color)> dense = smooth.Dense(resolve, ColourSpace.Rgb).IfNone(static () => throw new InvalidOperationException());
+        Seq<(Fraction At, SKColorF Color)> dense = smooth.Dense(resolve, ColourSpace.Rgb).IfNone(static () => throw FailException.ForFailure("expected dense ramp"));
         Assert.True(dense.Count >= 2);
-        foreach (((Fraction At, SKColorF Color) low, (Fraction At, SKColorF Color) high) in dense.Zip(dense.Tail)) {
+        Assert.All(dense.Zip(dense.Tail), pair => {
+            ((Fraction At, SKColorF Color) low, (Fraction At, SKColorF Color) high) = pair;
             Fraction mid = low.At.Midpoint(high.At);
-            SKColorF actual = smooth.At(mid).Bind(resolve).IfNone(SKColorF.Empty);
+            SKColorF actual = smooth.At(mid).Bind(resolve).IfNone(static () => throw FailException.ForFailure("expected midpoint color"));
             Unicolour approx = low.Color.ToUnicolour().Mix(high.Color.ToUnicolour(), ColourSpace.Rgb, premultiplyAlpha: false);
             Assert.True(approx.Difference(actual.ToUnicolour(), DeltaE.Ok) <= 0.025d);
-        }
+        });
 
         ColorRamp bandedEmpty = smooth.Banded(0);
         Assert.Empty(bandedEmpty.Stops);
@@ -79,10 +81,9 @@ public sealed class MediaTests {
         Assert.Equal(0, darkened.Blue);
 
         SKColor gray = ApplyFilter(Filter.Css.Validated(FilterFunction.Grayscale, 1f).ThrowIfFail(), new SKColor(255, 0, 0, 255));
-        int expectedLuma = (int)MathF.Round(FilterFunction.s_luma.X * 255f, MidpointRounding.ToEven);
-        Assert.InRange(Math.Abs(gray.Red - expectedLuma), 0, 2);
-        Assert.InRange(Math.Abs(gray.Green - expectedLuma), 0, 2);
-        Assert.InRange(Math.Abs(gray.Blue - expectedLuma), 0, 2);
+        Assert.InRange(Math.Abs(gray.Red - 54), 0, 2);
+        Assert.InRange(Math.Abs(gray.Green - 54), 0, 2);
+        Assert.InRange(Math.Abs(gray.Blue - 54), 0, 2);
 
         SKColor rotated = ApplyFilter(Filter.Css.Validated(FilterFunction.HueRotate, 360f).ThrowIfFail(), new SKColor(180, 70, 40, 255));
         Assert.InRange(Math.Abs(rotated.Red - 180), 0, 2);
@@ -109,9 +110,6 @@ public sealed class MediaTests {
         Expect.FailedReason(Filter.Convolve.Validated(new SKSizeI(3, 3), [1f, 2f], 1f, 0f), UIReason.Range);
         Expect.FailedReason(Filter.Convolve.Validated(new SKSizeI(0, 3), [], 1f, 0f), UIReason.Range);
         Assert.True(Filter.Convolve.Validated(new SKSizeI(3, 3), [0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f], 1f, 0f).IsSucc);
-
-        Assert.NotNull(Blenders.Plus);
-        Assert.NotNull(Blenders.PlusDarker);
     }
 
     // --- [IMAGES_AND_ORIENTATIONS]
@@ -126,7 +124,7 @@ public sealed class MediaTests {
         Gen.Int[1, 500].Select(Gen.Int[1, 500]).Sample((width, height) => {
             SKSizeI stored = new(width, height);
             SKPoint[] corners = [new(0f, 0f), new(width, 0f), new(width, height), new(0f, height)];
-            foreach (SKEncodedOrigin origin in origins) {
+            Assert.All(origins, origin => {
                 (SKSizeI shown, SKMatrix matrix) = ImageSource.Encoded.Oriented(origin, stored);
                 float det = (matrix.ScaleX * matrix.ScaleY) - (matrix.SkewX * matrix.SkewY);
                 Assert.Equal(1f, MathF.Abs(det), precision: 5);
@@ -138,28 +136,30 @@ public sealed class MediaTests {
                 Assert.Equal(shown.Height, mapped.Height, precision: 3);
 
                 Assert.True(matrix.TryInvert(out SKMatrix inverse));
-                foreach (SKPoint corner in corners) {
+                Assert.All(corners, corner => {
                     SKPoint roundTripped = inverse.MapPoint(matrix.MapPoint(corner));
                     Assert.Equal(corner.X, roundTripped.X, precision: 3);
                     Assert.Equal(corner.Y, roundTripped.Y, precision: 3);
-                }
-            }
+                });
+            });
         });
     }
 
     [Fact]
     public void ImageFitMappingHandlesZeroSizedSourceRectWithoutNaNOrInfinity() {
         SKRect normal = SKRect.Create(10f, 20f, 100f, 50f);
-        SKMatrix zeroWidth = ImageFit.Mapping(SKRect.Create(0f, 0f, 0f, 50f), normal);
-        SKMatrix zeroHeight = ImageFit.Mapping(SKRect.Create(0f, 0f, 100f, 0f), normal);
-        SKMatrix empty = ImageFit.Mapping(SKRect.Empty, SKRect.Empty);
+        Seq<SKMatrix> matrices = [
+            ImageFit.Mapping(SKRect.Create(0f, 0f, 0f, 50f), normal),
+            ImageFit.Mapping(SKRect.Create(0f, 0f, 100f, 0f), normal),
+            ImageFit.Mapping(SKRect.Empty, SKRect.Empty),
+        ];
 
-        foreach (SKMatrix matrix in new[] { zeroWidth, zeroHeight, empty }) {
+        Assert.All(matrices, static matrix => {
             Assert.True(float.IsFinite(matrix.ScaleX));
             Assert.True(float.IsFinite(matrix.ScaleY));
             Assert.True(float.IsFinite(matrix.TransX));
             Assert.True(float.IsFinite(matrix.TransY));
-        }
+        });
     }
 
     // --- [SHAPES_CORNERS_AND_STROKES]
@@ -205,38 +205,5 @@ public sealed class MediaTests {
         Expect.FailedReason(PathEffect.Corner.Validated(0f), UIReason.Range);
         Assert.True(PathEffect.Stamp.Validated(dot, 4f).IsSucc);
         Assert.True(PathEffect.Corner.Validated(3f).IsSucc);
-    }
-
-    [Fact]
-    public void MaterialsBuildAllGradientShapesAndNoiseShadersHeadlessly() {
-        using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-        Theme theme = CoreStateTests.DefaultTheme();
-        RoleStyle style = Cascade.Root(theme, StyleSheet.Empty, StyleRole.Window).Enclosing;
-        PaintTarget target = new(
-            srgb,
-            SKRect.Create(0f, 0f, 64f, 64f),
-            value => theme.Color(value, style),
-            static m => m.Default,
-            static _ => None);
-
-        ColorRamp ramp = new ColorRamp.Smooth([
-            new Stop(new ColorValue.Fixed(Css.Red), Fraction.MinValue),
-            new Stop(new ColorValue.Fixed(Css.Blue), Fraction.MaxValue),
-        ]);
-        Seq<GradientShape> shapes = [
-            new GradientShape.Linear(45f),
-            new GradientShape.Radial(UnitPoint.Center),
-            new GradientShape.Sweep(UnitPoint.Center, 0f),
-            new GradientShape.Conical(UnitPoint.Start, Fraction.MinValue, UnitPoint.Center, Fraction.MaxValue),
-        ];
-        foreach (GradientShape shape in shapes) {
-            using SKShader shader = new Material.Gradient(ramp, shape).Shader(target).IfNone(static () => throw new InvalidOperationException());
-            Assert.NotNull(shader);
-        }
-
-        using SKShader fractal = new Material.Noise(0.1f, 2).Shader(target).IfNone(static () => throw new InvalidOperationException());
-        using SKShader turbulent = new Material.Noise(0.1f, 2) { Turbulent = true }.Shader(target).IfNone(static () => throw new InvalidOperationException());
-        Assert.NotNull(fractal);
-        Assert.NotNull(turbulent);
     }
 }

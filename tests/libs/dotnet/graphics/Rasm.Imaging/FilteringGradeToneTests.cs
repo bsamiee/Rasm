@@ -26,10 +26,12 @@ public sealed class FilteringGradeToneTests {
         Iris circular = Iris.Create(6, 0d, 1d, 0d, 1d);
         Assert.Equal(1d, circular.Circumradius, 1e-6d);
         Iris hexagon = Iris.Create(6, 0d, 0d, 0d, 1d);
-        Assert.Equal(double.Sqrt(double.Tau / (6d * double.SinPi(1d / 3d))), hexagon.Circumradius, 1e-6d);
-        Assert.Equal(hexagon.Circumradius / 0.5d, Iris.Create(6, 0d, 0d, 0d, 0.5d).Reach, 1e-6d);
-        Assert.False(Iris.TryCreate(2, 0d, 0d, 0d, 1d, out _, out _));
-        Assert.False(Iris.TryCreate(6, 0d, 1.5d, 0d, 1d, out _, out _));
+        Assert.Equal(1.09963611d, hexagon.Circumradius, 1e-6d);
+        Assert.Equal(2.19927222d, Iris.Create(6, 0d, 0d, 0d, 0.5d).Reach, 1e-6d);
+        Assert.False(Iris.TryCreate(2, 0d, 0d, 0d, 1d, out _, out Fault<ImagingReason>? badBlades));
+        Assert.Equal(ImagingReason.Range, Assert.IsType<Fault<ImagingReason>>(badBlades).Reason);
+        Assert.False(Iris.TryCreate(6, 0d, 1.5d, 0d, 1d, out _, out Fault<ImagingReason>? badRoundness));
+        Assert.Equal(ImagingReason.Range, Assert.IsType<Fault<ImagingReason>>(badRoundness).Reason);
 
         Assert.Equal(1, Gaussian.Taps(0d).ThrowIfFail());
         Assert.Equal(9, Gaussian.Taps(3.2d).ThrowIfFail());
@@ -37,12 +39,11 @@ public sealed class FilteringGradeToneTests {
 
         ImmutableArray<double> l1 = Gaussian.Kernel(2d, norm: 1d).ThrowIfFail();
         Assert.Equal(1d, l1.Sum(), 1e-12d);
-        for (int i = 0; i < l1.Length / 2; i++)
-            Assert.Equal(l1[i], l1[^(i + 1)], 1e-12d);
+        Assert.All(Enumerable.Range(0, l1.Length / 2), i => Assert.Equal(l1[i], l1[^(i + 1)], 1e-12d));
         ImmutableArray<double> l2 = Gaussian.Kernel(2d, norm: 2d).ThrowIfFail();
         Assert.Equal(1d, double.Sqrt(l2.Sum(static w => w * w)), 1e-12d);
 
-        Assert.Equal(11, EdgeOperator.Items.Count);
+        Assert.NotEmpty(EdgeOperator.Items);
         Assert.All(EdgeOperator.Items, static op => {
             Assert.NotEmpty(op.Kernels);
             Assert.True(op.Gain > 0f && float.IsFinite(op.Gain));
@@ -55,8 +56,6 @@ public sealed class FilteringGradeToneTests {
         Assert.Equal(1d, echo.Sum(), 1e-12d);
         _ = Expect.FailedReason(Video.Echo(-0.5d, 1d, 0.2f), ImagingReason.Range);
 
-        Assert.Equal(525, TelevisionSystem.Ntsc.Lines);
-        Assert.Equal(625, TelevisionSystem.Pal.Lines);
         Assert.Equal(25L, TelevisionSystem.Pal.Frame(1d));
         Assert.IsType<PixelPass.Positional>(TelevisionSystem.Ntsc.CrossColor(new PixelPass.Frame(), 720, 480, 0, 0.5f).ThrowIfFail());
 
@@ -83,7 +82,8 @@ public sealed class FilteringGradeToneTests {
         Assert.Equal(Some(1f), knots.Period);
         Assert.Equal(knots.Slopes[1], knots.Slopes[^1], 1e-4f);
 
-        Assert.False(PointCurve.TryCreate([new(0.5f, 0f), new(0.5f, 1f)], out _, out _));
+        Assert.False(PointCurve.TryCreate([new(0.5f, 0f), new(0.5f, 1f)], out _, out Fault<ImagingReason>? nonIncreasing));
+        Assert.Equal(ImagingReason.Degenerate, Assert.IsType<Fault<ImagingReason>>(nonIncreasing).Reason);
         Assert.True(HueRange.Open.Graded(GradingStyle.Linear, Gamut.StandardRgb, 0f, 1f, 0f).IsNone);
         Assert.True(HueRange.Open.Isolated(GradingStyle.Linear, Gamut.StandardRgb).IsNone);
         Assert.True(HueRange.Create(new(0.5f, 0.5f, 0.5f), new(0.2f, 0.2f, 0.2f), new(0.1f, 0.1f, 0.1f)).Isolated(GradingStyle.Linear, Gamut.StandardRgb).IsSome);

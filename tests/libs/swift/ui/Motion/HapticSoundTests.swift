@@ -1,8 +1,10 @@
-import AppKit
-import Clocks
-import Motion
-import TestSupport
-import Testing
+internal import AppKit
+internal import AVFAudio
+internal import Clocks
+internal import Foundation
+internal import Motion
+internal import TestSupport
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -81,5 +83,49 @@ struct HapticSoundTests {
         #expect(rejectsNaN)
         #expect(rejectsInfinity)
         #expect(acceptsValid)
+    }
+
+    @Test
+    func soundPreloadEnforcesDurationBeforeAllocation() async throws {
+        let player = SoundEffectPlayer(maximumDuration: .milliseconds(1))
+        let fitting = try #require(SoundSamples(samples: Array(repeating: 0, count: 48), sampleRate: 48_000))
+        let oversized = try #require(SoundSamples(samples: Array(repeating: 0, count: 49), sampleRate: 48_000))
+        try await player.preload(.pcm(fitting))
+        let error = await #expect(throws: CocoaError.self) { try await player.preload(.pcm(oversized)) }
+        #expect(error?.code == .fileReadTooLarge)
+    }
+
+    @Test
+    func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {
+        try await withTemporaryDirectory { directory in
+            let sources = try (0..<3).map { index -> SoundSource in
+                let url = directory.appending(path: "\(index).caf")
+                let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+                let file = try AVAudioFile(forWriting: url, settings: format.settings)
+                let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
+                buffer.frameLength = 1
+                do {
+                    guard case .float(var channel) = unsafe buffer.mutableChannelData(0) else { throw CocoaError(.fileReadUnknown) }
+                    channel[0] = 0
+                }
+                try file.write(from: buffer)
+                return .file(url)
+            }
+            let zeroDuration = SoundEffectPlayer(maximumDuration: .zero)
+            let oversizedFile = await #expect(throws: CocoaError.self) { try await zeroDuration.preload(sources[0]) }
+            #expect(oversizedFile?.code == .fileReadTooLarge)
+            let player = SoundEffectPlayer(maximumCacheCount: 2)
+            try await player.preload(sources[0])
+            try await player.preload(sources[1])
+            try await player.preload(sources[0])
+            try await player.preload(sources[2])
+            try FileManager.default.removeItem(at: directory.appending(path: "0.caf"))
+            try FileManager.default.removeItem(at: directory.appending(path: "1.caf"))
+            await player.stopAll()
+            try await player.preload(sources[0])
+            await #expect(throws: (any Error).self) { try await player.preload(sources[1]) }
+            await player.clearCache()
+            await #expect(throws: (any Error).self) { try await player.preload(sources[0]) }
+        }
     }
 }

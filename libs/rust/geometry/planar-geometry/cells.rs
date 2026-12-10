@@ -9,7 +9,7 @@ use spade::{DelaunayTriangulation, Triangulation as _};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
-use crate::{Closure, PlanarError, Region, owners, position, resulting, surviving};
+use crate::{Closure, PlanarError, Region, position, resulting, surviving};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,7 +44,6 @@ where I: IntoIterator<Item: Borrow<Point2<f64>>> {
             claimed[vertex].get_or_insert(site);
             claimed
         });
-    let owners = owners(shape);
     let Shape { ccw_plines: bodies, cw_plines: holes, plines_index } = shape;
     let pos_equal_eps = tolerance.get();
     let clip = |source: &IndexedPolyline<f64>, other: &IndexedPolyline<f64>, operation: BooleanOp| {
@@ -59,7 +58,7 @@ where I: IntoIterator<Item: Borrow<Point2<f64>>> {
             .into_iter()
             .flat_map(|extent| plines_index.query_iter(extent.min_x, extent.min_y, extent.max_x, extent.max_y))
             .partition_map(|index| index.checked_sub(bodies.len()).map_or(Either::Left(index), Either::Right));
-        let carving = nearby.into_iter().filter_map(|hole| owners[hole].map(|owner| (owner, &holes[hole]))).into_group_map();
+        let carving = nearby.into_iter().map(|hole| (boundary.owners[hole], &holes[hole])).into_group_map();
         let (kept, carved): (Vec<_>, Vec<_>) = near
             .into_iter()
             .map(|body| (body, &bodies[body]))
@@ -83,7 +82,7 @@ where I: IntoIterator<Item: Borrow<Point2<f64>>> {
                 .map(|corners| surviving::<{ Closure::Closed }>(corners.into_iter(), tolerance))
                 .transpose()?
                 .flatten()
-                .map_or_else(|| Ok(Region(Shape::empty())), clipped)
+                .map_or_else(|| Ok(Region { shape: Shape::empty(), owners: Vec::new() }), clipped)
         })
         .collect()
 }

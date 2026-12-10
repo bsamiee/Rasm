@@ -1,11 +1,11 @@
-import CustomDump
-import Errors
-import Files
-import Foundation
-import System
-import Testing
+internal import CustomDump
+internal import Errors
+internal import Files
+internal import Foundation
+internal import System
+internal import Testing
 
-@testable import Diagnostics
+@testable internal import Diagnostics
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -113,6 +113,22 @@ final class LogLineTests {
         try Data(content.utf8).write(to: folder.appending(component: "server.log"))
         let newest = LogLine.newest(in: [LogLine.Folder(url: folder, glob: "*.log")], since: nil, limit: 10) { _ in true }
         expectNoDifference(newest.lines.map(\.text), ["last", oversized, boundary, padding, "first"])
+        #expect(newest.failures.isEmpty)
+    }
+
+    @Test(arguments: [0, 2, 4, 6, Int.max])
+    func newestRanksAcrossFoldersAndKeepsEncounterOrderForEqualDates(limit: Int) throws {
+        let folders = try (0..<3).map { index in
+            let directory = folder.appending(component: "\(index)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appending(component: "process.log")
+            try Data("\(index)-older\n\(index)-newer\n".utf8).write(to: file)
+            let instant = Date(timeIntervalSince1970: index == 1 ? 2000 : 1000)
+            try FileManager.default.setAttributes([.modificationDate: instant], ofItemAtPath: file.path(percentEncoded: false))
+            return LogLine.Folder(url: directory)
+        }
+        let newest = LogLine.newest(in: folders, since: nil, limit: limit) { _ in true }
+        expectNoDifference(newest.lines.map(\.text), Array(["1-newer", "1-older", "0-newer", "0-older", "2-newer", "2-older"].prefix(limit)))
         #expect(newest.failures.isEmpty)
     }
 

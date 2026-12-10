@@ -71,6 +71,18 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         case empty
         case leaf(PaneID)
         case split(Split)
+
+        fileprivate func hasSameTopology(as other: Self) -> Bool {
+            switch (self, other) {
+                case (.empty, .empty): true
+                case (.leaf(let lhs), .leaf(let rhs)): lhs == rhs
+                case (.split(let lhs), .split(let rhs)):
+                    lhs.id == rhs.id && lhs.axis == rhs.axis
+                        && lhs.first.hasSameTopology(as: rhs.first)
+                        && lhs.second.hasSameTopology(as: rhs.second)
+                case (.empty, .leaf), (.empty, .split), (.leaf, .empty), (.leaf, .split), (.split, .empty), (.split, .leaf): false
+            }
+        }
     }
 
     public static var minimumRatio: Double { 0.1 }
@@ -115,6 +127,10 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     public func path(to pane: PaneID) -> [Branch]? {
         Self.findPath(to: pane, in: root)
+    }
+
+    public func hasSameTopology(as other: Self) -> Bool {
+        zoomedPane == other.zoomedPane && root.hasSameTopology(as: other.root)
     }
 
     public static func clampRatio(_ value: Double) -> Double {
@@ -172,43 +188,28 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
     public func neighbor(of pane: PaneID, direction: SplitDirection) -> PaneID? {
         let frames = normalizedFrames()
         guard let origin = frames[pane] else { return nil }
-        let scored: [(id: PaneID, primaryGap: Double, secondaryOffset: Double)] = frames.compactMap { candidateID, candidateFrame in
+        let (lower, upper, midpoint): (KeyPath<CGRect, CGFloat>, KeyPath<CGRect, CGFloat>, KeyPath<CGRect, CGFloat>) =
+            switch direction {
+                case .left, .right: (\.minY, \.maxY, \.midY)
+                case .up, .down: (\.minX, \.maxX, \.midX)
+            }
+        let scored: [(id: PaneID, hasOverlap: Bool, primaryGap: Double, secondaryOffset: Double)] = frames.compactMap { candidateID, candidate in
             guard candidateID != pane else { return nil }
-            let (isDirectionalMatch, primaryGap, secondaryOffset): (Bool, Double, Double) =
+            let primaryGap =
                 switch direction {
-                    case .left:
-                        (
-                            candidateFrame.maxX <= origin.minX + Self.geometryEpsilon,
-                            origin.minX - candidateFrame.maxX,
-                            abs(candidateFrame.midY - origin.midY),
-                        )
-                    case .right:
-                        (
-                            candidateFrame.minX >= origin.maxX - Self.geometryEpsilon,
-                            candidateFrame.minX - origin.maxX,
-                            abs(candidateFrame.midY - origin.midY),
-                        )
-                    case .up:
-                        (
-                            candidateFrame.maxY <= origin.minY + Self.geometryEpsilon,
-                            origin.minY - candidateFrame.maxY,
-                            abs(candidateFrame.midX - origin.midX),
-                        )
-                    case .down:
-                        (
-                            candidateFrame.minY >= origin.maxY - Self.geometryEpsilon,
-                            candidateFrame.minY - origin.maxY,
-                            abs(candidateFrame.midX - origin.midX),
-                        )
+                    case .left: origin.minX - candidate.maxX
+                    case .right: candidate.minX - origin.maxX
+                    case .up: origin.minY - candidate.maxY
+                    case .down: candidate.minY - origin.maxY
                 }
-            guard isDirectionalMatch else { return nil }
-            return (candidateID, max(0, primaryGap), secondaryOffset)
+            guard primaryGap >= -Self.geometryEpsilon else { return nil }
+            let hasOverlap = min(candidate[keyPath: upper], origin[keyPath: upper]) > max(candidate[keyPath: lower], origin[keyPath: lower])
+            let secondaryOffset = abs(candidate[keyPath: midpoint] - origin[keyPath: midpoint])
+            return (candidateID, hasOverlap, primaryGap <= Self.geometryEpsilon ? 0 : primaryGap, secondaryOffset)
         }
         return scored.min { lhs, rhs in
-            if abs(lhs.primaryGap - rhs.primaryGap) > Self.geometryEpsilon {
-                return lhs.primaryGap < rhs.primaryGap
-            }
-            return lhs.secondaryOffset < rhs.secondaryOffset
+            (lhs.hasOverlap ? 0 : 1, lhs.primaryGap, lhs.secondaryOffset)
+                < (rhs.hasOverlap ? 0 : 1, rhs.primaryGap, rhs.secondaryOffset)
         }?.id
     }
 
@@ -289,12 +290,12 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             case .empty, .leaf:
                 return node
             case .split(var split):
-                if split.id == splitID {
+                guard split.id != splitID else {
                     split.ratio = ratio
-                } else {
-                    split.first = resize(splitID: splitID, ratio: ratio, in: split.first)
-                    split.second = resize(splitID: splitID, ratio: ratio, in: split.second)
+                    return .split(split)
                 }
+                split.first = resize(splitID: splitID, ratio: ratio, in: split.first)
+                split.second = resize(splitID: splitID, ratio: ratio, in: split.second)
                 return .split(split)
         }
     }
@@ -316,20 +317,28 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
         }
     }
 
-    private static func equalize(_ node: Node) -> (node: Node, weight: Int) {
+    private static func equalize(_ node: Node) -> (node: Node, horizontalWeight: Int, verticalWeight: Int) {
         switch node {
             case .empty:
-                return (.empty, 0)
+                return (.empty, 0, 0)
             case .leaf:
-                return (node, 1)
+                return (node, 1, 1)
             case .split(var split):
-                let firstResult = equalize(split.first)
-                let secondResult = equalize(split.second)
-                let total = max(1, firstResult.weight + secondResult.weight)
-                split.first = firstResult.node
-                split.second = secondResult.node
-                split.ratio = clampRatio(Double(firstResult.weight) / Double(total))
-                return (.split(split), total)
+                let first = equalize(split.first)
+                let second = equalize(split.second)
+                let horizontalSum = first.horizontalWeight + second.horizontalWeight
+                let verticalSum = first.verticalWeight + second.verticalWeight
+                let (horizontal, vertical, firstWeight, totalWeight) =
+                    switch split.axis {
+                        case .horizontal:
+                            (horizontalSum, max(first.verticalWeight, second.verticalWeight), first.horizontalWeight, horizontalSum)
+                        case .vertical:
+                            (max(first.horizontalWeight, second.horizontalWeight), verticalSum, first.verticalWeight, verticalSum)
+                    }
+                split.first = first.node
+                split.second = second.node
+                split.ratio = clampRatio(Double(firstWeight) / Double(max(1, totalWeight)))
+                return (.split(split), horizontal, vertical)
         }
     }
 
@@ -420,17 +429,14 @@ public struct SplitTreeHistory<PaneID: Hashable & Sendable>: Equatable, Sendable
     }
 }
 
-public struct SplitPaneDecisionHooks<TabID: Hashable & Sendable, PaneID: Hashable & Sendable>: Sendable {
-    public var shouldCloseTab: (@MainActor (TabID) async -> Bool)?
+public struct SplitPaneDecisionHooks<PaneID: Hashable & Sendable>: Sendable {
     public var shouldSplitPane: (@MainActor (PaneID, SplitPlacement) -> Bool)?
     public var shouldClosePane: (@MainActor (PaneID) async -> Bool)?
 
     public init(
-        shouldCloseTab: (@MainActor (TabID) async -> Bool)? = nil,
         shouldSplitPane: (@MainActor (PaneID, SplitPlacement) -> Bool)? = nil,
         shouldClosePane: (@MainActor (PaneID) async -> Bool)? = nil,
     ) {
-        self.shouldCloseTab = shouldCloseTab
         self.shouldSplitPane = shouldSplitPane
         self.shouldClosePane = shouldClosePane
     }

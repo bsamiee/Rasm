@@ -1,13 +1,23 @@
 {
     "name": "@rasm/test-aftereffects",
     "private": true,
-    "description": "@rasm/aftereffects suites over declarations",
+    "description": "@rasm/aftereffects suites over declarations and scoped host behavior",
     "type": "module",
     "devDependencies": {
+        "@adobe-uxp-types/uxp": "catalog:",
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/aftereffects": "workspace:*",
+        "@rasm/object-model": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "vitestIsolate": true
+        }
     }
 }

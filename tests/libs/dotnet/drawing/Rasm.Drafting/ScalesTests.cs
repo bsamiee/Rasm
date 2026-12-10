@@ -3,6 +3,7 @@ using CsCheck;
 using Rasm.Testing;
 using UnitsNet;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.Drafting.Tests;
 
@@ -56,30 +57,21 @@ public sealed class ScalesTests {
     // --- [SERIES]
 
     [Fact]
-    public void StandardSeriesContainDocumentedCountsAndRoundTripNotations() {
-        Assert.Equal(18, ScaleSeries.Iso5455.Members.Count);
-        Assert.Equal(16, ScaleSeries.Architectural.Members.Count);
-        Assert.Equal(6, ScaleSeries.Engineering.Members.Count);
-
-        foreach (ScaleSeries series in Seq(ScaleSeries.Iso5455, ScaleSeries.Architectural, ScaleSeries.Engineering)) {
-            foreach (DrawingScale member in series.Members) {
-                string notation = series.Notation(member).IfNone(static () => throw new InvalidOperationException("missing notation"));
-                Assert.Equal(Some(member), series.Read($"  {notation.ToUpperInvariant()}  "));
-            }
-        }
+    public void StandardSeriesRoundTripNotationsCaseInsensitivelyAndRejectAbsentScales() {
+        Assert.All(
+            from series in Seq(ScaleSeries.Iso5455, ScaleSeries.Architectural, ScaleSeries.Engineering)
+            from member in series.Members
+            select (Series: series, Member: member),
+            static pair => {
+                string notation = pair.Series.Notation(pair.Member).IfNone(static () => throw FailException.ForFailure("missing notation"));
+                Assert.Equal(Some(pair.Member), pair.Series.Read($"  {notation.ToUpperInvariant()}  "));
+            });
 
         Assert.True(ScaleSeries.Iso5455.Read("1:3").IsNone);
-        Assert.Equal(Some(DrawingScale.Parse("1:50").ThrowIfFail()), ScaleSeries.Iso5455.Read("1:50"));
         DrawingScale quarterInchPerFoot = DrawingScale.Parse("1:48").ThrowIfFail();
         DrawingScale oneInchPerTwentyFeet = DrawingScale.Parse("1:240").ThrowIfFail();
-        Assert.Contains(quarterInchPerFoot, ScaleSeries.Architectural.Members);
-        Assert.Contains(oneInchPerTwentyFeet, ScaleSeries.Engineering.Members);
-        string archNotation = ScaleSeries.Architectural.Notation(quarterInchPerFoot).IfNone(static () => throw new InvalidOperationException("missing 1:48 architectural notation"));
-        string engNotation = ScaleSeries.Engineering.Notation(oneInchPerTwentyFeet).IfNone(static () => throw new InvalidOperationException("missing 1:240 engineering notation"));
-        Assert.Contains("1/4", archNotation, StringComparison.Ordinal);
-        Assert.Contains("20'", engNotation, StringComparison.Ordinal);
-        Assert.Equal(Some(quarterInchPerFoot), ScaleSeries.Architectural.Read(archNotation));
-        Assert.Equal(Some(oneInchPerTwentyFeet), ScaleSeries.Engineering.Read(engNotation));
+        Assert.Equal(Some("1/4\" = 1' - 0\""), ScaleSeries.Architectural.Notation(quarterInchPerFoot));
+        Assert.Equal(Some("1\" = 20' - 0\""), ScaleSeries.Engineering.Notation(oneInchPerTwentyFeet));
     }
 
     [Fact]

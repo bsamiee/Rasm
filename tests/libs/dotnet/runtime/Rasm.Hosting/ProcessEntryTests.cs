@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.Metrics;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using OpenTelemetry;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -22,41 +23,20 @@ namespace Rasm.Hosting.Tests;
 [CollectionDefinition(nameof(HostingProcessGlobals), DisableParallelization = true)]
 public sealed class HostingProcessGlobals;
 
-internal sealed class FakeHostApplicationBuilder(string appName) : IHostApplicationBuilder {
+internal sealed class ProbeHostApplicationBuilder(string applicationName) : IHostApplicationBuilder, IHostEnvironment, ILoggingBuilder, IMetricsBuilder {
     public IDictionary<object, object> Properties { get; } = new Dictionary<object, object>();
     public IConfigurationManager Configuration { get; } = new ConfigurationManager();
-    public IHostEnvironment Environment { get; } = new FakeHostEnvironment(appName);
-    public ILoggingBuilder Logging { get; } = new FakeLoggingBuilder();
-    public IMetricsBuilder Metrics { get; } = new FakeMetricsBuilder();
-    public IServiceCollection Services { get; } = new ServiceCollection();
+    public IServiceCollection Services { get; } = new ServiceCollection().AddLogging();
+    public IHostEnvironment Environment => this;
+    public ILoggingBuilder Logging => this;
+    public IMetricsBuilder Metrics => this;
 
-    public FakeHostApplicationBuilder() : this("probe-host") {
-        _ = Services.AddLogging();
-        Logging = new FakeLoggingBuilder(Services);
-        Metrics = new FakeMetricsBuilder(Services);
-    }
+    string IHostEnvironment.EnvironmentName { get; set; } = "Development";
+    string IHostEnvironment.ApplicationName { get; set; } = applicationName;
+    string IHostEnvironment.ContentRootPath { get; set; } = Path.GetTempPath();
+    IFileProvider IHostEnvironment.ContentRootFileProvider { get; set; } = new NullFileProvider();
 
     public void ConfigureContainer<TContainerBuilder>(IServiceProviderFactory<TContainerBuilder> factory, Action<TContainerBuilder>? configure = null) where TContainerBuilder : notnull { }
-
-    private sealed class FakeHostEnvironment(string name) : IHostEnvironment {
-        private string _environmentName = "Development";
-        private string _applicationName = name;
-        private string _contentRootPath = Path.GetTempPath();
-        private IFileProvider _contentRootFileProvider = new NullFileProvider();
-
-        string IHostEnvironment.EnvironmentName { get => _environmentName; set => _environmentName = value; }
-        string IHostEnvironment.ApplicationName { get => _applicationName; set => _applicationName = value; }
-        string IHostEnvironment.ContentRootPath { get => _contentRootPath; set => _contentRootPath = value; }
-        IFileProvider IHostEnvironment.ContentRootFileProvider { get => _contentRootFileProvider; set => _contentRootFileProvider = value; }
-    }
-
-    private sealed class FakeLoggingBuilder(IServiceCollection? services = null) : ILoggingBuilder {
-        public IServiceCollection Services { get; } = services ?? new ServiceCollection();
-    }
-
-    private sealed class FakeMetricsBuilder(IServiceCollection? services = null) : IMetricsBuilder {
-        public IServiceCollection Services { get; } = services ?? new ServiceCollection();
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -72,6 +52,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         string prefix = ProcessEnvironment.Key(Some(AppDomain.CurrentDomain.FriendlyName), "");
         string outputKey = $"{prefix}OUTPUT_DIR";
         string? priorOutput = Environment.GetEnvironmentVariable(outputKey);
+        Baggage priorBaggage = Baggage.Current;
         try {
             Environment.SetEnvironmentVariable(outputKey, folder.FullName);
 
@@ -104,6 +85,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             string content = await File.ReadAllTextAsync(logPath, TestContext.Current.CancellationToken);
             Assert.Contains("expected refusal", content, StringComparison.Ordinal);
         } finally {
+            Baggage.Current = priorBaggage;
             Environment.SetEnvironmentVariable(outputKey, priorOutput);
         }
     }
@@ -114,6 +96,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         string prefix = ProcessEnvironment.Key(Some(AppDomain.CurrentDomain.FriendlyName), "");
         string outputKey = $"{prefix}OUTPUT_DIR";
         string? priorOutput = Environment.GetEnvironmentVariable(outputKey);
+        Baggage priorBaggage = Baggage.Current;
         try {
             Environment.SetEnvironmentVariable(outputKey, folder.FullName);
             WeakReference leaked = RunThrowingDelegate();
@@ -123,6 +106,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             }
             Assert.False(leaked.IsAlive);
         } finally {
+            Baggage.Current = priorBaggage;
             Environment.SetEnvironmentVariable(outputKey, priorOutput);
         }
     }
@@ -142,20 +126,14 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
     // --- [ADD_TELEMETRY]
 
     [Fact]
-    public async Task AddTelemetryWiresJsonLinesTerminationsSamplerAndPrefixedEnvOverrides() {
+    public async Task AddTelemetryWiresJsonLinesTerminationsAndPrefixedEnvOverrides() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         const string EnvKey = "PROBE_HOST_OUTPUT_DIR";
-        const string ContainerKey = "DOTNET_RUNNING_IN_CONTAINER";
         string? priorEnv = Environment.GetEnvironmentVariable(EnvKey);
-        string? priorContainer = Environment.GetEnvironmentVariable(ContainerKey);
         try {
             Environment.SetEnvironmentVariable(EnvKey, folder.FullName);
-            Environment.SetEnvironmentVariable(ContainerKey, "true");
 
-            FakeHostApplicationBuilder builder = new();
-            _ = builder.Configuration.AddInMemoryCollection([
-                new KeyValuePair<string, string?>("RandomProbabilisticSampler:Probability", "1.0"),
-            ]);
+            ProbeHostApplicationBuilder builder = new("probe-host");
             _ = builder.AddTelemetry();
 
             Assert.Equal(folder.FullName, builder.Configuration["OUTPUT_DIR"]);
@@ -171,7 +149,6 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             Assert.Null(services.GetService<LoggerProvider>());
         } finally {
             Environment.SetEnvironmentVariable(EnvKey, priorEnv);
-            Environment.SetEnvironmentVariable(ContainerKey, priorContainer);
         }
     }
 }

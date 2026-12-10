@@ -1,6 +1,7 @@
 internal import Appearance
 public import CasePaths
 public import Foundation
+internal import Interaction
 internal import Motion
 public import SwiftUI
 
@@ -72,7 +73,29 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         let isFirst = activeIndex == 0
         let isLast = activeIndex >= max(0, steps.count - 1)
 
-        FittedScrollPanel(spacing: theme.spacing.md) {
+        let style = ScrollViewportStyle(
+            scrollerChrome: .overlayNoSlot,
+            elasticity: .clamped,
+            sizing: .fitted(),
+            edgeFadeStyle: .soft,
+            floatingAccessories: steps.count > 1 ? [.topHeader, .bottomFooter] : [.bottomFooter],
+        )
+
+        ScrollHost(style: style) {
+            Group {
+                if let activeStep {
+                    VStack(alignment: .leading, spacing: theme.spacing.md) {
+                        stepHeader(activeStep)
+                        stepContent(activeStep)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .id(activeStep.id)
+                    .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .motionAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy), value: activeStep?.id)
+        } header: {
             if steps.count > 1 {
                 StepProgress(
                     steps,
@@ -88,18 +111,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                     Text(step.title)
                         .lineLimit(1)
                 }
-                .padding(.bottom, theme.spacing.xs)
-            }
-        } content: {
-            if let activeStep {
-                VStack(alignment: .leading, spacing: theme.spacing.md) {
-                    stepHeader(activeStep)
-                    stepContent(activeStep)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .id(activeStep.id)
-                .transition(.opacity)
-                .motionAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy), value: activeStep.id)
+                .padding(.bottom, theme.spacing.md + theme.spacing.xs)
             }
         } footer: {
             HStack(spacing: theme.spacing.sm) {
@@ -113,7 +125,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                     Button {
                         move(to: activeIndex - 1)
                     } label: {
-                        Text("Previous page", bundle: .module)
+                        Text("Back", bundle: .module)
                     }
                 }
 
@@ -121,7 +133,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                     Button {
                         move(to: activeIndex + 1)
                     } label: {
-                        Text("Forward", bundle: .module)
+                        Text("Skip", bundle: .module)
                     }
                 }
 
@@ -132,14 +144,18 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                         move(to: activeIndex + 1)
                     }
                 } label: {
-                    Text(isLast ? finishLabel : LocalizedStringResource("Next page", bundle: .module))
+                    Text(isLast ? finishLabel : LocalizedStringResource("Next", bundle: .module))
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!(activeStep?.canAdvance ?? false))
                 .keyboardShortcut(.defaultAction)
             }
+            .padding(.top, theme.spacing.md)
         }
         .padding(theme.spacing.contentPadding)
+        .onChange(of: [Optional(currentStepID), activeStep?.id], initial: true) {
+            if let activeStep, currentStepID != activeStep.id { currentStepID = activeStep.id }
+        }
     }
 
     private func stepHeader(_ step: GuidedStep<ID>) -> some View {
@@ -154,13 +170,13 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                 Text(step.title)
                     .font(theme.typography.title2)
                     .foregroundStyle(theme.colors.primary)
-                    .firstTextMidlineGuide()
                 if let subtitle = step.subtitle {
                     Text(subtitle)
                         .font(theme.typography.callout)
                         .foregroundStyle(theme.colors.secondary)
                 }
             }
+            .firstTextMidlineGuide(role: .title2)
         }
     }
 

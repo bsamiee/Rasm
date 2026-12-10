@@ -33,39 +33,28 @@ public static class SubDs {
             from apart in Fault.Unless(!ends.First.Edges.Exists(link => link.Id == edgeB), RhinoReason.Repeated, (edgeA, edgeB))
             from even in Fault.Unless(ends.First.Edges.Count == ends.Second.Edges.Count, RhinoReason.Mismatched, (ends.First.Edges.Count, ends.Second.Edges.Count))
             from faces in Products.Each(
-                Rotated(ends.First, edgeA).Zip(Rotated(ends.Second with { Edges = ends.Second.Edges.Rev() }, edgeB), static (a, b) => (A: a, B: b)).Strict(),
-                (rail, index) => Quad(subd, rail.A, rail.B).ToFin(Fault.Of(RhinoReason.Declined, nameof(SubD.Faces), index)))
+                Rotated(ends.First, edgeA).Zip(Rotated(ends.Second with { Edges = ends.Second.Edges.Rev() }, edgeB)),
+                (rail, index) => Quad(subd, rail.First, rail.Second).ToFin(Fault.Of(RhinoReason.Declined, nameof(SubD.Faces), index)))
             select subd), nameof(SubD.Faces));
 
     private static Fin<Seq<int>> Held(SubD subd, Seq<uint> edges) => subd.Within(ComponentIndexType.SubdEdge, edges.Map(static edge => (int)edge));
 
     private static Seq<(Seq<SubDEdge> Edges, bool Closed)> Boundaries(SubD subd) =>
-        toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(subd, toSeq(subd.Edges).Filter(static edge => edge.FaceCount is 1))).Map(Free).Strict();
-
-    private static (Seq<SubDEdge> Edges, bool Closed) Free(SubDEdge[] links) =>
-        (links[0].RelativeFaceLeft is null ? toSeq(links) : toSeq(links).Rev().Map(static edge => (SubDEdge)edge.ReverseComponentDirection()).Strict()) switch {
-            var edges => (Edges: edges, Closed: edges.Count > 2 && edges[0].RelativeVertexFrom.Id == edges[^1].RelativeVertexTo.Id),
-        };
+        (from links in toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(subd, subd.Edges.Where(static edge => edge.FaceCount is 1)))
+         let edges = links[0].RelativeFaceLeft is null ? toSeq(links) : toSeq(links).Rev().Map(static edge => (SubDEdge)edge.ReverseComponentDirection()).Strict()
+         select (Edges: edges, Closed: edges.Count > 2 && edges[0].RelativeVertexFrom.Id == edges[^1].RelativeVertexTo.Id)).Strict();
 
     private static Fin<(Seq<SubDEdge> Edges, bool Closed)> Boundary(Seq<(Seq<SubDEdge> Edges, bool Closed)> boundaries, uint edge) =>
         boundaries.Find(boundary => boundary.Edges.Exists(link => link.Id == edge)).ToFin(Fault.Of(RhinoReason.Missing, ComponentIndexType.SubdEdge, (int)edge));
 
     private static Seq<SubDEdge> Rotated((Seq<SubDEdge> Edges, bool Closed) boundary, uint edge) =>
-        (boundary.Closed ? boundary.Edges.TakeWhile(link => link.Id != edge).Count : 0) switch {
-            var lead => boundary.Edges.Skip(lead) + boundary.Edges.Take(lead),
-        };
+        boundary.Edges.Span(link => boundary.Closed && link.Id != edge) switch { var (lead, rest) => rest + lead };
 
     private static Option<SubDFace> Quad(SubD subd, SubDEdge a, SubDEdge b) =>
-        from up in Connecting(subd, a.RelativeVertexTo, b.RelativeVertexFrom)
-        from down in Connecting(subd, b.RelativeVertexTo, a.RelativeVertexFrom)
+        from up in Optional(subd.Edges.FindOrAdd(a.RelativeVertexTo, b.RelativeVertexFrom))
+        from down in Optional(subd.Edges.FindOrAdd(b.RelativeVertexTo, a.RelativeVertexFrom))
         from face in Optional(subd.Faces.Add([a, up, b, down]))
         select face;
-
-    private static Option<SubDEdge> Connecting(SubD subd, SubDVertex from, SubDVertex to) =>
-        Optional(subd.Edges.FindOrAdd(from, to)).Map(edge => {
-            edge.ComponentDirection = edge.VertexFrom.Id != from.Id;
-            return edge;
-        });
 
     // --- [CHAINS]
 
@@ -73,23 +62,16 @@ public static class SubDs {
         seed.Switch(
             subd,
             sorted: static (at, of) => IO.lift(() => Held(at, of.Edges))
-                .Bind(_ => Products.Each(toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(at, of.Edges.Map(edge => at.Edges.Find(edge))))
-                    .Map(links => use(() => Linked(at, links)).Bind(Read)))),
+                .Bind(held => Products.Each(toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(at, held.Map(edge => at.Edges.Find(edge))))
+                    .Map(links => Read(at, links[0], chain => toSeq(links).Tail.Iter(link => chain.AddEdge(link)))))),
             grown: static (at, of) => IO.lift(() => Held(at, [of.Edge]))
-                .Bind(_ =>
-                    from chain in use(() => new SubDEdgeChain(at, at.Edges.Find(of.Edge)))
-                    from grown in IO.lift(() => chain.AddAllNeighbors(of.Direction, of.Type))
-                    from read in Read(chain)
-                    select Seq(read)));
+                .Bind(_ => Read(at, at.Edges.Find(of.Edge), chain => chain.AddAllNeighbors(of.Direction, of.Type)))
+                .Map(static chain => Seq(chain)));
 
-    private static SubDEdgeChain Linked(SubD subd, SubDEdge[] links) {
-        SubDEdgeChain chain = new(subd, links[0]);
-        toSeq(links).Tail.Iter(link => chain.AddEdge(link));
-        return chain;
-    }
-
-    private static IO<SubDChain> Read(SubDEdgeChain chain) =>
-        from curve in Products.Maybe(chain.ToNurbsCurve)
-        from loft in Products.Maybe(chain.ToLoftCurve)
-        select new SubDChain(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop, curve, loft);
+    private static IO<SubDChain> Read(SubD subd, SubDEdge start, Action<SubDEdgeChain> extend) =>
+        (from chain in use(() => new SubDEdgeChain(subd, start))
+         from extended in IO.lift(() => extend(chain))
+         from curve in Products.Maybe(chain.ToNurbsCurve)
+         from loft in Products.Maybe(chain.ToLoftCurve)
+         select new SubDChain(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop, curve, loft)).Bracket();
 }

@@ -12,15 +12,29 @@ autotests         = false
 name = "process"
 path = "main.rs"
 
+[[bin]]
+name = "proc-peer"
+path = "peer.rs"
+test = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-[dev-dependencies]
-approx       = { workspace = true }
-proptest     = { workspace = true }
+[dependencies]
+clap         = { workspace = true }
 rasm-process = { workspace = true }
+tokio        = { workspace = true, features = ["io-std"] }
+
+[target."cfg(unix)".dependencies]
+nix = { workspace = true, features = ["fs", "ioctl", "process", "term"] }
+
+[dev-dependencies]
+fs-err       = { workspace = true }
+proptest    = { workspace = true }
 rasm-testing = { workspace = true }
-rstest       = { workspace = true }
-thiserror    = { workspace = true }
+rstest      = { workspace = true }
+tempfile    = { workspace = true }
+tokio-test  = { workspace = true }
+thiserror   = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

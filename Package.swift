@@ -129,7 +129,7 @@ let modules: [Target] = [
     .target(
         name: "RPC",
         dependencies: [
-            "Concurrency", "Encoding", "Errors", "Processes",
+            "Concurrency", "Encoding", "Errors", "Files", "Processes",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "OTelSemanticConventions", package: "swift-otel-semantic-conventions"),
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
@@ -218,7 +218,7 @@ let modules: [Target] = [
         dependencies: [
             "Concurrency", "Desktop", "Encoding", "Errors", "Files", "Imaging", "Privacy", "PrivateSPI", "Processes", "Trust", "WindowLayout",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "DequeModule", package: "swift-collections"),
         ],
         path: "libs/swift/macos/WindowServer",
         linkerSettings: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")],
@@ -256,7 +256,7 @@ let modules: [Target] = [
         name: "Automation",
         dependencies: [
             "AppleEvents", "Applications", "Concurrency", "DarwinExports", "Desktop", "Diagnostics", "Encoding", "Errors", "Files", "Host", "Imaging",
-            "KeyLayout", "Privacy", "PrivateSPI", "Processes", "Trust", "WindowLayout", "WindowServer",
+            "KeyLayout", "Privacy", "Processes", "Trust", "WindowLayout", "WindowServer",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Subprocess", package: "swift-subprocess"),

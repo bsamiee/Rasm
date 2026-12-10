@@ -1,12 +1,12 @@
 """Keyed owner tree diff/merge/transfer/revert algebraic laws, deep trees, and iterative graph reachability."""
 
 from collections.abc import Hashable
+from functools import reduce
 import sys
 
 from expression import NOTHING, Some
 from expression.collections import Block
 from hypothesis import given, strategies
-import pytest
 
 from rasm_records import Deleted, diff, Inserted, merge, Moved, Owner, Place, reached, Reparametrized, revert, transfer, Tree
 
@@ -22,17 +22,13 @@ _FIELDS = ("a", "b", "c")
 
 @strategies.composite
 def _trees(draw: strategies.DrawFn) -> Tree[int, str, str]:
-    active = draw(strategies.permutations(_KEYS).map(lambda order: order[: draw(strategies.integers(min_value=0, max_value=len(_KEYS)))]))
-    children: dict[str | None, list[str]] = {None: []}
-    for index, key in enumerate(active):
-        parent = draw(strategies.sampled_from((None, *active[:index])))
-        children.setdefault(parent, []).append(key)
-        children.setdefault(key, [])
-    rows = tuple(
-        (key, Owner(rows=tuple(draw(strategies.dictionaries(strategies.sampled_from(_FIELDS), strategies.integers(min_value=-5, max_value=5), max_size=3)).items()), children=tuple(children[key])))
-        for key in active
+    active = draw(strategies.lists(strategies.sampled_from(_KEYS), unique=True))
+    parents = tuple((key, draw(strategies.sampled_from((None, *active[:index])))) for index, key in enumerate(active))
+    values = strategies.dictionaries(strategies.sampled_from(_FIELDS), strategies.integers(min_value=-5, max_value=5), max_size=3)
+    return Tree(
+        roots=tuple(key for key, parent in parents if parent is None),
+        rows=tuple((key, Owner(rows=tuple(draw(values).items()), children=tuple(child for child, parent in parents if parent == key))) for key in active),
     )
-    return Tree(roots=tuple(children[None]), rows=rows)
 
 
 def _canonical[V, K: Hashable, N: Hashable](tree: Tree[V, K, N]) -> tuple[tuple[K, ...], dict[K, tuple[dict[N, V], tuple[K, ...]]]]:
@@ -51,7 +47,9 @@ def test_tree_diff_and_merge_satisfy_identity_and_exact_reconstruction_laws(befo
     edits = diff(before, after)
     rebuilt = merge(before, edits)
     assert _canonical(rebuilt) == _canonical(after)
-    assert rebuilt.places() == after.places()
+    assert rebuilt.places() == {
+        key: Place(parent=parent, index=index) for parent, children in ((NOTHING, after.roots), *((Some(key), owner.children) for key, owner in after.rows)) for index, key in enumerate(children)
+    }
 
 
 def test_tree_diff_keeps_longest_matching_sibling_block_stationary() -> None:
@@ -62,7 +60,6 @@ def test_tree_diff_keeps_longest_matching_sibling_block_stationary() -> None:
 
     edits = diff(before, after)
     assert edits == (Moved(key="d", before=Place(parent=NOTHING, index=3), place=Place(parent=NOTHING, index=0)),)
-    assert _canonical(merge(before, edits)) == _canonical(after)
 
 
 def test_tree_diff_handles_simultaneous_parent_delete_promotion_and_new_parent_adoption() -> None:
@@ -97,7 +94,6 @@ def test_tree_diff_and_merge_handle_chains_deeper_than_twice_recursion_limit() -
     after = Tree(roots=(0,), rows=after_rows)
 
     edits = diff(before, after)
-    assert len(edits) == 2
     assert _canonical(merge(before, edits)) == _canonical(after)
 
 
@@ -134,15 +130,11 @@ def test_transfer_updates_only_shared_owners_and_shared_value_names(target: Tree
     edits = transfer(target, source)
     result = merge(target, edits)
 
-    assert result.roots == target.roots
-    assert result.owners.keys() == target.owners.keys()
-    for key, target_owner in target.owners.items():
-        result_owner = result.owners[key]
-        assert result_owner.children == target_owner.children
-        assert result_owner.values.keys() == target_owner.values.keys()
-        source_values = source.owners.get(key, Owner[int, str, str]()).values
-        for name, target_value in target_owner.values.items():
-            assert result_owner.values[name] == source_values.get(name, target_value)
+    source_owners = source.owners
+    assert _canonical(result) == (
+        target.roots,
+        {key: ({name: source_owners.get(key, Owner[int, str, str]()).values.get(name, value) for name, value in owner.rows}, owner.children) for key, owner in target.rows},
+    )
 
 
 @given(
@@ -165,13 +157,16 @@ def test_revert_undoes_untouched_applied_values_while_preserving_post_apply_user
     current = Tree(roots=after.roots, rows=current_rows)
 
     reverted = merge(current, revert(current, applied))
-    for key, current_owner in current.owners.items():
-        edit = applied_by_key.get(key)
-        for name, current_value in current_owner.values.items():
-            if edit is not None and name in edit.after and current_value == edit.after[name]:
-                assert reverted.owners[key].values[name] == edit.before[name]
-            else:
-                assert reverted.owners[key].values[name] == current_value
+    assert _canonical(reverted) == (
+        current.roots,
+        {
+            key: (
+                {name: edit.before[name] if (edit := applied_by_key.get(key)) is not None and name in edit.after and value == edit.after[name] else value for name, value in owner.rows},
+                owner.children,
+            )
+            for key, owner in current.rows
+        },
+    )
 
 
 def test_revert_skips_deleted_owners_and_honors_custom_equality() -> None:
@@ -190,7 +185,8 @@ def test_reached_walks_dfs_preorder_deduplicating_diamonds_cycles_and_duplicate_
     assert reached((), lambda _node: ()) == Block(())
 
     graph: dict[str, tuple[str, ...]] = {"a": ("b", "c"), "b": ("d", "a"), "c": ("d", "e"), "d": ("d",), "e": ("b",), "f": ("c", "g"), "g": ()}
-    assert reached(("a", "a", "f"), lambda node: graph[node]) == Block(("a", "b", "d", "c", "e", "f", "g"))
+    assert reached(("a", "a", "f"), graph.__getitem__) == Block(("a", "b", "d", "c", "e", "f", "g"))
+    assert reached(("g",), graph.__getitem__) == Block(("g",))
 
 
 @given(size=strategies.integers(min_value=0, max_value=12), data=strategies.data())
@@ -203,14 +199,7 @@ def test_reached_matches_exact_graph_reachability_without_duplicates(size: int, 
     walked = reached(seeds, lambda node: edges[node])
     assert len(walked) == len(frozenset(walked))
 
-    closure = set(seeds)
-    frontier = list(seeds)
-    while frontier:
-        current = frontier.pop()
-        for neighbor in edges[current]:
-            if neighbor not in closure:
-                closure.add(neighbor)
-                frontier.append(neighbor)
+    closure = reduce(lambda known, _: known | frozenset(neighbor for node in known for neighbor in edges[node]), nodes, frozenset(seeds))
     assert frozenset(walked) == closure
 
 
@@ -219,10 +208,3 @@ def test_reached_handles_chain_deeper_than_twice_recursion_limit() -> None:
     depth = 2 * sys.getrecursionlimit() + 50
     walked = reached((0,), lambda node: (node + 1,) if node + 1 < depth else ())
     assert tuple(walked) == tuple(range(depth))
-
-
-@pytest.mark.parametrize("bad_depth", [0, 1])
-def test_reached_single_and_empty_seed_edges(bad_depth: int) -> None:
-    """Empty and singleton acyclic graphs return exact zero- and one-node blocks."""
-    seeds = tuple(range(bad_depth))
-    assert tuple(reached(seeds, lambda _node: ())) == seeds

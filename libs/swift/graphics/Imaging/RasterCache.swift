@@ -1,8 +1,8 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
+public import Errors
 public import Foundation
-package import Host
 @unsafe @preconcurrency public import Metal
 internal import OrderedCollections
 internal import Synchronization
@@ -81,10 +81,10 @@ public struct RasterSnapshot: Equatable, Sendable {
         let (tileArea, areaOverflow) = Self.tileDimension.multipliedReportingOverflow(by: Self.tileDimension)
         let (maxBytes, bytesOverflow) = tileArea.multipliedReportingOverflow(by: bytesPerPixel)
         guard !areaOverflow, !bytesOverflow else {
-            throw ImagingError(subject: "RasterSnapshot", reason: .invalidTilePayload(byteCount: data.count, maxBytes: Int.max))
+            throw ImagingError(subject: "RasterSnapshot", reason: .invalidInput("tile capacity exceeds representable byte count"))
         }
         guard data.count <= maxBytes else {
-            throw ImagingError(subject: "RasterSnapshot", reason: .invalidTilePayload(byteCount: data.count, maxBytes: maxBytes))
+            throw ImagingError(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(data.count) bytes exceeds \(maxBytes) bytes"))
         }
         tiles[coordinate] = data
     }
@@ -139,23 +139,36 @@ public final class RasterCache: Sendable {
 
     // --- [MODELS]
 
-    private struct CacheEntry {
+    private struct CacheEntry: Sendable {
         let texture: any MTLTexture
         let pinned: Bool
         var lastFrame: UInt64
         var lastElapsed: Duration
     }
 
-    private struct InFlightPrepare {
-        let key: RasterCacheKey
-        let pinned: Bool
-        var invalidated = false
+    private struct InFlightPrepare: Sendable {
+        let token: UUID
+        var pinned: Bool
+        let task: Task<Result<any MTLTexture, ImagingError>, Never>
+    }
+
+    private enum Preparation: Sendable {
+        case cached(any MTLTexture)
+        case pending(Task<Result<any MTLTexture, ImagingError>, Never>)
     }
 
     private struct CacheState {
         var currentFrame: UInt64 = 0
-        var entries: OrderedDictionary<RasterCacheKey, CacheEntry> = [:]
-        var inFlightPrepares: [UUID: InFlightPrepare] = [:]
+        var entries: [CacheTier: OrderedDictionary<RasterCacheKey, CacheEntry>] = [:]
+        var inFlightPrepares: [RasterCacheKey: InFlightPrepare] = [:]
+
+        var count: Int { entries.values.reduce(0) { count, tier in count + tier.count } }
+
+        mutating func removeEntries(where predicate: (RasterCacheKey, CacheEntry) -> Bool) {
+            for tier in CacheTier.allCases {
+                entries[tier]?.removeAll { key, value in predicate(key, value) }
+            }
+        }
     }
 
     // --- [STATE]
@@ -172,23 +185,28 @@ public final class RasterCache: Sendable {
         idleDuration: Duration = defaultIdleDuration,
         maxEntriesPerTier: Int = 64,
         clock: C = ContinuousClock(),
+        pressurePolicy: PressurePolicy = .manual,
     ) {
         let start = clock.now
         self.frameTTL = max(frameTTL, 1)
         self.idleDuration = idleDuration
         self.maxEntriesPerTier = max(maxEntriesPerTier, 1)
         self.elapsed = { start.duration(to: clock.now) }
+        switch pressurePolicy {
+            case .manual: break
+            case .automatic: observeSystemPressure()
+        }
     }
 
     // --- [LOOKUPS]
 
     public var count: Int {
-        state.withLock { held in held.entries.count }
+        state.withLock { held in held.count }
     }
 
     public func count(in tier: CacheTier) -> Int {
         state.withLock { held in
-            held.entries.keys.count { key in key.tier == tier }
+            held.entries[tier]?.count ?? 0
         }
     }
 
@@ -204,32 +222,59 @@ public final class RasterCache: Sendable {
     public func prepare(
         _ key: RasterCacheKey,
         pinned: Bool = false,
-        commit: () async throws(ImagingError) -> any MTLTexture,
+        commit: @escaping @Sendable () async throws(ImagingError) -> any MTLTexture,
     ) async throws(ImagingError) -> any MTLTexture {
-        if let existing = texture(for: key) {
-            return existing
-        }
-        let token = UUID()
-        state.withLock { held in
-            held.inFlightPrepares[token] = InFlightPrepare(key: key, pinned: pinned)
-        }
-        let outcome = await Result { () async throws(ImagingError) in
-            try await commit()
-        }
+        try checkImagingCancellation(subject: key.identifier)
         let now = elapsed()
-        let maxPerTier = maxEntriesPerTier
-        return try state.withLock { held throws(ImagingError) -> any MTLTexture in
-            let prepareState = held.inFlightPrepares.removeValue(forKey: token)
-            let committedTexture = try outcome.get()
-            guard prepareState?.invalidated == false else {
-                return committedTexture
+        let preparation: Preparation = state.withLock { held in
+            if let existing = Self.touchEntry(for: key, now: now, in: &held) {
+                return .cached(existing)
             }
+            if var existing = held.inFlightPrepares[key] {
+                existing.pinned = existing.pinned || pinned
+                held.inFlightPrepares[key] = existing
+                return .pending(existing.task)
+            }
+            let token = UUID()
+            let task = Task { () -> Result<any MTLTexture, ImagingError> in
+                let outcome: Result<any MTLTexture, ImagingError>
+                do throws(ImagingError) {
+                    outcome = .success(try await commit())
+                } catch {
+                    outcome = .failure(error)
+                }
+                return finishPrepare(outcome, key: key, token: token)
+            }
+            held.inFlightPrepares[key] = InFlightPrepare(token: token, pinned: pinned, task: task)
+            return .pending(task)
+        }
+        switch preparation {
+            case .cached(let texture):
+                return texture
+            case .pending(let task):
+                let outcome = await task.value
+                try checkImagingCancellation(subject: key.identifier)
+                return try outcome.get()
+        }
+    }
+
+    private func finishPrepare(
+        _ outcome: Result<any MTLTexture, ImagingError>,
+        key: RasterCacheKey,
+        token: UUID,
+    ) -> Result<any MTLTexture, ImagingError> {
+        let now = elapsed()
+        let resolved: (any MTLTexture)? = state.withLock { held in
+            guard let pending = held.inFlightPrepares[key], pending.token == token else { return nil }
+            held.inFlightPrepares.removeValue(forKey: key)
+            guard case .success(let texture) = outcome else { return nil }
             if let existing = Self.touchEntry(for: key, now: now, in: &held) {
                 return existing
             }
-            Self.insertEntry(committedTexture, for: key, pinned: pinned, now: now, in: &held, maxPerTier: maxPerTier)
-            return committedTexture
+            Self.insertEntry(texture, for: key, pinned: pending.pinned, now: now, in: &held, maxPerTier: maxEntriesPerTier)
+            return texture
         }
+        return resolved.map(Result.success) ?? outcome
     }
 
     public func buildLanczosPyramid(
@@ -240,7 +285,7 @@ public final class RasterCache: Sendable {
         using queue: ImagingQueue,
     ) async throws(ImagingError) -> [any MTLTexture] {
         guard levels > 0 else {
-            throw ImagingError(subject: "LanczosPyramid", reason: .invalidDimension(width: 0, height: 0))
+            throw ImagingError(subject: "LanczosPyramid", reason: .invalidInput("level count \(levels) must be positive"))
         }
         let (_, baseWidth, baseHeight) = try source.extent.finitePixelExtent(subject: "LanczosPyramid")
         let levelCap = min(levels, Int.bitWidth - 1)
@@ -256,18 +301,13 @@ public final class RasterCache: Sendable {
         for descriptor in descriptors {
             let key = RasterCacheKey(tier: .lanczosPyramid, identifier: identifier, generation: generation, level: descriptor.level)
             let texture = try await prepare(key) { () async throws(ImagingError) in
-                let scaled: CIImage
-                if descriptor.level == 0 {
-                    scaled = source
-                } else {
-                    let lanczos = CIFilter.lanczosScaleTransform()
-                    lanczos.inputImage = source
-                    lanczos.scale = Float(descriptor.scale)
-                    lanczos.aspectRatio = 1.0
-                    scaled = lanczos.outputImage ?? source
-                }
+                let lanczos = descriptor.level == 0 ? nil : CIFilter.lanczosScaleTransform()
+                lanczos?.inputImage = source
+                lanczos?.scale = Float(descriptor.scale)
+                lanczos?.aspectRatio = 1.0
+                let scaled = lanczos?.outputImage ?? source
                 let target = try queue.makeTexture(width: descriptor.width, height: descriptor.height, role: .working)
-                let targetBounds = CGRect(x: 0, y: 0, width: descriptor.width, height: descriptor.height)
+                let targetBounds = CGRect(x: scaled.extent.minX, y: scaled.extent.minY, width: CGFloat(descriptor.width), height: CGFloat(descriptor.height))
                 _ = try await queue.render(scaled, to: target, bounds: targetBounds, role: .working)
                 return target
             }
@@ -312,35 +352,39 @@ public final class RasterCache: Sendable {
 
     @discardableResult
     public func advanceFrame() -> Int {
-        sweep(advancingFrame: true)
+        let now = elapsed()
+        return state.withLock { held in
+            held.currentFrame &+= 1
+            return evictExpired(in: &held, now: now)
+        }
     }
 
     @discardableResult
     public func sweepExpired() -> Int {
-        sweep(advancingFrame: false)
+        let now = elapsed()
+        return state.withLock { held in evictExpired(in: &held, now: now) }
     }
 
     @discardableResult
-    package func applyMemoryPressure(_ level: SystemPressure.MemoryLevel) -> Int {
-        guard level.contains(.critical) || level.contains(.warning) else { return 0 }
-        return state.withLock { held in
-            let initialCount = held.entries.count
-            held.entries.removeAll { key, entry in
+    public func applyMemoryPressure(_ level: MemoryPressure) -> Int {
+        state.withLock { held in
+            let initialCount = held.count
+            held.removeEntries { key, entry in
                 !Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level)
             }
-            for (token, entry) in held.inFlightPrepares where !Self.shouldRetain(tier: entry.key.tier, pinned: entry.pinned, under: level) {
-                held.inFlightPrepares[token]?.invalidated = true
+            held.inFlightPrepares = held.inFlightPrepares.filter { key, entry in
+                Self.shouldRetain(tier: key.tier, pinned: entry.pinned, under: level)
             }
-            return initialCount - held.entries.count
+            return initialCount - held.count
         }
     }
 
     public func observeSystemPressure() {
-        observePressure(SystemPressure.levels(from: SystemPressure.changes()))
+        observePressure(MemoryPressure.systemLevels())
     }
 
     @discardableResult
-    package func observePressure<S: AsyncSequence<SystemPressure.MemoryLevel, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
+    public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
         pressure.observe(levels) { [weak self] level in
             self?.applyMemoryPressure(level)
         }
@@ -352,11 +396,11 @@ public final class RasterCache: Sendable {
 
     public func invalidate(identifier: String, tier: CacheTier? = nil) {
         state.withLock { held in
-            held.entries.removeAll { key, _ in
+            held.removeEntries { key, _ in
                 key.identifier == identifier && (tier == nil || key.tier == tier)
             }
-            for (token, entry) in held.inFlightPrepares where entry.key.identifier == identifier && (tier == nil || entry.key.tier == tier) {
-                held.inFlightPrepares[token]?.invalidated = true
+            held.inFlightPrepares = held.inFlightPrepares.filter { key, _ in
+                key.identifier != identifier || (tier != nil && key.tier != tier)
             }
         }
     }
@@ -364,10 +408,10 @@ public final class RasterCache: Sendable {
     // --- [CACHE_MAINTENANCE]
 
     private static func touchEntry(for key: RasterCacheKey, now: Duration, in held: inout CacheState) -> (any MTLTexture)? {
-        guard var entry = held.entries.removeValue(forKey: key) else { return nil }
+        guard var entry = held.entries[key.tier]?.removeValue(forKey: key) else { return nil }
         entry.lastFrame = held.currentFrame
         entry.lastElapsed = now
-        held.entries[key] = entry
+        held.entries[key.tier, default: [:]][key] = entry
         return entry.texture
     }
 
@@ -379,41 +423,32 @@ public final class RasterCache: Sendable {
         in held: inout CacheState,
         maxPerTier: Int,
     ) {
-        held.entries.removeValue(forKey: key)
-        held.entries[key] = CacheEntry(texture: texture, pinned: pinned, lastFrame: held.currentFrame, lastElapsed: now)
+        held.entries[key.tier, default: [:]].removeValue(forKey: key)
+        held.entries[key.tier, default: [:]][key] = CacheEntry(texture: texture, pinned: pinned, lastFrame: held.currentFrame, lastElapsed: now)
         trimTier(key.tier, in: &held, maxPerTier: maxPerTier)
     }
 
-    private static func shouldRetain(tier: CacheTier, pinned: Bool, under level: SystemPressure.MemoryLevel) -> Bool {
-        switch (level.contains(.critical), level.contains(.warning)) {
-            case (true, _): pinned
-            case (false, true): pinned || (tier != .viewportLayer && tier != .postCrop)
-            case (false, false): true
+    private static func shouldRetain(tier: CacheTier, pinned: Bool, under level: MemoryPressure) -> Bool {
+        switch level {
+            case .critical: pinned
+            case .warning: pinned || (tier != .viewportLayer && tier != .postCrop)
         }
     }
 
-    private func sweep(advancingFrame: Bool) -> Int {
-        let now = elapsed()
-        let ttl = frameTTL
-        let idle = idleDuration
-        return state.withLock { held in
-            if advancingFrame { held.currentFrame += 1 }
-            let currentFrame = held.currentFrame
-            let before = held.entries.count
-            held.entries.removeAll { _, entry in
-                !entry.pinned && (currentFrame - entry.lastFrame >= ttl || now - entry.lastElapsed >= idle)
-            }
-            return before - held.entries.count
+    private func evictExpired(in held: inout CacheState, now: Duration) -> Int {
+        let currentFrame = held.currentFrame
+        let before = held.count
+        held.removeEntries { _, entry in
+            !entry.pinned && (currentFrame &- entry.lastFrame >= frameTTL || now - entry.lastElapsed >= idleDuration)
         }
+        return before - held.count
     }
 
     private static func trimTier(_ tier: CacheTier, in held: inout CacheState, maxPerTier: Int) {
-        var excess = held.entries.keys.count { key in key.tier == tier } - maxPerTier
+        guard let entries = held.entries[tier] else { return }
+        let excess = entries.count - maxPerTier
         guard excess > 0 else { return }
-        held.entries.removeAll { key, entry in
-            guard excess > 0, key.tier == tier, !entry.pinned else { return false }
-            excess -= 1
-            return true
-        }
+        let evicted = Set(entries.lazy.filter { entry in !entry.value.pinned }.prefix(excess).map(\.key))
+        held.entries[tier]?.removeAll { key, _ in evicted.contains(key) }
     }
 }

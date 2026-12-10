@@ -29,19 +29,24 @@ public sealed partial class Octaves {
 
 [SmartEnum<int>]
 public sealed partial class NoiseDimensions {
-    public static readonly NoiseDimensions One = new(1);
-    public static readonly NoiseDimensions Two = new(2);
-    public static readonly NoiseDimensions Three = new(3);
-    public static readonly NoiseDimensions Four = new(4);
+    public static readonly NoiseDimensions One = new(1, GradientNoise.rasm_metal_gradient_scale_one * GradientNoise.rasm_metal_largest_slope_one);
+    public static readonly NoiseDimensions Two = new(2, GradientNoise.rasm_metal_gradient_scale_two * GradientNoise.rasm_metal_largest_slope_two);
+    public static readonly NoiseDimensions Three = new(3, GradientNoise.rasm_metal_gradient_scale_three * GradientNoise.rasm_metal_largest_slope_three);
+    public static readonly NoiseDimensions Four = new(4, GradientNoise.rasm_metal_gradient_scale_four * GradientNoise.rasm_metal_largest_slope_four);
+
+    internal double Peak { get; }
 }
 
 [SmartEnum<string>]
 public sealed partial class Fractal {
-    public static readonly Fractal Fbm = new("fbm");
-    public static readonly Fractal Multifractal = new("multifractal");
-    public static readonly Fractal HeteroTerrain = new("hetero-terrain");
-    public static readonly Fractal HybridMultifractal = new("hybrid-multifractal");
-    public static readonly Fractal RidgedMultifractal = new("ridged-multifractal");
+    public static readonly Fractal Fbm = new("fbm", static (folds, peak, _) => folds.Sum(static fold => fold.Amplitude) * peak);
+    public static readonly Fractal Multifractal = new("multifractal", static (folds, _, reach) => folds.Fold(1d, (product, fold) => product * (1d + (fold.Weight * fold.Amplitude * reach))));
+    public static readonly Fractal HeteroTerrain = new("hetero-terrain", static (folds, peak, reach) => reach * Multifractal.Bound(folds.Tail, peak, reach));
+    public static readonly Fractal HybridMultifractal = new("hybrid-multifractal", static (folds, _, reach) => folds.Sum(static fold => fold.Weight * fold.Amplitude) * reach);
+    public static readonly Fractal RidgedMultifractal = new("ridged-multifractal", static (folds, _, reach) => folds.Filter(static fold => fold.Weight >= 1d).Sum(static fold => fold.Amplitude) * reach * reach);
+
+    [UseDelegateFromConstructor]
+    internal partial double Bound(Seq<(double Weight, double Amplitude)> folds, double peak, double reach);
 }
 
 [SmartEnum<string>]
@@ -90,7 +95,7 @@ public sealed partial class VoronoiNoise {
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
         bool scaled = float.IsNormal(float.Pow(octaves.Lacunarity, float.Ceiling(octaves.Detail)));
         bool averaged = scaled && exponent > 0f && float.IsNormal(exponent);
-        validationError = randomness is >= 0f and <= 1f && smoothness >= 0f && float.IsFinite(smoothness) && float.IsFinite(exponent)
+        validationError = randomness is >= 0f and <= 1f && smoothness is >= 0f and <= float.MaxValue && float.IsFinite(exponent)
             && feature.Map(f1: averaged, f2: averaged, distanceToEdge: scaled, nSphereRadius: true)
                 ? null
                 : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
@@ -109,26 +114,13 @@ public sealed partial class PerlinNoise {
 
     static partial void ValidateFactoryArguments(
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref Fractal fractal, ref float offset, ref float gain) {
-        double peak = dimensions.Map(
-            one: GradientNoise.rasm_metal_gradient_scale_one * GradientNoise.rasm_metal_largest_slope_one, two: GradientNoise.rasm_metal_gradient_scale_two * GradientNoise.rasm_metal_largest_slope_two,
-            three: GradientNoise.rasm_metal_gradient_scale_three * GradientNoise.rasm_metal_largest_slope_three, four: GradientNoise.rasm_metal_gradient_scale_four * GradientNoise.rasm_metal_largest_slope_four);
-        validationError = float.IsFinite(offset) && float.IsFinite(gain) && double.Abs(distortion) * peak <= float.MaxValue && Bound(peak, octaves, fractal, offset) <= float.MaxValue
-            ? null
-            : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, fractal, offset, gain));
-    }
-
-    private static double Bound(double peak, Octaves octaves, Fractal fractal, float offset) {
-        double reach = peak + double.Abs(offset);
-        Seq<(int Octave, double Weight, double Amplitude)> folds = toSeq(Range(0, (int)float.Ceiling(octaves.Detail) + 1))
-            .Map(octave => (octave, double.Min(1d, octaves.Detail - octave + 1d), double.Pow(octaves.Roughness, octave)));
-        return fractal.Map(
-            fbm: folds.Fold(0d, static (sum, fold) => sum + fold.Amplitude) * peak,
-            multifractal: Product(1d),
-            heteroTerrain: Product(0d),
-            hybridMultifractal: folds.Fold(0d, static (sum, fold) => sum + (fold.Weight * fold.Amplitude)) * reach,
-            ridgedMultifractal: folds.Filter(static fold => fold.Weight >= 1d).Fold(0d, static (sum, fold) => sum + fold.Amplitude) * reach * reach);
-
-        double Product(double lead) => folds.Fold(1d, (product, fold) => product * ((fold.Octave is 0 ? lead : 1d) + (fold.Weight * fold.Amplitude * reach)));
+        (float detail, float roughness) = (octaves.Detail, octaves.Roughness);
+        Seq<(double Weight, double Amplitude)> folds = toSeq(Range(0, (int)float.Ceiling(detail) + 1))
+            .Map(octave => (double.Min(1d, detail - octave + 1d), double.Pow(roughness, octave)));
+        validationError = float.IsFinite(offset) && float.IsFinite(gain) && double.Abs(distortion) * dimensions.Peak <= float.MaxValue
+            && fractal.Bound(folds, dimensions.Peak, dimensions.Peak + double.Abs(offset)) <= float.MaxValue
+                ? null
+                : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, fractal, offset, gain));
     }
 }
 
@@ -141,7 +133,7 @@ public sealed partial class GaborNoise {
     public Angle Orientation { get; }
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref float frequency, ref float anisotropy, ref Angle orientation) =>
-        validationError = frequency >= 0f && float.IsFinite(frequency) && anisotropy is >= 0f and <= 1f && double.IsFinite(orientation.Radians)
+        validationError = frequency is >= 0f and <= float.MaxValue && anisotropy is >= 0f and <= 1f && double.IsFinite(orientation.Radians)
             ? null
             : Fault.Of(ImagingReason.Range, (dimensions, frequency, anisotropy, orientation));
 }
@@ -200,9 +192,7 @@ public sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, 
     public static VortexField Default { get; } = new(1, Angle.FromRadians(2.8d), ShortSideLength.Create(0.5f), 0.6f, 1f / float.Tau);
 
     public float Turns(double time) =>
-        (Spin * time) switch {
-            var turns => ((turns % 1d) + (double.FusedMultiplyAdd(Spin, time, -turns) % 1d)) switch { var phase => (float)(phase - double.Floor(phase)) },
-        };
+        double.FusedMultiplyAdd(Spin, time, -double.Truncate(Spin * time)) switch { var phase => (float)(phase - double.Floor(phase)) };
 }
 
 public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height) {
@@ -230,9 +220,8 @@ public abstract partial record ProceduralField {
     public sealed record Surface(GlassSurface Glass, float Scale, float Time, HashSeed Seed) : ProceduralField;
 
     public sealed record Glyphs : ProceduralField {
-        private Glyphs(string characters, Seq<string> elements, string font, double cell) => (Characters, Elements, Font, Cell) = (characters, elements, font, cell);
+        private Glyphs(Seq<string> elements, string font, double cell) => (Elements, Font, Cell) = (elements, font, cell);
 
-        public string Characters { get; }
         public Seq<string> Elements { get; }
         public string Font { get; }
         public double Cell { get; }
@@ -246,7 +235,7 @@ public abstract partial record ProceduralField {
                     !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
                     && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
                     ImagingReason.Range, characters)
-                .Map(_ => new Glyphs(characters, glyphs, font, cell));
+                .Map(_ => new Glyphs(glyphs, font, cell));
         }
     }
 

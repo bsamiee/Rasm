@@ -1,39 +1,97 @@
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
-import { Effect, Option } from 'effect';
+import { Effect, FileSystem, Option, Path, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FIXTURES = fileURLToPath(new URL('fixtures/', import.meta.url));
-const PHOTOSHOP = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Photoshop (Beta)/Adobe Photoshop (Beta).app/`), urlSchemes: Option.some(['adbps', 'adobe+phxs', 'adbps+beta']) };
-const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustrator (Beta)/Adobe Illustrator.app/`), urlSchemes: Option.some(['adbai', 'adobe+ilst']) };
+const PHOTOSHOP_CATALOG = {
+    meta: { host: 'phxs' },
+    items: [
+        { name: 'Brush Tool', itemId: 'paintbrushTool', context: { trigger: 'tool_technique' }, cmHelpXDetail: [{ id: 'photoshop/using/tool-techniques/brush-tool' }] },
+        { name: 'Ruler Tool', itemId: 'rulerTool', context: { trigger: 'tool_technique' } },
+        { name: 'Zoom Tool', itemId: 'zoomTool', context: { trigger: 'tool_technique' }, cmHelpXDetail: [{ id: '' }] },
+        { name: 'Panel Tip', itemId: 'uniqueNonToolTechnique', context: { trigger: 'panel_tip' } },
+        { name: 'Contextless Item', itemId: 'contextlessTool' },
+        { name: 'Nameless Tool', itemId: '', context: { trigger: 'tool_technique' } },
+    ],
+} as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const ILLUSTRATOR_CATALOG = {
+    meta: { host: 'ilst' },
+    items: [
+        { name: 'Paintbrush Tool', itemId: 'Adobe Brush Tool', context: { trigger: 'tool_technique' }, cmHelpXDetail: [{ id: 'illustrator/using/tool-techniques/paintbrush-tool' }] },
+        { name: 'Other Trigger', itemId: 'illustratorGuide', context: { trigger: 'onboarding' } },
+    ],
+} as const;
 
-const declared = (product: typeof PHOTOSHOP, tool: string) => Effect.map(readToolCatalog(product).pipe(Effect.provide(layer)), (rows) => rows.find(([key]) => key === tool)?.[1]);
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(readToolCatalog, () => {
     it.effect.each([
-        { product: PHOTOSHOP, tool: 'paintbrushTool', expected: { label: 'Brush Tool', help: 'https://helpx.adobe.com/photoshop/using/tool-techniques/brush-tool.html' } },
-        { product: PHOTOSHOP, tool: 'rulerTool', expected: { label: 'Ruler Tool' } },
-        { product: ILLUSTRATOR, tool: 'Adobe Brush Tool', expected: { label: 'Paintbrush Tool', help: 'https://helpx.adobe.com/illustrator/using/tool-techniques/paintbrush-tool.html' } },
-        { product: ILLUSTRATOR, tool: 'Adobe Symbol Sprayer Tool', expected: { label: 'Symbol Sprayer Tool', help: 'https://helpx.adobe.com/illustrator/using/tool-techniques/symbol-sprayer-tool.html' } },
-    ])('states $tool from tool techniques of catalog its host serves', ({ product, tool, expected }) =>
-        Effect.map(declared(product, tool), (held) => {
-            assert.deepStrictEqual(held, expected);
-        }),
+        {
+            label: 'Photoshop catalog matching lowercase scheme',
+            schemes: Option.some(['adbps', 'adobe+phxs', 'adbps+beta']),
+            expected: [
+                ['paintbrushTool', { label: 'Brush Tool', help: 'https://helpx.adobe.com/photoshop/using/tool-techniques/brush-tool.html' }],
+                ['rulerTool', { label: 'Ruler Tool' }],
+                ['zoomTool', { label: 'Zoom Tool' }],
+            ],
+        },
+        {
+            label: 'Photoshop catalog matching uppercase scheme',
+            schemes: Option.some(['ADOBE+PHXS']),
+            expected: [
+                ['paintbrushTool', { label: 'Brush Tool', help: 'https://helpx.adobe.com/photoshop/using/tool-techniques/brush-tool.html' }],
+                ['rulerTool', { label: 'Ruler Tool' }],
+                ['zoomTool', { label: 'Zoom Tool' }],
+            ],
+        },
+        {
+            label: 'Illustrator catalog while excluding sibling host catalog and non-tool triggers',
+            schemes: Option.some(['adbai', 'adobe+ilst']),
+            expected: [['Adobe Brush Tool', { label: 'Paintbrush Tool', help: 'https://helpx.adobe.com/illustrator/using/tool-techniques/paintbrush-tool.html' }]],
+        },
+        {
+            label: 'non-matching host scheme returning no entries',
+            schemes: Option.some(['adobe+id']),
+            expected: [],
+        },
+    ] as const)(
+        'returns exact tool_technique rows for $label',
+        Effect.fnUntraced(function* ({ schemes, expected }) {
+            const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const bundle = path.join(yield* files.makeTempDirectoryScoped(), 'Adobe Host.app');
+            const locale = path.join(bundle, 'Contents', 'Required', 'UXP', 'com.adobe.unifiedpanel', 'locale', 'en');
+            yield* Effect.forEach(
+                [
+                    ['phxs', PHOTOSHOP_CATALOG],
+                    ['ilst', ILLUSTRATOR_CATALOG],
+                ] as const,
+                Effect.fnUntraced(function* ([name, catalog]) {
+                    const folder = path.join(locale, name);
+                    yield* files.makeDirectory(folder, { recursive: true });
+                    yield* files.writeFileString(path.join(folder, 'curatedContent.json'), yield* Schema.encodeEffect(Json)(catalog));
+                }),
+            );
+            const rows = yield* readToolCatalog({ url: pathToFileURL(`${bundle}/`), urlSchemes: schemes });
+            assert.deepStrictEqual(rows, [...expected]);
+        }, Effect.provide(layer)),
     );
 
     it.effect.each([
-        { tool: 'Adobe Brush Tool', source: "Illustrator's catalog shipped in same bundle" },
-        { tool: '', source: 'catalog item outside tool techniques' },
-    ])('leaves out $source', ({ tool }) =>
-        Effect.map(declared(PHOTOSHOP, tool), (held) => {
-            assert.isUndefined(held);
-        }),
+        { label: 'absent urlSchemes', urlSchemes: Option.none() },
+        { label: 'empty urlSchemes', urlSchemes: Option.some([]) },
+    ])(
+        'returns empty array without reading disk for $label',
+        Effect.fnUntraced(function* ({ urlSchemes }) {
+            const rows = yield* readToolCatalog({ url: pathToFileURL('/nonexistent/Adobe.app/'), urlSchemes }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})));
+            assert.deepStrictEqual(rows, []);
+        }, Effect.provide(layer)),
     );
 });

@@ -1,39 +1,23 @@
-import { createServer } from 'node:http';
 import { isDeepStrictEqual } from 'node:util';
-import { layer as listening } from '@effect/platform-node/NodeHttpServer';
 import { assert, layer } from '@effect/vitest';
+import { type Browser, firefox } from '@playwright/test';
 import { Served } from '@rasm/testing/web/served';
 import { Context, Effect, Layer, Schedule } from 'effect';
-import { HttpClient, HttpClientRequest, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { Builder, type WebDriver } from 'selenium-webdriver';
-import BrowsingContext from 'selenium-webdriver/bidi/browsingContext.js';
-import { Options } from 'selenium-webdriver/firefox.js';
 import { Rendering } from '#/rendering';
 import { Published } from '#/served';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Site extends Context.Service<Site, Readonly<Record<Rendering['viewer'], string>>>()('@rasm/e2e-portfolio/rendering.test/Site') {
+class Site extends Context.Service<Site, string>()('@rasm/e2e-portfolio/rendering.test/Site') {
     static readonly layer = Effect.gen(function* () {
-        const [client, server, { origin }] = yield* Effect.all([HttpClient.HttpClient, HttpServer.HttpServer, Published.serve]);
+        const { origin } = yield* Published.serve;
         yield* Published.publish(origin, Rendering.content);
-        yield* HttpServerRequest.HttpServerRequest.pipe(
-            Effect.flatMap((request) => client.execute(HttpServerRequest.toClientRequest(request).pipe(HttpClientRequest.setUrl(new URL(request.url, origin)), HttpClientRequest.setHeaders(Published.OWNER)))),
-            Effect.map(HttpServerResponse.fromClientResponse),
-            HttpServer.serveEffect(),
-        );
-        return { visitor: origin, owner: HttpServer.formatAddress(server.address) };
-    }).pipe(Layer.effect(Site), Layer.provide(listening(createServer, { host: '127.0.0.1', port: 0 })), Layer.provide(Served.platform));
+        return origin;
+    }).pipe(Layer.effect(Site), Layer.provide(Served.platform));
 }
 
-class Session extends Context.Service<Session, { readonly driver: WebDriver; readonly viewed: Awaited<ReturnType<typeof BrowsingContext>> }>()('@rasm/e2e-portfolio/rendering.test/Session') {
-    static readonly layer = Effect.gen(function* () {
-        const driver = yield* Effect.acquireRelease(
-            Effect.promise(() => new Builder().disableEnvironmentOverrides().withCapabilities(new Options().addArguments('-headless').enableBidi()).build()),
-            (held) => Effect.promise(() => held.quit()),
-        );
-        return { driver, viewed: yield* Effect.promise(() => driver.getWindowHandle().then((browsingContextId) => BrowsingContext(driver, { browsingContextId }))) };
-    }).pipe(Layer.effect(Session));
+class Session extends Context.Service<Session, Browser>()('@rasm/e2e-portfolio/rendering.test/Session') {
+    static readonly layer = Effect.acquireDisposable(Effect.promise(() => firefox.launch())).pipe(Layer.effect(Session));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -41,13 +25,13 @@ class Session extends Context.Service<Session, { readonly driver: WebDriver; rea
 layer(Layer.mergeAll(Site.layer, Session.layer), { excludeTestServices: true })('portfolio in Firefox', (it) => {
     it.effect.each(Rendering.cases.filter(({ gecko }) => gecko))(
         '$viewer at $width: $shows',
-        Effect.fnUntraced(function* ({ viewer, path, width, read, expected }: Rendering) {
-            const [site, { driver, viewed }] = yield* Effect.all([Site, Session]);
-            yield* Effect.promise(() => driver.get('about:blank'));
-            yield* Effect.promise(() => viewed.setViewport(width, 900));
-            yield* Effect.promise(() => driver.get(new URL(path, site[viewer]).href));
-            const seen = yield* Effect.promise(() => driver.executeScript(read)).pipe(Effect.repeat({ until: (value) => isDeepStrictEqual(value, expected), schedule: Schedule.upTo(Schedule.spaced('50 millis'), { duration: '10 seconds' }) }));
-            assert.deepStrictEqual(seen, expected);
+        Effect.fnUntraced(function* (row: Rendering) {
+            const [baseURL, browser] = yield* Effect.all([Site, Session]);
+            const context = yield* Effect.acquireDisposable(Effect.promise(() => browser.newContext({ baseURL, ...(row.viewer === 'owner' && { extraHTTPHeaders: Published.OWNER }) })));
+            const page = yield* Effect.promise(() => context.newPage());
+            yield* Effect.promise(() => Rendering.visit(page, row));
+            const seen = yield* Effect.promise(() => page.evaluate(row.read)).pipe(Effect.repeat({ until: (value) => isDeepStrictEqual(value, row.expected), schedule: Schedule.upTo(Schedule.spaced('50 millis'), { duration: '10 seconds' }) }));
+            assert.deepStrictEqual(seen, row.expected);
         }),
     );
 });

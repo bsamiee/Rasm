@@ -6,7 +6,8 @@ use core::num::TryFromIntError;
 use calamine::{CellErrorType, Data, DataType as _, Range};
 use ironcalc::base::expressions::token::Error;
 use ironcalc::error::XlsxError;
-use jiff::{SignedDuration, civil};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp, civil};
 use rust_xlsxwriter::ExcelDateTime;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -81,13 +82,14 @@ pub fn value(at: (u32, u32), cell: &Data) -> Result<Value<'_>, WorkbooksError> {
         Data::String(text) => Ok(Value::Text(text)),
         Data::Bool(boolean) => Ok(Value::Boolean(*boolean)),
         Data::DateTime(serial) if serial.is_duration() => SignedDuration::try_from_secs_f64(serial.as_f64() * SignedDuration::from_hours(24).as_secs_f64()).map(Value::Duration),
+        Data::DateTime(serial) if !serial.as_f64().is_finite() => Err(jiff::Error::from_args(format_args!("non-finite Excel date serial {}", serial.as_f64()))),
         Data::DateTime(serial) => {
             let (year, month, day, hour, minute, second, milli) = serial.to_ymd_hms_milli();
             civil::DateTime::new(year.cast_signed(), month.cast_signed(), day.cast_signed(), hour.cast_signed(), minute.cast_signed(), second.cast_signed(), i32::from(milli) * 1_000_000)
                 .map(Value::DateTime)
         }
-        Data::DateTimeIso(text) => text.parse().map(Value::DateTime),
-        Data::DurationIso(text) => text.parse().map(Value::Duration),
+        Data::DateTimeIso(text) => text.parse::<civil::DateTime>().or_else(|_| text.parse::<Timestamp>().map(|instant| TimeZone::UTC.to_datetime(instant))).map(Value::DateTime),
+        Data::DurationIso(text) => text.parse::<SignedDuration>().or_else(|_| text.parse::<Span>().and_then(|span| span.to_duration(SpanRelativeTo::days_are_24_hours()))).map(Value::Duration),
         Data::Error(error) => Ok(Value::Error(error)),
         Data::Empty => Ok(Value::Empty),
     }

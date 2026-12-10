@@ -1,4 +1,4 @@
-internal import Appearance
+public import Appearance
 public import OrderedCollections
 public import SwiftUI
 internal import WindowLayout
@@ -9,7 +9,7 @@ public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable
     public let id: WindowID
     public let title: String
     public let frame: CGRect
-    public let tint: Color?
+    public let tint: AdaptiveColor?
     public let isFocused: Bool
     public let isMinimized: Bool
 
@@ -17,7 +17,7 @@ public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable
         id: WindowID,
         title: String,
         frame: CGRect,
-        tint: Color? = nil,
+        tint: AdaptiveColor? = nil,
         isFocused: Bool = false,
         isMinimized: Bool = false,
     ) {
@@ -40,10 +40,7 @@ public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable
         let heightText = Double(min(max(normalized.height, 0), 1)).formatted(style)
         let leftText = Double(min(max(normalized.minX, 0), 1)).formatted(style)
         let topText = Double(min(max(normalized.minY, 0), 1)).formatted(style)
-        return String(
-            localized: "\(widthText) wide, \(heightText) high, \(leftText) from left, \(topText) from top",
-            bundle: .module,
-        )
+        return String(localized: "\(widthText) wide, \(heightText) high, \(leftText) from left, \(topText) from top")
     }
 }
 
@@ -62,11 +59,13 @@ private struct WindowArrangementCanvasLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         for subview in subviews {
             let norm = subview[NormalizedFrameLayoutKey.self]
-            let targetRect = CGRect(
-                x: bounds.minX + norm.minX * bounds.width,
-                y: bounds.minY + norm.minY * bounds.height,
-                width: max(Self.minimumTileDimension, norm.width * bounds.width),
-                height: max(Self.minimumTileDimension, norm.height * bounds.height),
+            let candidate = DisplayFrame.denormalizedRect(norm, within: bounds)
+            let intersection = bounds.intersection(candidate)
+            let visible = intersection.isNull ? CGRect(origin: CGPoint(x: candidate.midX, y: candidate.midY), size: .zero) : intersection
+            let targetRect = DisplayFrame.clampedRect(
+                visible,
+                to: bounds,
+                minSize: CGSize(width: Self.minimumTileDimension, height: Self.minimumTileDimension),
             )
             subview.place(
                 at: targetRect.origin,
@@ -81,7 +80,6 @@ private struct WindowArrangementCanvasLayout: Layout {
 
 public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     private static var minimumAspectRatio: CGFloat { 0.5 }
-    private static var minimizedTileOpacity: Double { 0.45 }
 
     @Environment(\.theme) private var theme
 
@@ -89,6 +87,7 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
     public let windows: OrderedDictionary<WindowID, WindowArrangementItem<WindowID>>
     @Binding public var selectedID: WindowID?
     public let onActivate: ((WindowID) -> Void)?
+    public let emptyTitle: LocalizedStringResource
 
     @State private var hoveredID: WindowID?
 
@@ -96,12 +95,14 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
         displayFrame: CGRect,
         windows: some Sequence<WindowArrangementItem<WindowID>>,
         selectedID: Binding<WindowID?> = .constant(nil),
+        emptyTitle: LocalizedStringResource = "No windows",
         onActivate: ((WindowID) -> Void)? = nil,
     ) {
         self.displayFrame = displayFrame
         self.windows = OrderedDictionary(windows.map { item in (item.id, item) }, uniquingKeysWith: { _, latest in latest })
         self._selectedID = selectedID
         self.onActivate = onActivate
+        self.emptyTitle = emptyTitle
     }
 
     private var aspectRatio: CGFloat {
@@ -111,18 +112,19 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
 
     public var body: some View {
         Group {
-            if windows.isEmpty {
-                Text("No windows", bundle: .module)
-                    .font(theme.typography.callout)
-                    .foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.canvas]))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                WindowArrangementCanvasLayout {
-                    ForEach(windows.values) { item in
-                        windowTile(for: item)
-                            .layoutValue(key: NormalizedFrameLayoutKey.self, value: item.normalizedRect(within: displayFrame))
+            switch windows.isEmpty {
+                case true:
+                    Text(emptyTitle)
+                        .font(theme.typography.callout)
+                        .foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.canvas]))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case false:
+                    WindowArrangementCanvasLayout {
+                        ForEach(windows.values) { item in
+                            windowTile(for: item)
+                                .layoutValue(key: NormalizedFrameLayoutKey.self, value: item.normalizedRect(within: displayFrame))
+                        }
                     }
-                }
             }
         }
         .aspectRatio(aspectRatio, contentMode: .fit)
@@ -136,9 +138,9 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
         let surfaceTier: SurfaceTier =
             switch (isSelected, isHovered || item.isFocused) {
                 case (true, _):
-                    .accent(item.tint ?? Color(theme.colors[.accent]))
+                    .accent(item.tint)
                 case (false, true):
-                    .control(isInteractive: true)
+                    .control(interactivity: .interactive)
                 case (false, false):
                     .clearPanel
             }
@@ -147,16 +149,25 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
             selectedID = item.id
             onActivate?(item.id)
         } label: {
-            Text(item.title)
+            let outline = theme.radii.concentricShape(tier: .control)
+            let tile = Text(item.title)
                 .font(theme.typography.caption)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .padding(.horizontal, theme.spacing.xs)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .surface(surfaceTier, in: theme.radii.concentricShape(tier: .control))
+            switch item.isMinimized {
+                case true:
+                    tile
+                        .foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.disabledSurface]))
+                        .background(theme.colors[.disabledSurface], in: outline)
+                        .hairlineBorder(theme.colors[isSelected ? .accent : .border], in: outline)
+                        .contentShape([.interaction, .focusEffect], outline)
+                case false:
+                    tile.surface(surfaceTier, in: outline)
+            }
         }
         .buttonStyle(.plain)
-        .opacity(item.isMinimized ? Self.minimizedTileOpacity : 1)
         .onHover { hovering in
             hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
         }

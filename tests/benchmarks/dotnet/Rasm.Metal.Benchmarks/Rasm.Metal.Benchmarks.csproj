@@ -23,6 +23,7 @@
         <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
         <SelfContained>true</SelfContained>
         <RunWithOpen>false</RunWithOpen>
+        <MetricsSupport>true</MetricsSupport>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
         <ValidateXcodeVersion>false</ValidateXcodeVersion>

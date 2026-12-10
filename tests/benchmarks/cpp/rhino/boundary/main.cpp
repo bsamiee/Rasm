@@ -31,12 +31,20 @@ using rasm::bench::digest_seed;
 using rasm::bench::make_unpredictable;
 using rasm::bench::mix_u64;
 using rasm::bench::Pmu_scope;
+using rasm::bench::Scoped_measurement_pause;
 using rasm::bench::shuffled_indices;
 using rasm::bench::verify_oracle;
 using rasm::rhino::outcome_of;
 using rasm::rhino::Pool;
 using rasm::rhino::Refusal;
 using rasm::rhino::status_of;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Access_order : std::uint8_t {
+    sequential,
+    shuffled,
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -55,11 +63,12 @@ auto populate_pool(Pool<std::uint64_t>& pool, std::size_t count) -> std::vector<
            | std::ranges::to<std::vector>();
 }
 
-auto pool_find_hit_order(benchmark::State& state, bool shuffled) -> void {
+template <Access_order order>
+auto pool_find_hit_order(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
-    Pool<std::uint64_t> pool{shuffled ? 2U : 1U};
+    Pool<std::uint64_t> pool{1U};
     std::vector<rasm_rhino_handle> handles = populate_pool(pool, count);
-    if (shuffled) {
+    if constexpr (order == Access_order::shuffled) {
         Deterministic_lcg lcg{boundary_seed ^ static_cast<std::uint32_t>(count)};
         rasm::bench::shuffle(handles, lcg);
     }
@@ -85,10 +94,6 @@ auto pool_find_hit_order(benchmark::State& state, bool shuffled) -> void {
     state.SetComplexityN(state.range(0));
 }
 
-auto pool_find_hit_sequential(benchmark::State& state) -> void { pool_find_hit_order(state, false); }
-
-auto pool_find_hit_shuffled(benchmark::State& state) -> void { pool_find_hit_order(state, true); }
-
 auto pool_find_cold_llc(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     Pool<std::uint64_t> pool{3U};
@@ -100,10 +105,10 @@ auto pool_find_cold_llc(benchmark::State& state) -> void {
         std::ranges::fold_left(std::views::indices(count), std::uint64_t{0U}, [](std::uint64_t acc, std::size_t index) static noexcept { return acc + slot_payload(index); });
     std::uint64_t last_sum = 0U;
     {
-        const Pmu_scope pmu{state};
+        Pmu_scope pmu{state};
         while (state.KeepRunning()) {
             {
-                const benchmark::ScopedPauseTiming pause{state};
+                const Scoped_measurement_pause pause{state, pmu};
                 evictor.evict();
             }
             std::uint64_t sum = std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t acc, rasm_rhino_handle handle) noexcept {
@@ -161,21 +166,19 @@ auto pool_find_stale(benchmark::State& state) -> void {
     state.SetComplexityN(state.range(0));
 }
 
-auto churn_round(Pool<std::uint64_t>& pool, std::vector<rasm_rhino_handle>& batch, std::size_t count) -> std::uint64_t {
-    const auto written = std::ranges::transform(std::views::indices(count), batch.begin(), [&pool](std::size_t index) {
-        const std::expected<rasm_rhino_handle, Refusal> added =
-            pool.add([index](rasm_rhino_handle) noexcept -> std::expected<std::uint64_t, Refusal> { return static_cast<std::uint64_t>(index) + 1U; });
+auto churn_round(Pool<std::uint64_t>& pool, std::span<rasm_rhino_handle> batch, std::span<const std::size_t> take_order) -> std::uint64_t {
+    std::ranges::transform(std::views::indices(batch.size()), batch.begin(), [&pool](std::size_t index) {
+        const auto added = pool.add([index](rasm_rhino_handle) noexcept -> std::expected<std::uint64_t, Refusal> { return static_cast<std::uint64_t>(index) + 1U; });
         return added.value_or(rasm_rhino_handle{});
     });
-    std::ptrdiff_t filled = std::ranges::distance(batch.begin(), written.out);
-    benchmark::DoNotOptimize(filled);
-    return std::ranges::fold_left(batch, std::uint64_t{0U}, [&pool](std::uint64_t acc, rasm_rhino_handle handle) noexcept {
-        std::uint64_t taken = pool.take(handle).value_or(0U);
+    return std::ranges::fold_left(take_order, std::uint64_t{0U}, [&pool, batch](std::uint64_t acc, std::size_t index) noexcept {
+        std::uint64_t taken = pool.take(batch[index]).value_or(0U);
         benchmark::DoNotOptimize(taken);
         return acc + taken;
     });
 }
 
+template <Access_order order>
 auto pool_add_remove_churn(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     Pool<std::uint64_t> pool{5U};
@@ -185,19 +188,27 @@ auto pool_add_remove_churn(benchmark::State& state) -> void {
         benchmark::DoNotOptimize(removed);
     });
     std::vector<rasm_rhino_handle> batch(count);
+    const auto take_order = [&] {
+        if constexpr (order == Access_order::shuffled) {
+            Deterministic_lcg lcg{boundary_seed ^ static_cast<std::uint32_t>(count)};
+            return shuffled_indices(count, lcg);
+        } else {
+            return std::views::indices(count) | std::ranges::to<std::vector>();
+        }
+    }();
     const std::uint64_t expected_sum = (static_cast<std::uint64_t>(count) * (static_cast<std::uint64_t>(count) + 1U)) / 2U;
     std::uint64_t last_sum = 0U;
     {
         const Pmu_scope pmu{state};
         while (state.KeepRunning()) {
-            std::uint64_t sum = churn_round(pool, batch, count);
+            std::uint64_t sum = churn_round(pool, batch, take_order);
             benchmark::DoNotOptimize(sum);
             benchmark::ClobberMemory();
             last_sum = sum;
         }
     }
     verify_oracle(state, last_sum == expected_sum, "PoolAddRemoveChurn oracle sum mismatch");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count) * 2);
     state.SetComplexityN(state.range(0));
 }
 
@@ -279,12 +290,33 @@ auto status_boundary_marshal_batch(benchmark::State& state) -> void {
 
 auto main(int argc, char** const argv) -> int {
     return rasm::bench::run_main(rasm::bench::command_args(argv, static_cast<std::size_t>(argc)), [] {
-        return std::array<const benchmark::Benchmark*, 7>{
-            benchmark::RegisterBenchmark("Rhino/PoolFindHitSequential", pool_find_hit_sequential)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("Rhino/PoolFindHitShuffled", pool_find_hit_shuffled)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("Rhino/PoolFindColdLlc", pool_find_cold_llc)->Arg(16384)->Unit(benchmark::kMicrosecond),
+        return std::array<const benchmark::Benchmark*, 8>{
+            benchmark::RegisterBenchmark("Rhino/PoolFindHitSequential", pool_find_hit_order<Access_order::sequential>)
+                ->Arg(64)
+                ->Arg(1024)
+                ->Arg(16384)
+                ->Unit(benchmark::kNanosecond)
+                ->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Rhino/PoolFindHitShuffled", pool_find_hit_order<Access_order::shuffled>)
+                ->Arg(64)
+                ->Arg(1024)
+                ->Arg(16384)
+                ->Unit(benchmark::kNanosecond)
+                ->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Rhino/PoolFindColdLlc", pool_find_cold_llc)->Arg(1024)->Arg(16384)->Unit(benchmark::kMicrosecond),
             benchmark::RegisterBenchmark("Rhino/PoolFindStale", pool_find_stale)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
-            benchmark::RegisterBenchmark("Rhino/PoolAddRemoveChurn", pool_add_remove_churn)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Rhino/PoolAddRemoveChurnSequential", pool_add_remove_churn<Access_order::sequential>)
+                ->Arg(64)
+                ->Arg(1024)
+                ->Arg(16384)
+                ->Unit(benchmark::kNanosecond)
+                ->Complexity(benchmark::oN),
+            benchmark::RegisterBenchmark("Rhino/PoolAddRemoveChurnShuffled", pool_add_remove_churn<Access_order::shuffled>)
+                ->Arg(64)
+                ->Arg(1024)
+                ->Arg(16384)
+                ->Unit(benchmark::kNanosecond)
+                ->Complexity(benchmark::oN),
             benchmark::RegisterBenchmark("Rhino/PoolEntriesSparseIteration", pool_entries_sparse_iteration)->Arg(64)->Arg(1024)->Arg(16384)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
             benchmark::RegisterBenchmark("Rhino/StatusBoundaryMarshalBatch", status_boundary_marshal_batch)->Arg(256)->Arg(4096)->Unit(benchmark::kNanosecond)->Complexity(benchmark::oN),
         };

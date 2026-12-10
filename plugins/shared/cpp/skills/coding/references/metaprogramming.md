@@ -42,17 +42,22 @@ constexpr auto lift(const Raw& raw) -> Sum {
 }
 
 template <typename Sum, typename Raw>
-constexpr auto decode_c_tagged(const Raw& raw) -> Sum {
-    return derive<[](std::meta::info kind) consteval {
-        const auto members = nonstatic_data_members_of(^^decltype(Raw::data), std::meta::access_context::unchecked());
-        const auto member = std::ranges::find(members, identifier_of(kind), std::meta::identifier_of);
-        const auto arguments = std::array{reflect_constant(*member), ^^Sum, ^^Raw};
-        return extract<Sum (*)(const Raw&)>(substitute(^^lift, arguments));
-    }>(raw.kind)(raw);
+constexpr auto decode_c_tagged(const Raw& raw) -> std::expected<Sum, std::errc> {
+    using Kind = decltype(Raw::kind);
+    constexpr auto count = std::meta::enumerators_of(^^Kind).size();
+    const auto index = std::to_underlying(raw.kind);
+    return require(std::in_range<std::size_t>(index) && static_cast<std::size_t>(index) < count, std::errc::invalid_argument).transform([&] {
+        return derive<[](std::meta::info kind) consteval {
+            const auto members = nonstatic_data_members_of(^^decltype(Raw::data), std::meta::access_context::unprivileged());
+            const auto member = std::ranges::find(members, identifier_of(kind), [](std::meta::info r) consteval { return identifier_of(r); });
+            const auto arguments = std::array{reflect_constant(*member), ^^Sum, ^^Raw};
+            return extract<Sum (*)(const Raw&)>(substitute(^^lift, arguments));
+        }>(raw.kind)(raw);
+    });
 }
 ```
 
-`derive<Project>` builds one row per enumerator while compiling, reads it in constant time, and refuses an enumeration numbered other than 0 to N-1. `decode_c_tagged` derives one function pointer per kind of an `extern "C"` tagged union, matching each union member to its enumerator by name, and a kind without a member fails to compile. Calls on a `std::meta::info` argument find `std::meta` members unqualified. Reflection syntax and rules:
+`derive<Project>` builds rows for a nonempty enumeration numbered 0 to N-1 and indexes them by a validated value. `decode_c_tagged` checks the tag before indexing, derives function pointers by matching enumerator and union member names, and requires the caller to supply the matching active member. A missing member fails compilation. Calls on `std::meta::info` find reflection functions through ADL:
 - Reflect declarations with `^^T`, `^^E`, and `^^Record::field` (parenthesizing `(^^T)` before `&` or `&&`), and values with `reflect_constant`
 - Splice expressions with `[:r:]` (`obj.[:m:]`, `this->[:m:](args)`), types with `typename [:r:]`, and templates with `template [:r:]<Args>`
 - Pass `std::meta::access_context` to member queries: `current()` as a defaulted parameter, `unprivileged()` for public, or `unchecked()` for all
@@ -60,11 +65,10 @@ constexpr auto decode_c_tagged(const Raw& raw) -> Sum {
 - Resolve type aliases through `std::meta::dealias(r)` or `std::meta::is_same_type(a, b)`, as `^^Alias != ^^Underlying`
 - Annotate enumerators after their names (`preview [[=Weight{0.25}]]`), read by `extract<Weight>(annotations_of_with_type(e, ^^Weight)[0])`
 - Synthesize transposed SoA aggregates inside a `consteval` block using `std::meta::define_aggregate(^^Storage, specs)` and `data_member_spec`
-- Validate wire integers against `std::meta::enumerators_of(^^Enum)` before `derive`, as fixed-underlying enums hold any integer
 
 ## [04]-[FLAG_ENUM_METADATA]
 
 Declare bitmasks as `enum class [[clang::flag_enum]] Render_feature : std::uint32_t` with power-of-2 enumerators, and parse and format combined masks through the flag-aware `magic_enum` members, as scalar `enum_cast` rejects them:
 - Text to mask -> `magic_enum::enum_flags_cast<Render_feature>("shadows|reflections", '|', magic_enum::case_insensitive)`, a `std::optional`
 - Mask to text -> `magic_enum::enum_flags_name(mask)`
-- Mask holding flags -> `magic_enum::enum_flags_test(mask, flags)`
+- Mask holding every requested flag -> `magic_enum::enum_flags_test(mask, flags)`, which returns false for a zero request

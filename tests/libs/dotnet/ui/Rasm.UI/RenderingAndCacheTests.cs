@@ -9,6 +9,7 @@ using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
@@ -41,15 +42,15 @@ public sealed class RenderingAndCacheTests {
     public void PaintCacheWithNullColorSpaceKeepsLiveSrgbColorSpace() {
         using Shaping shaping = new();
         SKImageInfo infoWithoutSpace = new(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
-        Assert.Null(infoWithoutSpace.ColorSpace);
 
         using PaintCache cache = new(infoWithoutSpace, new SKSurfaceProperties(SKPixelGeometry.Unknown), shaping, None);
         Assert.NotEqual(IntPtr.Zero, cache.Space.Handle);
         Assert.True(cache.Space.GammaIsCloseToSrgb);
 
-        Option<SKImage> image = cache.Rasterized(new SKSize(16f, 16f), 1f, SKColorType.Rgba8888, static canvas => canvas.Clear(SKColors.CornflowerBlue));
-        Assert.True(image.IsSome);
-        image.IfSome(static img => img.Dispose());
+        using SKImage image = cache.Rasterized(new SKSize(16f, 16f), 1f, SKColorType.Rgba8888, static canvas => canvas.Clear(SKColors.CornflowerBlue))
+            .IfNone(static () => throw FailException.ForFailure("expected rasterized image"));
+        using SKPixmap pixels = image.PeekPixels();
+        Assert.Equal(SKColors.CornflowerBlue, pixels.GetPixelColor(8, 8));
     }
 
     [Fact]
@@ -177,7 +178,7 @@ public sealed class RenderingAndCacheTests {
         View updatedRow = new View.Flex(PhysicalAxis.Horizontal, [left, right.WithState(StyleState.Selected)]) { Key = new Key.Named("row"), Role = StyleRole.Panel };
         SceneChange changed = initial.Reconcile(updatedRow).ThrowIfFail();
         Assert.NotEmpty(changed.Damage);
-        SKRect leftFrame = changed.Scene.Frame([new Key.Named("left")]).IfNone(SKRect.Empty);
+        SKRect leftFrame = changed.Scene.Frame([new Key.Named("left")]).IfNone(static () => throw FailException.ForFailure("expected left frame"));
         Assert.True(changed.Damage.ForAll(rect => !rect.IntersectsWith(leftFrame)));
 
         View under = new View.Box { Key = new Key.Named("under"), Width = new Sizing.Fixed(100f), Height = new Sizing.Fixed(100f) };
@@ -199,12 +200,13 @@ public sealed class RenderingAndCacheTests {
     }
 
     [Fact]
-    public void PainterDrawsMarksFillsShadowsAndTextOntoSoftwareSurface() {
+    public void PainterDrawsPlotMarksDistinctFromEmptyWellBackground() {
         using Shaping shaping = new();
         Host host = CoreStateTests.DefaultHost(size: new SKSize(160f, 120f));
         float[] curveData = [0.2f, 0.8f, 0.4f, 0.9f];
         float[] fieldData = [0.1f, 0.5f, 0.9f, 0.3f];
-        View view = new View.Plot(PlotPlane.Cartesian.Unit, [
+        View emptyWell = new View.Plot(PlotPlane.Cartesian.Unit, []) { Role = StyleRole.Well };
+        View populated = new View.Plot(PlotPlane.Cartesian.Unit, [
             new View.Mark(new Figure.Field(2, 2, new Samples(fieldData))) { Role = StyleRole.Series },
             new View.Mark(new Figure.Curve(AxisRange.Unit, new Samples(curveData)) { Fill = new Floor.Baseline(0f) }) { Role = StyleRole.Series, Series = new DataSeries(1) },
             new View.Mark(new Figure.Points([new Vector2(0.25f, 0.5f), new Vector2(0.75f, 0.75f)])) { Role = StyleRole.Series, Series = new DataSeries(2) },
@@ -214,17 +216,15 @@ public sealed class RenderingAndCacheTests {
         };
 
         using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-        using SKImage rendered = Capture.Image(host, StyleSheet.Base, view, 1f, shaping, new SKImageInfo(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, srgb)).ThrowIfFail();
-        using SKPixmap pixmap = rendered.PeekPixels();
-        bool anyPainted = false;
-        for (int y = 0; y < pixmap.Height && !anyPainted; y += 4) {
-            for (int x = 0; x < pixmap.Width; x += 4) {
-                if (pixmap.GetPixelColor(x, y).Alpha > 0) {
-                    anyPainted = true;
-                    break;
-                }
-            }
-        }
-        Assert.True(anyPainted);
+        SKImageInfo format = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
+        using SKImage baseline = Capture.Image(host, StyleSheet.Base, emptyWell, 1f, shaping, format).ThrowIfFail();
+        using SKImage rendered = Capture.Image(host, StyleSheet.Base, populated, 1f, shaping, format).ThrowIfFail();
+        using SKPixmap basePixels = baseline.PeekPixels();
+        using SKPixmap markPixels = rendered.PeekPixels();
+        int changedPixels = (from y in Enumerable.Range(0, markPixels.Height)
+            from x in Enumerable.Range(0, markPixels.Width)
+            where markPixels.GetPixelColor(x, y) != basePixels.GetPixelColor(x, y)
+            select 1).Count();
+        Assert.True(changedPixels > 0);
     }
 }

@@ -1,0 +1,66 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "references": [
+        {
+            "path": "../../../support/typescript"
+        },
+        {
+            "path": "../../../../libs/typescript/adobe/applications/acrobat"
+        },
+        {
+            "path": "../../../../libs/typescript/adobe/applications/illustrator"
+        },
+        {
+            "path": "../../../../libs/typescript/adobe/applications/indesign"
+        },
+        {
+            "path": "../../../../libs/typescript/adobe/applications/photoshop"
+        },
+        {
+            "path": "../../../../libs/typescript/adobe/platform/extendscript"
+        },
+        {
+            "path": "../../../../libs/typescript/adobe/platform/installation"
+        },
+        {
+            "path": "../../../../libs/typescript/adobe/platform/object-model"
+        },
+        {
+            "path": "../../../../libs/typescript/data/database"
+        },
+        {
+            "path": "../../../../libs/typescript/data/format"
+        },
+        {
+            "path": "../../../../libs/typescript/data/search"
+        },
+        {
+            "path": "../../../../libs/typescript/developer/nx"
+        },
+        {
+            "path": "../../../../libs/typescript/documents/pdf"
+        },
+        {
+            "path": "../../../../libs/typescript/graphics/color"
+        },
+        {
+            "path": "../../../../libs/typescript/graphics/iconography"
+        },
+        {
+            "path": "../../../../libs/typescript/graphics/vector"
+        },
+        {
+            "path": "../../../../libs/typescript/macos/automation"
+        },
+        {
+            "path": "../../../../libs/typescript/system/shell"
+        },
+        {
+            "path": "../../../../libs/typescript/typography/typesetting"
+        }
+    ]
+}

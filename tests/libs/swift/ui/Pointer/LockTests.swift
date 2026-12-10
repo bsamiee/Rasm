@@ -1,11 +1,12 @@
-import AppKit
-import CoreGraphics
-import CustomDump
-import Foundation
-import KeyLayout
-import Pointer
-import Synchronization
-import Testing
+internal import AppKit
+internal import CoreGraphics
+internal import CustomDump
+internal import Foundation
+internal import KeyLayout
+internal import Motion
+internal import Pointer
+internal import Synchronization
+internal import Testing
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -143,7 +144,8 @@ struct LockTests {
         let commandEvent = try #require(makeFlagsChangedEvent(modifiers: .command))
         let lockedForCommand = lock.lock(onDelta: { _ in })
         #expect(lockedForCommand)
-        #expect(lock.handleEvent(commandEvent))
+        #expect(!lock.handleEvent(commandEvent))
+        #expect(!lock.isLocked)
         expectNoDifference(lock.lastReleaseReason, .commandModifier)
 
         let rightClickEvent = try #require(makeRightMouseDownEvent())
@@ -154,7 +156,7 @@ struct LockTests {
     }
 
     @Test
-    func lockRejectsUnavailableSessionAndAssociationFailureWithoutSideEffects() {
+    func lockRejectsUnavailableSessionAssociationFailureAndPausedActivity() {
         let recorded = RecordedLockState()
         recorded.sessionAvailable.withLock { available in available = false }
         let lock = Lock(driver: recorded.driver)
@@ -178,6 +180,21 @@ struct LockTests {
         #expect(!blockedByCG)
         expectNoDifference(recorded.hideCount.withLock { count in count }, 0)
         expectNoDifference(released, .associationFailed(.failure))
+
+        recorded.associationResult.withLock { status in status = .success }
+        let blockedByActivity = lock.lock(activity: .paused, onDelta: { _ in }, onRelease: { released = $0 })
+        #expect(!blockedByActivity)
+        expectNoDifference(recorded.associations.withLock { $0 }, [false])
+        expectNoDifference(recorded.hideCount.withLock { $0 }, 0)
+        expectNoDifference(released, .activityPaused)
+
+        #expect(lock.lock(onDelta: { _ in }, onRelease: { released = $0 }))
+        lock.updateActivity(.paused)
+        #expect(!lock.isLocked)
+        expectNoDifference(recorded.associations.withLock { $0 }, [false, false, true])
+        expectNoDifference(recorded.hideCount.withLock { $0 }, 1)
+        expectNoDifference(recorded.unhideCount.withLock { $0 }, 1)
+        expectNoDifference(released, .activityPaused)
     }
 
     @Test

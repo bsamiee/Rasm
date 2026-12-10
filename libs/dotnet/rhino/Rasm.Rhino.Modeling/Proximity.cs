@@ -77,7 +77,7 @@ public static class Proximity {
                 }, Some(mesh.NormalAt(at))))),
             SubD subd => Found(subd.ClosestPoint(query, out Point3d point, out SubDComponentParameter at, limit.IfNone(0d)), limit, () => new Closest(
                 point, Some(at.ComponentIndex), at.IsFaceParameter ? [at.FaceCornerIndex, at.FaceCornerParameters.X, at.FaceCornerParameters.Y] : at.IsEdgeParameter ? [at.EdgeParameter] : [], None)),
-            PointCloud cloud => Found(Conversions.Present(cloud.ClosestPoint(query)), None).Map(found => found.Map(index => new Closest(
+            PointCloud cloud => Found(Conversions.Present(cloud.ClosestPoint(query)), limit).Map(found => found.Map(index => new Closest(
                 cloud[index].Location, Some(new ComponentIndex(ComponentIndexType.PointCloudPoint, index)), [], cloud.ContainsNormals ? Some(cloud[index].Normal) : None)).Filter(at => Inside(query, at, limit))),
             _ => Fault.Of(RhinoReason.Mismatched, subject.ObjectType),
         };

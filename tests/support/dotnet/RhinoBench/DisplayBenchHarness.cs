@@ -97,21 +97,6 @@ public static class DisplayBenchHarness {
         });
     }
 
-    public static (SpeedTestResult Frozen, SpeedTestResult Live) RunPairedSpeedTest(
-        RhinoView view,
-        int frameCount = 100,
-        int direction = 0,
-        double angleDeltaRadians = 0.03,
-        int warmupFrames = 24) =>
-        (RunSpeedTest(view, new SpeedTestOptions(frameCount, FreezeDrawList: true, direction, angleDeltaRadians, warmupFrames)),
-         RunSpeedTest(view, new SpeedTestOptions(frameCount, FreezeDrawList: false, direction, angleDeltaRadians, warmupFrames)));
-
-    public static SpeedTestResult RunAuditedSpeedTest(RhinoDoc doc, RhinoView view, SpeedTestOptions options, string phase = "during SpeedTest") {
-        SpeedTestResult result = RunSpeedTest(view, options);
-        RequireCleanAudit(doc, phase);
-        return result;
-    }
-
     // --- [AUDIT]
 
     public static AuditReport Audit(RhinoDoc doc) =>

@@ -34,11 +34,13 @@ auto make_row_major_tensor(id<MTLBuffer> buffer, NSInteger rows, NSInteger colum
 }
 ```
 
-- Rows listed before columns give wrong products with no validation message
+- Reversing dimensions swaps rows and columns; confirm with asymmetric rectangular matrices against a reference
+- Use dynamic slices for edge tiles; static slice extents eliminate bounds checks when every tile fits
 - `matmul2d_descriptor::mode::multiply_accumulate` adds into the destination, which the default mode overwrites
 - `run` takes slices by reference, so each slice is a local
-- Hosts launch one threadgroup per output block, `x` over columns and `y` over rows, rounded up
-- `execution_simdgroups<N>` requires `N * threadExecutionWidth` threads per threadgroup, and cooperative tensors need `requiredThreadsPerThreadgroup`
+- Derive the grid from the output extents and descriptor dimensions, rounding up each axis for one full threadgroup per tile
+- `execution_simdgroups<N>` requires `N * threadExecutionWidth` participating threads; cooperative tensors need `requiredThreadsPerThreadgroup`
+- This buffer view uses the default compute and render usage. ML buffer views require a second stride aligned to 64 bytes and offset 0
 - Kernels address elements as `t[column, row]` and query column count via `t.get_extent(0)`
 - Argument tables bind `tensor.gpuResourceID` through `setResource:atBufferIndex:`
 
@@ -47,14 +49,14 @@ auto make_row_major_tensor(id<MTLBuffer> buffer, NSInteger rows, NSInteger colum
 Core ML models execute directly inside `MTL4MachineLearningCommandEncoder` passes between compute and render work:
 1. Convert: `xcrun metal-package-builder <name>.mlpackage -ml --mtargetos macos27.0 -o <name>.mtlpackage`
 2. Load the compiled package URL via `newLibraryWithURL:error:`, selecting its `main` function
-3. Build an `MTL4MachineLearningPipelineState` requesting `MTL4ShaderReflectionBindingInfo` and call `setInputDimensions:atBufferIndex:` on inputs
-4. Read `name`, `index`, `dimensions`, and `tensorDataType` from `reflection` bindings (outputs take their operation name)
-5. Allocate tensors with `MTLTensorUsageMachineLearning`, bind at their indices, and add every tensor to a committed `MTLResidencySet`
-6. Allocate an `MTLHeapTypePlacement` heap of at least `intermediatesHeapSize` bytes and add it to the residency set
-7. Encode `dispatchNetworkWithIntermediatesHeap:` on `machineLearningCommandEncoder`, fenced by `MTLStageMachineLearning` barriers
+3. Read input bindings from `reflectionForFunctionWithName:`; use `setInputDimensions:atBufferIndex:` on the descriptor for dynamic shapes
+4. Compile the pipeline with `MTL4ShaderReflectionBindingInfo`. Each combination of dynamic input shapes needs its own pipeline
+5. Read each `MTLTensorBinding` name, index, dimensions, and data type from pipeline reflection; bind by the reflected index, not enumeration order
+6. Allocate tensors with `MTLTensorUsageMachineLearning` and a placement heap of at least `intermediatesHeapSize`; commit their residency set
+7. Set pipeline and argument table on the encoder, then encode `dispatchNetworkWithIntermediatesHeap:` with `MTLStageMachineLearning` barriers
 
 - Reflection binding dimensions list innermost axes first: a `(2, 3)` model tensor reports `[3, 2]`
-- Missing tensor bindings or default compute-only `MTLTensorUsage` abort the process at dispatch even without validation layers
+- ML passes reject missing bindings or default compute-and-render usage; check each reflected binding before encoding
 
 When downloaded Metal toolchains lack a co-located `XcodeDefault.xctoolchain` and `metal-package-builder` fails with `could not find coremlcompiler`, pair both toolchains under a temporary link folder:
 

@@ -25,6 +25,8 @@ pub enum Sample {
     Resamples,
     #[display("resample estimates fall on one side of the full-sample estimate")]
     Bias,
+    #[display("resample estimates yield a singular BCa adjustment")]
+    Adjustment,
     #[display("groups all hold a non-finite output")]
     Groups,
     #[display("draws per chain are insufficient for split diagnostics")]
@@ -42,7 +44,7 @@ pub enum Sample {
 )]
 pub struct Bounds(RangeInclusive<f64>);
 
-#[nutype::nutype(validate(greater = 0.0, less = 1.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
+#[nutype::nutype(validate(finite, greater = 0.0, less = 1.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
 pub struct OpenUnitInterval(f64);
 
 // --- [ERRORS] --------------------------------------------------------------------------

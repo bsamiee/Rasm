@@ -111,10 +111,13 @@ where
             let bias = normal.inverse_cdf(below);
             let moments = jackknife.into_iter().collect::<Skewness>();
             let acceleration = if moments.is_empty() { 0.0 } else { -moments.skewness() / (6.0 * nalgebra::convert::<u64, f64>(moments.len()).sqrt()) };
-            tails(confidence).map(|tail| {
-                let shifted = bias + normal.inverse_cdf(tail);
-                normal.cdf(bias + shifted / acceleration.mul_add(-shifted, 1.0))
-            })
+            let critical = -normal.inverse_cdf(tails(confidence)[0]);
+            let [start, last] = [-critical, critical].map(|quantile| {
+                let shifted = bias + quantile;
+                let denominator = acceleration.mul_add(-shifted, 1.0);
+                (denominator > 0.0).then(|| normal.cdf(bias + shifted / denominator)).ok_or(StatsError::Degenerate { found: resamples.get(), sample: Sample::Adjustment })
+            });
+            [start?, last?]
         }
     };
     let mut ordered = Data::new(estimates);

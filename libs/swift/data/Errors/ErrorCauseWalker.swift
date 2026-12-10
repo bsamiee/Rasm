@@ -33,52 +33,33 @@ public struct ErrorCauseWalker: Sendable {
 
     public init(_ error: any Error, stoppingAt matches: (any Error) -> Bool = { _ in false }) {
         let root = Node(error, parent: nil, depth: 0)
-        nodes = Self.walk(
-            collected: [root],
-            parentIndices: 0..<1,
-            remainingDepth: Self.maxDepth,
-            stopped: matches(root.original),
-            stoppingAt: matches,
-        )
+        let initial = (nodes: [root], parents: 0..<1, stopped: matches(root.original))
+        nodes =
+            (0..<Self.maxDepth).reduce(initial) { level, _ in
+                guard !level.stopped, !level.parents.isEmpty else { return level }
+                let candidates = level.parents.lazy.flatMap { parentIndex -> [Node] in
+                    let parent = level.nodes[parentIndex]
+                    let ancestors = Array(sequence(first: parentIndex, next: { index in level.nodes[index].parent }))
+                    return parent.bridged.underlyingErrors
+                        .map { cause in Node(cause, parent: parentIndex, depth: parent.depth + 1) }
+                        .filter { child in !ancestors.contains { ancestorIndex in child.aliases(level.nodes[ancestorIndex]) } }
+                }
+                let collected: [(node: Node, matched: Bool)] = withoutActuallyEscaping(matches) { predicate in
+                    Array(
+                        sequence(state: (iterator: candidates.makeIterator(), stopped: false)) { state -> (node: Node, matched: Bool)? in
+                            guard !state.stopped, let candidate = state.iterator.next() else { return nil }
+                            state.stopped = predicate(candidate.original)
+                            return (candidate, state.stopped)
+                        }
+                    )
+                }
+                let updated = level.nodes + collected.map(\.node)
+                return (updated, level.nodes.endIndex..<updated.endIndex, collected.last?.matched ?? false)
+            }.nodes
     }
 
     public func firstChild(of index: Int) -> Int? {
         nodes.indices.dropFirst(index + 1).first { candidate in nodes[candidate].parent == index }
-    }
-
-    private static func walk(
-        collected: [Node],
-        parentIndices: Range<Int>,
-        remainingDepth: Int,
-        stopped: Bool,
-        stoppingAt matches: (any Error) -> Bool,
-    ) -> [Node] {
-        guard !stopped, remainingDepth > 0, !parentIndices.isEmpty else { return collected }
-        let candidates = parentIndices.lazy.flatMap { parentIndex in
-            let parent = collected[parentIndex]
-            let ancestors = Array(sequence(first: parentIndex, next: { index in collected[index].parent }))
-            return parent.bridged.underlyingErrors.lazy
-                .map { cause in Node(cause, parent: parentIndex, depth: parent.depth + 1) }
-                .filter { child in !ancestors.contains { ancestorIndex in child.aliases(collected[ancestorIndex]) } }
-        }
-        func takeLevel() -> (nodes: [Node], matched: Bool) {
-            var nodes: [Node] = []
-            for candidate in candidates {
-                nodes.append(candidate)
-                if matches(candidate.original) { return (nodes, true) }
-            }
-            return (nodes, false)
-        }
-        let level = takeLevel()
-        let nextStart = collected.endIndex
-        let updated = collected + level.nodes
-        return walk(
-            collected: updated,
-            parentIndices: nextStart..<updated.endIndex,
-            remainingDepth: remainingDepth - 1,
-            stopped: level.matched,
-            stoppingAt: matches,
-        )
     }
 }
 

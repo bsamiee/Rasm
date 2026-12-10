@@ -10,7 +10,7 @@ use nonempty_collections::NEVec;
 use rasm_drawing::{Region, Visibility};
 use rasm_mesh::Source;
 use rasm_proximity::rays::{self, Hit};
-use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
+use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use spade::handles::DirectedEdgeHandle;
 use spade::{CdtEdge, ConstrainedDelaunayTriangulation, HierarchyHintGenerator, Intersection, LineIntersectionIterator, Point2, Triangulation as _, mitigate_underflow};
 use typed_floats::InvalidNumber;
@@ -100,7 +100,26 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
             }
         })
         .unzip();
-    let crossed = rays::crossings(&scene.assembly, casts).map_err(|source| NEVec::new(ViewsError::from(source)))?;
+    let surface = |hit: &Hit| scene.bodies[hit.element].surface;
+    let exact = || rays::crossings(&scene.assembly, casts.par_iter().map(|&(start, direction, distance)| (start, direction, tolerance.into()..distance.end)));
+    let tolerant = || rays::crossings(&scene.assembly, casts.par_iter().copied());
+    let crossed = match (scene.bodies.iter().any(|body| body.surface), scene.bodies.iter().any(|body| !body.surface)) {
+        (true, true) => {
+            let surfaces = exact().map_err(|source| NEVec::new(ViewsError::from(source)))?;
+            let solids = tolerant().map_err(|source| NEVec::new(ViewsError::from(source)))?;
+            iter::zip(surfaces, solids)
+                .map(|(surfaces, solids)| {
+                    surfaces
+                        .into_iter()
+                        .filter(surface)
+                        .merge_by(solids.into_iter().filter(|hit| !surface(hit)), |left, right| left.time_of_impact.total_cmp(&right.time_of_impact).then(left.element.cmp(&right.element)).is_le())
+                        .collect()
+                })
+                .collect()
+        }
+        (true, false) => exact().map_err(|source| NEVec::new(ViewsError::from(source)))?,
+        (false, _) => tolerant().map_err(|source| NEVec::new(ViewsError::from(source)))?,
+    };
     let owner = |hit: &Hit| {
         let Prepared { body, sources, .. } = &scene.bodies[hit.element];
         sources[hit.subshape as usize].map(|source| (*body, source))

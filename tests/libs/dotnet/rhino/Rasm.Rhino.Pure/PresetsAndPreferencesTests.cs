@@ -58,17 +58,17 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
     public async Task PresetBindingSavesReplacesRenamesExportsImportsStepsAndDeletesOnDisk() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         EntryKey key = EntryKey.Named("cam", "ev");
-        ValueSet live = new(HashMap((key, "1")));
+        Atom<ValueSet> live = Atom(new ValueSet(HashMap((key, "1"))));
         Preset stock = new(PresetName.Validated("Stock").ThrowIfFail(), new ValueSet(HashMap((key, "0"))));
 
         PresetBinding binding = new(
             folder,
             [stock],
-            IO.lift(() => live),
+            IO.lift(() => live.Value),
             IO.pure(HashSet<EntryKey>()),
             incoming => IO.lift(() => {
-                ValueDiff diff = live.Diff(incoming);
-                live = incoming;
+                ValueDiff diff = live.Value.Diff(incoming);
+                _ = live.Swap(_ => incoming);
                 return diff;
             }));
 
@@ -78,9 +78,9 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
         _ = await Expect.FailReasonAsync(binding.Save(custom), RhinoReason.Taken);
         _ = await Expect.FailReasonAsync(binding.Save(stock.Name), RhinoReason.Taken);
 
-        live = new(HashMap((key, "3")));
+        _ = live.Swap(_ => new ValueSet(HashMap((key, "3"))));
         Preset replaced = await binding.Replace(saved).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(live, replaced.Values.ThrowIfFail());
+        Assert.Equal(live.Value, replaced.Values.ThrowIfFail());
 
         PresetName renamedName = PresetName.Validated("Renamed").ThrowIfFail();
         Preset renamed = await binding.Rename(replaced, renamedName).RunAsync(TestContext.Current.CancellationToken);
@@ -88,8 +88,8 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
         Assert.True(saved.File.Exists(static f => !File.Exists(f.FullName)));
 
         ValueDiff stepped = await binding.Stepped(1).RunAsync(TestContext.Current.CancellationToken);
-        Assert.False(stepped.Changes.IsEmpty);
-        Assert.Equal(stock.Values.ThrowIfFail(), live);
+        Assert.Equal(new ValueSet(HashMap((key, "3"))).Diff(stock.Values.ThrowIfFail()), stepped);
+        Assert.Equal(stock.Values.ThrowIfFail(), live.Value);
 
         FileInfo exported = new(Path.Combine(folder.FullName, "out", "Imported.json"));
         await PresetBinding.Export(renamed, exported).RunAsync(TestContext.Current.CancellationToken);
@@ -108,34 +108,33 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task PreferenceSkipsUnchangedWritesMapsProjectionsAndRollsBackFailedSwaps() {
-        int writes = 0;
-        int first = 10;
-        const int Second = 20;
-        Preference<int> firstPref = Preference.Property(() => first, v => {
-            writes++;
-            first = v;
+        Atom<int> writes = Atom(0);
+        Atom<int> first = Atom(10);
+        Preference<int> firstPref = Preference.Property(() => first.Value, v => {
+            _ = writes.Swap(static n => n + 1);
+            _ = first.Swap(_ => v);
         });
         Preference<string> mapped = firstPref.Map(
             static n => n.ToString(CultureInfo.InvariantCulture),
             static s => int.Parse(s, CultureInfo.InvariantCulture));
 
         await firstPref.Write(10).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(0, writes);
+        Assert.Equal(0, writes.Value);
 
         await mapped.Write("15").RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(15, first);
-        Assert.Equal(1, writes);
+        Assert.Equal(15, first.Value);
+        Assert.Equal(1, writes.Value);
 
         Preference<int> failingSecond = Preference.Of(
-            IO.pure(Second),
+            IO.pure(20),
             static _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, "second")));
 
         _ = await Expect.FailReasonAsync(Preference.Swap(firstPref.Swap(99), failingSecond.Swap(88)), RhinoReason.Unwritable);
-        Assert.Equal(15, first);
+        Assert.Equal(15, first.Value);
 
         IO<Unit> restore = await Preference.Swap(firstPref.Swap(42)).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(42, first);
+        Assert.Equal(42, first.Value);
         await restore.RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(15, first);
+        Assert.Equal(15, first.Value);
     }
 }

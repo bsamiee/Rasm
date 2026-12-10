@@ -19,18 +19,16 @@ Covers Metal 4 objects from creation to commit.
 
 ## [02]-[RESIDENCY]
 
-Metal 4 queues read allocations of attached residency sets alone, and `addAllocation:` takes effect at `commit`:
+Metal 4 makes allocations in committed residency sets resident while executing the command buffers to which they apply. Attach a nonempty set:
 
 ```objcpp
-auto resident(id<MTL4CommandQueue> queue, NSArray<id<MTLAllocation>>* allocations, NSError** error) -> id<MTLResidencySet> {
+auto resident(id<MTL4CommandQueue> queue, std::span<const id<MTLAllocation>> allocations, NSError** error) -> id<MTLResidencySet> {
     MTLResidencySetDescriptor* const descriptor = [MTLResidencySetDescriptor new];
-    descriptor.initialCapacity = allocations.count;
+    descriptor.initialCapacity = allocations.size();
     const id<MTLResidencySet> set = [queue.device newResidencySetWithDescriptor:descriptor error:error];
-    for (id<MTLAllocation> allocation in allocations) {
-        [set addAllocation:allocation];
-    }
+    if (set == nil) return nil;
+    [set addAllocations:allocations.data() count:allocations.size()];
     [set commit];
-    [set requestResidency];
     [queue addResidencySet:set];
     return set;
 }
@@ -38,6 +36,7 @@ auto resident(id<MTL4CommandQueue> queue, NSArray<id<MTLAllocation>>* allocation
 
 - `[queue addResidencySet:layer.residencySet]` runs once per `CAMetalLayer` and keeps drawable textures resident
 - Sets split by lifetime (persistent, per frame, awaiting release), so frames that allocate nothing commit none
+- `requestResidency` can prepare a set ahead of submission; balance explicit residency with `endResidency`
 - Queues cap attached residency sets at `32`, and committed sets retain their allocations
 - Memoryless textures exist as render attachments alone and take no residency entry
 - `beginCommandBufferWithAllocator:` clears sets a command buffer took through `useResidencySet:`
@@ -46,7 +45,7 @@ auto resident(id<MTL4CommandQueue> queue, NSArray<id<MTLAllocation>>* allocation
 ## [03]-[HEAPS_AND_TBDR]
 
 Heaps default to `MTLHazardTrackingModeUntracked`, so Metal 4 passes order aliased heap allocations through stage barriers rather than fences:
-- `makeAliasable` returns storage to its heap, letting subsequent allocations reuse the same `gpuAddress` with prior bytes intact
+- `makeAliasable` irrevocably permits future heap allocations to alias storage; neither address reuse nor contents of the new resource are guaranteed
 - Aliasable producers must precede the new allocation's first use across an explicit barrier
 - `MTLHeapTypePlacement` heaps require explicit byte offsets sized via `heapBufferSizeAndAlignWithLength:options:`
 - Memoryless buffers fail creation with `Invalid storageMode 3`, and API Validation rejects memoryless textures bound to compute encoders
@@ -54,11 +53,11 @@ Heaps default to `MTLHazardTrackingModeUntracked`, so Metal 4 passes order alias
 
 ## [04]-[PIPELINED_ENCODING]
 
-Frame `<ticket>` takes allocator `<ticket> % <count>` after the shared event reaches the ticket that used it last, so a ring stores no state beside its allocators. Tickets start at `1`:
+Frame `ticket` takes the allocator at `ticket % ring.size()` after completion of its previous use. The ring is nonempty and tickets start at 1:
 
 ```objcpp
 auto acquire(std::span<const id<MTL4CommandAllocator>> ring, id<MTLSharedEvent> finished, uint64_t ticket) -> id<MTL4CommandAllocator> {
-    [finished waitUntilSignaledValue:std::sub_sat(ticket, uint64_t{ring.size()}) timeoutMS:UINT64_MAX];
+    if (![finished waitUntilSignaledValue:std::sub_sat(ticket, uint64_t{ring.size()}) timeoutMS:UINT64_MAX]) return nil;
     const id<MTL4CommandAllocator> allocator = ring[ticket % ring.size()];
     [allocator reset];
     return allocator;
@@ -99,13 +98,13 @@ auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, M
     const id<MTLIndirectCommandBuffer> commands = [pipeline.device newIndirectCommandBufferWithDescriptor:descriptor
                                                                                           maxCommandCount:1
                                                                                                   options:MTLResourceStorageModeShared];
+    if (commands == nil) return nil;
     const id<MTLIndirectComputeCommand> command = [commands indirectComputeCommandAtIndex:0];
     [command setComputePipelineState:pipeline];
     [command setKernelBuffer:output offset:0 atIndex:0];
     [command concurrentDispatchThreads:grid threadsPerThreadgroup:MTLSizeMake(pipeline.threadExecutionWidth, 1, 1)];
-    for (id<MTLAllocation> allocation in @[ commands, pipeline, output ]) {
-        [set addAllocation:allocation];
-    }
+    const std::array<id<MTLAllocation>, 3> allocations{commands, pipeline, output};
+    [set addAllocations:allocations.data() count:allocations.size()];
     [set commit];
     return commands;
 }
@@ -120,14 +119,15 @@ auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, M
 `metal-cpp` factories (`new*`, `alloc()->init()`) return `+1` objects `NS::TransferPtr` adopts, and `NS::RetainPtr` retains autoreleased ones:
 
 ```cpp
-inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count) -> NS::SharedPtr<MTL4::CounterHeap> {
+inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Error** error) -> NS::SharedPtr<MTL4::CounterHeap> {
     const auto descriptor = NS::TransferPtr(MTL4::CounterHeapDescriptor::alloc()->init());
     descriptor->setType(MTL4::CounterHeapTypeTimestamp);
     descriptor->setCount(count);
-    return NS::TransferPtr(device->newCounterHeap(descriptor.get(), nullptr));
+    return NS::TransferPtr(device->newCounterHeap(descriptor.get(), error));
 }
 ```
 
 - `MTL4CounterHeap` writes timestamps via `writeTimestampWithGranularity:` and resolves via `resolveCounterRange:` or GPU `resolveCounterHeap:`
-- Hardware caps active `MTL4CounterHeap` instances at `32` per device; pool counter slots and call `invalidateCounterRange:` before reuse
-- Sample at least one minimal 1-thread compute pass before resolving timestamps on Apple Silicon so counters flush reliably
+- Pool counter slots, then wait for GPU use to finish before resolving on the CPU or calling `invalidateCounterRange:`
+- Metal 4 limits performance counter heaps to 32 per process
+- Timestamp sampling can depend on granularity. A one-thread compute pass has resolved missing samples on Apple silicon; confirm with a capture

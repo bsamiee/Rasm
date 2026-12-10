@@ -1,12 +1,12 @@
-import CasePathsCore
-import CustomDump
-import Darwin
-import Encoding
-import Errors
-import Foundation
-import RPC
-import System
-import Testing
+internal import CasePathsCore
+internal import CustomDump
+internal import Darwin
+internal import Encoding
+internal import Errors
+internal import Foundation
+internal import RPC
+internal import System
+internal import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -75,10 +75,10 @@ private func readLine(from fd: FileDescriptor) throws -> Data {
 }
 
 private func writeAll(_ data: Data, to fd: FileDescriptor) throws {
-    try unsafe data.withUnsafeBytes { raw in
+    try unsafe data.withUnsafeBytes { bytes in
         var sent = 0
-        while sent < raw.count {
-            let chunk = unsafe Darwin.write(fd.rawValue, raw.baseAddress?.advanced(by: sent), raw.count - sent)
+        while sent < bytes.count {
+            let chunk = unsafe Darwin.write(fd.rawValue, bytes.baseAddress?.advanced(by: sent), bytes.count - sent)
             guard chunk > 0 else { throw Errno(rawValue: errno) }
             sent += chunk
         }
@@ -127,6 +127,37 @@ struct UnixSocketServerTests {
             let afterCancel = unsafe socketPath.withPlatformString { path in unsafe Darwin.lstat(path, &info) }
             expectNoDifference(afterCancel, -1)
             expectNoDifference(errno, ENOENT)
+        }
+    }
+
+    @Test
+    func refusesPeersOutsideTheConfiguredUID() async throws {
+        try await withTemporaryDirectory { directory in
+            let socketPath = FilePath(directory.appending(component: "restricted.sock").path(percentEncoded: false))
+            let (dropped, drop) = AsyncStream<RPCError>.makeStream()
+            let server = Task {
+                try await UnixSocketServer.serve(at: socketPath, allowedUID: Darwin.geteuid() &+ 1, onDrop: { error in drop.yield(error) }) { (_: SocketRequest) in
+                    Issue.record("Unauthorized peer reached the request handler")
+                    return .value(nil)
+                }
+            }
+            defer {
+                server.cancel()
+                drop.finish()
+            }
+            let client = try await connectWhenReady(at: socketPath)
+            defer { _ = Darwin.close(client.rawValue) }
+            var timeout = timeval(tv_sec: 2, tv_usec: 0)
+            let configured = unsafe Darwin.setsockopt(client.rawValue, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            try #require(configured == 0)
+            var drops = dropped.makeAsyncIterator()
+            let failure = try #require(await drops.next(isolation: nil))
+            let error = try #require(failure.reason[case: \.transport])
+            expectNoDifference(error.domain, NSPOSIXErrorDomain)
+            expectNoDifference(error.code, Int(Errno.permissionDenied.rawValue))
+            expectNoDifference(try readLine(from: client), Data())
+            server.cancel()
+            try await server.value
         }
     }
 

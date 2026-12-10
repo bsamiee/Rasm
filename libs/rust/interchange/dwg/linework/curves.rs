@@ -63,16 +63,20 @@ pub(crate) fn path(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
         EntityType::Circle(circle) =>
             Ok(Some(framed(frame * ocs(circle.normal, circle.center.z), tolerance.get(), |local| Circle::new(point(circle.center), circle.radius).path_elements(local).collect()))),
         EntityType::Ellipse(ellipse) => {
-            let (major, minor) = (ellipse.major_axis, ellipse.normal.normalize().cross(&ellipse.major_axis) * ellipse.minor_axis_ratio);
-            Ok(Some(framed(frame * Affine::new([major.x, major.y, minor.x, minor.y, ellipse.center.x, ellipse.center.y]), tolerance.get(), |local| {
-                kurbo::Arc::new(Point::ORIGIN, (1.0, 1.0), ellipse.start_parameter, sweep(ellipse.start_parameter, ellipse.end_parameter), 0.0).path_elements(local).collect()
-            })))
+            let normal = ellipse.normal.normalize();
+            let (major, minor) = (ellipse.major_axis, normal.cross(&ellipse.major_axis) * ellipse.minor_axis_ratio);
+            let affine = frame * Affine::new([major.x, major.y, minor.x, minor.y, ellipse.center.x, ellipse.center.y]);
+            Ok((ellipse.major_axis.length() > 0.0 && ellipse.normal.length() > 0.0 && affine.spectral_norm().is_normal()).then(|| {
+                framed(affine, tolerance.get(), |local| {
+                    kurbo::Arc::new(Point::ORIGIN, (1.0, 1.0), ellipse.start_parameter, sweep(ellipse.start_parameter, ellipse.end_parameter), 0.0).path_elements(local).collect()
+                })
+            }))
         }
         EntityType::LwPolyline(_) | EntityType::Polyline2D(_) | EntityType::Polyline(_) | EntityType::Polyline3D(_) =>
             Ok(lightweight(entity).map(|polyline| framed(frame * ocs(polyline.normal, polyline.elevation), tolerance.get(), |local| chained(&polyline, local)))),
         EntityType::Spline(spline) => splined(spline),
         EntityType::Helix(helix) => splined(&helix.spline),
-        EntityType::Face3D(face) => Ok(Some(edges(face))),
+        EntityType::Face3D(face) => Ok(Some(edges(face)).filter(|path| !path.is_empty())),
         EntityType::Point(_)
         | EntityType::Text(_)
         | EntityType::MText(_)
@@ -137,7 +141,9 @@ pub(super) fn band(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
                 let (origin, target) = (planar(from.location), planar(to.location));
                 let centerline = arc(origin, target, from.bulge).map_or_else(
                     || {
-                        let normal = (target - origin).normalize().turn_90();
+                        let delta = target - origin;
+                        let length = delta.x.hypot(delta.y);
+                        let normal = Vec2::new(delta.x / length, delta.y / length).turn_90();
                         vec![(origin, normal), (target, normal)]
                     },
                     |curve| {
@@ -148,11 +154,12 @@ pub(super) fn band(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
                 );
                 let lengths = iter::once(0.0)
                     .chain(centerline.array_windows().scan(0.0, |run, [(low, _), (high, _)]| {
-                        *run += low.distance(*high);
+                        let delta = *high - *low;
+                        *run += delta.x.hypot(delta.y);
                         Some(*run)
                     }))
                     .collect::<Vec<_>>();
-                let total = lengths.last().copied().unwrap_or_default();
+                let total = lengths.last().copied().filter(|&total| total != 0.0).unwrap_or(1.0);
                 let sides = iter::zip(&centerline, &lengths)
                     .map(|(&(station, normal), length)| {
                         let half = (length / total).mul_add(end - start, start) / 2.0;
@@ -201,9 +208,9 @@ pub(super) fn boundary(hatch: &Hatch, frame: Affine, tolerance: StrictlyPositive
                 BoundaryEdge::EllipticArc(arc) => {
                     let (major, center) = (planar(arc.major_axis_endpoint).to_vec2(), planar(arc.center));
                     let minor = major.turn_90() * arc.minor_axis_ratio;
-                    let (start, turn) = if arc.counter_clockwise { (arc.start_angle, sweep(arc.start_angle, arc.end_angle)) } else { (-arc.start_angle, -sweep(-arc.end_angle, -arc.start_angle)) };
+                    let turn = if arc.counter_clockwise { sweep(arc.start_angle, arc.end_angle) } else { -sweep(arc.end_angle, arc.start_angle) };
                     Ok(framed(Affine::new([major.x, major.y, minor.x, minor.y, center.x, center.y]), local, |within| {
-                        kurbo::Arc::new(Point::ORIGIN, (1.0, 1.0), start, turn, 0.0).path_elements(within).collect()
+                        kurbo::Arc::new(Point::ORIGIN, (1.0, 1.0), arc.start_angle, turn, 0.0).path_elements(within).collect()
                     }))
                 }
                 BoundaryEdge::Spline(spline) => {
@@ -403,18 +410,25 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
             points.get(span.checked_sub(degree)?..=span)
         })
         .collect::<Option<Vec<_>>>()?;
+    let first_point = cartesian(pieces.first()?.first()?);
+    if !first_point.is_finite() {
+        return None;
+    }
     let mut path = BezPath::new();
-    path.move_to(cartesian(pieces.first()?.first()?));
+    path.move_to(first_point);
     let mut pieces = pieces.into_iter();
     let mut pending = Vec::new();
     let mut controls = Vec::new();
     while let Some(piece) = pending.pop().map(Cow::Owned).or_else(|| pieces.next().map(Cow::Borrowed)) {
-        if !rational && let Some(element) = polynomial(&piece, cartesian) {
+        controls.clear();
+        controls.extend(piece.iter().map(cartesian));
+        if !controls.iter().copied().all(Point::is_finite) {
+            return None;
+        }
+        if !rational && let Some(element) = polynomial(&controls, |point| *point) {
             path.push(element);
             continue;
         }
-        controls.clear();
-        controls.extend(piece.iter().map(cartesian));
         let last = piece.len() - 1;
         let (start, end) = (controls[0], controls[last]);
         let magnitude = controls.iter().map(|point| point.x.abs().max(point.y.abs())).fold(0.0, |largest, next| max_by(largest, next, f64::total_cmp));
@@ -430,6 +444,7 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
             continue;
         }
         let mut left = piece.into_owned();
+        let original = left.clone();
         let mut right = left.clone();
         for level in 1..=last {
             for index in (level..=last).rev() {
@@ -437,6 +452,9 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
                 left[index] = array::from_fn(|axis| low[axis].midpoint(high[axis]));
             }
             right[last - level] = left[last];
+        }
+        if left == original || right == original {
+            return None;
         }
         pending.extend([right, left]);
     }

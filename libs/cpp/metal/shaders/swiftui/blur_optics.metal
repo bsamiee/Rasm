@@ -2,45 +2,21 @@
 
 #include <metal_stdlib>
 
-#include "metal/shaders/shared/hash.h"
 #include "metal/shaders/shared/iris.h"
 #include "metal/shaders/shared/msl/color.h"
+#include "metal/shaders/shared/msl/filter.h"
 #include "metal/shaders/shared/msl/math.h"
 #include "metal/shaders/shared/msl/optics.h"
 #include "metal/shaders/shared/msl/sdf.h"
 #include "metal/shaders/shared/msl/swiftui.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-namespace {
-
-constexpr constant uint blur_max_taps = 12U;
-constexpr constant half dual_kawase_weights[8] = {2.0H, 2.0H, 2.0H, 2.0H, 1.0H, 1.0H, 1.0H, 1.0H};
-constexpr constant float2 dual_kawase_offsets[8] = {
-    float2(-1.0F, -1.0F),
-    float2(1.0F, -1.0F),
-    float2(1.0F, 1.0F),
-    float2(-1.0F, 1.0F),
-    float2(-2.0F, 0.0F),
-    float2(0.0F, -2.0F),
-    float2(2.0F, 0.0F),
-    float2(0.0F, 2.0F),
-};
-
-} // namespace
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
-inline auto gaussian_weight(const float x, const float sigma) -> float {
-    const float denom = 2.0F * sigma * sigma;
-    return denom > 1e-6F ? metal::exp(-(x * x) / denom) : 1.0F;
-}
-
-inline auto karis_weight_half(const half4 c) -> float {
-    const float luma = metal::max(float(swiftui_luma(c.rgb)), 0.0F);
-    return 1.0F / (1.0F + luma);
+template <typename T>
+inline auto gaussian_weight(const T x, const float sigma) -> T {
+    return metal::exp(-(x * x) / (2.0F * sigma * sigma));
 }
 
 } // namespace
@@ -48,391 +24,255 @@ inline auto karis_weight_half(const half4 c) -> float {
 [[stitchable]] half4 gaussian_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
-    const half4 center = swiftui_sample_clamped(layer, position, bounds);
-    const float radius = metal::max(uniforms.params0.x, 0.0F);
-    if (radius < 0.25F) {
-        return center;
-    }
-    const float2 dir = safe_normalize(float2(uniforms.params0.y, uniforms.params0.z));
-    const float2 axis = metal::length_squared(dir) > 0.01F ? dir : float2(1.0F, 0.0F);
+    const float radius = uniforms.params0.x;
     const float sigma = metal::max(uniforms.params0.w, radius * 0.42F);
-    const int taps = metal::clamp(int(metal::ceil(radius * 0.5F)), 1, int(blur_max_taps));
-
-    half weight_sum = 1.0H;
-    half4 accum = center;
-    for (int i = 1; i <= taps; ++i) {
-        const float o0 = float(i) * 2.0F - 0.5F;
-        const float o1 = float(i) * 2.0F + 0.5F;
-        const float w0 = gaussian_weight(o0, sigma);
-        const float w1 = gaussian_weight(o1, sigma);
-        const float w = w0 + w1;
-        const float offset = safe_div(o0 * w0 + o1 * w1, w, o0);
-        const float2 delta = axis * metal::min(offset, radius);
-        const half4 s0 = swiftui_sample_clamped(layer, position + delta, bounds);
-        const half4 s1 = swiftui_sample_clamped(layer, position - delta, bounds);
-        const half hw = half(w);
-        accum += (s0 + s1) * hw;
-        weight_sum += 2.0H * hw;
-    }
-    return accum / weight_sum;
+    const float pairs = metal::min(radius * 0.5F, 12.0F);
+    const float2 direction = safe_normalize(uniforms.params0.yz);
+    const float2 axis = metal::select(float2(1.0F, 0.0F), direction, bool2(metal::any(direction != 0.0F)));
+    const auto tap = [&](const float2 offset) { return swiftui_sample_clamped(layer, position + offset, bounds); };
+    const half4 center = tap(float2(0.0F));
+    const auto gathered = [&](const auto& self, const metal::half2x4 sum, const float pair) -> half4 {
+        const float2 offsets = 2.0F * pair + float2(-0.5F, 0.5F);
+        const float2 weights = gaussian_weight(offsets, sigma);
+        const float weight = weights.x + weights.y;
+        const float2 delta = axis * metal::min(safe_div(metal::dot(offsets, weights), weight), radius);
+        const metal::half2x4 next = sum + half(weight) * metal::half2x4(tap(delta) + tap(-delta), half4(2.0H));
+        return pair < pairs ? self(self, next, pair + 1.0F) : next[0] / next[1];
+    };
+    return radius >= 0.25F ? gathered(gathered, metal::half2x4(center, half4(1.0H)), 1.0F) : center;
 }
 
 [[stitchable]] half4 dual_kawase_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
-    const half4 center = swiftui_sample_clamped(layer, position, bounds);
-    const float radius = metal::max(uniforms.params0.x, 0.0F);
-    if (radius < 0.25F) {
-        return center;
-    }
-    const float spread = radius * 0.45F;
-    const bool apply_karis = (uniforms.flags & 1U) == 0U;
-
-    half w_sum = apply_karis ? 4.0H * half(karis_weight_half(center)) : 4.0H;
-    half4 accum = center * w_sum;
-    for (uint i = 0U; i < 8U; ++i) {
-        const half4 tap = swiftui_sample_clamped(layer, position + dual_kawase_offsets[i] * spread, bounds);
-        const half w = dual_kawase_weights[i] * (apply_karis ? half(karis_weight_half(tap)) : 1.0H);
-        accum += tap * w;
-        w_sum += w;
-    }
-    return accum / metal::max(w_sum, 1e-4H);
+    const float radius = uniforms.params0.x;
+    const auto tap = [&](const float2 offset) { return swiftui_sample_clamped(layer, position + offset, bounds); };
+    const half4 center = tap(float2(0.0F));
+    const auto weighed = [&](const half4 color, const half share) -> metal::half2x4 {
+        const float karis = metal::select(karis_weight(float4(color)), 1.0F, (uniforms.flags & 1U) != 0U);
+        return share * half(karis) * metal::half2x4(color, half4(1.0H));
+    };
+    const auto blurred = [&]() -> half4 {
+        const float2 spread = radius * float2(0.45F, -0.45F);
+        // A diagonal plus its quarter turn lands on an axis at twice the spread
+        const auto corner = [&](const float2 diagonal) { return weighed(tap(diagonal), 2.0H) + weighed(tap(diagonal + float2(-diagonal.y, diagonal.x)), 1.0H); };
+        const metal::half2x4 sum = weighed(center, 4.0H) + corner(spread.xx) + corner(spread.xy) + corner(spread.yx) + corner(spread.yy);
+        return sum[0] / sum[1];
+    };
+    return radius >= 0.25F ? blurred() : center;
 }
 
 [[stitchable]] half4 variable_mask_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
+    constexpr float taps = 12.0F;
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
+    const float2 local = position - bounds.xy - uniforms.params0.yz * bounds.zw;
+    const float2 half_extent = metal::max(uniforms.params1.xy, 0.05F) * bounds.zw;
+    const float feather = metal::max(uniforms.params1.w * metal::min(bounds.z, bounds.w), 1.0F);
+    const float distance = sdf_continuous_squircle(local, half_extent, uniforms.params1.z) / feather;
+    const float mask = metal::select(metal::smoothstep(-0.5F, 0.5F, distance), metal::saturate(1.0F - distance), (uniforms.flags & 1U) != 0U);
+    const float radius = uniforms.params0.x * mask;
+    const float seed = ign_dither(position) * math_tau;
     const half4 base = swiftui_sample_clamped(layer, position, bounds);
-    const float max_radius = metal::max(uniforms.params0.x, 0.0F);
-    if (max_radius < 0.25F) {
-        return base;
-    }
-    const float2 uv = swiftui_normalized_uv(position, bounds);
-    const float2 center_uv = float2(uniforms.params0.y, uniforms.params0.z);
-    const float2 half_extent = metal::max(float2(uniforms.params1.x, uniforms.params1.y), float2(0.05F));
-    const float corner_radius = metal::max(uniforms.params1.z, 0.0F);
-    const float feather = metal::max(uniforms.params1.w, 0.02F);
-    const float squircle_d = sdf_continuous_squircle((uv - center_uv) * bounds.zw, half_extent * bounds.zw, corner_radius);
-    const float norm_d = squircle_d / metal::max(feather * metal::min(bounds.z, bounds.w), 1.0F);
-    const float mask = (uniforms.flags & 1U) != 0U ? metal::saturate(1.0F - norm_d) : metal::smoothstep(-0.5F, 0.5F, norm_d);
-    const float local_radius = max_radius * mask;
-    if (local_radius < 0.25F) {
-        return base;
-    }
-
-    const float angle_seed = ign_dither(position) * math_tau;
-    half4 accum = base;
-    half w_sum = 1.0H;
-    for (uint i = 1U; i <= 12U; ++i) {
-        const float t = float(i) / 12.0F;
-        const float r = local_radius * metal::sqrt(t);
-        const float theta = angle_seed + float(i) * math_golden_angle;
-        float cos_t = 0.0F;
-        const float sin_t = metal::sincos(theta, cos_t);
-        const half w = half(gaussian_weight(r, local_radius * 0.5F));
-        accum += swiftui_sample_clamped(layer, position + float2(cos_t, sin_t) * r, bounds) * w;
-        w_sum += w;
-    }
-    half4 result = accum / w_sum;
-    result.rgb = metal::max(result.rgb + dither_8bit_offset(position) * result.a, 0.0H);
-    return result;
+    const auto gathered = [&](const auto& self, const metal::half2x4 sum, const float index) -> half4 {
+        const float reach = metal::sqrt(index / taps);
+        const float theta = seed + index * math_golden_angle;
+        const float2 offset = float2(metal::cos(theta), metal::sin(theta)) * (radius * reach);
+        const half4 color = swiftui_sample_clamped(layer, position + offset, bounds);
+        const metal::half2x4 next = sum + half(gaussian_weight(reach, 0.5F)) * metal::half2x4(color, half4(1.0H));
+        return index < taps ? self(self, next, index + 1.0F) : next[0] / next[1];
+    };
+    const auto dithered = [&](const half4 color) { return half4(metal::max(color.rgb + dither_8bit_offset(position) * color.a, 0.0H), color.a); };
+    return radius >= 0.25F ? dithered(gathered(gathered, metal::half2x4(base, half4(1.0H)), 1.0F)) : base;
 }
 
 [[stitchable]] half4 backdrop_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
+    constexpr float taps = 14.0F;
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
+    const float radius = uniforms.params0.x;
+    const float seed = ign_dither(position) * math_tau;
     const half4 base = swiftui_sample_clamped(layer, position, bounds);
-    const float radius = metal::max(uniforms.params0.x, 0.0F);
-    const float sat = metal::clamp(uniforms.params0.y, 0.0F, 2.0F);
-    if (radius < 0.25F) {
-        return base;
-    }
-    const float angle_seed = ign_dither(position) * math_tau;
-    half4 accum = base * 1.2H;
-    half w_sum = 1.2H;
-    for (uint i = 1U; i <= 14U; ++i) {
-        const float frac = float(i) / 14.0F;
-        const float r = radius * metal::sqrt(frac);
-        const float theta = angle_seed + float(i) * math_golden_angle;
-        float cos_t = 0.0F;
-        const float sin_t = metal::sincos(theta, cos_t);
-        const half w = half(gaussian_weight(r, radius * 0.55F));
-        accum += swiftui_sample_clamped(layer, position + float2(cos_t, sin_t) * r, bounds) * w;
-        w_sum += w;
-    }
-    half4 blurred = accum / w_sum;
-    const half luma = swiftui_luma(blurred.rgb);
-    blurred.rgb = metal::mix(half3(luma), blurred.rgb, half(sat));
-    const half4 tint = half4(uniforms.primary);
-    blurred.rgb = metal::mix(blurred.rgb, tint.rgb * blurred.a, tint.a);
-    blurred.rgb = metal::max(blurred.rgb + dither_8bit_offset(position) * blurred.a, 0.0H);
-    return blurred;
+    const auto gathered = [&](const auto& self, const metal::half2x4 sum, const float index) -> half4 {
+        const float reach = metal::sqrt(index / taps);
+        const float theta = seed + index * math_golden_angle;
+        const float2 offset = float2(metal::cos(theta), metal::sin(theta)) * (radius * reach);
+        const half4 color = swiftui_sample_clamped(layer, position + offset, bounds);
+        const metal::half2x4 next = sum + half(gaussian_weight(reach, 0.55F)) * metal::half2x4(color, half4(1.0H));
+        return index < taps ? self(self, next, index + 1.0F) : next[0] / next[1];
+    };
+    const auto tinted = [&](const half4 color) -> half4 {
+        const half4 tint = half4(uniforms.primary);
+        const half3 saturated = metal::mix(half3(swiftui_luma(color.rgb)), color.rgb, half(metal::min(uniforms.params0.y, 2.0F)));
+        const half3 mixed = metal::mix(saturated, tint.rgb * color.a, tint.a);
+        return half4(metal::max(mixed + dither_8bit_offset(position) * color.a, 0.0H), color.a);
+    };
+    return radius >= 0.25F ? tinted(gathered(gathered, 1.2H * metal::half2x4(base, half4(1.0H)), 1.0F)) : base;
 }
 
 [[stitchable]] half4 directional_radial_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
+    constexpr float reach = 6.0F;
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
-    const half4 base = swiftui_sample_clamped(layer, position, bounds);
-    const float strength = metal::max(uniforms.params0.x, 0.0F);
-    if (strength < 0.25F) {
-        return base;
-    }
-    const float2 center = bounds.xy + bounds.zw * float2(uniforms.params0.y, uniforms.params0.z);
-    const float2 from_center = position - center;
-    const float dist = metal::length(from_center);
-    const float angle = uniforms.params0.w;
-    float cos_a = 0.0F;
-    const float sin_a = metal::sincos(angle, cos_a);
-    const float2 step_dir = uniforms.mode == 0U   ? float2(cos_a, sin_a) * strength
-                            : uniforms.mode == 1U ? safe_normalize(from_center) * (strength * metal::saturate(dist / metal::max(metal::length(bounds.zw) * 0.5F, 1.0F)))
-                                                  : safe_normalize(float2(-from_center.y, from_center.x)) * (strength * metal::saturate(dist / metal::max(metal::length(bounds.zw) * 0.5F, 1.0F)));
+    const float strength = uniforms.params0.x;
+    const float2 heading = float2(metal::cos(uniforms.params0.w), metal::sin(uniforms.params0.w));
+    const float2 from_center = position - bounds.xy - uniforms.params0.yz * bounds.zw;
+    const float2 zoom = from_center / metal::max3(metal::length(from_center), metal::length(bounds.zw) * 0.5F, 1.0F);
+    const float2 around = metal::select(float2(-zoom.y, zoom.x), zoom, bool2(uniforms.mode == 1U));
+    const float2 span = strength * metal::select(around, heading, bool2(uniforms.mode == 0U));
     const float jitter = ign_dither(position) - 0.5F;
-    float4 accum = float4(0.0F);
-    for (int i = -6; i <= 6; ++i) {
-        const float t = (float(i) + jitter) / 6.0F;
-        accum += float4(swiftui_sample_clamped(layer, position + step_dir * t, bounds));
-    }
-    return half4(accum / 13.0F);
+    const auto smeared = [&](const auto& self, const float4 sum, const float index) -> half4 {
+        const float4 next = sum + float4(swiftui_sample_clamped(layer, position + span * ((index + jitter) / reach), bounds));
+        return index < reach ? self(self, next, index + 1.0F) : half4(next / (2.0F * reach + 1.0F));
+    };
+    return strength >= 0.25F ? smeared(smeared, float4(0.0F), -reach) : swiftui_sample_clamped(layer, position, bounds);
 }
 
 [[stitchable]] half4 spectral_rainbow_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
-    const half4 base = swiftui_sample_clamped(layer, position, bounds);
-    const float spread = metal::max(uniforms.params0.x, 0.0F);
-    if (spread < 0.1F) {
-        return base;
-    }
-    float cos_a = 0.0F;
-    const float sin_a = metal::sincos(uniforms.params0.y, cos_a);
-    const float2 axis = float2(cos_a, sin_a);
-    float3 rgb = float3(0.0F);
-    float alpha = 0.0F;
-    for (uint band = 0U; band < 5U; ++band) {
-        const float shift = (float(band) - 2.0F) * 0.5F * spread;
-        const float4 s = float4(swiftui_sample_clamped(layer, position + axis * shift, bounds));
-        rgb += s.rgb * optical_cie_d65_weights[band];
-        alpha += s.a * 0.2F;
-    }
-    return half4(half3(rgb), half(alpha));
+    const float spread = uniforms.params0.x;
+    const float2 axis = float2(metal::cos(uniforms.params0.y), metal::sin(uniforms.params0.y));
+    const auto band = [&](const uint index) -> float4 {
+        const float2 offset = axis * ((float(index) * 0.5F - 1.0F) * spread);
+        return float4(swiftui_sample_clamped(layer, position + offset, bounds)) * float4(optical_cie_d65_weights[index], 0.2F);
+    };
+    const auto spectral = [&](const auto... index) { return half4((... + band(index))); };
+    return spread >= 0.1F ? spectral(0U, 1U, 2U, 3U, 4U) : swiftui_sample_clamped(layer, position, bounds);
 }
 
 [[stitchable]] half4 optical_bokeh_dof(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
+    constexpr float taps = 17.0F;
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
+    const float confusion = uniforms.params0.x;
+    const rasm_metal_iris_parameters iris = {int(uniforms.params1.x), uniforms.params1.y, uniforms.params1.z, uniforms.params1.w, uniforms.params2.x, 1.0F};
+    const float seed = ign_dither(position) * math_tau;
     const half4 base = swiftui_sample_clamped(layer, position, bounds);
-    const float coc = metal::max(uniforms.params0.x, 0.0F);
-    if (coc < 0.25F) {
-        return base;
-    }
-    rasm_metal_iris_parameters iris;
-    iris.blades = metal::clamp(int(uniforms.params1.x), 3, 12);
-    iris.rotation = uniforms.params1.y;
-    iris.roundness = metal::saturate(uniforms.params1.z);
-    iris.obstruction = metal::clamp(uniforms.params1.w, 0.0F, 0.85F);
-    iris.squeeze = metal::clamp(uniforms.params2.x, 0.5F, 2.0F);
-    iris.circumradius = 1.0F;
-    const float fringe = metal::clamp(uniforms.params0.y, -0.5F, 0.5F);
-    const float highlight_boost = metal::max(uniforms.params0.z, 0.0F);
-
-    float3 sum_rgb = float3(0.0F);
-    float3 sum_w = float3(0.0F);
-    float sum_a = 0.0F;
-    float weight_a = 0.0F;
-    const float jitter = ign_dither(position) * math_tau;
-    for (uint i = 0U; i < 17U; ++i) {
-        const float frac = (float(i) + 0.5F) / 17.0F;
-        const float r = metal::sqrt(frac);
-        const float theta = jitter + float(i) * math_golden_angle;
-        float cos_t = 0.0F;
-        const float sin_t = metal::sincos(theta, cos_t);
-        const float2 unit = float2(cos_t, sin_t) * r;
-        const float2 outline = iris_outline(iris, unit);
-        const float4 tap_w = iris_tap(iris, fringe, outline, 1.0F);
-        const float4 sample = float4(swiftui_sample_clamped(layer, position + unit * coc, bounds));
-        const float spec = 1.0F + highlight_boost * metal::powr(metal::max(metal::dot(sample.rgb, color_rec709_luma), 0.0F), 3.0F);
-        sum_rgb += sample.rgb * tap_w.rgb * spec;
-        sum_w += tap_w.rgb * spec;
-        sum_a += sample.a * tap_w.w;
-        weight_a += tap_w.w;
-    }
-    return half4(half3(safe_div(sum_rgb, sum_w, float3(base.rgb))), half(safe_div(sum_a, weight_a, float(base.a))));
+    const auto gathered = [&](const auto& self, const metal::float2x4 sum, const float index) -> half4 {
+        const float theta = seed + index * math_golden_angle;
+        const float2 point = float2(metal::cos(theta), metal::sin(theta)) * metal::sqrt((index + 0.5F) / taps);
+        const float4 color = float4(swiftui_sample_clamped(layer, position + point * confusion, bounds));
+        const float highlight = 1.0F + uniforms.params0.z * metal::powr(metal::max(metal::dot(color.rgb, color_rec709_luma), 0.0F), 3.0F);
+        const float4 weights = iris_tap(iris, uniforms.params0.y, iris_outline(iris, point), 1.0F) * float4(float3(highlight), 1.0F);
+        const metal::float2x4 next = sum + metal::float2x4(color * weights, weights);
+        return index + 1.0F < taps ? self(self, next, index + 1.0F) : half4(safe_div(next[0], next[1], float4(base)));
+    };
+    return confusion >= 0.25F ? gathered(gathered, metal::float2x4(0.0F), 0.0F) : base;
 }
 
 [[stitchable]] half4 velocity_motion_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
+    constexpr float reach = 5.0F;
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
-    const half4 center = swiftui_sample_clamped(layer, position, bounds);
-    const float2 velocity = float2(uniforms.params0.x, uniforms.params0.y);
-    const float speed = metal::length(velocity);
-    if (speed < 0.25F) {
-        return center;
-    }
-    const float shutter = metal::clamp(uniforms.params0.z, 0.1F, 2.0F);
-    const float2 span = velocity * (shutter * 0.5F);
+    const float2 span = uniforms.params0.xy * (uniforms.params0.z * 0.5F);
     const float jitter = ign_dither(position) - 0.5F;
-    float4 accum = float4(center);
-    float w_sum = 1.0F;
-    for (int i = -5; i <= 5; ++i) {
-        const float t = (float(i) + jitter) / 5.5F;
-        const float w = 1.0F - 0.45F * metal::abs(t);
-        accum += float4(swiftui_sample_clamped(layer, position + span * t, bounds)) * w;
-        w_sum += w;
-    }
-    return half4(accum / w_sum);
+    const half4 center = swiftui_sample_clamped(layer, position, bounds);
+    const auto smeared = [&](const auto& self, const metal::float2x4 sum, const float index) -> half4 {
+        const float along = (index + jitter) / (reach + 0.5F);
+        const float4 color = float4(swiftui_sample_clamped(layer, position + span * along, bounds));
+        const metal::float2x4 next = sum + (1.0F - 0.45F * metal::abs(along)) * metal::float2x4(color, float4(1.0F));
+        return index < reach ? self(self, next, index + 1.0F) : half4(next[0] / next[1]);
+    };
+    return metal::length(uniforms.params0.xy) >= 0.25F ? smeared(smeared, metal::float2x4(float4(center), float4(1.0F)), -reach) : center;
 }
 
 [[stitchable]] half4 anisotropic_kuwahara(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
-    const half4 center = swiftui_sample_clamped(layer, position, bounds);
-    const float radius = metal::clamp(uniforms.params0.x, 0.0F, 12.0F);
-    if (radius < 0.75F || center.a < 1e-4H) {
-        return center;
-    }
-    const float sharpness = metal::clamp(uniforms.params0.y, 1.0F, 16.0F);
-    const float3 gx = (float3(swiftui_sample_clamped(layer, position + float2(1.0F, 0.0F), bounds).rgb) - float3(swiftui_sample_clamped(layer, position - float2(1.0F, 0.0F), bounds).rgb)) * 0.5F;
-    const float3 gy = (float3(swiftui_sample_clamped(layer, position + float2(0.0F, 1.0F), bounds).rgb) - float3(swiftui_sample_clamped(layer, position - float2(0.0F, 1.0F), bounds).rgb)) * 0.5F;
-    const float jxx = metal::dot(gx, gx);
-    const float jyy = metal::dot(gy, gy);
-    const float jxy = metal::dot(gx, gy);
-    const float angle = 0.5F * metal::atan2(2.0F * jxy, jxx - jyy);
-    float cos_a = 0.0F;
-    const float sin_a = metal::sincos(angle, cos_a);
-
-    float4 means[8] = {};
-    float3 sq_means[8] = {};
-    const float step_len = metal::max(radius * 0.5F, 0.75F);
-    for (uint s = 0U; s < 8U; ++s) {
-        const float sector_angle = float(s) * (math_tau / 8.0F);
-        for (uint ring = 1U; ring <= 2U; ++ring) {
-            const float a = sector_angle + (float(ring) - 1.5F) * 0.22F;
-            float cs = 0.0F;
-            const float sn = metal::sincos(a, cs);
-            const float2 local = float2(cs, sn) * (float(ring) * step_len);
-            const float2 rotated = float2(local.x * cos_a - local.y * sin_a, local.x * sin_a + local.y * cos_a);
-            const float4 c = float4(swiftui_sample_clamped(layer, position + rotated, bounds));
-            means[s] += c;
-            sq_means[s] += c.rgb * c.rgb;
-        }
-    }
-
-    float4 final_color = float4(0.0F);
-    float total_w = 0.0F;
-    for (uint s = 0U; s < 8U; ++s) {
-        const float4 mean = means[s] * 0.5F;
-        const float3 sigma2 = metal::max(sq_means[s] * 0.5F - mean.rgb * mean.rgb, float3(0.0F));
-        const float variance = sigma2.r + sigma2.g + sigma2.b;
-        const float w = 1.0F / (1.0F + metal::powr(variance * 100.0F, sharpness * 0.5F));
-        final_color += mean * w;
-        total_w += w;
-    }
-    return half4(final_color / metal::max(total_w, 1e-4F));
+    const float radius = uniforms.params0.x;
+    const auto tap = [&](const float2 offset) { return swiftui_sample_clamped(layer, position + offset, bounds); };
+    const half4 center = tap(float2(0.0F));
+    const auto filtered = [&](const auto... index) -> half4 {
+        const auto slope = [&](const float2 side) { return float3(tap(side).rgb) - float3(tap(-side).rgb); };
+        const float3 across = slope(float2(1.0F, 0.0F));
+        const float3 down = slope(float2(0.0F, 1.0F));
+        const float angle = 0.5F * metal::atan2(2.0F * metal::dot(across, down), metal::length_squared(across) - metal::length_squared(down));
+        const float reach = metal::max(radius * 0.5F, 0.75F);
+        const auto polar = [&](const float theta, const float ring) { return float4(tap(float2(metal::cos(theta), metal::sin(theta)) * (ring * reach))); };
+        const auto sector = [&](const float turn) -> metal::float2x4 {
+            const float theta = angle + turn * (math_tau / float(sizeof...(index)));
+            const float4 inner = polar(theta - 0.11F, 1.0F);
+            const float4 outer = polar(theta + 0.11F, 2.0F);
+            // Two taps deviate from their mean by half their distance, so 10 deviations are 5 distances
+            const float weight = 1.0F / (1.0F + metal::powr(5.0F * metal::distance(inner.rgb, outer.rgb), uniforms.params0.y));
+            return weight * metal::float2x4((inner + outer) * 0.5F, float4(1.0F));
+        };
+        const metal::float2x4 sum = (... + sector(index));
+        return half4(sum[0] / metal::max(sum[1], 1e-4F));
+    };
+    return radius >= 0.75F && center.a >= 1e-4H ? filtered(0.0F, 1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F, 7.0F) : center;
 }
 
 [[stitchable]] half4 adaptive_sharpen(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
-    const half4 center = swiftui_sample_clamped(layer, position, bounds);
-    if (center.a < 1e-4H) {
-        return center;
-    }
-    const float strength = metal::clamp(uniforms.params0.x, 0.0F, 2.0F);
-    const float radius = metal::clamp(uniforms.params0.y, 0.5F, 3.0F);
-    const half3 n = swiftui_sample_clamped(layer, position + float2(0.0F, -radius), bounds).rgb;
-    const half3 s = swiftui_sample_clamped(layer, position + float2(0.0F, radius), bounds).rgb;
-    const half3 w = swiftui_sample_clamped(layer, position + float2(-radius, 0.0F), bounds).rgb;
-    const half3 e = swiftui_sample_clamped(layer, position + float2(radius, 0.0F), bounds).rgb;
-
-    const half3 lo = metal::min(center.rgb, metal::min(metal::min(n, s), metal::min(w, e)));
-    const half3 hi = metal::max(center.rgb, metal::max(metal::max(n, s), metal::max(w, e)));
-    const half3 avg = half(0.25H) * (n + s + w + e);
-    const half3 high_pass = center.rgb - avg;
-    const half contrast = metal::max3(hi.r - lo.r, hi.g - lo.g, hi.b - lo.b);
-    const half local_gain = half(strength) * (half(1.0H) - metal::smoothstep(half(0.2H), half(0.85H), contrast));
-    const half3 min_bound = metal::max(lo - half(0.05H) * metal::abs(lo), half3(0.0H));
-    const half3 max_bound = metal::min(hi + half(0.05H) * metal::abs(hi), half3(center.a));
-    const half3 sharpened = metal::clamp(center.rgb + high_pass * local_gain, min_bound, max_bound);
-    return half4(sharpened, center.a);
+    const auto tap = [&](const float2 offset) { return swiftui_sample_clamped(layer, position + offset, bounds); };
+    const half4 center = tap(float2(0.0F));
+    const auto sharpened = [&]() -> half4 {
+        const float2 reach = float2(uniforms.params0.y, 0.0F);
+        const half3 north = tap(-reach.yx).rgb;
+        const half3 south = tap(reach.yx).rgb;
+        const half3 west = tap(-reach).rgb;
+        const half3 east = tap(reach).rgb;
+        const half3 low = metal::min3(center.rgb, metal::min(north, south), metal::min(west, east));
+        const half3 high = metal::max3(center.rgb, metal::max(north, south), metal::max(west, east));
+        const half3 range = high - low;
+        const half contrast = metal::max3(range.r, range.g, range.b);
+        const half gain = half(uniforms.params0.x) * (1.0H - metal::smoothstep(0.2H, 0.85H, contrast));
+        const half3 detail = center.rgb - 0.25H * (north + south + west + east);
+        const half3 least = metal::max(low - 0.05H * metal::abs(low), 0.0H);
+        const half3 most = metal::min(high + 0.05H * metal::abs(high), center.a);
+        return half4(metal::clamp(center.rgb + detail * gain, least, most), center.a);
+    };
+    return center.a >= 1e-4H ? sharpened() : center;
 }
 
 [[stitchable]] half4 non_local_means_denoise(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
+    const float sigma = uniforms.params0.x;
     const half4 center = swiftui_sample_clamped(layer, position, bounds);
-    if (center.a < 1e-4H) {
-        return center;
-    }
-    const float sigma = metal::max(uniforms.params0.x, 0.02F);
-    const float step_px = metal::clamp(uniforms.params0.y, 0.5F, 3.0F);
-    const float inv_sigma2 = 1.0F / (2.0F * sigma * sigma);
-    float4 accum = float4(center);
-    float w_sum = 1.0F;
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            if (dx == 0 && dy == 0) {
-                continue;
-            }
-            const float2 offset = float2(float(dx), float(dy)) * step_px;
-            const float4 tap = float4(swiftui_sample_clamped(layer, position + offset, bounds));
-            const float3 diff = tap.rgb - float3(center.rgb);
-            const float w = metal::exp(-metal::dot(diff, diff) * inv_sigma2 - 0.1F * float(dx * dx + dy * dy));
-            accum += tap * w;
-            w_sum += w;
-        }
-    }
-    return half4(accum / w_sum);
+    const auto similar = [&](const int index) -> metal::float2x4 {
+        const float2 cell = float2(int2(index % 3, index / 3) - 1);
+        const float4 color = float4(swiftui_sample_clamped(layer, position + cell * uniforms.params0.y, bounds));
+        const float difference = metal::distance_squared(color.rgb, float3(center.rgb)) / (2.0F * sigma * sigma);
+        return metal::exp(-difference - 0.1F * metal::length_squared(cell)) * metal::float2x4(color, float4(1.0F));
+    };
+    const auto denoised = [&](const auto... index) -> half4 {
+        const metal::float2x4 sum = (metal::float2x4(float4(center), float4(1.0F)) + ... + similar(index));
+        return half4(sum[0] / sum[1]);
+    };
+    return center.a >= 1e-4H ? denoised(0, 1, 2, 3, 5, 6, 7, 8) : center;
 }
 
 [[stitchable]] half4 diffraction_psf(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
-    const half4 base = swiftui_sample_clamped(layer, position, bounds);
-    const float radius = metal::max(uniforms.params0.x, 0.0F);
-    if (radius < 0.5F) {
-        return base;
-    }
-    const int blades = metal::clamp(int(uniforms.params0.y), 4, 8);
-    const float threshold = metal::clamp(uniforms.params0.z, 0.1F, 1.5F);
-    const float intensity = metal::max(uniforms.params0.w, 0.0F);
-    const float rot = uniforms.params1.x;
-
-    float3 spike_accum = float3(0.0F);
-    for (int b = 0; b < blades; ++b) {
-        const float angle = rot + float(b) * (math_pi / float(blades));
-        float cs = 0.0F;
-        const float sn = metal::sincos(angle, cs);
-        const float2 dir = float2(cs, sn);
-        for (int s = -2; s <= 2; ++s) {
-            if (s == 0) {
-                continue;
-            }
-            const float d = float(s) * (radius * 0.5F);
-            const float4 tap = float4(swiftui_sample_clamped(layer, position + dir * d, bounds));
-            const float luma = metal::dot(tap.rgb, color_rec709_luma);
-            const float excess = metal::max(luma - threshold, 0.0F);
-            const float falloff = 1.0F / (1.0F + metal::abs(float(s)));
-            spike_accum += tap.rgb * (excess * falloff);
-        }
-    }
-    const half3 added = half3(spike_accum * (intensity / float(blades * 4)));
-    return half4(base.rgb + added * base.a, base.a);
+    const float radius = uniforms.params0.x;
+    const float blades = uniforms.params0.y;
+    const auto tap = [&](const float2 offset) { return swiftui_sample_clamped(layer, position + offset, bounds); };
+    const half4 base = tap(float2(0.0F));
+    const auto glare = [&](const float2 offset) -> float3 {
+        const float3 color = float3(tap(offset).rgb);
+        return color * metal::max(metal::dot(color, color_rec709_luma) - uniforms.params0.z, 0.0F);
+    };
+    const auto starred = [&](const auto& self, const float3 sum, const float blade) -> half4 {
+        const float theta = uniforms.params1.x + blade * (math_pi / blades);
+        const float2 outer = float2(metal::cos(theta), metal::sin(theta)) * radius;
+        const float2 inner = outer * 0.5F;
+        const float3 next = sum + (glare(inner) + glare(-inner)) / 2.0F + (glare(outer) + glare(-outer)) / 3.0F;
+        return blade + 1.0F < blades ? self(self, next, blade + 1.0F) : base + half4(half3(next * (uniforms.params0.w / (4.0F * blades))), 0.0H) * base.a;
+    };
+    return radius >= 0.5F ? starred(starred, float3(0.0F), 0.0F) : base;
 }
 
 [[stitchable]] half4 chromatic_fringe(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
 #pragma METAL fp math_mode(fast)
     const Swiftui_effect_uniforms uniforms = load_uniforms<Swiftui_effect_uniforms>(ptr, size);
-    const half4 base = swiftui_sample_clamped(layer, position, bounds);
-    const float separation = uniforms.params0.x;
-    if (metal::abs(separation) < 0.05F) {
-        return base;
-    }
-    const float2 uv = swiftui_normalized_uv(position, bounds);
-    const float2 radial = (uv - float2(0.5F)) * 2.0F;
-    const float angle = uniforms.params0.y;
-    float cs = 0.0F;
-    const float sn = metal::sincos(angle, cs);
-    const float2 shift = uniforms.mode == 0U ? radial * separation : float2(cs, sn) * separation;
-    const half4 r_tap = swiftui_sample_clamped(layer, position + shift, bounds);
-    const half4 b_tap = swiftui_sample_clamped(layer, position - shift, bounds);
-    const half alpha = metal::max(base.a, metal::max(r_tap.a, b_tap.a));
-    return half4(r_tap.r, base.g, b_tap.b, alpha);
+    const float2 radial = swiftui_normalized_uv(position, bounds) * 2.0F - 1.0F;
+    const float2 heading = float2(metal::cos(uniforms.params0.y), metal::sin(uniforms.params0.y));
+    const float2 shift = uniforms.params0.x * metal::select(heading, radial, bool2(uniforms.mode == 0U));
+    const auto tap = [&](const float2 offset) { return swiftui_sample_clamped(layer, position + offset, bounds); };
+    const half4 base = tap(float2(0.0F));
+    const auto fringed = [&](const half4 red, const half4 blue) { return half4(red.r, base.g, blue.b, metal::max3(base.a, red.a, blue.a)); };
+    return metal::abs(uniforms.params0.x) >= 0.05F ? fringed(tap(shift), tap(-shift)) : base;
 }

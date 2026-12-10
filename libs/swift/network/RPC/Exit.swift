@@ -1,6 +1,6 @@
-import Encoding
-import Errors
-import Foundation
+internal import Encoding
+internal import Errors
+internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

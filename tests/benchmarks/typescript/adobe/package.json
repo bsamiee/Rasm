@@ -1,0 +1,32 @@
+{
+    "name": "@rasm/bench-adobe",
+    "private": true,
+    "description": "Adobe Creative Cloud host benchmarks over Photoshop, InDesign, Illustrator, and Acrobat through Atelier",
+    "os": [
+        "darwin"
+    ],
+    "type": "module",
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "tags": [
+            "bench:host"
+        ],
+        "metadata": {
+            "host": "adobe"
+        },
+        "targets": {
+            "bench": {
+                "options": {
+                    "baselinesDir": "tests/benchmarks/baselines",
+                    "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
+                }
+            }
+        }
+    }
+}

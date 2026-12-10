@@ -1,10 +1,11 @@
 use std::io;
 
-use rasm_mcp::{Attachment, McpError, Next, Remedy as _, RouterError, StdioError, ToolError, fail, refuse};
+use rasm_mcp::{Attachment, McpError, Remedy as _, RouterError, StdioError, ToolError, fail, refuse};
 use rmcp::handler::server::tool::IntoCallToolResult as _;
-use rmcp::model::{CallToolResponse, ConstString as _, ElicitationAction, ErrorCode, ListResourcesRequestMethod};
+use rmcp::model::{CallToolResponse, ElicitationAction, ErrorCode};
 use rmcp::{ErrorData, ServiceError};
 use rstest::rstest;
+use serde_json::{Value, json};
 use sysexits::ExitCode;
 
 use crate::Failure;
@@ -12,15 +13,12 @@ use crate::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[rstest]
-#[case::resource_not_found(McpError::ResourceNotFound { uri: "app://x".to_owned() }, ErrorCode::RESOURCE_NOT_FOUND, Some("resources/list"))]
-#[case::stopping(McpError::Stopping, ErrorCode::INTERNAL_ERROR, Some("retry"))]
-#[case::task(McpError::Task { task: "t1".to_owned() }, ErrorCode::INVALID_PARAMS, None)]
-fn mcp_error_maps_code_remedy_and_serialized_error_data(#[case] error: McpError, #[case] code: ErrorCode, #[case] expected_next: Option<&str>) {
-    assert_eq!(error.code(), code, "error code matches contract");
-    assert_eq!(error.next().map(|next| next.to_string()), expected_next.map(str::to_owned), "next remedy text matches");
+#[case::resource_not_found(McpError::ResourceNotFound { uri: "app://x".into() }, ErrorCode::RESOURCE_NOT_FOUND, json!({"_tag":"ResourceNotFound","uri":"app://x","next":{"method":"resources/list"}}))]
+#[case::stopping(McpError::Stopping, ErrorCode::INTERNAL_ERROR, json!({"_tag":"Stopping","next":"retry"}))]
+#[case::task(McpError::Task { task: "t1".to_owned() }, ErrorCode::INVALID_PARAMS, json!({"_tag":"Task","task":"t1"}))]
+fn mcp_error_maps_code_remedy_and_serialized_error_data(#[case] error: McpError, #[case] code: ErrorCode, #[case] expected: Value) {
     let data = ErrorData::from(error);
-    assert_eq!(data.code, code, "ErrorData preserves code");
-    assert!(data.data.is_some(), "ErrorData attaches structured JSON data");
+    assert_eq!((data.code, data.data), (code, Some(expected)), "ErrorData includes the typed refusal and remedy");
 }
 
 #[rstest]
@@ -48,10 +46,9 @@ fn router_error_maps_remedy_and_tool_error_result(#[case] error: RouterError, #[
 #[test]
 fn fail_refuse_and_stdio_exit_codes_follow_contract() {
     let original = ErrorData::invalid_params("bad arg", None);
-    assert_eq!(refuse(ServiceError::McpError(original)).code, ErrorCode::INVALID_PARAMS, "refuse preserves McpError");
+    assert_eq!(refuse(ServiceError::McpError(original.clone())), original, "refuse preserves McpError");
     assert_eq!(refuse(ServiceError::UnexpectedResponse).code, ErrorCode::INTERNAL_ERROR, "refuse converts non-McpError via fail");
     assert_eq!(fail(io::Error::other("boom")).code, ErrorCode::INTERNAL_ERROR, "fail produces INTERNAL_ERROR");
-    assert_eq!(Next::Method("resources/list").to_string(), ListResourcesRequestMethod::VALUE, "Method next prints method name");
 
     let attachment_err = StdioError::Attachment { attachment: Attachment::Terminal, source: io::Error::from(io::ErrorKind::PermissionDenied) };
     assert_eq!(ExitCode::from(attachment_err), ExitCode::NoPerm, "Attachment delegates to io::Error ExitCode");

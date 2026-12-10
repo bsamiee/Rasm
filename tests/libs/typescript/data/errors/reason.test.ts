@@ -1,5 +1,5 @@
-import { ReasonError } from '@rasm/errors/reason';
 import { assert, it } from '@effect/vitest';
+import { ReasonError } from '@rasm/errors/reason';
 import { ByteSize, Duration, Effect, Match, Option, Predicate, Schema } from 'effect';
 import { TestSchema } from 'effect/testing';
 
@@ -21,7 +21,7 @@ class WireError extends Schema.TaggedError<WireError, { readonly brand: unique s
     }),
 ) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     {
@@ -69,7 +69,13 @@ it.each([
             tags: ['primary', '', Option.some('fallback'), Option.none()],
         },
         subject: 'upload',
-        expected: `upload: timed out (after 5s, payload ${ByteSize.format(ByteSize.fromStringUnsafe('2 KiB'))}, tags primary, fallback)`,
+        expected: 'upload: timed out (after 5s, payload 2 KiB, tags primary, fallback)',
+    },
+    {
+        name: 'formats structured values without flattening their fields into the reason',
+        reason: { _tag: 'Complex', detail: { x: 1 } },
+        subject: 'item',
+        expected: 'item: complex ({"x":1})',
     },
 ])('$name', ({ reason, subject, expected }) => {
     assert.strictEqual(ReasonError.format(reason, subject), expected);
@@ -88,18 +94,10 @@ it('applies custom formatValue overrides, empty-string suppression, and fallback
 });
 
 it('omits cause key in input when undefined and includes it when supplied', () => {
-    const withoutCause = ReasonError.input({ _tag: 'NotFound' }, 'doc');
-    assert.isFalse('cause' in withoutCause);
-    assert.deepStrictEqual(withoutCause, { reason: { _tag: 'NotFound' }, subject: 'doc', message: 'doc: not found' });
-
     const underlying = new Error('disk full');
-    const withCause = ReasonError.input({ _tag: 'NotFound' }, 'doc', underlying);
-    assert.isTrue('cause' in withCause);
-    assert.strictEqual(withCause.cause, underlying);
-
-    const withNullCause = ReasonError.input({ _tag: 'NotFound' }, 'doc', null);
-    assert.isTrue('cause' in withNullCause);
-    assert.isNull(withNullCause.cause);
+    assert.deepStrictEqual(ReasonError.input({ _tag: 'NotFound' }, 'doc'), { reason: { _tag: 'NotFound' }, subject: 'doc', message: 'doc: not found' });
+    assert.strictEqual(ReasonError.input({ _tag: 'NotFound' }, 'doc', underlying).cause, underlying);
+    assert.strictEqual(ReasonError.input({ _tag: 'NotFound' }, 'doc', null).cause, null);
 });
 
 it('builds schemaInput without cause and applies custom formatter', () => {
@@ -109,7 +107,6 @@ it('builds schemaInput without cause and applies custom formatter', () => {
             Match.orElse(() => undefined),
         ),
     );
-    assert.isFalse('cause' in built);
     assert.deepStrictEqual(built, {
         reason: { _tag: 'InvalidInput', detail: 'bad' },
         subject: 'field',
@@ -122,17 +119,12 @@ it.effect(
     Effect.fnUntraced(function* () {
         const domainAsserts = new TestSchema.Asserts(DomainError);
         const wireAsserts = new TestSchema.Asserts(WireError);
-        const domainNoCause = DomainError.make(ReasonError.input({ _tag: 'ExceededLimit', limit: 3 }, 'batch'));
-        const wireInstance = WireError.make(ReasonError.schemaInput({ _tag: 'InvalidInput', detail: 'empty' }, 'title'));
-        yield* domainAsserts.make().succeedEffect(domainNoCause);
-        yield* domainAsserts
-            .decoding()
-            .failEffect(
-                { _tag: 'DomainError', reason: { _tag: 'NotFound' }, subject: 'x', message: 'x', cause: undefined },
-                'Expected JSON value\n  at ["cause"]',
-            );
-        yield* wireAsserts.make().succeedEffect(wireInstance);
-        assert.strictEqual(domainNoCause.message, 'batch: exceeded limit (3)');
+        const domainNoCause = DomainError.make(ReasonError.input({ _tag: 'ExceededLimit', limit: 3 } as const, 'batch'));
+        yield* domainAsserts.encoding().succeedEffect(domainNoCause, { _tag: 'DomainError', reason: { _tag: 'ExceededLimit', limit: 3 }, subject: 'batch', message: 'batch: exceeded limit (3)' });
+        yield* domainAsserts.decoding().failEffect({ _tag: 'DomainError', reason: { _tag: 'ExceededLimit' }, subject: 'x', message: 'x' }, 'Missing key\n  at ["reason"]["limit"]');
+        yield* domainAsserts.decoding().failEffect({ _tag: 'DomainError', reason: { _tag: 'NotFound' }, subject: 'x', message: 'x', cause: undefined }, 'Expected JSON value\n  at ["cause"]');
+        const wireInstance = WireError.make(ReasonError.schemaInput({ _tag: 'InvalidInput', detail: 'empty' } as const, 'title'));
+        yield* wireAsserts.encoding().succeedEffect(wireInstance, { _tag: 'WireError', reason: { _tag: 'InvalidInput', detail: 'empty' }, subject: 'title', message: 'title: invalid input (empty)' });
     }),
 );
 
@@ -166,7 +158,7 @@ it('derives OTel primitive attributes with all-or-nothing array rule and outer s
         zero: 0,
         flag: false,
         wait: '250ms',
-        size: ByteSize.format(ByteSize.fromStringUnsafe('1 KiB')),
+        size: '1 KiB',
         present: 'yes',
         validArray: ['a', 2, true, '3s', 'b'],
         emptyArray: [],

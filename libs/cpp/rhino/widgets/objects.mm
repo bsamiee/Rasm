@@ -2,15 +2,10 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#import <AppKit/NSApplication.h>
-#import <Foundation/NSDictionary.h>
-#import <Foundation/NSString.h>
-#import <Foundation/NSUUID.h>
 #include <boost/scope/scope_exit.hpp>
-#import <objc/runtime.h>
+#import <objc/NSObject.h>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -529,23 +524,6 @@ private:
     }
 };
 
-constexpr char command_slots_key{};
-
-auto command_slot_for(const ON_UUID& id) -> RASMCommandSlot* {
-    NSMutableDictionary<NSString*, RASMCommandSlot*>* table = objc_getAssociatedObject(NSApplication.class, &command_slots_key);
-    if (table == nil) {
-        table = [NSMutableDictionary dictionary];
-        objc_setAssociatedObject(NSApplication.class, &command_slots_key, table, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    NSString* const key = [[NSUUID alloc] initWithUUIDBytes:std::bit_cast<std::array<unsigned char, 16>>(id).data()].UUIDString;
-    RASMCommandSlot* entry = table[key];
-    if (entry == nil) {
-        entry = [RASMCommandSlot new];
-        table[key] = entry;
-    }
-    return entry;
-}
-
 class Edit_command final : public CRhinoCommand {
 public:
     Edit_command(const CRhinoPlugIn& plugin, const ON_UUID& id, ON_wString name, RASMCommandSlot* slot)
@@ -646,7 +624,7 @@ State::State(const ON_UUID& product)
 auto State::edit(std::shared_ptr<Object_binding> binding, std::uint32_t part) -> ON_wString {
     macro_ = macro_.or_else([this] -> std::optional<ON_wString> {
         const ON_UUID id = uuid_of(product_, "CRhinoCommand");
-        RASMCommandSlot* const slot = command_slot_for(id);
+        RASMCommandSlot* const slot = slot_for<RASMCommandSlot>(id);
         slot.state = weak_from_this();
         if (CRhinoCommand* const existing = RhinoApp().FindCommand(id); existing != nullptr) {
             return ON_wString{L"_-"} + existing->EnglishCommandName();

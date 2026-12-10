@@ -1,0 +1,9 @@
+{
+    "executors": {
+        "bench": {
+            "implementation": "./dist/executors/bench/executor#bench",
+            "schema": "./executors/bench/schema.json",
+            "description": "Runs pytest-benchmark with raw sample export, deterministic thread pinning, memory and smoke modes, and statistical floor-guard gating"
+        }
+    }
+}

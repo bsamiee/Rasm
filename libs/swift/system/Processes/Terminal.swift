@@ -1,4 +1,4 @@
-import Darwin
+internal import Darwin
 package import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -33,29 +33,30 @@ package struct Terminal: ~Copyable, Sendable {
     package init(size: Size? = nil) throws(Errno) {
         var primaryFD: Int32 = -1
         var secondaryFD: Int32 = -1
-        var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         var windowSize = size?.winsize ?? Darwin.winsize()
-        let status: Int32 =
-            if size != nil {
-                unsafe openpty(&primaryFD, &secondaryFD, &pathBuffer, nil, &windowSize)
-            } else {
-                unsafe openpty(&primaryFD, &secondaryFD, &pathBuffer, nil, nil)
-            }
-        guard status == 0 else { throw Errno(rawValue: errno) }
-        guard fcntl(primaryFD, F_SETFD, FD_CLOEXEC) == 0, fcntl(secondaryFD, F_SETFD, FD_CLOEXEC) == 0 else {
-            let error = Errno(rawValue: errno)
-            _ = Darwin.close(primaryFD)
-            _ = Darwin.close(secondaryFD)
-            throw error
+        let path: FilePath = try withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXPATHLEN)) { buffer throws(Errno) in
+            guard let base = buffer.baseAddress else { throw .ioError }
+            unsafe buffer.initialize(repeating: 0)
+            let status =
+                switch size {
+                    case .some: unsafe openpty(&primaryFD, &secondaryFD, base, nil, &windowSize)
+                    case .none: unsafe openpty(&primaryFD, &secondaryFD, base, nil, nil)
+                }
+            guard status == 0 else { throw Errno(rawValue: errno) }
+            return unsafe FilePath(platformString: base)
         }
-        primary = FileDescriptor(rawValue: primaryFD)
-        secondary = FileDescriptor(rawValue: secondaryFD)
-        name = FilePath(platformString: pathBuffer)
+        let first = OwnedDescriptor(primaryFD)
+        let second = OwnedDescriptor(secondaryFD)
+        try first.setCloseOnExec()
+        try second.setCloseOnExec()
+        primary = first.take()
+        secondary = second.take()
+        name = path
     }
 
     deinit {
         _ = Darwin.close(primary.rawValue)
-        if let secondary { _ = Darwin.close(secondary.rawValue) }
+        _ = secondary.map { descriptor in Darwin.close(descriptor.rawValue) }
     }
 
     package func setSize(_ size: Size) throws(Errno) {

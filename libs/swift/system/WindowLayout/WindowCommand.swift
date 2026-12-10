@@ -1,5 +1,7 @@
-import Encoding
+internal import CoreGraphics
+internal import Encoding
 public import Foundation
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,6 +69,55 @@ public indirect enum WindowCommand: Hashable, Sendable {
     case initial
     case paired(primary: Self, opposite: Self)
 
+    // --- [QUERIES]
+
+    public var requiresTargetWindow: Bool { requiresTargetWindow(shiftHeld: false) }
+
+    public func requiresTargetWindow(shiftHeld: Bool) -> Bool {
+        sequence(state: (command: Optional(self), shiftHeld: shiftHeld)) { pending -> Bool? in
+            guard let command = pending.command else { return nil }
+            pending.command = nil
+            switch command {
+                case .paired(let primary, let opposite):
+                    pending = (pending.shiftHeld ? opposite : primary, false)
+                    return false
+                case .space, .unstash, .switcherMove, .switcherAction, .tileBalance, .tileFlatten, .tileLayout,
+                    .stripMove, .stripResize, .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel:
+                    return false
+                case .place, .custom, .cycle, .snapEdge, .zone, .zoneSpan, .tileFocus, .tileSwap, .tileMove,
+                    .tilePromote, .tileToggleFloat, .display, .system, .stash, .undo, .initial:
+                    return true
+            }
+        }.contains(true)
+    }
+
+    public var opposite: Self? {
+        switch self {
+            case .place(let action): action.opposite.map { .place(action: $0) }
+            case .custom(let name, let placement): placement.opposite.map { .custom(name: name, placement: $0) }
+            case .paired(_, let opposite): opposite
+            case .snapEdge(let edge): .snapEdge(edge: edge.opposite)
+            case .tileFocus(let direction): .tileFocus(direction: direction.opposite)
+            case .tileSwap(let direction): .tileSwap(direction: direction.opposite)
+            case .tileMove(let direction): .tileMove(direction: direction.opposite)
+            case .stripConsume(let direction): .stripConsume(direction: direction.opposite)
+            case .stripMove(let offset) where offset != Int.min: .stripMove(offset: -offset)
+            case .switcherMove(let direction): .switcherMove(direction: direction.opposite)
+            case .display(.next): .display(selector: .previous)
+            case .display(.previous): .display(selector: .next)
+            case .display(.direction(let direction)): .display(selector: .direction(direction: direction.opposite))
+            case .space(.next): .space(selector: .previous)
+            case .space(.previous): .space(selector: .next)
+            case .stash(let edge): .unstash(edge: edge)
+            case .unstash(let edge): .stash(edge: edge)
+            case .tileToggleFloat, .stripToggleTabbed: self
+            case .cycle, .zone, .zoneSpan, .tilePromote, .tileBalance, .tileFlatten, .tileLayout,
+                .stripMove, .stripResize, .stripCenter, .stripExpel, .switcherAction, .display(.index),
+                .space(.index), .system, .undo, .initial:
+                nil
+        }
+    }
+
     // --- [CODEC]
 
     public func encodedJSON(prettyPrinted: Bool = false) throws -> Data {
@@ -77,6 +128,88 @@ public indirect enum WindowCommand: Hashable, Sendable {
 
     public static func decoded(from data: Data) throws -> Self {
         try JSONDecoder().decode(Self.self, from: data)
+    }
+}
+
+extension WindowAction {
+    fileprivate var opposite: Self? {
+        switch self {
+            case .region(let rect): .region(rect: Self.reflectedRegion(rect))
+            case .snapRegion(let rect): .snapRegion(rect: Self.reflectedRegion(rect))
+            case .move(let delta): .move(delta: CGVector(dx: -delta.dx, dy: -delta.dy))
+            case .resize(let edges, let delta, let threshold):
+                .resize(edges: edges, delta: CGVector(dx: -delta.dx, dy: -delta.dy), pinThreshold: threshold)
+            case .adjustSize(let axis, let delta, let threshold):
+                .adjustSize(axis: axis, delta: -delta, pinThreshold: threshold)
+            case .scaleUniform(let factor, let minWidth, let minHeight) where factor > 0:
+                .scaleUniform(factor: 1 / factor, minWidth: minWidth, minHeight: minHeight)
+            case .doubleAxis(let axis): .halveAxis(axis: axis)
+            case .halveAxis(let axis): .doubleAxis(axis: axis)
+            case .proportional(let source, let target): .proportional(from: target, to: source)
+            case .sized(let width, let height, let anchor):
+                anchor.opposite.map { .sized(width: width, height: height, anchor: $0) }
+            case .custom(let placement): placement.opposite.map { .custom(placement: $0) }
+            case .aligned, .center, .reasonableSize, .maximizeAxis, .scaleUniform, .fill:
+                nil
+        }
+    }
+
+    private static func reflectedRegion(_ region: CGRect) -> CGRect {
+        let reflected = CGRect(x: 1 - region.maxX, y: 1 - region.maxY, width: region.width, height: region.height)
+        let presetRegions = WindowPlacement.PlacementPreset.allCases.compactMap { preset -> CGRect? in
+            switch preset.command {
+                case .place(.region(let bounds)): bounds
+                default: nil
+            }
+        }
+        guard presetRegions.contains(region) else { return reflected }
+        let tolerance = 2 * CGFloat.ulpOfOne
+        return presetRegions.first { candidate in
+            abs(candidate.minX - reflected.minX) <= tolerance
+                && abs(candidate.minY - reflected.minY) <= tolerance
+                && candidate.size == reflected.size
+        } ?? reflected
+    }
+}
+
+extension CustomPlacement {
+    fileprivate var opposite: Self? {
+        switch positionMode {
+            case .anchor(let anchor):
+                anchor.opposite.map { Self(unit: unit, sizeMode: sizeMode, positionMode: .anchor(anchor: $0)) }
+            case .coordinates: nil
+        }
+    }
+}
+
+extension CustomAnchor {
+    fileprivate var opposite: Self? {
+        switch self {
+            case .topLeading: .bottomTrailing
+            case .top: .bottom
+            case .topTrailing: .bottomLeading
+            case .leading: .trailing
+            case .trailing: .leading
+            case .bottomLeading: .topTrailing
+            case .bottom: .top
+            case .bottomTrailing: .topLeading
+            case .center, .macOSCenter: nil
+        }
+    }
+}
+
+extension SwitcherNavigation {
+    fileprivate var opposite: Self {
+        switch self {
+            case .next: .previous
+            case .previous: .next
+            case .up: .down
+            case .down: .up
+            case .left: .right
+            case .right: .left
+            case .first: .last
+            case .last: .first
+        }
     }
 }
 
@@ -163,12 +296,26 @@ public struct WindowRuleOutcome: Hashable, Codable, Sendable {
 }
 
 public struct WindowRule: Hashable, Codable, Sendable {
+    // --- [PROPERTIES]
+
     public let id: UUID
-    public let appBundlePattern: String?
-    public let titlePattern: String?
-    public let rolePattern: String?
-    public let subrolePattern: String?
     public let outcome: WindowRuleOutcome
+    private let appBundleExpression: CompiledRulePattern?
+    private let titleExpression: CompiledRulePattern?
+    private let roleExpression: CompiledRulePattern?
+    private let subroleExpression: CompiledRulePattern?
+
+    // --- [QUERIES]
+
+    public var appBundlePattern: String? { appBundleExpression?.source }
+    public var titlePattern: String? { titleExpression?.source }
+    public var rolePattern: String? { roleExpression?.source }
+    public var subrolePattern: String? { subroleExpression?.source }
+    public var hasValidPatterns: Bool {
+        [appBundleExpression, titleExpression, roleExpression, subroleExpression].allSatisfy { $0?.isValid ?? true }
+    }
+
+    // --- [INITIALIZATION]
 
     public init(
         outcome: WindowRuleOutcome,
@@ -179,12 +326,73 @@ public struct WindowRule: Hashable, Codable, Sendable {
         subrolePattern: String? = nil,
     ) {
         self.id = id
-        self.appBundlePattern = appBundlePattern
-        self.titlePattern = titlePattern
-        self.rolePattern = rolePattern
-        self.subrolePattern = subrolePattern
         self.outcome = outcome
+        appBundleExpression = appBundlePattern.map(CompiledRulePattern.init)
+        titleExpression = titlePattern.map(CompiledRulePattern.init)
+        roleExpression = rolePattern.map(CompiledRulePattern.init)
+        subroleExpression = subrolePattern.map(CompiledRulePattern.init)
     }
+
+    // --- [MATCHING]
+
+    fileprivate func matches(_ target: RuleTarget) -> Bool {
+        (appBundleExpression?.matches(target.appBundleID) ?? true)
+            && (titleExpression?.matches(target.title) ?? true)
+            && (roleExpression?.matches(target.role) ?? true)
+            && (subroleExpression?.matches(target.subrole) ?? true)
+    }
+
+    // --- [CODING]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, outcome
+        case appBundleExpression = "appBundlePattern"
+        case titleExpression = "titlePattern"
+        case roleExpression = "rolePattern"
+        case subroleExpression = "subrolePattern"
+    }
+}
+
+private final class CompiledRulePattern: Hashable, Codable, Sendable {
+    // --- [PROPERTIES]
+
+    let source: String
+    private let expression: Mutex<Regex<AnyRegexOutput>?>
+
+    var isValid: Bool { expression.withLock { $0 != nil } }
+
+    // --- [INITIALIZATION]
+
+    init(_ source: String) {
+        self.source = source
+        expression = Mutex(try? Regex<AnyRegexOutput>(source))
+    }
+
+    // --- [MATCHING]
+
+    func matches(_ target: String?) -> Bool {
+        guard let target else { return false }
+        return expression.withLock { regex in
+            regex.map { target.firstMatch(of: $0) != nil } ?? false
+        }
+    }
+
+    // --- [CODING]
+
+    convenience init(from decoder: any Decoder) throws {
+        try self.init(decoder.singleValueContainer().decode(String.self))
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(source)
+    }
+
+    // --- [IDENTITY]
+
+    static func == (lhs: CompiledRulePattern, rhs: CompiledRulePattern) -> Bool { lhs.source == rhs.source }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(source) }
 }
 
 public struct RuleTarget: Hashable, Codable, Sendable {
@@ -222,15 +430,6 @@ public struct RuleMatcher: Hashable, Codable, Sendable {
     }
 
     public func matches(_ rule: WindowRule, target: RuleTarget) -> Bool {
-        matchesPattern(rule.appBundlePattern, against: target.appBundleID)
-            && matchesPattern(rule.titlePattern, against: target.title)
-            && matchesPattern(rule.rolePattern, against: target.role)
-            && matchesPattern(rule.subrolePattern, against: target.subrole)
-    }
-
-    private func matchesPattern(_ pattern: String?, against value: String?) -> Bool {
-        guard let pattern else { return true }
-        guard let value, let regex = try? Regex(pattern) else { return false }
-        return value.firstMatch(of: regex) != nil
+        rule.matches(target)
     }
 }

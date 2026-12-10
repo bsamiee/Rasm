@@ -1,6 +1,6 @@
 """End-to-end sparse temporal queue preparation, mid-run cancellation, corrupted-receipt auto-repair, and resumed scene-linear delivery."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
@@ -12,12 +12,15 @@ from expression.extra.result import catch
 import msgspec
 import pytest
 
-from rasm_testing import settled
+from rasm.blender_host.bench.devices import configure_cycles_cpu
+from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
+from rasm.testing import settled
+from rasm_records import Outcome
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class _CaptureRecord(msgspec.Struct, frozen=True):
+class _CaptureRecord(msgspec.Struct, frozen=True, kw_only=True):
     """Queue render log entry with the capture frame when present."""
 
     body: str
@@ -30,30 +33,27 @@ class _CaptureRecord(msgspec.Struct, frozen=True):
 @pytest.mark.enable_socket
 @pytest.mark.timeout(180)
 def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_delivers(
-    darkroom: SimpleNamespace,
-    scene: bpy.types.Scene,
-    scene_proof: SimpleNamespace,
-    blender_artifacts: Path,
+    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, scene_proof: SimpleNamespace, blender_artifacts: Path, call_op: Callable[..., Outcome[frozenset[str]]]
 ) -> None:
     """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
     layer = bpy.context.view_layer
     assert layer is not None
 
-    scene.frame_start, scene.frame_end, scene.frame_step = 1, 10, 2
-    scene_proof.configure_cycles(darkroom)
-    scene.view_layers.new("Unused").use = False
+    camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = 1, 10, 2
+    configure_cycles_cpu(camera_scene)
+    camera_scene.view_layers.new("Unused").use = False
     layer.use_pass_vector = False
     scene_proof.animate()
-    scene_proof.composite(darkroom)
-    scene.frame_set(3, subframe=0.25)
+    attach_exr_compositor_sink(camera_scene, directory=blender_artifacts / "composite", exposure=1.0)
+    camera_scene.frame_set(3, subframe=0.25)
 
-    settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(scene)
+    settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(camera_scene)
     settings.enabled = True
     settings.value = 1.0
     settings.max_weight = 0.25
     settings.tolerance = 0.125
 
-    _, host, receipt, dispatch = darkroom.configure_queue(blender_artifacts, render_output=blender_artifacts)
+    host, receipt, dispatch = darkroom.configure_queue(blender_artifacts, render_output=blender_artifacts)
     source = blender_artifacts / "Motion_001.blend"
     assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
 
@@ -64,8 +64,8 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     log = darkroom.identity.reports.logs / f"{darkroom.identity.identifier(darkroom.rendering.RunCommand.RENDER)}.log"
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
-    assert dispatch(scope="LAYER") == {"FINISHED"}
-    assert (scene.frame_current, scene.frame_subframe, layer.use_pass_vector, scene.view_layers["Unused"].use) == (3, 0.25, False, False)
+    assert settled(call_op(darkroom.identity, dispatch, {"scope": "LAYER"})) == {"FINISHED"}
+    assert (camera_scene.frame_current, camera_scene.frame_subframe, layer.use_pass_vector, camera_scene.view_layers["Unused"].use) == (3, 0.25, False, False)
 
     pending = receipt.dispatched
     assert isinstance(pending, Some), pending
@@ -81,7 +81,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     progress = darkroom.records.RecordFile(path=host.path(run_key, darkroom.rendering.RunFile.PROGRESS), decoder=darkroom.rendering.PROGRESS_DECODER)
     command = host.argv(darkroom.rendering.RunCommand.SUPERVISE, job)
 
-    with (blender_artifacts / "interrupted.stdout").open("wb") as output, subprocess.Popen(darkroom.offline_command(command), stdout=output, stderr=subprocess.STDOUT) as supervisor:
+    with (blender_artifacts / "interrupted.stdout").open("wb") as output, subprocess.Popen((command[0], "--offline-mode", *command[1:]), stdout=output, stderr=subprocess.STDOUT) as supervisor:
 
         async def _stop_after_base_job() -> None:
             with anyio.fail_after(60.0):
@@ -113,7 +113,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     saved[5].write_bytes(b"interrupted native receipt")
 
     with (blender_artifacts / "resumed.stdout").open("wb") as output:
-        resumed = subprocess.run(darkroom.offline_command(command), stdout=output, stderr=subprocess.STDOUT, check=False, timeout=120)
+        resumed = subprocess.run((command[0], "--offline-mode", *command[1:]), stdout=output, stderr=subprocess.STDOUT, check=False, timeout=120)
     assert resumed.returncode == 0, (blender_artifacts / "resumed.stdout").read_text(encoding="utf-8")
 
     done = settled(progress.read())

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use color::{AlphaColor, Srgb};
 use imagesize::{ImageError, ImageSize};
-use kurbo::{Affine, BezPath, Circle, Line, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Point, Rect, Shape, Size, Triangle, Vec2};
+use kurbo::{Affine, BezPath, Circle, Line, ParamCurve as _, ParamCurveArclen as _, ParamCurveDeriv as _, PathEl, PathSeg, Point, Rect, Shape, Size, Triangle, Vec2};
 use linesweeper::{BinaryOp, FillRule};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _, nev};
 use parlance::{FontFamily, FontFeature, ParseFontFamilyError};
@@ -317,6 +317,20 @@ fn terminated(terminator: &Terminator, head: Head, tip: Point, toward: Vec2, tol
             solid(Triangle::new((0.0, half), (0.0, -half), (-length, 0.0)).to_path(accuracy))
         }
     }
+}
+
+fn tangent(segment: PathSeg, parameter: f64) -> Option<Vec2> {
+    let vector = match segment {
+        PathSeg::Line(line) => line.p1 - line.p0,
+        PathSeg::Quad(_) | PathSeg::Cubic(_) => {
+            let first = segment.to_cubic().deriv();
+            let second = first.deriv();
+            let side = if parameter >= 1.0 { -1.0 } else { 1.0 };
+            [first.eval(parameter).to_vec2(), second.eval(parameter).to_vec2() * side, (second.p1 - second.p0)].into_iter().find(|direction| *direction != Vec2::ZERO)?
+        }
+    };
+    let unit = vector.normalize();
+    unit.is_finite().then_some(unit)
 }
 
 fn measured(segments: impl IntoIterator<Item = PathSeg>, accuracy: f64) -> Vec<(PathSeg, f64, f64)> {

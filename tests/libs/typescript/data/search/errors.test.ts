@@ -1,9 +1,9 @@
-import { SearchError } from '@rasm/search/errors';
 import { assert, it } from '@effect/vitest';
+import { SearchError } from '@rasm/search/errors';
 import { Array, Effect, ErrorReporter, Option, Schema } from 'effect';
 import { TestSchema } from 'effect/testing';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
     {
@@ -106,7 +106,7 @@ it('exposes ErrorReporter severity, ignore, and attributes with optional query',
     const withQuery = SearchError.of({ subject: 'file', query: Option.some('foo'), candidates: ['bar', 'baz'] });
     assert.strictEqual(withQuery[ErrorReporter.severity], 'Info');
     assert.isTrue(withQuery[ErrorReporter.ignore]);
-    assert.deepStrictEqual(withQuery[ErrorReporter.attributes], {
+    assert.deepStrictEqual<Readonly<Record<string, unknown>>>(withQuery[ErrorReporter.attributes], {
         subject: 'file',
         reason: 'Missing',
         query: 'foo',
@@ -114,7 +114,7 @@ it('exposes ErrorReporter severity, ignore, and attributes with optional query',
     });
 
     const withoutQuery = SearchError.of({ subject: 'file', candidates: ['bar'] });
-    assert.deepStrictEqual(withoutQuery[ErrorReporter.attributes], {
+    assert.deepStrictEqual<Readonly<Record<string, unknown>>>(withoutQuery[ErrorReporter.attributes], {
         subject: 'file',
         reason: 'Missing',
         candidateCount: 1,

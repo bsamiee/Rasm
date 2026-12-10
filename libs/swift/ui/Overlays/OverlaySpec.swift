@@ -1,4 +1,3 @@
-public import AppKit
 public import Appearance
 public import CasePaths
 public import Foundation
@@ -219,7 +218,6 @@ public enum OverlayCloseReason: Equatable, Hashable, Sendable {
     case outsideClick
     case invalidated
     case ownerReleased
-    case withdrawn
 
     private var traits: (endReason: OverlayEndReason, allowsVeto: Bool, isInteractive: Bool) {
         switch self {
@@ -235,8 +233,6 @@ public enum OverlayCloseReason: Equatable, Hashable, Sendable {
                 (.invalidated, false, false)
             case .ownerReleased:
                 (.ownerReleased, false, false)
-            case .withdrawn:
-                (.withdrawn, false, false)
         }
     }
 
@@ -259,7 +255,6 @@ public enum OverlayEndReason: Equatable, Hashable, Sendable {
     case timedOut
     case invalidated
     case ownerReleased
-    case withdrawn
 }
 
 @CasePathable
@@ -365,18 +360,16 @@ public enum OverlayGesture: Equatable, Sendable {
             sequence: WheelSequence<CGFloat>,
             accumulated: CGFloat,
         ) -> (sequence: WheelSequence<CGFloat>, accumulated: CGFloat, consumed: Bool, shouldDismiss: Bool)? {
-            guard
-                let step = sequence.receiving(
-                    sample,
-                    position: accumulated,
-                    advance: { current in (sample.startsSequence ? 0 : current) + sample.delta },
-                    settle: { _ in 0 },
-                )
-            else { return nil }
-            if abs(step.position) >= threshold {
-                return (.idle, 0, true, true)
+            sequence.receiving(
+                sample,
+                position: accumulated,
+                advance: { current in (sample.startsSequence ? 0 : current) + sample.delta },
+                finalize: { _ in 0 },
+            ).map { step in
+                abs(step.position) >= threshold
+                    ? (.idle, 0, true, true)
+                    : (step.sequence, step.position, step.consumed, false)
             }
-            return (step.sequence, step.position, step.consumed, false)
         }
     }
 
@@ -439,19 +432,33 @@ public struct OverlayLayout: Equatable, Hashable, Sendable {
 }
 
 public struct OverlayBackdrop: Equatable, Sendable {
+    public enum AnimationPolicy: Equatable, Sendable {
+        case theme
+        case custom(Animation)
+        case disabled
+
+        func resolve(using motion: MotionScale) -> Animation? {
+            switch self {
+                case .theme: motion.animation(for: .snappy)
+                case .custom(let animation): animation
+                case .disabled: nil
+            }
+        }
+    }
+
     public static let standard = Self()
 
     public let elevation: Elevation.Level
     public let role: Palette.Role
     public let material: OverlayMaterialPreset?
-    public let animation: Animation?
+    public let animation: AnimationPolicy
     public let motionFallback: MotionFallback
 
     public init(
         elevation: Elevation.Level = .modal,
         role: Palette.Role = .scrim,
         material: OverlayMaterialPreset? = nil,
-        animation: Animation? = MotionScale.standard.animation(for: .snappy),
+        animation: AnimationPolicy = .theme,
         motionFallback: MotionFallback = .fade,
     ) {
         self.elevation = elevation
@@ -594,6 +601,7 @@ public struct OverlayConfirmConfiguration: Sendable {
     public let isDestructive: Bool
     public let lane: OverlayLane
     public let requiresTwoStageEscape: Bool
+    public let closeVeto: OverlayCloseVeto?
 
     public init(
         _ title: LocalizedStringResource,
@@ -603,6 +611,7 @@ public struct OverlayConfirmConfiguration: Sendable {
         isDestructive: Bool = false,
         lane: OverlayLane = .dialog,
         requiresTwoStageEscape: Bool = false,
+        closeVeto: OverlayCloseVeto? = nil,
     ) {
         self.title = title
         self.message = message
@@ -611,6 +620,7 @@ public struct OverlayConfirmConfiguration: Sendable {
         self.isDestructive = isDestructive
         self.lane = lane
         self.requiresTwoStageEscape = requiresTwoStageEscape
+        self.closeVeto = closeVeto
     }
 }
 
@@ -622,6 +632,8 @@ public struct OverlayPromptConfiguration: Sendable {
     public let submitLabel: LocalizedStringResource
     public let cancelLabel: LocalizedStringResource
     public let lane: OverlayLane
+    public let requiresTwoStageEscape: Bool
+    public let closeVeto: OverlayCloseVeto?
 
     public init(
         _ title: LocalizedStringResource,
@@ -631,6 +643,8 @@ public struct OverlayPromptConfiguration: Sendable {
         submitLabel: LocalizedStringResource? = nil,
         cancelLabel: LocalizedStringResource? = nil,
         lane: OverlayLane = .dialog,
+        requiresTwoStageEscape: Bool = false,
+        closeVeto: OverlayCloseVeto? = nil,
     ) {
         self.title = title
         self.message = message
@@ -639,6 +653,8 @@ public struct OverlayPromptConfiguration: Sendable {
         self.submitLabel = submitLabel ?? LocalizedStringResource("OK", bundle: .module)
         self.cancelLabel = cancelLabel ?? LocalizedStringResource("Cancel", bundle: .module)
         self.lane = lane
+        self.requiresTwoStageEscape = requiresTwoStageEscape
+        self.closeVeto = closeVeto
     }
 }
 
@@ -683,44 +699,6 @@ public struct OverlayHUDConfiguration: Sendable {
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor
-public final class OverlayFrameClock {
-    public typealias FrameHandler = @MainActor (_ frameDuration: TimeInterval) -> Void
-
-    private var pacer: FramePacer?
-    public private(set) var lastFrameDuration: TimeInterval = 0
-    public var activity: RenderActivity { pacer?.activity ?? .active }
-
-    public init(onFrame: @escaping FrameHandler) {
-        self.pacer = FramePacer { [weak self] duration, _ in
-            self?.lastFrameDuration = duration
-            onFrame(duration)
-        }
-    }
-
-    isolated deinit {
-        stop()
-    }
-
-    public func attach(to view: NSView) {
-        pacer?.attach(to: view)
-    }
-
-    public func attach(to screen: NSScreen) {
-        pacer?.attach(to: screen)
-    }
-
-    public func updateActivity(_ activity: RenderActivity) {
-        pacer?.updateActivity(activity)
-    }
-
-    public func stop() {
-        pacer?.stop()
-    }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct OverlayTransitionBody: Transition, Sendable {
@@ -743,7 +721,7 @@ private struct OverlayTransitionBody: Transition, Sendable {
                     .respectingPolicy(policy, fallback: fallback)
                     .apply(content: content, phase: phase)
             case .materialize:
-                GlassMaterializeTransition()
+                ScaleFadeTransition(scale: 0.96)
                     .respectingPolicy(policy, fallback: fallback)
                     .apply(content: content, phase: phase)
             case .instant:

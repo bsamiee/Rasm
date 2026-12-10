@@ -1,16 +1,28 @@
 {
     "name": "@rasm/test-photoshop",
     "private": true,
-    "description": "@rasm/photoshop suites over shortcut sets and toolbar settings",
+    "description": "Photoshop suites over object-model operations, notifications, toolbar, rendering, and preferences",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
+        "@adobe-uxp-types/uxp": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/adobe-installation": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
+        "@rasm/object-model": "workspace:*",
         "@rasm/photoshop": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
+        "@types/photoshop": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "vitestIsolate": true
+        }
     }
 }

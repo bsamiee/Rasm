@@ -1,7 +1,8 @@
-import Accelerate
+internal import Accelerate
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
+public import Errors
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,10 +18,10 @@ private let lumaDivisor = lumaScale * Float(UInt8.max)
 extension CGImage {
     public func scaled(longestSide: Int, using context: CIContext? = nil) throws(ImagingError) -> CGImage {
         guard width > 0, height > 0 else {
-            throw ImagingError(subject: "Scale \(width)x\(height)", reason: .invalidDimension(width: width, height: height))
+            throw ImagingError(subject: "Scale \(width)x\(height)", reason: .invalidInput("invalid image dimensions \(width)x\(height)"))
         }
         guard longestSide > 0 else {
-            throw ImagingError(subject: "Scale \(width)x\(height)", reason: .invalidDimension(width: longestSide, height: longestSide))
+            throw ImagingError(subject: "Scale \(width)x\(height)", reason: .invalidInput("longest side \(longestSide) must be positive"))
         }
         let longest = max(width, height)
         guard longest > longestSide else { return self }
@@ -33,7 +34,7 @@ extension CGImage {
             highQualityDownsample: true,
         )
         let outputFormat: CIFormat = bitsPerComponent > 8 ? .RGBAh : .RGBA8
-        let activeContext = context ?? ImagingContextCache.sharedContext
+        let activeContext = context ?? ImagingContextCache.displayP3
         guard let scaled = activeContext.createCGImage(placed, from: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight), format: outputFormat, colorSpace: colorSpace) else {
             throw ImagingError(subject: "Scale \(width)x\(height)", reason: .renderFailed(nil))
         }
@@ -45,80 +46,77 @@ extension CGImage {
         guard width > 0, height > 0 else { return false }
         return switch fastDrewSIMD8(after: first, second) {
             case let result?: result
-            case nil: try drewWithCoreImage(after: first, second, context: context ?? ImagingContextCache.sharedContext)
+            case nil: try drewWithCoreImage(after: first, second, context: context ?? ImagingContextCache.displayP3)
         }
     }
 
     public func contrasts(in regions: [CGRect], using context: CIContext? = nil) throws(ImagingError) -> [Float] {
         guard !regions.isEmpty else { return [] }
         guard width > 0, height > 0 else { return Array(repeating: 0, count: regions.count) }
-        guard
-            bitsPerPixel == 32, bitsPerComponent == 8,
-            let offsets = Self.rgbByteOffsets(for: bitmapInfo),
-            let rawData = dataProvider?.data,
-            let required = Self.requiredBitmapBytes(width: width, height: height, bytesPerRow: bytesPerRow),
-            CFDataGetLength(rawData) >= required,
-            let base = unsafe CFDataGetBytePtr(rawData)
-        else {
-            return try contrastsWithCoreImage(in: regions, context: context ?? ImagingContextCache.sharedContext)
+        let fast = Self.rgbByteOffsets(for: bitmapInfo).flatMap { offsets in
+            withRGBA8Span { span in
+                Self.contrastsFast(
+                    span: span,
+                    stride: bytesPerRow,
+                    width: width,
+                    height: height,
+                    offsets: offsets,
+                    regions: regions,
+                )
+            }
         }
-        let span = unsafe RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: base, count: CFDataGetLength(rawData)))
-        return Self.contrastsFast(
-            span: span,
-            stride: bytesPerRow,
-            width: width,
-            height: height,
-            offsets: offsets,
-            regions: regions,
-        )
+        return switch fast {
+            case let result?: result
+            case nil: try contrastsWithCoreImage(in: regions, context: context ?? ImagingContextCache.displayP3)
+        }
     }
 
     // --- [FAST_PATHS]
 
     private func fastDrewSIMD8(after first: CGImage, _ second: CGImage) -> Bool? {
         guard
-            bitsPerPixel == 32, bitsPerComponent == 8,
-            first.bitsPerPixel == 32, first.bitsPerComponent == 8, first.bitmapInfo == bitmapInfo, first.colorSpace == colorSpace,
-            second.bitsPerPixel == 32, second.bitsPerComponent == 8, second.bitmapInfo == bitmapInfo, second.colorSpace == colorSpace,
-            let mask = Self.pixelMask(for: bitmapInfo),
-            let firstData = first.dataProvider?.data,
-            let secondData = second.dataProvider?.data,
-            let afterData = dataProvider?.data,
-            let minFirst = Self.requiredBitmapBytes(width: width, height: height, bytesPerRow: first.bytesPerRow),
-            let minSecond = Self.requiredBitmapBytes(width: width, height: height, bytesPerRow: second.bytesPerRow),
-            let minAfter = Self.requiredBitmapBytes(width: width, height: height, bytesPerRow: bytesPerRow),
-            CFDataGetLength(firstData) >= minFirst,
-            CFDataGetLength(secondData) >= minSecond,
-            CFDataGetLength(afterData) >= minAfter,
-            let firstBase = unsafe CFDataGetBytePtr(firstData),
-            let secondBase = unsafe CFDataGetBytePtr(secondData),
-            let afterBase = unsafe CFDataGetBytePtr(afterData)
+            first.bitmapInfo == bitmapInfo, first.colorSpace == colorSpace,
+            second.bitmapInfo == bitmapInfo, second.colorSpace == colorSpace,
+            let mask = Self.pixelMask(for: bitmapInfo)
         else {
             return nil
         }
-        let spanA = unsafe RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: firstBase, count: CFDataGetLength(firstData)))
-        let spanB = unsafe RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: secondBase, count: CFDataGetLength(secondData)))
-        let spanC = unsafe RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: afterBase, count: CFDataGetLength(afterData)))
-        return Self.drewFastSIMD8(
-            spanA: spanA,
-            strideA: first.bytesPerRow,
-            spanB: spanB,
-            strideB: second.bytesPerRow,
-            spanC: spanC,
-            strideC: bytesPerRow,
-            width: width,
-            height: height,
-            mask: mask,
-        )
+        return first.withRGBA8Span { spanA in
+            second.withRGBA8Span { spanB in
+                withRGBA8Span { spanC in
+                    Self.drewFastSIMD8(
+                        spanA: spanA,
+                        strideA: first.bytesPerRow,
+                        spanB: spanB,
+                        strideB: second.bytesPerRow,
+                        spanC: spanC,
+                        strideC: bytesPerRow,
+                        width: width,
+                        height: height,
+                        mask: mask,
+                    )
+                }
+            }
+        }
     }
 
-    private static func requiredBitmapBytes(width: Int, height: Int, bytesPerRow: Int) -> Int? {
-        let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: 4)
-        guard !rowOverflow, bytesPerRow >= rowBytes else { return nil }
+    private func withRGBA8Span<Value>(_ body: (RawSpan) -> Value?) -> Value? {
+        let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: MemoryLayout<UInt32>.size)
         let (priorRowsBytes, priorOverflow) = (height - 1).multipliedReportingOverflow(by: bytesPerRow)
-        let (totalBytes, totalOverflow) = priorRowsBytes.addingReportingOverflow(rowBytes)
-        guard !priorOverflow, !totalOverflow else { return nil }
-        return totalBytes
+        let (required, totalOverflow) = priorRowsBytes.addingReportingOverflow(rowBytes)
+        guard
+            bitsPerPixel == UInt32.bitWidth, bitsPerComponent == UInt8.bitWidth,
+            !rowOverflow, !priorOverflow, !totalOverflow, bytesPerRow >= rowBytes,
+            let data = dataProvider?.data,
+            CFDataGetLength(data) >= required,
+            let base = unsafe CFDataGetBytePtr(data)
+        else {
+            return nil
+        }
+        return withExtendedLifetime(data) {
+            let span = unsafe RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: base, count: CFDataGetLength(data)))
+            return body(span)
+        }
     }
 
     private static func drewFastSIMD8(
@@ -132,15 +130,15 @@ extension CGImage {
         height: Int,
         mask: UInt32,
     ) -> Bool {
-        let vectorCount = width / 8
-        let tailStart = vectorCount * 8
+        let vectorCount = width / SIMD8<UInt32>.scalarCount
+        let tailStart = vectorCount * SIMD8<UInt32>.scalarCount
         let vecMask = SIMD8<UInt32>(repeating: mask)
         for row in 0..<height {
             let rowA = row &* strideA
             let rowB = row &* strideB
             let rowC = row &* strideC
             for chunk in 0..<vectorCount {
-                let offset = chunk &* 32
+                let offset = chunk &* MemoryLayout<SIMD8<UInt32>>.size
                 let vecB = unsafe spanB.unsafeLoadUnaligned(fromByteOffset: rowB &+ offset, as: SIMD8<UInt32>.self) & vecMask
                 let vecC = unsafe spanC.unsafeLoadUnaligned(fromByteOffset: rowC &+ offset, as: SIMD8<UInt32>.self) & vecMask
                 let changed = vecB .!= vecC
@@ -149,7 +147,7 @@ extension CGImage {
                 if any(changed .& (vecA .== vecB)) { return true }
             }
             for col in tailStart..<width {
-                let offset = col &* 4
+                let offset = col &* MemoryLayout<UInt32>.size
                 let pxB = unsafe spanB.unsafeLoadUnaligned(fromByteOffset: rowB &+ offset, as: UInt32.self) & mask
                 let pxC = unsafe spanC.unsafeLoadUnaligned(fromByteOffset: rowC &+ offset, as: UInt32.self) & mask
                 guard pxB != pxC else { continue }
@@ -204,7 +202,11 @@ extension CGImage {
         guard let offsets = rgbByteOffsets(for: info) else { return nil }
         return switch info.alpha {
             case .noneSkipFirst, .noneSkipLast:
-                UInt32(littleEndian: ~(UInt32(0xFF) << ((6 - offsets.r - offsets.g - offsets.b) * 8)))
+                UInt32(
+                    littleEndian: [offsets.r, offsets.g, offsets.b].reduce(0) { mask, byte in
+                        mask | (UInt32(UInt8.max) << (byte * UInt8.bitWidth))
+                    }
+                )
             case .premultipliedFirst, .first, .premultipliedLast, .last:
                 UInt32.max
             default:
@@ -281,7 +283,6 @@ extension CGImage {
         peak.extent = after.extent
         guard let output = peak.outputImage else { throw refusal }
         var pixel: SIMD4<UInt8> = .zero
-        context.clearCaches()
         unsafe context.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<UInt8>>.size, bounds: output.extent, format: .RGBA8, colorSpace: nil)
         return SIMD3(pixel.x, pixel.y, pixel.z) != .zero
     }

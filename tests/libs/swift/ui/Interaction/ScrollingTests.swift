@@ -1,9 +1,9 @@
-import AppKit
-import Appearance
-import CustomDump
-import Interaction
-import SwiftUI
-import Testing
+internal import AppKit
+internal import Appearance
+internal import CustomDump
+internal import Interaction
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -13,44 +13,28 @@ struct ScrollingTests {
     func wheelSequenceTracksDirectHandoffMomentumAndCancellation() {
         let sequence = WheelSequence<Int>.idle
         let began = WheelSample(delta: -12, isPrecise: true, phase: .began, timestamp: 1.0)
-        let step1 = sequence.receiving(began, position: 0, advance: { pos in pos + 1 }, settle: { pos in pos })
+        let step1 = sequence.receiving(began, position: 0, advance: { pos in pos + 1 }, finalize: { pos in pos })
         expectNoDifference(step1?.position, 1)
         expectNoDifference(step1?.consumed, true)
 
         let ended = WheelSample(delta: 0, isPrecise: true, phase: .ended, timestamp: 1.02)
-        let step2 = step1?.sequence.receiving(ended, position: 1, advance: { pos in pos + 1 }, settle: { pos in pos * 10 })
+        let step2 = step1?.sequence.receiving(ended, position: 1, advance: { pos in pos + 1 }, finalize: { pos in pos * 10 })
         expectNoDifference(step2?.sequence.pendingSnap != nil, true)
 
         let momentum = WheelSample(delta: -6, isPrecise: true, phase: .began, isMomentum: true, timestamp: 1.05)
-        let step3 = step2?.sequence.receiving(momentum, position: 1, advance: { pos in pos + 1 }, settle: { pos in pos * 10 })
+        let step3 = step2?.sequence.receiving(momentum, position: 1, advance: { pos in pos + 1 }, finalize: { pos in pos * 10 })
         expectNoDifference(step3?.position, 2)
 
         let momentumEnd = WheelSample(delta: 0, isPrecise: true, phase: .ended, isMomentum: true, timestamp: 1.10)
-        let step4 = step3?.sequence.receiving(momentumEnd, position: 2, advance: { pos in pos }, settle: { pos in pos * 10 })
+        let step4 = step3?.sequence.receiving(momentumEnd, position: 2, advance: { pos in pos }, finalize: { pos in pos * 10 })
         expectNoDifference(step4?.sequence, .idle)
         expectNoDifference(step4?.position, 20)
 
         let mayBegin = WheelSample(delta: -5, isPrecise: true, phase: .mayBegin, timestamp: 2.0)
         expectNoDifference(mayBegin.startsSequence, false)
-        let ignoredMayBegin = sequence.receiving(mayBegin, position: 0, advance: { pos in pos + 1 }, settle: { pos in pos })
+        let ignoredMayBegin = sequence.receiving(mayBegin, position: 0, advance: { pos in pos + 1 }, finalize: { pos in pos })
         let isMayBeginIgnored = ignoredMayBegin == nil
         #expect(isMayBeginIgnored)
-    }
-
-    @Test
-    func unboundedScrollPositionAccumulatesFractionsAndSnaps() {
-        var position = UnboundedScrollPosition(page: 0)
-        position.advance(by: 0.4)
-        expectNoDifference(position.page, 0)
-        position.advance(by: 0.2)
-        expectNoDifference(position.page, 1)
-        position.snap()
-        expectNoDifference(position.fraction, 0)
-        position.advance(by: -0.4)
-        expectNoDifference(position.page, 1)
-        position.advance(by: -0.1)
-        expectNoDifference(position.page, 0)
-        expectNoDifference(position.fraction, 0.5)
     }
 
     @Test
@@ -195,8 +179,12 @@ struct ScrollingTests {
         expectNoDifference(style.sizing.fitsContent, true)
         expectNoDifference(style.sizing.maxHeight, nil)
 
-        let palette = ScrollerPalette(theme: .default, colorScheme: .dark, contrast: .increased)
-        #expect(palette.knob != palette.track)
+        let theme = Theme.default
+        let palette = ScrollerPalette(theme: theme, colorScheme: .dark, contrast: .increased)
+        expectNoDifference(palette.knob, theme.colors.muted.color(for: .dark, contrast: .increased))
+        expectNoDifference(palette.knobHover, theme.colors.secondary.color(for: .dark, contrast: .increased))
+        expectNoDifference(palette.track, theme.colors.canvas.color(for: .dark, contrast: .increased))
+        expectNoDifference(palette.trackBorder, theme.colors.borderSubtle.color(for: .dark, contrast: .increased))
     }
 
     @MainActor

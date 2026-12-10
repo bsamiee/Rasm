@@ -2,8 +2,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using System.Text.Json;
+using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Procedural;
@@ -16,20 +16,15 @@ namespace Rasm.Imaging.Pixels;
 
 [SmartEnum<string>]
 public sealed partial class GuideRole {
-    public static readonly GuideRole Depth = new("depth");
-    public static readonly GuideRole Normal = new("normal");
-    public static readonly GuideRole Albedo = new("albedo");
-    public static readonly GuideRole ObjectId = new("object-id");
-    public static readonly GuideRole MaterialId = new("material-id");
+    public static readonly GuideRole Depth = new("depth", static (plane, extent, meters) =>
+        meters.Map(PixelPass (scale) => new PixelPass.Generated(extent, new ProceduralField.DepthMeters(plane, scale))).IfNone(plane));
+    public static readonly GuideRole Normal = new("normal", static (plane, extent, _) => new PixelPass.Generated(extent, new ProceduralField.UnitNormals(plane)));
+    public static readonly GuideRole Albedo = new("albedo", static (plane, _, _) => plane);
+    public static readonly GuideRole ObjectId = new("object-id", static (plane, _, _) => plane);
+    public static readonly GuideRole MaterialId = new("material-id", static (plane, _, _) => plane);
 
-    public PixelPass Measured(PixelPass plane, PixelExtent extent, Option<float> meters) =>
-        Switch(
-            (Plane: plane, Extent: extent, Meters: meters),
-            depth: static held => held.Meters.Map(PixelPass (scale) => new PixelPass.Generated(held.Extent, new ProceduralField.DepthMeters(held.Plane, scale))).IfNone(held.Plane),
-            normal: static held => new PixelPass.Generated(held.Extent, new ProceduralField.UnitNormals(held.Plane)),
-            albedo: static held => held.Plane,
-            objectId: static held => held.Plane,
-            materialId: static held => held.Plane);
+    [UseDelegateFromConstructor]
+    public partial PixelPass Measured(PixelPass plane, PixelExtent extent, Option<float> meters);
 }
 
 [SmartEnum<int>]
@@ -46,13 +41,8 @@ public sealed partial class ChannelSource {
 
 public sealed record WarpSample(CoordinateMap Map, Vector4 Gains);
 
-public sealed record Compositing(BlendingMode Mode, float Opacity, Seq<Mask> Masks, AlphaComposition Alpha);
-
 public sealed record PixelTable {
-    private PixelTable(ImmutableArray<Vector4> texels, int width) {
-        Texels = texels;
-        Width = width;
-    }
+    private PixelTable(ImmutableArray<Vector4> texels, int width) => (Texels, Width) = (texels, width);
 
     public ImmutableArray<Vector4> Texels { get; }
     public int Width { get; }
@@ -65,49 +55,25 @@ public sealed record PixelTable {
 
     public bool Equals([NotNullWhen(true)] PixelTable? other) => other is not null && Width == other.Width && Texels.AsSpan().SequenceEqual(other.Texels.AsSpan());
 
-    public override int GetHashCode() {
-        HashCode hash = new();
-        hash.Add(Width);
-        hash.AddBytes(MemoryMarshal.AsBytes(Texels.AsSpan()));
-        return hash.ToHashCode();
-    }
+    public override int GetHashCode() => HashCode.Combine(Width, Texels.AsSpan().GetDjb2HashCode());
 }
 
-public abstract record PixelKernel {
-    public abstract string Entry { get; }
-    public abstract Assembly Library { get; }
-    public abstract ReadOnlyMemory<byte> Parameters { get; }
+public record PixelKernel(Assembly Library, string Entry, ReadOnlyMemory<byte> Parameters = default) {
     public Seq<PixelTable> Tables { get; init; } = [];
     public long Taps { get; init; } = 1L;
 
-    public static PixelKernel Named(Assembly library, string entry) => new NamedKernel(library, entry);
+    public virtual bool Equals([NotNullWhen(true)] PixelKernel? other) =>
+        other is not null
+        && (EqualityContract, Library, Entry, Taps, Tables) == (other.EqualityContract, other.Library, other.Entry, other.Taps, other.Tables)
+        && Parameters.Span.SequenceEqual(other.Parameters.Span);
 
-    private sealed record NamedKernel(Assembly LibraryValue, string EntryValue) : PixelKernel {
-        public override string Entry => EntryValue;
-        public override Assembly Library => LibraryValue;
-        public override ReadOnlyMemory<byte> Parameters => ReadOnlyMemory<byte>.Empty;
-    }
+    public override int GetHashCode() => HashCode.Combine(Library, Entry, Taps, Tables, Parameters.Span.GetDjb2HashCode());
 }
 
 public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : unmanaged {
     private static readonly string s_namedEntry = JsonNamingPolicy.SnakeCaseLower.ConvertName(typeof(TParameters).Name);
 
-    public PixelKernel(TParameters values) => Parameters = MemoryMarshal.AsBytes(new ReadOnlySpan<TParameters>(in values)).ToArray();
-
-    public override string Entry => s_namedEntry;
-    public override Assembly Library => typeof(TParameters).Assembly;
-    public override ReadOnlyMemory<byte> Parameters { get; }
-
-    public bool Equals([NotNullWhen(true)] PixelKernel<TParameters>? other) =>
-        other is not null && Taps == other.Taps && Tables.Equals(other.Tables) && Parameters.Span.SequenceEqual(other.Parameters.Span);
-
-    public override int GetHashCode() {
-        HashCode hash = new();
-        hash.Add(Taps);
-        hash.Add(Tables);
-        hash.AddBytes(Parameters.Span);
-        return hash.ToHashCode();
-    }
+    public PixelKernel(TParameters values) : base(typeof(TParameters).Assembly, s_namedEntry, MemoryMarshal.AsBytes(new ReadOnlySpan<TParameters>(in values)).ToArray()) { }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -122,7 +88,7 @@ public abstract partial record PullField {
     public sealed record Coverage(DistanceField Field, float Band) : PullField;
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record PositionalOperation {
     public sealed record Pull(SignalLight Color, PullField Field) : PositionalOperation;
     public sealed record Matte(PixelPass Table) : PositionalOperation;
@@ -134,11 +100,7 @@ public abstract partial record PositionalOperation {
     public sealed record Raster(int Lines, bool Interlaced, long Count, Vector2 Beam, PhosphorMask Mask, double Pitch, float Strength, double Depth) : PositionalOperation;
     public sealed record Snow(int Lines, double Length, float Amount, float Density, float Hum, double HumPhase, Vector3 Luma, HashSeed Seed) : PositionalOperation;
     public sealed record CrossColor(PixelPass Lowpass, TelevisionSystem Standard, int Lines, long Count, float Amount) : PositionalOperation;
-
-    public sealed record Channels(PixelPass Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation {
-        public Vector128<int> Map => Vector128.Create(Red.Key, Green.Key, Blue.Key, Alpha.Key);
-    }
-
+    public sealed record Channels(PixelPass Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
     public sealed record Opaque : PositionalOperation;
     public sealed record Unpremultiply : PositionalOperation;
     public sealed record Premultiply : PositionalOperation;
@@ -208,10 +170,13 @@ public abstract partial class PixelPass {
         public WrapMode Border { get; } = border;
     }
 
-    public sealed class Composited(PixelPass backdrop, PixelPass layer, Compositing compositing) : PixelPass {
+    public sealed class Composited(PixelPass backdrop, PixelPass layer, BlendingMode mode, float opacity, Seq<Mask> masks, AlphaComposition alpha) : PixelPass {
         public PixelPass Backdrop { get; } = backdrop;
         public PixelPass Layer { get; } = layer;
-        public Compositing Compositing { get; } = compositing;
+        public BlendingMode Mode { get; } = mode;
+        public float Opacity { get; } = opacity;
+        public Seq<Mask> Masks { get; } = masks;
+        public AlphaComposition Alpha { get; } = alpha;
     }
 
     public sealed class Measured(PixelPass input, Measurement measurement) : PixelPass {

@@ -8,6 +8,7 @@ const UNIT = ['config.test.ts', 'key.test.ts', 'mux-sftp-protocol.test.ts'] as c
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 export default defineConfig({
+    root: import.meta.dirname,
     test: {
         testTimeout: 30_000,
         hookTimeout: 30_000,

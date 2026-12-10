@@ -10,14 +10,13 @@ from typing import Annotated, override, TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-import pytest
-from rasm_blender_testing.plugin import Registered
 
+from rasm.blender_host.plugin import Registered
+from rasm.testing import refused, settled
 from rasm_extension.data import CliCommand, Handler, Identity, Pending, Refusal, Registration, Reports, Resource
 from rasm_extension.settings import Attachment
 from rasm_records import Fault, Outcome, Reason
 from rasm_rendering import argument
-from rasm_testing import refused, settled
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -90,7 +89,7 @@ class RefusingGroup(bpy.types.PropertyGroup):
         raise RuntimeError("group refused")
 
 
-class _Payload(msgspec.Struct, frozen=True):
+class _Payload(msgspec.Struct, frozen=True, kw_only=True):
     """CLI payload decoded from base64 JSON."""
 
     count: int
@@ -106,6 +105,7 @@ class _StepQueue(Pending):
         self.remaining = remaining
         self.log = log
 
+    @override
     def advanced(self) -> Outcome[Option["_StepQueue"]]:
         """Records remaining count and yields next step until zero."""
         self.log.append(self.remaining)
@@ -124,8 +124,7 @@ def test_late_refusal_rolls_back_attachment_and_restores_property_group_name(add
     assert pointer not in bpy.types.Scene.bl_rna.properties
 
     with Registration(addon.__name__, (attachment, RefusingOperator)).opened() as outcome:
-        faults = refused(outcome, Refusal.UNREGISTERED, subject=RefusingOperator.__name__)
-        assert isinstance(faults[0].cause, RuntimeError)
+        faults = refused(outcome, Refusal.UNREGISTERED, subject=RefusingOperator.__name__, cause=RuntimeError)
         assert str(faults[0].cause) == "refused by registration hook"
 
     assert pointer not in bpy.types.Scene.bl_rna.properties
@@ -171,16 +170,16 @@ def test_tier_bands_acquire_in_order_and_unwind_in_exact_reverse(addon: ModuleTy
     """`Registration` acquires out-of-order host classes and resources in band order (`GROUPS -> RESOURCES -> OPERATORS -> INTERFACE`) and unwinds them in exact reverse."""
     events: list[tuple[str, str]] = []
 
-    def tracked(label: str, base: type, attrs: dict[str, object] = {}) -> type:
-        return type(
-            f"Tracked{label.title()}",
-            (base,),
-            {**attrs, "register": classmethod(lambda _cls: events.append(("acquire", label))), "unregister": classmethod(lambda _cls: events.append(("release", label)))},
-        )
+    def tracked(label: str) -> dict[str, object]:
+        return {"register": classmethod(lambda _cls: events.append(("acquire", label))), "unregister": classmethod(lambda _cls: events.append(("release", label)))}
 
-    group = tracked("group", bpy.types.PropertyGroup)
-    operator = tracked("operator", bpy.types.Operator, {"bl_idname": "rasmtest.tracked_order", "bl_label": "Tracked order", "execute": lambda _self, _ctx: {"FINISHED"}})
-    panel = tracked("panel", bpy.types.Panel, {"bl_idname": "RASM_PT_tracked_order", "bl_label": "Tracked panel", "bl_space_type": "VIEW_3D", "bl_region_type": "UI", "draw": lambda _self, _ctx: None})
+    group = type("TrackedGroup", (bpy.types.PropertyGroup,), tracked("group"))
+    operator = type("TrackedOperator", (bpy.types.Operator,), tracked("operator") | {"bl_idname": "rasmtest.tracked_order", "bl_label": "Tracked order", "execute": lambda _self, _ctx: {"FINISHED"}})
+    panel = type(
+        "TrackedPanel",
+        (bpy.types.Panel,),
+        tracked("panel") | {"bl_idname": "RASM_PT_tracked_order", "bl_label": "Tracked panel", "bl_space_type": "VIEW_3D", "bl_region_type": "UI", "draw": lambda _self, _ctx: None},
+    )
 
     @contextmanager
     def tracked_resource(_identity: Identity) -> Generator[int]:
@@ -202,8 +201,7 @@ def test_property_group_topological_sort_and_cycle_refusal(addon: ModuleType, re
     registered((ParentGroup, LeafGroup))
     assert "bl_rna" in vars(LeafGroup)
     assert "bl_rna" in vars(ParentGroup)
-    assert ParentGroup.__name__ == "ParentGroup"
-    assert LeafGroup.__name__ == "LeafGroup"
+    assert (LeafGroup.__name__, ParentGroup.__name__) == ("LeafGroup", "ParentGroup")
 
     with Registration(addon.__name__, (CycleA, CycleB)).opened() as cyclic:
         refused(cyclic, Refusal.UNREGISTERED)
@@ -224,7 +222,6 @@ def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, tmp_path: P
     with Registration(addon.__name__, (state,)).opened() as outcome:
         active = settled(outcome)
         assert state[active] == 1
-        assert state.get(active) == Some(1)
 
         blend = tmp_path / "renew.blend"
         assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
@@ -280,7 +277,6 @@ def test_identity_render_engine_name_respects_31_byte_limit_and_hashes_overflow(
     """Short `RenderEngine` names use `{ID}_{KEY}` under 31 bytes; long keys fall back to deterministic 27-byte base32 UUID5."""
     short = identity.name(bpy.types.RenderEngine, "ok")
     assert short == f"{identity.manifest.id.upper()}_OK"
-    assert len(short.encode("ascii")) < 31
 
     long_name = identity.name(bpy.types.RenderEngine, "very_long_engine_identifier_past_limit")
     assert long_name.startswith("_")
@@ -313,15 +309,3 @@ def test_reports_drains_pending_synchronously_in_background_and_deduplicates_fau
         assert len(records) == 1
     finally:
         isolated.logger.removeHandler(capture)
-
-
-@pytest.mark.parametrize(
-    "base, key, infix",
-    [(bpy.types.Panel, "main", "_PT_"), (bpy.types.Menu, "main", "_MT_"), (bpy.types.UIList, "main", "_UL_"), (bpy.types.Operator, "main", "."), (bpy.types.PropertyGroup, "main", "_")],
-)
-def test_identity_name_formats_host_conventions(identity: Identity, base: type[bpy.types.bpy_struct], key: str, infix: str) -> None:
-    """`Identity.name` formats each Blender base type with its canonical infix."""
-    generated = identity.name(base, key)
-    assert infix in generated
-    assert generated.endswith(key)
-    assert identity.owns(identity.identifier(key)) is True

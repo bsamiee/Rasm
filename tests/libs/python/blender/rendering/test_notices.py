@@ -8,17 +8,17 @@ import socket
 from threading import Event, Thread
 from typing import Annotated
 
-from expression import Error, NOTHING, Ok, Some
+from expression import NOTHING, Ok, Some
 import httpx2
 from hypothesis import example, given, strategies
 import msgspec
 from opentelemetry.sdk.trace import TracerProvider
 import pytest
 
-from rasm_records import Fault, Outcome, Reason
+from rasm.testing import refused, settled
+from rasm.testing.hosting import Answer, Hosted, Received
+from rasm_records import Outcome, Reason
 from rasm_rendering import Cancelled, Completed, Endpoint, Estimated, Failed, Forecast, Listener, Notice, published, Started, Test
-from rasm_testing import raised
-from rasm_testing.hosting import Answer, Hosted, Received
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -41,11 +41,9 @@ class _Publish(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _status_fault(outcome: Outcome[None], /) -> int:
-    match outcome:
-        case Error((Fault(reason=Reason.FAILED, cause=httpx2.HTTPStatusError(response=response)),)):
-            return response.status_code
-        case _:
-            pytest.fail(f"expected FAILED HTTPStatusError fault, got {outcome}", pytrace=False)
+    (fault,) = refused(outcome, Reason.FAILED, cause=httpx2.HTTPStatusError)
+    assert isinstance(fault.cause, httpx2.HTTPStatusError)
+    return fault.cause.response.status_code
 
 
 # --- [VALIDATION]
@@ -126,54 +124,29 @@ def test_a_listener_without_a_topic_sends_no_request(hosted: Hosted) -> None:
     assert received == []
 
 
-@pytest.mark.parametrize("status", [400, 428, 430, 500, 502, 504])
-def test_a_refused_notice_is_one_fault_sent_once(server: Server, status: int) -> None:
-    """Non-retryable HTTP errors return the response as a fault after one attempt."""
-    url, received = server(iter([Answer(status=status, headers={"retry-after": "0"})]))
-    assert _status_fault(published(Listener(server=Endpoint(url=url), topic="studio"), Test())) == status
+@pytest.mark.parametrize(
+    "status, header, deadline",
+    [
+        *((status, {"retry-after": "0"}, 5.0) for status in (400, 428, 430, 500, 502, 504)),
+        *((status, {"retry-after": "5"}, 3.0) for status in (429, 503)),
+        (503, {"retry-after": format_datetime(datetime(9999, 1, 1, tzinfo=UTC), usegmt=True)}, 5.0),
+        *((503, header, 0.05) for header in ({}, {"retry-after": ""}, {"retry-after": "not-a-date"}, {"retry-after": "-1"}, {"retry-after": "0.5"})),
+    ],
+)
+def test_refusals_without_a_permitted_retry_return_the_first_response(server: Server, status: int, header: dict[str, str], deadline: float) -> None:
+    """Non-retryable status, a delay exceeding deadline, or invalid/missing Retry-After with too little time sends once."""
+    url, received = server(iter([Answer(status=status, headers=header)]))
+    assert _status_fault(published(Listener(server=Endpoint(url=url, deadline=timedelta(seconds=deadline)), topic="studio"), Test())) == status
     assert len(received) == 1
 
 
-@pytest.mark.parametrize("status", [429, 503])
-def test_a_busy_server_retries_with_identical_payload(server: Server, status: int) -> None:
-    """Zero-second Retry-After on 429 or 503 retries immediately with the exact same request."""
-    url, received = server(iter([Answer(status=status, headers={"retry-after": "0"})]))
+@pytest.mark.parametrize("status, retry_after", [(429, "0"), (503, "0"), (503, "Sun, 06 Nov 1994 08:49:37 GMT"), (503, "Sunday, 06-Nov-94 08:49:37 GMT"), (503, "Sun Nov 6 08:49:37 1994")])
+def test_busy_server_retries_immediately_with_identical_payload(server: Server, status: int, retry_after: str) -> None:
+    """Zero Retry-After and a past date in each RFC 9110 format on a busy server retry the same request immediately."""
+    url, received = server(iter([Answer(status=status, headers={"retry-after": retry_after})]))
     assert published(Listener(server=Endpoint(url=url, deadline=timedelta(milliseconds=500)), topic="studio"), Test()) == Ok(None)
     first, second = received
     assert (first.method, first.path, first.body) == (second.method, second.path, second.body)
-
-
-@pytest.mark.parametrize("status", [429, 503])
-def test_numeric_retry_after_past_deadline_aborts_without_sleeping(server: Server, status: int) -> None:
-    """A numeric Retry-After exceeding the deadline stops retries before sleeping and returns the first refusal."""
-    url, received = server(iter([Answer(status=status, headers={"retry-after": "5"})]))
-    assert _status_fault(published(Listener(server=Endpoint(url=url, deadline=timedelta(seconds=3)), topic="studio"), Test())) == status
-    assert len(received) == 1
-
-
-@pytest.mark.parametrize("past", ["Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"])
-def test_a_retry_after_date_in_the_past_retries_at_once(server: Server, past: str) -> None:
-    """A past Retry-After in any RFC 9110 HTTP-date format parses as zero wait and retries immediately."""
-    url, received = server(iter([Answer(status=503, headers={"retry-after": past})]))
-    endpoint = Endpoint(url=url, deadline=timedelta(milliseconds=500))
-    assert published(Listener(server=endpoint, topic="studio"), Test()) == Ok(None)
-    assert len(received) == 2
-
-
-def test_future_retry_after_date_past_deadline_aborts_without_sleeping(server: Server) -> None:
-    """A future HTTP-date Retry-After exceeding the deadline aborts after one attempt rather than falling back to short jitter."""
-    future = format_datetime(datetime.now(UTC) + timedelta(seconds=60), usegmt=True)
-    url, received = server(iter([Answer(status=503, headers={"retry-after": future})]))
-    assert _status_fault(published(Listener(server=Endpoint(url=url, deadline=timedelta(seconds=5)), topic="studio"), Test())) == 503
-    assert len(received) == 1
-
-
-@pytest.mark.parametrize("header", [{}, {"retry-after": ""}, {"retry-after": "not-a-date"}, {"retry-after": "-1"}, {"retry-after": "0.5"}])
-def test_malformed_or_absent_retry_after_falls_back_to_exponential_wait(server: Server, header: dict[str, str]) -> None:
-    """Missing or non-RFC Retry-After headers fall back to >= 1s exponential jitter, exceeding a 50ms deadline immediately."""
-    url, received = server(iter([Answer(status=503, headers=header)]))
-    assert _status_fault(published(Listener(server=Endpoint(url=url, deadline=timedelta(milliseconds=50)), topic="studio"), Test())) == 503
-    assert len(received) == 1
 
 
 def test_a_server_that_stays_busy_receives_six_attempts(server: Server) -> None:
@@ -188,7 +161,7 @@ def test_a_notice_carries_the_current_trace(hosted: Hosted) -> None:
     """A notice posted inside a sampled span sends its trace ID and sampled flag in traceparent."""
     url, received = hosted(lambda _: Answer())
     with TracerProvider(shutdown_on_exit=False).get_tracer("suite").start_as_current_span("render") as span:
-        raised(published(Listener(server=Endpoint(url=url), topic="studio"), Test()))
+        settled(published(Listener(server=Endpoint(url=url), topic="studio"), Test()))
     (request,) = received
     stated = re.fullmatch(rf"00-{span.get_span_context().trace_id:032x}-[0-9a-f]{{16}}-([0-9a-f]{{2}})", request.headers["traceparent"])
     assert stated
@@ -214,8 +187,7 @@ def test_a_gated_stalled_server_produces_a_read_timeout_fault() -> None:
         peer.start()
         try:
             outcome = published(Listener(server=Endpoint(url=f"http://127.0.0.1:{port}", timeout=timedelta(milliseconds=50)), topic="studio"), Test())
-            with pytest.raises(httpx2.ReadTimeout):
-                raised(outcome)
+            (_,) = refused(outcome, Reason.FAILED, cause=httpx2.ReadTimeout)
             assert accepted.is_set()
         finally:
             release.set()
@@ -229,8 +201,7 @@ def test_a_notice_to_a_closed_port_is_a_connect_fault() -> None:
         unused.bind(("127.0.0.1", 0))
         port = unused.getsockname()[1]
     outcome = published(Listener(server=Endpoint(url=f"http://127.0.0.1:{port}", timeout=timedelta(seconds=1)), topic="studio"), Test())
-    with pytest.raises(httpx2.ConnectError):
-        raised(outcome)
+    (_,) = refused(outcome, Reason.FAILED, cause=httpx2.ConnectError)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

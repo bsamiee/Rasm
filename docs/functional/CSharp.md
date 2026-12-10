@@ -34,12 +34,11 @@ public closed record Order {
 
 Parameters run from configuration to policy to data, so one body serves partial application, pipelines, and every container:
 - `par` fixes leading arguments, `curry` splits arity, and a data-last `Func` field passes point-free (`orders.Map(Retail)`) where method groups fail
-- `union Due(DateTimeOffset, TimeSpan)` replaces an overload per input type: one struct parameter converting from each case, matched exhaustively
+- `union Due(DateTimeOffset, TimeSpan)` replaces an overload or wrapper case per input type: one parameter converting from each, matched exhaustively
 - Extension blocks add properties, operators, and static factories to types another library declares (`Func<T, bool>`), never to an owned type
 - `INumber<T>` replaces an overload per numeric type, `params ReadOnlySpan<T>` one per arity, and `Monad<M>, Fallible<M>` one per container
 - `K<F, A>` operators: `f * fa * fb` applies a lambda by its natural type, `ma >> f` binds, `ma >> mb` sequences, and `+ma` narrows to `F<A>`
-- Same-typed parameters take distinct refined types so a swapped call fails to compile, and a group becomes a type only for a rule across it
-- Overloads over raw input decode once and bind the overload taking the refined type (`Table.Validated(raw).Bind(Uploaded)`)
+- Same-typed parameters take distinct refined types so a swapped call fails to compile, each decoded once (`Table.Validated(raw).Bind(Uploaded)`)
 
 ```csharp
 public union Due(DateTimeOffset, TimeSpan) {
@@ -58,10 +57,12 @@ public static class Orders {
 Each `if` choosing a value becomes a checked case, table row, composed predicate, or item delegate, and one running a host statement stays an `if`:
 - Tuple switches are decision tables, where the compiler rejects a subsumed row (CS8510) and warns on an uncovered combination (CS8509)
 - Predicates compose as values under extension operators (`Large & not(Late)`), and `(When, Then)` rows read by `Find` replace first-match chains
-- Strategy interfaces and flag parameters become a smart enum item delegate (`tier.Shipping(weight)`) or a union case under generated `Switch`
+- Strategy interfaces, flag parameters, and overrides per case become an item delegate (`tier.Shipping(weight)`) or one generated `Switch` on the base
 - Comparisons become relational and list patterns (`> 0d and < double.PositiveInfinity` also rejects NaN), and null checks `Option` combinators
+- `Option.Traverse` runs an optional effect and `Option.Fold(value, step)` applies an optional step, where `Match` relifts `None` by hand
 - Preconditions are lazy `guard<Error>(rule, () => error)` clauses, and `when`, `unless`, and `iff` choose effects by a flag or an `IO<bool>`
 - Host predicates with `out` results chain under `&&`, `is var x` names each value between them, and one conditional states result and fallback
+- Rewriting and lowering one union is one `Switch` returning `Either<T, R>`, where `Left` holds a rewritten case its caller lowers again
 
 ```csharp
 public static class Predicates {
@@ -161,8 +162,8 @@ public sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft, 
 ## [07]-[DENSITY]
 
 N near-identical declarations collapse into one table, one generic body, one wrapping case, or one generator:
-- Fields per enum member become one `Enum.GetValues<E>()` table, and a union keying a table merges into one smart enum whose `Items` derive lookups
-- Flags and toggles repeated on every case become one wrapping case, and `Inverted()` on an `Invert` returns its inner case
+- Fields per enum member become one `Enum.GetValues<E>()` table, smart enum `Items` derive lookups, and combined items derive from their parts
+- Flags and toggles repeated on every case become one wrapping case, and a field every arm sets becomes one `with` over the `switch` result
 - Kernels per operation become one generic body: `TensorPrimitives` over spans, or a `static abstract` call the JIT specializes per `struct` argument
 - Mapperly derives each mapping into a schema another system owns (`OrderMessage`), and one generic user mapping converts a whole refinement family
 - `[GeneratedRegex]` and Parsec combinators (`chainl1` for left-associative operators) replace hand-written scanners and parsers
@@ -187,13 +188,12 @@ public static partial class Wire {
 
 Each smell sits beside its rebuild:
 
-| [INDEX] | [SMELL]                                                          | [REBUILD]                                                    |
-| :-----: | :--------------------------------------------------------------- | :----------------------------------------------------------- |
-|  [01]   | Wrapper record per alternative of an existing type               | `union` over the existing types                              |
-|  [02]   | Positional record of many `string` and number parameters         | Refined value objects, grouped only under a rule across them |
-|  [03]   | Static class holding unrelated members                           | Each member on the type it reads                             |
-|  [04]   | Ternary or `if` on a comparison choosing a value                 | Relational pattern, `guard`, decision table                  |
-|  [05]   | Nested one-arm `x switch { var y => … }`, early `return` in Bind | Query `let` and `guard` clauses                              |
-|  [06]   | Declared `out` parameter, `object?` subject, or `ValueUnsafe`    | `Option` or tuple return, typed subject                      |
-|  [07]   | Lambda mutating captured state, `ConcurrentDictionary` as a set  | `Fold` or `Scan` state, `Atom<HashSet<K>>.Swap`              |
-|  [08]   | `Fold` restating a sum, thunk lifting a `Fin` in a later `from`  | `Sum(selector)`, `IO.lift(fin)`                              |
+| [INDEX] | [SMELL]                                                          | [REBUILD]                                                   |
+| :-----: | :--------------------------------------------------------------- | :---------------------------------------------------------- |
+|  [01]   | Static class holding unrelated members                           | Each member on the type it reads                            |
+|  [02]   | Nested one-arm `x switch { var y => … }`, early `return` in Bind | Query `let` and `guard` clauses                             |
+|  [03]   | Declared `out`, sentinel default, `object?`, or `ValueUnsafe`    | `Option` or tuple, typed subject, host sentinel at lowering |
+|  [04]   | Lambda mutating captured state, `ConcurrentDictionary` as a set  | `Fold` or `Scan` state, `Atom<HashSet<K>>.Swap`             |
+|  [05]   | `Fold` restating a sum, thunk lifting a `Fin` in a later `from`  | `Sum(selector)`, `IO.lift(fin)`                             |
+|  [06]   | `Filter` discarding a finished `Traverse`                        | `switch` arms ahead of the traversal                        |
+|  [07]   | Lookup by reference of a record copied through `with`            | Property holding the original, passed to each copy          |

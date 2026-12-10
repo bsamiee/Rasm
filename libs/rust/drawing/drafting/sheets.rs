@@ -1,7 +1,7 @@
 use core::iter;
 use core::num::NonZero;
 use std::collections::hash_map::OccupiedError;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use enum_map::{EnumMap, enum_map};
@@ -20,11 +20,11 @@ use validated::Validated;
 
 use crate::symbols::Instance;
 use crate::text::Typesetter;
-use crate::{Annotation, DraftingError, Drawing, Graphics, Lookup, Style, Subject, bounds, draw, validated, within};
+use crate::{Annotation, DraftingError, Drawing, Geometry, Graphics, Lookup, Style, Subject, bounds, draw, validated, within};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum, derive_more::Display)]
 pub enum Usage {
     Print,
     View,
@@ -157,6 +157,28 @@ pub fn raster(bytes: Arc<[u8]>, fit: Fit, unit: PositiveLength, opacity: Normali
 
 pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec<DraftingError>> {
     let Set { layers: table, sheets, targets } = set;
+    let visible_for = |usage| EnumMap::from_fn(|channel| if channel == usage { Visibility::Visible } else { Visibility::Hidden });
+    let mut occupied = table.keys().map(|name| name.to_lowercase()).collect::<HashSet<_>>();
+    let usage_names = table
+        .iter()
+        .filter(|(_, states)| states.values().all(|&state| state == Visibility::Visible))
+        .map(|(name, _)| {
+            let derived = EnumMap::from_fn(|usage| {
+                let base = format!("{name} ({usage})");
+                iter::once(base.clone())
+                    .chain((2..=usize::MAX).map(|ordinal| format!("{base} {ordinal}")))
+                    .find(|candidate| occupied.insert(candidate.to_lowercase()))
+                    .map(Arc::<str>::from)
+                    .ok_or(DraftingError::Geometry(Geometry::Domain))
+            })
+            .try_map(|_, name| name)?;
+            Ok::<_, DraftingError>((name, derived))
+        })
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    let output_layers = table
+        .iter()
+        .flat_map(|(name, states)| iter::once((name, *states)).chain(usage_names.get(name).into_iter().flat_map(|names| names.iter().map(|(usage, channel_name)| (channel_name, visible_for(usage))))))
+        .collect::<Vec<_>>();
     let mut drawn = |style: &Style, viewport: Option<&pages::Viewport>, mut layers: BTreeMap<Arc<str>, Layer>| -> Result<_, NEVec<DraftingError>> {
         let placement = viewport.map_or(Ok(Placement::default()), pages::affine).map_err(DraftingError::from)?;
         let boundary = viewport.and_then(|flat| flat.boundary.as_ref());
@@ -183,43 +205,54 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
             })
             .collect::<Validated<Vec<_>, _>>()
             .ok()?;
-        let trim = marked
-            .iter()
-            .map(|(.., mask)| mask)
-            .filter(|mask| !mask.contours().is_empty())
-            .try_into_nonempty_iter()
-            .map(|masks| -> Result<_, DraftingError> {
-                Ok((
-                    regions::boolean(&Region::default(), masks, BinaryOp::Union, style.tolerance)?.transform(Placement::try_new(placement.inverse())?)?,
-                    StrictlyPositiveFinite::new(style.tolerance.get() / placement.determinant().abs().sqrt())?,
-                ))
-            })
-            .transpose()?;
+        let trims = EnumMap::from_fn(|usage| {
+            marked
+                .iter()
+                .filter(|(_, states, .., mask)| states[usage] == Visibility::Visible && !mask.contours().is_empty())
+                .map(|(.., mask)| mask)
+                .try_into_nonempty_iter()
+                .map(|masks| -> Result<_, DraftingError> {
+                    let region = regions::boolean(&Region::default(), masks, BinaryOp::Union, style.tolerance)?.transform(Placement::try_new(placement.inverse())?)?;
+                    let tolerance = StrictlyPositiveFinite::new(style.tolerance.get() / placement.determinant().abs().sqrt())?;
+                    Ok((region, tolerance))
+                })
+                .transpose()
+        })
+        .try_map(|_, trim| trim)?;
         marked
             .into_iter()
             .map(|(name, states, model, paper, links, _)| {
-                within(
-                    &Subject::Named { lookup: Lookup::Layer, name: Arc::clone(name) },
-                    match &trim {
-                        Some((region, tolerance)) => cleanup::clip(model, region, Side::Outside, *tolerance).map_err(|errors| errors.into_nonempty_iter().map(DraftingError::from).collect()),
-                        None => Ok(model),
-                    },
-                )
-                .map(|trimmed| {
+                let clipped = |usage: Usage, elements: Vec<Element>| match &trims[usage] {
+                    Some((region, tolerance)) => cleanup::clip(elements, region, Side::Outside, *tolerance).map_err(|errors| errors.into_nonempty_iter().map(DraftingError::from).collect()),
+                    None => Ok(elements),
+                };
+                let layer = |label: &Arc<str>, visibility: &EnumMap<Usage, Visibility>, elements: Vec<Element>| {
+                    (!elements.is_empty()).then(|| pages::Layer { name: Arc::clone(label), print: visibility[Usage::Print], view: visibility[Usage::View], elements })
+                };
+                let distributed = |printing: Vec<Element>, viewing: Vec<Element>| match (printing, viewing) {
+                    (shared, other) if shared == other => vec![layer(name, states, shared)],
+                    (print, view) => [(Usage::Print, print), (Usage::View, view)].into_iter().map(|(usage, elements)| layer(&usage_names[name][usage], &visible_for(usage), elements)).collect(),
+                };
+                let linework = match (states[Usage::Print], states[Usage::View]) {
+                    (Visibility::Hidden, Visibility::Hidden) => Ok(vec![layer(name, states, model)]),
+                    (Visibility::Visible, Visibility::Hidden) => clipped(Usage::Print, model).map(|elements| vec![layer(name, states, elements)]),
+                    (Visibility::Hidden, Visibility::Visible) => clipped(Usage::View, model).map(|elements| vec![layer(name, states, elements)]),
+                    (Visibility::Visible, Visibility::Visible) if trims[Usage::Print] == trims[Usage::View] => clipped(Usage::Print, model).map(|elements| vec![layer(name, states, elements)]),
+                    (Visibility::Visible, Visibility::Visible) => validated(clipped(Usage::Print, model.clone())).map2(validated(clipped(Usage::View, model)), distributed).ok(),
+                };
+                within(&Subject::Named { lookup: Lookup::Layer, name: Arc::clone(name) }, linework).map(|linework| {
                     let paper = match boundary {
                         Some(region) if !paper.is_empty() => vec![Element::Clip { region: region.clone(), keep: Side::Inside, elements: paper.into() }],
                         Some(_) | None => paper,
                     };
-                    let [linework, annotation] =
-                        [trimmed, paper].map(|elements| (!elements.is_empty()).then(|| pages::Layer { name: Arc::clone(name), print: states[Usage::Print], view: states[Usage::View], elements }));
-                    (linework, annotation, links)
+                    (linework, layer(name, states, paper), links)
                 })
             })
             .collect::<Validated<(Vec<_>, Vec<_>, Vec<Vec<_>>), _>>()
             .ok()
             .map(|(model, paper, links)| {
                 (
-                    model.into_iter().flatten().collect::<Vec<_>>(),
+                    model.into_iter().flatten().flatten().collect::<Vec<_>>(),
                     paper.into_iter().flatten().collect::<Vec<_>>(),
                     links
                         .into_iter()
@@ -252,9 +285,9 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                     size,
                     unit: style.unit,
                     viewports: flat,
-                    layers: table
+                    layers: output_layers
                         .iter()
-                        .filter_map(|(name, states)| {
+                        .filter_map(|&(name, states)| {
                             merged.remove(name).map(|groups| pages::Layer {
                                 name: Arc::clone(name),
                                 print: states[Usage::Print],

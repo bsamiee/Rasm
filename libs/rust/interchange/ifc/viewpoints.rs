@@ -11,12 +11,13 @@ use crate::{Composed, IfcError, Model, Path};
 
 pub fn node_presentation(components: &Components) -> impl Fn(&Composed) -> Result<Option<Presentation>, IfcError> {
     let present = presentation(components);
-    move |node| reference(&node.path).and_then(|reference| hint(node).map(|hint| present(reference.as_ref(), hint)))
+    move |node| hint(node).map(|hint| present(reference(&node.path).as_ref(), hint))
 }
 
-pub fn reference(path: &Path) -> Result<Option<Reference>, IfcError> {
+#[must_use]
+pub fn reference(path: &Path) -> Option<Reference> {
     let head = path.head();
-    matches!(head.len(), IfcGuid::LENGTH | Hyphenated::LENGTH).then(|| head.parse().map(EitherOrBoth::Left).map_err(|source| IfcError::Guid { node: path.clone(), source })).transpose()
+    matches!(head.len(), IfcGuid::LENGTH | Hyphenated::LENGTH).then(|| head.parse().ok().map(EitherOrBoth::Left)).flatten()
 }
 
 #[must_use]

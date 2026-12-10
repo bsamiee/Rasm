@@ -4,6 +4,31 @@ import Errors
 package import Foundation
 package import System
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+package struct OwnedFileDescriptor: ~Copyable, Sendable {
+    package let descriptor: FileDescriptor
+
+    package init(_ descriptor: FileDescriptor) {
+        self.descriptor = descriptor
+    }
+
+    deinit {
+        _ = try? descriptor.close()
+    }
+
+    package consuming func intoRaw() -> FileDescriptor {
+        let raw = descriptor
+        discard self
+        return raw
+    }
+
+    package consuming func close() throws(Errno) {
+        let raw = intoRaw()
+        try raw.closeTyped()
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FileDescriptor {

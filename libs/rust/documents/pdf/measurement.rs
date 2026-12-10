@@ -64,8 +64,12 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
             let origin = measure.get::<[f64; 2]>(keys::O).map_or_else(|| Point::new(x0, y0), |[x, y]| Point::new(x, y));
             Validated::from(horizontal)
                 .map2(Validated::from(vertical.transpose()), |(horizontal, unit), vertical| {
-                    let (factor, scale) = vertical.unwrap_or((horizontal, unit));
-                    (horizontal, factor * (scale / unit).get::<ratio::ratio>(), unit)
+                    let vertical = vertical.map_or(horizontal, |(factor, scale)| {
+                        let conversion =
+                            measure.get::<f64>(keys::CYX).filter(|conversion| conversion.is_normal() && conversion.is_sign_positive()).unwrap_or_else(|| (scale / unit).get::<ratio::ratio>());
+                        factor * conversion
+                    });
+                    (horizontal, vertical, unit)
                 })
                 .map3(
                     Validated::from(viewport.get::<object::String<'_>>(keys::NAME).map(text).transpose()),

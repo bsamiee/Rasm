@@ -50,24 +50,26 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
         Assert.Equal(2, (int)OutputVersion.MinValue.Next().ThrowIfFail());
         _ = Expect.FailedReason(OutputVersion.MaxValue.Next(), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(SequenceNumber.Validated(-1), RhinoReason.OutOfRange);
-        Assert.Equal(0, (int)SequenceNumber.MinValue);
     }
 
     [Fact]
-    public void OutputConventionComposeAndVersionOfRoundTripAcrossVersions() =>
-        Gen.Int[1, 9999].Select(Gen.Int[0, 999]).Sample(static (versionNumber, frameNumber) => {
-            OutputConvention convention = OutputConvention.Default;
-            NamePart stem = NamePart.Validated("scene").ThrowIfFail();
-            Seq<NamePart> scope = [NamePart.Validated("cam1").ThrowIfFail()];
-            Seq<NamePart> parts = [NamePart.Validated("beauty").ThrowIfFail()];
+    public void OutputConventionComposeAndVersionOfRoundTripAcrossVersions() {
+        OutputConvention convention = OutputConvention.Default;
+        NamePart stem = NamePart.Validated("scene").ThrowIfFail();
+        Seq<NamePart> scope = [NamePart.Validated("cam1").ThrowIfFail()];
+        Seq<NamePart> parts = [NamePart.Validated("beauty").ThrowIfFail()];
+        FileExtension extension = FileExtension.Validated(".exr").ThrowIfFail();
+
+        Assert.Equal(None, convention.VersionOf(stem, scope, "unrelated_v001.exr"));
+        Gen.Int[1, 9999].Select(Gen.Int[0, 999]).Sample((versionNumber, frameNumber) => {
             OutputVersion version = OutputVersion.Validated(versionNumber).ThrowIfFail();
             SequenceNumber sequence = SequenceNumber.Validated(frameNumber).ThrowIfFail();
-            OutputName name = new(scope, new OutputVersioning.Pinned(version), parts, Some(sequence), FileExtension.Validated(".exr").ThrowIfFail());
+            OutputName name = new(scope, new OutputVersioning.Pinned(version), parts, Some(sequence), extension);
 
             string composed = convention.Compose(stem, name, Some(version));
             Assert.Equal(Some(version), convention.VersionOf(stem, scope, composed));
-            Assert.Equal(None, convention.VersionOf(stem, scope, "unrelated_v001.exr"));
         });
+    }
 
     [Fact]
     public void OutputFolderAndStemResolveAbsoluteAndBesideDocumentPaths() {
@@ -132,7 +134,6 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
         UInt128 posZero = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Number(0d));
         UInt128 negZero = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Number(-0d));
         Assert.Equal(posZero, negZero);
-        Assert.Equal(posZero.Id, negZero.Id);
 
         UInt128 nanA = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Number(double.NaN));
         UInt128 nanB = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Number(BitConverter.Int64BitsToDouble(unchecked((long)0x7ff8_0000_0000_0001UL))));

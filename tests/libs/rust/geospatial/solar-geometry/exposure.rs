@@ -1,7 +1,6 @@
-use core::assert_matches;
 use core::f64::consts::PI;
-use core::iter;
 use core::num::NonZero;
+use core::{assert_matches, iter};
 use std::collections::HashMap;
 
 use approx::assert_abs_diff_eq;

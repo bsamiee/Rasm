@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { assert, describe, it } from '@effect/vitest';
+import { assert, describe, it, vi } from '@effect/vitest';
 import { Array, Effect, Order, Schema, Struct } from 'effect';
 import { Blob, Buffer, Face, Font, shape } from 'harfbuzzjs';
 import { BaselineTag, MathConstant, StyleTag, SubsetFlag, SubsetSets, tagFromString, tagToString } from 'harfbuzzjs/constants';
 import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
-import { SubsetFace, SubsetInput, SubsetPlan, Subsetter } from 'harfbuzzjs/subset';
+import { SubsetFace, SubsetInput, SubsetPlan, SubsetSet, Subsetter } from 'harfbuzzjs/subset';
 import { Font as OpenTypeFont, Glyph, Path } from 'opentype.js';
 import { woff2Decode } from 'woff-lib/decode';
 
@@ -52,15 +52,7 @@ const withTables = (sfnt: Uint8Array, additions: ReadonlyMap<string, Uint8Array>
         const checksum = Array.makeBy(padded.byteLength / 4, (index) => paddedView.getUint32(index * 4)).reduce((sum, word) => (sum + word) >>> 0, 0);
         return [offset + padded.byteLength, { tag, data, padded, offset, checksum }] as const;
     });
-    return concatBytes([
-        u32(sfntVersion),
-        u16(numTables),
-        u16(searchRange),
-        u16(entrySelector),
-        u16(numTables * 16 - searchRange),
-        ...records.flatMap(({ tag, checksum, offset, data }) => [u32(tagFromString(tag)), u32(checksum), u32(offset), u32(data.byteLength)]),
-        ...records.map(Struct.get('padded')),
-    ]);
+    return concatBytes([u32(sfntVersion), u16(numTables), u16(searchRange), u16(entrySelector), u16(numTables * 16 - searchRange), ...records.flatMap(({ tag, checksum, offset, data }) => [u32(tagFromString(tag)), u32(checksum), u32(offset), u32(data.byteLength)]), ...records.map(Struct.get('padded'))]);
 };
 
 const boxPath = (width: number, height: number): Path => {
@@ -81,20 +73,18 @@ const makeSyntheticSfnt = (color = false): Uint8Array => {
         ascender: 800,
         descender: -200,
         createdTimestamp: 1_700_000_000,
-        glyphs: [
-            new Glyph({ name: '.notdef', unicode: 0, advanceWidth: 500, path: boxPath(400, 600) }),
-            new Glyph({ name: 'A', unicode: 0x41, advanceWidth: 600, path: boxPath(500, 700) }),
-            new Glyph({ name: 'V', unicode: 0x56, advanceWidth: 600, path: boxPath(500, 700) }),
-        ],
+        glyphs: [new Glyph({ name: '.notdef', unicode: 0, advanceWidth: 500, path: boxPath(400, 600) }), new Glyph({ name: 'A', unicode: 0x41, advanceWidth: 600, path: boxPath(500, 700) }), new Glyph({ name: 'V', unicode: 0x56, advanceWidth: 600, path: boxPath(500, 700) })],
     });
-    if (color) {
-        font.palettes.extend(['#cc2233ff', '#114488ff']);
-        font.layers.add(1, [
-            { glyph: 1, paletteIndex: 0 },
-            { glyph: 2, paletteIndex: 1 },
-        ]);
-    }
-    return new Uint8Array(font.toArrayBuffer());
+    const base = new Uint8Array(font.toArrayBuffer());
+    return color
+        ? withTables(
+              base,
+              new Map([
+                  ['CPAL', concatBytes([u16(0), u16(2), u16(1), u16(2), u32(14), u16(0), Uint8Array.of(0x33, 0x22, 0xcc, 0xff, 0x88, 0x44, 0x11, 0xff)])],
+                  ['COLR', concatBytes([u16(0), u16(1), u32(14), u32(20), u16(2), u16(1), u16(0), u16(2), u16(1), u16(0), u16(2), u16(1)])],
+              ]),
+          )
+        : base;
 };
 
 const openFace = (sfnt: Uint8Array) => {
@@ -102,6 +92,8 @@ const openFace = (sfnt: Uint8Array) => {
     const face = new Face(blob, 0);
     return { blob, face, font: new Font(face) };
 };
+
+const acquireSubset = <A extends { readonly destroy: () => void }>(create: () => A | undefined) => Effect.acquireRelease(Effect.sync(create).pipe(Effect.flatMap(Effect.fromNullishOr)), (held) => Effect.sync(held.destroy));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -151,39 +143,15 @@ describe('@rasm/harfbuzz restored tables, custom C++ bindings, and memory safety
         buffer.guessSegmentProperties();
         shape(opened.font, buffer);
         const [first, second] = buffer.getGlyphPositions();
-        assert.strictEqual(first?.xAdvance, 540);
-        assert.strictEqual(second?.xOffset, -60);
-        assert.strictEqual(second?.xAdvance, 540);
+        assert.isDefined(first);
+        assert.isDefined(second);
+        assert.strictEqual(first.xAdvance, 540);
+        assert.strictEqual(second.xOffset, -60);
+        assert.strictEqual(second.xAdvance, 540);
     });
 
     it('maps AAT feat selectors to OpenType feature tags including LETTER_CASE small caps and CHARACTER_ALTERNATIVES', () => {
-        const feat = concatBytes([
-            u32(0x00_01_00_00),
-            u16(3),
-            u16(0),
-            u32(0),
-            u16(1),
-            u16(1),
-            u32(48),
-            u16(0),
-            u16(260),
-            u16(3),
-            u16(1),
-            u32(52),
-            u16(0x80_00),
-            u16(261),
-            u16(17),
-            u16(1),
-            u32(56),
-            u16(0),
-            u16(262),
-            u16(2),
-            u16(270),
-            u16(3),
-            u16(271),
-            u16(1),
-            u16(272),
-        ]);
+        const feat = concatBytes([u32(0x00_01_00_00), u16(3), u16(0), u32(0), u16(1), u16(1), u32(48), u16(0), u16(260), u16(3), u16(1), u32(52), u16(0x80_00), u16(261), u16(17), u16(1), u32(56), u16(0), u16(262), u16(2), u16(270), u16(3), u16(271), u16(1), u16(272)]);
         const opened = openFace(withTables(makeSyntheticSfnt(), new Map([['feat', feat]])));
         assert.deepStrictEqual(
             opened.face.aatFeatures().map(({ type, defaultIndex, selectors }) => ({
@@ -216,20 +184,15 @@ describe('@rasm/harfbuzz restored tables, custom C++ bindings, and memory safety
     });
 
     it('exposes meta, MATH, and SVG tables restored from HB_TINY', () => {
-        const metaEntries = [
-            ['dlng', 'Latn'],
-            ['slng', 'Latn, Arab'],
-        ].map(([tag, text]) => [tag, ENCODER.encode(text)] as const);
+        const metaEntries = (
+            [
+                ['dlng', 'Latn'],
+                ['slng', 'Latn, Arab'],
+            ] as const
+        ).map(([tag, text]) => [tag, ENCODER.encode(text)] as const);
         const metaHeaderSize = 16 + metaEntries.length * 12;
         const [, metaRows] = Array.mapAccum(metaEntries, metaHeaderSize, (offset, [tag, bytes]) => [offset + bytes.byteLength, { tag, bytes, offset }] as const);
-        const meta = concatBytes([
-            u32(1),
-            u32(0),
-            u32(metaHeaderSize),
-            u32(metaRows.length),
-            ...metaRows.flatMap(({ tag, offset, bytes }) => [u32(tagFromString(tag)), u32(offset), u32(bytes.byteLength)]),
-            ...metaRows.map(Struct.get('bytes')),
-        ]);
+        const meta = concatBytes([u32(1), u32(0), u32(metaHeaderSize), u32(metaRows.length), ...metaRows.flatMap(({ tag, offset, bytes }) => [u32(tagFromString(tag)), u32(offset), u32(bytes.byteLength)]), ...metaRows.map(Struct.get('bytes'))]);
         const mathConstants = new Uint8Array(214);
         const mathView = new DataView(mathConstants.buffer);
         mathView.setInt16(0, 70);
@@ -276,27 +239,27 @@ describe('@rasm/harfbuzz restored tables, custom C++ bindings, and memory safety
             unicodes[0] = 0xde_ad_be_ef;
             head[0] = originalHeadByte ^ 0xff;
             assert.strictEqual(opened.face.collectUnicodes()[0], originalFirstCodePoint);
-            assert.strictEqual(opened.face.referenceTable('head')?.[0], originalHeadByte);
+            const rereadHead = opened.face.referenceTable('head');
+            assert.isDefined(rereadHead);
+            assert.strictEqual(rereadHead[0], originalHeadByte);
         }),
     );
 });
 
 describe('@rasm/harfbuzz Subsetter bijections, color preservation, and WASM memory safety', () => {
     it.effect(
-        'produces exact old/new/unicode SubsetPlan bijections and retains COLR/CPAL tables',
+        'produces exact old/new/unicode SubsetPlan bijections',
         Effect.fnUntraced(function* () {
             const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
             const interSfnt = yield* Effect.promise(() => woff2Decode(INTER_WOFF2));
             const original = openFace(interSfnt);
-            const face = subsetter.createFace(interSfnt);
-            const input = subsetter.createInput();
-            assert.isDefined(input);
+            const face = yield* acquireSubset(() => subsetter.createFace(interSfnt));
+            const input = yield* acquireSubset(() => subsetter.createInput());
             const wanted = [0x41, 0x42, 0x43];
             wanted.forEach((cp) => {
                 input.set(SubsetSets.UNICODE).add(cp);
             });
-            const plan = subsetter.createPlan(face, input);
-            assert.isDefined(plan);
+            const plan = yield* acquireSubset(() => subsetter.createPlan(face, input));
             const oldToNew = plan.oldToNewGlyphMapping();
             const newToOld = plan.newToOldGlyphMapping();
             const unicodeToOld = plan.unicodeToOldGlyphMapping();
@@ -311,21 +274,29 @@ describe('@rasm/harfbuzz Subsetter bijections, color preservation, and WASM memo
             assert.isDefined(subsetBytes);
             const sub = openFace(subsetBytes);
             assert.deepStrictEqual([...sub.face.collectUnicodes()], wanted);
-            plan.destroy();
-            input.destroy();
-            face.destroy();
+            wanted.forEach((cp) => {
+                const originalGlyph = original.font.nominalGlyph(cp);
+                const subsetGlyph = sub.font.nominalGlyph(cp);
+                assert.isDefined(originalGlyph);
+                assert.isDefined(subsetGlyph);
+                assert.strictEqual(oldToNew.get(originalGlyph), subsetGlyph);
+                assert.strictEqual(newToOld.get(subsetGlyph), originalGlyph);
+            });
+        }),
+    );
 
-            const colorFace = subsetter.createFace(makeSyntheticSfnt(true));
-            const colorInput = subsetter.createInput();
-            assert.isDefined(colorInput);
+    it.effect(
+        'retains COLR and CPAL tables when subsetting a colored glyph',
+        Effect.fnUntraced(function* () {
+            const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
+            const colorFace = yield* acquireSubset(() => subsetter.createFace(makeSyntheticSfnt(true)));
+            const colorInput = yield* acquireSubset(() => subsetter.createInput());
             colorInput.set(SubsetSets.UNICODE).add(0x41);
             const colorSubset = subsetter.subset(colorFace, colorInput);
             assert.isDefined(colorSubset);
             const openedColor = openFace(colorSubset);
             assert.isTrue(openedColor.face.hasColorLayers());
             assert.includeMembers(openedColor.face.tableTags(), ['COLR', 'CPAL']);
-            colorInput.destroy();
-            colorFace.destroy();
         }),
     );
 
@@ -333,30 +304,17 @@ describe('@rasm/harfbuzz Subsetter bijections, color preservation, and WASM memo
         'makes SubsetFace, SubsetInput, and SubsetPlan destroy idempotent without double-freeing WASM pointers',
         Effect.fnUntraced(function* () {
             const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-            const counts = { faceDestroy: 0, free: 0, inputDestroy: 0, planDestroy: 0 };
             const countedWasm = {
                 ...subsetter.wasm,
-                hb_face_destroy: (ptr: number) => {
-                    counts.faceDestroy += 1;
-                    subsetter.wasm.hb_face_destroy(ptr);
-                },
-                free: (ptr: number) => {
-                    counts.free += 1;
-                    subsetter.wasm.free(ptr);
-                },
-                hb_subset_input_destroy: (ptr: number) => {
-                    counts.inputDestroy += 1;
-                    subsetter.wasm.hb_subset_input_destroy(ptr);
-                },
-                hb_subset_plan_destroy: (ptr: number) => {
-                    counts.planDestroy += 1;
-                    subsetter.wasm.hb_subset_plan_destroy(ptr);
-                },
+                hb_face_destroy: vi.fn<typeof subsetter.wasm.hb_face_destroy>(subsetter.wasm.hb_face_destroy),
+                free: vi.fn<typeof subsetter.wasm.free>(subsetter.wasm.free),
+                hb_subset_input_destroy: vi.fn<typeof subsetter.wasm.hb_subset_input_destroy>(subsetter.wasm.hb_subset_input_destroy),
+                hb_subset_plan_destroy: vi.fn<typeof subsetter.wasm.hb_subset_plan_destroy>(subsetter.wasm.hb_subset_plan_destroy),
             };
-            const face = new SubsetFace(countedWasm, makeSyntheticSfnt(), 0);
-            const input = new SubsetInput(countedWasm, countedWasm.hb_subset_input_create_or_fail());
+            const face = yield* acquireSubset(() => new SubsetFace(countedWasm, makeSyntheticSfnt(), 0));
+            const input = yield* acquireSubset(() => new SubsetInput(countedWasm, countedWasm.hb_subset_input_create_or_fail()));
             input.set(SubsetSets.UNICODE).add(0x41);
-            const plan = new SubsetPlan(countedWasm, countedWasm.hb_subset_plan_create_or_fail(face.ptr, input.ptr));
+            const plan = yield* acquireSubset(() => new SubsetPlan(countedWasm, countedWasm.hb_subset_plan_create_or_fail(face.ptr, input.ptr)));
 
             plan.destroy();
             plan.destroy();
@@ -365,26 +323,34 @@ describe('@rasm/harfbuzz Subsetter bijections, color preservation, and WASM memo
             face.destroy();
             face.destroy();
 
-            assert.deepStrictEqual(counts, { faceDestroy: 1, free: 1, inputDestroy: 1, planDestroy: 1 });
+            assert.deepStrictEqual(countedWasm.hb_face_destroy.mock.calls, [[face.ptr]]);
+            assert.deepStrictEqual(countedWasm.hb_subset_input_destroy.mock.calls, [[input.ptr]]);
+            assert.deepStrictEqual(countedWasm.hb_subset_plan_destroy.mock.calls, [[plan.ptr]]);
+            assert.lengthOf(countedWasm.free.mock.calls, 1);
         }),
     );
 
     it.effect(
-        'returns undefined instead of overflowing malloc(0xffffffff * 4) when SubsetSet.values() is called on an inverted set',
+        'does not allocate while reading inverted SubsetSets, with or without exceptions',
         Effect.fnUntraced(function* () {
             const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-            const input = subsetter.createInput();
-            assert.isDefined(input);
+            const input = yield* acquireSubset(() => subsetter.createInput());
             const unicodes = input.set(SubsetSets.UNICODE);
             assert.deepStrictEqual(unicodes.values(), new Uint32Array([]));
             unicodes.add(0x42);
             unicodes.add(0x41);
             assert.deepStrictEqual(unicodes.values(), new Uint32Array([0x41, 0x42]));
+            const allocate = vi.fn<typeof unicodes.wasm.malloc>(() => 0);
+            const read = new SubsetSet({ ...unicodes.wasm, malloc: allocate }, unicodes.ptr);
             unicodes.invert();
-            assert.isUndefined(unicodes.values());
+            assert.isUndefined(read.values());
+            assert.deepStrictEqual(allocate.mock.calls, []);
             unicodes.invert();
             assert.deepStrictEqual(unicodes.values(), new Uint32Array([0x41, 0x42]));
-            input.destroy();
+            unicodes.clear();
+            unicodes.invert();
+            assert.isUndefined(read.values());
+            assert.deepStrictEqual(allocate.mock.calls, []);
         }),
     );
 });

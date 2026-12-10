@@ -81,6 +81,19 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
     );
 
     methods.effect(
+        'replaces a shared connection when its destination changes under the same alias',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const [{ ssh }, { inside, dial }, original] = yield* Effect.all([sshd.client, sshd.port, sshd.hostFor('changed')]);
+            yield* sshd.startSshd(inside);
+            const changed = yield* sshd.hostFor('changed', dial);
+            const first = yield* ssh.run(original, listener);
+            const second = yield* ssh.run(changed, listener);
+            assert.deepStrictEqual([first, second], [`${sshd.served.inside}\n`, `${inside}\n`]);
+        }),
+    );
+
+    methods.effect(
         'reaches a host no dial of this machine reaches through its hop, on shared and own connections',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;

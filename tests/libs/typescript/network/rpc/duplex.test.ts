@@ -3,7 +3,7 @@ import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { Duplex } from '@rasm/rpc/transport/duplex';
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Ref, Schema } from 'effect';
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Ref, Schema, Stream } from 'effect';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 import { TestClock } from 'effect/testing';
@@ -35,7 +35,7 @@ const makeSocketPair = Effect.fnUntraced(function* () {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(Duplex.connect, () => {
-    it.live.each([
+    it.effect.each([
         { label: 'ndjson', serialization: RpcSerialization.layerNdjson },
         { label: 'ndJsonRpc', serialization: RpcSerialization.layerNdJsonRpc({ controlMessages: true }) },
         { label: 'schemaBinary', serialization: RpcSerialization.layerSchemaBinary() },
@@ -55,6 +55,46 @@ describe(Duplex.connect, () => {
             yield* left.closed;
             yield* right.closed;
         }, Effect.scoped),
+    );
+
+    it.effect(
+        'delivers concurrent replies to their respective calls even when the second completes first',
+        Effect.fnUntraced(function* () {
+            const [leftSocket, rightSocket] = yield* makeSocketPair();
+            const [entered, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+            const local = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(text) });
+            const remote = ServerRpcs.toLayer({
+                greet: ({ name }) => (name === 'first' ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as('first done')) : Effect.succeed('second done')),
+            });
+            const left = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide([local, RpcSerialization.layerNdjson]));
+            yield* Duplex.connect(rightSocket, { local: ServerRpcs, remote: ClientRpcs }).pipe(Effect.provide([remote, RpcSerialization.layerNdjson]));
+            const first = yield* Effect.forkChild(left.client.greet({ name: 'first' }));
+            yield* Deferred.await(entered);
+            assert.strictEqual(yield* left.client.greet({ name: 'second' }), 'second done');
+            assert.isUndefined(first.pollUnsafe());
+            yield* Deferred.succeed(release, undefined);
+            assert.strictEqual(yield* Fiber.join(first), 'first done');
+        }),
+    );
+
+    it.effect(
+        'interrupts the remote stream when the caller stops consuming and leaves later calls usable',
+        Effect.fnUntraced(function* () {
+            const [leftSocket, rightSocket] = yield* makeSocketPair();
+            const finalized = yield* Deferred.make<void>();
+            const feed = RpcGroup.make(Rpc.make('events', { success: Schema.String, stream: true }), Rpc.make('ping', { success: Schema.String }));
+            const local = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(text) });
+            const remote = feed.toLayer({
+                events: () => Stream.concat(Stream.make('first'), Stream.never).pipe(Stream.ensuring(Deferred.succeed(finalized, undefined))),
+                ping: () => Effect.succeed('pong'),
+            });
+            const serialization = RpcSerialization.layerNdJsonRpc({ controlMessages: true });
+            const left = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: feed }).pipe(Effect.provide([local, serialization]));
+            yield* Duplex.connect(rightSocket, { local: feed, remote: ClientRpcs }).pipe(Effect.provide([remote, serialization]));
+            assert.deepStrictEqual(yield* left.client.events().pipe(Stream.take(1), Stream.runCollect), ['first']);
+            yield* Deferred.await(finalized);
+            assert.strictEqual(yield* left.client.ping(), 'pong');
+        }),
     );
 
     it.effect(

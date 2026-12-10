@@ -1,0 +1,26 @@
+use clap::Parser as _;
+use rasm_bench::{NativeOptions, NativeReport, RusageCounters, request_interactive_qos};
+use rasm_bench_geospatial::{Failure, Scenario};
+
+// --- [COMPOSITION] ----------------------------------------------------------------------
+
+fn main() -> Result<(), Failure> {
+    request_interactive_qos()?;
+    let options = NativeOptions::parse();
+    let reports = Scenario::all()
+        .filter(|scenario| options.matches(&scenario.name()))
+        .map(|scenario| {
+            let workload = scenario.prepare()?;
+            let digest = workload.verified()?;
+            let samples = core::iter::repeat_with(|| {
+                let (result, sample) = RusageCounters::measure(|| workload.execute())?;
+                result?;
+                Ok::<_, Failure>(sample)
+            })
+            .take(10)
+            .collect::<Result<Vec<_>, _>>()?;
+            Ok(NativeReport::counters(&scenario.name(), digest, &samples)?)
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    Ok(options.write(&reports)?)
+}

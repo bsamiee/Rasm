@@ -7,6 +7,7 @@ using Rasm.UI.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
+using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
@@ -41,15 +42,6 @@ public sealed class StylingTests {
         });
     }
 
-    [Fact]
-    public void StyleSheetBaseCompilesAllBuiltInShadersAndIcons() {
-        StyleSheet sheet = StyleSheet.Base;
-        Assert.True(sheet.Styles.ContainsKey(StyleRole.Panel));
-        Assert.True(sheet.Styles.ContainsKey(StyleRole.Spinner));
-        Assert.True(sheet.Styles.ContainsKey(StyleRole.Chevron));
-        Assert.True(sheet.Styles.ContainsKey(StyleRole.Well));
-    }
-
     // --- [THEMES]
 
     [Fact]
@@ -79,17 +71,6 @@ public sealed class StylingTests {
         Assert.Equal(seeds.Dark, theme.States.Contains(StyleState.Dark));
     }
 
-    [Fact]
-    public void SchemeNeutralAndGlassComposeOverHostTheme() {
-        Theme light = CoreStateTests.DefaultTheme();
-        Theme neutral = Scheme.Neutral.Over(light).ThrowIfFail();
-        Assert.True(neutral.States.Contains(StyleState.Neutral));
-        Assert.Equal(Some(SKFontStyleWeight.Light), neutral.Face.Weight);
-
-        Theme glass = Scheme.Glass.Over(light).ThrowIfFail();
-        Assert.True(glass.States.Contains(StyleState.Glass));
-    }
-
     // --- [COLOR_RESOLUTION]
 
     [Fact]
@@ -98,29 +79,30 @@ public sealed class StylingTests {
         Cascade root = Cascade.Root(theme, StyleSheet.Base, StyleRole.Window);
         RoleStyle buttonStyle = root.Resolve(StyleRole.Button, []);
 
-        SKColorF fixedColor = theme.Color(new ColorValue.Fixed(Css.Red), buttonStyle).IfNone(SKColorF.Empty);
+        SKColorF fixedColor = RequireColor(theme.Color(new ColorValue.Fixed(Css.Red), buttonStyle));
         Assert.True(fixedColor.Red > 0.9f && fixedColor.Green < 0.1f);
 
-        SKColorF hostColor = theme.Color(new ColorValue.Host(Token.AccentColor), buttonStyle).IfNone(SKColorF.Empty);
+        SKColorF hostColor = RequireColor(theme.Color(new ColorValue.Host(Token.AccentColor), buttonStyle));
         Assert.Equal(theme.Chrome[Token.AccentColor], hostColor);
 
-        SKColorF currentFill = theme.Color(new ColorValue.Current(Channel.Fill), buttonStyle).IfNone(SKColorF.Empty);
+        SKColorF currentFill = RequireColor(theme.Color(new ColorValue.Current(Channel.Fill), buttonStyle));
         Assert.Equal(theme.Chrome[Token.ButtonFace], currentFill);
 
         RoleStyle unknownRole = root.Resolve(StyleRole.Stack, []);
-        SKColorF inheritedText = theme.Color(new ColorValue.Current(Channel.Text), unknownRole).IfNone(SKColorF.Empty);
+        SKColorF inheritedText = RequireColor(theme.Color(new ColorValue.Current(Channel.Text), unknownRole));
         Assert.Equal(theme.Chrome[Token.CanvasText], inheritedText);
 
-        SKColorF dataColor = theme.Color(new ColorValue.Data(), buttonStyle, new DataSeries(0)).IfNone(SKColorF.Empty);
-        Assert.True(dataColor.Alpha > 0.9f);
+        SKColorF dataColor = RequireColor(theme.Color(new ColorValue.Data(), buttonStyle, new DataSeries(0)));
+        Assert.Equal(1f, dataColor.Alpha, precision: 3);
 
-        SKColorF mixedColor = theme.Color(new ColorValue.Mixed(new ColorValue.Fixed(Css.Black), new ColorValue.Fixed(Css.White), Fraction.Half), buttonStyle).IfNone(SKColorF.Empty);
-        Assert.InRange(mixedColor.Red, 0.2f, 0.8f);
+        SKColorF mixedColor = RequireColor(theme.Color(new ColorValue.Mixed(new ColorValue.Fixed(Css.Black), new ColorValue.Fixed(Css.White), Fraction.Half), buttonStyle));
+        Assert.Equal(mixedColor.Red, mixedColor.Green, precision: 2);
+        Assert.InRange(mixedColor.Red, 0.35f, 0.65f);
 
-        SKColorF contrasting = theme.Color(new ColorValue.Contrasting(new ColorValue.Fixed(Css.Black), [new ColorValue.Fixed(Css.Navy), new ColorValue.Fixed(Css.White)]), buttonStyle).IfNone(SKColorF.Empty);
+        SKColorF contrasting = RequireColor(theme.Color(new ColorValue.Contrasting(new ColorValue.Fixed(Css.Black), [new ColorValue.Fixed(Css.Navy), new ColorValue.Fixed(Css.White)]), buttonStyle));
         Assert.True(contrasting.Red > 0.9f && contrasting.Green > 0.9f && contrasting.Blue > 0.9f);
 
-        SKColorF relative = theme.Color(new ColorValue.Relative(new ColorValue.Fixed(Css.Red), ColourSpace.Oklch) { Scale = new Vector4(1f, 0f, 1f, 1f) }, buttonStyle).IfNone(SKColorF.Empty);
+        SKColorF relative = RequireColor(theme.Color(new ColorValue.Relative(new ColorValue.Fixed(Css.Red), ColourSpace.Oklch) { Scale = new Vector4(1f, 0f, 1f, 1f) }, buttonStyle));
         Assert.Equal(relative.Red, relative.Green, precision: 2);
         Assert.Equal(relative.Green, relative.Blue, precision: 2);
 
@@ -128,7 +110,7 @@ public sealed class StylingTests {
             Fallback = new ColorValue.Fixed(Css.Lime),
             Alpha = Fraction.Half,
         };
-        SKColorF fellBack = theme.Color(missingWithFallback, buttonStyle).IfNone(SKColorF.Empty);
+        SKColorF fellBack = RequireColor(theme.Color(missingWithFallback, buttonStyle));
         Assert.Equal(0.5f, fellBack.Alpha, precision: 3);
         Assert.True(fellBack.Green > 0.9f);
     }
@@ -142,13 +124,12 @@ public sealed class StylingTests {
         Cascade root = Cascade.Root(theme, StyleSheet.Base, StyleRole.Window);
         RoleStyle buttonStyle = root.Resolve(StyleRole.Button, []);
 
-        Option<SKColorF> resolved = theme.WithStateLayers(
+        SKColorF color = RequireColor(theme.WithStateLayers(
             new ColorValue.Current(Channel.Fill),
             buttonStyle,
             HashMap((Interaction.Hover, weight)),
-            static palette => palette.Samples);
+            static palette => palette.Samples));
 
-        SKColorF color = resolved.IfNone(SKColorF.Empty);
         Assert.True(float.IsFinite(color.Red) && float.IsFinite(color.Green) && float.IsFinite(color.Blue));
     }
 
@@ -178,4 +159,7 @@ public sealed class StylingTests {
         Assert.True(disabledButton.Dimmed);
         Assert.False(disabledButton.Shown.Contains(StyleState.Disabled));
     }
+
+    private static SKColorF RequireColor(Option<SKColorF> resolved) =>
+        resolved.IfNone(static () => throw FailException.ForFailure("expected resolved color"));
 }

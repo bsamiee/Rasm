@@ -33,4 +33,8 @@
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../Rasm.Rhino/Rasm.Rhino.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Test Access">
+        <InternalsVisibleTo Include="Rasm.Rhino.Rui.Tests" />
+    </ItemGroup>
 </Project>

@@ -1,6 +1,7 @@
 #include <fuzzer/FuzzedDataProvider.h>
 #include <magic_enum/magic_enum.hpp>
 
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -28,12 +29,19 @@ using rasm::rhino::Refusal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 using Outcome = std::expected<int, Refusal>;
+using Added = std::expected<rasm_rhino_handle, Refusal>;
+
+enum class Factory_fault : std::uint8_t {
+    thrown,
+};
+using Factory_response = std::expected<Outcome, Factory_fault>;
 
 enum class Command : std::uint8_t {
     accept,
     decline,
     remove,
     take,
+    throwing,
 };
 
 struct Order {
@@ -100,23 +108,32 @@ auto disagreement(const Model& model, std::size_t step) -> std::optional<std::st
     return listed(model, step);
 }
 
-auto issue(Model& model, bool accepted, std::size_t step) -> std::optional<std::string> {
-    const int value = static_cast<int>(step) + 1;
+auto run_factory(Pool<int>& pool, std::invocable<rasm_rhino_handle> auto make) -> std::expected<Added, Factory_fault> try {
+    return std::expected<Added, Factory_fault>{std::in_place, pool.add(std::move(make))};
+} catch (Factory_fault fault) {
+    return std::unexpected{fault};
+}
+
+auto issue(Model& model, Factory_response response, std::size_t step) -> std::optional<std::string> {
     std::optional<rasm_rhino_handle> given;
     int calls = 0;
-    const std::expected<rasm_rhino_handle, Refusal> added = model.pool.add([&given, &calls, accepted, value](rasm_rhino_handle handle) {
+    const auto added = run_factory(model.pool, [&](rasm_rhino_handle handle) -> Outcome {
         given = handle;
         calls += 1;
-        return accepted ? Outcome{value} : Outcome{std::unexpect, Refusal::declined};
+        if (!response) {
+            throw response.error();
+        }
+        return *response;
     });
-    if (calls != 1 || !given || given->pool != serial || model.issued.contains(*given)) {
-        return std::format("step {}: add called its factory {} times, last with a handle issued before or of another pool", step, calls);
+    if (calls != 1 || !given || given->pool != serial) {
+        return std::format("step {}: add called its factory {} times, last without a handle of this pool", step, calls);
     }
-    if (added != (accepted ? std::expected<rasm_rhino_handle, Refusal>{*given} : std::expected<rasm_rhino_handle, Refusal>{std::unexpect, Refusal::declined})) {
+    const auto want = response.transform([given](const Outcome& result) { return result.transform([given](int) { return *given; }); });
+    if (added != want) {
         return std::format("step {}: add answered other than its factory", step);
     }
-    model.issued.emplace(*given, accepted ? std::optional{value} : std::nullopt);
-    return std::nullopt;
+    const auto [_, inserted] = model.issued.emplace(*given, response && *response ? std::optional{**response} : std::nullopt);
+    return inserted ? std::nullopt : std::optional{std::format("step {}: add issued handle {}:{} twice", step, given->index, given->generation)};
 }
 
 auto retire(Model& model, bool taking, FuzzedDataProvider& input, std::size_t step) -> std::optional<std::string> {
@@ -136,13 +153,15 @@ auto retire(Model& model, bool taking, FuzzedDataProvider& input, std::size_t st
 auto applied(Model& model, FuzzedDataProvider& input, std::size_t step) -> std::optional<std::string> {
     switch (input.PickValueInArray(magic_enum::enum_values<Command>())) {
     case Command::accept:
-        return issue(model, true, step);
+        return issue(model, Factory_response{std::in_place, static_cast<int>(step) + 1}, step);
     case Command::decline:
-        return issue(model, false, step);
+        return issue(model, Factory_response{std::in_place, std::unexpect, Refusal::declined}, step);
     case Command::remove:
         return retire(model, false, input, step);
     case Command::take:
         return retire(model, true, input, step);
+    case Command::throwing:
+        return issue(model, std::unexpected{Factory_fault::thrown}, step);
     }
 }
 

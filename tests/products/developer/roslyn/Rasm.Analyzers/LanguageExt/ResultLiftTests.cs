@@ -96,38 +96,19 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftAnalyzer, 
         """);
 
     [Fact]
-    public Task IgnoresFactoryArmThatAloneStatesResultType() => VerifyAnalyzerAsync(
-        """
-        using LanguageExt;
-        using LanguageExt.Common;
-
-        internal static class DefaultedArm {
-            internal static Fin<int> Unset(int count) => {|CS8603:count switch { > 0 => (Fin<int>)count, _ => default }|};
-            internal static Validation<Error, int> Typed(bool held, int value) => (held ? Fin.Succ(value) : Error.New("refused")).ToValidation();
-            internal static Validation<Error, int> Defaulted(int count) => ({|CS8602:count switch { > 0 => default, _ => Fin.Succ(count) }|}).ToValidation();
-        }
-        """);
-
-    [Fact]
-    public Task IgnoresFactoryInferringLambdaReturnType() => VerifyAnalyzerAsync(
+    public Task IgnoresFactoryInferringArmLambdaLocalOrBindReturnType() => VerifyAnalyzerAsync(
         """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
         using static LanguageExt.Prelude;
 
-        internal static class InferredCallback {
+        internal static class InferredTargets {
+            internal static Fin<int> Unset(int count) => {|CS8603:count switch { > 0 => (Fin<int>)count, _ => default }|};
+            internal static Validation<Error, int> Typed(bool held, int value) => (held ? Fin.Succ(value) : Error.New("refused")).ToValidation();
+            internal static Validation<Error, int> Defaulted(int count) => ({|CS8602:count switch { > 0 => default, _ => Fin.Succ(count) }|}).ToValidation();
             internal static IO<Unit> Lifted(bool held) => IO.lift(() => held ? Fin.Succ(unit) : Error.New("refused"));
             internal static Func<int, Fin<int>> Wrapped() => fun(static (int held) => Fin.Succ(held));
-        }
-        """);
-
-    [Fact]
-    public Task IgnoresFactoryInferringVarLocalOrBindReturnType() => VerifyAnalyzerAsync(
-        """
-        using LanguageExt;
-
-        internal static class InferredLocal {
             internal static Fin<int> Held(int value) {
                 var held = Fin.Succ(value);
                 return held;

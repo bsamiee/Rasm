@@ -32,27 +32,22 @@ public sealed class Readout {
 
     public static implicit operator Readout(string text) => new(new ReadoutRun.Text(text));
 
-    public static implicit operator Readout(Property value) => new(Valued(value));
+    public static implicit operator Readout(Property value) => $"{value}";
 
     public void AppendLiteral(string text) => Runs = Runs.Add(new ReadoutRun.Text(text));
 
-    public void AppendFormatted<TProperty>(TProperty value) where TProperty : Property => Runs += Valued(value);
+    public void AppendFormatted<TProperty>(TProperty value) where TProperty : Property =>
+        Runs += value.Measure.Components.Map<ReadoutRun>((component, index) => new ReadoutRun.Value(value[index], component.Format)).Intersperse(new ReadoutRun.Text(", "));
 
     public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(s_plain)));
 
-    private static readonly ReadoutRun s_separator = new ReadoutRun.Text(", ");
-
-    private static Seq<ReadoutRun> Valued(Property value) =>
-        value.Measure.Components.Map((component, index) => (Run: (ReadoutRun)new ReadoutRun.Value(value[index], component.Format), First: index is 0))
-            .Bind(static held => held.First ? Seq(held.Run) : Seq(s_separator, held.Run));
-
     private static Option<ValueFormat> FormatOf(Scalar scalar) =>
         scalar.Switch(
-            constant: static _ => Option<ValueFormat>.None,
+            constant: static _ => None,
             read: static held => Some(held.Of.Measure.Components[held.At].Format),
             placed: static _ => None,
             state: static _ => None,
-            applied: static held => FormatOf(held.Left) | FormatOf(held.Right),
+            applied: static held => FormatOf(held.Left) || FormatOf(held.Right),
             uniform: static _ => None);
 }
 
@@ -62,11 +57,11 @@ public sealed class Readout {
 public sealed partial class Axes {
     public static readonly Axes X = new(1u);
     public static readonly Axes Y = new(2u);
-    public static readonly Axes XY = new(3u);
+    public static readonly Axes XY = new(X.Mask | Y.Mask);
     public static readonly Axes Z = new(4u);
-    public static readonly Axes ZX = new(5u);
-    public static readonly Axes YZ = new(6u);
-    public static readonly Axes XYZ = new(7u);
+    public static readonly Axes ZX = new(Z.Mask | X.Mask);
+    public static readonly Axes YZ = new(Y.Mask | Z.Mask);
+    public static readonly Axes XYZ = new(XY.Mask | Z.Mask);
 
     internal uint Mask { get; }
 }
@@ -115,8 +110,8 @@ public abstract partial record DragConstraint {
     public sealed record OnCylinder(Cylinder Cylinder) : DragConstraint;
 
     public sealed record OnGeometry(GeometryBase Geometry) : DragConstraint {
-        public int WireDensity { get; init; } = -1;
-        public int Face { get; init; } = -1;
+        public Option<int> WireDensity { get; init; }
+        public Option<int> Face { get; init; }
         public double Offset { get; init; }
     }
 
@@ -181,26 +176,22 @@ public abstract partial record WidgetShape {
         public bool Capped { get; init; }
     }
 
-    internal rasm_rhino_shape_kind Kind =>
+    internal rasm_rhino_shape Lowered =>
         Switch(
-            box: static _ => rasm_rhino_shape_kind.box,
-            plane: static _ => rasm_rhino_shape_kind.plane,
-            ellipsoid: static _ => rasm_rhino_shape_kind.ellipsoid,
-            cylinder: static _ => rasm_rhino_shape_kind.cylinder);
-
-    internal rasm_rhino_shape_flags Flags =>
-        Switch(
-            box: static _ => default,
-            plane: static held => (held.Forward ? rasm_rhino_shape_flags.normal_forward : default) | (held.Backward ? rasm_rhino_shape_flags.normal_backward : default),
-            ellipsoid: static _ => default,
-            cylinder: static held => held.Capped ? rasm_rhino_shape_flags.capped : default);
+            box: static _ => new rasm_rhino_shape { kind = rasm_rhino_shape_kind.box },
+            plane: static held => new rasm_rhino_shape {
+                kind = rasm_rhino_shape_kind.plane,
+                flags = (held.Forward ? rasm_rhino_shape_flags.normal_forward : default) | (held.Backward ? rasm_rhino_shape_flags.normal_backward : default),
+            },
+            ellipsoid: static _ => new rasm_rhino_shape { kind = rasm_rhino_shape_kind.ellipsoid },
+            cylinder: static held => new rasm_rhino_shape { kind = rasm_rhino_shape_kind.cylinder, flags = held.Capped ? rasm_rhino_shape_flags.capped : default });
 }
 
 [SmartEnum]
 public sealed partial class RulerSide {
     public static readonly RulerSide Left = new(rasm_rhino_ruler_flags.left);
     public static readonly RulerSide Right = new(rasm_rhino_ruler_flags.right);
-    public static readonly RulerSide Both = new(rasm_rhino_ruler_flags.left | rasm_rhino_ruler_flags.right);
+    public static readonly RulerSide Both = new(Left.Flags | Right.Flags);
 
     internal rasm_rhino_ruler_flags Flags { get; }
 }
@@ -225,8 +216,8 @@ public abstract partial record Primitive {
 
     public sealed record Sector(Plane Plane, Scalar Inner, Scalar Outer, Scalar From, Scalar To) : Primitive {
         public Option<Place> Origin { get; init; }
-        public DimensionStyle.ArrowType Start { get; init; } = DimensionStyle.ArrowType.None;
-        public DimensionStyle.ArrowType End { get; init; } = DimensionStyle.ArrowType.None;
+        public DimensionStyle.ArrowType Start { get; init; }
+        public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }
     }
 
@@ -234,8 +225,8 @@ public abstract partial record Primitive {
         public int Degree { get; init; } = 1;
         public bool Interpolated { get; init; }
         public bool Closed { get; init; }
-        public DimensionStyle.ArrowType Start { get; init; } = DimensionStyle.ArrowType.None;
-        public DimensionStyle.ArrowType End { get; init; } = DimensionStyle.ArrowType.None;
+        public DimensionStyle.ArrowType Start { get; init; }
+        public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }
     }
 
@@ -316,6 +307,7 @@ public sealed record Part(params Seq<Primitive> Primitives) {
     public Option<Part> Group { get; init; }
     public Option<(Scalar Count, Place Offset, Scalar Rotation)> Repeat { get; init; }
     public bool Enabled { get; init; } = true;
+    internal Part Origin { get => field ?? this; init; }
 
     public Scalar In(WidgetStyleState state) => new Scalar.State(this).Is((int)state.Lowered);
 
@@ -388,5 +380,5 @@ public sealed record Widget(Seq<Part> Parts) : Monoid<Widget> {
 
     public Widget Styled(WidgetStyleSheet sheet) => this with { StyleSheet = StyleSheet.Combine(sheet) };
 
-    public Widget Under(params Seq<Motion> parents) => this with { Parts = Parts.Map(part => part with { Motions = parents + part.Motions }) };
+    public Widget Under(params Seq<Motion> parents) => this with { Parts = Parts.Map(part => part with { Motions = parents + part.Motions, Origin = part.Origin }) };
 }

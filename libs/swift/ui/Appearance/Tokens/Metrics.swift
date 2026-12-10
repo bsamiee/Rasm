@@ -250,37 +250,17 @@ private func sanitizedMetric(_ value: CGFloat, fallback: CGFloat) -> CGFloat {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private struct HairlineBorderModifier<BorderStyle: ShapeStyle, BorderShape: Shape>: ViewModifier {
+private struct HairlineBorderModifier<Border: View>: ViewModifier {
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.colorSchemeContrast) private var contrast
 
-    let style: BorderStyle
-    let shape: BorderShape
     let widthMultiplier: CGFloat
+    let stroke: (CGFloat) -> Border
 
     func body(content: Content) -> some View {
         content.overlay {
             if widthMultiplier > 0 {
-                shape.stroke(style, lineWidth: hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast, multiplier: widthMultiplier))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-    }
-}
-
-private struct InsettableHairlineBorderModifier<BorderStyle: ShapeStyle, BorderShape: InsettableShape>: ViewModifier {
-    @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    let style: BorderStyle
-    let shape: BorderShape
-    let widthMultiplier: CGFloat
-
-    func body(content: Content) -> some View {
-        content.overlay {
-            if widthMultiplier > 0 {
-                shape.strokeBorder(style, lineWidth: hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast, multiplier: widthMultiplier))
+                stroke(hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast, multiplier: widthMultiplier))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -294,7 +274,7 @@ extension View {
         in shape: some InsettableShape,
         widthMultiplier: CGFloat = 1.0,
     ) -> some View {
-        modifier(InsettableHairlineBorderModifier(style: style, shape: shape, widthMultiplier: widthMultiplier))
+        modifier(HairlineBorderModifier(widthMultiplier: widthMultiplier) { shape.strokeBorder(style, lineWidth: $0) })
     }
 
     public func hairlineBorder(
@@ -302,6 +282,6 @@ extension View {
         in shape: some Shape = ConcentricRectangle(),
         widthMultiplier: CGFloat = 1.0,
     ) -> some View {
-        modifier(HairlineBorderModifier(style: style, shape: shape, widthMultiplier: widthMultiplier))
+        modifier(HairlineBorderModifier(widthMultiplier: widthMultiplier) { shape.stroke(style, lineWidth: $0) })
     }
 }

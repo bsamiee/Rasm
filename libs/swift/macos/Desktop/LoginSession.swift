@@ -1,10 +1,9 @@
 import AppKit
 import AsyncAlgorithms
-@unsafe @preconcurrency import CoreFoundation
 import CoreGraphics
 import Foundation
+import Host
 import KeyLayout
-import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -42,44 +41,9 @@ extension LoginSession {
 
     private static let screenIsLockedKey = "CGSSessionScreenIsLocked"
     private static let lockNotifications = [
-        "com.apple.screenIsLocked" as CFString,
-        "com.apple.screenIsUnlocked" as CFString,
+        "com.apple.screenIsLocked",
+        "com.apple.screenIsUnlocked",
     ]
-
-    // --- [OBSERVERS]
-
-    private final class DistributedWake: Sendable {
-        private let continuation: AsyncStream<Void>.Continuation
-        private let stopped = Atomic<Bool>(false)
-
-        private static let callback: CFNotificationCallback = { _, observer, _, _, _ in
-            guard let observer = unsafe observer else { return }
-            let instance = unsafe Unmanaged<DistributedWake>.fromOpaque(observer).takeUnretainedValue()
-            guard !instance.stopped.load(ordering: .acquiring) else { return }
-            instance.continuation.yield()
-        }
-
-        init(_ names: [CFString], continuation: AsyncStream<Void>.Continuation) {
-            self.continuation = continuation
-            let center = CFNotificationCenterGetDistributedCenter()
-            let refcon = unsafe Unmanaged.passUnretained(self).toOpaque()
-            for name in names {
-                unsafe CFNotificationCenterAddObserver(center, refcon, Self.callback, name, nil, .deliverImmediately)
-            }
-        }
-
-        func stop() {
-            guard !stopped.exchange(true, ordering: .acquiringAndReleasing) else { return }
-            unsafe CFNotificationCenterRemoveEveryObserver(
-                CFNotificationCenterGetDistributedCenter(),
-                unsafe Unmanaged.passUnretained(self).toOpaque(),
-            )
-        }
-
-        deinit {
-            stop()
-        }
-    }
 
     // --- [QUERIES]
 
@@ -107,9 +71,7 @@ extension LoginSession {
             workspace.addObserver(for: NSWorkspace.SessionDidBecomeActiveMessage.self) { _ in activation.yield() },
             workspace.addObserver(for: NSWorkspace.SessionDidResignActiveMessage.self) { _ in activation.yield() },
         ]
-        let wake = DistributedWake(Self.lockNotifications, continuation: activation)
         activation.onTermination = { _ in
-            wake.stop()
             for token in tokens { workspace.removeObserver(token) }
         }
         let screens = merge(
@@ -117,7 +79,8 @@ extension LoginSession {
             workspace.messages(for: NSWorkspace.ScreensDidWakeMessage.self).map { _ in () },
             activations,
         )
-        return chain([()].async, merge(screens, extraTriggers))
+        let triggers = merge(screens, DistributedNotification.stream(names: Self.lockNotifications), extraTriggers)
+        return chain([()].async, triggers)
             .map { _ in read() }
             .removeDuplicates()
     }

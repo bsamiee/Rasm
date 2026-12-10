@@ -45,6 +45,26 @@ const toLogger = Effect.fnUntraced(function* <Message>(
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<FileSystem.File.Info>())),
         );
     const release = (held: FileSystem.File.Info) => files.remove(lock, { force: true }).pipe(Effect.when(stat(lock).pipe(Effect.map(Option.exists((info) => same(held, info))))), Effect.ignore);
+    const claim = files.open(lock, { flag: 'wx', mode: 0o600 }).pipe(
+        Effect.flatMap((created) => created.stat),
+        Effect.scoped,
+    );
+    const acquire = claim.pipe(
+        Effect.catchReason('PlatformError', 'AlreadyExists', () =>
+            Effect.all([stat(lock), olderThan(Duration.seconds(30))]).pipe(
+                Effect.flatMap(([existing, stale]) =>
+                    existing.pipe(
+                        Option.filter((info) => Option.exists(info.mtime, stale)),
+                        Option.map(release),
+                        Effect.transposeOption,
+                    ),
+                ),
+                Effect.andThen(claim),
+            ),
+        ),
+        Effect.asSome,
+        Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.succeedNone),
+    );
     return yield* Logger.batched(self, {
         window: options?.batchWindow ?? DEFAULTS.batchWindow,
         flush: Effect.fnUntraced(
@@ -58,13 +78,7 @@ const toLogger = Effect.fnUntraced(function* <Message>(
                     handle,
                     Effect.gen(function* () {
                         yield* files.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
-                        yield* Effect.acquireRelease(
-                            files.open(lock, { flag: 'wx', mode: 0o600 }).pipe(
-                                Effect.flatMap((created) => created.stat),
-                                Effect.scoped,
-                            ),
-                            release,
-                        );
+                        const owned = yield* Effect.acquireRelease(acquire, (held) => held.pipe(Option.map(release), Effect.transposeOption));
                         const shifting = Option.exists(yield* stat(file), due);
                         yield* Effect.forEach(
                             Array.makeBy(shifting ? policy.backups + 1 : policy.backups, (step) => policy.backups - step),
@@ -74,19 +88,8 @@ const toLogger = Effect.fnUntraced(function* <Message>(
                                     Effect.flatMap(Effect.transposeOption),
                                 ),
                             { discard: true },
-                        );
+                        ).pipe(Effect.when(Effect.succeed(Option.isSome(owned))));
                     }).pipe(
-                        Effect.catchReason('PlatformError', 'AlreadyExists', () =>
-                            Effect.all([stat(lock), olderThan(Duration.seconds(30))]).pipe(
-                                Effect.flatMap(([existing, stale]) =>
-                                    existing.pipe(
-                                        Option.filter((info) => Option.exists(info.mtime, stale)),
-                                        Option.map(release),
-                                        Effect.transposeOption,
-                                    ),
-                                ),
-                            ),
-                        ),
                         Effect.scoped,
                         Effect.andThen(files.open(file, { flag: 'a', mode: 0o600 })),
                         Effect.flatMap((writer) => Effect.map(writer.stat, (info) => Option.some({ writer, info }))),

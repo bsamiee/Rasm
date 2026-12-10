@@ -32,7 +32,7 @@ typedef enum __attribute__((flag_enum)) rasm_metal_denoise_flags : uint32_t {
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rasm_metal_denoise_request {
-    void* image_buffer;
+    void* _Nullable image_buffer;
     void* _Nullable albedo_buffer;
     void* _Nullable normal_buffer;
     uint32_t width;
@@ -40,6 +40,11 @@ typedef struct rasm_metal_denoise_request {
     rasm_metal_denoise_kind kind;
     rasm_metal_denoise_quality quality;
     rasm_metal_denoise_flags flags;
+#ifdef __cplusplus
+    uint32_t reserved = 0;
+#else
+    uint32_t reserved;
+#endif
 } rasm_metal_denoise_request;
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -60,18 +65,19 @@ typedef struct rasm_metal_denoiser rasm_metal_denoiser;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] const char* rasm_metal_error_message_read(const rasm_metal_error* error);
+[[gnu::nothrow]] const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error);
 
 [[gnu::nothrow]] void rasm_metal_error_destroy(rasm_metal_error* _Nullable error);
 
 [[gnu::nothrow]] rasm_metal_status
-rasm_metal_denoiser_create(uint64_t interface_digest, void* command_queue, rasm_metal_denoiser* _Nullable* _Nonnull denoiser, rasm_metal_error* _Nullable* _Nonnull error);
+rasm_metal_denoiser_create(uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void rasm_metal_denoiser_destroy(rasm_metal_denoiser* denoiser);
+[[gnu::nothrow]] void rasm_metal_denoiser_destroy(rasm_metal_denoiser* _Nullable denoiser);
 
-[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_execute(rasm_metal_denoiser* denoiser, const rasm_metal_denoise_request* request, rasm_metal_error* _Nullable* _Nonnull error);
+[[gnu::nothrow]] rasm_metal_status
+rasm_metal_denoiser_execute(rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, rasm_metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* denoiser, rasm_metal_error* _Nullable* _Nonnull error);
+[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void* _Nullable rasm_metal_fx_spatial_descriptor_create(rasm_metal_error* _Nullable* _Nonnull error);
 

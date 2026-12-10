@@ -6,6 +6,7 @@ import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Config, Effect, FileSystem, Function, Glob, Graph, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { BENCHMARK_ENVIRONMENT } from '#/benchmark-environment';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,7 +21,12 @@ const UV_VERSION = { runtime: 'uv --color never --project . self version --short
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
+        skipPytest: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
+    }),
+) {}
 
 class ProjectManifest extends Schema.Opaque<ProjectManifest>()(
     Schema.Struct({
@@ -34,7 +40,7 @@ class ProjectManifest extends Schema.Opaque<ProjectManifest>()(
 ) {}
 
 class Indexes extends Schema.Opaque<Indexes>()(Schema.Struct({ name: Schema.String, 'publish-url': Schema.String }).mapFields(Struct.map(Schema.optionalKey)).pipe(Schema.Array)) {}
-const Patterns = Schema.Struct({ python_files: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) });
+const Patterns = Schema.Struct({ python_files: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), timeout: Schema.optionalKey(Schema.Unknown) });
 const Settings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
 const Links = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.optionalKey);
 
@@ -113,6 +119,7 @@ const plugin = Plugin({
         const probed = yield* context.glob(candidates.flatMap(({ lock, manifests }) => [lock, ...manifests]).map(escapeGlob));
         const found = new Set(probed.flat());
         const pixi = Array.findFirst(candidates, ({ lock }) => found.has(lock)).pipe(Option.map(({ lock, manifests }) => ({ lock, manifest: manifests.find((at) => found.has(at)) ?? manifests[0] })));
+        const skippedPytest = (context.options.skipPytest ?? []).map((pattern) => Glob.make(pattern, { dot: true }));
         const configRoots = context.configFiles.map(posix.dirname);
         const [shallowest = '.'] = Array.sortWith(configRoots, (at) => paths.ancestors(at).length, Order.Number);
         const loaded = yield* Effect.forEach(
@@ -188,7 +195,8 @@ const plugin = Plugin({
                         const ancestors = paths.ancestorsOrSelf(member.root);
                         const entryIds = [member.id, ...(owner ? members.map(Struct.get('id')) : [])].flatMap(extras);
                         const declaredClosure = reachDeclared(entryIds);
-                        const patterns = Array.findFirst(Array.cartesian(ancestors, Record.toEntries(PYTEST)), ([at, [file, keys]]) => Schema.decodeUnknownOption(Settings)(read(posix.join(at, file), keys))).pipe(
+                        const pytestSettings = Array.findFirst(Array.cartesian(ancestors, Record.toEntries(PYTEST)), ([at, [file, keys]]) => Schema.decodeUnknownOption(Settings)(read(posix.join(at, file), keys)));
+                        const patterns = pytestSettings.pipe(
                             Option.flatMapNullishOr((settings) => settings.python_files ?? settings.ini_options?.python_files ?? settings.pytest?.python_files),
                             Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (held) => (Predicate.isString(held) ? held.split(/\s+/u).filter(String.isNonEmpty) : held) }),
                         );
@@ -328,9 +336,10 @@ const plugin = Plugin({
                                     },
                                 };
                             });
+                        const hosted = skippedPytest.some((pattern) => Glob.match(pattern, member.root)) || files.has(posix.join(member.root, BLENDER_MANIFEST));
                         const pytest = {
                             cwd: root,
-                            folders: files.has(posix.join(member.root, BLENDER_MANIFEST)) ? [] : leaves,
+                            folders: hosted ? [] : leaves,
                             inputGlobs: ['*'],
                             configs: [...Record.keys(PYTEST), 'conftest.py'],
                             variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
@@ -362,9 +371,8 @@ const plugin = Plugin({
                                 ignore: [BENCHMARKS],
                                 select: (globs) => Result.orElse(environment('pytest', globs, 'test'), () => environment('pytest', globs)),
                             }),
-                            bench: check(['pytest', '-p', 'benchmark', '-o', `python_files=${BENCHMARKS}`, ...Array.fromNullishOr(resolvePath(context.options.benchmarkPath)).flatMap((at) => ['--benchmark-autosave', '--benchmark-storage', posix.relative(root, at)])], {
+                            bench: check(['pytest'], {
                                 ...pytest,
-                                list: (folders) => [...folders, ...pytestCache],
                                 matches: [BENCHMARKS],
                                 select: (globs) => environment('pytest-benchmark', globs, 'bench'),
                                 cacheable: false,
@@ -401,9 +409,14 @@ const plugin = Plugin({
                                 )
                                     .filter((at) => at !== member.root && everyone.some((other) => other.root === at))
                                     .map(paths.projectAt);
+                                const benchmarkRoot = paths.ancestorsOrSelf(member.root).find((at) => posix.basename(at) === 'benchmarks');
+                                const baselinesDir = resolvePath(context.options.baselinesPath) ?? UndefinedOr.map(benchmarkRoot, (at) => posix.join(at, 'baselines', 'python'));
+                                const ledgerPath = resolvePath(context.options.ledgerPath) ?? UndefinedOr.map(benchmarkRoot, (at) => posix.join(at, 'ledger', 'decision.tsv'));
+                                const timeoutPlugin = Option.exists(pytestSettings, (settings) => (settings.timeout ?? settings.ini_options?.timeout ?? settings.pytest?.timeout) !== undefined);
                                 return {
                                     ...(member.named && { name: member.name }),
                                     ...(Option.isSome(rootPixi) && { metadata: { technologies: ['python', 'pixi'] } }),
+                                    ...('bench' in planned && { tags: ['bench:headless'] }),
                                     ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }),
                                     ...(linked.length > 0 && { implicitDependencies: linked }),
                                     ...(Struct.keys(clean).length > 0 && { clean }),
@@ -476,10 +489,41 @@ const plugin = Plugin({
                                                   }),
                                               ]
                                             : []),
-                                        ...Record.toEntries(planned).map(([verb, task]) => ({
-                                            verb,
-                                            target: { executor: 'nx:run-commands', cache: task.cacheable, options: task.entry, inputs: Array.dedupe(task.inputs), metadata: { help: task.help } } satisfies TargetConfiguration,
-                                        })),
+                                        ...Record.toEntries(planned).map(([verb, task]) =>
+                                            verb === 'bench'
+                                                ? {
+                                                      verb,
+                                                      standalone: true,
+                                                      target: {
+                                                          executor: context.executor('bench'),
+                                                          cache: false,
+                                                          parallelism: false,
+                                                          options: {
+                                                              cwd: task.entry.cwd,
+                                                              uvArgs: Array.takeWhile(task.entry.command, (arg) => arg !== 'pytest'),
+                                                              targets: leaves.map((at) => paths.relativize(task.entry.cwd, at)),
+                                                              ...(environmentPath !== undefined && { cacheDir: posix.join(environmentPath, '.pytest_cache') }),
+                                                              ...(timeoutPlugin && { timeoutPlugin }),
+                                                              env: { ...task.entry.env, ...BENCHMARK_ENVIRONMENT },
+                                                              outputDir: resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks', member.name),
+                                                              ...(baselinesDir !== undefined && { baselinesDir }),
+                                                              ...(ledgerPath !== undefined && { ledgerPath }),
+                                                              suite: member.name,
+                                                          },
+                                                          configurations: {
+                                                              ...(baselinesDir !== undefined && { update: { updateBaseline: true } }),
+                                                              smoke: { mode: 'smoke' },
+                                                              memory: { mode: 'memory' },
+                                                          },
+                                                          inputs: Array.dedupe(task.inputs),
+                                                          metadata: { help: task.help },
+                                                      } satisfies TargetConfiguration,
+                                                  }
+                                                : {
+                                                      verb,
+                                                      target: { executor: 'nx:run-commands', cache: task.cacheable, options: task.entry, inputs: Array.dedupe(task.inputs), metadata: { help: task.help } } satisfies TargetConfiguration,
+                                                  },
+                                        ),
                                     ],
                                 };
                             },

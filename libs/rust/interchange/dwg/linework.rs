@@ -160,32 +160,32 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         drawing: &mut CadDocument,
         chain: &mut HashSet<String>,
         inherited: Option<&Subject>,
+        initial: Validated<Vec<pages::Layer>, CadError>,
         Expansion { entities, name }: Expansion<impl Borrow<EntityType>>,
     ) -> Validated<Vec<pages::Layer>, CadError> {
         chain.extend(name.clone());
-        let layers = entities.iter().map(Borrow::borrow).fold(Validated::Good(Vec::new()), |mut layers, entity: &EntityType| {
+        let layers = entities.iter().map(Borrow::borrow).fold(initial, |mut layers, entity: &EntityType| {
             let own = Subject::Record { handle: entity.common().handle, kind: entity.as_entity().entity_type() };
             let subject = inherited.unwrap_or(&own);
             let earlier = match &mut layers {
                 Validated::Good(layers) => layers,
                 Validated::Fail(_) => &mut Vec::new(),
             };
-            let more = match drew(drawing, entity, earlier, chain, subject) {
-                Ok(ControlFlow::Continue(more)) => Validated::Good(more),
-                Ok(ControlFlow::Break(expansion)) => walked(drew, drawing, chain, Some(subject), expansion),
-                Err(errors) => Validated::Fail(errors),
-            };
-            layers.map2(more, |mut layers, more| {
-                let last = layers.pop();
-                layers.extend(last.into_iter().chain(more).coalesce(|last, added| match (last, added) {
-                    (mut last, added) if (&last.name, last.print, last.view) == (&added.name, added.print, added.view) => {
-                        last.elements.extend(added.elements);
-                        Ok(last)
-                    }
-                    pair => Err(pair),
-                }));
-                layers
-            })
+            match drew(drawing, entity, earlier, chain, subject) {
+                Ok(ControlFlow::Continue(more)) => layers.map2(Validated::Good(more), |mut layers, more| {
+                    let last = layers.pop();
+                    layers.extend(last.into_iter().chain(more).coalesce(|last, added| match (last, added) {
+                        (mut last, added) if (&last.name, last.print, last.view) == (&added.name, added.print, added.view) => {
+                            last.elements.extend(added.elements);
+                            Ok(last)
+                        }
+                        pair => Err(pair),
+                    }));
+                    layers
+                }),
+                Ok(ControlFlow::Break(expansion)) => walked(drew, drawing, chain, Some(subject), layers, expansion),
+                Err(errors) => layers.map2(Validated::Fail(errors), |layers, ()| layers),
+            }
         });
         if let Some(name) = &name {
             chain.remove(name);
@@ -263,7 +263,11 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             }),
             Some(table) => index.map_or((None, None, 1.0), |aci| (table.resolve_color(aci).map(OpaqueColor::new), table.resolve_lineweight(aci), table.resolve_screening(aci))),
         };
-        (OpaqueColor::WHITE.lerp_rect(plotted.unwrap_or(object), screening), width.map(f64::from))
+        let ink = plotted.unwrap_or(object);
+        (match screening {
+            1.0 => ink,
+            screened => OpaqueColor::WHITE.lerp_rect(ink, screened),
+        }, width.map(f64::from))
     };
 
     let drew = |document: &mut CadDocument,
@@ -509,7 +513,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
     };
 
     let space = Expansion { entities: ordered(drawing, space), name: Some(normalize_name(space)) };
-    walked(&drew, drawing, &mut HashSet::new(), None, space).ok()
+    walked(&drew, drawing, &mut HashSet::new(), None, Validated::Good(Vec::new()), space).ok()
 }
 
 pub(crate) fn written(document: &mut CadDocument, space: &str, layers: Vec<pages::Layer>, unit: PositiveLength, authoring: &Authoring) -> Result<Vec<Handle>, NEVec<CadError>> {

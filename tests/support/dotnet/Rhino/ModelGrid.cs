@@ -10,7 +10,7 @@ public static class ModelGrid {
 
     // --- [TOLERANCES]
 
-    public static Tolerances Model { get; } = Tolerances.Create(RhinoMath.DefaultDistanceToleranceMillimeters, 0.01, RhinoMath.DefaultAngleTolerance);
+    public static Tolerances Model { get; } = Tolerances.Validated(RhinoMath.DefaultDistanceToleranceMillimeters, 0.01, RhinoMath.DefaultAngleTolerance).ThrowIfFail();
 
     // --- [GENERATORS]
 

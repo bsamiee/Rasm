@@ -64,7 +64,7 @@ internal abstract partial record LayoutNode {
 
     internal float Smoothing => View.Role.IsSome ? Style.Metrics[Metric.Smoothing] : 0f;
 
-    internal bool HasBackground => View.Role.IsSome && View.Painting.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
+    internal bool HasBackground => View.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
 
     internal Option<Text> TextNode => Optional(this as Text);
 

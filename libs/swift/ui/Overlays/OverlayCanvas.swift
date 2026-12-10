@@ -1,10 +1,11 @@
-import AppKit
-import Appearance
+internal import AppKit
+internal import Appearance
+public import CasePaths
 public import Foundation
-import Interaction
-import Motion
-import Observation
-import OrderedCollections
+internal import Interaction
+internal import Motion
+internal import Observation
+internal import OrderedCollections
 public import Pointer
 public import SwiftUI
 public import Windowing
@@ -20,8 +21,8 @@ private enum OverlayWindowMode: Equatable {
 
 private enum OverlayCardPhase: Equatable {
     case waiting
-    case entering(activation: UInt64, revision: UInt64?)
-    case restoring(activation: UInt64, revision: UInt64?)
+    case entering(activation: UInt64)
+    case restoring(activation: UInt64)
     case leaving
 }
 
@@ -89,7 +90,6 @@ final class OverlayEntry: Identifiable {
     let requiresTwoStageEscape: Bool
     let panelProfileOverride: PanelProfile?
     let context: OverlayPresentationContext
-    let refreshSource: (@MainActor (OverlayInstallation) -> OverlayRefreshResult)?
     let closeVeto: OverlayCloseVeto?
     private let contentStorage: @MainActor () -> AnyView
 
@@ -106,7 +106,6 @@ final class OverlayEntry: Identifiable {
         requiresTwoStageEscape: Bool,
         panelProfileOverride: PanelProfile?,
         context: OverlayPresentationContext,
-        refreshSource: (@MainActor (OverlayInstallation) -> OverlayRefreshResult)?,
         closeVeto: OverlayCloseVeto?,
         content: @escaping @MainActor () -> Content,
     ) {
@@ -122,7 +121,6 @@ final class OverlayEntry: Identifiable {
         self.requiresTwoStageEscape = requiresTwoStageEscape
         self.panelProfileOverride = panelProfileOverride
         self.context = context
-        self.refreshSource = refreshSource
         self.closeVeto = closeVeto
         self.contentStorage = { AnyView(content()) }
     }
@@ -160,10 +158,9 @@ private final class OverlayHostSession {
 
     func setAppeared(_ appeared: Bool) {
         self.appeared = appeared
-        if appeared {
-            claim()
-        } else {
-            release()
+        switch appeared {
+            case true: claim()
+            case false: release()
         }
     }
 
@@ -218,12 +215,13 @@ private final class OverlayHostSession {
         let nonactivating = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
         let activeApp = windowState.isActiveApplication
         let nextMode: OverlayWindowMode =
-            if windowState.isKey, nonactivating || activeApp {
-                .withKeyboard
-            } else if !window.canBecomeKey, nonactivating || (activeApp && scenePhase == .active) {
-                window.ignoresMouseEvents ? .displayOnly : .withoutKeyboard
-            } else {
-                .inactive
+            switch (
+                windowState.isKey && (nonactivating || activeApp),
+                !window.canBecomeKey && (nonactivating || (activeApp && scenePhase == .active)),
+            ) {
+                case (true, _): .withKeyboard
+                case (false, true): window.ignoresMouseEvents ? .displayOnly : .withoutKeyboard
+                case (false, false): .inactive
             }
         setMode(nextMode)
     }
@@ -273,12 +271,10 @@ private final class BoundItemSource<ID> {
         if self.controller === controller, currentKey == key, let handle, handle.state.isLive || handle.state == .queued {
             return
         }
-        let previous: OverlayHandle<Void>? =
-            if self.controller === controller, let handle, handle.state.isLive || handle.state == .queued {
-                handle
-            } else {
-                nil
-            }
+        let previous =
+            self.controller === controller
+            ? handle.flatMap { active in active.state.isLive || active.state == .queued ? active : nil }
+            : nil
         waiterTask?.cancel()
         waiterTask = nil
         if previous == nil {
@@ -316,12 +312,12 @@ private final class BoundItemSource<ID> {
 }
 
 @MainActor
-@Observable
 private final class TooltipPanelSession {
-    @ObservationIgnored private var panel: SurfacePanel<TooltipPanelCard>?
-    @ObservationIgnored private var watchdogTask: Task<Void, Never>?
-    @ObservationIgnored private weak var anchorView: NSView?
-    @ObservationIgnored private var anchorRect: CGRect = .zero
+    private var handle: OverlayHandle<Void>?
+    private var panel: SurfacePanel<TooltipPanelCard>?
+    private var watchdogTask: Task<Void, Never>?
+    private weak var anchorView: NSView?
+    private var anchorRect: CGRect = .zero
 
     isolated deinit {
         dismiss()
@@ -329,19 +325,25 @@ private final class TooltipPanelSession {
 
     func updateAnchor(view: NSView, rect: CGRect, edge: PanelAnchorEdge) {
         anchorView = view
+        if anchorRect != rect, let handle {
+            handle.dismiss()
+            self.handle = nil
+        }
         anchorRect = rect
         guard let panel, panel.isPresented, !rect.isEmpty else { return }
         panel.updateFrame(at: .anchored(rect: rect, edge: edge))
     }
 
-    func setAdmitted(
-        _ admitted: Bool,
+    func setEngaged(
+        _ engaged: Bool,
+        controller: OverlayController?,
         text: LocalizedStringResource,
         shortcut: String?,
         edge: PanelAnchorEdge,
+        theme: Theme,
         clock: OverlayClock,
     ) {
-        guard admitted else {
+        guard engaged else {
             dismiss()
             return
         }
@@ -351,31 +353,19 @@ private final class TooltipPanelSession {
                 anchorRect = liveRect
             }
         }
-        let card = TooltipPanelCard(text: text, shortcut: shortcut)
-        let activePanel = ensurePanel(initialCard: card)
-        activePanel.updateContent(card)
+        let card = TooltipPanelCard(text: text, shortcut: shortcut, theme: theme)
         let placement: PanelPlacement = anchorRect.isEmpty ? .cursor() : .anchored(rect: anchorRect, edge: edge)
-        activePanel.show(at: placement)
-        startWatchdog(clock: clock)
-    }
-
-    func dismiss() {
-        watchdogTask?.cancel()
-        watchdogTask = nil
-        panel?.dismiss(reason: .programmatic, animated: true)
-    }
-
-    private func ensurePanel(initialCard: TooltipPanelCard) -> SurfacePanel<TooltipPanelCard> {
-        if let panel {
-            return panel
+        dismiss()
+        if let controller {
+            handle = controller.present(
+                OverlayDescriptor(lane: .tooltip, backend: .panel(.tooltip, placement: placement), timeout: tooltipWatchdogDuration)
+            ) { card }
+            return
         }
-        let created = SurfacePanel(archetype: .tooltip) { initialCard }
-        panel = created
-        return created
-    }
-
-    private func startWatchdog(clock: OverlayClock) {
-        watchdogTask?.cancel()
+        let activePanel = panel ?? SurfacePanel(archetype: .tooltip) { card }
+        panel = activePanel
+        activePanel.updateContent(card)
+        activePanel.show(at: placement)
         watchdogTask = Task { @MainActor [weak self] in
             do throws(CancellationError) {
                 try await clock.sleep(for: tooltipWatchdogDuration)
@@ -385,6 +375,12 @@ private final class TooltipPanelSession {
             guard !Task.isCancelled else { return }
             self?.dismiss()
         }
+    }
+
+    func dismiss() {
+        handle.take()?.dismiss()
+        watchdogTask.take()?.cancel()
+        panel?.dismiss(reason: .programmatic, animated: true)
     }
 }
 
@@ -423,15 +419,44 @@ extension View {
         descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
         @ContentBuilder content: @escaping @MainActor (Item) -> Card,
     ) -> some View {
-        modifier(
+        let selected = item.wrappedValue
+        return modifier(
             OverlayBindingModifier(
-                item: item.wrappedValue,
-                id: item.wrappedValue?.id,
+                item: selected,
+                id: selected?.id,
                 controller: controller,
                 descriptor: descriptor,
-                clearBinding: { if item.wrappedValue != nil { item.wrappedValue = nil } },
+                clearBinding: { if item.wrappedValue?.id == selected?.id { item.wrappedValue = nil } },
                 build: content,
             )
+        )
+    }
+
+    public func overlay<Enum: Sendable, Case: Identifiable & Sendable, Card: View>(
+        item: Binding<Enum?>,
+        case casePath: CaseKeyPath<Enum, Case>,
+        in controller: OverlayController? = nil,
+        descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
+        @ContentBuilder content: @escaping @MainActor (Case) -> Card,
+    ) -> some View {
+        let path = AnyCasePath(casePath)
+        return overlay(
+            item: Binding(
+                get: { item.wrappedValue.flatMap(path.extract(from:)) },
+                set: { value in
+                    switch value {
+                        case let unwrapped?:
+                            item.wrappedValue = path.embed(unwrapped)
+                        case nil where item.wrappedValue.flatMap(path.extract(from:)) != nil:
+                            item.wrappedValue = nil
+                        case nil:
+                            break
+                    }
+                },
+            ),
+            in: controller,
+            descriptor: descriptor,
+            content: content,
         )
     }
 
@@ -452,22 +477,6 @@ extension View {
             )
         )
     }
-
-    public func infoPopover<Details: View>(
-        _ label: LocalizedStringResource? = nil,
-        placement: Edge = .bottom,
-        dwell: HoverDwell = .asymmetric,
-        @ContentBuilder details: @escaping @MainActor () -> Details,
-    ) -> some View {
-        modifier(
-            InfoPopoverModifier(
-                label: label ?? LocalizedStringResource("More information", bundle: .module),
-                placement: placement,
-                dwell: dwell,
-                details: details,
-            )
-        )
-    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -475,7 +484,6 @@ extension View {
 @MainActor
 public struct OverlayCanvas<Content: View>: View {
     @Environment(\.overlayHostScopeActive) private var hasParentScope
-    @State private var localController = OverlayController()
     private let controller: OverlayController?
     private let content: Content
 
@@ -485,12 +493,25 @@ public struct OverlayCanvas<Content: View>: View {
     }
 
     public var body: some View {
-        if hasParentScope, controller == nil {
-            content
-        } else {
-            MountedOverlayCanvas(controller: controller ?? localController, content: content)
-                .overlayHostScope()
+        switch (controller, hasParentScope) {
+            case (let controller?, _):
+                MountedOverlayCanvas(controller: controller, content: content)
+                    .overlayHostScope()
+            case (nil, true):
+                content
+            case (nil, false):
+                OwnedOverlayCanvas(content: content)
         }
+    }
+}
+
+private struct OwnedOverlayCanvas<Content: View>: View {
+    @State private var controller = OverlayController()
+    let content: Content
+
+    var body: some View {
+        MountedOverlayCanvas(controller: controller, content: content)
+            .overlayHostScope()
     }
 }
 
@@ -579,22 +600,23 @@ private struct OverlayBandStack: View {
         let backdrop = controller.backdropState
         ZStack {
             ForEach(OverlayBand.allCases, id: \.self) { band in
-                if band == .backdrop {
-                    OverlayBackdropHandoff(
-                        controller: controller,
-                        mountID: mountID,
-                        owner: backdrop.owner,
-                        disablesAnimations: backdrop.disablesAnimations,
-                    )
-                } else {
-                    OverlayBandLayer(
-                        controller: controller,
-                        band: band,
-                        mountID: mountID,
-                        modalID: modalID,
-                        focusMode: focusMode,
-                        focusStack: focusStack,
-                    )
+                switch band {
+                    case .backdrop:
+                        OverlayBackdropHandoff(
+                            controller: controller,
+                            mountID: mountID,
+                            owner: backdrop.owner,
+                            disablesAnimations: backdrop.disablesAnimations,
+                        )
+                    case .background, .floating, .modal, .popover, .toast, .hud, .tooltip, .notch:
+                        OverlayBandLayer(
+                            controller: controller,
+                            band: band,
+                            mountID: mountID,
+                            modalID: modalID,
+                            focusMode: focusMode,
+                            focusStack: focusStack,
+                        )
                 }
             }
         }
@@ -612,21 +634,25 @@ private struct OverlayBackdropHandoff: View {
 
     var body: some View {
         let backdropConfig: (backdrop: OverlayBackdrop, dismissOnTap: Bool)? =
-            if let owner, case .modal(let backdrop, let dismissOnBackdrop) = owner.interaction {
-                (backdrop, dismissOnBackdrop)
-            } else {
-                nil
+            owner.flatMap { active in
+                switch active.interaction {
+                    case .modal(let backdrop, let dismissOnBackdrop): (backdrop, dismissOnBackdrop)
+                    case .nonmodal, .passive: nil
+                }
             }
         let resolvedAnimation =
             disablesAnimations
             ? nil
-            : motionPolicy.resolve(backdropConfig?.backdrop.animation, fallback: backdropConfig?.backdrop.motionFallback ?? .fade)
+            : motionPolicy.resolve(
+                backdropConfig?.backdrop.animation.resolve(using: theme.motion),
+                fallback: backdropConfig?.backdrop.motionFallback ?? .fade,
+                reducedAnimation: theme.motion.reducedCrossfadeAnimation,
+            )
 
         ZStack {
             if let config = backdropConfig?.backdrop {
                 backdropFill(config)
                     .ignoresSafeArea()
-                    .blendMode(.plusLighter)
                     .transition(.opacity)
                     .contentShape(.rect)
                     .onTapGesture {
@@ -647,13 +673,12 @@ private struct OverlayBackdropHandoff: View {
         }
     }
 
-    @ViewBuilder
+    @ContentBuilder
     private func backdropFill(_ backdrop: OverlayBackdrop) -> some View {
         let base = Rectangle().fill(theme.colors[backdrop.role].opacity(backdrop.elevation.spec.opacity))
-        if let material = backdrop.material {
-            base.surface(material.surfaceTier, in: Rectangle())
-        } else {
-            base
+        switch backdrop.material {
+            case let material?: base.surface(material.surfaceTier, in: Rectangle())
+            case nil: base
         }
     }
 }
@@ -719,24 +744,25 @@ private struct OverlayCard: View {
         let exposed = controller.isWindowActive && appearedContent != nil && slotState.phase.isLive && slotState.isInstalled && !blocked
         let interactive = exposed && entry.interaction.acceptsInput
         let activation = controller.activationID
-        let focus: OverlayCardFocus? =
-            if interactive, isModal, focusMode != .inactive, let activation {
-                OverlayCardFocus(activation: activation, mode: focusMode)
-            } else {
-                nil
-            }
+        let focus =
+            interactive && isModal && focusMode != .inactive
+            ? activation.map { OverlayCardFocus(activation: $0, mode: focusMode) }
+            : nil
         let completedEntrance: UUID? =
-            if slotState.isInstalled, case .shown(let id) = visibility, appearedContent == id { id } else { nil }
+            switch (slotState.isInstalled, visibility) {
+                case (true, .shown(let id)) where appearedContent == id: id
+                default: nil
+            }
         let phase: OverlayCardPhase =
             switch (slotState.phase, activation) {
-                case (.presenting, let activation?): .entering(activation: activation, revision: slotState.refreshRevision)
-                case (.presented, let activation?), (.awaitingCloseVeto, let activation?): .restoring(activation: activation, revision: slotState.refreshRevision)
+                case (.presenting, let activation?): .entering(activation: activation)
+                case (.presented, let activation?), (.awaitingCloseVeto, let activation?): .restoring(activation: activation)
                 case (.dismissing, _): .leaving
                 case (.queued, _), (.presenting, nil), (.presented, nil), (.awaitingCloseVeto, nil), (.finished, _): .waiting
             }
         let disablesAnimations =
             switch phase {
-                case .entering: slotState.entranceDisablesAnimations
+                case .entering: false
                 case .leaving: slotState.exitDisablesAnimations
                 case .waiting, .restoring: true
             }
@@ -756,7 +782,7 @@ private struct OverlayCard: View {
                     .onDisappear {
                         if appearedID == contentID { appearedID = nil }
                     }
-                    .onAdmittedHover { hovered = $0 }
+                    .onHoverIntent { hovered = $0 }
                     .onGeometryChange(for: CGSize.self) { proxy in
                         OverlayCanvasClip.clamp(proxy.size)
                     } action: { size in
@@ -776,7 +802,7 @@ private struct OverlayCard: View {
         .allowsHitTesting(interactive)
         .accessibilityHidden(!exposed)
         .onChange(of: phase, initial: true) { _, nextPhase in
-            let animation = animated ? MotionScale.standard.animation(for: .snappy, policy: motionPolicy) : nil
+            let animation = animated ? theme.motion.animation(for: .snappy, policy: motionPolicy) : nil
             var transaction = Transaction(animation: animation)
             transaction.disablesAnimations = disablesAnimations || motionPolicy == .disabled
             let nextVisibility: OverlayCardVisibility
@@ -789,15 +815,16 @@ private struct OverlayCard: View {
                         if appearedID == id { controller.install(entry, mountID: mountID) }
                         return
                     }
-                    guard controller.prepare(entry, mountID: mountID) else { return }
+                    guard controller.canInstall(entry, mountID: mountID) else { return }
                     let id = UUID()
-                    if case .entering = nextPhase {
-                        nextVisibility = .entering(id)
-                        transaction.addAnimationCompletion(criteria: .removed) {
-                            if visibility == .entering(id) { visibility = .shown(id) }
-                        }
-                    } else {
-                        nextVisibility = .shown(id)
+                    switch nextPhase {
+                        case .entering:
+                            nextVisibility = .entering(id)
+                            transaction.addAnimationCompletion(criteria: .removed) {
+                                if visibility == .entering(id) { visibility = .shown(id) }
+                            }
+                        case .restoring, .waiting, .leaving:
+                            nextVisibility = .shown(id)
                     }
                 case .leaving:
                     nextVisibility = .hidden
@@ -843,13 +870,13 @@ private struct OverlayCard: View {
         .layoutValue(key: OverlayCardPosition.self, value: OverlayCardPosition(id: entry.id, slot: slotID, isDeparting: phase == .leaving))
     }
 
-    @ViewBuilder
+    @ContentBuilder
     private func cardContent(isModal: Bool, interactive: Bool) -> some View {
         entry.renderedContent
             .overlay(alignment: .bottom) {
                 if entry.context.isEscapeArmed {
                     Text("Press Escape again to dismiss", bundle: .module)
-                        .font(.caption)
+                        .font(theme.typography.caption)
                         .padding(.horizontal, theme.spacing.sm)
                         .padding(.vertical, theme.spacing.xs)
                         .surface(.panel, in: Capsule())
@@ -884,10 +911,9 @@ private struct OverlayCard: View {
             .focused($keyboardFocus)
             .accessibilityAction(.escape) {
                 guard entry.interaction.acceptsInput, entry.allowsInteractiveDismissal else { return }
-                if controller.topEntryID == entry.id {
-                    controller.handleEscape(mountID: mountID)
-                } else {
-                    controller.exit(entry, mountID: mountID, reason: .escape)
+                switch controller.topEntryID == entry.id {
+                    case true: controller.handleEscape(mountID: mountID)
+                    case false: controller.exit(entry, mountID: mountID, reason: .escape)
                 }
             }
     }
@@ -1129,26 +1155,27 @@ private struct OverlayBindingModifier<Item: Sendable, ID: Hashable, Card: View>:
 }
 
 private struct TooltipPanelCard: View {
-    @Environment(\.theme) private var theme
     let text: LocalizedStringResource
     let shortcut: String?
+    let theme: Theme
 
     var body: some View {
         HStack(spacing: theme.spacing.sm) {
             Text(text)
-                .font(.callout)
+                .font(theme.typography.callout)
             if let shortcut, !shortcut.isEmpty {
                 Text(shortcut)
-                    .font(.caption.monospaced())
+                    .font(theme.typography.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, theme.spacing.sm)
                     .padding(.vertical, theme.spacing.xxs)
-                    .surface(.selection(strength: .highlight), in: RoundedRectangle(cornerRadius: theme.radii.control))
+                    .surface(.selection(strength: .highlight), in: theme.radii.concentricShape(tier: .control))
             }
         }
         .padding(.horizontal, theme.spacing.md)
         .padding(.vertical, theme.spacing.sm)
-        .surface(.panel, in: RoundedRectangle(cornerRadius: theme.radii.card))
+        .surface(.panel, in: theme.radii.concentricShape(tier: .card))
+        .theme(theme)
     }
 }
 
@@ -1202,6 +1229,8 @@ private struct TooltipAnchorProbe: NSViewRepresentable {
 private struct SurfaceTooltipModifier: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.renderActivity) private var renderActivity
+    @Environment(\.theme) private var theme
+    @Environment(OverlayController.self) private var controller: OverlayController?
     @State private var session = TooltipPanelSession()
 
     let text: LocalizedStringResource
@@ -1220,76 +1249,27 @@ private struct SurfaceTooltipModifier: ViewModifier {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .onAdmittedHover(dwell: dwell) { admitted in
-                session.setAdmitted(
-                    admitted && canShow,
+            .onHoverIntent(dwell: dwell) { engaged in
+                session.setEngaged(
+                    engaged && canShow,
+                    controller: controller,
                     text: text,
                     shortcut: shortcut,
                     edge: placement,
+                    theme: theme,
                     clock: clock,
                 )
             }
+            .onWindowEvent(onWindowChange: { _ in session.dismiss() }) { event, _ in
+                switch event {
+                    case .moved, .resized, .resignedKey, .willClose: session.dismiss()
+                    default: break
+                }
+            }
+            .onChange(of: controller.map(ObjectIdentifier.init)) { _, _ in session.dismiss() }
             .onChange(of: canShow) { _, allowed in
                 if !allowed { session.dismiss() }
             }
             .onDisappear { session.dismiss() }
-    }
-}
-
-private struct InfoPopoverModifier<Details: View>: ViewModifier {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.appearsActive) private var appearsActive
-    @Environment(\.theme) private var theme
-    @State private var isHovered = false
-    @State private var isExpanded = false
-
-    let label: LocalizedStringResource
-    let placement: Edge
-    let dwell: HoverDwell
-    let details: @MainActor () -> Details
-
-    func body(content: Content) -> some View {
-        let presented = Binding(
-            get: { isEnabled && (isExpanded || (isHovered && appearsActive)) },
-            set: { next in
-                if !next {
-                    isExpanded = false
-                    isHovered = false
-                }
-            },
-        )
-        HStack(spacing: theme.spacing.sm) {
-            content
-            Button {
-                isExpanded.toggle()
-            } label: {
-                Label {
-                    Text(label)
-                } icon: {
-                    Image(systemName: "info.circle")
-                }
-                .labelStyle(.iconOnly)
-            }
-            .buttonStyle(.borderless)
-            .onAdmittedHover(dwell: dwell) { admitted in
-                isHovered = admitted
-            }
-            .popover(isPresented: presented, arrowEdge: placement) {
-                details()
-                    .padding()
-                    .allowsHitTesting(isExpanded)
-                    .accessibilityHidden(!isExpanded)
-            }
-        }
-        .onChange(of: isEnabled) { _, enabled in
-            if !enabled {
-                isExpanded = false
-                isHovered = false
-            }
-        }
-        .onDisappear {
-            isExpanded = false
-            isHovered = false
-        }
     }
 }

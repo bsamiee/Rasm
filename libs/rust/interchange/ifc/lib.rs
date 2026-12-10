@@ -359,7 +359,7 @@ impl Model {
 
     #[must_use]
     pub fn occurrences(&self, path: &Path) -> Vec<Path> {
-        let Some(holders) = self.holders.get(path) else { return Vec::from([path.clone()]) };
+        let Some(holders) = self.holders.get(path) else { return descend(&self.heads, path).map(|_| path.clone()).into_iter().collect() };
         let reachable = reached(holders.iter().rev().map(|(name, holder)| holder.children[name].as_ref()), ptr::from_ref, |node: &Composed| {
             self.holders.get(&node.path).into_iter().flatten().rev().filter(move |(name, holder)| ptr::eq(holder.children[name].as_ref(), node)).map(|(_, holder)| holder.as_ref())
         })
@@ -387,6 +387,8 @@ pub enum Refusal {
     Scheme,
     #[display("integrity mismatch")]
     Integrity,
+    #[display("cyclic import dependency")]
+    Cycle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
@@ -448,9 +450,6 @@ pub enum IfcError {
     Vertices { node: Path, count: usize, source: TryFromIntError },
     #[error("{path} holds conflicting opinions on {opinion}")]
     Conflict { path: Path, opinion: composition::Subject },
-    #[cfg(feature = "bcf")]
-    #[error("{node} is named by no GUID")]
-    Guid { node: Path, source: rasm_bcf::BcfError },
     #[cfg(feature = "geometry")]
     #[error("{node} holds no triangle mesh")]
     Mesh { node: Path, source: parry3d_f64::shape::TriMeshBuilderError },

@@ -80,7 +80,7 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
             )
             for vowel in script.vowels
         )
-        marks = tuple((glyph.name.codes[:1], paths.Box.of(rect).width) for glyph in source.by_role(Mark) if (rect := source.bounds(glyph.name.text)) is not None)
+        marks = tuple((glyph.name.codes[:1], paths.Box(*rect).width) for glyph in source.by_role(Mark) if (rect := source.bounds(glyph.name.text)) is not None)
         widths = {
             "": self.wide * max((width for codes, width in marks for code in codes if code in script.recipes), default=stem.width),
             "wide": max((width for _, width in marks), default=stem.width),
@@ -237,7 +237,7 @@ def _anchored(above: float, below: float, stack: float, widths: Mapping[str, flo
                     arm.grown(-stem.width / 2)
                     for foot in (stem.ymin + 0.8 * stem.height,)
                     if foot < box.ymax
-                    for piece in paths.pieces(paths.offset(paths.strip(glyph.contours, foot, box.ymax, axis="y"), stem.width / 2))
+                    for piece in paths.pieces(paths.offset(paths.strip(glyph.contours, foot, box.ymax, axis=1), stem.width / 2))
                     if (arm := paths.bounds(piece))
                 ),
                 key=lambda arm: -arm.xmax,

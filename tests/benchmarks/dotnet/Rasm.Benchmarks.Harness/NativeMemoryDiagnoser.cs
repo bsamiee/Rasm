@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Analysers;
@@ -17,7 +19,7 @@ namespace Rasm.Benchmarks.Harness;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record NativeMemoryReading(long DeltaBytes, long PeakFootprintBytes);
+internal sealed record NativeMemoryReading(long DeltaBytes, long PeakFootprintBytes, long? IntervalPeakBytes);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -25,10 +27,12 @@ public sealed class NativeMemoryDiagnoser : IInProcessDiagnoser {
 
     // --- [CONSTANTS]
 
+    public const string StableFootprint = nameof(StableFootprint);
     public static NativeMemoryDiagnoser Default { get; } = new();
 
-    private static readonly IMetricDescriptor s_deltaBytes = new NativeMetricDescriptor("NativeFootprintDeltaBytes", "Native Delta", "Net physical footprint change across actual run (bytes)", "N0", UnitType.Size, "B", priority: 1);
-    private static readonly IMetricDescriptor s_peakBytes = new NativeMetricDescriptor("NativePeakFootprintBytes", "Native Peak", "Peak lifetime physical memory footprint (bytes)", "N0", UnitType.Size, "B", priority: 2);
+    private static readonly IMetricDescriptor s_deltaBytes = new NativeMetricDescriptor("NativeFootprintDeltaBytes", "Native Delta", "Estimated footprint change across actual run, less managed committed heap growth (bytes)", "N0", UnitType.Size, "B", priority: 1);
+    private static readonly IMetricDescriptor s_peakBytes = new NativeMetricDescriptor("NativePeakFootprintBytes", "Native Peak", "Peak lifetime process footprint on macOS or peak working set on other hosts (bytes)", "N0", UnitType.Size, "B", priority: 2);
+    private static readonly IMetricDescriptor s_intervalPeakBytes = new NativeMetricDescriptor("NativeIntervalPeakBytes", "Interval Peak", "Process footprint peak over the macOS kernel accounting interval (bytes)", "N0", UnitType.Size, "B", priority: 3);
 
     private readonly ConcurrentDictionary<BenchmarkCase, NativeMemoryReading> _readings = [];
 
@@ -53,23 +57,23 @@ public sealed class NativeMemoryDiagnoser : IInProcessDiagnoser {
             ? [
                 new Metric(s_deltaBytes, reading.DeltaBytes),
                 new Metric(s_peakBytes, reading.PeakFootprintBytes),
+                .. reading.IntervalPeakBytes is { } interval ? new[] { new Metric(s_intervalPeakBytes, interval) } : [],
             ]
             : [];
 
     // --- [IN_PROCESS]
 
     public InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) =>
-        new(typeof(NativeMemoryDiagnoserHandler), serializedConfig: null);
+        new(typeof(NativeMemoryDiagnoserHandler), benchmarkCase.Descriptor.HasCategory(StableFootprint) ? StableFootprint : null);
 
-    public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults) {
-        if (serializedResults.Split('|') is not [var deltaText, var peakText])
-            return;
-        if (!long.TryParse(deltaText, CultureInfo.InvariantCulture, out long delta)
-            || !long.TryParse(peakText, CultureInfo.InvariantCulture, out long peak)) {
-            return;
-        }
-        _readings[benchmarkCase] = new NativeMemoryReading(delta, peak);
-    }
+    public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults) =>
+        _readings[benchmarkCase] = serializedResults.Split('|') switch {
+            [var deltaText, var peakText, var intervalText] => new NativeMemoryReading(
+                long.Parse(deltaText, CultureInfo.InvariantCulture),
+                long.Parse(peakText, CultureInfo.InvariantCulture),
+                intervalText.Length is 0 ? null : long.Parse(intervalText, CultureInfo.InvariantCulture)),
+            _ => throw new InvalidDataException("Invalid native footprint diagnoser result."),
+        };
 
     private sealed class NativeMetricDescriptor(string id, string displayName, string legend, string numberFormat, UnitType unitType, string unitLabel, int priority) : IMetricDescriptor {
         public string Id => id;
@@ -85,13 +89,13 @@ public sealed class NativeMemoryDiagnoser : IInProcessDiagnoser {
 }
 
 public sealed partial class NativeMemoryDiagnoserHandler : IInProcessDiagnoserHandler {
-    private const int RusageInfoV4 = 4;
+    private const int RusageInfoV6 = 6;
 
-    private long _beforeFootprint;
-    private long _afterFootprint;
-    private long _peakFootprint;
+    private (long Footprint, long CommittedHeap) _before;
+    private NativeMemoryReading _reading = new(0L, 0L, IntervalPeakBytes: null);
+    private bool _requireStableFootprint;
 
-    public void Initialize(string? serializedConfig) { }
+    public void Initialize(string? serializedConfig) => _requireStableFootprint = serializedConfig is NativeMemoryDiagnoser.StableFootprint;
 
     public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) {
         _ = signal switch {
@@ -103,43 +107,51 @@ public sealed partial class NativeMemoryDiagnoserHandler : IInProcessDiagnoserHa
     }
 
     private Unit RecordBefore() {
-        (_beforeFootprint, _) = SampleFootprint();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
+        _before = (SampleFootprint().CurrentBytes, GC.GetGCMemoryInfo().TotalCommittedBytes);
         return unit;
     }
 
     private Unit RecordAfter() {
-        (_afterFootprint, _peakFootprint) = SampleFootprint();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
+        (long current, long peak, long? intervalPeak) = SampleFootprint();
+        long heapDelta = GC.GetGCMemoryInfo().TotalCommittedBytes - _before.CommittedHeap;
+        _reading = new NativeMemoryReading(current - _before.Footprint - heapDelta, peak, intervalPeak);
+        DigestValidator.Require("NativeFootprint.Stable", !_requireStableFootprint || _reading.DeltaBytes <= 0L);
         return unit;
     }
 
     public string SerializeResults() =>
-        string.Create(CultureInfo.InvariantCulture, $"{_afterFootprint - _beforeFootprint}|{_peakFootprint}");
+        string.Create(CultureInfo.InvariantCulture, $"{_reading.DeltaBytes}|{_reading.PeakFootprintBytes}|{_reading.IntervalPeakBytes}");
 
-    internal static (long CurrentBytes, long PeakBytes) SampleFootprint() =>
-        OperatingSystem.IsMacOS() ? SampleDarwinFootprint() : SampleManagedFallback();
+    private static (long CurrentBytes, long PeakBytes, long? IntervalPeakBytes) SampleFootprint() =>
+        OperatingSystem.IsMacOS() ? SampleDarwinFootprint() : SampleWorkingSet();
 
-    private static (long CurrentBytes, long PeakBytes) SampleManagedFallback() {
-        long committed = GC.GetGCMemoryInfo().TotalCommittedBytes;
-        return (committed, committed);
+    private static (long CurrentBytes, long PeakBytes, long? IntervalPeakBytes) SampleWorkingSet() {
+        using Process process = Process.GetCurrentProcess();
+        return (process.WorkingSet64, process.PeakWorkingSet64, null);
     }
 
-    private static (long CurrentBytes, long PeakBytes) SampleDarwinFootprint() {
-        int result = ProcPidRusage(Environment.ProcessId, RusageInfoV4, out RusageInfoV4Layout info);
+    private static (long CurrentBytes, long PeakBytes, long? IntervalPeakBytes) SampleDarwinFootprint() {
+        int result = ProcPidRusage(Environment.ProcessId, RusageInfoV6, out RusageInfoV6Layout info);
         return result is 0
-            ? ((long)info.PhysFootprint, (long)info.LifetimeMaxPhysFootprint)
-            : SampleManagedFallback();
+            ? ((long)info.PhysFootprint, (long)info.LifetimeMaxPhysFootprint, (long)info.IntervalMaxPhysFootprint)
+            : throw new Win32Exception(Marshal.GetLastPInvokeError(), "proc_pid_rusage(RUSAGE_INFO_V6) failed.");
     }
 
-    [LibraryImport("libSystem.B.dylib", EntryPoint = "proc_pid_rusage")]
+    [LibraryImport("libSystem.B.dylib", EntryPoint = "proc_pid_rusage", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static partial int ProcPidRusage(int pid, int flavor, out RusageInfoV4Layout buffer);
+    private static partial int ProcPidRusage(int pid, int flavor, out RusageInfoV6Layout buffer);
 
-    [StructLayout(LayoutKind.Explicit, Size = 296)]
-    private readonly struct RusageInfoV4Layout {
+    [StructLayout(LayoutKind.Explicit, Size = 464)]
+    private readonly struct RusageInfoV6Layout {
         [FieldOffset(72)]
         public readonly ulong PhysFootprint;
 
-        [FieldOffset(152)]
+        [FieldOffset(240)]
         public readonly ulong LifetimeMaxPhysFootprint;
+
+        [FieldOffset(280)]
+        public readonly ulong IntervalMaxPhysFootprint;
     }
 }

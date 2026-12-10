@@ -36,9 +36,6 @@ impl GraphModel {
         };
         let mut adj: BTreeMap<usize, Vec<usize>> = self.nodes.iter().map(|&node| (node, Vec::new())).collect();
         self.edges.values().filter(|&&(_, target)| !replaced_targets.contains(&target)).for_each(|&(source, target)| adj.entry(source).or_default().push(target));
-        if proposed.iter().any(|&(source, target)| source == target) {
-            return true;
-        }
         for &(source, target) in proposed {
             adj.entry(source).or_default().push(target);
         }
@@ -84,9 +81,8 @@ impl ReferenceStateMachine for ModelRef {
 
     fn transitions(state: &Self::State) -> BoxedStrategy<Self::Transition> {
         let base_id = state.next_id;
-        let connect_step = (proptest::collection::vec((0_usize..6, 0_usize..6), 1..=3), proptest::bool::ANY).prop_map(move |(pairs, replace)| Step::Connect {
-            edges: pairs.into_iter().enumerate().map(|(offset, (source, target))| (source, target, base_id + u32::try_from(offset).unwrap_or(0))).collect(),
-            inputs: if replace { Inputs::Replace } else { Inputs::Extend },
+        let connect_step = (proptest::collection::vec((0_usize..6, 0_usize..6), 1..=3), proptest::sample::select(vec![Inputs::Extend, Inputs::Replace])).prop_map(move |(pairs, inputs)| {
+            Step::Connect { edges: pairs.into_iter().enumerate().map(|(offset, (source, target))| (source, target, base_id + u32::try_from(offset).unwrap_or(0))).collect(), inputs }
         });
         let disconnect_step = (0_usize..8).prop_map(Step::Disconnect);
         let remove_step = (0_usize..6).prop_map(Step::Remove);
@@ -96,16 +92,14 @@ impl ReferenceStateMachine for ModelRef {
     fn apply(mut state: Self::State, transition: &Self::Transition) -> Self::State {
         match transition {
             Step::Connect { edges, inputs } => state.apply_connect(edges, *inputs),
-            Step::Disconnect(index) => {
+            Step::Disconnect(index) =>
                 if let Some(&key) = state.edges.keys().nth(*index) {
                     state.edges.remove(&key);
-                }
-            }
-            Step::Remove(node) => {
+                },
+            Step::Remove(node) =>
                 if state.nodes.remove(node) {
                     state.edges.retain(|_, &mut (source, target)| source != *node && target != *node);
-                }
-            }
+                },
         }
         state
     }
@@ -123,12 +117,13 @@ impl LiveGraph {
     fn apply_connect(&mut self, edges: Vec<(usize, usize, u32)>, inputs: Inputs) {
         let before_edges = self.snapshot_edges();
         let batch = edges.iter().map(|&(source, target, id)| (self.handles[source], self.handles[target], id));
-        if let Ok(connected) = connect(&mut self.eval, batch, inputs) {
-            let replaced_ids: BTreeSet<u32> = connected.replaced.into_iter().map(|(_, _, id)| id).collect();
-            self.edge_ids.retain(|id, _| !replaced_ids.contains(id));
-            self.edge_ids.extend(edges.into_iter().zip(connected.added).map(|((_, _, id), edge_index)| (id, edge_index)));
-        } else {
-            assert_eq!(self.snapshot_edges(), before_edges, "failed connect rolls back completely");
+        match connect(&mut self.eval, batch, inputs) {
+            Ok(connected) => {
+                let replaced_ids: BTreeSet<u32> = connected.replaced.into_iter().map(|(_, _, id)| id).collect();
+                self.edge_ids.retain(|id, _| !replaced_ids.contains(id));
+                self.edge_ids.extend(edges.into_iter().zip(connected.added).map(|((_, _, id), edge_index)| (id, edge_index)));
+            }
+            Err(_) => assert_eq!(self.snapshot_edges(), before_edges, "failed connect rolls back completely"),
         }
     }
 }
@@ -150,19 +145,17 @@ impl StateMachineTest for GraphHarness {
     fn apply(mut state: Self::SystemUnderTest, _: &GraphModel, transition: Step) -> Self::SystemUnderTest {
         match transition {
             Step::Connect { edges, inputs } => state.apply_connect(edges, inputs),
-            Step::Disconnect(index) => {
+            Step::Disconnect(index) =>
                 if let Some((&id, &edge_index)) = state.edge_ids.iter().nth(index) {
                     let removed = disconnect(&mut state.eval, [edge_index]);
                     assert_eq!(removed.len(), 1, "existing edge disconnects once");
                     state.edge_ids.remove(&id);
-                }
-            }
-            Step::Remove(node) => {
+                },
+            Step::Remove(node) =>
                 if let Some((_, incident)) = remove(&mut state.eval, state.handles[node]) {
                     let removed_ids: BTreeSet<u32> = incident.into_iter().map(|(_, _, id)| id).collect();
                     state.edge_ids.retain(|id, _| !removed_ids.contains(id));
-                }
-            }
+                },
         }
         state
     }

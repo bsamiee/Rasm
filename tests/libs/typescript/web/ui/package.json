@@ -1,0 +1,17 @@
+{
+    "name": "@rasm/test-web-ui",
+    "private": true,
+    "description": "@rasm/web-ui suites for theme derivation, accessible composition, selection, navigation and overlays",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/color": "workspace:*",
+        "@rasm/iconography": "workspace:*",
+        "@rasm/typography": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "postcss": "catalog:",
+        "vitest": "catalog:"
+    }
+}

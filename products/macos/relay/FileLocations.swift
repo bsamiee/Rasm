@@ -1,8 +1,8 @@
-import Applications
-import Files
-import Foundation
-import Subprocess
-import System
+internal import Applications
+internal import Files
+internal import Foundation
+internal import Subprocess
+internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,8 +37,10 @@ nonisolated extension URL {
         do { return try self.ifPresent { try Data(contentsOf: self) } } catch { throw AccountError(subject: lastPathComponent, reason: .filesystem(error as NSError)) }
     }
 
-    func createDirectory() throws(AccountError) {
-        do { try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true) } catch { throw AccountError(subject: lastPathComponent, reason: .filesystem(error as NSError)) }
+    func createDirectory(permissions: FilePermissions? = nil) throws(AccountError) {
+        do {
+            try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true, attributes: permissions.map { permissions in [.posixPermissions: Int(permissions.rawValue)] })
+        } catch { throw AccountError(subject: lastPathComponent, reason: .filesystem(error as NSError)) }
     }
 
     func remove() throws(AccountError) {
@@ -52,10 +54,11 @@ nonisolated extension Data {
     }
 
     func writeAtomically(to file: URL, permissions: FilePermissions) throws(AccountError) {
-        try file.deletingLastPathComponent().createDirectory()
-        let document = FileWrapper(regularFileWithContents: self)
-        document.fileAttributes[FileAttributeKey.posixPermissions.rawValue] = Int(permissions.rawValue)
-        do { try document.write(to: file, options: .atomic, originalContentsURL: nil) } catch { throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError)) }
+        do throws(FileError) {
+            try file.writeAtomically(self, permissions: permissions)
+        } catch {
+            throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError))
+        }
     }
 }
 

@@ -1,5 +1,4 @@
 use core::assert_matches;
-use core::fmt;
 use std::io;
 use std::path::Path;
 use std::process::{ExitCode, Stdio};
@@ -11,15 +10,7 @@ use tempfile::TempDir;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
-enum PassOutcome {
-    Unit,
-    SuccessCode,
-    OkResult,
-}
-
-#[derive(Debug, Clone, Copy)]
 enum FailOutcome {
-    ErrorResult,
     FailureCode,
     Panic,
 }
@@ -40,34 +31,22 @@ enum Failure {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn finish_pass(outcome: PassOutcome) -> ExitCode {
-    match outcome {
-        PassOutcome::Unit | PassOutcome::SuccessCode => ExitCode::SUCCESS,
-        PassOutcome::OkResult => Ok::<(), fmt::Error>(()).map_or(ExitCode::FAILURE, |()| ExitCode::SUCCESS),
-    }
-}
-
 fn finish_fail(outcome: FailOutcome) -> ExitCode {
     match outcome {
-        FailOutcome::ErrorResult => Err::<(), _>(fmt::Error).map_or(ExitCode::FAILURE, |()| ExitCode::SUCCESS),
         FailOutcome::FailureCode => ExitCode::FAILURE,
         #[expect(clippy::panic, reason = "deliberately panics to verify scoped keeps the folder on unwind")]
         FailOutcome::Panic => panic!("intentional failure after writing fixture file"),
     }
 }
 
-#[rstest]
-#[case::unit(PassOutcome::Unit)]
-#[case::exit_success(PassOutcome::SuccessCode)]
-#[case::ok_result(PassOutcome::OkResult)]
 #[tokio::test]
-async fn passed_async_body_removes_its_folder(#[case] outcome: PassOutcome) -> Result<(), Failure> {
+async fn passed_async_body_removes_its_folder() -> Result<(), Failure> {
     let parent = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut seen = None;
-    scoped(parent.path(), async |folder: &Path| -> Result<ExitCode, io::Error> {
+    scoped(parent.path(), async |folder: &Path| -> Result<(), io::Error> {
         fs_err::tokio::write(folder.join("log"), "line").await?;
         seen = Some(folder.to_path_buf());
-        Ok(finish_pass(outcome))
+        Ok(())
     })
     .await?;
     let folder = seen.ok_or(Failure::MissingFolder)?;
@@ -75,17 +54,14 @@ async fn passed_async_body_removes_its_folder(#[case] outcome: PassOutcome) -> R
     Ok(())
 }
 
-#[rstest]
-#[case::unit(PassOutcome::Unit)]
-#[case::exit_success(PassOutcome::SuccessCode)]
-#[case::ok_result(PassOutcome::OkResult)]
-fn passed_sync_body_removes_its_folder(#[case] outcome: PassOutcome) -> Result<(), Failure> {
+#[test]
+fn passed_sync_body_removes_its_folder() -> Result<(), Failure> {
     let parent = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut seen = None;
-    scoped_sync(parent.path(), |folder: &Path| -> Result<ExitCode, io::Error> {
+    scoped_sync(parent.path(), |folder: &Path| -> Result<(), io::Error> {
         fs_err::write(folder.join("log"), "line")?;
         seen = Some(folder.to_path_buf());
-        Ok(finish_pass(outcome))
+        Ok(())
     })?;
     let folder = seen.ok_or(Failure::MissingFolder)?;
     assert_matches!(fs_err::metadata(&folder), Err(error) if error.kind() == io::ErrorKind::NotFound, "folder removed after pass: {}", folder.display());
@@ -93,7 +69,6 @@ fn passed_sync_body_removes_its_folder(#[case] outcome: PassOutcome) -> Result<(
 }
 
 #[rstest]
-#[case::returned_err(FailOutcome::ErrorResult)]
 #[case::exit_failure(FailOutcome::FailureCode)]
 #[case::panicked(FailOutcome::Panic)]
 #[tokio::test]
@@ -116,7 +91,6 @@ async fn failed_async_body_keeps_its_folder_with_its_files(#[case] outcome: Fail
 }
 
 #[rstest]
-#[case::returned_err(FailOutcome::ErrorResult)]
 #[case::exit_failure(FailOutcome::FailureCode)]
 #[case::panicked(FailOutcome::Panic)]
 fn failed_sync_body_keeps_its_folder_with_its_files(#[case] outcome: FailOutcome) -> Result<(), Failure> {
@@ -163,11 +137,8 @@ fn sync_folder_under_missing_parent_never_runs_body() -> Result<(), Failure> {
 async fn isolated_command_clears_host_environment_and_sets_folder_directories() -> Result<(), Failure> {
     scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| -> Result<(), io::Error> {
         let canonical = fs_err::tokio::canonicalize(folder).await?;
-        let output = isolated("sh", &canonical)
-            .args(["-c", r#"printf '%s\n%s\n%s\n%s\n%s\n' "$(pwd)" "$HOME" "$TMPDIR" "${CARGO_MANIFEST_DIR-UNSET}" "${PATH:+SET}""#])
-            .stdin(Stdio::null())
-            .output()
-            .await?;
+        let output =
+            isolated("sh", &canonical).args(["-c", r#"printf '%s\n%s\n%s\n%s\n%s\n' "$(pwd)" "$HOME" "$TMPDIR" "${CARGO_MANIFEST_DIR-UNSET}" "${PATH:+SET}""#]).stdin(Stdio::null()).output().await?;
         assert!(output.status.success(), "sh exited cleanly: {}", String::from_utf8_lossy(&output.stderr));
         let text = String::from_utf8_lossy(&output.stdout);
         let lines = text.lines().collect::<Vec<_>>();

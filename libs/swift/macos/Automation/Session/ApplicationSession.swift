@@ -162,7 +162,7 @@ package actor ApplicationSession {
     var arrangementWindows: [CGWindowID: AXUIElement] = [:]
     var mode: ObservationMode = .passive
     var assistance: Assistance = .undecided
-    var observations: [NSKeyValueObservation] = []
+    var observations: [NotificationCenter.ObservationToken] = []
     var answered: Set<NSAccessibility.Notification> = []
     var supported: Set<NSAccessibility.Notification>?
     var notifiedWindows: OrderedDictionary<CGWindowID, AXUIElement> = [:]
@@ -242,7 +242,7 @@ package actor ApplicationSession {
         let process: pid_t = instance.process.pid
         let own: pid_t = getpid()
         observer = Result { () throws(AutomationError) -> ElementObservation in
-            try ElementObservation(process: process) { [weak self] element, name, fields in
+            try ElementObservation(process: process, connectionID: connection.sharedConnectionID) { [weak self] element, name, fields in
                 guard let self else { return }
                 let processed: Bool = processedSessionNotifications.values.contains(name)
                 if processed, let report = Processed(name, fields: fields, from: own) {
@@ -272,9 +272,18 @@ package actor ApplicationSession {
         if let spoken, !spoken.isEmpty {
             language = Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken))
         }
-        observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [updates] property in
-            instance.application.observe(property, options: [.new]) { _, _ in updates.continuation.yield() }
+        let workspace = NSWorkspace.shared
+        let workspaceCenter = workspace.notificationCenter
+        let onWorkspaceChange: @MainActor (NSRunningApplication) -> Void = { [updates] application in
+            if application.processIdentifier == process { updates.continuation.yield() }
         }
+        observations = [
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidActivateApplicationMessage.self) { message in onWorkspaceChange(message.application) },
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidDeactivateApplicationMessage.self) { message in onWorkspaceChange(message.application) },
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidHideApplicationMessage.self) { message in onWorkspaceChange(message.application) },
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidUnhideApplicationMessage.self) { message in onWorkspaceChange(message.application) },
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidLaunchApplicationMessage.self) { message in onWorkspaceChange(message.application) },
+        ]
         refresh()
         living = Task {
             let ended = AsyncStream<Void> { continuation in
@@ -323,7 +332,7 @@ package actor ApplicationSession {
         for waiter in exchange(&steps.waiting, with: []) { waiter.resume() }
         if !instance.process.hasExited { relinquish() }
         observer = nil
-        observations = []
+        for token in exchange(&observations, with: []) { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         updates.continuation.finish()
         windowUpdates.continuation.finish()
         do {
@@ -423,7 +432,7 @@ package actor ApplicationSession {
         let process: pid_t = instance.process.pid
         let catalog = WindowCatalog(connection: connection)
         let listedResult = Result { () throws(AutomationError) in
-            try InstanceState.Window.all(.optionAll, of: process, remote: true, catalog: catalog)
+            try InstanceState.Window.all(.optionAll, catalog: catalog, of: process, remote: true)
         }
         guard case .success(let listed) = listedResult else {
             if case .failure(let error) = listedResult { send(.failure(error)) }
@@ -488,7 +497,7 @@ package actor ApplicationSession {
 
     private func reorder() {
         let process: pid_t = instance.process.pid
-        let frontResult = Result { () throws(AutomationError) in try ProcessSerial.frontProcess() }
+        let frontResult = Result { () throws(AutomationError) in try AutomationError.mapping { try ProcessSerial.frontProcess() } }
         guard case .success(let front) = frontResult else {
             if case .failure(let error) = frontResult { send(.failure(error)) }
             return
@@ -533,7 +542,7 @@ package actor ApplicationSession {
                     case .success(let thread): thread
                     case .failure(let error): throw AutomationError(subject: subject, reason: .system(error))
                 }
-            let pending: Duration? = try serial.flatMap { serial throws(AutomationError) -> Duration? in try serial.pendingEventAge() }
+            let pending: Duration? = try AutomationError.mapping { try serial?.pendingEventAge() }
             let held: Bool = [.stopped, .traced].contains(thread.state) || pending != nil
             let running: InstanceState.Activity? = state[case: \.running]
             let standing: Bool = running?.status.is(\.unresponsive) == true

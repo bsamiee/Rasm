@@ -2,11 +2,12 @@ import { assert, it } from '@effect/vitest';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { assertValidHtml } from '@rasm/testing/web/html';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
-import { Array, Effect, Option, pipe, Record, Schema, String } from 'effect';
+import { Array, Duration, Effect, FileSystem, Layer, Option, Path, pipe, PlatformError, Record, Schema, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { HttpEffect, HttpServerResponse } from 'effect/http';
+import { Cookies, HttpEffect, HttpServerResponse } from 'effect/http';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlHydrate } from 'effect/ui/html';
+import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -135,5 +136,83 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { headers } = yield* renderPage({ title: 'Drawings', sheet: 'Sheet A-101' });
         assert.isFalse(headers.has('content-security-policy'));
+    }),
+);
+
+it.effect(
+    'cancels unavailable asset bodies and retries failed shell reads while caching successful reads',
+    Effect.fnUntraced(function* () {
+        const cancel = vi.fn<() => void>();
+        const fetch = vi
+            .fn<(request: Request) => Promise<Response>>()
+            .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ cancel }), { status: 503 }))
+            .mockResolvedValueOnce(new Response(SHELL));
+        yield* Effect.gen(function* () {
+            const renderer = yield* Renderer;
+            const failure = yield* Effect.flip(renderer.shell('/plans/'));
+            assert.deepStrictEqual({ reason: failure.reason, subject: failure.subject }, { reason: { _tag: 'Unavailable', status: 503 }, subject: '/plans/' });
+            assert.strictEqual(cancel.mock.calls.length, 1);
+            assert.strictEqual(yield* renderer.shell('/plans/'), SHELL);
+            assert.strictEqual(yield* renderer.shell('/plans/'), SHELL);
+            assert.deepStrictEqual(
+                fetch.mock.calls.map(([request]) => request.url),
+                ['http://localhost/plans/', 'http://localhost/plans/'],
+            );
+        }).pipe(Effect.provide(Renderer.fromFetcher({ fetch })));
+    }),
+);
+
+it.effect(
+    'reads a fresh shell each time when caching is disabled',
+    Effect.fnUntraced(function* () {
+        const fetch = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValueOnce(new Response('first revision')).mockResolvedValueOnce(new Response('second revision'));
+        yield* Effect.gen(function* () {
+            const renderer = yield* Renderer;
+            assert.strictEqual(yield* renderer.shell('/plans/'), 'first revision');
+            assert.strictEqual(yield* renderer.shell('/plans/'), 'second revision');
+        }).pipe(Effect.provide(Renderer.fromFetcher({ fetch }, { cache: false })));
+    }),
+);
+
+it.effect.each([
+    { template: '/', file: '/shell/index.html' },
+    { template: '/plans/', file: '/shell/plans/index.html' },
+    { template: '/sheet.html', file: '/shell/sheet.html' },
+])(
+    'resolves a $template shell to $file',
+    Effect.fnUntraced(function* ({ template, file }) {
+        const shell = yield* Renderer.use((renderer) => renderer.shell(template)).pipe(Effect.provide(Renderer.fromFileSystem('/shell').pipe(Layer.provide([Path.layer, FileSystem.layerNoop({ readFileString: (path) => (path === file ? Effect.succeed(SHELL) : Effect.die(`Unexpected shell path: ${path}`)) })]))));
+        assert.strictEqual(shell, SHELL);
+    }),
+);
+
+it.effect(
+    'reports a missing template as unavailable at its requested route',
+    Effect.fnUntraced(function* () {
+        const failure = yield* Effect.flip(
+            Renderer.use((renderer) => renderer.shell('/missing.html')).pipe(
+                Effect.provide(Renderer.fromFileSystem('/shell').pipe(Layer.provide([Path.layer, FileSystem.layerNoop({ readFileString: (path) => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'readFileString', pathOrDescriptor: path })) })]))),
+            ),
+        );
+        assert.deepStrictEqual({ reason: failure.reason._tag, subject: failure.subject }, { reason: 'Unavailable', subject: '/missing.html' });
+    }),
+);
+
+it.effect(
+    'emits document status, cache tags, cache policy and cookies with a caller cache override',
+    Effect.fnUntraced(function* () {
+        const props: DrawingsProps = { title: 'Drawings', sheet: 'A-103' };
+        const options = { status: 202, tags: ['drawing-3', 'plans'], cookies: Cookies.setUnsafe(Cookies.empty, 'layout', 'grid', { path: '/' }) };
+        const renderer = Renderer.layer({ readTemplate: () => Effect.succeed(SHELL), cacheControl: { public: true, 'max-age': Duration.minutes(2) } });
+        const normalResponse = yield* Renderer.render(DrawingsPage, props, options).pipe(Effect.provide([renderer, SecureRandom.layerWebCrypto]));
+        const overriddenResponse = yield* Renderer.render(DrawingsPage, props, { ...options, tags: [], headers: { 'Cache-Control': 'no-store' } }).pipe(Effect.provide([renderer, SecureRandom.layerWebCrypto]));
+        const normal = HttpServerResponse.toWeb(normalResponse);
+        const overridden = HttpServerResponse.toWeb(overriddenResponse);
+        assert.strictEqual(normal.status, 202);
+        assert.strictEqual(normal.headers.get('cache-control'), 'public, max-age=120');
+        assert.strictEqual(normal.headers.get('cache-tag'), 'drawing-3,plans');
+        assert.include(normal.headers.getSetCookie(), 'layout=grid; Path=/');
+        assert.strictEqual(overridden.headers.get('cache-control'), 'no-store');
+        assert.isNull(overridden.headers.get('cache-tag'));
     }),
 );

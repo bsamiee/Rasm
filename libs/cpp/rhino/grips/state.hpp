@@ -39,7 +39,6 @@ class State;
 
 struct Enabler_slot {
     std::optional<State&> state{};
-    bool registered{false};
 };
 
 class State {

@@ -1,8 +1,7 @@
-import Concurrency
-import CustomDump
-import Synchronization
-import TestSupport
-import Testing
+internal import Concurrency
+internal import CustomDump
+internal import Synchronization
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -11,70 +10,78 @@ struct TurnQueueTests {
     @Test
     func serializesOperationsSharingAKeyInFIFOOrderWhileDistinctKeysRunConcurrently() async throws {
         let queue = TurnQueue<String>()
-        let (firstStarted, markFirstStarted) = AsyncStream<Void>.makeStream()
         let releaseFirst = Deferred<Void>()
         let log = Mutex<[String]>([])
 
-        let first = Task {
+        let first = Task.immediate {
             try await queue.perform(for: "alpha") {
                 log.withLock { entries in entries.append("alpha-1-start") }
-                markFirstStarted.yield()
-                markFirstStarted.finish()
                 try await releaseFirst.wait()
                 log.withLock { entries in entries.append("alpha-1-end") }
             }
         }
-        _ = await firstStarted.first { _ in true }
-
-        let (secondQueued, markSecondQueued) = AsyncStream<Void>.makeStream()
-        let second = Task {
-            markSecondQueued.yield()
-            markSecondQueued.finish()
+        let second = Task.immediate {
             try await queue.perform(for: "alpha") {
                 log.withLock { entries in entries.append("alpha-2") }
             }
         }
-        _ = await secondQueued.first { _ in true }
-
-        try await queue.perform(for: "beta") {
-            log.withLock { entries in entries.append("beta") }
+        let third = Task.immediate {
+            try await queue.perform(for: "alpha") {
+                log.withLock { entries in entries.append("alpha-3") }
+            }
         }
+
+        try await queue.perform(for: "beta") { log.withLock { entries in entries.append("beta") } }
         releaseFirst.resolve(())
         try await first.value
         try await second.value
+        try await third.value
 
-        let recorded = log.withLock { entries in entries }
-        expectNoDifference(recorded, ["alpha-1-start", "beta", "alpha-1-end", "alpha-2"])
+        expectNoDifference(log.withLock { $0 }, ["alpha-1-start", "beta", "alpha-1-end", "alpha-2", "alpha-3"])
     }
 
     @Test
-    func cancelsAWaitingTurnWithoutDisturbingTheActiveHolderOrSubsequentWaiters() async throws {
+    func skipsCancelledHeadAndInteriorWaitersWithoutLosingTheNextTurn() async throws {
         let queue = TurnQueue<Int>()
-        let (holderEntered, markHolderEntered) = AsyncStream<Void>.makeStream()
         let releaseHolder = Deferred<Void>()
-
-        let holder = Task {
-            try await queue.perform(for: 1) {
-                markHolderEntered.yield()
-                markHolderEntered.finish()
-                try await releaseHolder.wait()
+        let log = Mutex<[Int]>([])
+        let holder = Task.immediate {
+            try await queue.perform(for: 1) { try await releaseHolder.wait() }
+        }
+        let waiting = (0..<5).map { value in
+            Task.immediate {
+                try await queue.perform(for: 1, cancelled: Refusal(field: "cancelled")) { () async throws(Refusal) in
+                    log.withLock { entries in entries.append(value) }
+                }
             }
         }
-        _ = await holderEntered.first { _ in true }
-
-        let cancelledTask = Task {
-            try await queue.perform(for: 1, cancelled: Refusal(field: "cancelled")) { () async throws(Refusal) -> Int in 99 }
-        }
-        await Task.yield()
-        cancelledTask.cancel()
-        await #expect(throws: Refusal(field: "cancelled")) { try await cancelledTask.value }
-
-        let follower = Task {
-            try await queue.perform(for: 1, cancelled: Refusal(field: "cancelled")) { () async throws(Refusal) -> Int in 42 }
+        for index in [0, 2, 4] { waiting[index].cancel() }
+        for index in [0, 2, 4] {
+            await #expect(throws: Refusal(field: "cancelled")) { try await waiting[index].value }
         }
         releaseHolder.resolve(())
         try await holder.value
-        let followerValue = try await follower.value
-        expectNoDifference(followerValue, 42)
+        for index in [1, 3] { try await waiting[index].value }
+        try await queue.wait(for: 1)
+        expectNoDifference(log.withLock { $0 }, [1, 3])
+    }
+
+    @Test
+    func shieldsTheTypedOperationAfterAcquiringItsTurn() async throws {
+        let queue = TurnQueue<Int>()
+        let release = Deferred<Void>()
+        let operation = Task.immediate {
+            let observed = try await queue.perform(for: 1, cancelled: CancellationError(), cancellation: .shield) { () async throws(CancellationError) -> Bool in
+                try await release.wait()
+                return Task.isCancelled
+            }
+            return (observed, Task.isCancelled)
+        }
+        operation.cancel()
+        release.resolve(())
+        let (inside, outside) = try await operation.value
+        #expect(!inside)
+        #expect(outside)
+        try await queue.wait(for: 1)
     }
 }

@@ -1,14 +1,15 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import { assert, it } from '@effect/vitest';
 import { assertNone } from '@effect/vitest/utils';
+import { ObjectStorageError } from '@rasm/object-storage/errors';
 import { Presigned } from '@rasm/object-storage/presigned';
 import { Directory } from '@rasm/object-storage/providers/directory';
 import { Memory } from '@rasm/object-storage/providers/memory';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { ByteSize, Effect, Layer, Option, Path, Predicate, Stream } from 'effect';
+import { ByteSize, Effect, Layer, Path, Predicate, Stream } from 'effect';
 import { Digest } from 'effect/crypto';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 
@@ -20,8 +21,8 @@ const INVALID_KEYS = [
     { label: 'parent traversal', key: '..' },
     { label: 'nested dot segment', key: 'a/./b' },
     { label: 'nested parent traversal', key: 'a/../b' },
-    { label: 'leading parent escape', key: '../secret.txt' },
-    { label: 'leading slash', key: '/etc/passwd' },
+    { label: 'leading parent escape', key: '../other-object' },
+    { label: 'leading slash', key: '/absolute-object' },
     { label: 'trailing slash', key: 'folder/' },
     { label: 'double slash', key: 'a//b' },
     { label: 'NUL byte', key: 'a\0b.txt' },
@@ -37,94 +38,169 @@ const makeTempDir = Effect.acquireRelease(
 
 const directoryLayer = (root: string) => Directory.layer({ root }).pipe(Layer.provide(Layer.merge(layer, Path.layer)));
 
-const runContract = (name: string, acquireLayer: Effect.Effect<Layer.Layer<ObjectStorage>>) => {
-    it.effect(
-        `${name}: performs head, put, get, range, copy, delete, deleteMany, list, serve, and unsupported defaults`,
-        Effect.fnUntraced(function* () {
-            const storageLayer = yield* acquireLayer;
-            yield* Effect.gen(function* () {
-                const storage = yield* ObjectStorage;
-
-                assertNone(yield* storage.head('missing.txt'));
-
-                const created = yield* storage.put('docs/hello.txt', 'hello world', { contentType: 'text/plain', ifNoneMatch: '*' });
-                assert.strictEqual(created.key, 'docs/hello.txt');
-                assert.strictEqual(ByteSize.toNumberUnsafe(created.size), 11);
-                assert.isDefined(created.etag);
-
-                const conflict = yield* Effect.flip(storage.put('docs/hello.txt', 'overwrite', { ifNoneMatch: '*' }));
-                assert.strictEqual(conflict.reason._tag, 'PreconditionFailed');
-
-                const headed = yield* storage.head('docs/hello.txt').pipe(Effect.flatMap(Effect.fromOption));
-                assert.strictEqual(ByteSize.toNumberUnsafe(headed.size), 11);
-
-                const full = yield* storage.get('docs/hello.txt');
-                assert.strictEqual(new TextDecoder().decode(yield* full.bytes), 'hello world');
-
-                const partial = yield* storage.get('docs/hello.txt', { range: { start: 6, end: 10 } });
-                assert.strictEqual(new TextDecoder().decode(yield* partial.bytes), 'world');
-
-                const copied = yield* storage.copy('docs/hello.txt', 'archive/hello.txt', { ifNoneMatch: '*' });
-                assert.strictEqual(copied.key, 'archive/hello.txt');
-                assert.strictEqual(ByteSize.toNumberUnsafe(copied.size), 11);
-
-                const copyConflict = yield* Effect.flip(storage.copy('docs/hello.txt', 'archive/hello.txt', { ifNoneMatch: '*' }));
-                assert.strictEqual(copyConflict.reason._tag, 'PreconditionFailed');
-
-                const copyMissing = yield* Effect.flip(storage.copy('nope.txt', 'archive/nope.txt'));
-                assert.strictEqual(copyMissing.reason._tag, 'NotFound');
-
-                yield* storage.put('docs/sub/nested.txt', new Uint8Array([1, 2, 3]));
-                const delimited = yield* Stream.runCollect(storage.list({ prefix: 'docs/', delimiter: '/' }));
-                assert.deepStrictEqual(
-                    delimited.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
-                    ['docs/hello.txt', 'docs/sub/'],
-                );
-
-                const limited = yield* Stream.runCollect(storage.list({ limit: 1 }));
-                assert.strictEqual(limited.length, 1);
-
-                const servedFull = yield* storage.serve({ key: 'docs/hello.txt' }).pipe(
-                    Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://storage.test/docs/hello.txt'))),
-                );
-                assert.strictEqual(servedFull.status, 200);
-                assert.strictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(servedFull).text()), 'hello world');
-
-                const servedRange = yield* storage.serve({ key: 'docs/hello.txt' }).pipe(
-                    Effect.provideService(
-                        HttpServerRequest.HttpServerRequest,
-                        HttpServerRequest.fromWeb(new Request('https://storage.test/docs/hello.txt', { headers: { range: 'bytes=0-4' } })),
-                    ),
-                );
-                assert.strictEqual(servedRange.status, 206);
-                assert.strictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(servedRange).text()), 'hello');
-
-                yield* storage.deleteMany(['docs/hello.txt', 'archive/hello.txt', 'never-existed.txt']);
-                assertNone(yield* storage.head('docs/hello.txt'));
-                assertNone(yield* storage.head('archive/hello.txt'));
-
-                yield* storage.delete('docs/sub/nested.txt');
-                assertNone(yield* storage.head('docs/sub/nested.txt'));
-
-                assert.strictEqual((yield* Effect.flip(storage.endpoint)).reason._tag, 'Unsupported');
-                assert.strictEqual((yield* Effect.flip(storage.abortUpload('k', 'up'))).reason._tag, 'Unsupported');
-                assert.strictEqual((yield* Effect.flip(storage.sign(Presigned.Request.cases.GetObject.make({ key: 'k' })))).reason._tag, 'Unsupported');
-            }).pipe(Effect.provide(storageLayer));
-        }),
-    );
-};
+const PROVIDERS = [
+    { name: 'memory', acquire: Effect.succeed(Memory.layer().pipe(Layer.provide(Digest.layerWebCrypto))) },
+    { name: 'directory', acquire: Effect.map(makeTempDir, directoryLayer) },
+] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-runContract('memory', Effect.succeed(Memory.layer().pipe(Layer.provide(Digest.layerWebCrypto))));
-runContract(
-    'directory',
-    Effect.scoped(
-        Effect.gen(function* () {
-            const root = yield* Effect.promise(() => mkdtemp(join(tmpdir(), 'rasm-dir-contract-')));
-            return directoryLayer(root).pipe(Layer.merge(Layer.effectDiscard(Effect.addFinalizer(() => Effect.promise(() => rm(root, { recursive: true, force: true }))))));
-        }),
-    ),
+it.effect.each(PROVIDERS)(
+    '$name stores bytes and metadata, heads existing objects, and rejects missing reads',
+    Effect.fnUntraced(function* ({ acquire }) {
+        yield* Effect.gen(function* () {
+            const storage = yield* ObjectStorage;
+            assertNone(yield* storage.head('missing.txt'));
+            const missing = yield* Effect.flip(storage.get('missing.txt'));
+            assert.strictEqual(missing.reason._tag, 'NotFound');
+            assert.strictEqual(missing.operation, 'get');
+
+            const created = yield* storage.put('docs/hello.txt', 'hello world', { contentType: 'text/plain' });
+            assert.strictEqual(created.key, 'docs/hello.txt');
+            assert.strictEqual(ByteSize.toNumberUnsafe(created.size), 11);
+            assert.strictEqual(created.contentType, 'text/plain');
+
+            const headed = yield* storage.head('docs/hello.txt').pipe(Effect.flatMap(Effect.fromOption));
+            assert.strictEqual(headed.key, 'docs/hello.txt');
+            assert.strictEqual(ByteSize.toNumberUnsafe(headed.size), 11);
+            assert.strictEqual(headed.contentType, 'text/plain');
+            assert.strictEqual(headed.etag, created.etag);
+            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('docs/hello.txt'), ({ bytes }) => bytes)), 'hello world');
+        }).pipe(Effect.provide(yield* acquire));
+    }),
+);
+
+it.effect.each(PROVIDERS)(
+    '$name honors create-only writes and keeps the original bytes after rejection',
+    Effect.fnUntraced(function* ({ acquire }) {
+        yield* Effect.gen(function* () {
+            const storage = yield* ObjectStorage;
+            yield* storage.put('object.bin', new Uint8Array([19, 54, 128]), { ifNoneMatch: '*' });
+            const conflict = yield* Effect.flip(storage.put('object.bin', 'replacement', { ifNoneMatch: '*' }));
+            assert.strictEqual(conflict.reason._tag, 'PreconditionFailed');
+            assert.strictEqual(conflict.operation, 'put');
+            assert.deepStrictEqual(yield* Effect.flatMap(storage.get('object.bin'), ({ bytes }) => bytes), new Uint8Array([19, 54, 128]));
+        }).pipe(Effect.provide(yield* acquire));
+    }),
+);
+
+it.effect.each(PROVIDERS)(
+    '$name reads an inclusive range without changing full object size',
+    Effect.fnUntraced(function* ({ acquire }) {
+        yield* Effect.gen(function* () {
+            const storage = yield* ObjectStorage;
+            yield* storage.put('object.txt', 'hello world');
+            const partial = yield* storage.get('object.txt', { range: { start: 6, end: 10 } });
+            assert.strictEqual(new TextDecoder().decode(yield* partial.bytes), 'world');
+            assert.strictEqual(ByteSize.toNumberUnsafe(partial.info.size), 5);
+            const headed = yield* storage.head('object.txt').pipe(Effect.flatMap(Effect.fromOption));
+            assert.strictEqual(ByteSize.toNumberUnsafe(headed.size), 11);
+        }).pipe(Effect.provide(yield* acquire));
+    }),
+);
+
+it.effect.each(PROVIDERS)(
+    '$name copies bytes without deleting the source and rejects overwrite or absent source',
+    Effect.fnUntraced(function* ({ acquire }) {
+        yield* Effect.gen(function* () {
+            const storage = yield* ObjectStorage;
+            yield* storage.put('docs/hello.txt', 'hello world');
+            const copied = yield* storage.copy('docs/hello.txt', 'archive/hello.txt', { ifNoneMatch: '*' });
+            assert.strictEqual(copied.key, 'archive/hello.txt');
+            assert.strictEqual(ByteSize.toNumberUnsafe(copied.size), 11);
+
+            yield* storage.put('docs/hello.txt', 'different');
+            const conflict = yield* Effect.flip(storage.copy('docs/hello.txt', 'archive/hello.txt', { ifNoneMatch: '*' }));
+            assert.strictEqual(conflict.reason._tag, 'PreconditionFailed');
+            assert.strictEqual(conflict.operation, 'copy');
+            const absent = yield* Effect.flip(storage.copy('missing.txt', 'archive/missing.txt'));
+            assert.strictEqual(absent.reason._tag, 'NotFound');
+            assert.strictEqual(absent.operation, 'copy');
+            assertNone(yield* storage.head('archive/missing.txt'));
+            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('archive/hello.txt'), ({ bytes }) => bytes)), 'hello world');
+            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('docs/hello.txt'), ({ bytes }) => bytes)), 'different');
+        }).pipe(Effect.provide(yield* acquire));
+    }),
+);
+
+it.effect.each(PROVIDERS)(
+    '$name lists ordered objects and delimiter groups, respecting the total limit',
+    Effect.fnUntraced(function* ({ acquire }) {
+        yield* Effect.gen(function* () {
+            const storage = yield* ObjectStorage;
+            yield* storage.put('docs/sub/nested.txt', 'nested');
+            yield* storage.put('docs/hello.txt', 'top');
+            yield* storage.put('archive/hello.txt', 'archive');
+            const delimited = yield* Stream.runCollect(storage.list({ prefix: 'docs/', delimiter: '/' }));
+            assert.deepStrictEqual(
+                delimited.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
+                ['docs/hello.txt', 'docs/sub/'],
+            );
+            assert.deepStrictEqual(delimited.filter(Predicate.isString), ['docs/sub/']);
+            const limited = yield* Stream.runCollect(storage.list({ limit: 1 }));
+            assert.deepStrictEqual(
+                limited.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
+                ['archive/hello.txt'],
+            );
+        }).pipe(Effect.provide(yield* acquire));
+    }),
+);
+
+it.effect.each(PROVIDERS)(
+    '$name serves complete HTTP representations and byte ranges',
+    Effect.fnUntraced(function* ({ acquire }) {
+        yield* Effect.gen(function* () {
+            const storage = yield* ObjectStorage;
+            yield* storage.put('docs/hello.txt', 'hello world', { contentType: 'text/plain' });
+            const full = yield* storage.serve({ key: 'docs/hello.txt' }).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://storage.test/docs/hello.txt'))));
+            const fullResponse = HttpServerResponse.toWeb(full);
+            assert.strictEqual(fullResponse.status, 200);
+            assert.strictEqual(fullResponse.headers.get('content-length'), '11');
+            assert.strictEqual(yield* Effect.promise(() => fullResponse.text()), 'hello world');
+
+            const range = yield* storage.serve({ key: 'docs/hello.txt' }).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://storage.test/docs/hello.txt', { headers: { range: 'bytes=0-4' } }))));
+            const rangeResponse = HttpServerResponse.toWeb(range);
+            assert.strictEqual(rangeResponse.status, 206);
+            assert.strictEqual(rangeResponse.headers.get('content-range'), 'bytes 0-4/11');
+            assert.strictEqual(rangeResponse.headers.get('content-length'), '5');
+            assert.strictEqual(yield* Effect.promise(() => rangeResponse.text()), 'hello');
+        }).pipe(Effect.provide(yield* acquire));
+    }),
+);
+
+it.effect.each(PROVIDERS)(
+    '$name deletes single and grouped objects idempotently without affecting unselected keys',
+    Effect.fnUntraced(function* ({ acquire }) {
+        yield* Effect.gen(function* () {
+            const storage = yield* ObjectStorage;
+            yield* Effect.forEach(['a.txt', 'b.txt', 'c.txt', 'kept.txt'], (key) => storage.put(key, key), { discard: true });
+            yield* storage.deleteMany(['a.txt', 'b.txt', 'never-existed.txt']);
+            yield* storage.delete('c.txt');
+            yield* storage.delete('c.txt');
+            assertNone(yield* storage.head('a.txt'));
+            assertNone(yield* storage.head('b.txt'));
+            assertNone(yield* storage.head('c.txt'));
+            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('kept.txt'), ({ bytes }) => bytes)), 'kept.txt');
+        }).pipe(Effect.provide(yield* acquire));
+    }),
+);
+
+it.effect.each(PROVIDERS)(
+    '$name reports unsupported endpoint, sign, and abort operations',
+    Effect.fnUntraced(function* ({ acquire }) {
+        yield* Effect.gen(function* () {
+            const storage = yield* ObjectStorage;
+            const endpoint = yield* Effect.flip(storage.endpoint);
+            const abort = yield* Effect.flip(storage.abortUpload('k', 'up'));
+            const sign = yield* Effect.flip(storage.sign(Presigned.Request.cases.GetObject.make({ key: 'k' })));
+            assert.strictEqual(endpoint.reason._tag, 'Unsupported');
+            assert.strictEqual(endpoint.operation, 'endpoint');
+            assert.strictEqual(abort.reason._tag, 'Unsupported');
+            assert.strictEqual(abort.operation, 'abort');
+            assert.strictEqual(sign.reason._tag, 'Unsupported');
+            assert.strictEqual(sign.operation, 'sign');
+        }).pipe(Effect.provide(yield* acquire));
+    }),
 );
 
 it.effect.each(INVALID_KEYS)(
@@ -151,13 +227,13 @@ it.effect(
         const sandbox = yield* makeTempDir;
         const root = join(sandbox, 'store');
         const outside = join(sandbox, 'outside');
-        const outsideSecret = join(outside, 'secret.txt');
+        const outsideFile = join(outside, 'fixture.txt');
 
         yield* Effect.promise(async () => {
             await mkdir(root, { recursive: true });
             await mkdir(outside, { recursive: true });
-            await writeFile(outsideSecret, 'TOP-SECRET');
-            await symlink(outsideSecret, join(root, 'escape-file.txt'));
+            await writeFile(outsideFile, 'original fixture');
+            await symlink(outsideFile, join(root, 'escape-file.txt'));
             await symlink(outside, join(root, 'escape-dir'));
             await symlink(root, join(root, 'self-root'));
         });
@@ -167,27 +243,32 @@ it.effect(
 
             assert.strictEqual((yield* Effect.flip(storage.head('escape-file.txt'))).reason._tag, 'InvalidKey');
             assert.strictEqual((yield* Effect.flip(storage.get('escape-file.txt'))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.put('escape-file.txt', 'pwned'))).reason._tag, 'InvalidKey');
+            assert.strictEqual((yield* Effect.flip(storage.put('escape-file.txt', 'replacement'))).reason._tag, 'InvalidKey');
             assert.strictEqual((yield* Effect.flip(storage.delete('escape-file.txt'))).reason._tag, 'InvalidKey');
 
-            assert.strictEqual((yield* Effect.flip(storage.put('escape-dir/pwned.txt', 'pwned'))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.get('escape-dir/secret.txt'))).reason._tag, 'InvalidKey');
+            assert.strictEqual((yield* Effect.flip(storage.put('escape-dir/new.txt', 'replacement'))).reason._tag, 'InvalidKey');
+            assert.strictEqual((yield* Effect.flip(storage.get('escape-dir/fixture.txt'))).reason._tag, 'InvalidKey');
 
             assert.strictEqual((yield* Effect.flip(storage.head('self-root'))).reason._tag, 'InvalidKey');
         }).pipe(Effect.provide(directoryLayer(root)));
 
         const outsideFiles = yield* Effect.promise(() => readdir(outside));
-        assert.deepStrictEqual(outsideFiles, ['secret.txt']);
+        assert.deepStrictEqual(outsideFiles, ['fixture.txt']);
+        assert.strictEqual(yield* Effect.promise(() => readFile(outsideFile, 'utf-8')), 'original fixture');
     }),
 );
 
 it.effect(
-    'directory cleans up temporary files, hides temp prefix from list, and refuses deleting directories',
+    'directory hides reserved temporary entries, rolls back a failed write, and preserves directory contents',
     Effect.fnUntraced(function* () {
         const root = yield* makeTempDir;
         yield* Effect.gen(function* () {
             const storage = yield* ObjectStorage;
             yield* storage.put('dir/file.txt', 'abc');
+            const streamFailure = ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', 'dir/file.txt')();
+            const result = yield* Effect.flip(storage.put('dir/file.txt', Stream.make(new Uint8Array([99])).pipe(Stream.concat(Stream.fail(streamFailure)))));
+            assert.strictEqual(result, streamFailure);
+            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('dir/file.txt'), ({ bytes }) => bytes)), 'abc');
 
             yield* Effect.promise(() => writeFile(join(root, '.object-storage-tmp-stray'), 'temp'));
             const listed = yield* Stream.runCollect(storage.list());
@@ -197,7 +278,7 @@ it.effect(
             );
 
             yield* storage.delete('dir');
-            assert.isTrue(Option.isSome(yield* storage.head('dir/file.txt')));
+            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('dir/file.txt'), ({ bytes }) => bytes)), 'abc');
         }).pipe(Effect.provide(directoryLayer(root)));
 
         const dirEntries = yield* Effect.promise(() => readdir(join(root, 'dir')));

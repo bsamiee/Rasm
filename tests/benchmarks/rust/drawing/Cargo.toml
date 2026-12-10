@@ -1,0 +1,59 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-drawing"
+edition.workspace = true
+publish           = false
+autobenches       = false
+description       = "Architectural visibility, linework, and drafting benchmarks"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[bench]]
+name    = "drawing"
+path    = "drawing.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+[[bench]]
+name    = "paired"
+path    = "paired.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+clap                       = { workspace = true }
+criterion                  = { workspace = true }
+enum-map                   = { workspace = true }
+itertools                  = { workspace = true }
+kurbo                      = { workspace = true }
+linebender_resource_handle = { workspace = true }
+linesweeper                = { workspace = true }
+nalgebra                   = { workspace = true }
+nonempty-collections       = { workspace = true }
+parlance                   = { workspace = true }
+parry3d-f64                = { workspace = true }
+rasm-bench                 = { path = "../../../support/rust/bench" }
+rasm-drafting              = { workspace = true }
+rasm-drawing               = { workspace = true }
+rasm-drawing-views         = { workspace = true }
+rust_decimal               = { workspace = true }
+tango-bench                = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+typed_floats               = { workspace = true }
+typst-assets               = { version = "0.15.1", features = ["fonts"] }
+uom                        = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

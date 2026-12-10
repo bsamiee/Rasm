@@ -1,14 +1,14 @@
-import AsyncAlgorithms
-import CustomDump
-import Encoding
-import Errors
-import Foundation
-import MacroSupport
-import PropertyBased
-import SwiftDiagnostics
-import SwiftSyntax
-import SwiftSyntaxBuilder
-import Testing
+internal import AsyncAlgorithms
+internal import CustomDump
+internal import Encoding
+internal import Errors
+internal import Foundation
+internal import MacroSupport
+internal import PropertyBased
+internal import SwiftDiagnostics
+internal import SwiftSyntax
+internal import SwiftSyntaxBuilder
+internal import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -277,6 +277,7 @@ private struct SampleError: ModuleError {
     @ErrorReason
     enum Reason: Sendable {
         case failed(Int)
+        case unmatched(SearchError)
     }
 
     let subject: String
@@ -314,13 +315,16 @@ struct HexTests {
     @Test
     func roundTrip() async {
         await propertyCheck(input: Gen<UInt8>.value().array(of: 0...64), Gen.bool) { bytes, uppercase in
-            expectNoDifference(Hex.decode(Hex.encode(bytes, uppercase: uppercase)), bytes)
+            let letterCase: Hex.Case = uppercase ? .upper : .lower
+            expectNoDifference(Hex.decode(Hex.encode(bytes, letterCase: letterCase)), bytes)
         }
     }
 
     @Test(arguments: [("", ""), ("f", "66"), ("fo", "666F"), ("foo", "666F6F"), ("foob", "666F6F62"), ("fooba", "666F6F6261"), ("foobar", "666F6F626172")] as [(String, String)])
     func matchesTheBase16Vectors(text: String, hex: String) {
-        expectNoDifference(Hex.encode(Array(text.utf8), uppercase: true), hex)
+        expectNoDifference(Hex.encode(Array(text.utf8), letterCase: .upper), hex)
+        let bytes = sequence(state: text.utf8.makeIterator()) { iterator in iterator.next() }
+        expectNoDifference(Hex.encode(bytes), hex.lowercased())
         expectNoDifference(Hex.decode(hex.lowercased()), Array(text.utf8))
     }
 
@@ -623,7 +627,7 @@ struct CaseEncodingTests {
 
     @Test
     func encodesResultsAsBareSuccessUsingEncoderStrategiesOrDollarError() throws {
-        let encoder = JSONLines.encoder(sortedKeys: true)
+        let encoder = JSONLines.encoder(keyOrder: .sorted)
         let ok = try encoder.encode(EncodedResult(Result<Numbered, SampleError>.success(Numbered(number: 4))))
         expectNoDifference(String(data: ok, encoding: .utf8), #"{"number":4}"#)
 
@@ -642,7 +646,7 @@ struct CaseEncodingTests {
         let deep = ChainedError(label: "d0", underlying: ChainedError(label: "d1", underlying: ChainedError(label: "d2", underlying: ChainedError(label: "d3", underlying: nil))))
         let decoded = try JSONDecoder().decode(
             JSONValue.self,
-            from: JSONLines.encoder(sortedKeys: true).encode(EncodedError(error: deep)),
+            from: JSONLines.encoder(keyOrder: .sorted).encode(EncodedError(error: deep)),
         )
         let expected: JSONValue = .object([
             "name": .string(String(reflecting: ChainedError.self)),
@@ -663,7 +667,7 @@ struct CaseEncodingTests {
         let competing = MultiCauseError(causes: [ChainedError(label: "d1", underlying: deepMiss), shallowMiss])
         let hoisted = try JSONDecoder().decode(
             JSONValue.self,
-            from: JSONLines.encoder(sortedKeys: true).encode(EncodedError(error: competing)),
+            from: JSONLines.encoder(keyOrder: .sorted).encode(EncodedError(error: competing)),
         )
         expectNoDifference(
             hoisted,
@@ -685,7 +689,7 @@ struct CaseEncodingTests {
         let wideRoot = MultiCauseError(causes: wideDepth1)
         let wideHoisted = try JSONDecoder().decode(
             JSONValue.self,
-            from: JSONLines.encoder(sortedKeys: true).encode(EncodedError(error: wideRoot)),
+            from: JSONLines.encoder(keyOrder: .sorted).encode(EncodedError(error: wideRoot, search: .hoist)),
         )
         expectNoDifference(
             wideHoisted,
@@ -701,22 +705,23 @@ struct CaseEncodingTests {
     }
 
     @Test
-    func hoistsSearchErrorUpToDepthTwo() throws {
-        let miss = SearchError(subject: "button", reason: .missing, query: "OK", candidates: [])
-        let wrappedDepth2 = ChainedError(label: "d0", underlying: ChainedError(label: "d1", underlying: miss))
-        let decoded = try JSONDecoder().decode(
-            JSONValue.self,
-            from: JSONLines.encoder(sortedKeys: true).encode(EncodedError(error: wrappedDepth2)),
-        )
+    func nestsSearchLeavesWithoutChangingTheStatedErrorOrItsDepthLimit() throws {
+        let miss = SearchError(subject: "button", reason: .ambiguous, candidates: ["A", "B"])
+        let error = SampleError(subject: "selection", reason: .unmatched(miss), recoverySuggestion: "choose")
+        let encoder = JSONLines.encoder(keyOrder: .sorted)
+        let nested = try encoder.encode(EncodedError(error: error, search: .nest))
         expectNoDifference(
-            decoded,
+            String(decoding: nested, as: UTF8.self),
+            #"{"_tag":"SampleError","cause":{"_tag":"SearchError","candidates":["A","B"],"message":"Multiple button, candidates: A and B","reason":{"_tag":"Ambiguous"},"subject":"button"},"message":"selection unmatched Multiple button, candidates: A and B","reason":"unmatched","recoverySuggestion":"choose","subject":"selection","values":["Multiple button, candidates: A and B"]}"#,
+        )
+        let wrapped = ChainedError(label: "outer", underlying: error)
+        let depthTwo = try JSONDecoder().decode(JSONValue.self, from: encoder.encode(EncodedError(error: wrapped, search: .nest)))
+        expectNoDifference(
+            depthTwo,
             .object([
-                "_tag": .string("SearchError"),
-                "reason": .object(["_tag": .string("Missing")]),
-                "subject": .string("button"),
-                "query": .string("OK"),
-                "candidates": .array([]),
-                "message": .string("d0"),
+                "name": .string(String(reflecting: ChainedError.self)),
+                "message": .string("outer"),
+                "cause": try JSONDecoder().decode(JSONValue.self, from: nested),
             ]),
         )
     }
@@ -748,7 +753,7 @@ struct JSONLinesTests {
 
     @Test
     func writesOneSortedLineWithFractionalSecondDatesAndRefusesPrettyPrintedAndInvalidUTF8() throws {
-        let line = try JSONLines.encode(Stamp(path: "a/b", at: Date(timeIntervalSince1970: 0.25)), using: JSONLines.encoder(sortedKeys: true))
+        let line = try JSONLines.encode(Stamp(path: "a/b", at: Date(timeIntervalSince1970: 0.25)), using: JSONLines.encoder(keyOrder: .sorted))
         expectNoDifference(String(data: line, encoding: .utf8), "{\"at\":\"1970-01-01T00:00:00.250Z\",\"path\":\"a/b\"}\n")
         expectNoDifference(try JSONLines.decode(Numbered.self, from: Data("{\"number\":7}\n".utf8)), Numbered(number: 7))
 
@@ -766,7 +771,7 @@ struct JSONLinesTests {
 
     @Test
     func coercesNonFiniteFloatsAndDoublesToZeroAndForwardsWideIntegers() throws {
-        let encoder = JSONLines.encoder(sortedKeys: true)
+        let encoder = JSONLines.encoder(keyOrder: .sorted)
         let line = try JSONLines.encode(
             NonFiniteSample(double: .infinity, float: .nan, nested: [-.infinity, 1.5], at: Date(timeIntervalSince1970: 0)),
             using: encoder,

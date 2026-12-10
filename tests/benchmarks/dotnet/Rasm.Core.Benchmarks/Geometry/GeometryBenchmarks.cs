@@ -6,6 +6,13 @@ using Rasm.Geometry;
 
 namespace Rasm.Core.Benchmarks.Geometry;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum StationCount { Stations128 = 0, Stations4096 = 1 }
+public enum VolumeRegime { Cubic1000Queries = 0, Sextic12000Queries = 1 }
+public enum FieldQueryCount { Queries1000 = 0, Queries20000 = 1 }
+public enum PatchDegree { Cubic = 0, Degree11 = 1 }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Geometry")]
@@ -35,12 +42,12 @@ public class GeometryBenchmarks {
 
     [GlobalSetup]
     public void VerifyOracles() {
-        double easySpline = HermiteTcbLengthSum(hard: false);
-        double hardSpline = HermiteTcbLengthSum(hard: true);
+        double easySpline = HermiteTcbLengthSum(StationCount.Stations128);
+        double hardSpline = HermiteTcbLengthSum(StationCount.Stations4096);
         DigestValidator.Require("Geometry.HermiteTcb.Sensitivity", hardSpline > easySpline * 10d);
 
-        double easyVol = BezierVolumeEvaluate(hard: false);
-        double hardVol = BezierVolumeEvaluate(hard: true);
+        double easyVol = BezierVolumeEvaluate(VolumeRegime.Cubic1000Queries);
+        double hardVol = BezierVolumeEvaluate(VolumeRegime.Sextic12000Queries);
         DigestValidator.RequireFiniteInRange("Geometry.BezierVolume.Easy", easyVol, -1e9d, 1e9d);
         DigestValidator.RequireFiniteInRange("Geometry.BezierVolume.Hard", hardVol, -1e9d, 1e9d);
 
@@ -59,29 +66,29 @@ public class GeometryBenchmarks {
         double numeric = f0 / new Vector3D<double>(gx, gy, gz).Length();
         DigestValidator.Require("Geometry.HyperJet.FiniteDiffOracle", double.Abs(analytic - numeric) < 1e-6d);
 
-        DigestValidator.RequireFiniteInRange("Geometry.HyperJetField.Easy", HyperJetAutodiffField(hard: false), -1e9d, 1e9d);
-        DigestValidator.RequireFiniteInRange("Geometry.CompositeCsg.Easy", CompositeCsgField(hard: false), -1e9d, 1e9d);
-        DigestValidator.Require("Geometry.BernsteinNet.Easy", BernsteinBasisConvert(hard: false) is > 0d);
-        DigestValidator.Require("Geometry.BernsteinNet.Hard", BernsteinBasisConvert(hard: true) is > 0d);
+        DigestValidator.RequireFiniteInRange("Geometry.HyperJetField.Easy", HyperJetAutodiffField(FieldQueryCount.Queries1000), -1e9d, 1e9d);
+        DigestValidator.RequireFiniteInRange("Geometry.CompositeCsg.Easy", CompositeCsgField(FieldQueryCount.Queries1000), -1e9d, 1e9d);
+        DigestValidator.Require("Geometry.BernsteinNet.Easy", BernsteinBasisConvert(PatchDegree.Cubic) is > 0d);
+        DigestValidator.Require("Geometry.BernsteinNet.Hard", BernsteinBasisConvert(PatchDegree.Degree11) is > 0d);
     }
 
     // --- [BENCHMARKS]
 
     [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public double HermiteTcbLengthSum(bool hard) {
-        Seq<Vector3D<double>> points = hard ? s_hardStations : s_easyStations;
+    [Arguments(StationCount.Stations128)]
+    [Arguments(StationCount.Stations4096)]
+    public double HermiteTcbLengthSum(StationCount regime) {
+        Seq<Vector3D<double>> points = regime is StationCount.Stations4096 ? s_hardStations : s_easyStations;
         HermiteSpline spline = HermiteSpline.Tcb(points, tension: 0.15d, continuity: -0.1d, bias: 0.05d, closed: false).ThrowIfFail();
         return spline.Spans.Fold(0d, static (acc, span) => acc + (span.End - span.Start).Length());
     }
 
     [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public double BezierVolumeEvaluate(bool hard) {
-        BezierVolume volume = hard ? s_sexticVolume : s_cubicVolume;
-        ReadOnlySpan<Vector3D<double>> queries = (hard ? s_unitQueriesHard : s_unitQueriesEasy).AsSpan();
+    [Arguments(VolumeRegime.Cubic1000Queries)]
+    [Arguments(VolumeRegime.Sextic12000Queries)]
+    public double BezierVolumeEvaluate(VolumeRegime regime) {
+        BezierVolume volume = regime is VolumeRegime.Sextic12000Queries ? s_sexticVolume : s_cubicVolume;
+        ReadOnlySpan<Vector3D<double>> queries = (regime is VolumeRegime.Sextic12000Queries ? s_unitQueriesHard : s_unitQueriesEasy).AsSpan();
         double checksum = 0d;
         for (int index = 0; index < queries.Length; index++) {
             Vector3D<double> evaluated = volume.At(queries[index]);
@@ -108,10 +115,10 @@ public class GeometryBenchmarks {
     }
 
     [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public double HyperJetAutodiffField(bool hard) {
-        ReadOnlySpan<Vector3D<double>> queries = (hard ? s_fieldQueriesHard : s_fieldQueriesEasy).AsSpan();
+    [Arguments(FieldQueryCount.Queries1000)]
+    [Arguments(FieldQueryCount.Queries20000)]
+    public double HyperJetAutodiffField(FieldQueryCount regime) {
+        ReadOnlySpan<Vector3D<double>> queries = (regime is FieldQueryCount.Queries20000 ? s_fieldQueriesHard : s_fieldQueriesEasy).AsSpan();
         double checksum = 0d;
         for (int index = 0; index < queries.Length; index++)
             checksum += s_gyroidField.Distance(queries[index]);
@@ -119,10 +126,10 @@ public class GeometryBenchmarks {
     }
 
     [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public double CompositeCsgField(bool hard) {
-        ReadOnlySpan<Vector3D<double>> queries = (hard ? s_fieldQueriesHard : s_fieldQueriesEasy).AsSpan();
+    [Arguments(FieldQueryCount.Queries1000)]
+    [Arguments(FieldQueryCount.Queries20000)]
+    public double CompositeCsgField(FieldQueryCount regime) {
+        ReadOnlySpan<Vector3D<double>> queries = (regime is FieldQueryCount.Queries20000 ? s_fieldQueriesHard : s_fieldQueriesEasy).AsSpan();
         double checksum = 0d;
         for (int index = 0; index < queries.Length; index++)
             checksum += s_csgField.Distance(queries[index]);
@@ -130,10 +137,10 @@ public class GeometryBenchmarks {
     }
 
     [Benchmark]
-    [Arguments(false)]
-    [Arguments(true)]
-    public double BernsteinBasisConvert(bool hard) {
-        HomogeneousGrid net = (hard ? s_patchHard : s_patchEasy).Net;
+    [Arguments(PatchDegree.Cubic)]
+    [Arguments(PatchDegree.Degree11)]
+    public double BernsteinBasisConvert(PatchDegree regime) {
+        HomogeneousGrid net = (regime is PatchDegree.Degree11 ? s_patchHard : s_patchEasy).Net;
         return net.X.FrobeniusNorm() + net.Y.FrobeniusNorm() + net.Z.FrobeniusNorm() + net.W.FrobeniusNorm();
     }
 
@@ -142,46 +149,32 @@ public class GeometryBenchmarks {
     private static double GyroidRaw(Vector3D<double> p) =>
         (double.Sin(p.X) * double.Cos(p.Y)) + (double.Sin(p.Y) * double.Cos(p.Z)) + (double.Sin(p.Z) * double.Cos(p.X));
 
-    private static Seq<Vector3D<double>> BuildStations(int count, uint seed) {
-        Vector3D<double>[] points = new Vector3D<double>[count];
-        DeterministicRng rng = new(seed);
-        for (int index = 0; index < count; index++) {
+    private static Seq<Vector3D<double>> BuildStations(int count, uint seed) =>
+        toSeq(new DeterministicLcg(seed).Generate(count, static (rng, index) => {
             (double jx, rng) = rng.NextRange(-0.2d, 0.2d);
             (double jy, rng) = rng.NextRange(-0.2d, 0.2d);
             (double jz, rng) = rng.NextRange(-0.2d, 0.2d);
             double t = index * 0.12d;
-            points[index] = new Vector3D<double>(t + jx, (double.Sin(t) * 2.5d) + jy, (double.Cos(t * 0.5d) * 1.5d) + jz);
-        }
-        return toSeq(points).Strict();
-    }
+            return (new Vector3D<double>(t + jx, (double.Sin(t) * 2.5d) + jy, (double.Cos(t * 0.5d) * 1.5d) + jz), rng);
+        }).Items).Strict();
 
     private static BezierVolume BuildVolume(int degree, uint seed) {
         int side = degree + 1;
-        Vector3D<double>[] controls = new Vector3D<double>[side * side * side];
-        DeterministicRng rng = new(seed);
-        int cursor = 0;
-        for (int w = 0; w < side; w++) {
-            for (int v = 0; v < side; v++) {
-                for (int u = 0; u < side; u++) {
-                    (double jitter, rng) = rng.NextRange(-0.15d, 0.15d);
-                    controls[cursor++] = new Vector3D<double>(u + jitter, v - jitter, w + (jitter * 0.5d));
-                }
-            }
-        }
+        ImmutableArray<Vector3D<double>> controls = new DeterministicLcg(seed).Generate(side * side * side, (rng, index) => {
+            (double jitter, rng) = rng.NextRange(-0.15d, 0.15d);
+            (int u, int v, int w) = (index % side, index / side % side, index / (side * side));
+            return (new Vector3D<double>(u + jitter, v - jitter, w + (jitter * 0.5d)), rng);
+        }).Items;
         return BezierVolume.Validated(degree, degree, degree, toSeq(controls).Strict()).ThrowIfFail();
     }
 
-    private static ImmutableArray<Vector3D<double>> BuildQueries(int count, double min, double max, uint seed) {
-        ImmutableArray<Vector3D<double>>.Builder builder = ImmutableArray.CreateBuilder<Vector3D<double>>(count);
-        DeterministicRng rng = new(seed);
-        for (int index = 0; index < count; index++) {
+    private static ImmutableArray<Vector3D<double>> BuildQueries(int count, double min, double max, uint seed) =>
+        new DeterministicLcg(seed).Generate(count, (rng, _) => {
             (double x, rng) = rng.NextRange(min, max);
             (double y, rng) = rng.NextRange(min, max);
             (double z, rng) = rng.NextRange(min, max);
-            builder.Add(new Vector3D<double>(x, y, z));
-        }
-        return builder.MoveToImmutable();
-    }
+            return (new Vector3D<double>(x, y, z), rng);
+        }).Items;
 
     private static Seq<HarmonicTerm> BuildHarmonicTerms(int count) =>
         toSeq(Range(1, count)).Map(static k => new HarmonicTerm(k, new(1d / k, 0.5d / k, 0.25d / k), new(0.4d / k, -0.8d / k, 0.15d / k))).Strict();
@@ -199,18 +192,18 @@ public class GeometryBenchmarks {
 
     private static PolynomialPatch BuildPatch(int degree, uint seed) {
         int side = degree + 1;
-        DeterministicRng rng = new(seed);
-        Matrix<double> Make(double bias) {
-            Matrix<double> matrix = Matrix<double>.Build.Dense(side, side);
-            for (int r = 0; r < side; r++) {
-                for (int c = 0; c < side; c++) {
-                    (double delta, rng) = rng.NextRange(-0.2d, 0.2d);
-                    matrix[r, c] = bias + (r * 0.1d) + (c * 0.15d) + delta;
-                }
-            }
-            return matrix;
+        (Matrix<double> Value, DeterministicLcg Next) Make(double bias, DeterministicLcg rng) {
+            (ImmutableArray<double> values, DeterministicLcg next) = rng.Generate(side * side, (current, index) => {
+                (double delta, DeterministicLcg after) = current.NextRange(-0.2d, 0.2d);
+                return (bias + (index / side * 0.1d) + (index % side * 0.15d) + delta, after);
+            });
+            return (Matrix<double>.Build.DenseOfRowMajor(side, side, values), next);
         }
-        HomogeneousGrid grid = HomogeneousGrid.Validated(Make(0d), Make(0.5d), Make(-0.25d), Make(1.5d)).ThrowIfFail();
+        (Matrix<double> x, DeterministicLcg state) = Make(0d, new(seed));
+        (Matrix<double> y, state) = Make(0.5d, state);
+        (Matrix<double> z, state) = Make(-0.25d, state);
+        (Matrix<double> w, _) = Make(1.5d, state);
+        HomogeneousGrid grid = HomogeneousGrid.Validated(x, y, z, w).ThrowIfFail();
         return new PolynomialPatch(grid, ParameterSpan.Validated(0.1d, 0.9d).ThrowIfFail(), ParameterSpan.Validated(0.15d, 0.85d).ThrowIfFail());
     }
 }

@@ -41,14 +41,14 @@ where
     network.raw_edges().iter().try_for_each(|arc| builder.add_edge(arc.source().index(), arc.target().index(), arc.weight).map(drop))?;
     network.node_weights().enumerate().try_for_each(|(position, &node)| builder.set_node_weight(position, mass(node).get()).map(drop))?;
     let data = builder.build()?;
-    let mut labels = IndexSet::new();
-    let seed = network.node_weights().map(|&node| labels.insert_full(initial.get(&node).copied().ok_or(node)).0).collect::<Vec<_>>();
     let leiden = Leiden::new(config);
     let membership = |communities: &[usize]| network.node_weights().copied().zip(communities.iter().copied()).collect::<BTreeMap<_, _>>();
-    Ok(if labels.len() == seed.len() {
+    Ok(if initial.is_empty() {
         let HierarchicalOutput { levels, partition, quality, .. } = leiden.run_hierarchical(&data)?;
         Communities { membership: membership(partition.as_slice()), quality, trace: Trace::Levels(levels.iter().map(|level| (membership(&level.membership), level.quality)).collect()) }
     } else {
+        let mut labels = IndexSet::new();
+        let seed = network.node_weights().map(|&node| labels.insert_full(initial.get(&node).copied().ok_or(node)).0).collect::<Vec<_>>();
         let LeidenOutput { partition, quality, quality_history, .. } = leiden.run_with_initial_partition(&data, Partition::from_membership(seed))?;
         Communities { membership: membership(partition.as_slice()), quality, trace: Trace::History(quality_history) }
     })

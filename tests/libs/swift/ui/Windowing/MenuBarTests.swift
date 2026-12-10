@@ -1,9 +1,9 @@
-import AppKit
-import OrderedCollections
-import SwiftUI
-import Testing
-import TestSupport
-@testable import Windowing
+internal import AppKit
+internal import OrderedCollections
+internal import SwiftUI
+internal import Testing
+internal import TestSupport
+internal import Windowing
 
 @Suite("Windowing MenuBar")
 struct MenuBarTests {
@@ -89,6 +89,7 @@ struct MenuBarTests {
         let renderer = StatusItemGlyphRenderer()
         for index in 0..<70 {
             let spec = StatusItemGlyphSpec(
+                badge: index.isMultiple(of: 2) ? .dot : .pill("\(index)"),
                 stackedLines: StatusItemStackedLines(top: "\(index)", bottom: "ms"),
                 sparklineValues: [0.2, 0.8],
             )
@@ -97,6 +98,15 @@ struct MenuBarTests {
         }
         let cacheBounded = renderer.cache.count == StatusItemGlyphRenderer.maximumCacheCount
         #expect(cacheBounded)
+
+        let baseImage = NSImage(size: CGSize(width: 16, height: 16))
+        let customSpec = StatusItemGlyphSpec(badge: .pill("3"), hasStatusDot: true)
+        let firstComposite = renderer.image(baseImage: baseImage, spec: customSpec)
+        let secondComposite = renderer.image(baseImage: baseImage, spec: customSpec)
+        #expect(firstComposite.isTemplate)
+        #expect(firstComposite.size == customSpec.pointSize)
+        #expect(firstComposite !== secondComposite)
+        #expect(renderer.cache[customSpec] == nil)
     }
 
     @MainActor

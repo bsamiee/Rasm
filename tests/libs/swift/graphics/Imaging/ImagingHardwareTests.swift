@@ -1,15 +1,14 @@
-import CoreGraphics
-import CoreImage
-import CoreVideo
-import CustomDump
-import Foundation
-@testable import Host
-import Imaging
-@unsafe @preconcurrency import IOSurface
-import Metal
-import MetalPipeline
-import TestSupport
-import Testing
+internal import CoreGraphics
+internal import CoreImage
+internal import CoreVideo
+internal import CustomDump
+internal import Foundation
+internal import Imaging
+@unsafe @preconcurrency internal import IOSurface
+internal import Metal
+internal import MetalPipeline
+internal import TestSupport
+internal import Testing
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -121,7 +120,7 @@ struct ImagingHardwareTests {
             _ = try await queue.makeMetalTexture(from: buffer, pixelFormat: .bgra8Unorm, planeIndex: 1)
         }
 
-        let (stream, continuation) = AsyncStream<SystemPressure.MemoryLevel>.makeStream()
+        let (stream, continuation) = AsyncStream<MemoryPressure>.makeStream()
         let pressureTask = queue.observePressure(stream)
         continuation.yield(.warning)
         continuation.yield(.critical)
@@ -183,7 +182,7 @@ struct ImagingHardwareTests {
     // --- [FIXTURES]
 
     private func makeTestPixelBuffer() throws -> sending CVPixelBuffer {
-        var rawBuffer: CVPixelBuffer?
+        var pixelBuffer: CVPixelBuffer?
         let attributes: [CFString: Any] = [
             kCVPixelBufferMetalCompatibilityKey: true,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any],
@@ -194,10 +193,10 @@ struct ImagingHardwareTests {
             16,
             kCVPixelFormatType_32BGRA,
             attributes as CFDictionary,
-            &rawBuffer,
+            &pixelBuffer,
         )
         expectNoDifference(status, kCVReturnSuccess)
-        return try #require(rawBuffer)
+        return try #require(pixelBuffer)
     }
 
     private func readRGBA16FloatTexels(from texture: any MTLTexture) -> [Float16] {

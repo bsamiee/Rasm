@@ -19,7 +19,7 @@ const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMi
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Struct.Record(['formatTempDir', 'yakOutputPath', 'yakSource'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Struct.Record(['formatTempDir', 'yakOutputPath', 'yakSource', 'benchOutputPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
         ...Record.map({ yakCredential: 'YAK_TOKEN', nugetCredential: 'NUGET_API_KEY' }, (fallback) => Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
     }),
 ) {}
@@ -30,9 +30,11 @@ class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
         ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'targetExt'], Schema.String),
         ...Struct.Record(['test', 'packable', 'publishable', 'versioned'], Schema.Boolean),
-        ...Struct.Record(['frameworks', 'benchmarks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
+        ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
         projectType: Schema.Literals(['application', 'library']),
         testHost: Schema.NullOr(Schema.String),
+        benchHost: Schema.NullOr(Schema.String),
+        benchmarks: Schema.Array(Schema.Struct(Struct.Record(['configuration', 'framework', 'platform'], Schema.String))),
         evaluated: Mode,
         declared: Schema.Array(Mode),
         references: Schema.Array(Schema.Struct({ root: Schema.String, declared: Schema.String, linked: Schema.Boolean })),
@@ -153,7 +155,7 @@ const plugin = Plugin({
                         testInputs: track(node.testInputs),
                         references: node.references.filter(({ linked, root }) => linked || !foreign.has(root)),
                         test: node.test && !foreign.has(node.root),
-                        benchmarks: node.test || foreign.has(node.root) ? [] : node.benchmarks,
+                        benchmarks: node.test || foreign.has(node.root) ? [] : node.benchmarks.filter(({ platform: target }) => target === '' || PLATFORMS[target.toLowerCase()] === platform),
                     }));
                     const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
                     const names = Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const);
@@ -225,6 +227,7 @@ const plugin = Plugin({
                                 const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                                 const build = node.publishable ? 'publish' : 'build';
                                 const hosted = node.testHost !== null;
+                                const runtimeHost = node.testHost ?? node.benchHost;
                                 const buildName = context.targetName('build');
                                 const packName = context.targetName('pack');
                                 const buildDependencies = [`^${buildName}`, ...(node.implicit.length > 0 ? [{ projects: [...node.implicit], target: buildName }] : [])];
@@ -321,8 +324,9 @@ const plugin = Plugin({
                                             metadata: {
                                                 technologies: ['dotnet', node.language, ...(node.yak ? ['yak'] : [])],
                                                 platforms: Option.getOrUndefined(node.platforms),
-                                                ...(hosted && { host: node.testHost }),
+                                                ...Option.match(Option.fromNullishOr(runtimeHost), { onNone: Record.empty, onSome: (entry) => ({ host: entry }) }),
                                             },
+                                            ...Array.match(node.benchmarks, { onEmpty: Record.empty, onNonEmpty: () => ({ tags: [node.benchHost === null ? 'bench:headless' : 'bench:host'] }) }),
                                             ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
                                             ...(node.released && {
                                                 release: {
@@ -399,27 +403,49 @@ const plugin = Plugin({
                                                           },
                                                       ]
                                                     : []),
-                                                ...(node.benchmarks.length > 0
-                                                    ? [
-                                                          {
-                                                              verb: 'bench',
-                                                              standalone: true,
-                                                              target: {
-                                                                  executor: 'nx:run-commands',
-                                                                  options: {
-                                                                      cwd: '{projectRoot}',
-                                                                      commands: [{ command: ['dotnet', 'build', posix.basename(node.file), '--configuration', 'Release', '-warnAsError'], forwardAllArgs: false }, ...node.benchmarks.map((assembly) => ['dotnet', 'exec', posix.relative(node.root, assembly)])],
-                                                                      parallel: false,
-                                                                  },
-                                                                  cache: false,
-                                                                  parallelism: false,
-                                                                  dependsOn: buildDependencies,
-                                                                  inputs: readInputs(inputs, 'default', '^default', context.platformInput, ...replay),
-                                                                  metadata: { description: `Runs BenchmarkDotNet benchmarks of ${node.name}` },
-                                                              },
-                                                          },
-                                                      ]
-                                                    : []),
+                                                ...Array.match(
+                                                    node.benchmarks.filter(({ configuration }) => configuration === 'Release'),
+                                                    {
+                                                        onEmpty: () => [],
+                                                        onNonEmpty: (benchmarks) => [
+                                                            {
+                                                                verb: 'bench',
+                                                                standalone: true,
+                                                                target: {
+                                                                    executor: context.executor('bench'),
+                                                                    options: {
+                                                                        project: node.file,
+                                                                        frameworks: Array.dedupe(benchmarks.map(Struct.get('framework'))),
+                                                                        outputDir: context.resolveOutput(options.benchOutputPath ?? '.artifacts/dotnet/bench/{projectName}', node.root, node.name),
+                                                                        baselinesDir: context.resolveOutput(options.baselinesPath ?? 'tests/benchmarks/baselines', node.root, node.name),
+                                                                        ledgerPath: context.resolveOutput(options.ledgerPath ?? 'tests/benchmarks/ledger/decision.tsv', node.root, node.name),
+                                                                        ecosystem: node.benchHost === 'rhino' ? 'rhino' : 'dotnet',
+                                                                        ...Option.match(Option.fromNullishOr(node.benchHost), { onNone: Record.empty, onSome: (entry) => ({ benchHost: entry }) }),
+                                                                    },
+                                                                    configurations: {
+                                                                        update: { updateBaseline: true },
+                                                                        smoke: { profile: 'smoke' },
+                                                                        proxy: { profile: 'proxy' },
+                                                                        ...(node.benchHost === 'rhino'
+                                                                            ? Record.map(
+                                                                                  Array.groupBy(
+                                                                                      node.benchmarks.filter(({ configuration }) => configuration === 'Headless' || configuration === 'Interface'),
+                                                                                      ({ configuration }) => configuration.toLowerCase(),
+                                                                                  ),
+                                                                                  (runs, profile) => ({ profile, frameworks: Array.dedupe(runs.map(Struct.get('framework'))) }),
+                                                                              )
+                                                                            : { analysis: { profile: 'analysis' }, simd: { profile: 'simd' } }),
+                                                                    },
+                                                                    cache: false,
+                                                                    parallelism: false,
+                                                                    dependsOn: buildDependencies,
+                                                                    inputs: readInputs(inputs, 'default', '^default', context.platformInput, ...replay),
+                                                                    metadata: { description: `Runs BenchmarkDotNet benchmarks of ${node.name} gated by @rasm/nx/benchmark` },
+                                                                },
+                                                            },
+                                                        ],
+                                                    },
+                                                ),
                                                 ...archives.flatMap(({ marked, extension, pack, described, installs, push, credential, published }) => [
                                                     { verb: 'pack', ...marked, release: node.released, target: { ...pack, dependsOn: [buildName], metadata: { description: `Packs ${described}` } } },
                                                     ...installs,

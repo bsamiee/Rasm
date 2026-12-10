@@ -72,8 +72,9 @@ extension ProgressViewStyle where Self == MeterProgressViewStyle {
         thickness: CGFloat? = nil,
         tone: Palette.Role = .accent,
         warningThreshold: Double? = nil,
+        destructiveThreshold: Double? = nil,
     ) -> Self {
-        Self(thickness: thickness, tone: tone, warningThreshold: warningThreshold)
+        Self(thickness: thickness, tone: tone, warningThreshold: warningThreshold, destructiveThreshold: destructiveThreshold)
     }
 }
 
@@ -109,43 +110,37 @@ public struct MeterProgressViewStyle: ProgressViewStyle {
     private let explicitThickness: CGFloat?
     private let tone: Palette.Role
     private let warningThreshold: Double?
+    private let destructiveThreshold: Double?
 
     @Environment(\.theme) private var theme
     @Environment(\.controlSize) private var controlSize
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.motionPolicy) private var motionPolicy
-    @Environment(\.font) private var font
-    @Environment(\.fontResolutionContext) private var fontResolutionContext
+    @Environment(\.renderActivity) private var renderActivity
+    @Environment(\.layoutDirection) private var layoutDirection
 
     public init(
         thickness: CGFloat? = nil,
         tone: Palette.Role = .accent,
         warningThreshold: Double? = nil,
+        destructiveThreshold: Double? = nil,
     ) {
         explicitThickness = thickness.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.tone = tone
         self.warningThreshold = warningThreshold.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
+        self.destructiveThreshold = destructiveThreshold.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        let fraction = configuration.fractionCompleted.map { value in min(max(value, 0), 1) } ?? 0
-        let barHeight = VerticalTextMetrics.snappedToPixel(resolvedThickness, pixelLength: pixelLength)
-        let fillRole: Palette.Role =
-            if let warningThreshold, fraction >= warningThreshold {
-                fraction >= 0.95 ? .destructive : .warning
-            } else {
-                tone
-            }
-        let capHeight =
-            font.map { current in VerticalTextMetrics.capHeight(of: current, in: fontResolutionContext) }
-            ?? theme.typography.opticalCapHeight(for: .subheadline, in: fontResolutionContext)
+        let fraction = configuration.fractionCompleted.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
+        let barHeight = max(pixelLength, VerticalTextMetrics.snappedToPixel(resolvedThickness, pixelLength: pixelLength))
+        let role = Self.headerRole(for: controlSize)
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             if configuration.label != nil || configuration.currentValueLabel != nil {
                 HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                     if let label = configuration.label {
                         label
-                            .firstTextMidlineGuide(capHeight: capHeight)
                             .foregroundStyle(theme.colors.primary)
                     }
                     Spacer(minLength: theme.spacing.sm)
@@ -156,17 +151,23 @@ public struct MeterProgressViewStyle: ProgressViewStyle {
                             .contentTransition(.opacity)
                     }
                 }
-                .font(headerFont)
+                .font(theme.typography.font(for: role))
             }
 
-            MeterTrackLayout(fraction: fraction, pixelLength: pixelLength) {
-                Capsule()
-                    .fill(theme.colors[.disabledSurface])
-                Capsule()
-                    .fill(theme.colors[fillRole])
-            }
-            .frame(height: barHeight)
-            .motionAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy), value: fraction)
+            meterTrack(fraction: fraction)
+                .frame(idealWidth: theme.spacing.xxl * 4)
+                .frame(height: barHeight)
+                .motionAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy), value: fraction)
+        }
+        .firstTextMidlineGuide(role: role)
+    }
+
+    public static func headerRole(for controlSize: ControlSize) -> Typography.Role {
+        switch controlSize {
+            case .mini, .small: .caption
+            case .regular: .subheadline
+            case .large, .extraLarge: .body
+            @unknown default: .subheadline
         }
     }
 
@@ -181,39 +182,37 @@ public struct MeterProgressViewStyle: ProgressViewStyle {
         }
     }
 
-    private var headerFont: Font {
-        switch controlSize {
-            case .mini, .small: theme.typography.caption
-            case .regular: theme.typography.subheadline
-            case .large, .extraLarge: theme.typography.body
-            @unknown default: theme.typography.subheadline
+    private func meterTrack(fraction: Double?) -> some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            if let fraction {
+                let role: Palette.Role =
+                    switch (destructiveThreshold, warningThreshold) {
+                        case (let threshold?, _) where fraction >= threshold: .destructive
+                        case (_, let threshold?) where fraction >= threshold: .warning
+                        default: tone
+                    }
+                let filled = min(width, max(0, VerticalTextMetrics.snappedToPixel(width * fraction, pixelLength: pixelLength)))
+                Rectangle()
+                    .fill(theme.colors[role])
+                    .frame(width: filled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                let paused = renderActivity.isPaused || !motionPolicy.permitsAmbientMotion
+                TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: paused)) { context in
+                    let segmentWidth = width / 3
+                    let phase = paused ? 0.5 : (context.date.timeIntervalSinceReferenceDate / 1.5).truncatingRemainder(dividingBy: 1)
+                    let offset = (width + segmentWidth) * phase - segmentWidth
+                    Capsule()
+                        .fill(theme.colors[tone])
+                        .frame(width: segmentWidth)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .offset(x: layoutDirection == .rightToLeft ? -offset : offset)
+                }
+            }
         }
-    }
-}
-
-private struct MeterTrackLayout: Layout {
-    let fraction: Double
-    let pixelLength: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
-        let width = proposal.width.flatMap { value in value.isFinite ? max(0, value) : nil } ?? 120
-        let height = proposal.height.flatMap { value in value.isFinite ? max(0, value) : nil } ?? 6
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        guard let track = subviews.first else { return }
-        track.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
-        guard subviews.count > 1 else { return }
-        let clamped = min(max(fraction, 0), 1)
-        let rawWidth = bounds.width * clamped
-        let snappedWidth = VerticalTextMetrics.snappedToPixel(rawWidth, pixelLength: pixelLength)
-        let clampedWidth = min(bounds.width, max(0, snappedWidth))
-        subviews[1].place(
-            at: bounds.origin,
-            anchor: .topLeading,
-            proposal: ProposedViewSize(width: clampedWidth, height: bounds.height),
-        )
+        .background(theme.colors[.disabledSurface])
+        .clipShape(Capsule())
     }
 }
 
@@ -244,8 +243,6 @@ public struct SegmentedProgressViewStyle: ProgressViewStyle {
         let resolvedTints = segments.map { segment in
             segment.tint.color(for: colorScheme, contrast: contrast).swiftUIColor
         }
-        let pairs = Array(zip(segments, resolvedTints))
-
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             if configuration.label != nil || configuration.currentValueLabel != nil {
                 HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
@@ -263,26 +260,26 @@ public struct SegmentedProgressViewStyle: ProgressViewStyle {
                 .font(theme.typography.subheadline)
             }
 
-            if !differentiateWithoutColor {
-                Canvas { context, size in
-                    let totalPixels = size.width * displayScale
-                    let boundaries = reading.pixelBoundaries(totalPixels: totalPixels)
-                    for ((_, tint), (leading, trailing)) in zip(pairs, zip([CGFloat.zero] + boundaries, boundaries)) where trailing > leading {
-                        let start = layoutDirection == .rightToLeft ? totalPixels - trailing : leading
-                        let rect = CGRect(
-                            x: start / displayScale,
-                            y: 0,
-                            width: (trailing - leading) / displayScale,
-                            height: size.height,
-                        )
-                        context.fill(Path(rect), with: .color(tint))
+            Canvas { context, size in
+                let totalPixels = (size.width * displayScale).rounded(.down)
+                let boundaries = reading.pixelBoundaries(totalPixels: totalPixels)
+                for (tint, (leading, trailing)) in zip(resolvedTints, zip([CGFloat.zero] + boundaries, boundaries)) where trailing > leading {
+                    let start = layoutDirection == .rightToLeft ? totalPixels - trailing : leading
+                    let rect = CGRect(x: start / displayScale, y: 0, width: (trailing - leading) / displayScale, height: size.height)
+                    context.fill(Path(rect), with: .color(tint))
+                }
+                if differentiateWithoutColor, let last = boundaries.last {
+                    let divider = theme.colors[.disabledSurface].color(for: colorScheme, contrast: contrast).swiftUIColor
+                    for boundary in Set(boundaries) where boundary > 0 && boundary < last {
+                        let x = layoutDirection == .rightToLeft ? totalPixels - boundary - 1 : boundary
+                        context.fill(Path(CGRect(x: x / displayScale, y: 0, width: 1 / displayScale, height: size.height)), with: .color(divider))
                     }
                 }
-                .background(theme.colors[.disabledSurface])
-                .clipShape(Capsule())
-                .frame(height: barThickness)
-                .accessibilityHidden(showsLegend)
             }
+            .background(theme.colors[.disabledSurface])
+            .clipShape(Capsule())
+            .frame(height: barThickness)
+            .accessibilityHidden(showsLegend || differentiateWithoutColor)
 
             if showsLegend || differentiateWithoutColor {
                 FlowLayout(spacing: theme.spacing.md, lineSpacing: theme.spacing.xs) {
@@ -318,12 +315,12 @@ public struct RingProgressViewStyle: ProgressViewStyle {
 
     public init(diameter: CGFloat = 28, lineWidth: CGFloat = 3, tone: Palette.Role = .accent) {
         self.diameter = diameter.isFinite && diameter > 0 ? diameter : 28
-        self.lineWidth = lineWidth.isFinite && lineWidth > 0 ? lineWidth : 3
+        self.lineWidth = min(self.diameter * 0.5, lineWidth.isFinite && lineWidth > 0 ? lineWidth : 3)
         self.tone = tone
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        let fraction = configuration.fractionCompleted.map { value in min(max(value, 0), 1) }
+        let fraction = configuration.fractionCompleted.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
 
         HStack(spacing: theme.spacing.sm) {
             ringGraphic(fraction: fraction)
@@ -346,26 +343,23 @@ public struct RingProgressViewStyle: ProgressViewStyle {
         }
     }
 
-    @ViewBuilder
     private func ringGraphic(fraction: Double?) -> some View {
-        if let fraction {
-            ZStack {
+        ZStack {
+            Circle()
+                .strokeBorder(theme.colors[.disabledSurface], lineWidth: lineWidth)
+            if let fraction {
                 Circle()
-                    .stroke(theme.colors[.disabledSurface], lineWidth: lineWidth)
-                Circle()
+                    .inset(by: lineWidth * 0.5)
                     .trim(from: 0, to: fraction)
                     .stroke(theme.colors[tone], style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .motionAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy), value: fraction)
-            }
-        } else {
-            let paused = renderActivity.isPaused || !motionPolicy.permitsAmbientMotion
-            TimelineView(.animation(paused: paused)) { context in
-                let angle = paused ? 0 : (context.date.timeIntervalSinceReferenceDate * 300).truncatingRemainder(dividingBy: 360)
-                ZStack {
+            } else {
+                let paused = renderActivity.isPaused || !motionPolicy.permitsAmbientMotion
+                TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: paused)) { context in
+                    let angle = paused ? 0 : (context.date.timeIntervalSinceReferenceDate * 300).truncatingRemainder(dividingBy: 360)
                     Circle()
-                        .stroke(theme.colors[.disabledSurface], lineWidth: lineWidth)
-                    Circle()
+                        .inset(by: lineWidth * 0.5)
                         .trim(from: 0, to: 0.28)
                         .stroke(theme.colors[tone], style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                         .rotationEffect(.degrees(angle - 90))
@@ -379,7 +373,6 @@ public struct InlineTaskProgressViewStyle: ProgressViewStyle {
     private let onCancel: (@MainActor () -> Void)?
 
     @Environment(\.theme) private var theme
-    @Environment(\.font) private var font
     @Environment(\.fontResolutionContext) private var fontResolutionContext
 
     public init(onCancel: (@MainActor () -> Void)? = nil) {
@@ -387,28 +380,29 @@ public struct InlineTaskProgressViewStyle: ProgressViewStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        let capHeight =
-            font.map { current in VerticalTextMetrics.capHeight(of: current, in: fontResolutionContext) }
-            ?? theme.typography.opticalCapHeight(for: .callout, in: fontResolutionContext)
+        let role: Typography.Role = configuration.label == nil && configuration.currentValueLabel != nil ? .caption : .callout
+        let capHeight = theme.typography.opticalCapHeight(for: role, in: fontResolutionContext)
         let indicatorDiameter = max(12, capHeight + 4)
 
         HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
             ProgressView(value: configuration.fractionCompleted)
                 .progressViewStyle(.ring(diameter: indicatorDiameter, lineWidth: 2))
                 .labelsHidden()
-            VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                if let label = configuration.label {
-                    label
-                        .firstTextMidlineGuide(capHeight: capHeight)
-                        .font(theme.typography.callout)
-                        .foregroundStyle(theme.colors.primary)
+            if configuration.label != nil || configuration.currentValueLabel != nil {
+                VStack(alignment: .leading, spacing: theme.spacing.xxs) {
+                    if let label = configuration.label {
+                        label
+                            .font(theme.typography.callout)
+                            .foregroundStyle(theme.colors.primary)
+                    }
+                    if let currentValueLabel = configuration.currentValueLabel {
+                        currentValueLabel
+                            .font(theme.typography.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.colors.secondary)
+                    }
                 }
-                if let currentValueLabel = configuration.currentValueLabel {
-                    currentValueLabel
-                        .font(theme.typography.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(theme.colors.secondary)
-                }
+                .firstTextMidlineGuide(role: role)
             }
             Spacer(minLength: theme.spacing.sm)
             if let onCancel {

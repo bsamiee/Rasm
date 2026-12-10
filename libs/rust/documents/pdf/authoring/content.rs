@@ -249,7 +249,7 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
             let target = rasters::target(raster, Size::new(xx.hypot(xy), yx.hypot(yy)), drawing.options.resolution);
             let image = match drawing.images.entry((key, target)) {
                 Entry::Occupied(held) => held.get().clone(),
-                Entry::Vacant(vacant) => vacant.insert(rasters::image(raster, target, &mut drawing.resizer)?).clone(),
+                Entry::Vacant(vacant) => vacant.insert(rasters::image(raster, target, &mut drawing.resizer).map_err(|error| nev![error])?).clone(),
             };
             enclosed(surface, placement, opacity, leaves, |marked| marked.draw_image(image, unit));
         }

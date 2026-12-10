@@ -122,16 +122,7 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
         }
         crate::saved(structure).and_then(|recolored| crate::embedded(&recolored))
     }
-    let sized = |document: &Document, index: usize| {
-        Validated::from(
-            crate::page(document, index)
-                .and_then(|sheet| {
-                    let (width, height) = sheet.render_dimensions();
-                    crate::extent(kurbo::Size::new(f64::from(width), f64::from(height)))
-                })
-                .map_err(|error| (Subject::Page(index), error)),
-        )
-    };
+    let sized = |document: &Document, index: usize| Validated::from(crate::page(document, index).and_then(|sheet| crate::extent(crate::frame(sheet).1)).map_err(|error| (Subject::Page(index), error)));
     let sheets = pairs
         .into_iter()
         .map(|(before, after)| sized(earlier, before).map2(sized(later, after), |first, second| ((before, first), (after, second))))

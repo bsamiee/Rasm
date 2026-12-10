@@ -1,10 +1,10 @@
 use nalgebra::{Point3, Vector3};
 use nonempty_collections::NEVec;
 use parry3d_f64::bounding_volume::{Aabb, BoundingVolume as _};
-use parry3d_f64::math::Pose;
+use parry3d_f64::math::{Pose, Vector};
 use parry3d_f64::partitioning::BvhNode;
 use parry3d_f64::query::{self, Contact, PointQuery as _, ShapeDistance, Unsupported};
-use parry3d_f64::shape::{SharedShape, SubShapeId};
+use parry3d_f64::shape::{Shape, SharedShape, SubShapeId, TypedCompositeShape as _};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, ParallelIterator as _};
 use typed_floats::tf64::PositiveFinite;
 use validated::Validated;
@@ -47,9 +47,9 @@ pub fn clashes(assembly: &Assembly, other: Option<&Assembly>, clearance: Positiv
                 .leaves(move |node| reach.intersects(&node.aabb()))
                 .filter_map(move |partner| leaf(candidates, partner).filter(|&(partner, ..)| (other.is_some() || index < partner) && rule(index, partner)))
                 .filter_map(move |candidate @ (_, candidate_pose, candidate_shape, _)| {
-                    query::contact(pose, &**shape, candidate_pose, &**candidate_shape, prediction)
+                    query::contact(pose, &**shape, candidate_pose, &**candidate_shape, f64::INFINITY)
                         .map_err(|Unsupported| unsupported(element, candidate))
-                        .map(|contact| clash(element, candidate, contact))
+                        .map(|contact| clash(element, candidate, contact.filter(|contact| contact.dist <= prediction)))
                         .transpose()
                 })
         })
@@ -77,10 +77,10 @@ pub fn separations(assembly: &Assembly, other: Option<&Assembly>, max_distance: 
                         })
                     },
                 )
-                .and_then(|(_, (distance, nearest))| {
+                .and_then(|(_, (_, nearest))| {
                     nearest
                         .and_then(|candidate @ (_, candidate_pose, candidate_shape, _)| {
-                            query::contact(pose, &**shape, candidate_pose, &**candidate_shape, distance)
+                            query::contact(pose, &**shape, candidate_pose, &**candidate_shape, f64::INFINITY)
                                 .map_err(|Unsupported| unsupported(element, candidate))
                                 .map(|contact| clash(element, candidate, contact))
                         })
@@ -100,13 +100,8 @@ fn clash(element: Leaf<'_>, candidate: Leaf<'_>, contact: Option<Contact>) -> Op
         dist,
         subshapes: [subshape1, subshape2],
     };
-    let nested = |(inner, inner_pose, inner_shape, inner_aabb): Leaf<'_>, (_, outer_pose, outer_shape, outer_aabb): Leaf<'_>| {
-        outer_aabb
-            .contains(&inner_aabb)
-            .then(|| inner_shape.project_point(inner_pose, inner_aabb.maxs, false).point)
-            .filter(|&point| outer_shape.contains_point(outer_pose, point))
-            .map(|point| Interference::Nested { point: Point3::from(point), inner })
-    };
+    let nested =
+        |(inner, inner_pose, inner_shape, _): Leaf<'_>, outer: Leaf<'_>| enclosed_witness(inner_pose, &**inner_shape, outer).map(|point| Interference::Nested { point: Point3::from(point), inner });
     contact
         .filter(|contact| contact.dist <= 0.0)
         .map(witness)
@@ -114,6 +109,24 @@ fn clash(element: Leaf<'_>, candidate: Leaf<'_>, contact: Option<Contact>) -> Op
         .or_else(|| nested(candidate, element))
         .or_else(|| contact.map(witness))
         .map(|interference| Clash { left: element.0, right: candidate.0, interference })
+}
+
+fn enclosed_witness(pose: &Pose, shape: &dyn Shape, outer: Leaf<'_>) -> Option<Vector> {
+    let (_, outer_pose, outer_shape, outer_aabb) = outer;
+    if let Some(parts) = shape.as_composite_shape() {
+        let local = outer_aabb.transform_by(&pose.inverse());
+        parts.bvh().leaves(|node| local.intersects(&node.aabb())).find_map(|part| {
+            parts
+                .map_untyped_part_at(part, |placement, part, _| {
+                    let world = placement.map_or(*pose, |offset| *pose * *offset);
+                    enclosed_witness(&world, part, outer)
+                })
+                .flatten()
+        })
+    } else {
+        let bounds = shape.compute_aabb(pose);
+        outer_aabb.contains(&bounds).then(|| shape.project_point(pose, bounds.maxs, false).point).filter(|&point| outer_shape.contains_point(outer_pose, point))
+    }
 }
 
 fn unsupported((left, _, shape, _): Leaf<'_>, (right, _, candidate, _): Leaf<'_>) -> ProximityError {

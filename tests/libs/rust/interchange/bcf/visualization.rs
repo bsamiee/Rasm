@@ -1,4 +1,5 @@
 use std::assert_matches;
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use color::{AlphaColor, Srgb};
@@ -17,9 +18,9 @@ const VERSION_3: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Version Versio
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn guid_ref(n: u128) -> Reference { EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(n))) }
+fn guid_ref(raw: u128) -> Reference { EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(raw))) }
 
-fn component(n: u128) -> Component { Component { originating_system: None, reference: guid_ref(n) } }
+fn component(raw: u128) -> Component { Component { originating_system: None, reference: guid_ref(raw) } }
 
 #[rstest]
 #[case::default_true_unlisted(true, false, None, true)]
@@ -34,11 +35,7 @@ fn presentation_follows_visibility_and_hint_xor_truth_table(#[case] default: boo
     let target = guid_ref(42);
     let components = Components {
         selection: Vec::new(),
-        visibility: Some(Visibility {
-            default,
-            view_setup_hints: [ViewSetupHint::Spaces].into_iter().collect(),
-            exceptions: if is_exception { vec![component(42)] } else { Vec::new() },
-        }),
+        visibility: Some(Visibility { default, view_setup_hints: BTreeSet::from([ViewSetupHint::Spaces]), exceptions: is_exception.then(|| component(42)).into_iter().collect() }),
         coloring: Vec::new(),
     };
     let present = presentation(&components);
@@ -78,8 +75,8 @@ fn visibility_builder_roundtrips_through_presentation(
         3 => Some(ViewSetupHint::Openings),
         _ => None,
     };
-    let visible: Vec<_> = vis_hints.iter().enumerate().map(|(i, &h)| (component((i + 1) as u128), decode_hint(h))).collect();
-    let hidden: Vec<_> = hid_hints.iter().enumerate().map(|(i, &h)| (component((i + 100) as u128), decode_hint(h))).collect();
+    let visible: Vec<_> = vis_hints.iter().enumerate().map(|(index, &hint)| (component((index + 1) as u128), decode_hint(hint))).collect();
+    let hidden: Vec<_> = hid_hints.iter().enumerate().map(|(index, &hint)| (component((index + 100) as u128), decode_hint(hint))).collect();
     let built = visibility(default, visible.clone(), hidden.clone());
     let components = Components { selection: Vec::new(), visibility: Some(built), coloring: Vec::new() };
     let present = presentation(&components);
@@ -95,18 +92,14 @@ fn visibility_builder_roundtrips_through_presentation(
 #[case::parallel_up("0", "0", "1", "0", "0", "1")]
 #[case::zero_direction("0", "0", "0", "0", "1", "0")]
 #[case::near_collinear_underflow("0", "0", "1", "1e-200", "0", "1")]
-fn camera_refuses_degenerate_or_near_collinear_vectors(
-    #[case] dx: &str,
-    #[case] dy: &str,
-    #[case] dz: &str,
-    #[case] ux: &str,
-    #[case] uy: &str,
-    #[case] uz: &str,
-) -> Result<(), Failure> {
+fn camera_refuses_degenerate_or_near_collinear_vectors(#[case] dx: &str, #[case] dy: &str, #[case] dz: &str, #[case] ux: &str, #[case] uy: &str, #[case] uz: &str) -> Result<(), Failure> {
     let tid = topic_uuid(0x8300);
     let vid = viewpoint_uuid(0x8301);
     let markup = format!(
-        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Cam</Title><CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor><Viewpoints><ViewPoint Guid="{vid}"><Viewpoint>{vid}.bcfv</Viewpoint></ViewPoint></Viewpoints></Topic></Markup>"#
+        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Cam</Title>
+  <CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor>
+  <Viewpoints><ViewPoint Guid="{vid}"><Viewpoint>{vid}.bcfv</Viewpoint></ViewPoint></Viewpoints>
+</Topic></Markup>"#
     );
     let bcfv = format!(
         r#"<VisualizationInfo Guid="{vid}">

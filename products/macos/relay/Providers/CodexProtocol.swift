@@ -1,8 +1,6 @@
-import Applications
-import Encoding
-import Errors
-import Files
-import Foundation
+internal import Applications
+internal import Encoding
+internal import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -91,21 +89,13 @@ nonisolated enum CodexProtocol {
                     case (let first?, let second?):
                         [(.weekly, first), (.weekly, second)]
                 }
-            let windows = try AggregateError.traverse(weekly) { entry in
-                AggregateError.lift(
-                    Result { () throws(AccountError) in
-                        try Relay.RateLimitWindow(
-                            kind: entry.kind,
-                            percent: entry.window.usedPercent,
-                            resetsAt: entry.window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) },
-                        )
-                    },
-                    \.self,
+            return try AccountUsage(windows: weekly, subject: "Codex usage", ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil) { entry throws(AccountError) in
+                try Relay.RateLimitWindow(
+                    kind: entry.kind,
+                    percent: entry.window.usedPercent,
+                    resetsAt: entry.window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) },
                 )
             }
-            .mapError { causes in AccountError(subject: "Codex usage", reason: .invalid(causes)) }
-            .get()
-            return AccountUsage(windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil)
         }
     }
 

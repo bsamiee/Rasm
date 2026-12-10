@@ -16,11 +16,12 @@ public sealed class SceneView : Drawable {
 
     // --- [STATE]
 
-    private sealed class Backing(SKImageInfo format) : IDisposable {
+    internal sealed class Backing(SKImageInfo format) : IDisposable {
         private Option<Bitmap> _held;
 
         internal Unit Blit(Graphics graphics, SKSurface surface, Size logical, float scale) {
             Size pixels = Size.Ceiling(logical * scale);
+            if (pixels is { Width: <= 0 } or { Height: <= 0 }) return unit;
             Bitmap target = _held.Filter(bitmap => bitmap.Size == pixels).IfNone(() => Allocated(pixels));
             using (BitmapData data = target.Lock()) {
                 (int reads, int rows, int last) = data.Flipped ? (pixels.Height, 1, pixels.Height - 1) : (1, pixels.Height, 0);
@@ -271,7 +272,7 @@ public sealed class SceneView : Drawable {
     }
 
     protected override void OnMouseUp(MouseEventArgs e) {
-        ReleaseMouseCapture();
+        if (IsMouseCaptured && e.Buttons.HasFlag(MouseButtons.Primary)) ReleaseMouseCapture();
         e.Handled = Pointed(e, EditPhase.Commit, 0);
         base.OnMouseUp(e);
     }
@@ -294,6 +295,7 @@ public sealed class SceneView : Drawable {
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
+        if (IsDisposed) return;
         if (disposing) {
             _frames.Dispose();
             Run(_controls.Released);

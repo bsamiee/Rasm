@@ -1,4 +1,5 @@
 internal import Appearance
+internal import Interaction
 public import Foundation
 public import SwiftUI
 
@@ -12,28 +13,51 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
     case inlineCode
     case clearFormatting
 
-    private var traits: (symbolName: String, label: LocalizedStringResource) {
+    private var traits: (symbolName: String, label: LocalizedStringResource, intent: InlinePresentationIntent?) {
         switch self {
-            case .bold: ("bold", LocalizedStringResource("Bold", bundle: #bundle))
-            case .italic: ("italic", LocalizedStringResource("Italic", bundle: #bundle))
-            case .underline: ("underline", LocalizedStringResource("Underline", bundle: #bundle))
-            case .strikethrough: ("strikethrough", LocalizedStringResource("Strikethrough", bundle: #bundle))
-            case .inlineCode: ("chevron.left.forwardslash.chevron.right", LocalizedStringResource("Inline Code", bundle: #bundle))
-            case .clearFormatting: ("eraser", LocalizedStringResource("Clear Formatting", bundle: #bundle))
+            case .bold: ("bold", LocalizedStringResource("Bold", bundle: .module), .stronglyEmphasized)
+            case .italic: ("italic", LocalizedStringResource("Italic", bundle: .module), .emphasized)
+            case .underline: ("underline", LocalizedStringResource("Underline", bundle: .module), nil)
+            case .strikethrough: ("strikethrough", LocalizedStringResource("Strikethrough", bundle: .module), nil)
+            case .inlineCode: ("chevron.left.forwardslash.chevron.right", LocalizedStringResource("Inline Code", bundle: .module), .code)
+            case .clearFormatting: ("eraser", LocalizedStringResource("Clear Formatting", bundle: .module), nil)
         }
     }
 
     public var symbolName: String { traits.symbolName }
     public var label: LocalizedStringResource { traits.label }
+    fileprivate var intent: InlinePresentationIntent? { traits.intent }
 }
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 public struct RichTextFormattingDefinition: AttributedTextFormattingDefinition, Sendable {
     public typealias Scope = AttributeScopes.SwiftUIAttributes
 
-    public init() {}
+    private let font: Font
+
+    public init(font: Font = .body) {
+        self.font = font
+    }
 
     public var body: some AttributedTextFormattingDefinition<Scope> {
-        AttributedTextFormatting.EmptyDefinition<Scope>()
+        RichTextFontConstraint(font: font)
+    }
+}
+
+private struct RichTextFontConstraint: AttributedTextValueConstraint {
+    typealias Scope = AttributeScopes.SwiftUIAttributes
+    typealias AttributeKey = Scope.FontAttribute
+
+    let font: Font
+
+    func constrain(_ container: inout Attributes) {
+        guard let intent = container.foundation.inlinePresentationIntent,
+            !intent.isDisjoint(with: [.stronglyEmphasized, .emphasized, .code])
+        else { return }
+        let base = intent.contains(.code) ? font.monospaced() : font
+        let weight = intent.contains(.stronglyEmphasized) ? base.bold() : base
+        container.font = intent.contains(.emphasized) ? weight.italic() : weight
     }
 }
 
@@ -45,24 +69,27 @@ public enum RichTextFormatting: Sendable {
         to text: inout AttributedString,
         selection: inout AttributedTextSelection,
     ) {
+        let enabled = !isActive(command, in: text, selection: selection)
+        let intent = command.intent
         text.transformAttributes(in: &selection) { container in
-            switch command {
-                case .bold:
-                    container.inlinePresentationIntent = (container.inlinePresentationIntent ?? []).symmetricDifference(.stronglyEmphasized)
-                case .italic:
-                    container.inlinePresentationIntent = (container.inlinePresentationIntent ?? []).symmetricDifference(.emphasized)
-                case .underline:
-                    container.underlineStyle = container.underlineStyle == nil ? .single : nil
-                case .strikethrough:
-                    container.strikethroughStyle = container.strikethroughStyle == nil ? .single : nil
-                case .inlineCode:
-                    container.inlinePresentationIntent = (container.inlinePresentationIntent ?? []).symmetricDifference(.code)
-                case .clearFormatting:
+            switch (command, intent) {
+                case (_, let intent?):
+                    let current = container.inlinePresentationIntent ?? []
+                    container.inlinePresentationIntent = enabled ? current.union(intent) : current.subtracting(intent)
+                    container.font = nil
+                case (.underline, nil):
+                    container.underlineStyle = enabled ? .single : nil
+                case (.strikethrough, nil):
+                    container.strikethroughStyle = enabled ? .single : nil
+                case (.clearFormatting, nil):
                     container.inlinePresentationIntent = nil
+                    container.font = nil
                     container.underlineStyle = nil
                     container.strikethroughStyle = nil
                     container.foregroundColor = nil
                     container.backgroundColor = nil
+                case (.bold, nil), (.italic, nil), (.inlineCode, nil):
+                    break
             }
         }
     }
@@ -72,14 +99,18 @@ public enum RichTextFormatting: Sendable {
         in text: AttributedString,
         selection: AttributedTextSelection,
     ) -> Bool {
-        let attributes = selection.typingAttributes(in: text)
-        return switch command {
-            case .bold: attributes.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
-            case .italic: attributes.inlinePresentationIntent?.contains(.emphasized) == true
-            case .underline: attributes.underlineStyle != nil
-            case .strikethrough: attributes.strikethroughStyle != nil
-            case .inlineCode: attributes.inlinePresentationIntent?.contains(.code) == true
-            case .clearFormatting: false
+        let intent = command.intent
+        let matches: (AttributeContainer) -> Bool = { attributes in
+            switch (command, intent) {
+                case (_, let intent?): attributes.inlinePresentationIntent?.contains(intent) == true
+                case (.underline, nil): attributes.underlineStyle != nil
+                case (.strikethrough, nil): attributes.strikethroughStyle != nil
+                case (.clearFormatting, nil), (.bold, nil), (.italic, nil), (.inlineCode, nil): false
+            }
+        }
+        return switch selection.indices(in: text) {
+            case .ranges(let ranges) where !ranges.isEmpty: selection.attributes(in: text).allSatisfy(matches)
+            case .insertionPoint, .ranges: matches(selection.typingAttributes(in: text))
         }
     }
 }
@@ -96,6 +127,7 @@ public struct RichTextEditor: View {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var isFocused: Bool
+    @FocusState private var focusedCommand: RichTextCommand?
     @State private var localSelection = AttributedTextSelection()
 
     public init(
@@ -117,23 +149,21 @@ public struct RichTextEditor: View {
     }
 
     public var body: some View {
-        let shape = theme.radii.concentricShape(tier: .card)
-
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             if showsFormattingBar {
                 formattingToolbar
             }
 
             TextEditor(text: $text, selection: activeSelection)
-                .attributedTextFormattingDefinition(RichTextFormattingDefinition())
+                .attributedTextFormattingDefinition(RichTextFormattingDefinition(font: theme.typography.body))
                 .font(theme.typography.body)
                 .scrollContentBackground(.hidden)
                 .focused($isFocused)
                 .frame(minHeight: minimumHeight)
-                .padding(theme.spacing.sm)
-                .surface(.field(isFocused: isFocused), in: shape)
+                .modifier(FieldChromeModifier(isFocused: isFocused))
                 .accessibilityLabel(Text(title))
         }
+        .trackFocusModality()
     }
 
     private var formattingToolbar: some View {
@@ -153,6 +183,9 @@ public struct RichTextEditor: View {
                         .surface(active ? .selection(strength: .selected) : .opaque(.canvas), in: barShape)
                 }
                 .buttonStyle(.plain)
+                .focused($focusedCommand, equals: command)
+                .focusEffectDisabled()
+                .focusVisibleRing(isFocused: focusedCommand == command, tier: .control)
                 .disabled(!isEnabled)
                 .accessibilityLabel(Text(command.label))
                 .accessibilityAddTraits(active ? .isSelected : [])

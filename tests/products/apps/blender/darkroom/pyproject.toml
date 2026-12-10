@@ -5,7 +5,7 @@ name            = "rasm-darkroom-tests"
 version         = "0.1.0"
 requires-python = "==3.13.*"
 
-dependencies = ["anyio", "expression", "msgspec", "numpy", "openimageio", "rasm-extension", "rasm-rendering"]
+dependencies = ["anyio", "colour-science", "expression", "hypothesis", "msgspec", "numpy", "openimageio", "opencolorio", "pytest", "rasm-blender-host", "rasm-extension", "rasm-records", "rasm-rendering", "rasm-testing[arrays,ocio]"]
 
 # --- [RUFF] -----------------------------------------------------------------------------
 

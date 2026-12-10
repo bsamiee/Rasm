@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 4.5)
+
+# --- [TESTS] ----------------------------------------------------------------------------
+
+if(NOT library STREQUAL "${prefix}/lib/librasm-rhino.dylib")
+    message(FATAL_ERROR "Imported library is not the relocated artifact: ${library}")
+endif()
+file(STRINGS "${expected_exports}" expected)
+if(NOT expected)
+    message(FATAL_ERROR "Empty generated export list: ${expected_exports}")
+endif()
+foreach(symbol IN LISTS expected)
+    if(NOT symbol MATCHES "^_rasm_rhino_")
+        message(FATAL_ERROR "Non-public symbol in generated export list: ${symbol}")
+    endif()
+endforeach()
+execute_process(
+    COMMAND "${compiler}" -x c -std=c23 -ffreestanding -isysroot "${sdk}" -I "${prefix}/include" -fsyntax-only -Xclang -ast-dump=json "${api}"
+    OUTPUT_VARIABLE ast
+    COMMAND_ERROR_IS_FATAL ANY
+)
+string(JSON nodes ARRAY_SPLIT "${ast}" inner)
+foreach(node IN LISTS nodes)
+    string(JSON kind GET "${node}" kind)
+    if(kind STREQUAL "FunctionDecl")
+        string(JSON name GET "${node}" name)
+        list(APPEND declared "_${name}")
+    endif()
+endforeach()
+list(FILTER declared INCLUDE REGEX "^_rasm_rhino_")
+list(REMOVE_DUPLICATES declared)
+list(SORT declared)
+list(SORT expected)
+if(NOT declared STREQUAL expected)
+    message(FATAL_ERROR "Header declarations do not match generated exports:\nDeclared: ${declared}\nGenerated: ${expected}")
+endif()
+
+execute_process(COMMAND xcrun nm -gjU "${library}" OUTPUT_VARIABLE actual OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+string(REPLACE "\n" ";" actual "${actual}")
+list(SORT actual)
+if(NOT actual STREQUAL expected)
+    set(missing ${expected})
+    set(extra ${actual})
+    list(REMOVE_ITEM missing ${actual})
+    list(REMOVE_ITEM extra ${expected})
+    message(FATAL_ERROR "Mach-O export mismatch:\nMissing: ${missing}\nExtra: ${extra}")
+endif()

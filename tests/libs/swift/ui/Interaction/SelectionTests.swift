@@ -1,10 +1,10 @@
-import CasePathsCore
-import CoreGraphics
-import CustomDump
-import Interaction
-import Motion
-import SwiftUI
-import Testing
+internal import CasePathsCore
+internal import CoreGraphics
+internal import CustomDump
+internal import Interaction
+internal import Motion
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

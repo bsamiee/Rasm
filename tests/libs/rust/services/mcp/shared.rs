@@ -10,7 +10,7 @@ use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::{tool, tool_router};
 use rstest::rstest;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, watch};
@@ -44,28 +44,25 @@ impl SharedApp {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[rstest]
-#[case::none(false, false, false, &[], 0)]
-#[case::tools_and_uris(true, false, false, &["a://1", "a://2"], 3)]
-#[case::all_flags_and_one_uri(true, true, true, &["a://1"], 4)]
-fn resync_emits_only_enabled_list_notifications_and_every_uri(
-    #[case] tools: bool,
-    #[case] prompts: bool,
-    #[case] resources: bool,
-    #[case] uris: &[&str],
-    #[case] expected_count: usize,
-) {
-    let mut builder = SubscriptionFilter::builder();
-    if tools {
-        builder = builder.tools_list_changed();
-    }
-    if prompts {
-        builder = builder.prompts_list_changed();
-    }
-    if resources {
-        builder = builder.resources_list_changed();
-    }
-    let filter = builder.build();
-    assert_eq!(resync(&filter, uris.iter().map(|&uri| uri.to_owned())).count(), expected_count, "resync emits exact notification count");
+#[case::none(json!({}), &[], vec![])]
+#[case::tools_and_uris(json!({"toolsListChanged":true,"promptsListChanged":false,"resourcesListChanged":false}), &["a://1", "a://2"], vec![
+    json!({"method":"notifications/tools/list_changed"}),
+    json!({"method":"notifications/resources/updated","params":{"uri":"a://1"}}),
+    json!({"method":"notifications/resources/updated","params":{"uri":"a://2"}}),
+])]
+#[case::all_flags_and_one_uri(json!({"toolsListChanged":true,"promptsListChanged":true,"resourcesListChanged":true}), &["a://1"], vec![
+    json!({"method":"notifications/tools/list_changed"}),
+    json!({"method":"notifications/prompts/list_changed"}),
+    json!({"method":"notifications/resources/list_changed"}),
+    json!({"method":"notifications/resources/updated","params":{"uri":"a://1"}}),
+])]
+fn resync_emits_only_enabled_list_notifications_and_every_uri(#[case] filter: Value, #[case] uris: &[&str], #[case] mut expected: Vec<Value>) -> Result<(), Failure> {
+    let filter: SubscriptionFilter = serde_path_to_error::deserialize(filter).map_err(serde_path_to_error::Error::into_inner)?;
+    let mut actual = resync(&filter, uris.iter().map(|&uri| uri.to_owned())).map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
+    actual.sort_by_cached_key(Value::to_string);
+    expected.sort_by_cached_key(Value::to_string);
+    assert_eq!(actual, expected, "{filter:?}, {uris:?}");
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]
@@ -74,25 +71,21 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     let watched = watch::Sender::new(0_u64);
     let slow_gate = Arc::new(Notify::new());
     let mut captured = None;
-    let hub = Hub::routed(
-        Implementation::new("shared", "1.0.0"),
-        Settings { task_after: Some(Duration::ZERO), .. },
-        async |routers: Routers<SharedApp>| {
-            let resources = ResourceRouter::default().resource(
-                Resource::new("shared://item", "Item"),
-                |_| ready("v".to_owned()),
-                |app: SharedApp| {
-                    app.sub_starts.fetch_add(1, Ordering::SeqCst);
-                    WatchStream::from_changes(app.watched.subscribe()).map(drop)
-                },
-            );
-            routers.tools(SharedApp::tool_router())?;
-            routers.resources(resources)?;
-            let app = SharedApp { sub_starts: Arc::clone(&sub_starts), watched: watched.clone(), slow_gate: Arc::clone(&slow_gate), routers };
-            captured = Some(app.clone());
-            Ok(app)
-        },
-    )
+    let hub = Hub::routed(Implementation::new("shared", "1.0.0"), Settings { task_after: Some(Duration::ZERO), .. }, async |routers: Routers<SharedApp>| {
+        let resources = ResourceRouter::default().resource(
+            Resource::new("shared://item", "Item"),
+            |_| ready("v".to_owned()),
+            |app: SharedApp| {
+                app.sub_starts.fetch_add(1, Ordering::SeqCst);
+                WatchStream::from_changes(app.watched.subscribe()).map(drop)
+            },
+        );
+        routers.tools(SharedApp::tool_router())?;
+        routers.resources(resources)?;
+        let app = SharedApp { sub_starts: Arc::clone(&sub_starts), watched: watched.clone(), slow_gate: Arc::clone(&slow_gate), routers };
+        captured = Some(app.clone());
+        Ok(app)
+    })
     .await?;
     let app = captured.ok_or(Failure::Missing("captured app"))?;
 
@@ -149,7 +142,8 @@ async fn hub_http_enforces_bound_origin_allowlist() -> Result<(), Failure> {
         let mut stream = TcpStream::connect(address).await?;
         let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
         let request = format!(
-            "POST /mcp HTTP/1.1\r\nHost: {address}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST /mcp HTTP/1.1\r\nHost: {address}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+            Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len(),
         );
         stream.write_all(request.as_bytes()).await?;

@@ -1,7 +1,6 @@
 #![feature(adt_const_params, cmp_minmax)]
 
 use core::borrow::Borrow;
-use core::cell::LazyCell;
 use core::marker::ConstParamTy;
 use core::{convert, fmt, iter};
 
@@ -63,7 +62,11 @@ impl<const CLOSURE: Closure> Polyline<CLOSURE> {
 }
 
 #[derive(Debug, Clone, derive_more::AsRef)]
-pub struct Region(#[as_ref] Shape<f64>);
+pub struct Region {
+    #[as_ref]
+    shape: Shape<f64>,
+    owners: Vec<usize>,
+}
 
 impl Region {
     pub fn new<I, H>(polygons: I, tolerance: StrictlyPositiveFinite) -> Result<Self, PlanarError>
@@ -87,25 +90,25 @@ impl Region {
 
     #[must_use]
     pub fn polygons(&self) -> Vec<(Polyline<{ Closure::Closed }>, Vec<Polyline<{ Closure::Closed }>>)> {
-        rings(&self.0).map(|(body, holes)| (measured(body.clone()), holes.into_iter().map(|hole| measured(hole.clone())).collect())).collect()
+        rings(self).map(|(body, holes)| (measured(body.clone()), holes.into_iter().map(|hole| measured(hole.clone())).collect())).collect()
     }
 
     pub fn to_multi_polygon(&self, tolerance: StrictlyPositiveFinite) -> Result<MultiPolygon<f64>, PlanarError> {
         let line = |outline: &IndexedPolyline<f64>| flattened(&outline.polyline, tolerance).map(Iterator::collect::<LineString<_>>);
-        rings(&self.0)
+        rings(self)
             .map(|(body, holes)| line(body).and_then(|exterior| holes.into_iter().map(line).collect::<Result<Vec<_>, _>>().map(|interiors| Polygon::new(exterior, interiors))))
             .collect::<Result<Vec<_>, _>>()
             .map(MultiPolygon::new)
     }
 
     pub fn transformed(&self, placement: &Similarity2<f64>, mirror: Option<&Reflection2<f64>>, tolerance: StrictlyPositiveFinite) -> Result<Self, PlanarError> {
-        let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &self.0;
+        let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &self.shape;
         resulting(bodies.iter().map(|body| placed(&body.polyline, placement, mirror)), holes.iter().map(|hole| placed(&hole.polyline, placement, mirror)), tolerance)
     }
 }
 
 impl From<Polyline<{ Closure::Closed }>> for Region {
-    fn from(value: Polyline<{ Closure::Closed }>) -> Self { Self(oriented([value.outline], iter::empty())) }
+    fn from(value: Polyline<{ Closure::Closed }>) -> Self { Self { shape: oriented([value.outline], iter::empty()), owners: Vec::new() } }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -146,13 +149,14 @@ pub enum PlanarError {
 
 #[must_use]
 pub fn winding_number(region: &Region, point: Point2<f64>, tolerance: StrictlyPositiveFinite) -> Option<i32> {
+    (point.x.is_finite() && point.y.is_finite()).then_some(())?;
     let (at, reach) = (Vector2::new(point.x, point.y), tolerance.get());
     let [min_x, min_y, max_x, max_y] = [point.x - reach, point.y - reach, point.x + reach, point.y + reach];
     region
-        .0
+        .shape
         .plines_index
         .query_iter(min_x, min_y, max_x, max_y)
-        .map(|index| boundary(&region.0, index))
+        .map(|index| boundary(&region.shape, index))
         .map(|IndexedPolyline { polyline: outline, spatial_index }| {
             spatial_index
                 .query_iter(min_x, min_y, max_x, max_y)
@@ -394,7 +398,23 @@ where
     });
     let defects =
         enclosure.flatten().chain(overlapping.into_iter().flatten().map(|index| (index, Defect::Overlapping))).unique_by(|(index, _)| *index).map(|(index, defect)| (subjects[index].0, defect));
-    iter::chain(refused, defects).sorted_by_key(|(subject, _)| *subject).dedup().try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(Region(shape)), Err)
+    if let Some(defects) = iter::chain(refused, defects).sorted_by_key(|(subject, _)| *subject).dedup().try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>) {
+        Err(defects)
+    } else {
+        let owners = (solid..subjects.len())
+            .map(|hole| {
+                containers
+                    .get(&hole)
+                    .into_iter()
+                    .flatten()
+                    .filter(|&&body| body < solid)
+                    .min_by(|left, right| area(left).total_cmp(&area(right)))
+                    .copied()
+                    .ok_or_else(|| NEVec::new((subjects[hole].0, Defect::Unenclosed)))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Region { shape, owners })
+    }
 }
 
 fn oriented<B, H>(bodies: B, holes: H) -> Shape<f64>
@@ -413,28 +433,10 @@ where
     Shape::from_plines(bodies.into_iter().map(turned(PlineOrientation::CounterClockwise)).chain(holes.into_iter().map(turned(PlineOrientation::Clockwise))))
 }
 
-fn rings(shape: &Shape<f64>) -> impl Iterator<Item = (&IndexedPolyline<f64>, Vec<&IndexedPolyline<f64>>)> {
-    let Shape { ccw_plines: bodies, cw_plines: holes, .. } = shape;
-    let mut owned = iter::zip(holes, owners(shape)).filter_map(|(hole, owner)| owner.map(|owner| (owner, hole))).into_group_map();
+fn rings(region: &Region) -> impl Iterator<Item = (&IndexedPolyline<f64>, Vec<&IndexedPolyline<f64>>)> {
+    let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &region.shape;
+    let mut owned = iter::zip(region.owners.iter().copied(), holes).into_group_map();
     bodies.iter().enumerate().map(move |(body, outline)| (outline, owned.remove(&body).unwrap_or_default()))
-}
-
-fn owners(shape: &Shape<f64>) -> Vec<Option<usize>> {
-    let Shape { ccw_plines: bodies, cw_plines: holes, plines_index } = shape;
-    let areas = LazyCell::new(|| bodies.iter().map(|body| body.polyline.area()).collect_vec());
-    holes
-        .iter()
-        .map(|hole| {
-            let (start, end) = segment(&hole.polyline, 0);
-            let inside = polyline::seg_midpoint(start, end);
-            plines_index
-                .query_iter(inside.x, inside.y, inside.x, inside.y)
-                .filter_map(|body| bodies.get(body).map(|outline| (body, outline, areas[body])))
-                .filter(|(_, outline, _)| outline.polyline.winding_number(inside) != 0)
-                .min_by(|(_, _, left), (_, _, right)| left.total_cmp(right))
-                .map(|(body, _, _)| body)
-        })
-        .collect()
 }
 
 fn position(point: impl Into<[f64; 2]>) -> spade::Point2<f64> { spade::mitigate_underflow(point.into().into()) }

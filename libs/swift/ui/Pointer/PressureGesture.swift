@@ -70,20 +70,16 @@ public struct PressureStageMachine: Equatable, Sendable {
         minimumStage: Int,
     ) -> Phase? {
         let clampedMinimum = max(1, minimumStage)
-        let terminal: Phase? =
-            if isCancelled {
-                .cancelled
-            } else if isEnded || stage.map({ value in value <= 0 }) == true {
-                .ended
-            } else {
+        let isEndedStage = isEnded || stage.map { value in value <= 0 } == true
+        return switch (state, isCancelled, isEndedStage, stage) {
+            case (.possible, true, _, _), (.possible, _, true, _): .failed
+            case (.began, true, _, _), (.changed, true, _, _): .cancelled
+            case (.began, false, true, _), (.changed, false, true, _): .ended
+            case (.possible, false, false, let value?) where value >= clampedMinimum: .began
+            case (.began, false, false, .some), (.changed, false, false, .some): .changed
+            case (.possible, false, false, _), (.began, false, false, nil), (.changed, false, false, nil),
+                (.ended, _, _, _), (.cancelled, _, _, _), (.failed, _, _, _):
                 nil
-            }
-        return switch (state, terminal, stage) {
-            case (.possible, .some, _): .failed
-            case (.began, let resolved?, _), (.changed, let resolved?, _): resolved
-            case (.possible, nil, let value?) where value >= clampedMinimum: .began
-            case (.began, nil, .some), (.changed, nil, .some): .changed
-            default: nil
         }
     }
 }
@@ -164,12 +160,6 @@ private struct PressureTrackingModifier: ViewModifier {
             isActive = sample != nil
             if sample != nil || wasActive { perform(sample) }
         }
-
-        func end(perform: @MainActor (PressureSample?) -> Void) {
-            guard isActive else { return }
-            isActive = false
-            perform(nil)
-        }
     }
 
     let minimumStage: Int
@@ -189,10 +179,10 @@ private struct PressureTrackingModifier: ViewModifier {
                 }
             )
             .onChange(of: acceptsPressure) { _, accepts in
-                if !accepts { tracker.end(perform: perform) }
+                if !accepts { tracker.handle(nil, perform: perform) }
             }
             .onDisappear {
-                tracker.end(perform: perform)
+                tracker.handle(nil, perform: perform)
             }
     }
 }

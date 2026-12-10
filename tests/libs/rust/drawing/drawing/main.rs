@@ -1,8 +1,15 @@
 #![feature(default_field_values)]
 
+use std::sync::Arc;
+
+use kurbo::Vec2;
+use linebender_resource_handle::{Blob, FontData};
 use nonempty_collections::NEVec;
-use rasm_drawing::{DashesError, DeflectionError, FamilyError, FontWeightError, LineworkError, MiterLimitError, PositiveLengthError, ResolutionError, SlantError, WidthError};
+use rasm_drawing::{
+    DashesError, DeflectionError, FamilyError, FontWeightError, Glyph, GlyphRun, LineworkError, MiterLimitError, Placement, PositiveLengthError, ResolutionError, SlantError, Target, WidthError,
+};
 use typed_floats::InvalidNumber;
+use typed_floats::tf64::StrictlyPositiveFinite;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -40,6 +47,21 @@ enum Failure {
 
 impl From<NEVec<LineworkError>> for Failure {
     fn from(value: NEVec<LineworkError>) -> Self { Self::Lineworks(value) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn sample_glyph_run(target: Target, placement: Placement) -> Result<GlyphRun, Failure> {
+    Ok(GlyphRun {
+        font: FontData::new(Blob::from(Vec::new()), 0),
+        family: Arc::from("fixture"),
+        size: StrictlyPositiveFinite::new(3.5)?,
+        variations: Arc::from([]),
+        glyphs: vec![Glyph { id: 17, cluster: (0..1).into(), advance: Vec2::new(2.0, 0.0), offset: Vec2::ZERO }],
+        text: Arc::from("A"),
+        placement,
+        target,
+    })
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

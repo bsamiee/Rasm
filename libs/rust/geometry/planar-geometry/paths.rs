@@ -115,6 +115,7 @@ pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Reg
 
 #[must_use]
 pub fn clearance(region: &Region, point: Point2<f64>, tolerance: StrictlyPositiveFinite) -> Option<Clearance> {
+    (point.x.is_finite() && point.y.is_finite()).then_some(())?;
     let shape = region.as_ref();
     let at = Vector2::new(point.x, point.y);
     let mut best: Option<(&IndexedPolyline<f64>, usize, Vector2<f64>, f64)> = None;
@@ -132,11 +133,8 @@ pub fn clearance(region: &Region, point: Point2<f64>, tolerance: StrictlyPositiv
     });
     best.map(|(outline, index, near, squared)| {
         let distance = squared.sqrt();
-        Clearance {
-            point: Point2::new(near.x, near.y),
-            tangent: tangent(segment(&outline.polyline, index), near),
-            distance: if winding_number(region, point, tolerance).is_some_and(|winding| winding != 0) { -distance } else { distance },
-        }
+        let inside = distance > 0.0 && shape.plines_index.query_iter(point.x, point.y, point.x, point.y).map(|ring| boundary(shape, ring).polyline.winding_number(at)).sum::<i32>() != 0;
+        Clearance { point: Point2::new(near.x, near.y), tangent: tangent(segment(&outline.polyline, index), near), distance: if inside { -distance } else { distance } }
     })
 }
 
@@ -175,7 +173,10 @@ fn located<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, length: f64, to
     let total = *lengths.last();
     let target = match CLOSURE {
         Closure::Open => length.clamp(0.0, total),
-        Closure::Closed => length.rem_euclid(total),
+        Closure::Closed => match length.rem_euclid(total) {
+            target if target >= total => 0.0,
+            target => target,
+        },
     };
     let index = lengths.partition_point(|end| *end < target);
     let before = index.checked_sub(1).map_or_default(|previous| lengths[previous]);

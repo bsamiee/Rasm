@@ -1,6 +1,7 @@
+internal import AppKit
 internal import Appearance
-internal import Foundation
 public import Interaction
+internal import OrderedCollections
 internal import Pointer
 internal import Search
 public import SwiftUI
@@ -16,6 +17,30 @@ public struct SearchableCandidate: Equatable, Sendable {
         self.title = title
         self.keywords = keywords
         self.subtitle = subtitle
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SelectionModel {
+    func moveListFocus(_ delta: RovingDelta, in eligibleIDs: [ID], current: ID?, modifiers: EventModifiers = []) -> ID? {
+        let target: ID? =
+            switch delta {
+                case .up: RovingFocus.step(in: eligibleIDs, current: current, offset: -1)
+                case .down: RovingFocus.step(in: eligibleIDs, current: current, offset: 1)
+                case .home: eligibleIDs.first
+                case .end: eligibleIDs.last
+                case .pageUp(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: -max(1, count))
+                case .pageDown(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: max(1, count))
+                case .left, .right: nil
+            }
+        guard let target else { return nil }
+        if modifiers.contains(.shift), allowsMultipleSelection {
+            extendSelection(to: target, in: eligibleIDs)
+        } else {
+            handleClick(on: target, in: eligibleIDs)
+        }
+        return target
     }
 }
 
@@ -95,14 +120,23 @@ public struct CollectionRow<Leading: View, Trailing: View>: View {
 
 public struct SelectableList<Item: Identifiable & Sendable, RowContent: View, EmptyContent: View>: View
 where Item.ID: Hashable & Sendable {
+    // --- [TYPES]
+
+    private enum Visibility {
+        case all
+        case filtered([Item])
+        case ranked(query: String, candidate: (Item) -> SearchableCandidate?)
+    }
+
     // --- [STATE]
 
     private let items: [Item]
-    private let query: String
-    private let candidate: ((Item) -> SearchableCandidate?)?
+    private let visibility: Visibility
     private let isSelectable: (Item) -> Bool
-    private let scrollStyle: ScrollViewportStyle
-    private let scrollToken: ScrollToken?
+    private let scrollIndicators: ScrollIndicatorVisibility
+    private let maxFittedHeight: CGFloat?
+    private let highlightedID: Binding<Item.ID?>?
+    private let sectionsByItem: [Item.ID: SectionConfiguration]
     private let selectionModel: SelectionModel<Item.ID>
     private let onActivate: (@MainActor (Item) -> Void)?
     private let onSelectionChange: (@MainActor (Set<Item.ID>) -> Void)?
@@ -114,31 +148,42 @@ where Item.ID: Hashable & Sendable {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.isEnabled) private var isEnabled
 
-    @State private var activeID: Item.ID?
-    @State private var suppressPointerHover = false
+    @FocusState private var isFocused: Bool
+    @State private var localHighlightedID: Item.ID?
+    @State private var hoveredID: Item.ID?
+    @State private var contentHeight: CGFloat?
     @State private var scrollPosition = ScrollPosition(idType: Item.ID.self)
     @State private var activeModifiers: EventModifiers = []
 
     public init(
         _ items: [Item],
         selectionModel: SelectionModel<Item.ID>,
+        visibleItems: [Item]? = nil,
         query: String = "",
         candidate: ((Item) -> SearchableCandidate?)? = nil,
         isSelectable: @escaping (Item) -> Bool = { _ in true },
-        scrollStyle: ScrollViewportStyle = .default,
-        scrollToken: ScrollToken? = nil,
+        scrollIndicators: ScrollIndicatorVisibility = .automatic,
+        maxFittedHeight: CGFloat? = nil,
+        highlightedID: Binding<Item.ID?>? = nil,
+        sectionsByItem: [Item.ID: SectionConfiguration] = [:],
         onActivate: (@MainActor (Item) -> Void)? = nil,
         onSelectionChange: (@MainActor (Set<Item.ID>) -> Void)? = nil,
         @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent,
-        @ContentBuilder empty: () -> EmptyContent,
+        @ContentBuilder empty: () -> EmptyContent = { ContentUnavailableView.search },
     ) {
         self.items = items
         self.selectionModel = selectionModel
-        self.query = query
-        self.candidate = candidate
+        visibility =
+            switch (visibleItems, candidate) {
+                case (let visible?, _): .filtered(visible)
+                case (nil, let candidate?): .ranked(query: query, candidate: candidate)
+                case (nil, nil): .all
+            }
         self.isSelectable = isSelectable
-        self.scrollStyle = scrollStyle
-        self.scrollToken = scrollToken
+        self.scrollIndicators = scrollIndicators
+        self.maxFittedHeight = maxFittedHeight.flatMap { height in height.isFinite && height > 0 ? height : nil }
+        self.highlightedID = highlightedID
+        self.sectionsByItem = sectionsByItem
         self.onActivate = onActivate
         self.onSelectionChange = onSelectionChange
         self.rowContent = row
@@ -147,61 +192,79 @@ where Item.ID: Hashable & Sendable {
 
     // --- [BODY]
 
+    private var highlight: Binding<Item.ID?> { highlightedID ?? $localHighlightedID }
+
     public var body: some View {
         let allIDs = items.map(\.id)
-        let visibleItems = filteredItems
-        let eligibleIDs = visibleItems.filter(isSelectable).map(\.id)
-        let orderedIDs = visibleItems.map(\.id)
+        let sections = OrderedDictionary(grouping: filteredItems) { item in sectionsByItem[item.id]?.id }
+        let eligibleItems = sections.values.flatMap { group in
+            group.filter { item in isSelectable(item) && selectionModel.canSelect(item.id) }
+        }
+        let eligibleIDs = eligibleItems.map(\.id)
+        let eligibleIDSet = Set(eligibleIDs)
+        let activeID = highlight.wrappedValue
 
-        Group {
-            if visibleItems.isEmpty {
-                emptyContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(theme.spacing.contentPadding)
-            } else {
-                ScrollHost(style: scrollStyle, token: scrollToken) {
-                    LazyVStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                        ForEach(visibleItems) { item in
-                            let selected = selectionModel.isSelected(item.id)
-                            let highlighted = activeID == item.id
-                            let enabled = isEnabled && isSelectable(item) && (selected || selectionModel.canSelect(item.id))
-
-                            rowContent(item, selected, highlighted)
-                                .id(item.id)
-                                .contentShape(.rect)
-                                .onRestFilteredHover(suppress: suppressPointerHover) { phase in
-                                    switch phase {
-                                        case .active:
-                                            if enabled { activeID = item.id }
-                                        case .ended:
-                                            if activeID == item.id { activeID = nil }
-                                    }
-                                }
-                                .onTapGesture(count: 2) {
-                                    guard enabled else { return }
-                                    handleClick(on: item, orderedIDs: orderedIDs, clickCount: 2)
-                                }
-                                .onTapGesture(count: 1) {
-                                    guard enabled else { return }
-                                    handleClick(on: item, orderedIDs: orderedIDs, clickCount: 1)
-                                }
-                                .accessibilityAddTraits(.isButton)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: theme.spacing.xxs, pinnedViews: .sectionHeaders) {
+                if sections.isEmpty {
+                    emptyContent
+                        .frame(maxWidth: .infinity)
+                        .padding(theme.spacing.contentPadding)
+                } else {
+                    ForEach(sections.elements, id: \.key) { section in
+                        Section {
+                            ForEach(section.value) { item in
+                                row(item, eligibleIDs: eligibleIDs, enabled: eligibleIDSet.contains(item.id))
+                            }
+                        } header: {
+                            if let item = section.value.first, let configuration = sectionsByItem[item.id], !configuration.header.isEmpty {
+                                configuration.header
+                                    .font(theme.typography.caption)
+                                    .foregroundStyle(theme.colors.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(theme.spacing.xs)
+                                    .background(theme.colors.surface)
+                                    .accessibilityAddTraits(.isHeader)
+                            }
                         }
                     }
-                    .padding(theme.spacing.xs)
                 }
-                .scrollPosition($scrollPosition)
+            }
+            .scrollTargetLayout()
+            .padding(theme.spacing.xs)
+            .onGeometryChange(for: CGFloat?.self) { [maxFittedHeight] proxy in
+                maxFittedHeight.map { min($0, proxy.size.height) }
+            } action: { height in
+                contentHeight = height
             }
         }
-        .focusable(isEnabled && !visibleItems.isEmpty)
-        .onModifierKeysChanged { _, updated in
-            activeModifiers = updated
-        }
+        .scrollIndicators(scrollIndicators)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollPosition($scrollPosition)
+        .frame(maxHeight: maxFittedHeight.map { min($0, contentHeight ?? $0) })
+        .focusable(isEnabled && !eligibleItems.isEmpty)
+        .focused($isFocused)
+        .focusEffectDisabled()
+        .focusVisibleRing(isFocused: isFocused)
+        .onModifierKeysChanged { _, updated in activeModifiers = updated }
         .onRovingMoveCommand(axes: .vertical) { delta in
-            moveFocus(delta: delta, eligibleIDs: eligibleIDs, orderedIDs: orderedIDs)
+            let before = selectionModel.selectedIDs
+            guard let next = selectionModel.moveListFocus(delta, in: eligibleIDs, current: activeID, modifiers: activeModifiers) else { return false }
+            hoveredID = nil
+            highlight.wrappedValue = next
+            if before != selectionModel.selectedIDs { onSelectionChange?(selectionModel.selectedIDs) }
+            return true
         }
-        .onKeyPress(.return) {
-            activateFocused(in: visibleItems) ? .handled : .ignored
+        .onKeyPress(.return, phases: .down) { _ in
+            guard isEnabled, let targetID = activeID, let item = eligibleItems.first(where: { entry in entry.id == targetID }) else { return .ignored }
+            if let onActivate {
+                onActivate(item)
+            } else {
+                let before = selectionModel.selectedIDs
+                selectionModel.handleClick(on: item.id, in: eligibleIDs)
+                if before != selectionModel.selectedIDs { onSelectionChange?(selectionModel.selectedIDs) }
+            }
+            return .handled
         }
         .onChange(of: allIDs, initial: true) { _, ids in
             let previous = selectionModel.selectedIDs
@@ -211,109 +274,71 @@ where Item.ID: Hashable & Sendable {
             }
         }
         .onChange(of: eligibleIDs, initial: true) { _, eligible in
-            if activeID.map({ current in !eligible.contains(current) }) ?? true {
-                activeID = selectionModel.focusID.flatMap { id in eligible.contains(id) ? id : nil } ?? eligible.first
+            if activeID.map(eligible.contains) != true {
+                highlight.wrappedValue = eligible.first(where: selectionModel.isSelected) ?? eligible.first
             }
         }
-        .onChange(of: activeID) { _, nextID in
-            if let nextID {
-                scrollPosition.scrollTo(id: nextID)
-            }
+        .onChange(of: activeID, initial: true) { _, nextID in
+            hoveredID = nil
+            if let nextID { scrollPosition.scrollTo(id: nextID) }
         }
         .accessibilityElement(children: .contain)
+        .trackFocusModality()
+    }
+
+    private func row(_ item: Item, eligibleIDs: [Item.ID], enabled: Bool) -> some View {
+        let selected = selectionModel.isSelected(item.id)
+        let highlighted = (hoveredID ?? highlight.wrappedValue) == item.id
+
+        return Button {
+            let event = NSApplication.shared.currentEvent
+            let pointerEvent = event.flatMap { current in
+                [.leftMouseDown, .leftMouseUp].contains(current.type) ? current : nil
+            }
+            let clickCount = pointerEvent?.clickCount ?? 1
+            let modifiers = pointerEvent.map { current in EventModifiers(appKitFlags: current.modifierFlags) } ?? activeModifiers
+            let before = selectionModel.selectedIDs
+            if highlightedID == nil { isFocused = true }
+            let disposition = selectionModel.handleClick(on: item.id, in: eligibleIDs, modifiers: modifiers, isWindowActive: appearsActive, clickCount: clickCount)
+            guard disposition != .ignore else { return }
+            highlight.wrappedValue = item.id
+            if before != selectionModel.selectedIDs { onSelectionChange?(selectionModel.selectedIDs) }
+            if modifiers.isDisjoint(with: [.shift, .command, .control, .option]),
+                selectionModel.allowsMultipleSelection ? clickCount == 2 && disposition == .activate : clickCount == 1
+            {
+                onActivate?(item)
+            }
+        } label: {
+            rowContent(item, selected, highlighted)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .disabled(!enabled)
+        .id(item.id)
+        .onRestFilteredHover { phase in
+            switch phase {
+                case .active:
+                    if enabled { hoveredID = item.id }
+                case .ended:
+                    if hoveredID == item.id { hoveredID = nil }
+            }
+        }
     }
 
     // --- [FILTERING]
 
     private var filteredItems: [Item] {
-        guard let candidate else { return items }
-        let matcher = SearchMatcher(query, locale: locale)
-        guard !matcher.isEmpty else { return items }
-        return matcher.ranked(items) { item in
-            candidate(item).map { entry in (entry.title, entry.keywords, entry.subtitle) }
-        }
-    }
-
-    // --- [INTERACTION]
-
-    private func handleClick(on item: Item, orderedIDs: [Item.ID], clickCount: Int) {
-        suppressPointerHover = false
-        let disposition = selectionModel.handleClick(
-            on: item.id,
-            in: orderedIDs,
-            modifiers: activeModifiers,
-            isWindowActive: appearsActive,
-            clickCount: clickCount,
-        )
-        activeID = item.id
-        onSelectionChange?(selectionModel.selectedIDs)
-        if disposition == .activate || (!selectionModel.allowsMultipleSelection && clickCount == 1 && onActivate != nil && activeModifiers.isEmpty) {
-            onActivate?(item)
-        }
-    }
-
-    private func moveFocus(delta: RovingDelta, eligibleIDs: [Item.ID], orderedIDs: [Item.ID]) -> Bool {
-        guard !eligibleIDs.isEmpty else { return false }
-        let nextID: Item.ID? =
-            switch delta {
-                case .up: RovingFocus.step(in: eligibleIDs, current: activeID, offset: -1)
-                case .down: RovingFocus.step(in: eligibleIDs, current: activeID, offset: 1)
-                case .home: eligibleIDs.first
-                case .end: eligibleIDs.last
-                case .pageUp(let count): RovingFocus.step(in: eligibleIDs, current: activeID, offset: -count)
-                case .pageDown(let count): RovingFocus.step(in: eligibleIDs, current: activeID, offset: count)
-                case .left, .right: nil
-            }
-        guard let nextID else { return false }
-        suppressPointerHover = true
-        activeID = nextID
-        if activeModifiers.contains(.shift), selectionModel.allowsMultipleSelection {
-            selectionModel.extendSelection(to: nextID, in: orderedIDs)
-        } else {
-            selectionModel.replaceSelection(with: [nextID])
-        }
-        onSelectionChange?(selectionModel.selectedIDs)
-        return true
-    }
-
-    private func activateFocused(in visibleItems: [Item]) -> Bool {
-        guard let targetID = activeID ?? selectionModel.focusID ?? selectionModel.selectedIDs.first,
-            let item = visibleItems.first(where: { entry in entry.id == targetID }),
-            isSelectable(item)
-        else { return false }
-        onActivate?(item)
-        return true
-    }
-}
-
-extension SelectableList where EmptyContent == ContentUnavailableView<Label<Text, Image>, EmptyView, EmptyView> {
-    public init(
-        _ items: [Item],
-        selectionModel: SelectionModel<Item.ID>,
-        query: String = "",
-        candidate: ((Item) -> SearchableCandidate?)? = nil,
-        isSelectable: @escaping (Item) -> Bool = { _ in true },
-        scrollStyle: ScrollViewportStyle = .default,
-        scrollToken: ScrollToken? = nil,
-        onActivate: (@MainActor (Item) -> Void)? = nil,
-        onSelectionChange: (@MainActor (Set<Item.ID>) -> Void)? = nil,
-        @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent,
-    ) {
-        self.init(
-            items,
-            selectionModel: selectionModel,
-            query: query,
-            candidate: candidate,
-            isSelectable: isSelectable,
-            scrollStyle: scrollStyle,
-            scrollToken: scrollToken,
-            onActivate: onActivate,
-            onSelectionChange: onSelectionChange,
-            row: row,
-        ) {
-            ContentUnavailableView {
-                Label(String(localized: "No matches", bundle: .module), systemImage: "magnifyingglass")
-            }
+        switch visibility {
+            case .all: return items
+            case .filtered(let visible): return visible
+            case .ranked(let query, let candidate):
+                let matcher = SearchMatcher(query, locale: locale)
+                return matcher.isEmpty
+                    ? items
+                    : matcher.ranked(items) { item in
+                        candidate(item).map { entry in (entry.title, entry.keywords, entry.subtitle) }
+                    }
         }
     }
 }

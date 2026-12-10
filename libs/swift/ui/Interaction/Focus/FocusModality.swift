@@ -1,6 +1,7 @@
 internal import AppKit
+public import Appearance
 public import CasePaths
-import Observation
+internal import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,13 +49,12 @@ public struct FocusModalityState: Equatable, Sendable {
 public final class FocusModalityTracker {
     // --- [STATE]
 
-    public private(set) var modality: FocusModality
-    @ObservationIgnored private var state: FocusModalityState
+    public var modality: FocusModality { state.modality }
+    private var state: FocusModalityState
     @ObservationIgnored private var monitor: Any?
 
     public init(initial: FocusModality = .pointer) {
         state = FocusModalityState(initial: initial)
-        modality = initial
     }
 
     isolated deinit {
@@ -79,10 +79,9 @@ public final class FocusModalityTracker {
     }
 
     public func record(_ event: FocusInputEvent) {
-        let updated = state.receive(event)
-        if modality != updated {
-            modality = updated
-        }
+        var next = state
+        guard next.receive(event) != modality else { return }
+        state = next
     }
 
     private func handle(_ event: NSEvent) {
@@ -115,9 +114,26 @@ extension View {
     public func focusVisibleRing(
         isFocused: Bool,
         alwaysVisible: Bool = false,
-        in shape: some InsettableShape = RoundedRectangle(cornerRadius: 6),
+        tier: SurfaceRadiusTier = .control,
     ) -> some View {
-        modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible, shape: shape))
+        modifier(
+            FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { theme, color, width in
+                let shape = theme.radii.concentricShape(tier: tier)
+                return shape.stroke(color, lineWidth: width * 2).clipShape(shape)
+            }
+        )
+    }
+
+    public func focusVisibleRing(
+        isFocused: Bool,
+        in shape: some InsettableShape,
+        alwaysVisible: Bool = false,
+    ) -> some View {
+        modifier(
+            FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { _, color, width in
+                shape.strokeBorder(color, lineWidth: width)
+            }
+        )
     }
 }
 
@@ -145,20 +161,24 @@ private struct FocusModalityScopeModifier: ViewModifier {
     }
 }
 
-private struct FocusVisibleRingModifier<Outline: InsettableShape>: ViewModifier {
+private struct FocusVisibleRingModifier<Outline: View>: ViewModifier {
     let isFocused: Bool
     let alwaysVisible: Bool
-    let shape: Outline
+    let outline: @MainActor (Theme, AdaptiveColor, CGFloat) -> Outline
 
     @Environment(\.focusModality) private var modality
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.pixelLength) private var pixelLength
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {
         let isVisible = isEnabled && FocusModalityState(initial: modality).showsFocusRing(isFocused: isFocused, alwaysVisible: alwaysVisible)
+        let color = appearsActive ? theme.colors.accent : theme.colors.muted
+        let width: CGFloat = colorSchemeContrast == .increased ? 3 : 2
         content.overlay {
             if isVisible {
-                shape.strokeBorder(.tint, lineWidth: max(2, 2 * pixelLength))
+                outline(theme, color, width)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

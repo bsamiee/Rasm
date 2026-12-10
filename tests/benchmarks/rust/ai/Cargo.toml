@@ -1,0 +1,83 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-ai"
+edition.workspace = true
+description       = "Loopback MCP, stdio relay, and synthetic DAP round trips"
+publish           = false
+autobenches       = false
+
+[package.metadata.cargo-shear]
+ignored = ["mcp-muxer", "derang"] # Executable artifacts named by Cargo's CARGO_BIN_FILE variables
+
+[package.metadata.nx]
+host = "ai" # Complete product subprocess lifecycles, including their local login environment
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+[[bin]]
+name  = "rasm-bench-ai-echo"
+path  = "echo.rs"
+test  = false
+bench = false
+
+[[bench]]
+name    = "mcp"
+path    = "mcp.rs"
+harness = false
+
+[[bench]]
+name    = "muxer"
+path    = "muxer.rs"
+harness = false
+
+[[bench]]
+name    = "derang"
+path    = "derang.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+axum                = { workspace = true }
+clap                = { workspace = true }
+criterion           = { workspace = true }
+derang              = { workspace = true }
+futures             = { workspace = true }
+mcp-muxer           = { workspace = true }
+rasm-bench          = { path = "../../../support/rust/bench" }
+rasm-mcp            = { workspace = true, features = ["app", "http"] }
+reqwest             = { workspace = true }
+rmcp                = { workspace = true, features = ["server", "macros", "transport-io"] }
+schemars            = { workspace = true }
+serde               = { workspace = true }
+serde_json          = { workspace = true }
+serde_path_to_error = { workspace = true }
+tempfile            = { workspace = true }
+tokio               = { workspace = true }
+tokio-util          = { workspace = true }
+url                 = { workspace = true }
+
+[target."cfg(unix)".dependencies]
+nix = { workspace = true, features = ["process", "signal"] }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

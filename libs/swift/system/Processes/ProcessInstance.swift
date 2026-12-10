@@ -1,7 +1,7 @@
 package import Darwin
-import Errors
-import Foundation
-import MachO.dyld.utils
+internal import Errors
+internal import Foundation
+internal import MachO.dyld.utils
 package import Subprocess
 package import System
 
@@ -16,6 +16,11 @@ package struct ProcessInstance: Codable, Hashable, Sendable {
     package struct BackgroundRequest: Equatable, Sendable {
         package let byProcess: Bool
         package let byOthers: Bool
+    }
+
+    package enum BackgroundPriority: Sendable {
+        case normal
+        case background
     }
 
     package let pid: pid_t
@@ -64,9 +69,9 @@ extension ProcessInstance {
     var absence: ProcessError { ProcessError(subject: rawValue, reason: .system(.noSuchProcess)) }
 
     func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
-        let value = Result(catching: body)
+        let outcome = Result { () throws(Failure) in try body() }
         guard !hasExited else { throw exited }
-        return try value.get()
+        return try outcome.get()
     }
 
     package static func current() throws(ProcessError) -> Self {
@@ -75,9 +80,12 @@ extension ProcessInstance {
     }
 
     package static func name(of pid: pid_t) -> String? {
-        var name = [CChar](repeating: 0, count: MemoryLayout.size(ofValue: proc_bsdinfo().pbi_name))
-        let length = unsafe proc_name(pid, &name, UInt32(name.count))
-        return length > 0 ? String(decoding: name.prefix(Int(length)).map { byte in UInt8(bitPattern: byte) }, as: UTF8.self) : nil
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: MemoryLayout.size(ofValue: proc_bsdinfo().pbi_name)) { name in
+            unsafe name.initialize(repeating: 0)
+            let length = unsafe proc_name(pid, name.baseAddress, UInt32(name.count))
+            guard length > 0, Int(length) <= name.count else { return nil }
+            return unsafe String(decoding: UnsafeRawBufferPointer(start: name.baseAddress, count: Int(length)), as: UTF8.self)
+        }
     }
 
     private static func entry(of pid: pid_t) throws(Errno) -> kinfo_proc {
@@ -128,17 +136,23 @@ extension ProcessInstance {
 
     package func executable() throws(Errno) -> FilePath {
         try read(exited: .noSuchProcess) { () throws(Errno) -> FilePath in
-            var path = [CChar](repeating: 0, count: Self.pathInfoMaxSize)
-            guard unsafe proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { throw Errno(rawValue: errno) }
-            return FilePath(platformString: path)
+            try unsafe Self.executable { path, capacity in unsafe proc_pidpath(pid, path, capacity) }
         }
     }
 
     package static func executable(of token: audit_token_t) throws(Errno) -> FilePath {
         var token = token
-        var path = [CChar](repeating: 0, count: pathInfoMaxSize)
-        guard unsafe proc_pidpath_audittoken(&token, &path, UInt32(path.count)) > 0 else { throw Errno(rawValue: errno) }
-        return FilePath(platformString: path)
+        return try unsafe executable { path, capacity in unsafe proc_pidpath_audittoken(&token, path, capacity) }
+    }
+
+    private static func executable(_ query: (UnsafeMutablePointer<CChar>, UInt32) -> Int32) throws(Errno) -> FilePath {
+        try withUnsafeTemporaryAllocation(of: CChar.self, capacity: pathInfoMaxSize) { path throws(Errno) in
+            guard let base = path.baseAddress else { throw .ioError }
+            unsafe path.initialize(repeating: 0)
+            guard unsafe query(base, UInt32(path.count)) > 0 else { throw Errno(rawValue: errno) }
+            guard unsafe path.contains(0) else { throw .ioError }
+            return unsafe FilePath(platformString: base)
+        }
     }
 
     // --- [EXECUTION]
@@ -180,14 +194,14 @@ extension ProcessInstance {
     }
 
     package func workingDirectory() throws(Errno) -> FilePath {
-        let directory = try read(exited: .noSuchProcess) { () throws(Errno) -> proc_vnodepathinfo in try information(of: pid, PROC_PIDVNODEPATHINFO, proc_vnodepathinfo()) }.pvi_cdir.vip_path
+        let directory = try read(exited: .noSuchProcess) { () throws(Errno) -> proc_vnodepathinfo in try information(of: pid, PROC_PIDVNODEPATHINFO) }.pvi_cdir.vip_path
         return withUnsafePointer(to: directory) { path in
             unsafe path.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: directory)) { path in unsafe FilePath(platformString: path) }
         }
     }
 
     package func architecture() throws(Errno) -> String? {
-        let architecture = try read(exited: .noSuchProcess) { () throws(Errno) -> proc_archinfo in try information(of: pid, PROC_PIDARCHINFO, proc_archinfo()) }
+        let architecture = try read(exited: .noSuchProcess) { () throws(Errno) -> proc_archinfo in try information(of: pid, PROC_PIDARCHINFO) }
         return unsafe macho_arch_name_for_cpu_type(architecture.p_cputype, architecture.p_cpusubtype).map { (name: UnsafePointer<CChar>) -> String in unsafe String(cString: name) }
     }
 
@@ -200,20 +214,25 @@ extension ProcessInstance {
     }
 
     package func processGroup() throws(Errno) -> [Self] {
-        let group: UInt32 = try read(exited: .noSuchProcess) { () throws(Errno) -> UInt32 in try information(of: pid, PROC_PIDT_SHORTBSDINFO, proc_bsdshortinfo()).pbsi_pgid }
+        let group: UInt32 = try read(exited: .noSuchProcess) { () throws(Errno) -> UInt32 in try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_pgid }
         return try unsafe Self.instances(PROC_PGRP_ONLY, of: group) { (row: kinfo_proc) -> Bool in unsafe row.kp_eproc.e_pgid == pid_t(bitPattern: group) }
     }
 
     // --- [POLICY]
 
     package func background() throws(Errno) -> BackgroundRequest {
-        let flags: UInt32 = try read(exited: .noSuchProcess) { () throws(Errno) -> UInt32 in try information(of: pid, PROC_PIDT_SHORTBSDINFO, proc_bsdshortinfo()).pbsi_flags }
+        let flags: UInt32 = try read(exited: .noSuchProcess) { () throws(Errno) -> UInt32 in try information(of: pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_flags }
         return BackgroundRequest(byProcess: flags & UInt32(PROC_FLAG_DARWINBG) != 0, byOthers: flags & UInt32(PROC_FLAG_EXT_DARWINBG) != 0)
     }
 
-    package func setBackground(_ background: Bool) throws(Errno) {
+    package func setBackground(_ priority: BackgroundPriority) throws(Errno) {
+        let value: Int32 =
+            switch priority {
+                case .normal: 0
+                case .background: PRIO_DARWIN_BG
+            }
         try read(exited: .noSuchProcess) { () throws(Errno) -> Void in
-            guard setpriority(PRIO_DARWIN_PROCESS, id_t(pid), background ? PRIO_DARWIN_BG : 0) == 0 else { throw Errno(rawValue: errno) }
+            guard setpriority(PRIO_DARWIN_PROCESS, id_t(pid), value) == 0 else { throw Errno(rawValue: errno) }
         }
     }
 
@@ -250,11 +269,19 @@ extension ProcessInstance {
             let found = unsafe task_name_for_pid(mach_task_self_, pid, &name)
             guard found == KERN_SUCCESS else { throw ProcessError(subject: rawValue, reason: .mach(MachStatus(found))) }
             let port = Mach.Port<Mach.SendRight>(name: name)
-            var words = [integer_t](repeating: 0, count: MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size)
-            var count = mach_msg_type_number_t(words.count)
-            let copied: kern_return_t = port.withBorrowedName { (name: mach_port_name_t) -> kern_return_t in unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), &words, &count) }
+            var token = audit_token_t()
+            let words = MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size
+            var count = mach_msg_type_number_t(words)
+            let copied: kern_return_t = port.withBorrowedName { name in
+                withUnsafeMutablePointer(to: &token) { pointer in
+                    unsafe pointer.withMemoryRebound(to: integer_t.self, capacity: words) { buffer in
+                        unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), buffer, &count)
+                    }
+                }
+            }
             guard copied == KERN_SUCCESS else { throw ProcessError(subject: rawValue, reason: .mach(MachStatus(copied))) }
-            return words.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> audit_token_t in unsafe bytes.loadUnaligned(as: audit_token_t.self) }
+            guard count == words else { throw ProcessError(subject: rawValue, reason: .system(.ioError)) }
+            return token
         }
     }
 
@@ -296,16 +323,18 @@ extension ProcessInstance {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, _ empty: Info, argument: UInt64 = 0) throws(Errno) -> Info {
-    var info = empty
-    let size = Int32(MemoryLayout<Info>.size)
-    errno = 0
-    let written = unsafe proc_pidinfo(process, flavor, argument, &info, size)
-    switch (written, errno) {
-        case (size, _): return info
-        case (0, 0): throw .noSuchProcess
-        case (0, let code): throw Errno(rawValue: code)
-        default: throw written < 0 ? Errno(rawValue: errno) : .ioError
+func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _: Info.Type = Info.self, argument: UInt64 = 0) throws(Errno) -> Info {
+    try withUnsafeTemporaryAllocation(byteCount: MemoryLayout<Info>.size, alignment: MemoryLayout<Info>.alignment) { buffer throws(Errno) in
+        _ = unsafe buffer.initializeMemory(as: UInt8.self, repeating: 0)
+        let size = Int32(buffer.count)
+        errno = 0
+        let written = unsafe proc_pidinfo(process, flavor, argument, buffer.baseAddress, size)
+        switch (written, errno) {
+            case (size, _): return unsafe buffer.load(as: Info.self)
+            case (0, 0): throw .noSuchProcess
+            case (0, let code), (..<0, let code): throw Errno(rawValue: code)
+            default: throw .ioError
+        }
     }
 }
 
@@ -315,7 +344,7 @@ func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
     }
 }
 
-func listKernel<Element>(of _: Element.Type, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
+func listKernel<Element: BitwiseCopyable>(of _: Element.Type, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
     let stride = MemoryLayout<Element>.stride
     let maxCapacity = Int(Int32.max) / stride
     errno = 0
@@ -326,22 +355,22 @@ func listKernel<Element>(of _: Element.Type, _ query: (UnsafeMutableRawPointer?,
         guard code == 0 else { throw Errno(rawValue: code) }
         return []
     }
-    func attempt(capacity: Int, remaining: Int) throws(Errno) -> [Element] {
+    var capacity = Int(initial) / stride
+    var remaining = 8
+    while true {
         let bounded = min(capacity + max(capacity / 4, 16), maxCapacity)
         var outcome: (written: Int32, code: Int32) = (0, 0)
         let listed = unsafe [Element](unsafeUninitializedCapacity: bounded) { buffer, count in
             errno = 0
             let written = unsafe query(buffer.baseAddress, Int32(buffer.count * stride))
             outcome = (written, errno)
-            count = written > 0 ? Int(written) / stride : 0
+            count = max(0, min(Int(written) / stride, buffer.count))
         }
         guard outcome.written >= 0 else { throw Errno(rawValue: outcome.code) }
-        if outcome.written == 0 {
-            guard outcome.code == 0 else { throw Errno(rawValue: outcome.code) }
-            return []
-        }
+        guard outcome.written != 0 || outcome.code == 0 else { throw Errno(rawValue: outcome.code) }
+        guard Int(outcome.written) <= bounded * stride, Int(outcome.written).isMultiple(of: stride) else { throw .ioError }
         guard listed.count >= bounded, bounded < maxCapacity, remaining > 1 else { return listed }
-        return try attempt(capacity: min(bounded * 2, maxCapacity), remaining: remaining - 1)
+        capacity = min(bounded * 2, maxCapacity)
+        remaining -= 1
     }
-    return try attempt(capacity: Int(initial) / stride, remaining: 8)
 }

@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: swiftlang
+severity: error
+files: ['**/*Tests.swift', '**/Tests/**/*.swift', '**/tests/**/*.swift']
+ignores: ['**/[Ss]upport/**', '**/*Support*/**', '**/[Bb]enchmarks/**', '**/[Ff]ixtures/**', '**/[Ee]2[Ee]/**']
+utils:
+    continuous-clock-receiver:
+        any:
+            - kind: call_expression
+              has: { nthChild: 1, regex: '^((Swift|_Concurrency)(\.|::))?ContinuousClock(\.init)?$' }
+            - kind: navigation_expression
+              all:
+                  - has: { field: target, regex: '^((Swift|_Concurrency)(\.|::))?ContinuousClock$' }
+                  - has: { field: suffix, has: { field: suffix, regex: '^continuous$' } }
+            - kind: await_expression, try_expression
+              has: { field: expr, matches: continuous-clock-receiver }
+rule:
+    pattern: $PROBE
+    any:
+        - kind: call_expression
+          has:
+              nthChild: 1
+              regex: '^((((ApplicationServices|HIServices)(\.|::))?AXUIElementCreateApplication|([A-Za-z_][0-9A-Za-z_]*(\.|::))?(SLS|CoreCursor)[A-Z][0-9A-Za-z_]*|(CoreGraphics(\.|::))?(CGMainDisplayID|CGDisplayCopyDisplayMode|CGDisplayCopyColorSpace|CGWindowListCopyWindowInfo)|((Carbon|HIToolbox)(\.|::))?TISCopyCurrentKeyboardLayoutInputSource|((IOKit|IOKit\.pwr_mgt)(\.|::))?IOPMAssertionCreateWithName|(Darwin(\.|::))?(posix_spawn|waitid))|((OSLog(\.|::))?OSLogStore|(Foundation(\.|::))?Process|(Network(\.|::))?NWListener|(ScreenCaptureKit(\.|::))?SCShareableContent)(\.init)?)$'
+        - kind: call_expression
+          all:
+              - has: { nthChild: 1, regex: '^(Foundation(\.|::))?URL(\.init)?$' }
+              - has:
+                    kind: call_suffix
+                    has:
+                        kind: value_arguments
+                        has:
+                            kind: value_argument
+                            all:
+                                - has: { field: name, regex: '^(filePath|fileURLWithPath)$' }
+                                - has: { field: value, kind: special_literal, regex: '^#filePath$' }
+        - kind: user_type
+          regex: '^((OSLog(\.|::))?OSLogStore|(Foundation(\.|::))?Process|(Network(\.|::))?NWListener|(ScreenCaptureKit(\.|::))?SCShareableContent)$'
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^((OSLog(\.|::))?OSLogStore|(Foundation(\.|::))?Process|(Network(\.|::))?NWListener|(ScreenCaptureKit(\.|::))?SCShareableContent)$' }
+              - not: { has: { field: suffix, regex: '^\.init$' } }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^(AppKit(\.|::))?NSRunningApplication$' }
+              - has: { field: suffix, has: { field: suffix, regex: '^(runningApplications|current)$' } }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^(Foundation(\.|::))?Bundle$' }
+              - has: { field: suffix, has: { field: suffix, regex: '^main$' } }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^(Dispatch(\.|::))?DispatchSource$' }
+              - has: { field: suffix, has: { field: suffix, regex: '^make(Process|FileSystemObject)Source$' } }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^(AppKit(\.|::))?NSWorkspace$' }
+              - has: { field: suffix, has: { field: suffix, regex: '^shared$' } }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^(CoreGraphics(\.|::))?CGEvent$' }
+              - has: { field: suffix, has: { field: suffix, regex: '^tapCreate$' } }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^(Foundation(\.|::))?URL$' }
+              - has: { field: suffix, has: { field: suffix, regex: '^homeDirectory$' } }
+        - kind: navigation_expression
+          has: { field: suffix, has: { field: suffix, regex: '^homeDirectoryForCurrentUser$' } }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^((Swift|_Concurrency)(\.|::))?Task$' }
+              - has: { field: suffix, has: { field: suffix, regex: '^sleep$' } }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, matches: continuous-clock-receiver }
+              - has: { field: suffix, has: { field: suffix, regex: '^sleep$' } }
+        - kind: navigation_expression
+          all:
+              - has: { field: target, regex: '^(Foundation(\.|::))?Date$' }
+              - has: { field: suffix, has: { field: suffix, regex: '^now$' } }
+        - kind: prefix_expression
+          regex: '^\.now\.'
+        - kind: prefix_expression
+          regex: '^\.now$'
+          not:
+              inside:
+                  kind: value_argument
+                  has: { field: name, regex: '^(timing|performanceTime)$' }
+        - kind: prefix_expression
+          regex: '^\.current$'
+          inside:
+              kind: value_argument
+              has: { field: name, regex: '^(application|of|process)$' }
+message: '`$PROBE` probes live host state or wall-clock time in a unit test, inject a deterministic double, fixture, or test clock instead'

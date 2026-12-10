@@ -1,77 +1,62 @@
-"""Probe fonts drawn to hold one defect each, the empty corpus a case fills, a face's planned rule applied over a probe, and the outer contours of a rebuilt glyph read apart from the library under test."""
+"""Immutable empty corpus, planned-rule application, and independent contour measurements."""
 
 from collections.abc import Callable, Mapping
 import functools
-from io import BytesIO
 import math
 
-from fontTools.fontBuilder import FontBuilder
+from fontTools import agl
 from fontTools.pens.statisticsPen import StatisticsPen
-from fontTools.pens.ttGlyphPen import TTGlyphPen
 import pathops
 import pytest
 
-from rasm_testing import settled
+from rasm.testing import settled
+from rasm.testing.fonts import draw_ttf
 from rasm_typography import Binary, Corpus, Faces, imported, Joining, planned, Rules, Source
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _drawn(glyphs: Mapping[str, tuple[int, tuple[tuple[int, int, int, int], ...]]], cmap: Mapping[int, str], features: str = "", /) -> bytes:
-    order = [".notdef", *glyphs]
-    builder = FontBuilder(1000, isTTF=True)
-    builder.setupGlyphOrder(order)
-    builder.setupCharacterMap(dict(cmap))
-    pens = {name: TTGlyphPen(None) for name in order}
-    for name, (_, rects) in glyphs.items():
-        for xmin, ymin, xmax, ymax in rects:
-            pens[name].moveTo((xmin, ymin))
-            pens[name].lineTo((xmin, ymax))
-            pens[name].lineTo((xmax, ymax))
-            pens[name].lineTo((xmax, ymin))
-            pens[name].closePath()
-    builder.setupGlyf({name: pen.glyph() for name, pen in pens.items()})
-    builder.setupHorizontalMetrics({name: (advance, min((rect[0] for rect in rects), default=0)) for name in order for advance, rects in (glyphs.get(name, (500, ())),)})
-    builder.setupHorizontalHeader(ascent=800, descent=-300)
-    builder.setupNameTable({"familyName": "Probe", "styleName": "Regular"})
-    builder.setupOS2(usWinAscent=800, usWinDescent=300)
-    builder.setupPost()
-    builder.addOpenTypeFeatures(features)
-    buffer = BytesIO()
-    builder.save(buffer)
-    return buffer.getvalue()
+def _outer_measurement(contour: pathops.Path, /) -> tuple[float, float]:
+    pen = StatisticsPen()
+    contour.draw(pen)
+    middle, spread = (pen.varianceX + pen.varianceY) / 2, math.hypot((pen.varianceX - pen.varianceY) / 2, pen.covariance)
+    return float(contour.area), math.sqrt((middle + spread) / (middle - spread))
 
 
 def _outers(source: Source, name: str, /) -> tuple[tuple[float, float], ...]:
     path = pathops.Path()
     source.drawn(name).draw(path.getPen())
-    held: list[tuple[float, float]] = []
-    for contour in pathops.simplify(path, fix_winding=True, clockwise=False).contours:
-        pen = StatisticsPen()
-        contour.draw(pen)
-        middle, spread = (pen.varianceX + pen.varianceY) / 2, math.hypot((pen.varianceX - pen.varianceY) / 2, pen.covariance)
-        held.extend(() if contour.clockwise else ((float(contour.area), math.sqrt((middle + spread) / (middle - spread))),))
-    return tuple(sorted(held))
+    return tuple(sorted(_outer_measurement(contour) for contour in pathops.simplify(path, fix_winding=True, clockwise=False).contours if not contour.clockwise))
+
+
+def _arabic_probe(glyphs: Mapping[str, tuple[int, tuple[tuple[int, int, int, int], ...]]], /, *, features: str = "") -> bytes:
+    cmap = {ord(code): name for name in glyphs if "." not in name and len(code := agl.toUnicode(name)) == 1}
+    forms = tuple(
+        f"feature {feature} {{ {' '.join(rules)} }} {feature};"
+        for feature in ("init", "medi", "fina")
+        if (rules := tuple(f"sub {base} by {name};" for name in glyphs if name.endswith(f".{feature}") and (base := name.split(".")[0]) in glyphs))
+    )
+    return draw_ttf(glyphs, cmap, "\n".join((*forms, features)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-@pytest.fixture
-def font() -> functools.partial[bytes]:
-    """Returns the builder of a 1000-unit TrueType probe from each glyph's advance and rectangles, its cmap, and its feature code."""
-    return functools.partial(_drawn)
+@pytest.fixture(scope="session")
+def arabic_probe() -> functools.partial[bytes]:
+    """Draws probes from canonical names, deriving Unicode cmap and joining-form substitutions."""
+    return functools.partial(_arabic_probe)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def corpus() -> Corpus:
-    """Returns the corpus holding no text, which a case fills with the runs its defect needs."""
+    """Returns an empty corpus to which cases add their shaping runs."""
     return Corpus(prose=frozendict({"fa": ()}), marked=(), annotated=(), deep=(), words=(), digits=(), punctuation=(), joins=(), seam=(), zwnj=(), ligatures=(), letters=(), vowel_stacks=(), stacks=())
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def rebuilt(corpus: Corpus) -> functools.partial[Source]:
-    """Returns the source a face's first planned rule of a kind makes of probe data, imported under the joinings given, over the probe as original and the corpus given, else the empty one."""
+    """Returns the planned rule application over a freshly imported probe."""
 
     def rebuilding(face: Faces, data: bytes, kind: type[Rules], /, *, joinings: frozendict[int, tuple[Joining, str]] = frozendict(), corpus: Corpus = corpus) -> Source:
         rule = next(rule for rule in planned(face) if isinstance(rule, kind))
@@ -80,7 +65,7 @@ def rebuilt(corpus: Corpus) -> functools.partial[Source]:
     return functools.partial(rebuilding)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def outers() -> Callable[[Source, str], tuple[tuple[float, float], ...]]:
-    """Returns the area and elongation of each outer contour of a rebuilt glyph, smallest first, measured by skia-pathops and fontTools apart from the library."""
+    """Returns the area and elongation of each outer contour, smallest first."""
     return _outers

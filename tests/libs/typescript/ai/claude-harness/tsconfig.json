@@ -1,0 +1,17 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "files": ["../../../../../.artifacts/claude-code/index.d.ts", "../../../../../.artifacts/claude-code/tools.d.ts"],
+    "references": [
+        {
+            "path": "../../../../../libs/typescript/ai/claude-harness"
+        },
+        {
+            "path": "../../../../../libs/typescript/system/shell"
+        }
+    ],
+    "include": ["*.ts"]
+}

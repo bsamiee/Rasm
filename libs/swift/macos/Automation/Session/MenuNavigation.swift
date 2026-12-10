@@ -59,7 +59,7 @@ extension ApplicationSession {
         let head = try read(menu)
         guard head.answer == .success, head.element.role == .menu else { return }
         let id = head.element.id
-        let row: InstanceState.Window? = try InstanceState.Window.all(.optionOnScreenOnly, of: instance.process.pid, remote: true, catalog: catalog)
+        let row: InstanceState.Window? = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog, of: instance.process.pid, remote: true)
             .first { row in row.number == menu.drawingWindow(using: windowRecords) }
         let listing: Int? = owners[id].flatMap { ref in locators.firstIndex(of: Locator(steps: Array(locators[ref].steps.dropLast()))) }
         let parent: Int? = head.element.values[.parent]?.element.flatMap { parentID in owners[parentID] }
@@ -113,7 +113,7 @@ extension ApplicationSession {
         _ body: ([Container]) async throws(AutomationError) -> Value,
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         let process: pid_t = instance.process.pid
-        let frontPID: pid_t? = try ProcessSerial.frontProcess()
+        let frontPID: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
         let front: RunningApplication? =
             switch Result(catching: { () throws(ApplicationError) -> RunningApplication? in
                 guard let frontPID else { return nil }
@@ -150,7 +150,7 @@ extension ApplicationSession {
         let restoring: Result<Bool?, AutomationError> = await withTaskCancellationShield {
             await Result { () async throws(AutomationError) -> Bool? in
                 guard !standing else { return nil }
-                let fronted: pid_t? = try ProcessSerial.frontProcess()
+                let fronted: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
                 guard fronted == process, let front, front.process.pid != process else { return nil }
                 let activations = await self.messages()
                 guard front.activate() else { return false }
@@ -176,7 +176,7 @@ extension ApplicationSession {
             }
         let presented: Value = try value.get()
         let shown: [ActivationState] = levels.compactMap(\.activation)
-        let fronted: pid_t? = try ProcessSerial.frontProcess()
+        let fronted: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
         let ahead: Bool = standing && !shown.isEmpty && front?.process.pid != process && fronted == process
         let stated: ActivationState? = ahead ? .foreground : shown.first { held in held == .foreground } ?? shown.first
         let activation: ActivationState? = back.map(ActivationState.restored(back:)) ?? stated
@@ -248,12 +248,12 @@ extension ApplicationSession {
         let subject = "\(action.rawValue) on \(element.diagnosticName)"
         let process: pid_t = instance.process.pid
         if native || extra, !instance.isActive {
-            let owner = try ProcessSerial.frontProcess()
+            let owner = try AutomationError.mapping { try ProcessSerial.frontProcess() }
             if owner != process { _ = instance.activate() }
         }
         let events = messages(replaying: false)
         let catalog = WindowCatalog(connection: connection)
-        let before: Set<CGWindowID> = try Set(InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], of: process, catalog: catalog).map(\.number))
+        let before: Set<CGWindowID> = try Set(InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], catalog: catalog, of: process).map(\.number))
         let existing: Set<Int> = Set(open.values.filter { held in held.kind != .menu || !held.locator.steps.dropLast().elementsEqual(opener.locator.steps) }.map(\.ref))
         let collapsed: Bool = shown.flag(.expanded) == false
         let (replies, reply) = AsyncStream<Result<AXError, AutomationError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -342,7 +342,7 @@ extension ApplicationSession {
             return .menu(menu)
         }
         let catalog = WindowCatalog(connection: connection)
-        let currentWindows = try InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], of: instance.process.pid, catalog: catalog)
+        let currentWindows = try InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], catalog: catalog, of: instance.process.pid)
         if let opened = currentWindows.first(where: { row in !windows.contains(row.number) }) {
             return .window(opened.number)
         }
@@ -361,7 +361,7 @@ extension ApplicationSession {
         }
         guard let number = container.window else { return true }
         let catalog = WindowCatalog(connection: connection)
-        let row: InstanceState.Window? = try InstanceState.Window.all(.optionIncludingWindow, relativeTo: number, catalog: catalog).first { row in row.number == number }
+        let row: InstanceState.Window? = try InstanceState.Window.all(.optionIncludingWindow, catalog: catalog, relativeTo: number).first { row in row.number == number }
         return row?.onScreen != false
     }
 

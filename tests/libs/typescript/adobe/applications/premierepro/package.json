@@ -12,6 +12,7 @@
         "@rasm/object-model": "workspace:*",
         "@rasm/premierepro": "workspace:*",
         "@rasm/search": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

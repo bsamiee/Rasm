@@ -17,14 +17,19 @@ public enum WindowEvent: Equatable, Sendable {
     case changedScreen
     case changedBackingProperties
     case changedOcclusion
+    case willMiniaturize
     case miniaturized
     case deminiaturized
+    case willEnterFullScreen
     case enteredFullScreen
     case exitedFullScreen
+    case willBeginSheet
     case willClose
     case applicationActivated
+    case willResignActive
     case applicationDeactivated
     case screenParametersChanged
+    case activeSpaceChanged
 }
 
 public struct WindowObservationToken: Hashable, Sendable {
@@ -73,7 +78,7 @@ public final class WindowObserver {
 
     private let center: NotificationCenter
     private var observationTokens: [NotificationCenter.ObservationToken] = []
-    private var contentLayoutObservation: NSKeyValueObservation?
+    private var workspaceObservationToken: NotificationCenter.ObservationToken?
     private let broadcast = EventBroadcast<WindowEvent>()
     private var handlers: [UUID: @MainActor (WindowEvent, WindowState) -> Void] = [:]
 
@@ -153,20 +158,32 @@ public final class WindowObserver {
             observeWindow(NSWindow.DidChangeScreenMessage.self, emitting: .changedScreen),
             observeWindow(NSWindow.DidChangeBackingPropertiesMessage.self, emitting: .changedBackingProperties),
             observeWindow(NSWindow.DidChangeOcclusionStateMessage.self, emitting: .changedOcclusion),
+            observeWindow(NSWindow.WillMiniaturizeMessage.self, emitting: .willMiniaturize),
             observeWindow(NSWindow.DidMiniaturizeMessage.self, emitting: .miniaturized),
             observeWindow(NSWindow.DidDeminiaturizeMessage.self, emitting: .deminiaturized),
+            observeWindow(NSWindow.WillEnterFullScreenMessage.self, emitting: .willEnterFullScreen),
             observeWindow(NSWindow.DidEnterFullScreenMessage.self, emitting: .enteredFullScreen),
             observeWindow(NSWindow.DidExitFullScreenMessage.self, emitting: .exitedFullScreen),
+            observeWindow(NSWindow.WillBeginSheetMessage.self, emitting: .willBeginSheet),
             observeWindow(NSWindow.WillCloseMessage.self, emitting: .willClose),
             observeApplication(NSApplication.DidBecomeActiveMessage.self, emitting: .applicationActivated),
+            observeApplication(NSApplication.WillResignActiveMessage.self, emitting: .willResignActive),
             observeApplication(NSApplication.DidResignActiveMessage.self, emitting: .applicationDeactivated),
             observeApplication(NSApplication.DidChangeScreenParametersMessage.self, emitting: .screenParametersChanged),
         ]
 
-        contentLayoutObservation = window.observe(\.contentLayoutRect, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                self?.refreshState(emitting: nil)
-            }
+        let workspace = NSWorkspace.shared
+        workspaceObservationToken = workspace.notificationCenter.addObserver(of: workspace, for: NSWorkspace.ActiveSpaceDidChangeMessage.self) { [weak self] _ in
+            await self?.handleNotification(.activeSpaceChanged)
+        }
+
+        if let contentView = window.contentView {
+            contentView.postsFrameChangedNotifications = true
+            observationTokens.append(
+                center.addObserver(of: contentView, for: NSView.FrameDidChangeMessage.self) { [weak self] _ in
+                    self?.refreshState(emitting: nil)
+                }
+            )
         }
     }
 
@@ -175,11 +192,14 @@ public final class WindowObserver {
             center.removeObserver(token)
         }
         observationTokens.removeAll()
-        contentLayoutObservation?.invalidate()
-        contentLayoutObservation = nil
+        if let workspaceObservationToken {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObservationToken)
+            self.workspaceObservationToken = nil
+        }
     }
 
     private func handleNotification(_ event: WindowEvent) {
+        guard !observationTokens.isEmpty else { return }
         refreshState(emitting: event)
         guard event == .willClose else { return }
         if let window {
@@ -215,14 +235,19 @@ public final class WindowObserver {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct WindowAttachmentProbeView: NSViewRepresentable {
-    let onWindowChange: @MainActor (NSWindow?) -> Void
+    let relay: WindowObserverRelay
+    let onWindowChange: (@MainActor (NSWindow?) -> Void)?
+    let onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
 
     func makeNSView(context _: Context) -> ProbeNSView {
-        ProbeNSView(onWindowChange: onWindowChange)
+        relay.syncCallbacks(onWindowChange: onWindowChange, onEvent: onEvent)
+        return ProbeNSView { [weak relay] newWindow in
+            relay?.attach(to: newWindow)
+        }
     }
 
-    func updateNSView(_ view: ProbeNSView, context _: Context) {
-        view.onWindowChange = onWindowChange
+    func updateNSView(_: ProbeNSView, context _: Context) {
+        relay.syncCallbacks(onWindowChange: onWindowChange, onEvent: onEvent)
     }
 
     static func dismantleNSView(_ view: ProbeNSView, coordinator _: ()) {
@@ -265,11 +290,18 @@ private struct WindowAttachmentProbeView: NSViewRepresentable {
 }
 
 @MainActor
+@Observable
 private final class WindowObserverRelay {
-    var onWindowChange: (@MainActor (NSWindow?) -> Void)?
-    var onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
     var observer: WindowObserver?
-    var handlerToken: WindowObservationToken?
+    @ObservationIgnored var onWindowChange: (@MainActor (NSWindow?) -> Void)?
+    @ObservationIgnored var onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
+    @ObservationIgnored var handlerToken: WindowObservationToken?
+
+    isolated deinit {
+        if let observer, let handlerToken {
+            observer.removeHandler(handlerToken)
+        }
+    }
 
     func attach(to window: NSWindow?) {
         if let observer, let handlerToken {
@@ -321,14 +353,14 @@ public struct WindowObserverModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        relay.syncCallbacks(onWindowChange: onWindowChange, onEvent: onEvent)
-        return
-            content
+        content
             .environment(\.windowState, relay.observer?.state ?? .detached)
             .background {
-                WindowAttachmentProbeView { newWindow in
-                    relay.attach(to: newWindow)
-                }
+                WindowAttachmentProbeView(
+                    relay: relay,
+                    onWindowChange: onWindowChange,
+                    onEvent: onEvent,
+                )
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }

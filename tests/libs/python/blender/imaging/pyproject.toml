@@ -5,7 +5,7 @@ name            = "rasm-imaging-tests"
 version         = "0.1.0"
 requires-python = "==3.13.*"
 
-dependencies = ["flip-evaluator", "hypothesis", "numpy", "opencolorio", "pytest", "rasm-imaging", "rasm-testing"]
+dependencies = ["flip-evaluator", "hypothesis", "numpy", "opencolorio", "pytest", "rasm-imaging", "rasm-testing[ocio]"]
 
 # --- [RUFF] -----------------------------------------------------------------------------
 

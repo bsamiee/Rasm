@@ -1,5 +1,0 @@
----
-source: tests/libs/rust/drawing/drawing/hatches.rs
-expression: expanded.to_svg()
----
-M0,0 L10,0 M0,2.5 L10,2.5 M0,5 L10,5 M0,7.5 L10,7.5 M0,10 L10,10 M4,1.25 L6,1.25 M8,1.25 L10,1.25 M0,1.25 L2,1.25 M1,3.75 L3,3.75 M5,3.75 L7,3.75 M9,3.75 L10,3.75 M2,6.25 L4,6.25 M6,6.25 L8,6.25 M3,8.75 L5,8.75 M7,8.75 L9,8.75 M0,8.75 L1,8.75

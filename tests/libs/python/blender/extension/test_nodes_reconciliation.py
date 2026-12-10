@@ -5,10 +5,10 @@ from expression import Ok, Some
 import numpy as np
 import pytest
 
+from rasm.testing import settled
 from rasm_extension.data import Identity, meshed, Ownership, Saved, written
 from rasm_extension.nodes import CurvePoints, End, Generated, Graph, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, MenuItem, MenuItems, Node, NodeGroup, owned, Ramp, Socket, Stop
 from rasm_records import content_hash
-from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -106,7 +106,7 @@ def test_interface_keys_exceed_63_bytes_and_preserve_nested_panels_and_toggles(i
     keys = InterfaceKeys.of(tree, identity)
     assert long_key in keys.sockets
     assert "inner_panel" in keys.sockets
-    assert settled(keys.item(long_key, bpy.types.NodeTreeInterfaceSocket)).default_value == pytest.approx(0.25)
+    assert settled(keys.item(long_key, bpy.types.NodeTreeInterfaceSocketFloat)).default_value == pytest.approx(0.25)
 
     assert settled(made(group, identity)) == tree
     assert InterfaceKeys.of(tree, identity).sockets[long_key] == keys.sockets[long_key]
@@ -140,6 +140,7 @@ def test_multi_input_link_sort_order_reconciles_top_to_bottom(identity: Identity
         nodes = owned(tree, identity)
         by_node = {node: key for key, node in nodes.items()}
         socket = nodes["join"].inputs["Geometry"]
+        assert socket.links is not None
         links = sorted(socket.links, key=lambda link: link.multi_input_sort_id, reverse=True)
         return tuple(by_node[link.from_node] for link in links if link.from_node in by_node)
 
@@ -175,6 +176,7 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
     nodes = owned(tree, identity)
     menu_node = nodes["menu"]
     assert isinstance(menu_node, bpy.types.GeometryNodeMenuSwitch)
+    assert menu_node.outputs is not None
     ids_before = {item.name: socket.identifier for item, socket in zip(menu_node.enum_items, tuple(menu_node.outputs)[1:])}
 
     ramp_node = nodes["ramp"]
@@ -183,6 +185,7 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
     ramp_node.color_ramp.elements[1].position = 0.72
 
     settled(made(build_group((third_item, second_item, first_item), ramp_v1), identity))
+    assert menu_node.outputs is not None
     ids_after = {item.name: socket.identifier for item, socket in zip(menu_node.enum_items, tuple(menu_node.outputs)[1:])}
     assert ids_after == ids_before
     assert tuple(item.name for item in menu_node.enum_items) == ("Third", "Second", "First")
@@ -208,10 +211,14 @@ def test_generated_image_reuses_same_datablock_across_reconciles(identity: Ident
     group = NodeGroup(key="gen_group", name="Gen Group", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"img": Node(kind=bpy.types.CompositorNodeImage, content=Some(gen))}))
 
     tree = settled(made(group, identity))
-    first_img = owned(tree, identity)["img"].image
+    image_node = owned(tree, identity)["img"]
+    assert isinstance(image_node, bpy.types.CompositorNodeImage)
+    first_img = image_node.image
     assert first_img is not None
     assert calls == 1
 
     settled(made(group, identity))
-    assert owned(tree, identity)["img"].image == first_img
+    reconciled_node = owned(tree, identity)["img"]
+    assert isinstance(reconciled_node, bpy.types.CompositorNodeImage)
+    assert reconciled_node.image == first_img
     assert calls == 1

@@ -1,0 +1,70 @@
+using Grasshopper2.Data;
+using Grasshopper2.Data.Meta;
+using Grasshopper2.Types.Conversion;
+using Rasm.Grasshopper.Data;
+using Rasm.Rhino;
+using Rasm.Rhino.Document.Files;
+using Xunit;
+
+namespace Rasm.Grasshopper.Tests.Data;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[Collection(typeof(Grasshopper2PlugIn))]
+public sealed class DataTypesAndMetaTests {
+
+    // --- [METADATA]
+
+    [Fact]
+    public async Task WritingOneMetaEntryReplacesOnlyThatEntryAndReadsOnlyTheRequestedType() {
+        (MetaData prior, MetaData updated) = await RhinoHost.RunAsync(IO.lift(static () => {
+            MetaName count = MetaName.Create("Count");
+            MetaName label = MetaName.Create("Label");
+            MetaData initial = (from one in count.Write(new MetaData(), 7)
+                                from two in label.Write(one, "joint")
+                                select two).ThrowIfFail();
+            return (initial, count.Write(initial, 19).ThrowIfFail());
+        }));
+        MetaName count = MetaName.Create("Count");
+        MetaName label = MetaName.Create("Label");
+        Assert.Equal(Some(7), count.Read<int>(prior));
+        Assert.Equal(Some(19), count.Read<int>(updated));
+        Assert.Equal(Some("joint"), label.Read<string>(updated));
+        Assert.True(count.Read<string>(updated).IsNone);
+    }
+
+    // --- [TREES]
+
+    [Fact]
+    public async Task MatchingTreeRetainsTheSelectedPathAndOnlyTheSelectedItem() {
+        (int count, Seq<int> items, string path) = await RhinoHost.RunAsync(IO.lift(static () => {
+            Tree<int> tree = Garden.TreeFromArrays([[3, 5, 7], [11, 13, 17], [19, 23, 29]]);
+            Tree<int> matched = tree.Matching("{1}[2]").ThrowIfFail();
+            return (matched.PathCount, toSeq(matched.AllItems).Strict(), matched.Paths.First.ToString());
+        }));
+        Assert.Equal(1, count);
+        Assert.Equal(Seq(17), items);
+        Assert.Equal("{1}", path);
+    }
+
+    [Fact]
+    public async Task InvalidSiteRuleReportsUnreadableRatherThanReturningAnEmptyTree() {
+        Fin<Tree<int>> result = await RhinoHost.RunAsync(IO.lift(static () => Fin.Succ(Garden.TreeFromList([2, 7, 11]).Matching("{[?"))));
+        Fault<RhinoReason> error = Expect<Fault<RhinoReason>>.Failed(result);
+        Assert.Equal(RhinoReason.Unreadable, error.Reason);
+        Assert.Equal("{[?", error.Subject);
+    }
+
+    // --- [CONVERSIONS]
+
+    [Fact]
+    public async Task IntegerKeyConversionRoundsHalfAwayFromZeroAndRejectsOverflow() {
+        await RhinoHost.RunAsync(DataTypes.Number<SequenceNumber, int, Fault<RhinoReason>>());
+        (Seq<(bool Converted, int Value)> rounded, bool overflow) = await RhinoHost.RunAsync(IO.lift(static () => (
+            Seq(0.49, 0.5, 1.49, 1.5, 2.5, int.MaxValue - 0.49)
+                .Map(static value => (ConversionServer.ConvertTQ<double, SequenceNumber>(value, out SequenceNumber number), number is null ? -1 : (int)number)).Strict(),
+            ConversionServer.ConvertTQ<double, SequenceNumber>(int.MaxValue + 0.5, out _))));
+        Assert.Equal(Seq((true, 0), (true, 1), (true, 1), (true, 2), (true, 3), (true, int.MaxValue)), rounded);
+        Assert.False(overflow);
+    }
+}

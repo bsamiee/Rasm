@@ -1,14 +1,14 @@
-import AppKit
-import Clocks
-import CustomDump
-import Foundation
-import Interaction
-import Interface
-import SnapshotTestSupport
-import SnapshotTesting
-import SwiftUI
-import TestSupport
-import Testing
+internal import AppKit
+internal import Clocks
+internal import CustomDump
+internal import Foundation
+internal import Interaction
+internal import Interface
+internal import SnapshotTestSupport
+internal import SnapshotTesting
+internal import SwiftUI
+internal import TestSupport
+internal import Testing
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -106,18 +106,27 @@ struct InputValidationAndFilteringTests {
                 return proposed
             },
         )
-        let rejectedCommit = editable.commit(10, replacing: 12)
-        expectNoDifference(rejectedCommit, 12)
-        expectNoDifference(draft.age, 12)
+        draft.age = 20
+        _ = controller.validate(.age)
+        let rejectedCommit = editable.commit(10, replacing: 20)
+        expectNoDifference(rejectedCommit, 20)
+        expectNoDifference(draft.age, 20)
         #expect(controller.isDirty)
+        #expect(controller.state(for: .age).validation.isInvalid)
 
         draft.name = "Ada"
-        _ = editable.commit(34, replacing: 12)
+        _ = editable.commit(34, replacing: 20)
         expectNoDifference(draft.age, 34)
         #expect(controller.validateAll())
 
         let acceptedSubmit = await controller.submit {
             submitCalls += 1
+            controller.reset()
+            #expect(controller.isSubmitting)
+            let overlappingSubmit = await controller.submit {
+                submitCalls += 1
+            }
+            #expect(!overlappingSubmit)
         }
         #expect(acceptedSubmit)
         expectNoDifference(submitCalls, 1)
@@ -227,6 +236,15 @@ struct InputValidationAndFilteringTests {
             FilterEvaluator.matches(record, query: anyQuery, valueForField: readField, calendar: calendar, locale: .testPOSIX)
         }
         expectNoDifference(anyCount, 2)
+
+        let disabledOnly = FilterQuery<RecordField>(
+            criteria: [FilterCriterion(fieldID: .archived, condition: .flag(true), isEnabled: false)]
+        )
+        #expect(!disabledOnly.isEmpty)
+        #expect(disabledOnly.activeCriteria.isEmpty)
+        let fuzzy = FilterQuery<RecordField>(searchText: "cflnch")
+        #expect(FilterEvaluator.matches(records[0], query: fuzzy, valueForField: readField, searchableText: \.title, locale: .testPOSIX))
+        #expect(!FilterEvaluator.matches(records[1], query: fuzzy, valueForField: readField, searchableText: \.title, locale: .testPOSIX))
 
         let encoded = try JSONEncoder().encode(query)
         let decoded = try JSONDecoder().decode(FilterQuery<RecordField>.self, from: encoded)

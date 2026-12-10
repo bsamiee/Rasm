@@ -20,6 +20,15 @@
         "resolved": "2.13.0",
         "contentHash": "JOGt2DmQ3EqPEpayIBNmd5wE4gbVdLDCPZ0zAjl0BhsZw6OCIIs8MvWVNyRzGi92+8jVNDHTj251GBonrtRlvw=="
       },
+      "Eto.Platform.Mac64": {
+        "type": "Direct",
+        "requested": "[2.13.0, )",
+        "resolved": "2.13.0",
+        "contentHash": "Aw4MbVtHpKwgKwzvVJ+YGdNiintqO6PnxbVkBo+BtyOU9M52pBWhWflN0xjEHA55u1QUjg0Wd+UypkTp1U4BvA==",
+        "dependencies": {
+          "Eto.Forms": "2.13.0"
+        }
+      },
       "LanguageExt.Core": {
         "type": "Direct",
         "requested": "[5.0.0-beta-78, )",
@@ -79,6 +88,12 @@
         "requested": "[18.12.1, )",
         "resolved": "18.12.1",
         "contentHash": "sQt7NpnselT1gP1a7bTfhmfHYV0jbavst/8mOoWTMSjXhXzWPssqgBoIwrxNsgJUa7XQzD2raSRMAFfmlepxNw=="
+      },
+      "NodaTime": {
+        "type": "Direct",
+        "requested": "[3.3.7, )",
+        "resolved": "3.3.7",
+        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
       },
       "Rasm.Analyzers": {
         "type": "Direct",
@@ -469,12 +484,6 @@
         "requested": "[2.6.0, )",
         "resolved": "2.6.0",
         "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
-      },
-      "NodaTime": {
-        "type": "CentralTransitive",
-        "requested": "[3.3.7, )",
-        "resolved": "3.3.7",
-        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
       },
       "ProjNET": {
         "type": "CentralTransitive",

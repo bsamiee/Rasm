@@ -20,11 +20,9 @@ arrow                = { workspace = true }
 arrow-schema         = { workspace = true }
 bytes                = { workspace = true }
 futures              = { workspace = true }
-itertools            = { workspace = true }
 jiff                 = { workspace = true }
 newtype-uuid         = { workspace = true }
 newtype-uuid-macros  = { workspace = true }
-nonempty-collections = { workspace = true }
 parquet              = { workspace = true }
 proptest             = { workspace = true }
 rasm-arrow           = { workspace = true }

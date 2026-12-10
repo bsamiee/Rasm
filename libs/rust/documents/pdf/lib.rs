@@ -34,9 +34,7 @@ use rasn::error::{DecodeError, EncodeError};
 use rasn::types::Enumerated as _;
 use rasn_cms::tsp::PkiStatus;
 use secrecy::{ExposeSecret as _, SecretString};
-use uom::si::f64::Length;
-use uom::si::length::point_computer;
-use uom::si::ratio::ratio;
+use uom::si::linear_number_density::per_inch;
 use validated::Validated;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -242,7 +240,7 @@ pub enum PdfError {
 pub fn save<R>(document: &Document, options: SaveOptions, generator: &mut R) -> Result<Vec<u8>, PdfError>
 where R: CryptoRng + ?Sized {
     match &options {
-        SaveOptions { incremental: true, compress: false, linearize: false, garbage_collect: false, encryption: None } => Ok(document.data().as_ref().to_vec()),
+        SaveOptions { incremental: true, compress: false, linearize: false, garbage_collect: false, encryption: None } => plain(document),
         SaveOptions { encryption: None, .. } => Ok(editor(document)?.save_to_bytes_with_options(options)?),
         SaveOptions { encryption: Some(EncryptionConfig { user_password, owner_password, algorithm, permissions }), .. } => {
             let key = LazyCell::new(|| generator.random::<[u8; 32]>());
@@ -384,7 +382,7 @@ fn page(document: &Document, index: usize) -> Result<&Page<'_>, PdfError> {
     pages.get(index).ok_or(PdfError::Page { index, count: pages.len() })
 }
 
-fn per_point(resolution: Resolution) -> f64 { (Length::new::<point_computer>(1.0) * *resolution).get::<ratio>() }
+fn per_point(resolution: Resolution) -> f64 { resolution.get::<per_inch>() / 72.0 }
 
 fn frame(page: &Page<'_>) -> (Affine, Size) {
     let unit = page.raw().get::<f64>(USER_UNIT).filter(|unit| unit.is_normal() && unit.is_sign_positive()).unwrap_or(1.0);

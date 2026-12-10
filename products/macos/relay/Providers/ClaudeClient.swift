@@ -1,13 +1,13 @@
-import CasePathsCore
-import Encoding
-import Errors
-import Files
-import Foundation
-import Logging
-import Processes
-import Subprocess
-import System
-import Telemetry
+internal import CasePathsCore
+internal import Concurrency
+internal import Encoding
+internal import Files
+internal import Foundation
+internal import Logging
+internal import Processes
+internal import Subprocess
+internal import System
+internal import Telemetry
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,13 +55,12 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
 
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountError) -> AccountUsage {
         guard let limits = rateLimits?.limits else { throw AccountError(subject: Provider.claude.tool, reason: .usageUnavailable) }
-        let windows = try AggregateError.traverse(limits.compactMap { limit in limit.rateLimitKind.map { kind in (kind, limit) } }) { kind, limit in
-            AggregateError.lift(Result { () throws(AccountError) in try RateLimitWindow(kind: kind, percent: limit.percent, resetsAt: limit.resetsAt) }, \.self)
+        let known = limits.compactMap { limit in limit.rateLimitKind.map { kind in (kind, limit) } }
+        let usage = try AccountUsage(windows: known, subject: "Claude usage", ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: signInExpiresAt) { entry throws(AccountError) in
+            try RateLimitWindow(kind: entry.0, percent: entry.1.percent, resetsAt: entry.1.resetsAt)
         }
-        .mapError { causes in AccountError(subject: "Claude usage", reason: .invalid(causes)) }
-        .get()
-        guard !windows.isEmpty else { throw AccountError(subject: "Claude weekly usage", reason: .missing) }
-        return AccountUsage(windows: windows, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: signInExpiresAt)
+        guard !usage.windows.isEmpty else { throw AccountError(subject: "Claude weekly usage", reason: .missing) }
+        return usage
     }
 }
 
@@ -71,7 +70,7 @@ private nonisolated struct ClaudeStreamMessage: Decodable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-actor ClaudeClient: ProviderClient {
+actor ClaudeClient {
     // --- [STATE]
 
     nonisolated let active: ClaudeCredentialStore
@@ -80,7 +79,7 @@ actor ClaudeClient: ProviderClient {
     private let username: String
     private let logger = Logger(label: String(reflecting: ClaudeClient.self))
     private var lastCredential: ClaudeCredential?
-    private var reading: Task<Result<ClaudeUsageReport?, AccountError>, Never>?
+    private let reports = TurnQueue<Provider>()
 
     private static let output: JSONDecoder = {
         let decoder = JSONDecoder()
@@ -102,19 +101,19 @@ actor ClaudeClient: ProviderClient {
     }
 
     private nonisolated func privateStore(_ id: UUID, under accounts: URL? = nil) -> ClaudeCredentialStore {
-        let directory = FilePath(locations.claudeDirectory(id, under: accounts).path(percentEncoded: false)).string
+        let directory = locations.claudeDirectory(id, under: accounts).filePath.string
         return ClaudeCredentialStore(home: locations.home, environment: ["CLAUDE_CONFIG_DIR": directory], username: username)
     }
 
-    func settle(_ accounts: [Account], movedFrom previous: URL?) async -> Bool {
-        var settled = true
+    func reconcileStores(_ accounts: [Account], movedFrom previous: URL?) async -> Bool {
+        var reconciled = true
         for (id, source) in accounts.compactMap({ (account: Account) in previous.map { (previous: URL) in (account.id, privateStore(account.id, under: previous)) } }) {
             let store = privateStore(id)
             do throws(AccountError) {
                 let moved = try await ClaudeCredentialStore.withLock(directories: [store.directory]) { () async throws(AccountError) in try await source.moveItems(to: store) }
                 if moved { logger.notice("moved Claude login", metadata: Provider.claude.metadata(id, ["from": "\(source.service, privacy: .public)", "to": "\(store.service, privacy: .public)"])) }
             } catch {
-                settled = false
+                reconciled = false
                 logger.error("Claude login move failed", error: error, metadata: Provider.claude.metadata(id, ["from": "\(source.service, privacy: .public)"]))
             }
         }
@@ -141,7 +140,18 @@ actor ClaudeClient: ProviderClient {
                 logger.error("Claude store read failed", error: error, metadata: fields)
             }
         }
-        return settled
+        return reconciled
+    }
+
+    nonisolated var driver: ProviderDriver {
+        ProviderDriver(
+            activeIdentity: { account in try await self.activeIdentity(active: account) },
+            activate: { account, outgoing, _ in try await self.activate(account, outgoing: outgoing) },
+            signIn: { target in .identity(try await self.signIn(target)) },
+            signOut: { account, isActive in try await self.signOut(account, isActive: isActive) },
+            deletePrivateStore: { id in try await self.deletePrivateStore(id: id) },
+            usage: .polling { account, isActive in try await self.prepareUsage(for: account, isActive: isActive) },
+        )
     }
 
     // --- [ACTIVE_ACCOUNT]
@@ -276,12 +286,19 @@ actor ClaudeClient: ProviderClient {
 
     // --- [USAGE]
 
-    func usage(for account: Account, isActive: Bool) async throws(AccountError) -> AccountUsage {
+    private func prepareUsage(for account: Account, isActive: Bool) async throws(AccountError) -> ProviderDriver.UsageRead {
         let store = store(for: account, isActive: isActive)
         let held = try await credential(in: store)
         guard held.identity.isSameAccount(as: account.identity) else {
             throw isActive ? AccountError(.claude, .activeAccountChanged) : AccountError(subject: store.service, reason: .signInRequired(.otherAccount))
         }
+        if held.token.refreshesSoon {
+            return .credentialRefresh(try await readUsage(of: store, holding: held))
+        }
+        return .request { () async throws(AccountError) in try await self.readUsage(of: store, holding: held) }
+    }
+
+    private func readUsage(of store: ClaudeCredentialStore, holding held: ClaudeCredential) async throws(AccountError) -> AccountUsage {
         let outcome = await Result { () async throws(AccountError) in try await report(of: store, holding: held.token) }
         guard case .success(.some(let report)) = outcome else {
             if case .success(.signedOut(let cause)) = await Result(catching: { () async throws(AccountError) in try await store.read() }) {
@@ -290,7 +307,11 @@ actor ClaudeClient: ProviderClient {
             _ = try outcome.get()
             throw AccountError(subject: "Claude Code usage report", reason: .missing)
         }
-        return try report.usage(observedAt: Date(), signInExpiresAt: held.token.loginEnds)
+        let current = try await store.read()
+        guard case .credential(let credential) = current, credential.identity.isSameAccount(as: held.identity) else {
+            throw current[case: \.signedOut].map { cause in AccountError(subject: store.service, reason: .signInRequired(cause)) } ?? AccountError(.claude, .activeAccountChanged)
+        }
+        return try report.usage(observedAt: Date(), signInExpiresAt: credential.token.loginEnds)
     }
 
     // --- [CHILDREN]
@@ -306,30 +327,31 @@ actor ClaudeClient: ProviderClient {
     }
 
     private func report(of store: ClaudeCredentialStore, holding token: ClaudeOAuthToken) async throws(AccountError) -> ClaudeUsageReport? {
-        let previous = reading
-        let read = Task {
-            _ = await previous?.value
-            return await Result { () async throws(AccountError) -> ClaudeUsageReport? in
-                guard !Task.isCancelled else { throw AccountError(.claude, .cancelled) }
-                let printed: Data = try await run(
-                    ["-p", "/usage", "--safe-mode", "--output-format", "stream-json", "--verbose", "--no-session-persistence"],
-                    store: store,
-                    within: token.refreshesSoon ? .seconds(180) : .seconds(60),
-                    output: .data(limit: 1 << 20),
-                )
-                let reports = try printed.split(separator: UInt8(ascii: "\n")).map { line throws(AccountError) -> ClaudeUsageReport? in
-                    try Self.output.decode(ClaudeStreamMessage.self, from: line, subject: "Claude Code output").usageReport
+        let shield = token.refreshesSoon
+        return try await withTaskCancellationHandler { () async throws(AccountError) in
+            try await reports.perform(for: .claude, cancelled: AccountError(.claude, .cancelled)) { () async throws(AccountError) in
+                let read = { () async throws(AccountError) -> ClaudeUsageReport? in
+                    guard try await store.read().token?.accessToken == token.accessToken else { throw AccountError(.claude, .activeAccountChanged) }
+                    let printed: Data = try await self.run(
+                        ["-p", "/usage", "--safe-mode", "--output-format", "stream-json", "--verbose", "--no-session-persistence"],
+                        store: store,
+                        within: shield ? .seconds(180) : .seconds(60),
+                        output: .data(limit: 1 << 20),
+                    )
+                    let reports = try printed.split(separator: UInt8(ascii: "\n")).map { line throws(AccountError) -> ClaudeUsageReport? in
+                        try Self.output.decode(ClaudeStreamMessage.self, from: line, subject: "Claude Code output").usageReport
+                    }
+                    return reports.lazy.compactMap(\.self).first
                 }
-                return reports.lazy.compactMap(\.self).first
+                return if shield {
+                    try await withTaskCancellationShield { () async throws(AccountError) in try await read() }
+                } else {
+                    try await read()
+                }
             }
-        }
-        reading = read
-        return try await withTaskCancellationHandler {
-            await read.value
         } onCancel: { [logger] in
-            if token.refreshesSoon { logger.debug("usage read near token expiry runs past cancel", metadata: ["service": "\(store.service, privacy: .public)"]) } else { read.cancel() }
+            if shield { logger.debug("usage read near token expiry runs past cancel", metadata: ["service": "\(store.service, privacy: .public)"]) }
         }
-        .get()
     }
 
     @discardableResult

@@ -74,6 +74,7 @@ const words = Arbitrary.map(Arbitrary.all([Arbitrary.schema(Schema.Literals(lead
 const roles = {
     Assignment: { at: () => ['x=', '; rec "$x"'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ args }) => args[0] ?? '') },
     Heredoc: { at: () => ['rec <<EOF\n', '\nEOF\n'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ input }) => input) },
+    VerbatimHeredoc: { at: () => ["rec <<'EOF'\n", '\nEOF\n'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ input }) => input) },
     Operand: { at: () => ['rec <<< ', ''] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ input }) => input.slice(0, -1)) },
     Pattern: { at: (subject: string) => [`case '${subject}' in `, ') rec y;; *) rec n;; esac'] as const, shown: (field: Field, subject: string) => (Option.getOrThrow(field.matches(subject)) ? 'y' : 'n'), real: (records: readonly Recorded[]) => records.map(({ args }) => args[0] ?? '') },
     Redirect: { at: () => ['rec >', '; rec *'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => (records.length === 2 ? (records[1]?.args ?? []).filter((name) => name !== 'record') : []) },
@@ -135,6 +136,8 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
         { shell: 'zsh', word: '"/tmp/$x/y"', startup: 'x=changed', fields: ['/tmp/…/y'], exact: true },
         { shell: 'bash', word: '$nope', fields: [], exact: true },
         { shell: 'bash', word: '"$nope"', fields: ['Known'], exact: true },
+        { shell: 'bash', word: '"$nope"', startup: 'set -u', fields: ['Refused Variable'], exact: true },
+        { shell: 'bash', word: '"$x"', startup: 'set -u', environment: { x: '' }, fields: ['Known'], exact: true },
         { shell: 'bash', word: `\${X:-/safe}/y`, environment: { X: '' }, fields: ['Known'], exact: true },
         { shell: 'bash', word: `\${X-/safe}/y`, environment: { X: '' }, fields: ['Known'], exact: true },
         { shell: 'bash', word: `\${5:-a b}`, fields: ['Known', 'Known'], exact: true },
@@ -260,6 +263,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
         { shell: 'bash', role: 'Assignment', word: '$@', environment: { IFS: ':' }, operands: ['p', 'q'], fields: ['Known'] },
         { shell: 'zsh', role: 'Assignment', word: '$@', environment: { IFS: ':' }, operands: ['p', 'q'], fields: ['Known'] },
         { shell: 'bash', role: 'Heredoc', word: String.raw`"a" \"$y\" \$y ~/z * \q $@`, environment: { y: 'v w' }, operands: ['p', 'q'], fields: ['Known'] },
+        { shell: 'bash', role: 'VerbatimHeredoc', word: '$y', environment: { y: 'ink' }, fields: ['Known'] },
         { shell: 'bash', role: 'Operand', word: '$y', environment: { y: 'a  b *' }, fields: ['Known'] },
         { shell: 'bash', role: 'Pattern', word: '"a*"*', subject: 'a*b', fields: ['Strings'] },
         { shell: 'bash', role: 'Pattern', word: '"a*"*', subject: 'axb', fields: ['Strings'] },
@@ -277,6 +281,17 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
             const { script, records } = yield* read(shell, `${before}${word}${after}`, at);
             const expansion = located(script, before.length);
             assert.deepStrictEqual([described(expansion), expansion._tag === 'Refused' ? [] : expansion.fields.map((field) => roles[role].shown(field, subject))], [fields, roles[role].real(records)]);
+        }),
+    );
+
+    suite.effect(
+        'keeps a filename extension after an extended-glob group whose alternatives the shell resolves',
+        Effect.fnUntraced(function* () {
+            const { expansion, records } = yield* observed({ shell: 'bash', word: '@(a|b).txt', startup: 'shopt -s extglob' });
+            assert.strictEqual(described(expansion).at(-1), '….txt');
+            assert.strictEqual(expansion._tag === 'Expanded' && expansion.exact, false);
+            assert.deepStrictEqual(records.map(Struct.get('args')), [['a.txt', 'b.txt']]);
+            assert.isTrue(related(expansion, records));
         }),
     );
 

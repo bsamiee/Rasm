@@ -6,14 +6,16 @@ use std::error::Report;
 use std::fmt;
 use std::sync::Arc;
 
-use arrow::array::{Array as _, ArrayRef, AsArray as _, MapArray, StructArray, make_array, new_null_array};
-use arrow::compute::{CastOptions, cast_with_options};
+use arrow::array::{Array as _, ArrayRef, AsArray as _, GenericListArray, MapArray, OffsetSizeTrait, StructArray, UInt64Array, make_array, new_null_array};
+use arrow::compute::{CastOptions, cast_with_options, take};
 use arrow::datatypes::{DataType, Field, FieldRef, Fields, Schema, SchemaRef, TimeUnit};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
+use arrow::util::display::FormatOptions;
 use arrow_schema::extension::{ExtensionType, Uuid};
 use itertools::Itertools as _;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use newtype_uuid::{TypedUuid, TypedUuidKind};
 use nonempty_collections::NEVec;
 use parquet::errors::ParquetError;
@@ -42,7 +44,7 @@ where K: TypedUuidKind
 }
 
 impl Column for Timestamp {
-    fn field(name: String) -> Field { Field::new(name, DataType::Timestamp(TimeUnit::Nanosecond, Some(Arc::from("UTC"))), false) }
+    fn field(name: String) -> Field { Field::new(name, DataType::Timestamp(TimeUnit::Nanosecond, TimeZone::UTC.iana_name().map(Arc::from)), false) }
 }
 
 impl<D, U> Column for Quantity<D, U, f64>
@@ -62,12 +64,13 @@ where
         ]
         .into_iter()
         .filter(|&(exponent, _)| exponent != 0)
+        .pad_using(1, |_| (1, "1"))
         .format_with(" ", |(exponent, symbol), emit| match exponent {
             1 => emit(&symbol),
             ..=0 | 2.. => emit(&format_args!("{symbol}{exponent}")),
         })
         .to_string();
-        Field::new(name, DataType::Float64, false).with_extension_type(Units(if units.is_empty() { "1".to_owned() } else { units }))
+        Field::new(name, DataType::Float64, false).with_extension_type(Units(units))
     }
 }
 
@@ -123,10 +126,7 @@ impl ExtensionType for Units {
     }
 
     fn supports_data_type(&self, data_type: &DataType) -> Result<(), ArrowError> {
-        match data_type {
-            DataType::Float64 => Ok(()),
-            found => Err(ArrowError::InvalidArgumentError(format!("{} extension type stores {}, found {found}", Self::NAME, DataType::Float64))),
-        }
+        (*data_type == DataType::Float64).ok_or_else(|| ArrowError::InvalidArgumentError(format!("{} extension type stores {}, found {data_type}", Self::NAME, DataType::Float64)))
     }
 
     fn try_new(data_type: &DataType, metadata: Self::Metadata) -> Result<Self, ArrowError> {
@@ -168,12 +168,11 @@ where
 
 fn rows<T>(schema: &Schema, batch: &RecordBatch) -> Result<Vec<T>, TablesError>
 where T: DeserializeOwned {
-    let options = CastOptions { safe: false, ..CastOptions::default() };
     let columns = schema
         .fields()
         .iter()
         .map(|field| {
-            column(batch.schema_ref().fields(), batch.columns(), batch.num_rows(), field, &options)
+            column(field, batch.schema_ref().fields(), batch.columns(), batch.num_rows())
                 .and_then(|column| match (!field.is_nullable()).then(|| column.logical_null_count()) {
                     None | Some(0) => Ok(column),
                     Some(nulls) => Err(ArrowError::InvalidArgumentError(format!("required column holds nulls in {nulls} rows"))),
@@ -186,42 +185,46 @@ where T: DeserializeOwned {
     Ok(serde_arrow::from_arrow(schema.fields(), &columns)?)
 }
 
-fn column(found: &Fields, columns: &[ArrayRef], rows: usize, expected: &Field, options: &CastOptions<'_>) -> Result<ArrayRef, ArrowError> {
-    fn conformed(array: &ArrayRef, found: &Field, expected: &Field, options: &CastOptions<'_>) -> Result<ArrayRef, ArrowError> {
+fn column(expected: &Field, found: &Fields, columns: &[ArrayRef], rows: usize) -> Result<ArrayRef, ArrowError> {
+    const STRICT: CastOptions<'static> = CastOptions { safe: false, format_options: FormatOptions::new() };
+    fn conformed(expected: &Field, found: &Field, array: &ArrayRef) -> Result<ArrayRef, ArrowError> {
+        const fn item(data_type: &DataType) -> Option<&FieldRef> {
+            match data_type {
+                DataType::List(item) | DataType::LargeList(item) | DataType::ListView(item) | DataType::LargeListView(item) | DataType::FixedSizeList(item, _) => Some(item),
+                _ => None,
+            }
+        }
+        fn whole<Offset>(list: &GenericListArray<Offset>) -> bool
+        where Offset: OffsetSizeTrait {
+            list.null_count() == 0 && list.offsets().first().as_usize() == 0 && list.offsets().last().as_usize() == list.values().len()
+        }
         let [into, from] = [expected, found].map(|side| (side.extension_type_name(), side.extension_type_metadata().filter(|metadata| !metadata.is_empty())));
-        let refused = || ArrowError::CastError(format!("{} does not conform to {}", array.data_type(), expected.data_type()));
         match (expected.data_type(), array.data_type()) {
-            (target, DataType::Null) if from == (None, None) => Ok(new_null_array(target, array.len())),
-            _ if into != from => Err(ArrowError::SchemaError(format!("extension {from:?} differs from the record's {into:?}"))),
+            (target, DataType::Null) if from == (None, None) || from == into => Ok(new_null_array(target, array.len())),
+            _ if from != into => Err(ArrowError::SchemaError(format!("extension {from:?} differs from the record's {into:?}"))),
             (target, source) if target == source => Ok(Arc::clone(array)),
-            (_, DataType::Dictionary(_, values)) if values.is_nested() => conformed(&cast_with_options(array, values, options)?, found, expected, options),
-            (_, DataType::RunEndEncoded(_, values)) if values.data_type().is_nested() => conformed(&cast_with_options(array, values.data_type(), options)?, found, expected, options),
+            (_, DataType::Dictionary(_, values)) if values.is_nested() => conformed(expected, found, &cast_with_options(array, values, &STRICT)?),
+            (_, DataType::RunEndEncoded(_, values)) if values.data_type().is_nested() => conformed(expected, found, &cast_with_options(array, values.data_type(), &STRICT)?),
             (DataType::Struct(fields), DataType::Struct(_)) => {
                 let structs = array.as_struct();
-                let columns = fields.iter().map(|field| column(structs.fields(), structs.columns(), structs.len(), field, options)).collect::<Result<Vec<_>, _>>()?;
+                let columns = fields.iter().map(|field| column(field, structs.fields(), structs.columns(), structs.len())).collect::<Result<Vec<_>, _>>()?;
                 Ok(Arc::new(StructArray::try_new_with_length(fields.clone(), columns, structs.nulls().cloned(), structs.len())?))
             }
-            (DataType::Map(entries, sorted), DataType::Map(found_entries, order))
+            (DataType::Map(entries, sorted), DataType::Map(_, order))
                 if sorted == order
-                    && let (DataType::Struct(fields), DataType::Struct(found_fields)) = (entries.data_type(), found_entries.data_type())
-                    && let ([key, value], [found_key, found_value]) = (&**fields, &**found_fields) =>
+                    && let DataType::Struct(fields) = entries.data_type()
+                    && let [key, value] = &**fields =>
             {
                 let maps = array.as_map();
-                let columns = vec![conformed(maps.keys(), found_key, key, options)?, conformed(maps.values(), found_value, value, options)?];
-                Ok(Arc::new(MapArray::try_new(
-                    Arc::clone(entries),
-                    maps.offsets().clone(),
-                    StructArray::try_new(fields.clone(), columns, maps.entries().nulls().cloned())?,
-                    maps.nulls().cloned(),
-                    *sorted,
-                )?))
+                let (found_key, found_value) = maps.entries_fields();
+                let columns = vec![conformed(key, found_key, maps.keys())?, conformed(value, found_value, maps.values())?];
+                let pairs = StructArray::try_new(fields.clone(), columns, maps.entries().nulls().cloned())?;
+                Ok(Arc::new(MapArray::try_new(Arc::clone(entries), maps.offsets().clone(), pairs, maps.nulls().cloned(), *sorted)?))
             }
-            (
-                DataType::List(item) | DataType::LargeList(item) | DataType::ListView(item) | DataType::LargeListView(item) | DataType::FixedSizeList(item, _),
-                source @ (DataType::List(found_item) | DataType::LargeList(found_item) | DataType::ListView(found_item) | DataType::LargeListView(found_item) | DataType::FixedSizeList(found_item, _)),
-            ) => {
-                let data = array.to_data();
-                let items = data.child_data().iter().map(|child| conformed(&make_array(child.clone()), found_item, item, options).map(|values| values.to_data())).collect::<Result<Vec<_>, _>>()?;
+            (target, source) if let (Some(item), Some(found_item)) = (item(target), item(source)) => {
+                let visible = array.as_list_opt::<i32>().is_none_or(whole) && array.as_list_opt::<i64>().is_none_or(whole);
+                let data = if visible { array.to_data() } else { take(array, &UInt64Array::from_iter_values((0..).take(array.len())), None)?.to_data() };
+                let items = data.child_data().iter().map(|child| conformed(item, found_item, &make_array(child.clone())).map(|values| values.to_data())).collect::<Result<Vec<_>, _>>()?;
                 let listed = match source {
                     DataType::LargeList(_) => DataType::LargeList(Arc::clone(item)),
                     DataType::ListView(_) => DataType::ListView(Arc::clone(item)),
@@ -229,17 +232,15 @@ fn column(found: &Fields, columns: &[ArrayRef], rows: usize, expected: &Field, o
                     DataType::FixedSizeList(_, size) => DataType::FixedSizeList(Arc::clone(item), *size),
                     _ => DataType::List(Arc::clone(item)),
                 };
-                cast_with_options(&make_array(data.into_builder().data_type(listed).child_data(items).build()?), expected.data_type(), options)
+                cast_with_options(&make_array(data.into_builder().data_type(listed).child_data(items).build()?), target, &STRICT)
             }
-            (_, source) if source.is_nested() => Err(refused()),
-            (DataType::List(item) | DataType::LargeList(item) | DataType::ListView(item) | DataType::LargeListView(item) | DataType::FixedSizeList(item, _), source)
-                if !source.is_null() && item.extension_type_name().is_some() =>
-                Err(refused()),
-            (target, _) => cast_with_options(array, target, options),
+            (target, source) if source.is_nested() || item(target).is_some_and(|item| item.extension_type_name().is_some()) =>
+                Err(ArrowError::CastError(format!("{source} does not conform to {target}"))),
+            (target, _) => cast_with_options(array, target, &STRICT),
         }
     }
     match iter::zip(found, columns).find(|(field, _)| field.name() == expected.name()) {
-        Some((field, array)) => conformed(array, field, expected, options),
+        Some((field, array)) => conformed(expected, field, array),
         None if expected.is_nullable() => Ok(new_null_array(expected.data_type(), rows)),
         None => Err(ArrowError::SchemaError(format!("required column {} is absent", expected.name()))),
     }

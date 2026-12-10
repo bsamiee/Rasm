@@ -1,8 +1,8 @@
-import Errors
-import Foundation
+internal import Errors
+internal import Foundation
 package import Logging
-import OrderedCollections
-import Synchronization
+internal import OrderedCollections
+internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 

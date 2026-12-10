@@ -50,13 +50,13 @@ extension ActionStep {
         let drawing: CGWindowID? = under?.drawingWindow(using: windowRecords)
         let presenting: CGWindowID? = first?.drawingWindowID
         let described: InstanceState.Window? = try drawing.flatMap { drawing throws(AutomationError) -> InstanceState.Window? in
-            try InstanceState.Window.all(.optionIncludingWindow, relativeTo: drawing, catalog: catalog).first
+            try InstanceState.Window.all(.optionIncludingWindow, catalog: catalog, relativeTo: drawing).first
         }
         let candidates: [CGWindowID?] = [drawing, under?.drawingWindowID, presenting]
         let named: Bool = numbers.isEmpty || candidates.contains { window in window.map(numbers.contains) == true }
         let frame: CGRect? = under?.frame
         if let drawing, let described, named { return (drawing, described.owner, under, presenting, frame) }
-        let own: CGWindowID? = try InstanceState.Window.all(.optionOnScreenOnly, of: process, catalog: catalog).first { row in
+        let own: CGWindowID? = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog, of: process).first { row in
             (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point)
         }?.number
         if let own { return (own, process, under, own, frame) }
@@ -113,7 +113,7 @@ extension ActionStep {
         let host: CGWindowID? =
             if let hosting = reached?.host { hosting } else {
                 try area.frame.flatMap { (frame: CGRect) throws(AutomationError) -> CGWindowID? in
-                    let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionOnScreenOnly, of: process, catalog: catalog)
+                    let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog, of: process)
                     return rows.first { row in row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }?.number
                 }
             }

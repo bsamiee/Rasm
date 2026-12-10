@@ -1,4 +1,4 @@
-import AVFAudio
+private import AVFAudio
 public import AppKit
 public import Foundation
 public import SwiftUI
@@ -58,11 +58,8 @@ public final class HapticGate<ClockType: Clock<Duration>> {
         timing: NSHapticFeedbackManager.PerformanceTime = .default,
         policy: MotionPolicy = .system,
     ) -> Bool {
-        guard policy != .disabled else { return false }
         let now = clock.now
-        if let lastPerformedAt, lastPerformedAt.duration(to: now) < minimumInterval {
-            return false
-        }
+        guard policy != .disabled, lastPerformedAt.map({ last in last.duration(to: now) >= minimumInterval }) ?? true else { return false }
         lastPerformedAt = now
         performer(pattern, timing)
         return true
@@ -90,20 +87,24 @@ public actor SoundEffectPlayer {
     private struct Voice {
         let node: AVAudioPlayerNode
         var format: AVAudioFormat?
-        var isBusy = false
-        var generation: UInt64 = 0
+        var playback: UInt64?
     }
 
     private let engine: AVAudioEngine
     private let poolCapacity: Int
+    private let maximumDuration: Duration
+    private let maximumCacheCount: Int
     private var voices: [Voice] = []
-    private var buffers: [SoundSource: AVAudioPCMBuffer] = [:]
+    private var playbackSequence: UInt64 = 0
+    private var buffers: [(source: SoundSource, buffer: AVReadOnlyAudioPCMBuffer)] = []
 
-    public init(poolSize: Int = 8) {
+    public init(poolSize: Int = 8, maximumDuration: Duration = .seconds(10), maximumCacheCount: Int = 32) {
         let engine = AVAudioEngine()
         engine.isAutoShutdownEnabled = true
         self.engine = engine
         poolCapacity = max(1, poolSize)
+        self.maximumDuration = max(.zero, maximumDuration)
+        self.maximumCacheCount = max(0, maximumCacheCount)
     }
 
     public func preload(_ source: SoundSource) throws {
@@ -112,10 +113,11 @@ public actor SoundEffectPlayer {
 
     public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0) async throws {
         let buffer = try loadBuffer(for: source)
-        let (index, generation) = try acquireVoice(for: buffer.format)
+        let index = try acquireVoice(for: buffer.format)
+        let playback = playbackSequence
         defer {
-            if voices[index].generation == generation {
-                voices[index].isBusy = false
+            if voices[index].playback == playback {
+                voices[index].playback = nil
             }
         }
         if !engine.isRunning {
@@ -125,78 +127,86 @@ public actor SoundEffectPlayer {
         node.volume = volume.isFinite ? min(max(volume, 0), 1) : 1
         node.pan = pan.isFinite ? min(max(pan, -1), 1) : 0
         try node.playAudio()
-        await node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack)
+        await withCheckedContinuation { continuation in
+            node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { continuation.resume() }
+        }
     }
 
     public func stopAll() {
-        voices = voices.map { voice in
-            voice.node.stop()
-            return Voice(node: voice.node, format: voice.format, isBusy: false, generation: voice.generation &+ 1)
+        for index in voices.indices {
+            voices[index].node.stop()
+            voices[index].playback = nil
         }
-        buffers.removeAll()
         guard engine.isRunning else { return }
         engine.stop()
     }
 
-    private func loadBuffer(for source: SoundSource) throws -> AVAudioPCMBuffer {
-        if let cached = buffers[source] {
-            return cached
+    public func clearCache() {
+        buffers.removeAll()
+    }
+
+    private func loadBuffer(for source: SoundSource) throws -> AVReadOnlyAudioPCMBuffer {
+        if let index = buffers.firstIndex(where: { entry in entry.source == source }) {
+            let entry = buffers.remove(at: index)
+            buffers.append(entry)
+            return entry.buffer
         }
-        let buffer: AVAudioPCMBuffer
+        let seconds = maximumDuration / .seconds(1)
+        let buffer: AVReadOnlyAudioPCMBuffer
         switch source {
             case .file(let url):
                 let file = try AVAudioFile(forReading: url)
-                let frameCount = AVAudioFrameCount(clamping: max(0, file.length))
-                guard let allocated = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount) else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                try file.read(into: allocated)
-                buffer = allocated
+                let length = file.length
+                guard Double(length) <= (seconds * file.processingFormat.sampleRate).rounded(.up),
+                    let frameCount = AVAudioFrameCount(exactly: length)
+                else { throw CocoaError(.fileReadTooLarge) }
+                buffer = try file.read(frameCount: frameCount)
             case .pcm(let clip):
+                guard Double(clip.samples.count) <= (seconds * clip.sampleRate).rounded(.up),
+                    let frameCount = AVAudioFrameCount(exactly: clip.samples.count)
+                else { throw CocoaError(.fileReadTooLarge) }
                 guard let format = AVAudioFormat(standardFormatWithSampleRate: clip.sampleRate, channels: 1),
-                    let allocated = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(clip.samples.count))
+                    let allocated = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)
                 else {
                     throw CocoaError(.fileReadUnknown)
                 }
-                allocated.frameLength = AVAudioFrameCount(clip.samples.count)
-                copySamples(clip.samples, into: allocated)
-                buffer = allocated
+                allocated.frameLength = frameCount
+                switch unsafe allocated.mutableChannelData(0) {
+                    case .float(var channel):
+                        for index in clip.samples.indices { channel[index] = clip.samples[index] }
+                    default:
+                        throw CocoaError(.fileReadUnknown)
+                }
+                buffer = unsafe AVReadOnlyAudioPCMBuffer(unsafeRetaining: allocated)
         }
-        buffers[source] = buffer
+        guard maximumCacheCount > 0 else { return buffer }
+        buffers.removeFirst(max(0, buffers.count - maximumCacheCount + 1))
+        buffers.append((source: source, buffer: buffer))
         return buffer
     }
 
-    private func acquireVoice(for format: AVAudioFormat) throws -> (index: Int, generation: UInt64) {
-        let index =
-            voices.firstIndex { voice in !voice.isBusy }
-            ?? (voices.count < poolCapacity ? appendVoice() : recycleOldestVoice())
+    private func acquireVoice(for format: AVAudioFormat) throws -> Int {
+        let index: Int
+        switch (voices.firstIndex { voice in voice.playback == nil }, voices.count < poolCapacity) {
+            case (let available?, _): index = available
+            case (nil, true):
+                let node = AVAudioPlayerNode()
+                engine.attach(node)
+                index = voices.count
+                voices.append(Voice(node: node))
+            case (nil, false):
+                index = voices.indices.min { lhs, rhs in (voices[lhs].playback ?? 0) < (voices[rhs].playback ?? 0) } ?? 0
+                voices[index].node.stop()
+                voices[index].playback = nil
+        }
         let voice = voices[index]
         if voice.format != format {
             try engine.connectNode(voice.node, to: engine.mainMixerNode, format: format)
             voices[index].format = format
         }
-        voices[index].generation &+= 1
-        voices[index].isBusy = true
-        return (index, voices[index].generation)
-    }
-
-    private func appendVoice() -> Int {
-        let node = AVAudioPlayerNode()
-        engine.attach(node)
-        voices.append(Voice(node: node))
-        return voices.count - 1
-    }
-
-    private func recycleOldestVoice() -> Int {
-        let index = voices.indices.min { lhs, rhs in voices[lhs].generation < voices[rhs].generation } ?? 0
-        voices[index].node.stop()
-        voices[index].isBusy = false
+        playbackSequence &+= 1
+        voices[index].playback = playbackSequence
         return index
-    }
-
-    private func copySamples(_ samples: [Float], into buffer: AVAudioPCMBuffer) {
-        guard let channelData = unsafe buffer.floatChannelData else { return }
-        unsafe channelData[0].update(from: samples, count: samples.count)
     }
 }
 

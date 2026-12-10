@@ -106,7 +106,8 @@ public abstract partial record SweepDefinition {
                 select swept,
             pipe: static (at, sweep) =>
                 from sampled in IO.lift(() => sweep.Spacing.Along(at.Tolerances, sweep.Rail))
-                let parameters = sampled.Map(static row => row.Parameter)
+                let domain = sweep.Rail.Domain
+                let parameters = sampled.Map(row => domain.NormalizedParameterAt(row.Parameter))
                 let outer = sampled.Map(row => sweep.Radius.At(row.Normalized))
                 from piped in sweep.Inner.Match(
                     Some: inner => Products.Many(() => Brep.CreateThickPipe(

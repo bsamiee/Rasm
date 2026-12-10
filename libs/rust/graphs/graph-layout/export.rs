@@ -1,5 +1,6 @@
 use core::{fmt, iter, mem};
 use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use itertools::{Itertools as _, Position};
@@ -8,7 +9,8 @@ use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use petgraph::EdgeType;
 use petgraph::stable_graph::EdgeIndex;
 use petgraph::visit::{EdgeRef as _, IntoEdgeReferences as _, IntoNodeReferences as _};
-use petgraph_graphml::GraphMl;
+use quick_xml::Writer;
+use quick_xml::events::{BytesDecl, BytesText, Event};
 use uom::si::f64::Length;
 use uom::si::length::{inch, point_computer};
 
@@ -35,33 +37,75 @@ where
     Ty: EdgeType,
     W: io::Write,
 {
-    fn borrowed<'weight>(attributes: &'weight Attributes<'_>) -> Attributes<'weight> { attributes.iter().map(|(key, value)| (key.clone(), Cow::Borrowed(&**value))).collect() }
     match format {
-        Format::GraphMl => {
-            let corner = |keys: [&'static str; 4], rect: Rect| iter::zip(keys, [rect.x0, rect.y0, rect.width(), rect.height()]).map(|(key, value)| (key, value.to_string()));
-            let labeled = move |label: Option<Rect>| label.into_iter().flat_map(move |rect| corner(["label_x", "label_y", "label_width", "label_height"], rect));
-            GraphMl::new(&drawing.graph.map(
-                |_, Placed { weight, frame, shape, parent, label }| {
-                    merged(
-                        corner(["x", "y", "width", "height"], *frame)
-                            .chain(iter::once(("shape", shape.to_string())))
-                            .chain(parent.map(|cluster| ("parent", format!("n{}", cluster.index()))))
-                            .chain(labeled(*label)),
-                        node(weight),
-                    )
-                },
-                |_, Routed { weight, path, label }| merged(iter::once(("path", path.to_svg())).chain(labeled(*label)), edge(weight)),
-            ))
-            .export_node_weights(Box::new(borrowed))
-            .export_edge_weights(Box::new(borrowed))
-            .to_writer(writer)
-        }
+        Format::GraphMl => graphml(node, edge, drawing, writer),
         Format::Dot(unit) => {
             let document = dot(unit, node, edge, drawing)?;
             write!(writer, "{document}")
         }
     }
     .map_err(|source| LayoutError::Export { format, source })
+}
+
+fn graphml<N, E, Ty, W>(node: impl Fn(&N) -> Attributes<'_>, edge: impl Fn(&E) -> Attributes<'_>, drawing: &Drawing<N, E, Ty>, writer: W) -> io::Result<()>
+where
+    Ty: EdgeType,
+    W: io::Write,
+{
+    let corner = |keys: [&'static str; 4], rect: Rect| iter::zip(keys, [rect.x0, rect.y0, rect.width(), rect.height()]).map(|(key, value)| (key, value.to_string()));
+    let labeled = move |label: Option<Rect>| label.into_iter().flat_map(move |rect| corner(["label_x", "label_y", "label_width", "label_height"], rect));
+    let graph = drawing.graph.map(
+        |_, Placed { weight, frame, shape, parent, label }| {
+            merged(
+                corner(["x", "y", "width", "height"], *frame)
+                    .chain(iter::once(("shape", shape.to_string())))
+                    .chain(parent.map(|cluster| ("parent", format!("n{}", cluster.index()))))
+                    .chain(labeled(*label)),
+                node(weight),
+            )
+        },
+        |_, Routed { weight, path, label }| merged(iter::once(("path", path.to_svg())).chain(labeled(*label)), edge(weight)),
+    );
+    let keys = graph
+        .node_weights()
+        .flat_map(|attributes| attributes.iter().map(|(name, _)| ("node", name.as_ref())))
+        .chain(graph.edge_weights().flat_map(|attributes| attributes.iter().map(|(name, _)| ("edge", name.as_ref()))))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .enumerate()
+        .map(|(index, key)| (key, format!("d{index}")))
+        .collect::<BTreeMap<_, _>>();
+    let data = |xml: &mut Writer<W>, scope: &str, attributes: &Attributes<'_>| {
+        attributes.iter().try_for_each(|(name, value)| xml.create_element("data").with_attribute(("key", keys[&(scope, name.as_ref())].as_str())).write_text_content(BytesText::new(value)).map(|_| ()))
+    };
+    let mut xml = Writer::new_with_indent(writer, b' ', 2);
+    xml.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
+    xml.create_element("graphml")
+        .with_attribute(("xmlns", "http://graphml.graphdrawing.org/xmlns"))
+        .write_inner_content(|xml| {
+            keys.iter().try_for_each(|(&(scope, name), id)| {
+                xml.create_element("key").with_attributes([("id", id.as_str()), ("for", scope), ("attr.name", name), ("attr.type", "string")]).write_empty().map(|_| ())
+            })?;
+            xml.create_element("graph")
+                .with_attribute(("edgedefault", if graph.is_directed() { "directed" } else { "undirected" }))
+                .write_inner_content(|xml| {
+                    graph.node_references().try_for_each(|(index, attributes)| {
+                        xml.create_element("node").with_attribute(("id", format!("n{}", index.index()).as_str())).write_inner_content(|xml| data(xml, "node", attributes)).map(|_| ())
+                    })?;
+                    graph.edge_references().try_for_each(|reference| {
+                        xml.create_element("edge")
+                            .with_attributes([
+                                ("id", format!("e{}", reference.id().index()).as_str()),
+                                ("source", format!("n{}", reference.source().index()).as_str()),
+                                ("target", format!("n{}", reference.target().index()).as_str()),
+                            ])
+                            .write_inner_content(|xml| data(xml, "edge", reference.weight()))
+                            .map(|_| ())
+                    })
+                })
+                .map(|_| ())
+        })
+        .map(|_| ())
 }
 
 fn merged(geometry: impl IntoIterator<Item = (&'static str, String)>, attributes: Attributes<'_>) -> Attributes<'_> {
@@ -134,6 +178,10 @@ where Ty: EdgeType {
     }
     let directed = drawing.graph.is_directed();
     let (points, inches) = (unit.get::<point_computer>(), unit.get::<inch>());
+    let arrow_unit = ARROW_LENGTH / points;
+    if !points.is_finite() || points <= 0.0 || !inches.is_finite() || inches <= 0.0 || !arrow_unit.is_finite() {
+        return Err(LayoutError::Export { format: Format::Dot(unit), source: io::Error::new(io::ErrorKind::InvalidInput, "DOT unit must be positive and finite") });
+    }
     let Rect { y0, y1, .. } = drawing.canvas;
     let placement = Affine::FLIP_Y.then_translate(Vec2::new(0.0, y0 + y1)).then_scale(points);
     let coordinates = move |point: Point| {
@@ -142,12 +190,17 @@ where Ty: EdgeType {
     };
     let arrows = |index: EdgeIndex, attributes: &Attributes<'_>| -> Result<[Option<f64>; 2], LayoutError> {
         let value = |key: &str| attributes.iter().rev().find(|(name, _)| *name == key).map(|(_, value)| &**value);
-        let length = value("arrowsize").map(|size| size.parse::<f64>().map_err(|source| LayoutError::Arrowsize { edge: index, value: size.to_owned(), source })).transpose()?.unwrap_or(1.0)
-            * ARROW_LENGTH
-            / points;
+        let text = value("arrowsize").unwrap_or("1");
+        let refused = |source| LayoutError::Arrowsize { edge: index, value: text.to_owned(), source };
+        let size = text.parse::<f64>().map_err(|source| refused(Some(source)))?;
+        let length = size * arrow_unit;
+        if size < 0.0 || !length.is_finite() {
+            return Err(refused(None));
+        }
         let [tail, head] = value("dir").and_then(|dir| DIRECTIONS.into_iter().find_map(|(name, drawn)| (name == dir).then_some(drawn))).unwrap_or([false, directed]);
-        Ok([(tail, "arrowtail"), (head, "arrowhead")]
-            .map(|(drawn, key)| Some(length * arrow(value(key).filter(|name| !name.is_empty()).unwrap_or(ARROW_NORMAL.0))).filter(|&clip| drawn && clip > 0.0)))
+        let clips = [(tail, "arrowtail"), (head, "arrowhead")]
+            .map(|(drawn, key)| Some(length * arrow(value(key).filter(|name| !name.is_empty()).unwrap_or(ARROW_NORMAL.0))).filter(|&clip| drawn && clip > 0.0));
+        clips.into_iter().flatten().sum::<f64>().is_finite().then_some(clips).ok_or_else(|| refused(None))
     };
     let spline = |segments: &NEVec<PathSeg>, [tail, head]: [Option<f64>; 2]| {
         let lengths = segments.iter().map(|segment| segment.arclen(DEFAULT_ACCURACY)).collect::<Vec<_>>();

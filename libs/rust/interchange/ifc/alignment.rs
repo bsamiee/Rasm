@@ -199,7 +199,9 @@ impl Alignment {
             .into_iter()
             .scan(0.0, |reached: &mut f64, (node, record)| {
                 let distance = *reached;
-                *reached += record.segment_length;
+                if record.segment_length.is_finite() && record.segment_length >= 0.0 {
+                    *reached += record.segment_length;
+                }
                 Some((node, distance, record))
             })
             .map(
@@ -280,7 +282,8 @@ impl Alignment {
             let distance = |frame: &Isometry3<f64>| nalgebra::distance_squared(&Point3::from(frame.translation.vector), &point);
             distance(left).total_cmp(&distance(right))
         })?;
-        let along = (0..self.evaluation.iterations.get()).try_fold(seed, |along, _| self.frame(along).map(|frame| along + frame.inverse_transform_point(&point).x))?;
+        let span = self.length().get::<meter>();
+        let along = (0..self.evaluation.iterations.get()).try_fold(seed, |along, _| self.frame(along).map(|frame| (along + frame.inverse_transform_point(&point).x).clamp(0.0, span)))?;
         let local = self.frame(along)?.inverse_transform_point(&point);
         Some(LinearReference {
             station: self.start + Length::new::<meter>(along),
@@ -325,7 +328,7 @@ impl Alignment {
             let profile = self.vertical.as_ref().and_then(|layout| at(layout, middle, 0.0)).map_or_default(|(segment, _)| match segment.geometry {
                 Profile::Arc { curvature, .. } | Profile::Parabola { curvature, .. } => curvature.abs(),
             });
-            let steps = ((to - from) / (8.0 * sagitta / plan.max(profile)).sqrt()).ceil().max(1.0).to_int_saturating::<usize>();
+            let steps = ((to - from) / (8.0 * sagitta / plan.hypot(profile)).sqrt()).ceil().max(1.0).to_int_saturating::<usize>();
             (0..steps).map(move |step| nalgebra::convert::<usize, f64>(step).mul_add((to - from) / nalgebra::convert::<usize, f64>(steps), from))
         });
         interior.chain(last).filter_map(move |along| self.frame(along).map(|frame| (along, frame)))

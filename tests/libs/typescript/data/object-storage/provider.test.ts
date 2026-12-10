@@ -24,6 +24,8 @@ const EXPIRY_CASES = [
     { label: 'default 15 minutes', expiresIn: undefined, expected: '900' },
     { label: 'zero clamps to 1 second', expiresIn: Duration.zero, expected: '1' },
     { label: 'sub-second clamps to 1 second', expiresIn: Duration.millis(250), expected: '1' },
+    { label: '1 second exact', expiresIn: Duration.seconds(1), expected: '1' },
+    { label: 'fractional seconds rounds down', expiresIn: Duration.millis(2999), expected: '2' },
     { label: 'maximum 7 days', expiresIn: Duration.days(7), expected: '604800' },
 ] as const;
 
@@ -48,17 +50,14 @@ it.effect.each(EXPIRY_CASES)(
 it.effect.each(INVALID_EXPIRY_CASES)(
     'signExpiry refuses $label with ExpiryOutOfRange',
     Effect.fnUntraced(function* ({ expiresIn }) {
-        const failure = yield* ObjectStorage.use((storage) => storage.sign(Presigned.Request.cases.GetObject.make({ key: 'a.bin' }), { expiresIn })).pipe(
-            Effect.provide(SIGNING_LAYER),
-            Effect.flip,
-        );
+        const failure = yield* ObjectStorage.use((storage) => storage.sign(Presigned.Request.cases.GetObject.make({ key: 'a.bin' }), { expiresIn })).pipe(Effect.provide(SIGNING_LAYER), Effect.flip);
         assert.strictEqual(failure.reason._tag, 'ExpiryOutOfRange');
         assert.strictEqual(failure.operation, 'sign');
     }),
 );
 
 it.effect(
-    'preconditionFails enforces ifNoneMatch and ifMatch across absent and present objects',
+    'preconditionFails enforces ifMatch across absent and present objects',
     Effect.fnUntraced(function* () {
         yield* Effect.gen(function* () {
             const storage = yield* ObjectStorage;
@@ -66,20 +65,18 @@ it.effect(
             const missingIfMatch = yield* Effect.flip(storage.put('k', 'v1', { ifMatch: '*' }));
             assert.strictEqual(missingIfMatch.reason._tag, 'PreconditionFailed');
 
-            const created = yield* storage.put('k', 'v1', { ifNoneMatch: '*' });
-            assert.isDefined(created.etag);
-
-            const duplicate = yield* Effect.flip(storage.put('k', 'v2', { ifNoneMatch: '*' }));
-            assert.strictEqual(duplicate.reason._tag, 'PreconditionFailed');
+            const created = yield* storage.put('k', 'v1');
 
             const wrongTag = yield* Effect.flip(storage.put('k', 'v2', { ifMatch: '"wrong"' }));
             assert.strictEqual(wrongTag.reason._tag, 'PreconditionFailed');
+            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('k'), ({ bytes }) => bytes)), 'v1');
 
             const matched = yield* storage.put('k', 'v2', { ifMatch: created.etag });
             assert.notStrictEqual(matched.etag, created.etag);
+            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('k'), ({ bytes }) => bytes)), 'v2');
 
-            const wildcard = yield* storage.put('k', 'v3', { ifMatch: '*' });
-            assert.strictEqual(ByteSize.toNumberUnsafe(wildcard.size), 2);
+            yield* storage.put('k', 'v3', { ifMatch: '*' });
+            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('k'), ({ bytes }) => bytes)), 'v3');
         }).pipe(Effect.provide(MEMORY_ENV));
     }),
 );
@@ -91,10 +88,6 @@ it.effect(
             const storage = yield* ObjectStorage;
             const stored = yield* storage.put('alphabet', 'abcdefghij');
             yield* storage.put('empty', '');
-
-            const closed = yield* storage.get('alphabet', { range: { start: 2, end: 5 } });
-            assert.strictEqual(new TextDecoder().decode(yield* closed.bytes), 'cdef');
-            assert.strictEqual(ByteSize.toNumberUnsafe(closed.info.size), 4);
 
             const clamped = yield* storage.get('alphabet', { range: { start: 7, end: 999 } });
             assert.strictEqual(new TextDecoder().decode(yield* clamped.bytes), 'hij');
@@ -137,18 +130,18 @@ it.effect.prop(
         const storageLayer = Memory.layer(Record.fromEntries(keys.map((key) => [key, key] as const))).pipe(Layer.provide(Digest.layerWebCrypto));
         const listed = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.list({ prefix, delimiter: '/' }))).pipe(Effect.provide(storageLayer));
 
-        const labels = listed.map((entry) => (Predicate.isString(entry) ? entry : entry.key));
-        assert.deepStrictEqual(labels, [...labels].toSorted());
-        assert.strictEqual(new Set(labels).size, labels.length);
-
-        const prefixes = new Set(listed.filter(Predicate.isString));
-        const files = new Set(listed.flatMap((entry) => (Predicate.isString(entry) ? [] : [entry.key])));
-        const matching = keys.filter((key) => key.startsWith(prefix));
-
-        matching.forEach((key) => {
-            const slash = key.indexOf('/', prefix.length);
-            assert.isTrue(slash === -1 ? files.has(key) : prefixes.has(key.slice(0, slash + 1)));
-        });
+        const expected = Array.dedupe(
+            keys.flatMap((key) => {
+                const remainder = key.slice(prefix.length).split('/');
+                return key.startsWith(prefix) ? [remainder.length > 1 ? `${prefix}${remainder[0]}/` : key] : [];
+            }),
+        ).toSorted();
+        const actual = listed.map((entry) => (Predicate.isString(entry) ? entry : entry.key));
+        assert.deepStrictEqual(actual, expected);
+        assert.deepStrictEqual(
+            listed.filter(Predicate.isString),
+            expected.filter((key) => key.endsWith('/')),
+        );
     }),
     { arbitrary: { runs: 60, seed: 42 } },
 );

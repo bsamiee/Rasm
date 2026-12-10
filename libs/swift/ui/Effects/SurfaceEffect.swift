@@ -189,7 +189,7 @@ public struct OptionalEffect<Wrapped: SurfaceEffect>: SurfaceEffect {
     }
 }
 
-public struct SurfaceMotionEffect<Effect: SurfaceEffect>: MotionEffectModifier {
+public struct SurfaceMotionEffect<Effect: SurfaceEffect>: MotionEffect {
     public let kind: MotionEffectKind
     public let requiresSpatialMotion: Bool
     private let build: @Sendable (MotionEffectPhase) -> Effect

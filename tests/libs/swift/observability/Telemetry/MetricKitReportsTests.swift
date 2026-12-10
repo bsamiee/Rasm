@@ -1,11 +1,11 @@
-import CustomDump
-import Foundation
-import InMemoryLogging
-import Logging
-import MetricKit
-import Testing
+internal import CustomDump
+internal import Foundation
+internal import InMemoryLogging
+internal import Logging
+internal import MetricKit
+internal import Testing
 
-@testable import Telemetry
+@testable internal import Telemetry
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,14 +13,14 @@ private let tree = #"{"callStackThreads":[],"callStackPerThread":true,"binaryInf
 private let environment =
     #""timeRange":{"begin":0,"end":1},"environment":{"regionFormat":"US","osVersion":{"platform":"macOS","number":"27.2","buildNumber":"27C5"},"deviceType":"Mac16,1","#
     + #""platformArchitecture":"arm64e","lowPowerModeEnabled":false,"isTestFlightApp":false,"applicationVersion":"1.4","applicationBuildVersion":"14","pid":312,"#
-    + #""bundleIdentifier":"app.rasm.relay","signpostData":[],"states":[]}"#
+    + #""bundleIdentifier":"example.reporting","signpostData":[],"states":[]}"#
 private let diagnostics = [
     #"{"crashDiagnostic":{"callStackTree":\#(tree),"exceptionType":1,"exceptionCode":24,"signal":11},\#(environment)}"#,
     #"{"hangDiagnostic":{"callStackTree":\#(tree),"hangDuration":{"value":2.5,"unit":"s"}},\#(environment)}"#,
 ]
 
 private func makeMetricReportJSON(hitchSeconds: Double) -> String {
-    #"{"stateEntries":[],"intervalEntries":[{"states":[],"duration":{"value":60,"unit":"s"},"values":[{"hitchTimeMetric":{"ratio":{"value":12.5,"unit":"\#(HitchTimeRatio.baseUnit().symbol)"},"totalHitchTime":{"value":\#(hitchSeconds),"unit":"s"},"totalAnimationTime":{"value":60.0,"unit":"s"}}}]}],"timeRange":{"begin":0,"end":60},"environment":{"regionFormat":"US","osVersion":{"platform":"macOS","number":"27.3","buildNumber":"27C47"},"deviceType":"Mac16,1","platformArchitecture":"arm64e","lowPowerModeEnabled":false,"isTestFlightApp":false,"applicationBuildVersion":"14","bundleIdentifier":"app.rasm.relay","latestApplicationVersion":"1.4","includesMultipleApplicationVersions":false,"hasExceededStateLimit":false}}"#
+    #"{"stateEntries":[],"intervalEntries":[{"states":[],"duration":{"value":60,"unit":"s"},"values":[{"hitchTimeMetric":{"ratio":{"value":12.5,"unit":"\#(HitchTimeRatio.baseUnit().symbol)"},"totalHitchTime":{"value":\#(hitchSeconds),"unit":"s"},"totalAnimationTime":{"value":60.0,"unit":"s"}}}]}],"timeRange":{"begin":0,"end":60},"environment":{"regionFormat":"US","osVersion":{"platform":"macOS","number":"27.3","buildNumber":"27C47"},"deviceType":"Mac16,1","platformArchitecture":"arm64e","lowPowerModeEnabled":false,"isTestFlightApp":false,"applicationBuildVersion":"14","bundleIdentifier":"example.reporting","latestApplicationVersion":"1.4","includesMultipleApplicationVersions":false,"hasExceededStateLimit":false}}"#
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -82,15 +82,15 @@ struct MetricKitReportsTests {
     }
 
     @Test
-    func logsSignpostIntervalMetricsAndTriggersWarningWhenSignpostHitchesAreNonZero() async throws {
+    func logsMixedMetricReportsAndTriggersWarningWhenHitchesAreNonZero() async throws {
         let store = InMemoryLogHandler()
         let reports = MetricKitReports(to: Logger(label: String(reflecting: Self.self)) { _ in store })
         let unit = HitchTimeRatio.baseUnit().symbol
         let smoothJSON = #"""
-            {"stateEntries":[],"intervalEntries":[{"states":[],"duration":{"value":60,"unit":"s"},"values":[{"signpostIntervalMetric":{"signpostName":"grab","signpostCategory":"Capture","totalCount":4,"signpostDuration":{"buckets":[]},"totalHitchTime":{"value":0,"unit":"s"},"totalAnimationTime":{"value":1.5,"unit":"s"},"hitchTimeRatio":{"value":0,"unit":"\#(unit)"}}}]}],"timeRange":{"begin":0,"end":60},"environment":{"regionFormat":"US","osVersion":{"platform":"macOS","number":"27.3","buildNumber":"27C47"},"deviceType":"Mac16,1","platformArchitecture":"arm64e","lowPowerModeEnabled":false,"isTestFlightApp":false,"applicationBuildVersion":"14","bundleIdentifier":"app.rasm.relay","latestApplicationVersion":"1.4","includesMultipleApplicationVersions":false,"hasExceededStateLimit":false}}
+            {"stateEntries":[],"intervalEntries":[{"states":[],"duration":{"value":60,"unit":"s"},"values":[{"signpostIntervalMetric":{"signpostName":"grab","signpostCategory":"Capture","totalCount":4,"signpostDuration":{"buckets":[]},"totalHitchTime":{"value":0,"unit":"s"},"totalAnimationTime":{"value":1.5,"unit":"s"},"hitchTimeRatio":{"value":0,"unit":"\#(unit)"}}}]}],"timeRange":{"begin":0,"end":60},"environment":{"regionFormat":"US","osVersion":{"platform":"macOS","number":"27.3","buildNumber":"27C47"},"deviceType":"Mac16,1","platformArchitecture":"arm64e","lowPowerModeEnabled":false,"isTestFlightApp":false,"applicationBuildVersion":"14","bundleIdentifier":"example.reporting","latestApplicationVersion":"1.4","includesMultipleApplicationVersions":false,"hasExceededStateLimit":false}}
             """#
         let hitchingJSON = #"""
-            {"stateEntries":[],"intervalEntries":[{"states":[],"duration":{"value":60,"unit":"s"},"values":[{"signpostIntervalMetric":{"signpostName":"render","signpostCategory":"Effects","totalCount":2,"signpostDuration":{"buckets":[]},"totalHitchTime":{"value":0.25,"unit":"s"},"totalAnimationTime":{"value":2.0,"unit":"s"},"hitchTimeRatio":{"value":125.0,"unit":"\#(unit)"}}}]}],"timeRange":{"begin":0,"end":60},"environment":{"regionFormat":"US","osVersion":{"platform":"macOS","number":"27.3","buildNumber":"27C47"},"deviceType":"Mac16,1","platformArchitecture":"arm64e","lowPowerModeEnabled":false,"isTestFlightApp":false,"applicationBuildVersion":"14","bundleIdentifier":"app.rasm.relay","latestApplicationVersion":"1.4","includesMultipleApplicationVersions":false,"hasExceededStateLimit":false}}
+            {"stateEntries":[],"intervalEntries":[{"states":[],"duration":{"value":60,"unit":"s"},"values":[{"signpostIntervalMetric":{"signpostName":"render","signpostCategory":"Effects","totalCount":2,"signpostDuration":{"buckets":[]},"totalHitchTime":{"value":0.25,"unit":"s"},"totalAnimationTime":{"value":2.0,"unit":"s"},"hitchTimeRatio":{"value":125.0,"unit":"\#(unit)"}}},{"hitchTimeMetric":{"ratio":{"value":250,"unit":"\#(unit)"},"totalHitchTime":{"value":0.75,"unit":"s"},"totalAnimationTime":{"value":3,"unit":"s"}}},{"signpostIntervalMetric":{"signpostName":"grab","signpostCategory":"Capture","totalCount":3,"signpostDuration":{"buckets":[]}}}]}],"timeRange":{"begin":0,"end":60},"environment":{"regionFormat":"US","osVersion":{"platform":"macOS","number":"27.3","buildNumber":"27C47"},"deviceType":"Mac16,1","platformArchitecture":"arm64e","lowPowerModeEnabled":false,"isTestFlightApp":false,"applicationBuildVersion":"14","bundleIdentifier":"example.reporting","latestApplicationVersion":"1.4","includesMultipleApplicationVersions":false,"hasExceededStateLimit":false}}
             """#
         let smooth = try JSONDecoder().decode(MetricReport.self, from: Data(smoothJSON.utf8))
         let hitching = try JSONDecoder().decode(MetricReport.self, from: Data(hitchingJSON.utf8))
@@ -104,8 +104,11 @@ struct MetricKitReportsTests {
         expectNoDifference(store.entries.first?.metadata["signpost.interval_count"]?.description, "1")
         expectNoDifference(store.entries.first?.metadata["signpost.total_count"]?.description, "4")
         expectNoDifference(store.entries.first?.metadata["signpost.names"]?.description, "Capture.grab")
-        expectNoDifference(store.entries.last?.metadata["hitch.total_ms"]?.description, "250.0")
-        expectNoDifference(store.entries.last?.metadata["hitch.max_ratio_ms_per_s"]?.description, "125.0")
-        expectNoDifference(store.entries.last?.metadata["signpost.names"]?.description, "Effects.render")
+        expectNoDifference(store.entries.last?.metadata["signpost.interval_count"]?.description, "2")
+        expectNoDifference(store.entries.last?.metadata["signpost.total_count"]?.description, "5")
+        expectNoDifference(store.entries.last?.metadata["hitch.total_ms"]?.description, "1000.0")
+        expectNoDifference(store.entries.last?.metadata["hitch.animation_ms"]?.description, "5000.0")
+        expectNoDifference(store.entries.last?.metadata["hitch.max_ratio_ms_per_s"]?.description, "250.0")
+        expectNoDifference(store.entries.last?.metadata["signpost.names"]?.description, "Effects.render, Capture.grab")
     }
 }

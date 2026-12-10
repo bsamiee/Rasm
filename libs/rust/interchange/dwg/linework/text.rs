@@ -106,10 +106,9 @@ pub(super) fn lifted(
             AttachmentPoint::BottomRight => (Anchor::End, TextVerticalAlignment::Bottom),
         };
         let (baseline, shift) = align(vertical, size);
-        let angle = mtext.dwg_x_direction.map_or(mtext.rotation, |direction| {
-            let Matrix3 { m: [[x_x, y_x, _], [x_y, y_y, _], [x_z, y_z, _]] } = Matrix3::arbitrary_axis(mtext.normal);
-            direction.dot(&Vector3::new(y_x, y_y, y_z)).atan2(direction.dot(&Vector3::new(x_x, x_y, x_z)))
-        });
+        let direction = mtext.dwg_x_direction.unwrap_or_else(|| Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0));
+        let Matrix3 { m: [[x_x, y_x, _], [x_y, y_y, _], [x_z, y_z, _]] } = Matrix3::arbitrary_axis(mtext.normal);
+        let angle = direction.dot(&Vector3::new(y_x, y_y, y_z)).atan2(direction.dot(&Vector3::new(x_x, x_y, x_z)));
         let plane = frame * Affine::translate((mtext.insertion_point.x, mtext.insertion_point.y)) * ocs(mtext.normal, 0.0) * Affine::rotate(angle);
         let (content, spans) = parse_mtext(&mtext.value, true)
             .paragraphs

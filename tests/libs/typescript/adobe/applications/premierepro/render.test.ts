@@ -3,13 +3,9 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { render } from '@rasm/premierepro/render';
 import { SearchError } from '@rasm/search/errors';
 import { Effect } from 'effect';
-import { vi } from 'vitest';
 import { Fixture } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-vi.mock(import('adobe:uxp'), () => ({}));
-vi.mock(import('adobe:fs'), () => ({}));
 
 it.effect('exports the frame at the player position into the folder of the written file by its name, at the sequence frame size', () => {
     const host = Fixture.hosted(true);

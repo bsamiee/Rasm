@@ -13,16 +13,16 @@ Log lines of each failure, with `-unattended` and no debugger:
 |  [03]   | `TArray` index    | Row [02] naming `Array.h`, then `Array index out of bounds: <i> into an array of size <n>` | Ends      |
 |  [04]   | Memory fault      | `=== Critical error: ===`, `SIGSEGV: invalid attempt to access memory at address <a>`      | Ends      |
 
-- Rows [02] and [03] continue as row [04] at address `0x3`, which the engine raises itself to enter its crash handler, so `0x3` marks an assertion
+- Engine `RaiseException` writes to address `0x3` to invoke its crash handler. Read preceding logs to identify an assertion or other deliberate crash
 - `checkf` and `ensureMsgf` messages follow on the next line, and `Script Stack (<n> frames)` follows each ensure
 - Stacks under `Critical error` name `<module>!<function>` with `[UnknownFile]` and no line, and can omit the faulting frame
 - Faulting frames missing from that stack -> attach of `SKILL.md`, which stops at the faulting instruction
 
-Use-after-free that leaves no crash faults under `-stompmalloc`, which unmaps freed allocations and logs `LogInit: Allocator: Stomp`.
+Reproduce suspected use-after-free with `-stompmalloc` where built with `WITH_MALLOC_STOMP`. Allocator Stomp unmaps freed allocations, which can fault on later access. Confirm `LogInit: Allocator: Stomp` in the log.
 
 ## [02]-[CRASH_FOLDERS]
 
-Engines handle their own crashes, exit with status 1, and leave no `.ips` in `~/Library/Logs/DiagnosticReports`. CrashReportClient of a Launcher engine gets a folder in `~/Library/Application Support/Epic/UnrealEngine/<major.minor>/Saved/Crashes` when it starts:
+Engine crash handling can leave no macOS `.ips` in `~/Library/Logs/DiagnosticReports`. Engine reports for CrashReportClient use `~/Library/Application Support/Epic/UnrealEngine/<major.minor>/Saved/Crashes`:
 - `CrashReport-UE-<app>-pid-<pid>-<run>` names a crash's folder, and `EnsureReport-UE-<app>-pid-<pid>-<run>` an ensure's
 - Runs under the report override of `SKILL.md` start no CrashReportClient and leave no folder, their log alone
 

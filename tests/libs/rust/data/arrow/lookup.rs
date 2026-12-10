@@ -5,19 +5,23 @@ use std::sync::{Arc, LazyLock};
 
 use arrow::array::{BinaryArray, FixedSizeBinaryArray, Float64Array, Int32Array};
 use arrow::datatypes::{DataType, Field, Schema};
+use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use arrow_schema::extension::{EXTENSION_TYPE_NAME_KEY, ExtensionType as _, Uuid};
 use bytes::Bytes;
-use futures::{TryStreamExt as _, stream};
+use futures::TryStreamExt as _;
 use jiff::Timestamp;
-use parquet::arrow::arrow_reader::{ArrowPredicateFn, ArrowReaderOptions, RowFilter, RowSelection, RowSelector};
+use parquet::arrow::arrow_reader::{ArrowPredicateFn, ArrowReaderMetadata, ArrowReaderOptions, RowFilter, RowSelection, RowSelector};
 use parquet::arrow::{AsyncArrowWriter, ParquetRecordBatchStreamBuilder, ProjectionMask};
+use parquet::basic::{ColumnOrder, SortOrder};
 use parquet::errors::ParquetError;
-use parquet::file::metadata::PageIndexPolicy;
+use parquet::file::metadata::{FileMetaData, PageIndexPolicy, ParquetMetaData};
 use parquet::file::properties::{EnabledStatistics, WriterProperties};
+use parquet::file::statistics::Statistics;
+use parquet::schema::types::ColumnPath;
 use proptest::prelude::*;
 use proptest::property_test;
-use rasm_arrow::{Record as _, Scan, TablesError, lookup, properties, read, write};
+use rasm_arrow::{Record, Scan, TablesError, lookup};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
@@ -25,7 +29,7 @@ use tokio::runtime::{Builder, Runtime};
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
-use crate::{Failure, ItemUuid, OptionalRecord, Sample};
+use crate::fixtures::{Failure, ItemUuid, OptionalRecord, Sample};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -40,7 +44,7 @@ struct KeyOnly {
     id: ItemUuid,
 }
 
-impl rasm_arrow::Record for KeyOnly {
+impl Record for KeyOnly {
     fn schema() -> Arc<Schema> { Arc::new(Schema::new(vec![<ItemUuid as rasm_arrow::Column>::field("id".to_owned())])) }
 }
 
@@ -59,21 +63,15 @@ fn sample_row(index: u8) -> Sample {
     }
 }
 
-async fn write_parquet(rows: &[Sample], props: WriterProperties, use_arrow_props: bool) -> Result<Bytes, Failure> {
+async fn external_parquet<T>(rows: &[T], properties: WriterProperties) -> Result<Bytes, Failure>
+where T: Record + Serialize {
     let mut buffer = Vec::new();
-    if use_arrow_props {
-        let _meta = write::<Sample, _, _, TablesError>(&mut buffer, stream::iter([Ok(rows.to_vec())]), &props).await?;
-    } else {
-        let schema = Sample::schema();
-        let mut writer = AsyncArrowWriter::try_new(&mut buffer, Arc::clone(&schema), Some(props))?;
-        for chunk in rows.chunks(8) {
-            let mut builder = serde_arrow::ArrayBuilder::from_arrow(schema.fields())?;
-            builder.extend(chunk)?;
-            writer.write(&builder.to_record_batch()?).await?;
-            writer.flush().await?;
-        }
-        let _meta = writer.close().await?;
-    }
+    let schema = T::schema();
+    let mut writer = AsyncArrowWriter::try_new(&mut buffer, Arc::clone(&schema), Some(properties))?;
+    let mut arrays = serde_arrow::ArrayBuilder::from_arrow(schema.fields())?;
+    arrays.extend(rows)?;
+    writer.write(&arrays.to_record_batch()?).await?;
+    writer.close().await?;
     Ok(Bytes::from(buffer))
 }
 
@@ -89,67 +87,95 @@ async fn lookup_matches_exact_subset_across_all_four_pruning_configurations(#[ca
     let props = WriterProperties::builder()
         .set_max_row_group_row_count(Some(12))
         .set_data_page_row_count_limit(4)
+        .set_write_batch_size(4)
+        .set_dictionary_enabled(false)
         .set_statistics_enabled(stats)
-        .set_bloom_filter_enabled(with_bloom)
+        .set_column_bloom_filter_enabled(ColumnPath::from("id"), with_bloom)
         .build();
-    let bytes = write_parquet(&rows, props, with_bloom).await?;
+    let bytes = external_parquet(&rows, props).await?;
 
     let targets = [rows[0].id, rows[15].id, rows[47].id, ItemUuid::from_bytes([0xFF; 16])];
     let reader_opts = ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::from(with_page_index));
-    let builder = ParquetRecordBatchStreamBuilder::new_with_options(Cursor::new(bytes), reader_opts).await?;
+    let mut builder = ParquetRecordBatchStreamBuilder::new_with_options(Cursor::new(bytes), reader_opts).await?;
+    assert_eq!(builder.metadata().num_row_groups(), 4);
+    assert_eq!(builder.metadata().file_metadata().column_order(0).sort_order(), SortOrder::UNSIGNED);
+    assert_eq!(builder.get_row_group_column_bloom_filter(0, 0).await?.is_some(), with_bloom);
+    let pages = builder.metadata().page_index().and_then(|pages| pages.offset_index(0, 0));
+    assert_eq!(pages.map(|index| index.page_locations().len()), with_page_index.then_some(3));
     let found = lookup::<Sample, _, _, _>(builder, Scan::default(), "id", targets).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
     assert_eq!(found, vec![rows[0].clone(), rows[15].clone(), rows[47].clone()]);
     Ok(())
 }
 
+#[rstest]
+#[case::non_uuid("label")]
+#[case::missing_in_record("absent")]
 #[tokio::test]
-async fn lookup_refuses_non_uuid_column_and_out_of_bounds_row_group() -> Result<(), Failure> {
+async fn lookup_refuses_column_without_uuid_extension(#[case] column: &str) -> Result<(), Failure> {
     let rows = (0_u8..4).map(sample_row).collect::<Vec<_>>();
-    let bytes = write_parquet(&rows, WriterProperties::default(), true).await?;
-
-    let col_builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes.clone())).await?;
-    let bad_col = lookup::<Sample, _, _, _>(col_builder, Scan::default(), "label", [rows[0].id]).await.err();
-    assert_matches!(bad_col, Some(TablesError::KeyColumn { column }) if column == "label");
-
-    let rg_builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
-    let bad_rg = lookup::<Sample, _, _, _>(rg_builder, Scan { row_groups: Some(vec![99]), .. }, "id", [rows[0].id]).await.err();
-    assert_matches!(bad_rg, Some(TablesError::Parquet(ParquetError::IndexOutOfBound(99, 1))));
+    let bytes = external_parquet(&rows, WriterProperties::default()).await?;
+    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
+    let bad = lookup::<Sample, _, _, _>(builder, Scan::default(), column, [rows[0].id]).await.err();
+    assert_matches!(bad, Some(TablesError::KeyColumn { column: refused }) if refused == column);
     Ok(())
 }
 
 #[tokio::test]
-async fn lookup_handles_missing_nullable_key_column_and_composes_scan_selection_and_filter() -> Result<(), Failure> {
+async fn lookup_refuses_out_of_bounds_row_group() -> Result<(), Failure> {
+    let rows = (0_u8..4).map(sample_row).collect::<Vec<_>>();
+    let bytes = external_parquet(&rows, WriterProperties::default()).await?;
+    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
+    let bad = lookup::<Sample, _, _, _>(builder, Scan { row_groups: Some(vec![1]), .. }, "id", [rows[0].id]).await.err();
+    assert_matches!(bad, Some(TablesError::Parquet(ParquetError::IndexOutOfBound(1, 1))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn lookup_of_missing_nullable_key_column_yields_no_matching_rows() -> Result<(), Failure> {
     let span_only_schema = Arc::new(Schema::new(vec![<Length as rasm_arrow::Column>::field("span".to_owned()).with_nullable(true)]));
     let batch = RecordBatch::try_new(Arc::clone(&span_only_schema), vec![Arc::new(Float64Array::from(vec![Some(1.0), Some(2.0)]))])?;
     let mut buffer = Vec::new();
     let mut writer = AsyncArrowWriter::try_new(&mut buffer, span_only_schema, None)?;
     writer.write(&batch).await?;
-    let _meta = writer.close().await?;
+    writer.close().await?;
+    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
+    let found = lookup::<OptionalRecord, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])]).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
+    assert_eq!(found, Vec::<OptionalRecord>::new());
+    Ok(())
+}
 
-    let missing_builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
-    let missing_empty = lookup::<OptionalRecord, _, _, _>(missing_builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])])
-        .await?
-        .try_collect::<Vec<_>>()
-        .await?
-        .into_iter()
-        .flatten()
-        .next()
-        .is_none();
-    assert!(missing_empty, "absent nullable key column yields empty stream");
+#[tokio::test]
+async fn lookup_matches_duplicate_rows_but_excludes_null_and_unrequested_keys() -> Result<(), Failure> {
+    let wanted = ItemUuid::from_bytes([0xB7; 16]);
+    let rows = [
+        OptionalRecord { id: None, span: Some(Length::new::<meter>(1.0)) },
+        OptionalRecord { id: Some(wanted), span: Some(Length::new::<meter>(2.0)) },
+        OptionalRecord { id: Some(ItemUuid::from_bytes([0xF9; 16])), span: None },
+        OptionalRecord { id: Some(wanted), span: Some(Length::new::<meter>(3.0)) },
+    ];
+    let bytes = external_parquet(&rows, WriterProperties::default()).await?;
+    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
+    let found = lookup::<OptionalRecord, _, _, _>(builder, Scan::default(), "id", [wanted, wanted]).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
+    assert_eq!(found, [rows[1].clone(), rows[3].clone()]);
+    Ok(())
+}
 
-    let rows = (0_u8..12).map(sample_row).collect::<Vec<_>>();
-    let bytes = write_parquet(&rows, WriterProperties::default(), true).await?;
-    let filter_builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
-    let span_leaf = ProjectionMask::roots(filter_builder.parquet_schema(), [2]);
+#[tokio::test]
+async fn lookup_intersects_selected_row_groups_rows_and_caller_filter() -> Result<(), Failure> {
+    let rows = (0_u8..18).map(sample_row).collect::<Vec<_>>();
+    let bytes = external_parquet(&rows, WriterProperties::builder().set_max_row_group_row_count(Some(6)).build()).await?;
+    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
+    assert_eq!(builder.metadata().num_row_groups(), 3);
+    let span_leaf = ProjectionMask::roots(builder.parquet_schema(), [2]);
     let predicate = ArrowPredicateFn::new(span_leaf, |slice: RecordBatch| {
-        let spans = slice.column(0).as_any().downcast_ref::<Float64Array>().ok_or_else(|| arrow::error::ArrowError::InvalidArgumentError("expected f64".to_owned()))?;
-        Ok(spans.iter().map(|value| value.map(|meters| meters >= 5.0)).collect())
+        let spans = slice.column(0).as_any().downcast_ref::<Float64Array>().ok_or_else(|| ArrowError::InvalidArgumentError("expected f64".to_owned()))?;
+        Ok(spans.iter().map(|value| value.map(|meters| meters >= 4.0)).collect())
     });
     let selection = RowSelection::from(vec![RowSelector::skip(2), RowSelector::select(8), RowSelector::skip(2)]);
-    let scan = Scan { row_groups: None, selection: Some(selection), filter: Some(RowFilter::new(vec![Box::new(predicate)])) };
-    let targets = [rows[1].id, rows[3].id, rows[6].id, rows[11].id];
-    let found = lookup::<Sample, _, _, _>(filter_builder, scan, "id", targets).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
-    assert_eq!(found, vec![rows[6].clone()], "intersection of lookup keys, selection [2..10), and span >= 5.0");
+    let scan = Scan { row_groups: Some(vec![0, 2]), selection: Some(selection), filter: Some(RowFilter::new(vec![Box::new(predicate)])) };
+    let targets = [rows[1].id, rows[3].id, rows[4].id, rows[9].id, rows[12].id, rows[17].id];
+    let found = lookup::<Sample, _, _, _>(builder, scan, "id", targets).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
+    assert_eq!(found, [rows[4].clone(), rows[12].clone()]);
     Ok(())
 }
 
@@ -166,34 +192,45 @@ async fn lookup_fails_on_malformed_variable_length_binary_key_instead_of_droppin
 
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
     let outcome = lookup::<KeyOnly, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes(valid)]).await?.try_collect::<Vec<_>>().await;
-    assert_matches!(outcome, Err(TablesError::Parquet(_)), "malformed 5-byte binary entry must fail cast strictly");
+    assert_matches!(outcome, Err(TablesError::Parquet(ParquetError::External(source))) if matches!(source.downcast_ref::<ArrowError>(), Some(ArrowError::InvalidArgumentError(_))));
     Ok(())
 }
 
 #[tokio::test]
-async fn lookup_handles_missing_required_key_column_and_legacy_unordered_statistics() -> Result<(), Failure> {
+async fn lookup_refuses_missing_required_key_column() -> Result<(), Failure> {
     let schema = Arc::new(Schema::new(vec![Field::new("other", DataType::Int32, false)]));
     let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(Int32Array::from(vec![1]))])?;
     let mut buffer = Vec::new();
     let mut writer = AsyncArrowWriter::try_new(&mut buffer, schema, None)?;
     writer.write(&batch).await?;
-    let _first_meta = writer.close().await?;
+    writer.close().await?;
+    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
+    let got = lookup::<KeyOnly, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])]).await.err();
+    assert_matches!(got, Some(TablesError::Columns { columns, .. }) if columns.iter().all(|(field, error)| field.name() == "id" && matches!(error, ArrowError::SchemaError(_))));
+    Ok(())
+}
 
-    let missing_builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
-    let outcome = lookup::<KeyOnly, _, _, _>(missing_builder, Scan::default(), "id", [ItemUuid::from_bytes([1; 16])]).await.err();
-    assert_matches!(outcome, Some(TablesError::Columns { .. }));
-
+#[tokio::test]
+async fn lookup_does_not_use_legacy_signed_statistics_to_exclude_unsigned_uuid() -> Result<(), Failure> {
     let key_schema = KeyOnly::schema();
-    let raw_bytes = FixedSizeBinaryArray::try_from_iter([[1_u8; 16].as_slice(), [2_u8; 16].as_slice()].into_iter())?;
-    let key_batch = RecordBatch::try_new(Arc::clone(&key_schema), vec![Arc::new(raw_bytes)])?;
-    let mut raw_buf = Vec::new();
-    let mut raw_writer = AsyncArrowWriter::try_new(&mut raw_buf, key_schema, Some(properties(&KeyOnly::schema(), &WriterProperties::builder().set_statistics_enabled(EnabledStatistics::None).build())?))?;
-    raw_writer.write(&key_batch).await?;
-    let _raw_meta = raw_writer.close().await?;
-
-    let raw_builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(raw_buf))).await?;
-    let found = lookup::<KeyOnly, _, _, _>(raw_builder, Scan::default(), "id", [ItemUuid::from_bytes([2; 16])]).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
-    assert_eq!(found, vec![KeyOnly { id: ItemUuid::from_bytes([2; 16]) }]);
+    let keys = [[0x01; 16], [0x80; 16]];
+    let raw_bytes = FixedSizeBinaryArray::try_from_iter(keys.iter().map(<[u8; 16]>::as_slice))?;
+    let batch = RecordBatch::try_new(Arc::clone(&key_schema), vec![Arc::new(raw_bytes)])?;
+    let mut bytes = Vec::new();
+    let mut writer = AsyncArrowWriter::try_new(&mut bytes, key_schema, Some(WriterProperties::builder().set_statistics_enabled(EnabledStatistics::Chunk).build()))?;
+    writer.write(&batch).await?;
+    let meta = writer.close().await?;
+    let original = meta.file_metadata();
+    let legacy = FileMetaData::new(original.version(), original.num_rows(), original.created_by().map(str::to_owned), original.key_value_metadata().cloned(), original.schema_descr_ptr(), None);
+    let group = meta.row_group(0).clone();
+    let signed_stat = Statistics::fixed_len_byte_array(Some(keys[1].to_vec().into()), Some(keys[0].to_vec().into()), None, Some(0), true);
+    let legacy_group = group.clone().into_builder().set_column_metadata(vec![group.column(0).clone().into_builder().set_statistics(signed_stat).build()?]).build()?;
+    let legacy = Arc::new(ParquetMetaData::new(legacy, vec![legacy_group]));
+    assert_eq!(legacy.file_metadata().column_order(0), ColumnOrder::UNDEFINED);
+    let reader = ArrowReaderMetadata::try_new(legacy, ArrowReaderOptions::new())?;
+    let builder = ParquetRecordBatchStreamBuilder::new_with_metadata(Cursor::new(Bytes::from(bytes)), reader);
+    let got = lookup::<KeyOnly, _, _, _>(builder, Scan::default(), "id", [ItemUuid::from_bytes(keys[0])]).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
+    assert_eq!(got, [KeyOnly { id: ItemUuid::from_bytes(keys[0]) }]);
     Ok(())
 }
 
@@ -205,22 +242,26 @@ fn lookup_matches_brute_force_filter_across_multi_row_group_parquet(
     let rows = indices.into_iter().map(sample_row).collect::<Vec<_>>();
     let queries = query_indices.into_iter().map(|idx| sample_row(idx).id).collect::<Vec<_>>();
     let wanted = queries.iter().copied().collect::<BTreeSet<_>>();
+    let expected = rows.iter().filter(|row| wanted.contains(&row.id)).cloned().collect::<Vec<_>>();
 
     let runtime = RUNTIME.as_ref().map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let (got, brute) = runtime
+    let got = runtime
         .block_on(async {
-            let props = WriterProperties::builder().set_max_row_group_row_count(Some(7)).set_data_page_row_count_limit(3).set_statistics_enabled(EnabledStatistics::Page).build();
-            let bytes = write_parquet(&rows, props, true).await?;
-
-            let read_builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes.clone())).await?;
-            let expected = read::<Sample, _>(read_builder)?.try_collect::<Vec<_>>().await?.into_iter().flatten().filter(|row| wanted.contains(&row.id)).collect::<Vec<_>>();
+            let props = WriterProperties::builder()
+                .set_max_row_group_row_count(Some(7))
+                .set_data_page_row_count_limit(3)
+                .set_write_batch_size(3)
+                .set_statistics_enabled(EnabledStatistics::Page)
+                .set_column_bloom_filter_enabled(ColumnPath::from("id"), true)
+                .build();
+            let bytes = external_parquet(&rows, props).await?;
 
             let lookup_builder = ParquetRecordBatchStreamBuilder::new_with_options(Cursor::new(bytes), ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::from(true))).await?;
             let found = lookup::<Sample, _, _, _>(lookup_builder, Scan::default(), "id", queries).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
-            Ok::<_, Failure>((found, expected))
+            Ok::<_, Failure>(found)
         })
         .map_err(|error| TestCaseError::fail(error.to_string()))?;
 
-    prop_assert_eq!(got, brute);
+    prop_assert_eq!(got, expected);
     Ok(())
 }

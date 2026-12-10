@@ -1,9 +1,8 @@
-@testable import Appearance
-import AsyncAlgorithms
-import CasePathsCore
-import Foundation
-import TestSupport
-import Testing
+@testable internal import Appearance
+internal import CasePathsCore
+internal import Foundation
+internal import TestSupport
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -218,27 +217,23 @@ struct ThemeStoreTests {
             _ = try await store.create(ThemeDocument(name: "Initial", id: docID))
             let stream = try await store.updates()
             var iterator = stream.makeAsyncIterator()
-            let initial = try await iterator.next()
-            let initialDelivered = initial?.entries[docID]?.document.name == "Initial"
+            let initial = try #require(await iterator.next()).get()
+            #expect(initial.entries[docID]?.document.name == "Initial")
 
             _ = try await store.create(ThemeDocument(name: "Second", id: secondID))
-            let afterCreate = try await iterator.next()
-            let secondDelivered = afterCreate?.entries[secondID]?.document.name == "Second"
+            let afterCreate = try #require(await iterator.next()).get()
+            let savedSecond = try #require(afterCreate.entries[secondID])
+            #expect(savedSecond.document.name == "Second")
 
-            let savedSecond = try #require(afterCreate?.entries[secondID])
             try await store.update(ThemeDocument(name: "Second Updated", id: secondID), replacing: savedSecond)
-            let afterUpdate = try await iterator.next()
-            let updateDelivered = afterUpdate?.entries[secondID]?.document.name == "Second Updated"
+            let afterUpdate = try #require(await iterator.next()).get()
+            let latestSecond = try #require(afterUpdate.entries[secondID])
+            #expect(latestSecond.document.name == "Second Updated")
 
-            let latestSecond = try #require(afterUpdate?.entries[secondID])
             try await store.trash(latestSecond)
-            let afterTrash = try await iterator.next()
-            let trashDelivered = afterTrash?.entries[secondID] == nil && afterTrash?.entries.count == 1
-
-            #expect(initialDelivered)
-            #expect(secondDelivered)
-            #expect(updateDelivered)
-            #expect(trashDelivered)
+            let afterTrash = try #require(await iterator.next()).get()
+            #expect(afterTrash.entries[secondID] == nil)
+            #expect(afterTrash.entries.count == 1)
         }
     }
 }

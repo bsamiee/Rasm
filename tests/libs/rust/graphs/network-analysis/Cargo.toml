@@ -16,11 +16,14 @@ path = "main.rs"
 
 [dev-dependencies]
 approx                = { workspace = true }
+leiden-rs             = { workspace = true }
+nalgebra              = { workspace = true }
+petgraph              = { workspace = true }
 proptest              = { workspace = true }
 rasm-network-analysis = { workspace = true }
-rasm-testing          = { workspace = true }
 rstest                = { workspace = true }
 thiserror             = { workspace = true }
+typed_floats          = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

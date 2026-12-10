@@ -99,7 +99,7 @@ where
         if !quadratic.is_triu() {
             iter::zip(0.., &quadratic.nzval)
                 .map(|(index, &value)| (quadratic.index_to_coord(index), value))
-                .filter(|&((row, column), value)| row > column && OrderedFloat(value) != OrderedFloat(quadratic.get_entry((column, row)).unwrap_or_default()))
+                .filter(|&((row, column), value)| row != column && OrderedFloat(value) != OrderedFloat(quadratic.get_entry((column, row)).unwrap_or_default()))
                 .map(|((row, column), _)| Err(OptimizeError::Quadratic { row, column }))
                 .collect::<Validated<(), _>>()
                 .ok()?;

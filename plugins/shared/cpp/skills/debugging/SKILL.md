@@ -33,21 +33,21 @@ CTest holds each case's program, arguments, folder, and environment:
 
 ## [02]-[DEBUG_INFORMATION]
 
-LLDB on macOS reads `<program>.dSYM` beside a program, else objects its debug map names, and prints a missing or changed object at `frame variable` and in a module's symbol status alone:
+LLDB on macOS reads matching dSYMs, else objects its debug map names:
 
 | [INDEX] | [READING]                                                       | [NEXT]                                           |
 | :-----: | :-------------------------------------------------------------- | :----------------------------------------------- |
 |  [01]   | `debug map object file "<object>" changed ... since ... linked` | Link again                                       |
 |  [02]   | `... containing debug info does not exist`                      | Build again, or write a dSYM while objects exist |
 |  [03]   | `symbol file ... does not match any existing module`            | Other link's dSYM, write one of this build       |
-|  [04]   | Function breakpoint binds, line breakpoint does not             | `frame variable`, which prints row [01] or [02]  |
+|  [04]   | Function breakpoint binds, line breakpoint does not             | Inspect symbol status and source mapping         |
 |  [05]   | `no variable information is available`                          | `-gline-tables-only` build, rebuild with `-g`    |
 
 Stale dSYMs beside a program are skipped with no message, and LLDB reads its debug map.
 
 ## [03]-[STOP_REASONS]
 
-Launches with no breakpoint stop at a crash, and its stop reason names the cause:
+Launches with no breakpoint stop at a crash, and its stop reason identifies where to investigate:
 
 | [INDEX] | [STOP_REASON]                                                         | [CAUSE]                                                      |
 | :-----: | :-------------------------------------------------------------------- | :----------------------------------------------------------- |
@@ -57,10 +57,10 @@ Launches with no breakpoint stop at a crash, and its stop reason names the cause
 |  [04]   | `<category>: <message>`, frame 0 `__clang_trap_msg$...`               | `__builtin_verbose_trap`                                     |
 |  [05]   | `EXC_BREAKPOINT` in `libsystem_malloc`, `libdispatch`, `libplatform`  | `process status -v` prints `BUG IN CLIENT OF <LIBRARY>: ...` |
 |  [06]   | `EXC_BREAKPOINT` in `___forwarding___`                                | Message to a zombie, class and selector on standard error    |
-|  [07]   | `signal SIGABRT`, `std::__terminate` among frames                     | Uncaught exception, `[04]`                                   |
+|  [07]   | `signal SIGABRT`, `std::__terminate` among frames                     | Termination, inspect surrounding frames                      |
 |  [08]   | `signal SIGABRT`, `__clang_trap_msg$...` among frames                 | `-ftrap-function=abort` build, rows [01], [02], and [04]     |
-|  [09]   | `signal SIGABRT`, neither frame                                       | `assert` or libc++ `DEBUG` mode, message on standard error   |
-|  [10]   | `EXC_BAD_ACCESS` in `___chkstk_darwin`                                | Stack overflow, frame 1 the recursion                        |
+|  [09]   | `signal SIGABRT`, neither frame                                       | Inspect abort caller and standard error                      |
+|  [10]   | `EXC_BAD_ACCESS` in `___chkstk_darwin`                                | Check stack use and repeated frames                          |
 
 ## [04]-[EXCEPTIONS]
 
@@ -72,20 +72,10 @@ Frames of an uncaught exception's `SIGABRT` decide where its throw is found:
 |  [02]   | `__clang_call_terminate`, then a `noexcept` function | Exception left a `noexcept` function | Unwound, `cpp_throw` stop |
 |  [03]   | `__cxa_rethrow`                                      | `throw;` in a handler                | Unwound, `cpp_throw` stop |
 
-`cpp_throw` filters stop at each throw, handled ones included, until a condition names the type and message:
+`cpp_throw` stops at throws, handled ones included. Use `bt` and select the throwing source frame, then read its typed arguments and locals with `frame variable`. If unrelated throws dominate, set a source breakpoint with a condition on the values that decide the throw.
 
-```json
-{
-    "filter": "cpp_throw",
-    "condition": "(int)strcmp(*(char**)($arg2+8),\"<mangled type>\")==0 && (int)strcmp(((const char*(*)(void*))(*(void***)$arg1)[2])((void*)$arg1),\"<what>\")==0"
-}
-```
-
-- Frame 0 is `__cxa_throw`, `$arg1` the thrown object, `$arg2` its `std::type_info`, and frame 1 the `throw`
-- `what()` is called through slot 2 of the object's vtable, as casts to `std::exception` fail where no code of the program names it
-- Type tests run first, as an object of another type can lack a vtable
-- `*(char**)($arg2+8)` printed at one unconditioned stop gives the mangled type (`5FaultIiE`), and `c++filt -t` reads it back
-- `objc_throw` stops take `po $arg1`, which prints the `NSException` reason
+- For a rethrow, inspect the handler and trace back to the original throw
+- `objc_throw` stops take `po $arg1` on the Objective-C runtime's throw frame, which prints the `NSException` description
 
 ## [05]-[HARDENING]
 
@@ -97,73 +87,63 @@ Frames of an uncaught exception's `SIGABRT` decide where its throw is found:
 |  [02]   | `std::string` from a null pointer                                | `_LIBCPP_HARDENING_MODE_EXTENSIVE`                                    |
 |  [03]   | Comparator without strict weak ordering                          | `_LIBCPP_HARDENING_MODE_DEBUG`                                        |
 |  [04]   | Iterator past a `span`, `string`, or `vector`                    | Same modes with `_LIBCPP_ABI_BOUNDED_ITERATORS` and its `_IN_` macros |
-|  [05]   | Iterator or reference a container invalidated                    | No mode, `-fsanitize=address`                                         |
+|  [05]   | Access after container deallocated storage                       | `-fsanitize=address`                                                  |
 
 `-fexperimental-library -D_LIBCPP_ASSERTION_SEMANTIC=<semantic>` decides what a failed check does:
 
-| [INDEX] | [SEMANTIC]                                 | [EFFECT]                                                   |
-| :-----: | :----------------------------------------- | :--------------------------------------------------------- |
-|  [01]   | `_LIBCPP_ASSERTION_SEMANTIC_QUICK_ENFORCE` | Trap naming the check, `DEBUG` mode included               |
-|  [02]   | `_LIBCPP_ASSERTION_SEMANTIC_OBSERVE`       | Message per failed check, so one run lists every violation |
+| [INDEX] | [SEMANTIC]                                 | [EFFECT]                                     |
+| :-----: | :----------------------------------------- | :------------------------------------------- |
+|  [01]   | `_LIBCPP_ASSERTION_SEMANTIC_QUICK_ENFORCE` | Trap naming the check, `DEBUG` mode included |
+|  [02]   | `_LIBCPP_ASSERTION_SEMANTIC_ENFORCE`       | Reports failure and terminates               |
+
+Continuing after a hardening failure has undefined behavior. Stop at the offending precondition and fix its caller.
 
 ## [06]-[VALUES]
 
-Wrong values a program computes take an `address` and `undefined` build under the `ASAN_OPTIONS` rows of `references/sanitizers.md` first, as memory errors and overflow write them with no stop. Repl readings of a value at a stop:
+Use `references/sanitizers.md` to check a wrong value for memory and arithmetic defects. Repl readings of a value at a stop:
 
-| [INDEX] | [READING]                                               | [MEANING]                        | [NEXT]                                  |
-| :-----: | :------------------------------------------------------ | :------------------------------- | :-------------------------------------- |
-|  [01]   | `std::vector` as `size=error:`, broken `std::flat_map`  | LLDB older than libc++           | LLDB of libc++'s major release or newer |
-|  [02]   | `Couldn't look up symbols`                              | Member never instantiated        | `frame variable` path                   |
-|  [03]   | `Ran expression as 'C++14'`, parse error                | DWARF names no later standard    | `settings set target.language c++20`    |
-|  [04]   | `std::expected` as a type name                          | No summary                       | Summary below                           |
-|  [05]   | `<variable not available>`, `<no location, ...>`        | Optimized code                   | `references/optimization.md`            |
-|  [06]   | `Can't evaluate ... without a running target`           | Core                             | `frame variable` path                   |
-|  [07]   | Member differs between a frame and `up` for one address | Definitions differ between units | `[08]`                                  |
+| [INDEX] | [READING]                                               | [MEANING]                     | [NEXT]                                |
+| :-----: | :------------------------------------------------------ | :---------------------------- | :------------------------------------ |
+|  [01]   | `std::vector` as `size=error:`, broken `std::flat_map`  | Formatter or layout mismatch  | Raw members, matching LLDB and libc++ |
+|  [02]   | `Couldn't look up symbols`                              | Unresolved expression symbols | `frame variable` path                 |
+|  [03]   | `Ran expression as 'C++14'`, parse error                | DWARF names no later standard | `settings set target.language c++20`  |
+|  [04]   | `std::expected` as a type name                          | No summary                    | Raw members and active alternative    |
+|  [05]   | `<variable not available>`, `<no location, ...>`        | Optimized code                | `references/optimization.md`          |
+|  [06]   | `Can't evaluate ... without a running target`           | Core                          | `frame variable` path                 |
+|  [07]   | Member differs between a frame and `up` for one address | Possible ODR violation        | Compare definitions                   |
 
 - `echo _LIBCPP_VERSION | <compiler> <flags> -include version -E -x c++ - | tail -1` prints a translation unit's libc++ release (`230107` is 23.1.7)
 - `lldb-dap --version` prints a session's LLDB release, as sessions run the `lldb-dap` on `PATH` before Xcode's
-- Newer LLDB reads an older libc++, and Xcode's LLDB reads Xcode's libc++ alone
 - `frame variable` paths index and dereference without running code (`orders[0].name`, `*unique`), in a core and for uninstantiated members
-- `undefined` builds stop at a lambda or member function's first line before `this` is stored, so read it after `thread until -a` passes its `stur x0`
-- `frame variable -R <container>` prints raw members (`__begin_`, `__cap_`), so a reference outside that range points into a freed buffer
-- Conditions on a `std::string` with `==`, `.size()`, `[]`, or `.find()` stop at every hit with an error, and `.compare("<text>") == 0` runs
-- Conditions on members of a trivial type run everywhere
-- `target.import-std-module` stays off, as it fails LLVM's expressions and returns wrong values from Xcode's
-
-Summary and children of `std::expected` for one session:
-
-```text
-type summary add -e -x "^std::(__[0-9]+::)?expected<" --summary-string "has_value=${var.__repr_.__v.__has_val_}"
-type filter add -x "^std::(__[0-9]+::)?expected<" --child __repr_.__v.__union_.__v.__val_ --child __repr_.__v.__union_.__v.__unex_
-```
-
-Both children print, and `has_value` names the live one.
+- If a local has no location at function entry, step to a line where its lifetime begins
+- `frame variable -R <container>` prints raw members. Compare reference addresses with live element storage, not allocated capacity
+- Expression conditions can fail when inline library functions lack symbols. Use typed locals or data members in their source frame
+- Read `std::expected` with `frame variable -R <value>` when a formatter is absent, inspect installed library's discriminator and active member alone
 
 ## [07]-[EXPECTED]
 
-Errors a `std::expected` holds show where they are read, so a stop where each is created finds its line:
-1. Repl command stops twice per `std::unexpected` created, and frame 1 of the first stop is its creating line:
+To find where a `std::expected` acquired an error, stop where code constructs `std::unexpected` or uses `std::unexpect`:
+1. Find instantiated constructors with `image lookup -rn "unexpected.*unexpected"`, then set a breakpoint:
 
     ```text
-    breakpoint set -r "^std::(__[0-9]+::)?unexpected<<Error>>::unexpected" -c "__error.<member> == <value>"
+    breakpoint set -F "<qualified constructor>"
     ```
 
-2. `breakpoint set -A -p "std::unexpect(ed)?[ {(,]"` binds each line naming `std::unexpected` or `std::unexpect`, in-place construction included
-3. Stops of step 2 come where the line's code runs, its `if` test included, so `next` shows whether an error is taken
-4. `no locations (pending)` at step 1 -> use `image lookup -rn "unexpected.*unexpected"` to find the qualified type
+2. For inlined constructors and in-place errors, search source with `breakpoint set -A -p "std::unexpect"`
+3. Read the backtrace and select the constructing source frame. Step until it constructs the error, then inspect its typed value
+4. If unrelated errors dominate, set a source breakpoint with a condition on the domain error's enumerator or members
 
 If the lookup finds no constructor in an optimized build, rebuild its translation unit at `-O0`.
 
-- In optimized code, step 2 stops on every pass at lines merged with the error's line (loop heads, function end), so a stop finds the function alone
-- Errors in a monadic chain (`and_then`, `transform`) stop with frame 1 the callback, and `bt` lists the chain's line above libc++ frames
-- Conditions compare `__error` to an enumerator (`__error == Fault::Range`) or read its members, as step 1 does
+- Optimized builds can merge error and non-error source lines, inspect control flow before attributing an error to a stop
+- For errors produced in monadic chains (`and_then`, `transform`), inspect callback frames and the chain's caller
 
 ## [08]-[ODR_VIOLATIONS]
 
-Definitions of one class or inline function that differ between translation units link with no diagnostic, and no sanitizer or `-flto -Wodr` reports them. Signs and proof:
+Definitions of one class or inline function that violate the one-definition rule can link with no diagnostic. Neither sanitizers nor LTO warnings cover every violation. Signs and proof:
 1. Frame 0's file is one unit's copy, called from another unit that defines its own
 2. `frame variable <member>` differs between that frame and `up` for one address, while `expression sizeof(<Type>)` prints one value in both
 3. `dwarfdump --name <Type> <object> <object>` prints a `DW_AT_byte_size` and `DW_AT_decl_file` per definition, which differ
 4. `nm -m <object> <object> | rg '<mangled function>'` prints `weak external` in each, and `-Wl,-map,<file>` names whose copy the linker kept
 
-Repairs rename one type, or move it into an unnamed namespace, as compiler and link order decide which copy runs.
+Repair a shared type or function at its owning definition, including configuration and compile flags that alter it. Give distinct translation-unit-local types internal linkage.

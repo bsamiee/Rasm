@@ -109,7 +109,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
     private var committed = PKDrawing()
     private var contact: DrawingContact<ID>?
     private var previewStroke: PKStroke?
-    private var previewLink: CADisplayLink?
+    private var previewPacer: FramePacer?
     private var renderActivity: RenderActivity = .active
 
     override var acceptsFirstResponder: Bool { source != nil }
@@ -132,7 +132,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
 
     isolated deinit {
         detachWindowObserver()
-        previewLink?.invalidate()
+        previewPacer?.stop()
     }
 
     private func configureLayers() {
@@ -180,9 +180,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         if source == nil || (contact != nil && (contact?.drawing.id != drawing.id || contact?.undoManager !== editingUndo)) {
             discardContact()
         }
-        if renderActivity.isPaused {
-            previewLink?.isPaused = true
-        }
+        previewPacer?.updateActivity(renderActivity)
         synchronize(current ?? PKDrawing())
     }
 
@@ -324,7 +322,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
 
     private func finishStroke(at terminal: TabletSample?) {
         guard var active = contact.take() else { return }
-        var snapshot = previewLink?.isPaused == true ? previewStroke : nil
+        var snapshot = previewPacer?.isPaused == true ? previewStroke : nil
         discardContact()
         let before = active.original
         let drawing = active.drawing
@@ -350,8 +348,8 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
 
     private func discardContact() {
         contact = nil
-        previewLink?.invalidate()
-        previewLink = nil
+        previewPacer?.stop()
+        previewPacer = nil
         replacePreview(with: nil)
     }
 
@@ -362,18 +360,22 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
             replacePreview(with: contact?.preview)
             return
         }
-        if let previewLink {
-            previewLink.isPaused = false
+        if let previewPacer, previewPacer.isAttached {
+            previewPacer.isPaused = false
         } else {
-            let link = displayLink(target: self, selector: #selector(refreshPreview(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-            previewLink = link
-            link.add(to: .main, forMode: .common)
+            let pacer = FramePacer(
+                activity: renderActivity,
+                preferredFrameRateRange: CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120),
+            ) { [weak self] _ in
+                self?.refreshPreview()
+            }
+            previewPacer = pacer
+            pacer.attach(to: self)
         }
     }
 
-    @objc private func refreshPreview(_ link: CADisplayLink) {
-        link.isPaused = true
+    private func refreshPreview() {
+        previewPacer?.isPaused = true
         replacePreview(with: contact?.preview)
     }
 

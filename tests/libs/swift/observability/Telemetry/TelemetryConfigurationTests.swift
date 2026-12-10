@@ -1,17 +1,17 @@
-import Configuration
-import CustomDump
-import Foundation
-import InMemoryLogging
-import InMemoryTracing
-import Logging
-import OTel
-import ServiceLifecycle
-import Synchronization
-import Testing
-import Tracing
-import struct os.OSSignposter
+internal import Configuration
+internal import CustomDump
+internal import Foundation
+internal import InMemoryLogging
+internal import InMemoryTracing
+internal import Logging
+internal import OTel
+internal import ServiceLifecycle
+internal import Synchronization
+internal import Testing
+internal import Tracing
+internal import struct os.OSSignposter
 
-@testable import Telemetry
+@testable internal import Telemetry
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,14 +21,14 @@ struct TelemetryConfigurationTests {
     func configuresOTelSignalsAndPreferencesFallbacks() {
         let disabled = Telemetry.makeOTelConfiguration(
             from: ["OTEL_SDK_DISABLED": "true", "OTEL_LOGS_EXPORTER": "otlp"],
-            serviceName: "app.rasm.test",
+            serviceName: "example.test",
             serviceVersion: "1.0",
         )
         expectNoDifference([disabled.logs.enabled, disabled.metrics.enabled, disabled.traces.enabled], [false, false, false])
 
         let enabled = Telemetry.makeOTelConfiguration(
             from: ["OTEL_LOGS_EXPORTER": "otlp", "OTEL_METRICS_EXPORTER": "none"],
-            serviceName: "app.rasm.test",
+            serviceName: "example.test",
             serviceVersion: "1.0",
             preferences: [
                 "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4319",
@@ -36,7 +36,7 @@ struct TelemetryConfigurationTests {
             ],
         )
         expectNoDifference([enabled.logs.enabled, enabled.metrics.enabled, enabled.traces.enabled], [true, false, false])
-        expectNoDifference(enabled.serviceName, "app.rasm.test")
+        expectNoDifference(enabled.serviceName, "example.test")
         expectNoDifference(enabled.logs.otlpExporter.endpoint, "http://localhost:4319")
         expectNoDifference(enabled.metrics.exportInterval, .milliseconds(15_000))
         expectNoDifference(enabled.resourceAttributes["service.version"], "1.0")
@@ -50,12 +50,12 @@ struct TelemetryConfigurationTests {
             AbsoluteConfigKey(["log", "filter"]): ConfigValue(.stringArray(["Net=trace", "Bad=bogus"]), isSecret: false),
         ])
         let configuration = Telemetry.Configuration(
-            serviceName: "app.rasm.test",
+            serviceName: "example.test",
             logsDirectory: URL.temporaryDirectory,
             settings: ConfigReader(provider: provider),
-            reportUnrecognized: { variable, value, accepted in
+            diagnostics: .init(reportUnrecognized: { variable, value, accepted in
                 reported.withLock { held in held.append((variable, value, accepted)) }
-            },
+            }),
         )
         let filter = LogFilter(roots: [Self.self], rules: Telemetry.rules(for: configuration))
         expectNoDifference(filter.level(for: "TelemetryTests.Sub"), .debug)
@@ -80,29 +80,33 @@ struct TelemetryConfigurationTests {
         let syncCount = Mutex(0)
         let unrecognizedCount = Mutex(0)
         let configuration = Telemetry.Configuration(
-            serviceName: "app.rasm.test",
+            serviceName: "example.test",
             logsDirectory: folder,
             settings: ConfigReader(provider: provider),
-            logUnrecognized: { _ in unrecognizedCount.withLock { count in count += 1 } },
-            preferencesFile: file,
-            syncPreferences: { previous in
-                let next = syncCount.withLock { count in
-                    count += 1
-                    return count
-                }
-                if next >= 2 {
-                    provider.setValue(ConfigValue(.string("trace"), isSecret: false), forKey: AbsoluteConfigKey(["log", "level"]))
-                }
+            diagnostics: .init(logUnrecognized: { _ in
+                unrecognizedCount.withLock { count in count += 1 }
                 syncSignal.yield()
-                return previous
-            },
+            }),
+            preferences: .init(
+                file: file,
+                sync: { previous in
+                    let next = syncCount.withLock { count in
+                        count += 1
+                        return count
+                    }
+                    if next >= 2 {
+                        provider.setValue(ConfigValue(.string("trace"), isSecret: false), forKey: AbsoluteConfigKey(["log", "level"]))
+                    }
+                    return previous
+                },
+            ),
         )
         let filter = LogFilter(roots: [Self.self])
         expectNoDifference(filter.level(for: "TelemetryTests.Sub"), .info)
 
         let sink = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in sink }
-        let service = Telemetry.reloadSettings(file: file, configuration: configuration, filter: filter, reporting: logger)
+        let service = try #require(Telemetry.reloadSettings(configuration: configuration, filter: filter, reporting: logger))
         let group = ServiceGroup(services: [service], logger: logger)
         let runner = Task { try await group.run() }
 
@@ -121,7 +125,7 @@ struct TelemetryConfigurationTests {
     @Test
     func signpostTracerForwardsSpansAttributesAndErrorsToInnerTracer() {
         let inner = InMemoryTracer()
-        let tracer = SignpostTracer(signposter: OSSignposter(subsystem: "app.rasm.test", category: .pointsOfInterest), tracer: inner)
+        let tracer = SignpostTracer(signposter: OSSignposter(subsystem: "example.test", category: .pointsOfInterest), tracer: inner)
         let context = InstrumentationContext.topLevel
         tracer.withSpan("capture", context: context, ofKind: .internal) { span in
             span.attributes["frame"] = 1

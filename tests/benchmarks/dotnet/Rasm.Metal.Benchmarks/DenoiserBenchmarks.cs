@@ -1,5 +1,5 @@
+using System.Collections.Generic;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarks.Harness;
@@ -8,62 +8,106 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum DenoiseWorkload {
+    FullHdFast = 0,
+    FullHdHigh = 1,
+    UltraHdFast = 2,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Metal", "Denoiser")]
-public class DenoiserBenchmarks : IDisposable {
-
-    // --- [FIXTURES]
-
-    private IMTLDevice? _device;
+public class DenoiserBenchmarks {
     private PassEncoder? _encoder;
-    private PixelPass? _hdFast;
-    private PixelPass? _hdHigh;
-    private PixelPass? _uhdFast;
+    private PixelPass? _pass;
+    private FrameTextures[] _frames = [];
+    private ulong[] _digests = [];
+    private int _lastRendered;
+    private int _next;
+
+    [ParamsAllValues]
+    public DenoiseWorkload Workload { get; init; }
 
     [GlobalSetup]
     public void PrepareAovs() {
-        _device = MetalFixtures.RequireDevice();
-        _encoder = PassEncoder.For(_device).Run();
+        (PixelExtent extent, DenoiseQuality quality) = Workload switch {
+            DenoiseWorkload.FullHdFast => (MetalFixtures.FullHd, DenoiseQuality.Fast),
+            DenoiseWorkload.FullHdHigh => (MetalFixtures.FullHd, DenoiseQuality.High),
+            DenoiseWorkload.UltraHdFast => (MetalFixtures.UltraHd, DenoiseQuality.Fast),
 
-        NoisyAovBuffers hdAovs = ProceduralFixtures.CreateNoisyAovSet(MetalFixtures.FullHd.Width, MetalFixtures.FullHd.Height, seed: 231u);
-        PixelPass.Data hdColor = MetalFixtures.DataPass(hdAovs.Color.AsSpan(), MetalFixtures.FullHd);
-        DenoiseGuides hdGuides = new(MetalFixtures.DataPass(hdAovs.Albedo.AsSpan(), MetalFixtures.FullHd), Some<PixelPass>(MetalFixtures.DataPass(hdAovs.Normal.AsSpan(), MetalFixtures.FullHd)), Clean: true);
-        _hdFast = new PixelPass.Denoised(hdColor, new DenoiseFilter.Beauty(Some(hdGuides)), DenoiseQuality.Fast);
-        _hdHigh = new PixelPass.Denoised(hdColor, new DenoiseFilter.Beauty(Some(hdGuides)), DenoiseQuality.High);
+        };
+        IMTLDevice device = MetalFixtures.RequireDevice();
+        _encoder = PassEncoder.For(device).Run();
+        NoisyAovBuffers first = ProceduralFixtures.CreateNoisyAovSet(extent.Width, extent.Height, seed: 231u);
+        NoisyAovBuffers second = ProceduralFixtures.CreateNoisyAovSet(extent.Width, extent.Height, seed: 232u);
+        FrozenDictionary<GuideRole, IMTLTexture> guides = new Dictionary<GuideRole, IMTLTexture> {
+            [GuideRole.Albedo] = MetalFixtures.CreateTexture(device, extent, first.Albedo.AsSpan()),
+            [GuideRole.Normal] = MetalFixtures.CreateTexture(device, extent, first.Normal.AsSpan()),
+        }.ToFrozenDictionary();
+        IMTLTexture output = MetalFixtures.CreateTexture(device, extent);
+        _frames = [
+            new(MetalFixtures.CreateTexture(device, extent, first.Color.AsSpan()), output, guides),
+            new(MetalFixtures.CreateTexture(device, extent, second.Color.AsSpan()), output, guides),
+        ];
+        _pass = new PixelPass.Denoised(new PixelPass.Frame(),
+            new DenoiseFilter.Beauty(Some(new DenoiseGuides(new PixelPass.Guide(GuideRole.Albedo), Some<PixelPass>(new PixelPass.Guide(GuideRole.Normal)), Clean: true))), quality);
+        _digests = [.. _frames.Select(frame => {
+            MetalFixtures.ExecuteAndWait(ProceduralFixtures.Required(_encoder), ProceduralFixtures.Required(_pass), frame);
+            return VerifyOutput(frame, extent);
+        })];
+        DigestValidator.Require("Metal.Denoiser.DistinctInputs", _digests[0] != _digests[1]);
+        _lastRendered = 1;
+    }
 
-        NoisyAovBuffers uhdAovs = ProceduralFixtures.CreateNoisyAovSet(MetalFixtures.UltraHd.Width, MetalFixtures.UltraHd.Height, seed: 232u);
-        PixelPass.Data uhdColor = MetalFixtures.DataPass(uhdAovs.Color.AsSpan(), MetalFixtures.UltraHd);
-        DenoiseGuides uhdGuides = new(MetalFixtures.DataPass(uhdAovs.Albedo.AsSpan(), MetalFixtures.UltraHd), Some<PixelPass>(MetalFixtures.DataPass(uhdAovs.Normal.AsSpan(), MetalFixtures.UltraHd)), Clean: true);
-        _uhdFast = new PixelPass.Denoised(uhdColor, new DenoiseFilter.Beauty(Some(uhdGuides)), DenoiseQuality.Fast);
+    [IterationSetup]
+    public void SelectUncachedFrame() => _next = 1 - _lastRendered;
 
-        ulong hdFastDigest = DenoiseGuidedHdr(highQuality: false, ultraHd: false);
-        DigestValidator.RequireNonZeroDigest("Metal.Denoiser.HdFast", hdFastDigest);
+    [Benchmark]
+    public MTLCommandBufferStatus DenoiseGuidedHdr() {
+        MTLCommandBufferStatus status = MetalFixtures.ExecuteAndWait(ProceduralFixtures.Required(_encoder), ProceduralFixtures.Required(_pass), _frames[_next]);
+        _lastRendered = _next;
+        return status;
     }
 
     [GlobalCleanup]
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
+    public void Cleanup() {
+        FrameTextures last = _frames[_lastRendered];
+        try {
+            PixelExtent extent = PixelExtent.Validated((int)last.Write.Width, (int)last.Write.Height).ThrowIfFail();
+            DigestValidator.RequireEqual("Metal.Denoiser.Repeat", _digests[_lastRendered], VerifyOutput(last, extent));
+        } finally {
+            last.Write.Dispose();
+            foreach (IMTLTexture guide in last.Guides.Values)
+                guide.Dispose();
+            foreach (FrameTextures frame in _frames)
+                frame.Read.Dispose();
+        }
     }
 
-    protected virtual void Dispose(bool disposing) {
-        if (disposing)
-            _encoder?.Dispose();
+    private static ulong VerifyOutput(FrameTextures frame, PixelExtent extent) {
+        Vector4[] pixels = MetalFixtures.Read(frame.Write, extent);
+        DigestValidator.Require("Metal.Denoiser.HdrRetained", pixels[0].X > 0.5f && pixels[^1].X > 1f);
+        ulong digest = MetalFixtures.FrameDigest(pixels);
+        Vector4[] noisy = MetalFixtures.Read(frame.Read, extent);
+        DigestValidator.Require("Metal.Denoiser.OutputChanged", digest != MetalFixtures.FrameDigest(noisy));
+        DigestValidator.Require("Metal.Denoiser.NoiseReduced", NoiseVariance(pixels, extent) < NoiseVariance(noisy, extent));
+        return digest;
     }
 
-    // --- [BENCHMARKS]
-
-    [Benchmark]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    public ulong DenoiseGuidedHdr(bool highQuality, bool ultraHd) {
-        PixelExtent extent = ultraHd ? MetalFixtures.UltraHd : MetalFixtures.FullHd;
-        PixelPass pass = Optional(ultraHd ? _uhdFast : highQuality ? _hdHigh : _hdFast).ToFin(Error.New("Denoiser pass not initialized.")).ThrowIfFail();
-        PixelFrame denoised = PassEncoder.Rendered(pass, extent).Run();
-        ReadOnlySpan<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(denoised.Block);
-        DigestValidator.Require("Metal.Denoiser.HdrRetained", pixels[0].X > 0.5f && pixels[^1].X > 1.0f);
-        return DigestValidator.HashVectors(pixels[..int.Min(1_024, pixels.Length)]);
+    private static double NoiseVariance(Vector4[] pixels, PixelExtent extent) {
+        const int Side = 128;
+        int startX = (extent.Width / 4) - (Side / 2);
+        int startY = (extent.Height / 2) - (Side / 2);
+        (double sum, double squares) = (0d, 0d);
+        for (int y = startY; y < startY + Side; y++)
+            for (int x = startX; x < startX + Side; x++) {
+                double value = pixels[(y * extent.Width) + x].X;
+                sum += value;
+                squares += value * value;
+            }
+        double mean = sum / (Side * Side);
+        return (squares / (Side * Side)) - (mean * mean);
     }
 }

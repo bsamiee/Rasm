@@ -1,11 +1,60 @@
-import Algorithms
-import AppKit
+internal import Algorithms
+internal import AppKit
 public import Foundation
-import OrderedCollections
-import Search
+internal import OrderedCollections
+internal import Search
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public struct Command<ID: Hashable & Sendable>: Identifiable, Sendable {
+    // --- [DEFINITION]
+
+    public let id: ID
+    public let title: String
+    public let subtitle: String?
+    public let systemImage: String?
+    public let keywords: [String]
+    public let role: ButtonRole?
+    public let shortcut: KeyboardShortcut?
+    public let physicalShortcut: PhysicalShortcut?
+    public let isEnabled: Bool
+    private let action: @MainActor @Sendable () -> Void
+
+    public init(
+        id: ID,
+        title: String,
+        subtitle: String? = nil,
+        systemImage: String? = nil,
+        keywords: [String] = [],
+        role: ButtonRole? = nil,
+        shortcut: KeyboardShortcut? = nil,
+        physicalShortcut: PhysicalShortcut? = nil,
+        isEnabled: Bool = true,
+        action: @escaping @MainActor @Sendable () -> Void,
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.systemImage = systemImage
+        self.keywords = keywords
+        self.role = role
+        self.shortcut = shortcut
+        self.physicalShortcut = physicalShortcut
+        self.isEnabled = isEnabled
+        self.action = action
+    }
+
+    // --- [EXECUTION]
+
+    @MainActor
+    @discardableResult
+    public func perform() -> Bool {
+        guard isEnabled else { return false }
+        action()
+        return true
+    }
+}
 
 public struct ShortcutCollision<ID: Hashable & Sendable>: Equatable, Hashable, Sendable {
     public enum Tier: Hashable, CaseIterable, Sendable {
@@ -151,19 +200,9 @@ public struct CommandInventory<ID: Hashable & Sendable>: Sendable {
         locale: Locale = .current,
         including: (Command<ID>) -> Bool = { _ in true },
     ) -> [Command<ID>] {
-        results(matching: SearchMatcher(query, locale: locale), recent: recent, recentLimit: recentLimit, limit: limit, including: including)
-    }
-
-    func results(
-        matching matcher: @autoclosure () -> SearchMatcher,
-        recent: [ID],
-        recentLimit: Int?,
-        limit: Int?,
-        including: (Command<ID>) -> Bool,
-    ) -> [Command<ID>] {
         if let limit, limit <= 0 { return [] }
         let maximum = limit.flatMap { value in value < byID.count ? value : nil }
-        let matcher = matcher()
+        let matcher = SearchMatcher(query, locale: locale)
         guard matcher.isEmpty else {
             return matcher.ranked(byID.values, limit: maximum) { command in
                 guard including(command) else { return nil }
@@ -181,12 +220,7 @@ public struct CommandInventory<ID: Hashable & Sendable>: Sendable {
     }
 
     public func recording(_ id: ID, in recent: [ID], limit: Int) -> [ID] {
-        recentIDs(from: chain(CollectionOfOne(id), recent), limit: limit)
-    }
-
-    private func recentIDs(from recent: some Sequence<ID>, limit: Int) -> [ID] {
         guard limit > 0 else { return [] }
-        let known = recent.lazy.filter { id in byID[id] != nil }.uniqued()
-        return Array(known.prefix(limit))
+        return Array(chain(CollectionOfOne(id), recent).lazy.filter { byID[$0] != nil }.uniqued().prefix(limit))
     }
 }

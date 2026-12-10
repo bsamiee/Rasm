@@ -1,19 +1,41 @@
-import CustomDump
-import Encoding
-import Files
-import Foundation
-import InMemoryLogging
-import Logging
-import OTel
-import Synchronization
-import Telemetry
-import Testing
-import struct os.OSLogType
+internal import CustomDump
+internal import Encoding
+internal import Files
+internal import Foundation
+internal import InMemoryLogging
+internal import Logging
+internal import OTel
+internal import Synchronization
+internal import Telemetry
+internal import Testing
+internal import struct os.OSLogType
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @Suite
 struct JSONLogHandlerTests {
+    @Test
+    func leavesFilteredErrorsUnevaluatedWhenBothRecordAndUnifiedSinksRefuseThem() {
+        let metadataReads = Mutex(0)
+        let export = InMemoryLogHandler()
+        let label = String(reflecting: Self.self)
+        let handler = JSONLogHandler(
+            label: label,
+            to: (nil, export, nil),
+            filter: LogFilter(roots: [Self.self], rules: .init(level: .critical)),
+            resource: ["service.name": "tests"],
+            trace: .default,
+            metadataProvider: .init {
+                metadataReads.withLock { reads in reads += 1 }
+                return [:]
+            },
+            unifiedLog: { _, _ in .init(isEnabled: { _ in false }, write: { _, _, _, _ in Issue.record("Filtered log was written") }) },
+        )
+        handler.log(event: .init(level: .error, message: "discarded", error: CancellationError(), metadata: nil, source: nil, file: #fileID, function: #function, line: #line))
+        #expect(metadataReads.withLock { $0 } == 0)
+        #expect(export.entries.isEmpty)
+    }
+
     @Test
     func writesAnOpenTelemetryRecordAndExportsPrivateFieldsMasked() throws {
         let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)

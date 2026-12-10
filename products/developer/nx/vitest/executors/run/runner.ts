@@ -5,14 +5,20 @@ import process from 'node:process';
 import { buffer } from 'node:stream/consumers';
 import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
-import { Array, Cause, Effect, Function, Logger, Number, Predicate, String, Struct, UndefinedOr } from 'effect';
+import { Suite } from '@rasm/nx/benchmark/suite';
+import { Array, Cause, Effect, Function, Logger, Number, Option, Predicate, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { CliOptions, parseCLI, TestRunResult, TestsNotFoundError, Vitest } from 'vitest/node';
-import type { Run } from '#/executors/run/executor';
+import { decodeBenchmarks } from '#/executors/bench/decode';
+import { Request } from '#/executors/run/request';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const HostMeta = Schema.Struct({ host: Suite.fields.host });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runGroup = Effect.fnUntraced(
-    function* ({ root, words, maxWorkers, group }: Run) {
+    function* ({ root, words, maxWorkers, group, benchmarkArtifacts = false, fullBenchmark = false }: Request) {
         const { config, attachmentsDir, benchmark = false } = Array.headNonEmpty(group).options;
         const { mode, kind, variants, overrides } = benchmark ? { mode: 'bench', kind: 'benchmark', variants: ['', ' (bench)'], overrides: { benchmarkOnly: true, coverage: { enabled: false } } } : { mode: 'run', kind: 'test', variants: [''], overrides: {} };
         const entry = resolve(root, config);
@@ -28,6 +34,9 @@ const runGroup = Effect.fnUntraced(
             },
             catch: (cause) => new Cause.UnknownError(cause, `${config} does not prepare Vitest`),
         });
+        yield* new Cause.IllegalArgumentError('cannot update benchmark baseline during a partial filtered Vitest run').pipe(
+            Effect.when(Effect.succeed(fullBenchmark && (Array.isReadonlyArrayNonEmpty(filter) || options.testNamePattern !== undefined || options.changed !== undefined || options.related !== undefined || options.shard !== undefined || options.lastFailed === true))),
+        );
         const named = new Map(group.flatMap((task) => task.options.projects.filter(String.isNonEmpty).flatMap((name) => variants.map((variant) => [`${name}${variant}`, task] as const))));
         const vitest = yield* Effect.tryPromise({
             try: () =>
@@ -39,6 +48,7 @@ const runGroup = Effect.fnUntraced(
                     config: entry,
                     watch: false,
                     ...overrides,
+                    ...(benchmark && { benchmark: { ...options.benchmark, retainSamples: true } }),
                     project: [...named.keys()],
                     ...(group.length === 1 && attachmentsDir !== undefined && { attachmentsDir: resolve(root, attachmentsDir) }),
                 }),
@@ -47,6 +57,7 @@ const runGroup = Effect.fnUntraced(
         const parents = new Map(vitest.config.resolvedProjects.filter(({ hidden }) => hidden === true).map(({ viteConfig, projectConfig }) => [viteConfig, projectConfig.name]));
         const owners = new Map(vitest.projects.map((project) => [project, named.get(parents.get(project.viteConfig) ?? project.name)]));
         owners.forEach((owner, project) => {
+            Object.assign(project.config.benchmark, benchmark ? { retainSamples: true } : {});
             Object.assign(
                 project.config,
                 UndefinedOr.map(owner?.options.attachmentsDir, (folder) => ({ attachmentsDir: resolve(root, folder) })),
@@ -87,9 +98,18 @@ const runGroup = Effect.fnUntraced(
                 .values()
                 .flatMap((mod) => mod.children.allTests())
                 .map((testCase) => UndefinedOr.map(testCase.diagnostic(), ({ startTime, duration }) => ({ startTime: Math.round(startTime), endTime: Math.round(startTime + duration) })));
+            const measuredTests = benchmark ? [...own].flatMap((mod) => Array.fromIterable(mod.children.allTests())) : [];
+            const benchmarks = measuredTests.flatMap((testCase) => decodeBenchmarks(testCase, benchmarkArtifacts));
+            const host = Option.getOrUndefined(Array.findFirst(measuredTests, (testCase) => Schema.decodeUnknownOption(HostMeta)(testCase.meta()).pipe(Option.flatMapNullishOr(Struct.get('host')))));
             return {
                 task: task.id,
-                result: { success: lines.length === 0 && own.values().every((mod) => mod.ok()), terminalOutput: lines.join('\n'), ...span.combineAll(times) },
+                result: {
+                    success: lines.length === 0 && own.values().every((mod) => mod.ok()),
+                    terminalOutput: lines.join('\n'),
+                    ...(benchmark && { benchmarks }),
+                    ...(host !== undefined && { host }),
+                    ...span.combineAll(times),
+                },
             };
         });
     },
@@ -99,9 +119,10 @@ const runGroup = Effect.fnUntraced(
 (import.meta.main
     ? () =>
           Effect.tryPromise({
-              try: () => buffer(process.stdin).then(deserialize),
+              try: (): Promise<unknown> => buffer(process.stdin).then(deserialize),
               catch: (cause) => new Cause.UnknownError(cause, 'Failed to read Vitest batch input on stdin'),
           }).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(Request)),
               Effect.matchCauseEffect({ onFailure: (cause) => Effect.succeed({ ok: false, error: Cause.pretty(cause) }), onSuccess: runGroup }),
               Effect.flatMap((outcome) => Effect.promise(() => promisify(writeFile)(3, serialize(outcome)))),
               Effect.ignoreCause({ log: 'Error' }),

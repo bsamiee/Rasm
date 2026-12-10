@@ -1,5 +1,4 @@
 public import AppKit
-internal import Appearance
 public import CoreGraphics
 internal import Foundation
 public import SwiftUI
@@ -102,14 +101,11 @@ public struct TrackpadTouchReducer: Equatable, Sendable {
 
         let byDevice: [Int?: [TrackpadTouchInput]] = Dictionary(grouping: eligible, by: \.deviceID)
         let selected: (key: Int?, value: [TrackpadTouchInput])? =
-            if let current, let matched = byDevice[current.deviceID] {
-                (current.deviceID, matched)
-            } else {
-                byDevice.count == 1 ? byDevice.first : nil
-            }
+            current.flatMap { active in byDevice[active.deviceID].map { (active.deviceID, $0) } }
+            ?? (byDevice.count == 1 ? byDevice.first : nil)
 
         guard let (deviceID, group) = selected, let size = group.first?.deviceSize else {
-            if endedObservation { current = nil }
+            current = endedObservation ? nil : current
             return current
         }
 
@@ -128,11 +124,11 @@ public struct TrackpadTouchReducer: Equatable, Sendable {
         let began = contacts.contains(where: \.isBegan)
         let nextIDs = Set(contacts.map(\.id))
         let origin: CGPoint =
-            if let current, !began, deviceID == current.deviceID, size == current.deviceSize, nextIDs == activeIDs {
-                current.origin
-            } else {
-                centroid
-            }
+            current.flatMap { active in
+                !began && deviceID == active.deviceID && size == active.deviceSize && nextIDs == activeIDs
+                    ? active.origin
+                    : nil
+            } ?? centroid
         let frame = TrackpadFrame(deviceSize: size, contacts: contacts, centroid: centroid, origin: origin, deviceID: deviceID)
         current = frame
         return frame
@@ -274,11 +270,11 @@ public final class TrackpadTouchView: NSView {
     }
 
     private func publish(_ frame: TrackpadFrame?) {
-        onFrame?(frame)
         let active = continuations.withLock { held in held.map { table in Array(table.values) } ?? [] }
         for continuation in active {
             continuation.yield(frame)
         }
+        onFrame?(frame)
     }
 
     private func finishStreams() {
@@ -304,55 +300,6 @@ extension View {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-public struct TrackpadTouchOverlay: View {
-    public let frame: TrackpadFrame?
-    public let activationDistance: CGFloat?
-
-    @Environment(\.theme) private var theme
-
-    public init(frame: TrackpadFrame?, activationDistance: CGFloat? = nil) {
-        self.frame = frame
-        self.activationDistance = activationDistance
-    }
-
-    public var body: some View {
-        let accent = theme.colors.accent
-        let foreground = theme.colors.primary
-        Canvas { context, size in
-            guard let frame else { return }
-            let scale = min(size.width / frame.deviceSize.width, size.height / frame.deviceSize.height)
-            guard scale.isFinite, scale > 0 else { return }
-            let transform = CGAffineTransform(
-                a: scale,
-                b: 0,
-                c: 0,
-                d: scale,
-                tx: size.width / 2 - frame.deviceSize.width * scale / 2,
-                ty: size.height / 2 - frame.deviceSize.height * scale / 2,
-            )
-            let centroid = frame.centroid.applying(transform)
-            let origin = frame.origin.applying(transform)
-            if let activationDistance, case let radius = activationDistance * scale, radius.isFinite, radius > 0 {
-                let reached = frame.centroidDisplacement >= activationDistance
-                let ring = Path(ellipseIn: CGRect(x: origin.x - radius, y: origin.y - radius, width: 2 * radius, height: 2 * radius))
-                context.stroke(ring, with: .style(reached ? accent : foreground), lineWidth: 1)
-            }
-            for contact in frame.contacts {
-                let point = contact.position.applying(transform)
-                context.fill(Path(ellipseIn: CGRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)), with: .style(foreground))
-            }
-            var crosshair = Path()
-            crosshair.move(to: CGPoint(x: centroid.x - 8, y: centroid.y))
-            crosshair.addLine(to: CGPoint(x: centroid.x + 8, y: centroid.y))
-            crosshair.move(to: CGPoint(x: centroid.x, y: centroid.y - 8))
-            crosshair.addLine(to: CGPoint(x: centroid.x, y: centroid.y + 8))
-            context.stroke(crosshair, with: .style(accent), lineWidth: 2)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
 
 private struct TrackpadTouchRepresentable: NSViewRepresentable {
     let onFrame: @MainActor (TrackpadFrame?) -> Void

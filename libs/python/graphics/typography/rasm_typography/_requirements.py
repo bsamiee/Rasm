@@ -257,10 +257,10 @@ class Seam(_Requirement, frozen=True, kw_only=True):
             unit, box = binary.upem / size, reduce(paths.Box.__or__, (extent for _, extent in outlines))
             left, bottom, right, top = math.floor(box.xmin / unit), math.floor(box.ymin / unit), math.ceil(box.xmax / unit), math.ceil(box.ymax / unit)
             return tuple(
-                math.fsum(1 - math.prod(1 - cell for cell in row) for row in zip(*(measure.column_coverage(part, strip, top - bottom, "y") for part in parts), strict=True)) / whole
+                math.fsum(1 - math.prod(1 - cell for cell in row) for row in zip(*(measure.column_coverage(part, strip, top - bottom, axis=1) for part in parts), strict=True)) / whole
                 for strip in paths.Box(xmin=left * unit, ymin=bottom * unit, xmax=right * unit, ymax=top * unit).strips(right - left)
                 if len(parts := tuple(part for outline, extent in outlines if extent & strip and (part := paths.combined(outline, (strip.contour,), PathOp.INTERSECTION)))) > 1
-                if (whole := math.fsum(measure.column_coverage(paths.union(*parts), strip, top - bottom, "y")))
+                if (whole := math.fsum(measure.column_coverage(paths.union(*parts), strip, top - bottom, axis=1)))
             )
 
         return tuple(

@@ -52,7 +52,14 @@ pub fn contours(solid: &Solid, plane: &Isometry3<f64>, contours: impl IntoIterat
             Contour::Section { height } => local.slice(height),
             Contour::Silhouette => local.project(),
         })
-        .map(|section| section.decompose().into_iter().map(|polygon| polygon.to_polygons().into_iter().map(|ring| ring.into_iter().map(crate::coordinates).collect()).collect()).collect())
+        .map(|section| {
+            section
+                .decompose()
+                .into_iter()
+                .filter(|polygon| !polygon.is_empty())
+                .map(|polygon| polygon.to_polygons().into_iter().map(|ring| ring.into_iter().map(crate::coordinates).collect()).collect())
+                .collect()
+        })
         .collect()
 }
 

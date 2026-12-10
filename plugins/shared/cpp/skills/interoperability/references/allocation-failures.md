@@ -1,57 +1,23 @@
 # [ALLOCATION_FAILURES]
 
-Covers a test program failing each C++ allocation of a library call in turn, proving each failure returns an out-of-memory status and leaks nothing under `leaks --atExit`.
+Covers fault injection for native operations that promise to recover from allocation failure.
 
 ## [01]-[ALLOCATION_HOOK]
 
-Global `operator new` throws `std::bad_alloc` once an atomic countdown reaches zero for calls originating inside the tested dynamic library:
-
-```cpp
-auto image_of(const void* address) -> std::string_view {
-    Dl_info info{};
-    return dladdr(address, &info) != 0 && info.dli_fname != nullptr ? info.dli_fname : "";
-}
-
-auto from_library() -> bool {
-    std::array<void*, 32> frames{};
-    const auto count = backtrace(frames.data(), static_cast<int>(frames.size()));
-    auto callers = frames | std::views::take(count) | std::views::transform(image_of) | std::views::filter([](std::string_view image) static {
-                       return image != program && !image.contains("/libc++");
-                   });
-    return std::ranges::contains(callers | std::views::take(1), library);
-}
-
-auto operator new(std::size_t size) -> void* {
-    const auto refused = countdown.load(std::memory_order::relaxed) >= 0 && from_library() && countdown.fetch_sub(1, std::memory_order::acq_rel) == 0;
-    auto* const memory = refused ? nullptr : std::malloc(size);
-    return memory != nullptr ? memory : throw std::bad_alloc{};
-}
-```
-
-`program` and `library` hold the paths `dladdr` reports for the test executable and the tested library, and `countdown` is one `std::atomic<long>` every thread shares, worker threads of the library included.
-
-- Replacing `operator new` in the test executable intercepts `libc++` allocations inside the library, whereas a hook inside the library misses them
-- Run without AddressSanitizer, as ASan routes library `new` calls through its own runtime allocator
-- First callers outside the program and `libc++` decide, so allocations of Apple frameworks, which abort on failure, pass
+Use the allocator an operation already accepts, or an interposer whose calls are verified in the loaded image:
+- C++ allocation replacement accounts for scalar, array, aligned, and nothrow forms, and their matching deallocations
+- Replacement throwing allocators return non-null suitably aligned storage for zero-sized requests or throw `std::bad_alloc`
+- Track injection with an allocation ordinal and a separate record of whether the selected allocation failed; worker threads share the same counter
+- Hook bookkeeping performs no nested allocation, and setup, teardown, logging, and allocations outside the tested operation do not enter the count
+- Run replacement-allocator cases without AddressSanitizer when allocator interception conflicts; run sanitizer cases separately
+- Verify an observed allocation and a triggered failure at each interception site; replacing `operator new` alone proves nothing about a dylib's calls
 
 ## [02]-[HARNESS]
 
-Each attempt prepares fresh state, sets the countdown, and calls the C entry, until a call completes before its countdown ends:
+Use the test runner's parameterization over allocation ordinals. An uninterrupted invocation supplies the allocation sequence; each injected case starts with fresh input and waits for all work to finish:
+1. Derive the expected status and state from the operation's documented contract, including rollback or allowed partial progress
+2. Record the baseline allocation count and outcome in a deterministic execution
+3. Refuse one ordinal per case, assert that the refusal occurred, and assert the specified status and observable state
+4. Disarm injection before cleanup and check ownership releases, outstanding allocations, and `leaks --atExit` for the test process
 
-```cpp
-auto fail_each(auto prepare, auto call, long allocation = 0) -> std::expected<long, image_status> {
-    const auto [completed, status] = [&] {
-        auto state = prepare();
-        countdown.store(allocation, std::memory_order::release);
-        const image_status returned = call(state);
-        return std::pair{countdown.exchange(-1, std::memory_order::acq_rel) >= 0, returned};
-    }();
-    return completed ? std::expected<long, image_status>{allocation}
-                     : require(status == image_status_out_of_memory, status).and_then([&] { return fail_each(prepare, call, allocation + 1); });
-}
-```
-
-`fail_each` holds the number of allocations refused in turn, or the first status other than out of memory.
-
-- Calls handing work to a library worker wait for completion inside `call` so every worker allocation observes the armed countdown
-- `prepare` builds a fresh object per attempt so reused container capacity never masks allocations on later calls
+Calls can succeed after injection when an allocation is optional. Completion without injection proves no failure path. Report which allocator and execution each case covers; different allocation sequences, framework allocation paths, and concurrent interleavings remain outside that proof unless exercised separately.

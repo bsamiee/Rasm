@@ -25,11 +25,7 @@ use crate::position::golden;
 
 fn tromso() -> Result<(Sun, TimeZone), Failure> {
     let zone = TimeZone::fixed(Offset::from_hours(2)?);
-    let place = Place {
-        position: Position::try_new(Angle::new::<degree>(69.6492), Angle::new::<degree>(18.9553))?,
-        elevation: Elevation::try_new(Length::new::<meter>(10.0))?,
-        zone: zone.clone(),
-    };
+    let place = Place { position: Position::try_new(Angle::new::<degree>(69.6492), Angle::new::<degree>(18.9553))?, elevation: Elevation::try_new(Length::new::<meter>(10.0))?, zone: zone.clone() };
     Ok((Sun::new(place, Some(Refraction::Standard), None)?, zone))
 }
 
@@ -102,9 +98,7 @@ fn sampled_and_path_integrate_exact_daylight_duration() -> Result<(), Failure> {
     let night = Range { start, end: start.checked_add(SignedDuration::from_hours(3))? };
     assert!(sampled(&sun, [night], &rule)?.is_empty(), "pre-dawn cell has no daylight samples");
     let hourly = (0..24)
-        .map(|hour| -> Result<_, Failure> {
-            Ok(Range { start: start.checked_add(SignedDuration::from_hours(hour))?, end: start.checked_add(SignedDuration::from_hours(hour + 1))? })
-        })
+        .map(|hour| -> Result<_, Failure> { Ok(Range { start: start.checked_add(SignedDuration::from_hours(hour))?, end: start.checked_add(SignedDuration::from_hours(hour + 1))? }) })
         .collect::<Result<Vec<_>, _>>()?;
     let samples = sampled(&sun, hourly, &rule)?;
     let sampled_total: f64 = samples.iter().map(|(_, _, _, duration)| duration.get::<second>()).sum();

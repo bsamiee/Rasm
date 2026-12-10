@@ -25,11 +25,9 @@ public sealed class PlatformsAndLengthsTests {
         Without isolated = new(platform, absent);
         try {
             Exception? thrown = Record.Exception(() => isolated.LoadFromAssemblyPath(plugIn.Location).GetTypes());
-            if (thrown is ReflectionTypeLoadException loadFailure) {
-                string details = string.Join(Environment.NewLine, loadFailure.LoaderExceptions.OfType<Exception>().Select(static ex => ex.Message));
-                Assert.Fail($"LoaderExceptions for {platform}:{Environment.NewLine}{details}");
-            }
-            Assert.Null(thrown);
+            Assert.True(thrown is null, thrown is ReflectionTypeLoadException loadFailure
+                ? $"LoaderExceptions for {platform}:{Environment.NewLine}{string.Join(Environment.NewLine, loadFailure.LoaderExceptions.OfType<Exception>().Select(static ex => ex.Message))}"
+                : thrown?.ToString());
         } finally {
             isolated.Unload();
         }
@@ -40,7 +38,7 @@ public sealed class PlatformsAndLengthsTests {
     [Theory]
     [InlineData(double.Epsilon, double.Epsilon, double.Epsilon)]
     [InlineData(0.01, 0.5, Math.PI)]
-    [InlineData(1e-6, 0.999999, 1e-9)]
+    [InlineData(1e-6, 0.99999999999999989, 1e-9)]
     public void TolerancesAcceptsValuesStrictlyInsideValidDomain(double absolute, double relative, double angle) {
         Tolerances valid = Tolerances.Validated(absolute, relative, angle).ThrowIfFail();
         Assert.Equal(absolute, valid.Absolute);
@@ -57,17 +55,11 @@ public sealed class PlatformsAndLengthsTests {
     [InlineData(0.01, 1d, 0.01)]
     [InlineData(0.01, double.NaN, 0.01)]
     [InlineData(0.01, 0.01, 0d)]
+    [InlineData(0.01, 0.01, 3.1415926535897936)]
     [InlineData(0.01, 0.01, double.NaN)]
     [InlineData(0.01, 0.01, double.PositiveInfinity)]
     public void TolerancesRejectsBoundaryAndNonFiniteValues(double absolute, double relative, double angle) =>
         _ = Expect.FailedReason(Tolerances.Validated(absolute, relative, angle), RhinoReason.OutOfRange);
-
-    [Fact]
-    public void TolerancesRejectsNegativeZeroAndBitIncrementBeyondPiAndAcceptsBitDecrementBelowOne() {
-        _ = Expect.FailedReason(Tolerances.Validated(-0d, 0.01, 0.01), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Tolerances.Validated(0.01, 0.01, double.BitIncrement(Math.PI)), RhinoReason.OutOfRange);
-        Assert.True(Tolerances.Validated(0.01, double.BitDecrement(1d), Math.PI).IsSucc);
-    }
 
     // --- [RESOLUTION_AND_UNITS]
 

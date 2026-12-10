@@ -1,7 +1,7 @@
-import CustomDump
-import Logging
-import Telemetry
-import Testing
+internal import CustomDump
+internal import Logging
+internal import Telemetry
+internal import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -288,10 +288,10 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('mux and sftp p
     );
 
     methods.effect(
-        'negotiates SFTP v3 limits, reassembles short reads, maps every SFTP status code to PlatformError, and enforces FileSystem guards',
+        'negotiates SFTP v3 limits, reassembles short reads, maps SFTP status codes to PlatformError, and enforces FileSystem guards',
         Effect.fnUntraced(function* () {
             const fileContent = Uint8Array.from({ length: 2500 }, (_, index) => (index * 13 + 7) & 0xff);
-            const sftpState = { buffer: new Uint8Array() };
+            const sftpState: { buffer: Uint8Array } = { buffer: new Uint8Array() };
             const sftpHandlers: Record<number, (body: ReturnType<typeof readerOf>, sendSftp: (payload: Uint8Array) => void) => void> = {
                 [wire.sftpInit]: (_body, sendSftp) => sendSftp(sftpFrame(wire.sftpVersion, u32(3), str('limits@openssh.com'), str('1'))),
                 [wire.sftpExtended]: (body, sendSftp) => sendSftp(sftpFrame(wire.sftpExtendedReply, u32(body.u32()), u64(4096n), u64(64n), u64(64n), u64(16n))),
@@ -346,10 +346,11 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('mux and sftp p
             );
             assert.deepStrictEqual(
                 actualTags,
-                statusCases.map(({ expected }) => expected),
+                Array.map(statusCases, ({ expected }) => expected),
             );
-            const [watchErr, negSeekErr, negTruncErr] = yield* Effect.all([
+            const [watchErr, noFollow, negSeekErr, negTruncErr, negReadErr] = yield* Effect.all([
                 remoteFs.watch('/tmp').pipe(Stream.runDrain, Effect.flip),
+                remoteFs.open('/short.bin', { noFollow: true }).pipe(Effect.flip),
                 remoteFs.open('/short.bin', { flag: 'r' }).pipe(
                     Effect.flatMap((file) => Effect.flip(file.seek(-1n, 'start'))),
                     Effect.scoped,
@@ -358,10 +359,16 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('mux and sftp p
                     Effect.flatMap((file) => Effect.flip(file.truncate(-1))),
                     Effect.scoped,
                 ),
+                remoteFs.open('/short.bin', { flag: 'r' }).pipe(
+                    Effect.flatMap((file) => Effect.flip(file.readAlloc(4, { position: -1n }))),
+                    Effect.scoped,
+                ),
             ]);
             assert.isTrue(PlatformError.isPlatformError(watchErr) && watchErr.reason._tag === 'BadArgument');
+            assert.isTrue(PlatformError.isPlatformError(noFollow) && noFollow.reason._tag === 'BadArgument');
             assert.isTrue(PlatformError.isPlatformError(negSeekErr) && negSeekErr.reason._tag === 'BadArgument');
             assert.isTrue(PlatformError.isPlatformError(negTruncErr) && negTruncErr.reason._tag === 'BadArgument');
+            assert.isTrue(PlatformError.isPlatformError(negReadErr) && negReadErr.reason._tag === 'BadArgument');
         }),
     );
 

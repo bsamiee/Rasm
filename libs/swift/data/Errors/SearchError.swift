@@ -3,7 +3,7 @@ internal import Search
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct SearchError: Encodable, Equatable, LocalizedError {
+public struct SearchError: HoistableError, Equatable, LocalizedError {
     public enum Reason: String, Encodable, Equatable, Sendable {
         private enum CodingKeys: String, CodingKey {
             case tag = "_tag"
@@ -38,8 +38,8 @@ public struct SearchError: Encodable, Equatable, LocalizedError {
     }
 
     public var errorDescription: String? {
-        let wanted: String? = query.flatMap { raw in
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wanted: String? = query.flatMap { text in
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
         }
         let prefix: String =
@@ -71,7 +71,7 @@ public struct SearchError: Encodable, Equatable, LocalizedError {
 
     public func encode(to encoder: any Encoder) throws { try encode(to: encoder, message: localizedDescription) }
 
-    package func encode(to encoder: any Encoder, message: String) throws {
+    public func encode(to encoder: any Encoder, message: String) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(String(describing: Self.self), forKey: .tag)
         try fields.encode(reason, forKey: .reason)

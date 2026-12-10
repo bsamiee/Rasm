@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import Foundation
-internal import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,18 +11,6 @@ public enum SchemeVariant: String, CaseIterable, Codable, CodingKeyRepresentable
     case monochrome
 }
 
-public enum SchemeContrast: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
-    case standard
-    case high
-
-    fileprivate var swiftUIContrast: ColorSchemeContrast {
-        switch self {
-            case .standard: .standard
-            case .high: .increased
-        }
-    }
-}
-
 public enum SchemeMode: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
     case light
     case dark
@@ -32,6 +19,13 @@ public enum SchemeMode: String, CaseIterable, Codable, CodingKeyRepresentable, H
         switch self {
             case .light: 1.0
             case .dark: 0.0
+        }
+    }
+
+    fileprivate var seedPath: WritableKeyPath<SchemeSeeds, PerceptualColor> {
+        switch self {
+            case .light: \.light
+            case .dark: \.dark
         }
     }
 }
@@ -95,6 +89,14 @@ private enum WashInkKind {
     case pole
     case accent
     case danger
+
+    func color(pole: PerceptualColor, hues: SchemeSeeds) -> PerceptualColor {
+        switch self {
+            case .pole: pole
+            case .accent: hues.accent
+            case .danger: hues.danger
+        }
+    }
 }
 
 private let washSpecs: [(key: SchemeRoleKey, ink: WashInkKind, steps: Double)] = [
@@ -177,7 +179,7 @@ public struct ColorScale: Equatable, Hashable, Sendable {
             backdropLightnesses.min { lhs, rhs in
                 abs(extreme - lhs) < abs(extreme - rhs)
             } ?? 0.5
-        let rawStops = targets.map { level in
+        let solvedStops = targets.map { level in
             PerceptualColor.solve(
                 curve: tone,
                 accepts: { candidate in candidate.meetsMinimum(against: backdrops, requirement: level, view: view) },
@@ -187,9 +189,9 @@ public struct ColorScale: Equatable, Hashable, Sendable {
         }
         let orderedStops: [PerceptualColor] =
             targets.count <= 1
-            ? rawStops
+            ? solvedStops
             : Array(
-                rawStops
+                solvedStops
                     .sorted { lhs, rhs in abs(extreme - lhs.oklch.lightness) > abs(extreme - rhs.oklch.lightness) }
                     .uniqued()
             )
@@ -258,6 +260,12 @@ public enum VerificationFinding: Equatable, Hashable, Sendable {
         minimum: Double,
     )
 
+    fileprivate var mode: SchemeMode {
+        switch self {
+            case .contrast(let mode, _, _, _, _, _, _), .distinction(let mode, _, _, _, _): mode
+        }
+    }
+
     fileprivate var ratio: Double {
         switch self {
             case .contrast(_, _, _, _, _, let measured, let minimum):
@@ -290,13 +298,10 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
     // --- [DEFAULT]
 
     public static let `default`: Self = {
-        let fallbackSeeds = SchemeSeeds(
-            light: PerceptualColor(oklchLightness: 0.98, chroma: 0.0, hue: nil),
-            dark: PerceptualColor(oklchLightness: 0.12, chroma: 0.0, hue: nil),
-        )
-        switch derive().flatMapError({ _ in derive(seeds: fallbackSeeds) }) {
-            case .success(let scheme): return scheme
-            case .failure(let error): preconditionFailure("Default color scheme failed verification: \(error)")
+        do {
+            return try solve()
+        } catch {
+            preconditionFailure("Default color scheme failed verification: \(error)")
         }
     }()
 
@@ -321,60 +326,70 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         distinction: Double = PerceptualColor.jnd,
         gamut: ColorGamut = .sRGB,
         viewing: (light: ViewingConditions, dark: ViewingConditions)? = nil,
-    ) -> Result<Self, ThemeError> {
-        let settled = settleSeeds(seeds, variant: variant, gamut: gamut, viewing: viewing)
+    ) throws(ColorError) -> Self {
+        try candidate(
+            seeds: seeds,
+            variant: variant,
+            contrast: contrast,
+            distinction: max(distinction, PerceptualColor.jnd),
+            gamut: gamut,
+            viewing: viewing,
+        ).validated()
+    }
+
+    private static func candidate(
+        seeds: SchemeSeeds,
+        variant: SchemeVariant,
+        contrast: SchemeContrast,
+        distinction: Double,
+        gamut: ColorGamut,
+        viewing: (light: ViewingConditions, dark: ViewingConditions)?,
+    ) -> Self {
+        let resolved = resolveSeeds(seeds, variant: variant, gamut: gamut, viewing: viewing)
         let lines = (
-            accent: settled.lightViewing.correlates(of: settled.hues.accent),
-            success: settled.lightViewing.correlates(of: settled.hues.success),
-            warning: settled.lightViewing.correlates(of: settled.hues.warning),
-            danger: settled.lightViewing.correlates(of: settled.hues.danger),
-            info: settled.lightViewing.correlates(of: settled.hues.info),
+            accent: resolved.lightViewing.correlates(of: resolved.tuned.accent),
+            success: resolved.lightViewing.correlates(of: resolved.tuned.success),
+            warning: resolved.lightViewing.correlates(of: resolved.tuned.warning),
+            danger: resolved.lightViewing.correlates(of: resolved.tuned.danger),
+            info: resolved.lightViewing.correlates(of: resolved.tuned.info),
         )
         let lightSolved = deriveRoles(
-            canvas: settled.tuned.light,
-            pole: settled.tuned.dark,
-            hues: settled.hues,
+            canvas: resolved.tuned.light,
+            pole: resolved.tuned.dark,
+            hues: resolved.tuned,
             lines: lines,
             contrast: contrast,
             gamut: gamut,
             distinction: distinction,
-            viewing: settled.lightViewing,
+            viewing: resolved.lightViewing,
         )
         let darkSolved = deriveRoles(
-            canvas: settled.tuned.dark,
-            pole: settled.tuned.light,
-            hues: settled.hues,
+            canvas: resolved.tuned.dark,
+            pole: resolved.tuned.light,
+            hues: resolved.tuned,
             lines: lines,
             contrast: contrast,
             gamut: gamut,
             distinction: distinction,
-            viewing: settled.darkViewing,
+            viewing: resolved.darkViewing,
         )
         let bands = contrastLadder(for: contrast).count
         let separationMinimum = 2.0 * distinction
-        func growChart(
-            heldLight: [PerceptualColor],
-            heldDark: [PerceptualColor],
-            index: Int,
-            misses: Int,
-        ) -> (light: [PerceptualColor], dark: [PerceptualColor]) {
-            let nextLight = lightSolved.candidate(index)
-            let nextDark = darkSolved.candidate(index)
-            let lightConfusable = heldLight.contains { existing in
-                ColorDeficiency.isConfusable(existing, nextLight, minimumDistance: separationMinimum, method: .ok)
-            }
-            let darkConfusable = heldDark.contains { existing in
-                ColorDeficiency.isConfusable(existing, nextDark, minimumDistance: separationMinimum, method: .ok)
-            }
-            let isFresh = !lightConfusable && !darkConfusable
-            let nextHeldLight = isFresh ? heldLight + [nextLight] : heldLight
-            let nextHeldDark = isFresh ? heldDark + [nextDark] : heldDark
-            let nextMisses = isFresh ? 0 : misses + 1
-            return nextMisses >= bands
-                ? (nextHeldLight, nextHeldDark)
-                : growChart(heldLight: nextHeldLight, heldDark: nextHeldDark, index: index + 1, misses: nextMisses)
-        }
-        let chart = growChart(heldLight: [lightSolved.candidate(0)], heldDark: [darkSolved.candidate(0)], index: 1, misses: 0)
+        let first = (light: [lightSolved.candidate(0)], dark: [darkSolved.candidate(0)], index: 1, misses: 0)
+        let chart = sequence(first: first) { state in
+            guard state.misses < bands else { return nil }
+            let nextLight = lightSolved.candidate(state.index)
+            let nextDark = darkSolved.candidate(state.index)
+            let isFresh =
+                !state.light.contains { ColorDeficiency.isConfusable($0, nextLight, minimumDistance: separationMinimum, method: .ok) }
+                && !state.dark.contains { ColorDeficiency.isConfusable($0, nextDark, minimumDistance: separationMinimum, method: .ok) }
+            return (
+                isFresh ? state.light + [nextLight] : state.light,
+                isFresh ? state.dark + [nextDark] : state.dark,
+                state.index + 1,
+                isFresh ? 0 : state.misses + 1,
+            )
+        }.reduce(first) { _, next in next }
         let lightRoles = SolvedSchemeRoles(
             values: lightSolved.values,
             chart: chart.light,
@@ -387,83 +402,114 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
             sequential: darkSolved.sequential,
             diverging: darkSolved.diverging,
         )
-        let scheme = Self(
+        return Self(
             seeds: seeds,
             variant: variant,
             contrast: contrast,
-            distinction: max(distinction, PerceptualColor.jnd),
+            distinction: distinction,
             gamut: gamut,
-            lightViewing: settled.lightViewing,
-            darkViewing: settled.darkViewing,
+            lightViewing: resolved.lightViewing,
+            darkViewing: resolved.darkViewing,
             light: lightRoles,
             dark: darkRoles,
         )
-        let findings = scheme.verify()
-        guard let worst = findings.min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) else {
-            return .success(scheme)
-        }
-        return .failure(ThemeError(subject: worst.descriptionSubject, reason: .unsolvedContrast(residual: worst.residual)))
     }
 
     public static func solve(
-        mode: SchemeMode,
+        mode: SchemeMode? = nil,
         seeds: SchemeSeeds = SchemeSeeds(),
         variant: SchemeVariant = .fidelity,
         contrast: SchemeContrast = .standard,
         distinction: Double = PerceptualColor.jnd,
         gamut: ColorGamut = .sRGB,
-    ) -> Result<Self, ThemeError> {
-        let initial = derive(seeds: seeds, variant: variant, contrast: contrast, distinction: distinction, gamut: gamut)
-        if case .success = initial { return initial }
-        let startSeed = mode == .light ? seeds.light : seeds.dark
-        let atLightness: (Double) -> PerceptualColor = { lightness in
-            startSeed.withOKLCH(lightness: { _ in lightness }, in: gamut)
-        }
-        let withSeed: (PerceptualColor) -> SchemeSeeds = { candidate in
-            SchemeSeeds(
-                light: mode == .light ? candidate : seeds.light,
-                dark: mode == .dark ? candidate : seeds.dark,
-                accent: seeds.accent,
-                success: seeds.success,
-                warning: seeds.warning,
-                danger: seeds.danger,
-                info: seeds.info,
+        viewing: (light: ViewingConditions, dark: ViewingConditions)? = nil,
+    ) throws(ColorError) -> Self {
+        let requiredDistinction = max(distinction, PerceptualColor.jnd)
+        func scheme(_ seeds: SchemeSeeds) -> Self {
+            candidate(
+                seeds: seeds,
+                variant: variant,
+                contrast: contrast,
+                distinction: requiredDistinction,
+                gamut: gamut,
+                viewing: viewing,
             )
         }
-        let startL = startSeed.oklch.lightness
-        guard
+        let initial = scheme(seeds)
+        let findings = initial.verify()
+        guard !findings.isEmpty else { return initial }
+
+        let failedModes = Set(findings.map(\.mode))
+        let modes =
+            mode.map { [$0] }
+            ?? SchemeMode.allCases.sorted { lhs, rhs in
+                !failedModes.contains(lhs) && failedModes.contains(rhs)
+            }
+        let endpoint = modes.reduce(into: seeds) { candidate, mode in
+            candidate[keyPath: mode.seedPath] = seeds[keyPath: mode.seedPath].withOKLCH(lightness: { _ in mode.roomTarget }, in: gamut)
+        }
+        let feasible = try scheme(endpoint).validated()
+        let adjusted = modes.reduce(feasible.seeds) { held, mode in
+            let path = mode.seedPath
+            let start = seeds[keyPath: path]
+            let end = held[keyPath: path]
+            func replacing(_ color: PerceptualColor) -> SchemeSeeds {
+                var next = held
+                next[keyPath: path] = color
+                return next
+            }
+            let startL = start.oklch.lightness
+            let endL = end.oklch.lightness
+            func atLightness(_ lightness: Double) -> PerceptualColor {
+                switch lightness {
+                    case startL: start
+                    case endL: end
+                    default: start.withOKLCH(lightness: { _ in lightness }, in: gamut)
+                }
+            }
+            func accepts(_ color: PerceptualColor) -> Bool {
+                scheme(replacing(color)).verify().isEmpty
+            }
+            guard !accepts(start) else { return replacing(start) }
             let hosted = PerceptualColor.solve(
                 curve: atLightness,
-                accepts: { candidate in
-                    let settled = settleSeeds(withSeed(candidate), variant: variant, gamut: gamut, viewing: nil)
-                    let canvas = mode == .light ? settled.tuned.light : settled.tuned.dark
-                    let pole = mode == .light ? settled.tuned.dark : settled.tuned.light
-                    let viewing = mode == .light ? settled.lightViewing : settled.darkViewing
-                    return arrangeGrounds(
-                        canvas: canvas,
-                        pole: pole,
-                        hues: settled.hues,
-                        contrast: contrast,
-                        gamut: gamut,
-                        distinction: distinction,
-                        viewing: viewing,
-                    ).admissible
+                accepts: { color in
+                    let resolved = resolveSeeds(replacing(color), variant: variant, gamut: gamut, viewing: viewing)
+                    let contexts = [
+                        (canvas: resolved.tuned.light, pole: resolved.tuned.dark, viewing: resolved.lightViewing),
+                        (canvas: resolved.tuned.dark, pole: resolved.tuned.light, viewing: resolved.darkViewing),
+                    ]
+                    return contexts.allSatisfy { context in
+                        arrangeGrounds(
+                            canvas: context.canvas,
+                            pole: context.pole,
+                            hues: resolved.tuned,
+                            contrast: contrast,
+                            gamut: gamut,
+                            distinction: requiredDistinction,
+                            viewing: context.viewing,
+                        ).satisfiesConstraints
+                    }
                 },
                 from: startL,
-                to: mode.roomTarget,
+                to: endL,
             )
-        else { return initial }
-        guard
-            let solvedSeed = PerceptualColor.solve(
+            let nearest = PerceptualColor.solve(
                 curve: atLightness,
-                accepts: { candidate in
-                    (try? derive(seeds: withSeed(candidate), variant: variant, contrast: contrast, distinction: distinction, gamut: gamut).get()) != nil
-                },
-                from: hosted.oklch.lightness,
-                to: mode.roomTarget,
+                accepts: accepts,
+                from: hosted?.oklch.lightness ?? startL,
+                to: endL,
             )
-        else { return initial }
-        return derive(seeds: withSeed(solvedSeed), variant: variant, contrast: contrast, distinction: distinction, gamut: gamut)
+            return replacing(nearest ?? end)
+        }
+        return try scheme(adjusted).validated()
+    }
+
+    private func validated() throws(ColorError) -> Self {
+        switch verify().min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) {
+            case let worst?: throw ColorError(subject: worst.descriptionSubject, reason: .unsolvedContrast(residual: worst.residual))
+            case nil: self
+        }
     }
 
     public static func mode(for canvas: PerceptualColor) -> SchemeMode {
@@ -491,7 +537,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         let base: ContrastRequirement? =
             verificationContrastRoles.first { pair in pair.key == key }?.requirement
             ?? (verificationLabelGroups.contains { group in group.key == key } ? .text : nil)
-        return base?.promoted(for: contrast.swiftUIContrast)
+        return base?.promoted(for: contrast)
     }
 
     public func separation(role: SchemeRoleKey, ground: SchemeRoleKey) -> Double? {
@@ -515,7 +561,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
             requirement: ContrastRequirement,
             behind: [(layers: [SchemeRoleKey], color: PerceptualColor)],
         ) -> [VerificationFinding] {
-            let checks = requirement.promoted(for: contrast.swiftUIContrast).checks
+            let checks = requirement.promoted(for: contrast).checks
             return product(behind, checks).compactMap { backdrop, check in
                 let measured = abs(color.contrast(against: backdrop.color, algorithm: check.algorithm, view: context.sight.view))
                 return isShort(measured, minimum: check.minimum)
@@ -580,8 +626,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func contrastLadder(for contrast: SchemeContrast) -> [ContrastRequirement] {
-    let swiftUIContrast = contrast.swiftUIContrast
-    return Array(rankedContrastRequirements.map { requirement in requirement.promoted(for: swiftUIContrast) }.uniqued())
+    Array(rankedContrastRequirements.map { requirement in requirement.promoted(for: contrast) }.uniqued())
 }
 
 private func isShort(_ measured: Double, minimum: Double) -> Bool {
@@ -595,24 +640,23 @@ private func roundToPrecision(_ value: Double, digits: Double) -> Double {
     return floor(value * multiplier + 0.5) / multiplier
 }
 
-private func settleSeeds(
+private func resolveSeeds(
     _ seeds: SchemeSeeds,
     variant: SchemeVariant,
     gamut: ColorGamut,
     viewing: (light: ViewingConditions, dark: ViewingConditions)?,
 ) -> (
     tuned: SchemeSeeds,
-    hues: (accent: PerceptualColor, success: PerceptualColor, warning: PerceptualColor, danger: PerceptualColor, info: PerceptualColor),
     lightViewing: ViewingConditions,
     darkViewing: ViewingConditions,
 ) {
     func fit(_ color: PerceptualColor) -> PerceptualColor {
-        color.inGamut(gamut, epsilon: 0) ? color : color.gamutMapped(to: gamut)
+        color.gamutMapped(to: gamut)
     }
     func tuneMode(_ color: PerceptualColor) -> PerceptualColor {
         switch variant {
             case .fidelity: fit(color)
-            case .tonal: fit(color.withOKLCH(hue: { _ in seeds.accent.oklch.hue ?? (color.oklch.hue ?? 0.0) }, in: gamut))
+            case .tonal: color.withOKLCH(hue: { existing in seeds.accent.oklch.hue ?? existing }, in: gamut)
             case .vibrant: fit(color)
             case .monochrome: fit(color.withOKLCH(chroma: { _ in 0.0 }, in: gamut))
         }
@@ -620,14 +664,15 @@ private func settleSeeds(
     func tuneHue(_ color: PerceptualColor) -> PerceptualColor {
         switch variant {
             case .fidelity, .tonal:
-                return fit(color)
+                fit(color)
             case .vibrant:
-                let lch = color.oklch
-                guard let hue = lch.hue else { return fit(color) }
-                let maxChroma = gamut.maximumChroma(lightness: lch.lightness, hueDegrees: hue)
-                return fit(PerceptualColor(oklchLightness: lch.lightness, chroma: maxChroma, hue: hue, alpha: color.alpha))
+                color.oklch.hue.map { hue in
+                    let lightness = color.oklch.lightness
+                    let maxChroma = gamut.maximumChroma(lightness: lightness, hueDegrees: hue)
+                    return fit(PerceptualColor(oklchLightness: lightness, chroma: maxChroma, hue: hue, alpha: color.alpha))
+                } ?? fit(color)
             case .monochrome:
-                return fit(color.withOKLCH(chroma: { _ in 0.0 }, in: gamut))
+                fit(color.withOKLCH(chroma: { _ in 0.0 }, in: gamut))
         }
     }
     let tuned = SchemeSeeds(
@@ -652,18 +697,18 @@ private func settleSeeds(
     }
     let lightViewing = viewing?.light ?? conditions(for: tuned.light)
     let darkViewing = viewing?.dark ?? conditions(for: tuned.dark)
-    return (tuned, (tuned.accent, tuned.success, tuned.warning, tuned.danger, tuned.info), lightViewing, darkViewing)
+    return (tuned, lightViewing, darkViewing)
 }
 
 private func arrangeGrounds(
     canvas: PerceptualColor,
     pole: PerceptualColor,
-    hues: (accent: PerceptualColor, success: PerceptualColor, warning: PerceptualColor, danger: PerceptualColor, info: PerceptualColor),
+    hues: SchemeSeeds,
     contrast: SchemeContrast,
     gamut: ColorGamut,
     distinction: Double,
     viewing: ViewingConditions,
-) -> (grounds: [SchemeRoleKey: PerceptualColor], admissible: Bool) {
+) -> (grounds: [SchemeRoleKey: PerceptualColor], satisfiesConstraints: Bool) {
     let sight = viewing.sight
     let isDarkerPreference = canvas.luminance > pole.luminance
     let extreme = isDarkerPreference ? PerceptualColor(gamut: gamut, linear: .zero) : PerceptualColor(gamut: gamut, linear: .one)
@@ -671,18 +716,12 @@ private func arrangeGrounds(
     let white = PerceptualColor(gamut: gamut, linear: .one)
     let strictest = contrastLadder(for: contrast).last ?? .body
     func keeps(_ ground: PerceptualColor) -> Bool {
-        let washBackdrops = washSpecs.map { spec -> PerceptualColor in
-            let ink: PerceptualColor =
-                switch spec.ink {
-                    case .pole: pole
-                    case .accent: hues.accent
-                    case .danger: hues.danger
-                }
-            return sight.wash(ink, minimumDistance: spec.steps * distinction, over: [ground]).composited(over: ground)
+        let washBackdrops = washSpecs.map { spec in
+            sight.wash(spec.ink.color(pole: pole, hues: hues), minimumDistance: spec.steps * distinction, over: [ground]).composited(over: ground)
         }
         return extreme.meetsMinimum(against: [ground] + washBackdrops, requirement: strictest, view: sight.view)
     }
-    func admissible(_ grounds: [SchemeRoleKey: PerceptualColor]) -> Bool {
+    func satisfiesConstraints(_ grounds: [SchemeRoleKey: PerceptualColor]) -> Bool {
         let ordered = groundOrder.compactMap { key in grounds[key] }
         return ordered.enumerated().allSatisfy { index, ground in
             keeps(ground)
@@ -711,7 +750,7 @@ private func arrangeGrounds(
         )
         return planes.merging(raised) { _, rhs in rhs }
     }
-    if let valid = planeLayouts.first(where: admissible) {
+    if let valid = planeLayouts.first(where: satisfiesConstraints) {
         return (valid, true)
     }
     let anchorLab = sight.seen(canvas).oklab
@@ -748,13 +787,13 @@ private func arrangeGrounds(
             } ?? candidates[0]
         return (state.grounds.merging([key: chosen.color]) { _, rhs in rhs }, state.placed + [chosen])
     }
-    return (scattered.grounds, admissible(scattered.grounds))
+    return (scattered.grounds, satisfiesConstraints(scattered.grounds))
 }
 
 private func deriveRoles(
     canvas: PerceptualColor,
     pole: PerceptualColor,
-    hues: (accent: PerceptualColor, success: PerceptualColor, warning: PerceptualColor, danger: PerceptualColor, info: PerceptualColor),
+    hues: SchemeSeeds,
     lines: (accent: CAMCorrelates, success: CAMCorrelates, warning: CAMCorrelates, danger: CAMCorrelates, info: CAMCorrelates),
     contrast: SchemeContrast,
     gamut: ColorGamut,
@@ -769,20 +808,14 @@ private func deriveRoles(
     let grounds = arrangeGrounds(canvas: canvas, pole: pole, hues: hues, contrast: contrast, gamut: gamut, distinction: distinction, viewing: viewing).grounds
     let groundColors = groundOrder.compactMap { key in grounds[key] }
     let washes = Dictionary(
-        uniqueKeysWithValues: washSpecs.map { spec -> (SchemeRoleKey, PerceptualColor) in
-            let ink: PerceptualColor =
-                switch spec.ink {
-                    case .pole: pole
-                    case .accent: hues.accent
-                    case .danger: hues.danger
-                }
-            return (spec.key, sight.wash(ink, minimumDistance: spec.steps * distinction, over: groundColors))
+        uniqueKeysWithValues: washSpecs.map { spec in
+            (spec.key, sight.wash(spec.ink.color(pole: pole, hues: hues), minimumDistance: spec.steps * distinction, over: groundColors))
         }
     )
     let groundAndWashLayers = grounds.merging(washes) { _, rhs in rhs }
     let behind = buildBackdrops(from: groundAndWashLayers).map(\.color)
     func fit(_ color: PerceptualColor) -> PerceptualColor {
-        color.inGamut(gamut, epsilon: 0) ? color : color.gamutMapped(to: gamut)
+        color.gamutMapped(to: gamut)
     }
     func solve(_ start: PerceptualColor, _ requirement: ContrastRequirement) -> PerceptualColor {
         start.withContrast(against: behind, requirement: requirement, gamut: gamut, prefer: prefer, view: sight.view)
@@ -804,10 +837,9 @@ private func deriveRoles(
             to: extremeJ,
         ) ?? curve(extremeJ)
     }
-    let swiftUIContrast = contrast.swiftUIContrast
-    let textReq = ContrastRequirement.text.promoted(for: swiftUIContrast)
-    let bodyReq = ContrastRequirement.body.promoted(for: swiftUIContrast)
-    let uiReq = ContrastRequirement.ui.promoted(for: swiftUIContrast)
+    let textReq = ContrastRequirement.text.promoted(for: contrast)
+    let bodyReq = ContrastRequirement.body.promoted(for: contrast)
+    let uiReq = ContrastRequirement.ui.promoted(for: contrast)
     func fill(_ rest: PerceptualColor) -> (hover: PerceptualColor, pressed: PerceptualColor, label: PerceptualColor) {
         let candidates: [PerceptualColor] = [canvas, pole]
         let label =
@@ -879,7 +911,7 @@ private func deriveRoles(
         .shadow: shadow,
     ]) { _, rhs in rhs }
     func turn(_ degrees: Double) -> PerceptualColor {
-        hues.accent.withOKLCH(hue: { hue in hue + degrees }, in: gamut)
+        hues.accent.withOKLCH(hue: { existing in existing.map { $0 + degrees } }, in: gamut)
     }
     func arm(_ seed: PerceptualColor) -> [PerceptualColor] {
         let solvedStops = ColorScale.solve(
@@ -963,7 +995,7 @@ private func sampleArcLength(stops: [PerceptualColor], count: Int, gamut: ColorG
         let into = knots[above]
         let span = into.sum - from.sum
         let localRatio = span > 0 ? (target - from.sum) / span : 0.0
-        let raw = sampleT(from.t + (into.t - from.t) * localRatio)
-        return raw.inGamut(gamut, epsilon: 0) ? raw : raw.gamutMapped(to: gamut)
+        let sample = sampleT(from.t + (into.t - from.t) * localRatio)
+        return sample.gamutMapped(to: gamut)
     }
 }

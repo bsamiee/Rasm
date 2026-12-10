@@ -17,7 +17,7 @@ namespace Rasm.Benchmarks.Harness;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record MetalGpuReading(double GpuMilliseconds, double KernelMilliseconds, long Failures, long Samples);
+internal sealed record MetalGpuReading(double GpuMilliseconds, double KernelMilliseconds, long Failures, long Samples);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -38,6 +38,17 @@ public sealed class MetalGpuDiagnoser : IInProcessDiagnoser {
 
     private readonly ConcurrentDictionary<BenchmarkCase, MetalGpuReading> _readings = [];
 
+    // --- [MEASUREMENT]
+
+    private long _expectedCommands;
+
+    internal static long ExpectedCommands => Interlocked.Read(ref Default._expectedCommands);
+
+    public static void ExpectCommandBuffers(int count = 1) {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        Interlocked.Add(ref Default._expectedCommands, count);
+    }
+
     // --- [IDIAGNOSER]
 
     public IEnumerable<string> Ids => [nameof(MetalGpuDiagnoser)];
@@ -57,8 +68,7 @@ public sealed class MetalGpuDiagnoser : IInProcessDiagnoser {
     public IEnumerable<Metric> ProcessResults(DiagnoserResults results) =>
         _readings.TryGetValue(results.BenchmarkCase, out MetalGpuReading? reading)
             ? [
-                new Metric(s_gpuMs, reading.GpuMilliseconds),
-                new Metric(s_kernelMs, reading.KernelMilliseconds),
+                .. reading.Samples > 0L ? new[] { new Metric(s_gpuMs, reading.GpuMilliseconds), new Metric(s_kernelMs, reading.KernelMilliseconds) } : [],
                 new Metric(s_failures, reading.Failures),
             ]
             : [];
@@ -68,17 +78,15 @@ public sealed class MetalGpuDiagnoser : IInProcessDiagnoser {
     public InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) =>
         new(typeof(MetalGpuDiagnoserHandler), MeterName);
 
-    public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults) {
-        if (serializedResults.Split('|') is not [var gpu, var kernel, var failures, var samples])
-            return;
-        if (!double.TryParse(gpu, CultureInfo.InvariantCulture, out double gpuMs)
-            || !double.TryParse(kernel, CultureInfo.InvariantCulture, out double kernelMs)
-            || !long.TryParse(failures, CultureInfo.InvariantCulture, out long failureCount)
-            || !long.TryParse(samples, CultureInfo.InvariantCulture, out long sampleCount)) {
-            return;
-        }
-        _readings[benchmarkCase] = new MetalGpuReading(gpuMs, kernelMs, failureCount, sampleCount);
-    }
+    public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults) =>
+        _readings[benchmarkCase] = serializedResults.Split('|') switch {
+            [var gpu, var kernel, var failures, var samples] => new MetalGpuReading(
+                double.Parse(gpu, CultureInfo.InvariantCulture),
+                double.Parse(kernel, CultureInfo.InvariantCulture),
+                long.Parse(failures, CultureInfo.InvariantCulture),
+                long.Parse(samples, CultureInfo.InvariantCulture)),
+            _ => throw new InvalidDataException("Invalid Metal GPU diagnoser result."),
+        };
 
     private sealed class MetalMetricDescriptor(string id, string displayName, string legend, string numberFormat, UnitType unitType, string unitLabel, int priority) : IMetricDescriptor {
         public string Id => id;
@@ -94,6 +102,7 @@ public sealed class MetalGpuDiagnoser : IInProcessDiagnoser {
 }
 
 public sealed class MetalGpuDiagnoserHandler : IInProcessDiagnoserHandler, IDisposable {
+    private static readonly TimeSpan s_completionTimeout = TimeSpan.FromSeconds(30);
     private readonly Lock _gate = new();
     private MeterListener? _listener;
     private string _meterName = MetalGpuDiagnoser.MeterName;
@@ -103,6 +112,9 @@ public sealed class MetalGpuDiagnoserHandler : IInProcessDiagnoserHandler, IDisp
     private long _gpuSamples;
     private long _kernelSamples;
     private long _failures;
+    private long _before;
+    private long _expected;
+    private TaskCompletionSource? _drained;
 
     public void Initialize(string? serializedConfig) {
         _meterName = serializedConfig is { Length: > 0 } configured ? configured : MetalGpuDiagnoser.MeterName;
@@ -113,36 +125,61 @@ public sealed class MetalGpuDiagnoserHandler : IInProcessDiagnoserHandler, IDisp
             },
         };
         listener.SetMeasurementEventCallback<double>(OnDuration);
-        listener.SetMeasurementEventCallback<long>(OnFailure);
+        listener.SetMeasurementEventCallback<long>(OnCount);
         listener.Start();
         _listener = listener;
     }
 
-    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) {
+    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) =>
+        signal switch {
+            BenchmarkSignal.BeforeActualRun => ResetAndStartAsync(),
+            BenchmarkSignal.AfterActualRun => StopRecordingAsync(cancellationToken),
+            BenchmarkSignal.AfterEngine => CloseListenerAsync(),
+            BenchmarkSignal.BeforeEngine or BenchmarkSignal.BeforeExtraIteration or BenchmarkSignal.AfterExtraIteration or BenchmarkSignal.SeparateLogic => default,
+        };
+
+    private ValueTask ResetAndStartAsync() {
         lock (_gate) {
-            _ = signal switch {
-                BenchmarkSignal.BeforeActualRun => ResetAndStart(),
-                BenchmarkSignal.AfterActualRun => StopRecording(),
-                BenchmarkSignal.AfterEngine => CloseListener(),
-                BenchmarkSignal.BeforeEngine or BenchmarkSignal.BeforeExtraIteration or BenchmarkSignal.AfterExtraIteration or BenchmarkSignal.SeparateLogic => unit,
-            };
+            (_gpuSeconds, _kernelSeconds, _gpuSamples, _kernelSamples, _failures, _recording) = (0d, 0d, 0L, 0L, 0L, true);
+            _before = MetalGpuDiagnoser.ExpectedCommands;
+            _expected = 0L;
+            _drained = null;
         }
         return default;
     }
 
-    private Unit ResetAndStart() {
-        (_gpuSeconds, _kernelSeconds, _gpuSamples, _kernelSamples, _failures, _recording) = (0d, 0d, 0L, 0L, 0L, true);
-        return unit;
+    private async ValueTask StopRecordingAsync(CancellationToken cancellationToken) {
+        Task pending;
+        lock (_gate) {
+            _expected = MetalGpuDiagnoser.ExpectedCommands - _before;
+            if (_expected <= 0L) {
+                _recording = false;
+                throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Metal profile recorded no expected command buffers for the actual run ({_gpuSamples} GPU durations and {_kernelSamples} kernel durations)."));
+            }
+            pending = _gpuSamples >= _expected && _kernelSamples >= _expected
+                ? Task.CompletedTask
+                : (_drained = new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        }
+        try {
+            await pending.WaitAsync(s_completionTimeout, TimeProvider.System, cancellationToken).ConfigureAwait(false);
+        } catch (TimeoutException error) {
+            lock (_gate)
+                throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Metal completion barrier timed out with {_gpuSamples} GPU durations and {_kernelSamples} kernel durations for {_expected} expected command buffers."), error);
+        } finally {
+            lock (_gate) {
+                _recording = false;
+                _drained = null;
+            }
+        }
+        lock (_gate) {
+            if (_gpuSamples != _expected || _kernelSamples != _expected || _failures is not 0L)
+                throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Metal telemetry recorded {_gpuSamples} GPU durations, {_kernelSamples} kernel durations, and {_failures} failures for {_expected} expected command buffers."));
+        }
     }
 
-    private Unit StopRecording() {
-        _recording = false;
-        return unit;
-    }
-
-    private Unit CloseListener() {
+    private ValueTask CloseListenerAsync() {
         Dispose();
-        return unit;
+        return default;
     }
 
     public string SerializeResults() {
@@ -167,12 +204,14 @@ public sealed class MetalGpuDiagnoserHandler : IInProcessDiagnoserHandler, IDisp
                 MetalGpuDiagnoser.KernelDurationInstrument => (_gpuSeconds, _gpuSamples, _kernelSeconds + measurement, _kernelSamples + 1L),
                 _ => (_gpuSeconds, _gpuSamples, _kernelSeconds, _kernelSamples),
             };
+            if (_drained is { } drained && _gpuSamples >= _expected && _kernelSamples >= _expected)
+                _ = drained.TrySetResult();
         }
     }
 
-    private void OnFailure(Instrument instrument, long measurement, ReadOnlySpan<KeyValuePair<string, object?>> tags, object? state) {
+    private void OnCount(Instrument instrument, long measurement, ReadOnlySpan<KeyValuePair<string, object?>> tags, object? state) {
         lock (_gate) {
-            if (_recording && string.Equals(instrument.Name, MetalGpuDiagnoser.GpuFailuresInstrument, StringComparison.Ordinal))
+            if (_recording && instrument.Name is MetalGpuDiagnoser.GpuFailuresInstrument)
                 _failures += measurement;
         }
     }

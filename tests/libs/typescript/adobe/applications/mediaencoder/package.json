@@ -11,6 +11,8 @@
         "@effect/vitest": "catalog:",
         "@rasm/mediaencoder": "workspace:*",
         "@rasm/object-model": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

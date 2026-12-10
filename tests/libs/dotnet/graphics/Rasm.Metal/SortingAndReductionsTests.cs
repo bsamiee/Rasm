@@ -68,12 +68,11 @@ public sealed class SortingAndReductionsTests {
         Assert.AreEqual(6f, inclY.View.Span[1, 0].X, 1e-4f);
 
         PixelFrame scores = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.NormalScores()), extent).Run();
-        float sum = 0f;
-        foreach (Vector4 p in MemoryMarshal.Cast<float, Vector4>(scores.Block)) {
-            Assert.IsTrue(float.IsFinite(p.X));
-            sum += p.X;
-        }
-        Assert.AreEqual(0f, sum, 1e-3f);
+        Vector4[] scorePixels = MemoryMarshal.Cast<float, Vector4>(scores.Block).ToArray();
+        toSeq(scorePixels).Iter(static p => Assert.IsTrue(float.IsFinite(p.X)));
+        Assert.AreEqual(0f, scorePixels.Sum(static p => p.X), 1e-3f);
+        Assert.IsLessThan(scorePixels[^1].X, scorePixels[0].X);
+        Assert.IsGreaterThan(0.5f, scorePixels[^1].X);
     }
 
     // --- [RANK_INDEX_AND_QUANTILES]
@@ -105,19 +104,19 @@ public sealed class SortingAndReductionsTests {
         Assert.IsNotNull(raw);
         using MPSCommandBuffer command = new(raw);
         MPSGraphTensorData[] results = exec.Encode(command, [], [outputData], executionDescriptor: null);
-        command.Commit();
-        command.WaitUntilCompleted();
-        Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
-        foreach (MPSGraphTensorData data in results)
-            data.Dispose();
+        try {
+            command.Commit();
+            command.WaitUntilCompleted();
+            Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
+        } finally {
+            toSeq(results).Iter(static data => data.Dispose());
+        }
 
         Vector4[] rows = MetalTests.Read(outputTexture, strip);
         int[] nonNearestIndices = [.. rows.Select(static r => (int)r.X)];
         int[] nearestIndices = [.. rows.Select(static r => (int)r.Y)];
-        foreach (int idx in nonNearestIndices)
-            Assert.IsTrue(idx is >= 0 and < 10, $"RankIndex(nearestRank: false) returned out-of-bounds index {idx} for total=10");
-        foreach (int idx in nearestIndices)
-            Assert.IsTrue(idx is >= 0 and < 10, $"RankIndex(nearestRank: true) returned out-of-bounds index {idx} for total=10");
+        toSeq(nonNearestIndices).Iter(static idx => Assert.IsTrue(idx is >= 0 and < 10, $"RankIndex(nearestRank: false) returned out-of-bounds index {idx} for total=10"));
+        toSeq(nearestIndices).Iter(static idx => Assert.IsTrue(idx is >= 0 and < 10, $"RankIndex(nearestRank: true) returned out-of-bounds index {idx} for total=10"));
         Assert.AreEqual(0, nonNearestIndices[0]);
         Assert.AreEqual(9, nonNearestIndices[4]);
         Assert.AreEqual(0, nearestIndices[0]);

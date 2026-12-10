@@ -1,7 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
-internal import Foundation
-public import SwiftUI
+public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,14 +17,14 @@ public enum GradientGeometry: Codable, Hashable, Sendable {
     case linear(angleDegrees: Double)
     case radial(center: CGPoint, startRadiusRatio: Double, endRadiusRatio: Double)
     case angular(center: CGPoint, angleDegrees: Double)
-    case mesh(rows: Int, columns: Int, points: [MeshStop])
+    case mesh(MeshGrid)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct MeshStop: Codable, Hashable, Sendable {
-    public var position: SIMD2<Double>
-    public var color: PerceptualColor
+    public let position: SIMD2<Double>
+    public let color: PerceptualColor
 
     public init(position: SIMD2<Double>, color: PerceptualColor) {
         self.position = SIMD2(
@@ -34,6 +33,50 @@ public struct MeshStop: Codable, Hashable, Sendable {
         )
         self.color = color
     }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            position: values.decode(SIMD2<Double>.self, forKey: .position),
+            color: values.decode(PerceptualColor.self, forKey: .color),
+        )
+    }
+}
+
+public struct MeshGrid: Codable, Hashable, Sendable {
+    public let rows: Int
+    public let columns: Int
+    public let points: [MeshStop]
+
+    public init?(rows: Int, columns: Int, points: [MeshStop]) {
+        let (count, overflow) = rows.multipliedReportingOverflow(by: columns)
+        guard rows >= 2, columns >= 2, !overflow, points.count == count else { return nil }
+        self.rows = rows
+        self.columns = columns
+        self.points = points
+    }
+
+    public static func uniform(rows: Int, columns: Int, color: PerceptualColor) -> Self? {
+        guard rows >= 2, columns >= 2, !rows.multipliedReportingOverflow(by: columns).overflow else { return nil }
+        let points = product(0..<rows, 0..<columns).map { row, column in
+            MeshStop(
+                position: SIMD2(Double(column) / Double(columns - 1), Double(row) / Double(rows - 1)),
+                color: color,
+            )
+        }
+        return Self(rows: rows, columns: columns, points: points)
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let rows = try values.decode(Int.self, forKey: .rows)
+        let columns = try values.decode(Int.self, forKey: .columns)
+        let points = try values.decode([MeshStop].self, forKey: .points)
+        guard let grid = Self(rows: rows, columns: columns, points: points) else {
+            throw DecodingError.dataCorruptedError(forKey: .points, in: values, debugDescription: "Mesh requires at least two rows and columns and one point per grid position.")
+        }
+        self = grid
+    }
 }
 
 public struct ColorGradient: Codable, Hashable, Sendable {
@@ -41,10 +84,8 @@ public struct ColorGradient: Codable, Hashable, Sendable {
 
     public struct Stop: Identifiable, Codable, Hashable, Sendable {
         public let id: UUID
-        public var color: PerceptualColor
-        public var location: Double {
-            didSet { location = Self.normalizedLocation(location) }
-        }
+        public let color: PerceptualColor
+        public let location: Double
 
         public init(color: PerceptualColor, location: Double, id: UUID = UUID()) {
             self.id = id
@@ -59,6 +100,14 @@ public struct ColorGradient: Codable, Hashable, Sendable {
                 location: values.decode(Double.self, forKey: .location),
                 id: values.decode(UUID.self, forKey: .id),
             )
+        }
+
+        public func withColor(_ color: PerceptualColor) -> Self {
+            Self(color: color, location: location, id: id)
+        }
+
+        public func withLocation(_ location: Double) -> Self {
+            Self(color: color, location: location, id: id)
         }
 
         public static func normalizedLocation(_ location: Double) -> Double {
@@ -107,13 +156,12 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         get { stops.first { stop in stop.id == id } }
         set {
             let remaining = stops.filter { stop in stop.id != id }
-            guard let newValue else {
-                stops = remaining
-                return
-            }
-            let updated = Stop(color: newValue.color, location: newValue.location, id: id)
-            let insertion = remaining.partitioningIndex { neighbor in neighbor.location > updated.location }
-            stops = Array(remaining[..<insertion]) + [updated] + Array(remaining[insertion...])
+            stops =
+                newValue.map { value in
+                    let updated = value.id == id ? value : Stop(color: value.color, location: value.location, id: id)
+                    let insertion = remaining.partitioningIndex { neighbor in neighbor.location > updated.location }
+                    return Array(remaining[..<insertion]) + [updated] + Array(remaining[insertion...])
+                } ?? remaining
         }
     }
 
@@ -139,66 +187,15 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         }
         let prefixSpan = first.location
         let suffixSpan = 1.0 - last.location
-        let prefixWeight = prefixSpan > 0 ? (first.color.xyz, first.color.alpha, prefixSpan) : (.zero, 0.0, 0.0)
-        let suffixWeight = suffixSpan > 0 ? (last.color.xyz, last.color.alpha, suffixSpan) : (.zero, 0.0, 0.0)
-        let inner = stops.adjacentPairs().reduce((xyz: prefixWeight.0 * prefixWeight.2, alpha: prefixWeight.1 * prefixWeight.2)) { acc, pair in
+        let inner = stops.adjacentPairs().reduce((xyz: first.color.xyz * prefixSpan, alpha: first.color.alpha * prefixSpan)) { acc, pair in
             let span = pair.1.location - pair.0.location
             guard span > 0 else { return acc }
             let midpoint = interpolate(pair.0.color, pair.1.color, ratio: 0.5)
             return (acc.xyz + midpoint.xyz * span, acc.alpha + midpoint.alpha * span)
         }
-        let totalXYZ = inner.xyz + suffixWeight.0 * suffixWeight.2
-        let totalAlpha = ignoreAlpha ? 1.0 : min(max(inner.alpha + suffixWeight.1 * suffixWeight.2, 0.0), 1.0)
+        let totalXYZ = inner.xyz + last.color.xyz * suffixSpan
+        let totalAlpha = ignoreAlpha ? 1.0 : min(max(inner.alpha + last.color.alpha * suffixSpan, 0.0), 1.0)
         return PerceptualColor(xyz: totalXYZ, alpha: totalAlpha)
-    }
-
-    public func sampledStops(subdivisionsPerSegment: Int = 8) -> [SwiftUI.Gradient.Stop] {
-        sampledColors(subdivisionsPerSegment: subdivisionsPerSegment).map { sample in
-            SwiftUI.Gradient.Stop(color: sample.color.swiftUIColor, location: CGFloat(sample.location))
-        }
-    }
-
-    public func shapeStyle(subdivisionsPerSegment: Int = 8) -> AnyShapeStyle {
-        let swiftUIGradient = SwiftUI.Gradient(stops: sampledStops(subdivisionsPerSegment: subdivisionsPerSegment))
-        switch geometry {
-            case .linear(let angleDegrees):
-                let radians = (90.0 - angleDegrees) * .pi / 180.0
-                let dx = 0.5 * cos(radians)
-                let dy = 0.5 * sin(radians)
-                return AnyShapeStyle(
-                    LinearGradient(
-                        gradient: swiftUIGradient,
-                        startPoint: UnitPoint(x: 0.5 - dx, y: 0.5 + dy),
-                        endPoint: UnitPoint(x: 0.5 + dx, y: 0.5 - dy),
-                    )
-                )
-            case .radial(let center, let startRatio, let endRatio):
-                return AnyShapeStyle(
-                    RadialGradient(
-                        gradient: swiftUIGradient,
-                        center: UnitPoint(x: center.x, y: center.y),
-                        startRadius: CGFloat(max(0.0, startRatio) * 100.0),
-                        endRadius: CGFloat(max(startRatio, endRatio) * 100.0),
-                    )
-                )
-            case .angular(let center, let angleDegrees):
-                return AnyShapeStyle(
-                    AngularGradient(
-                        gradient: swiftUIGradient,
-                        center: UnitPoint(x: center.x, y: center.y),
-                        angle: .degrees(angleDegrees),
-                    )
-                )
-            case .mesh(let rows, let columns, let points):
-                let safeRows = max(1, rows)
-                let safeCols = max(1, columns)
-                guard points.count == safeRows * safeCols else {
-                    return AnyShapeStyle(LinearGradient(gradient: swiftUIGradient, startPoint: .top, endPoint: .bottom))
-                }
-                let positions = points.map { point in SIMD2(Float(point.position.x), Float(point.position.y)) }
-                let colors = points.map(\.color.swiftUIColor)
-                return AnyShapeStyle(MeshGradient(width: safeCols, height: safeRows, points: positions, colors: colors))
-        }
     }
 
     public func cgGradient(in colorSpace: CGColorSpace? = nil, subdivisionsPerSegment: Int = 8) -> CGGradient? {
@@ -213,9 +210,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         return unsafe CGGradient(colorsSpace: space, colors: cgColors, locations: locations)
     }
 
-    // --- [INTERNALS]
-
-    private func sampledColors(subdivisionsPerSegment: Int) -> [(color: PerceptualColor, location: Double)] {
+    public func sampledColors(subdivisionsPerSegment: Int = 8) -> [(color: PerceptualColor, location: Double)] {
         guard let last = stops.last else { return [] }
         guard stops.count > 1 else { return [(last.color, last.location)] }
         let count = max(1, subdivisionsPerSegment)
@@ -228,6 +223,8 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         }
         return body + [(last.color, last.location)]
     }
+
+    // --- [INTERNALS]
 
     private func interpolate(_ lhs: PerceptualColor, _ rhs: PerceptualColor, ratio: Double) -> PerceptualColor {
         switch interpolation {

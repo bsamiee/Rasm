@@ -181,10 +181,10 @@ impl Options {
             S: Subscriber + for<'span> LookupSpan<'span>,
             W: MakeWriter,
         {
-            let lines = file.map(|file| fmt::layer().event_format(json.clone()).with_writer(Arc::clone(file)));
+            let lines = file.map(|file| json.layer(Arc::clone(file)));
             let shown = filter_fn(|metadata| *metadata.level() <= Level::WARN && metadata.name() != PANIC);
             let text = fmt::layer().without_time().with_ansi(AutoStream::choice(&io::stderr()) != ColorChoice::Never).with_writer(stderr.clone());
-            let records = file.is_none().then(|| fmt::layer().event_format(json.clone()).with_writer(stderr));
+            let records = file.is_none().then(|| json.layer(stderr));
             layer::Layer::with_filter(layer::Layer::and_then(layer::Layer::and_then(lines, records), file.map(|_| layer::Layer::with_filter(text, shown))), export::diagnostics())
         }
         fn reported<F>(errors: &NEVec<F>)

@@ -1,7 +1,6 @@
 public import AppKit
-import CoreGraphics
+internal import CoreGraphics
 public import Foundation
-import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -102,11 +101,13 @@ public enum WheelSequence<Position: Equatable> {
     public static var handoffDelay: Duration { .seconds(momentumHandoffDelay) }
 
     public var pendingSnap: Self? {
-        if case .handoff = self { return self }
-        return nil
+        switch self {
+            case .handoff: self
+            case .idle, .direct, .momentum: nil
+        }
     }
 
-    public var unsettledPosition: Position? {
+    public var pendingPosition: Position? {
         switch self {
             case .direct(let position, _), .handoff(let position, _), .momentum(let position): position
             case .idle: nil
@@ -132,22 +133,22 @@ public enum WheelSequence<Position: Equatable> {
         _ sample: WheelSample,
         position: Position,
         advance: (Position) -> Position?,
-        settle: (Position) -> Position,
+        finalize: (Position) -> Position,
     ) -> (sequence: Self, position: Position, consumed: Bool)? {
         let phase = sample.phase
         guard phase.isDisjoint(with: .mayBegin) else { return nil }
         let canStart = sample.isOnAxis && sample.delta != 0
         if phase.isEmpty {
             guard canStart, let next = advance(position) else { return nil }
-            let settled = settle(next)
-            guard settled != position else { return nil }
-            return (.idle, settled, true)
+            let finalPosition = finalize(next)
+            guard finalPosition != position else { return nil }
+            return (.idle, finalPosition, true)
         }
         let cancelled = phase.contains(.cancelled)
         let ended = phase.contains(.ended)
         if sample.startsSequence {
             guard canStart, let next = advance(position) else {
-                return (.idle, unsettledPosition == position ? settle(position) : position, false)
+                return (.idle, pendingPosition == position ? finalize(position) : position, false)
             }
             return (.direct(position: next, timestamp: sample.timestamp), next, true)
         }
@@ -157,7 +158,7 @@ public enum WheelSequence<Position: Equatable> {
             case (false, .direct(let previousPosition, _)):
                 expected = previousPosition
             case (true, .momentum) where sample.begins:
-                return (.idle, unsettledPosition == position ? settle(position) : position, false)
+                return (.idle, pendingPosition == position ? finalize(position) : position, false)
             case (true, .momentum(let previousPosition)):
                 expected = previousPosition
             case (true, .handoff(let previousPosition, let timestamp)),
@@ -169,14 +170,14 @@ public enum WheelSequence<Position: Equatable> {
                 return nil
         }
         let ownsPosition = expected == position
-        if cancelled { return (.idle, ownsPosition ? settle(position) : position, true) }
+        if cancelled { return (.idle, ownsPosition ? finalize(position) : position, true) }
         let next = ownsPosition && sample.delta != 0 ? advance(position) ?? position : position
         let continued = ownsPosition ? next : nil
         return switch (sample.isMomentum, ended) {
             case (false, false): (.direct(position: continued, timestamp: sample.timestamp), next, true)
             case (false, true): (.handoff(position: continued, timestamp: sample.timestamp), next, true)
             case (true, false): (.momentum(position: continued), next, true)
-            case (true, true): (.idle, ownsPosition ? settle(next) : position, true)
+            case (true, true): (.idle, ownsPosition ? finalize(next) : position, true)
         }
     }
 }
@@ -184,41 +185,50 @@ public enum WheelSequence<Position: Equatable> {
 extension WheelSequence: Equatable {}
 extension WheelSequence: Sendable where Position: Sendable {}
 
-public struct UnboundedScrollPosition: Equatable, Sendable {
-    public private(set) var page: Int
-    public private(set) var fraction: CGFloat = 0
-
-    public init(page: Int = 0) {
-        self.page = page
-    }
-
-    public mutating func advance(by pages: CGFloat) {
-        guard pages.isFinite, pages != 0 else { return }
-        let displaced = fraction + pages
-        let lower = displaced.rounded(.down)
-        let remainder = displaced - lower
-        let nearest = lower + (remainder > 0.5 || (remainder == 0.5 && pages > 0) ? 1 : 0)
-        guard let increment = Int(exactly: nearest) else { return }
-        let (next, overflow) = page.addingReportingOverflow(increment)
-        guard !overflow else { return }
-        page = next
-        fraction = displaced - CGFloat(increment)
-    }
-
-    public mutating func snap() {
-        fraction = 0
-    }
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor
 public final class WheelReceiver: NSView {
-    public var onScroll: (@MainActor (NSEvent) -> Bool)?
+    public var onScroll: (@MainActor (NSEvent) -> Bool)? {
+        didSet { reconcileMonitor() }
+    }
 
-    public override func scrollWheel(with event: NSEvent) {
-        if onScroll?(event) != true {
-            super.scrollWheel(with: event)
+    private var monitor: Any?
+
+    isolated deinit {
+        removeMonitor()
+    }
+
+    public override func hitTest(_: NSPoint) -> NSView? { nil }
+
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== (unsafe window) { removeMonitor() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        reconcileMonitor()
+    }
+
+    private func reconcileMonitor() {
+        guard unsafe window != nil, onScroll != nil else {
+            removeMonitor()
+            return
+        }
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, let window = unsafe window,
+                event.window === window, !isHiddenOrHasHiddenAncestor,
+                bounds.intersection(visibleRect).contains(convert(event.locationInWindow, from: nil))
+            else { return event }
+            return onScroll?(event) == true ? nil : event
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor = monitor.take() {
+            NSEvent.removeMonitor(monitor)
         }
     }
 }
@@ -254,245 +264,5 @@ public struct WheelInput: NSViewRepresentable {
 
     public static func dismantleNSView(_ view: WheelReceiver, coordinator _: Void) {
         view.onScroll = nil
-    }
-}
-
-public struct UnboundedScrollInput: View {
-    // --- [CONFIGURATION]
-
-    private enum PointerDragState {
-        case rejected
-        case tracking(distance: CGFloat, expected: UnboundedScrollPosition)
-        case awaitingSettlement(UnboundedScrollPosition)
-    }
-
-    private let axis: Axis
-    private let pageLength: CGFloat
-    private let snapping: Bool
-    private let allowsPointerDrag: Bool
-    private let label: Text
-    @Binding private var position: UnboundedScrollPosition
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.layoutDirection) private var direction
-    @State private var pointerDrag: PointerDragState?
-    @State private var wheelSequence = WheelSequence<UnboundedScrollPosition>.idle
-
-    public init?(
-        _ position: Binding<UnboundedScrollPosition>,
-        pageLength: CGFloat,
-        label: Text,
-        axis: Axis = .horizontal,
-        snapping: Bool = true,
-        allowsPointerDrag: Bool = true,
-    ) {
-        guard pageLength.isFinite, pageLength > 0 else { return nil }
-        _position = position
-        self.axis = axis
-        self.pageLength = pageLength
-        self.label = label
-        self.snapping = snapping
-        self.allowsPointerDrag = allowsPointerDrag
-    }
-
-    private var sign: CGFloat {
-        axis == .horizontal && direction == .rightToLeft ? -1 : 1
-    }
-
-    private var acceptsPointerDrag: Bool {
-        allowsPointerDrag && isEnabled
-    }
-
-    private var isTrackingPointer: Bool {
-        switch pointerDrag {
-            case .tracking, .awaitingSettlement: true
-            case .rejected, nil: false
-        }
-    }
-
-    // --- [PRESENTATION]
-
-    public var body: some View {
-        let back: KeyEquivalent = axis == .horizontal ? .leftArrow : .upArrow
-        let forward: KeyEquivalent = axis == .horizontal ? .rightArrow : .downArrow
-        let handoffTimestamp: TimeInterval? = if case .handoff(_, let timestamp) = wheelSequence { timestamp } else { nil }
-        let dragAxis: Drag.AxisLock = axis == .horizontal ? .horizontal : .vertical
-
-        WheelInput(onScroll: receiveScroll)
-            .pointerDrag(
-                Drag.Configuration(minimumDistance: 0, axisLock: dragAxis, isCancellableByScrollGesture: true, cancelsOnEscape: true),
-                isEnabled: acceptsPointerDrag,
-                onTransition: handleDragTransition,
-            )
-            .task(id: handoffTimestamp) {
-                guard let handoffTimestamp else { return }
-                do {
-                    try await Task.sleep(for: WheelSequence<UnboundedScrollPosition>.handoffDelay)
-                } catch {
-                    return
-                }
-                guard !Task.isCancelled, case .handoff(let releasedPosition, let timestamp) = wheelSequence, timestamp == handoffTimestamp else {
-                    return
-                }
-                wheelSequence = .idle
-                if let releasedPosition { settleIfCurrent(releasedPosition) }
-            }
-            .onChange(of: isEnabled) { _, enabled in
-                if !enabled { finishInput() }
-            }
-            .onChange(of: acceptsPointerDrag) { _, enabled in
-                if !enabled { finishPointerDrag() }
-            }
-            .onDisappear(perform: finishInput)
-            .allowsHitTesting(isEnabled)
-            .focusable(isEnabled, interactions: .activate)
-            .onKeyPress(keys: [back, forward]) { press in
-                guard isEnabled, !isTrackingPointer, press.modifiers.isDisjoint(with: [.control, .command, .option, .shift]) else {
-                    return .ignored
-                }
-                return step((press.key == back ? -1 : 1) * sign) ? .handled : .ignored
-            }
-            .accessibilityElement()
-            .accessibilityLabel(label)
-            .accessibilityValue(Text(position.page, format: .number))
-            .accessibilityAdjustableAction { adjustment in
-                guard isEnabled, !isTrackingPointer else { return }
-                switch adjustment {
-                    case .increment: _ = step(1)
-                    case .decrement: _ = step(-1)
-                    @unknown default: break
-                }
-            }
-    }
-
-    // --- [POINTER_DRAG]
-
-    private func handleDragTransition(_ transition: Drag.Transition) {
-        switch (transition.phase, transition.sample) {
-            case (.active, let sample?):
-                applyDrag(translation: sample.translation, ended: false)
-            case (.ended, let sample?):
-                applyDrag(translation: sample.translation, ended: true)
-            case (.cancelled, _):
-                finishPointerDrag()
-            default:
-                break
-        }
-    }
-
-    private func applyDrag(translation: CGSize, ended: Bool) {
-        guard acceptsPointerDrag else { return }
-        let (distance, across) = axis == .horizontal ? (translation.width, translation.height) : (translation.height, translation.width)
-        let current = position
-        let hadPosition = isTrackingPointer
-        let previousDistance: CGFloat
-        switch pointerDrag {
-            case nil where abs(distance) >= abs(across):
-                previousDistance = 0
-            case .tracking(let previous, let expected) where expected == current:
-                previousDistance = previous
-            case .awaitingSettlement(let expected) where expected == current:
-                if ended { finishPointerDrag() }
-                return
-            default:
-                pointerDrag = ended ? nil : .rejected
-                return
-        }
-
-        var next = current
-        next.advance(by: sign * (previousDistance - distance) / pageLength)
-        if ended { pointerDrag = nil }
-        guard next != current || hadPosition else { return }
-        let proposed = ended ? settled(next) : next
-        if proposed != current { position = proposed }
-        let applied = position
-        guard applied == proposed else {
-            let ownsPosition = hadPosition && applied == current
-            switch (ended, ownsPosition) {
-                case (false, true):
-                    pointerDrag = .awaitingSettlement(current)
-                case (false, false):
-                    pointerDrag = .rejected
-                case (true, true) where settled(current) != proposed:
-                    commit(settled(current))
-                case (true, true), (true, false):
-                    break
-            }
-            return
-        }
-        if proposed != current { wheelSequence = wheelSequence.withoutPosition }
-        if !ended { pointerDrag = .tracking(distance: distance, expected: proposed) }
-    }
-
-    private func finishPointerDrag() {
-        switch pointerDrag.take() {
-            case .tracking(_, let expected), .awaitingSettlement(let expected): settleIfCurrent(expected)
-            case .rejected, nil: break
-        }
-    }
-
-    // --- [SCROLL_WHEEL]
-
-    private func finishInput() {
-        finishPointerDrag()
-        let unsettled = wheelSequence.unsettledPosition
-        wheelSequence = .idle
-        if let unsettled { settleIfCurrent(unsettled) }
-    }
-
-    private func receiveScroll(_ event: NSEvent) -> Bool {
-        guard isEnabled, let sample = WheelSample(event, axis: axis) else { return false }
-        let pages = sign * (sample.isPrecise ? -sample.delta / pageLength : -sample.delta)
-        let current = position
-        guard
-            let next = wheelSequence.receiving(
-                sample,
-                position: current,
-                advance: { currentPos in
-                    guard !isTrackingPointer else { return nil }
-                    var updated = currentPos
-                    updated.advance(by: pages)
-                    return updated != currentPos ? updated : nil
-                },
-                settle: settled,
-            )
-        else { return false }
-        if next.position != current {
-            let committed = commit(next.position)
-            if position != next.position {
-                wheelSequence = next.sequence.rejectingWrite(for: sample, committed: committed)
-                return next.consumed && (!sample.startsSequence || committed)
-            }
-        }
-        if wheelSequence != next.sequence { wheelSequence = next.sequence }
-        return next.consumed
-    }
-
-    // --- [POSITION]
-
-    private func settled(_ current: UnboundedScrollPosition) -> UnboundedScrollPosition {
-        var next = current
-        if snapping { next.snap() }
-        return next
-    }
-
-    private func settleIfCurrent(_ expected: UnboundedScrollPosition) {
-        if position == expected { commit(settled(expected)) }
-    }
-
-    @discardableResult
-    private func commit(_ next: UnboundedScrollPosition) -> Bool {
-        let current = position
-        guard next != current else { return false }
-        position = next
-        return position != current
-    }
-
-    private func step(_ pages: CGFloat) -> Bool {
-        var next = position
-        next.snap()
-        next.advance(by: pages)
-        guard commit(next) else { return false }
-        wheelSequence = wheelSequence.withoutPosition
-        return true
     }
 }

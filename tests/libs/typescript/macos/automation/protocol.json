@@ -472,24 +472,6 @@
     "chunks": {
         "ndjson": "{\"jsonrpc\":\"2.0\",\"id\":\"sub-1\",\"chunk\":true,\"result\":[{\"_tag\":\"session\",\"read\":{\"onConsole\":true,\"locked\":false,\"asleep\":false,\"secureInput\":false}},{\"_tag\":\"instances\",\"read\":[]}]}\n"
     },
-    "truncatedCause": {
-        "total": 65,
-        "retained": 64,
-        "envelope": {
-            "jsonrpc": "2.0",
-            "id": "cause-65",
-            "error": {
-                "_tag": "Cause",
-                "code": 0,
-                "message": "batch failed",
-                "causesTruncated": true,
-                "data": [
-                    { "_tag": "Fail", "error": { "_tag": "AutomationError", "subject": "batch", "reason": "absent", "values": [], "message": "batch absent" } },
-                    { "_tag": "Fail", "error": { "_tag": "AutomationError", "subject": "item 1", "reason": "refused", "values": [], "message": "item 1 refused" } }
-                ]
-            }
-        }
-    },
     "errors": {
         "actionable": [
             { "_tag": "AutomationError", "subject": "app", "reason": "alreadyRunning", "values": [], "message": "app already running" },

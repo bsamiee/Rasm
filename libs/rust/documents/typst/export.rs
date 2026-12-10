@@ -145,11 +145,14 @@ pub fn html(world: &dyn DiagnosticWorld, document: &HtmlDocument, options: &Html
 
 #[must_use]
 pub fn bundle(world: &dyn DiagnosticWorld, bundle: &Bundle, options: &BundleOptions, budget: Option<NonZero<u64>>) -> Validated<VirtualFs, TypesetError> {
-    let pixels = bundle.files.iter().filter_map(|(path, file)| match file {
-        BundleFile::Document(BundleDocument::Paged(document, PagedExtras { format: PagedFormat::Png, .. })) =>
-            document.pages().first().map(|page| pixel_count(path, NonZero::<usize>::MIN, page, &options.png)),
-        BundleFile::Document(BundleDocument::Paged(_, PagedExtras { format: PagedFormat::Pdf | PagedFormat::Svg, .. }) | BundleDocument::Html(_)) | BundleFile::Asset(_) => None,
-    });
+    let pixels = bundle
+        .files
+        .iter()
+        .filter_map(|(path, file)| match file {
+            BundleFile::Document(BundleDocument::Paged(document, PagedExtras { format: PagedFormat::Png, .. })) => Some((path, document)),
+            BundleFile::Document(BundleDocument::Paged(_, PagedExtras { format: PagedFormat::Pdf | PagedFormat::Svg, .. }) | BundleDocument::Html(_)) | BundleFile::Asset(_) => None,
+        })
+        .flat_map(|(path, document)| document.pages().iter().enumerate().map(move |(index, page)| pixel_count(path, NonZero::<usize>::MIN.saturating_add(index), page, &options.png)));
     within_budget(world.main().get().vpath(), pixels, budget)
         .ok()
         .map_or_else(Validated::Fail, |()| typst_bundle::export(bundle, options).map_err(|diagnostics| typst_error(world, &diagnostics)).into())

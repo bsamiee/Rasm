@@ -190,9 +190,9 @@ Benchmarks run locally with caching and parallelism disabled (`nx bench <project
 
 | [INDEX] | [SUITE]                | [NX_COMMAND]                       | [ARTIFACTS]                                            |
 | :-----: | :--------------------- | :--------------------------------- | :----------------------------------------------------- |
-|  [01]   | Image comparison       | `nx bench rasm-imaging-tests`      | `.artifacts/pytest-benchmark/rasm-imaging-tests/`      |
+|  [01]   | Image comparison       | `nx bench rasm-imaging-bench`      | `.artifacts/pytest-benchmark/rasm-imaging-bench/`      |
 |  [02]   | OpenEXR decoding       | `nx bench Rasm.Imaging.Benchmarks` | `$ARTIFACTS_DIR/dotnet/bench/Rasm.Imaging.Benchmarks/` |
-|  [03]   | Blender Darkroom queue | `nx bench rasm-darkroom-tests`     | `.artifacts/blender/rasm-darkroom-tests/bench/`        |
+|  [03]   | Blender Darkroom queue | `nx bench rasm-darkroom-bench`     | `.artifacts/bench/blender/rasm-darkroom-bench/bench/`  |
 |  [04]   | Vitest benchmarks      | `nx bench <project>`               | Console report (`*.bench.*` projects)                  |
 
 BenchmarkDotNet builds Release and writes per-class JSON reports (`--join` merges summaries, `--artifacts` sets output dir, compared via ResultsComparer):
@@ -201,7 +201,7 @@ BenchmarkDotNet builds Release and writes per-class JSON reports (`--join` merge
 nx bench Rasm.Imaging.Benchmarks -- --filter '*' --join --artifacts "$ARTIFACTS_DIR/dotnet/bench/exr-baseline"
 ```
 
-Blender benchmarks write `bench_queue/benchmark.json` under `BLENDER_TEST_ARTIFACTS` (default `.artifacts/blender`).
+Blender benchmarks write `benchmark.json` into their configured host artifact directory.
 
 ## [07]-[DELIVERY]
 

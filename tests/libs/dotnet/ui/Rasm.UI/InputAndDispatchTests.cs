@@ -21,14 +21,11 @@ public sealed class InputAndDispatchTests {
     public void ShortcutSpelledFormatsModifiersAndKeyNamesForCurrentPlatform() {
         Shortcut enter = new(ConsoleKey.Enter, new KeyModifiers(Primary: true, Alternate: true, Shift: true));
         Shortcut letter = new(ConsoleKey.K, KeyModifiers.Empty with { Primary = true });
-        if (OperatingSystem.IsMacOS()) {
-            Assert.Equal("⌥⇧⌘↩", enter.Spelled, StringComparer.Ordinal);
-            Assert.Equal("⌘K", letter.Spelled, StringComparer.Ordinal);
-        }
-        else {
-            Assert.Equal("Ctrl+Alt+Shift+Enter", enter.Spelled, StringComparer.Ordinal);
-            Assert.Equal("Ctrl+K", letter.Spelled, StringComparer.Ordinal);
-        }
+        (string expectedEnter, string expectedLetter) = OperatingSystem.IsMacOS()
+            ? ("⌥⇧⌘↩", "⌘K")
+            : ("Ctrl+Alt+Shift+Enter", "Ctrl+K");
+        Assert.Equal(expectedEnter, enter.Spelled, StringComparer.Ordinal);
+        Assert.Equal(expectedLetter, letter.Spelled, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -122,19 +119,16 @@ public sealed class InputAndDispatchTests {
         Track track3 = moved2.Track.IfNone(static () => throw new InvalidOperationException());
 
         Seq<IO<Unit>> committed = track3.Released(new Gesture.Press(new SKPoint(0f, 0f), Some(new SKPoint(8f, 0f)), 1) { Ended = true });
-        foreach (IO<Unit> effect in moved1.Effects + moved2.Effects + committed)
-            await effect.RunAsync(TestContext.Current.CancellationToken);
+        await RunEffectsAsync(moved1.Effects + moved2.Effects + committed);
 
         Assert.Equal([Edit.Of(EditPhase.Begin, 15), Edit.Of(EditPhase.Preview, 18), Edit.Of(EditPhase.Commit, 18)], log.Value);
 
         log.Swap(static _ => []);
-        foreach (IO<Unit> effect in track3.Released(new Gesture.Press(new SKPoint(0f, 0f), Some(new SKPoint(0f, 0f)), 1) { Ended = true }))
-            await effect.RunAsync(TestContext.Current.CancellationToken);
+        await RunEffectsAsync(track3.Released(new Gesture.Press(new SKPoint(0f, 0f), Some(new SKPoint(0f, 0f)), 1) { Ended = true }));
         Assert.Equal([Edit.Cancel<int>()], log.Value);
 
         log.Swap(static _ => []);
-        foreach (IO<Unit> effect in track3.Cancelled())
-            await effect.RunAsync(TestContext.Current.CancellationToken);
+        await RunEffectsAsync(track3.Cancelled());
         Assert.Equal([Edit.Cancel<int>()], log.Value);
     }
 
@@ -171,25 +165,19 @@ public sealed class InputAndDispatchTests {
         Assert.Equal(Some("right-aligned"), Routing.Toward(zeroOrigin, candidates, new Bearing(PhysicalAxis.Horizontal, 1, Granularity.Step)));
     }
 
-    [Theory]
-    [InlineData(0.0f, false, "Before")]
-    [InlineData(0.49f, false, "Before")]
-    [InlineData(0.50f, false, "After")]
-    [InlineData(1.0f, false, "After")]
-    [InlineData(0.0f, true, "Before")]
-    [InlineData(0.32f, true, "Before")]
-    [InlineData(0.50f, true, "Inside")]
-    [InlineData(0.68f, true, "After")]
-    [InlineData(1.0f, true, "After")]
-    public void PlacementAtSplitsUnitIntervalIntoTwoOrThreeBands(float value, bool nests, string expectedName) {
-        Placement actual = Placement.At(Fraction.Validated(value).ThrowIfFail(), nests);
-        Placement expected = expectedName switch {
-            "Before" => Placement.Before,
-            "Inside" => Placement.Inside,
-            _ => Placement.After,
-        };
-        Assert.Equal(expected, actual);
-    }
+    [Fact]
+    public void PlacementAtSplitsUnitIntervalIntoTwoOrThreeBands() =>
+        Assert.All(Seq<(float Value, bool Nests, Placement Expected)>(
+            (0.0f, false, Placement.Before),
+            (0.49f, false, Placement.Before),
+            (0.50f, false, Placement.After),
+            (1.0f, false, Placement.After),
+            (0.0f, true, Placement.Before),
+            (0.32f, true, Placement.Before),
+            (0.50f, true, Placement.Inside),
+            (0.68f, true, Placement.After),
+            (1.0f, true, Placement.After)),
+            static row => Assert.Equal(row.Expected, Placement.At(Fraction.Validated(row.Value).ThrowIfFail(), row.Nests)));
 
     // --- [DISPATCH_END_TO_END]
 
@@ -230,19 +218,16 @@ public sealed class InputAndDispatchTests {
 
         Mount down = mounted.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 15f))), 1), Duration.FromMilliseconds(10));
         Mount upOutside = down.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Commit, new PointerSample(new SKPoint(250f, 200f))), 1), Duration.FromMilliseconds(20));
-        foreach (IO<Unit> effect in upOutside.Output.Effects.IfNone([]))
-            await effect.RunAsync(TestContext.Current.CancellationToken);
+        await RunEffectsAsync(upOutside.Output.Effects.IfNone([]));
         Assert.Equal(0, clicks.Value);
 
         Mount down2 = upOutside.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 15f))), 1), Duration.FromMilliseconds(30));
         Mount upInside = down2.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Commit, new PointerSample(new SKPoint(20f, 15f))), 1), Duration.FromMilliseconds(40));
-        foreach (IO<Unit> effect in upInside.Output.Effects.IfNone([]))
-            await effect.RunAsync(TestContext.Current.CancellationToken);
+        await RunEffectsAsync(upInside.Output.Effects.IfNone([]));
         Assert.Equal(1, clicks.Value);
 
         Mount afterDrop = upInside.Receive(new InputEvent.Drop(new SKPoint(20f, 50f), Edit.Of(EditPhase.Commit, (Transfer)new Transfer.Text("hello"))), Duration.FromMilliseconds(50));
-        foreach (IO<Unit> effect in afterDrop.Output.Effects.IfNone([]))
-            await effect.RunAsync(TestContext.Current.CancellationToken);
+        await RunEffectsAsync(afterDrop.Output.Effects.IfNone([]));
         Assert.Equal(Some(("hello", Placement.Inside)), dropped.Value);
 
         Mount focusedPlot = afterDrop.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 100f))), 1), Duration.FromMilliseconds(60))
@@ -260,8 +245,10 @@ public sealed class InputAndDispatchTests {
         ]);
         Mount modalMounted = Mount.Create(CoreStateTests.DefaultHost(size: new SKSize(300f, 240f)), StyleSheet.Empty, withModal, shaping).ThrowIfFail();
         Mount cancelled = modalMounted.Receive(new InputEvent.Perform(Act.Cancel, new Input.Target.Focused()), Duration.FromMilliseconds(90));
-        foreach (IO<Unit> effect in cancelled.Output.Effects.IfNone([]))
-            await effect.RunAsync(TestContext.Current.CancellationToken);
+        await RunEffectsAsync(cancelled.Output.Effects.IfNone([]));
         Assert.Equal(1, dismissed.Value);
     }
+
+    private static async Task RunEffectsAsync(Seq<IO<Unit>> effects) =>
+        _ = await effects.TraverseM(identity).As().RunAsync(TestContext.Current.CancellationToken);
 }

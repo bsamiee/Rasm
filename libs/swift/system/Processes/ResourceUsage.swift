@@ -1,5 +1,5 @@
 package import Darwin
-import Foundation
+internal import Foundation
 package import System
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -39,7 +39,8 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
 
         package func encode(to encoder: any Encoder) throws {
             var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode([.cause: cause, .duration: duration / .milliseconds(1)])
+            try fields.encode(cause, forKey: .cause)
+            try fields.encode(duration / .milliseconds(1), forKey: .duration)
             try ResourceUsage.encode(counters: self, into: &fields)
             try fields.encode(end, forKey: .end)
         }
@@ -90,10 +91,53 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
     package var lifetime: Interval { Interval(start: nil, end: self) }
 
     package static func == (left: Self, right: Self) -> Bool {
-        func same<Value: BitwiseCopyable>(_ value: (Self) -> Value) -> Bool {
-            withUnsafeBytes(of: value(left)) { bytes in withUnsafeBytes(of: value(right)) { others in unsafe bytes.elementsEqual(others) } }
+        func same<Root, A: Equatable, B: Equatable, C: Equatable, D: Equatable, E: Equatable, F: Equatable>(
+            _ record: (Self) -> Root,
+            _ fields: (Root) -> (A, B, C, D, E, F),
+        ) -> Bool {
+            fields(record(left)) == fields(record(right))
         }
-        return same(\.usage) && same(\.task) && (left.instance, left.descriptors, left.at) == (right.instance, right.descriptors, right.at)
+        return (left.instance, left.descriptors, left.at, UUID(uuid: left.usage.ri_uuid), left.usage.ri_user_time, left.usage.ri_system_time)
+            == (right.instance, right.descriptors, right.at, UUID(uuid: right.usage.ri_uuid), right.usage.ri_user_time, right.usage.ri_system_time)
+            && same(\.usage) { usage in
+                (usage.ri_pkg_idle_wkups, usage.ri_interrupt_wkups, usage.ri_pageins, usage.ri_wired_size, usage.ri_resident_size, usage.ri_phys_footprint)
+            }
+            && same(\.usage) { usage in
+                (usage.ri_proc_start_abstime, usage.ri_proc_exit_abstime, usage.ri_child_user_time, usage.ri_child_system_time, usage.ri_child_pkg_idle_wkups, usage.ri_child_interrupt_wkups)
+            }
+            && same(\.usage) { usage in
+                (usage.ri_child_pageins, usage.ri_child_elapsed_abstime, usage.ri_diskio_bytesread, usage.ri_diskio_byteswritten, usage.ri_cpu_time_qos_default, usage.ri_cpu_time_qos_maintenance)
+            }
+            && same(\.usage) { usage in
+                (
+                    usage.ri_cpu_time_qos_background, usage.ri_cpu_time_qos_utility, usage.ri_cpu_time_qos_legacy, usage.ri_cpu_time_qos_user_initiated, usage.ri_cpu_time_qos_user_interactive,
+                    usage.ri_billed_system_time,
+                )
+            }
+            && same(\.usage) { usage in
+                (usage.ri_serviced_system_time, usage.ri_logical_writes, usage.ri_lifetime_max_phys_footprint, usage.ri_instructions, usage.ri_cycles, usage.ri_billed_energy)
+            }
+            && same(\.usage) { usage in
+                (usage.ri_serviced_energy, usage.ri_interval_max_phys_footprint, usage.ri_runnable_time, usage.ri_flags, usage.ri_user_ptime, usage.ri_system_ptime)
+            }
+            && same(\.usage) { usage in
+                (usage.ri_pinstructions, usage.ri_pcycles, usage.ri_energy_nj, usage.ri_penergy_nj, usage.ri_secure_time_in_system, usage.ri_secure_ptime_in_system)
+            }
+            && same(\.usage) { usage in
+                (
+                    usage.ri_neural_footprint, usage.ri_lifetime_max_neural_footprint, usage.ri_interval_max_neural_footprint, usage.ri_conclave_footprint, usage.ri_page_wait_time_mach,
+                    usage.ri_page_cache_hits,
+                )
+            }
+            && same(\.task) { task in
+                (task.pti_virtual_size, task.pti_resident_size, task.pti_total_user, task.pti_total_system, task.pti_threads_user, task.pti_threads_system)
+            }
+            && same(\.task) { task in
+                (task.pti_policy, task.pti_faults, task.pti_pageins, task.pti_cow_faults, task.pti_messages_sent, task.pti_messages_received)
+            }
+            && same(\.task) { task in
+                (task.pti_syscalls_mach, task.pti_syscalls_unix, task.pti_csw, task.pti_threadnum, task.pti_numrunning, task.pti_priority)
+            }
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -106,10 +150,13 @@ package struct ResourceUsage: Encodable, Equatable, Sendable {
         ]
         try Self.encode(counters: lifetime, into: &fields)
         for (key, size) in sizes { try fields.encode(self[keyPath: size], forKey: key) }
-        try fields.encode([
-            .uptime: lifetime.duration / .milliseconds(1), .executableUUID: UUID(uuid: usage.ri_uuid), .runsReslide: usage.ri_flags & UInt64(RU_PROC_RUNS_RESLIDE) != 0,
-            .threads: task.pti_threadnum, .runningThreads: task.pti_numrunning, .priority: task.pti_priority, .descriptors: descriptors,
-        ])
+        try fields.encode(lifetime.duration / .milliseconds(1), forKey: .uptime)
+        try fields.encode(UUID(uuid: usage.ri_uuid), forKey: .executableUUID)
+        try fields.encode(usage.ri_flags & UInt64(RU_PROC_RUNS_RESLIDE) != 0, forKey: .runsReslide)
+        try fields.encode(task.pti_threadnum, forKey: .threads)
+        try fields.encode(task.pti_numrunning, forKey: .runningThreads)
+        try fields.encode(task.pti_priority, forKey: .priority)
+        try fields.encode(descriptors, forKey: .descriptors)
     }
 
     private static func encode(counters spent: Interval, into fields: inout KeyedEncodingContainer<CodingKeys>) throws {
@@ -147,7 +194,7 @@ extension ResourceUsage {
         }
         guard status == 0 else { throw Errno(rawValue: errno) }
         let descriptors = try fileDescriptors(of: instance.pid).count
-        let task = try information(of: instance.pid, PROC_PIDTASKALLINFO, proc_taskallinfo())
+        let task = try information(of: instance.pid, PROC_PIDTASKALLINFO, as: proc_taskallinfo.self)
         guard ProcessInstance(task.pbsd) == instance else { throw .noSuchProcess }
         self.init(
             instance: instance,
@@ -166,12 +213,6 @@ extension ResourceUsage.Interval {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension KeyedEncodingContainer {
-    fileprivate mutating func encode(_ fields: KeyValuePairs<Key, any Encodable>) throws {
-        for (key, value) in fields { try encode(value, forKey: key) }
-    }
-}
 
 extension Duration {
     private static let timebase: mach_timebase_info_data_t = {

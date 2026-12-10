@@ -129,15 +129,15 @@ public struct Pagination: View {
         let previous = max(1, current - 1)
         let next = current < count ? current + 1 : current
         let visible = Set([1, count, previous, current, next]).sorted()
-        let slots = visible.adjacentPairs().reduce(into: [Slot.page(1)]) { slots, pair in
-            let (before, number) = pair
-            switch number - before {
-                case 1: break
-                case 2: slots.append(.page(before + 1))
-                default: slots.append(.gap(after: before))
+        let slots =
+            [Slot.page(1)]
+            + visible.adjacentPairs().flatMap { before, number -> [Slot] in
+                switch number - before {
+                    case 1: [.page(number)]
+                    case 2: [.page(before + 1), .page(number)]
+                    default: [.gap(after: before), .page(number)]
+                }
             }
-            slots.append(.page(number))
-        }
 
         return FlowLayout(spacing: 4) {
             Button {

@@ -2,14 +2,14 @@
 
 import pathlib
 
-from expression import Error, NOTHING, Some
+from expression import NOTHING, Some
 import numpy as np
 import PyOpenColorIO
 import pytest
 
-from rasm_imaging import converted, corrections, cube_split, Lattice, LATTICE_SIZES, Logarithmic, LutFormat, LutOutput, processors, Rational, Spacing, Uniform
-from rasm_records import Fault, Reason
-from rasm_testing import settled
+from rasm.testing import refused, settled
+from rasm_imaging import converted, corrections, cube_split, Lattice, Logarithmic, LutFormat, LutOutput, processors, Rational, Spacing, Uniform
+from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -34,15 +34,12 @@ def test_uniform_logarithmic_and_rational_shapers_satisfy_domain_laws() -> None:
     subnormal = float(np.finfo(np.float16).smallest_subnormal)
     probes = np.array([[-5.0, -0.01, 0.0], [subnormal, 1.0, 3.0], [100.0, float(np.finfo(np.float16).max), np.inf]], dtype=np.float32)
     rat_out = settled(converted(config, rat_shaper, probes))
-    np.testing.assert_allclose(rat_out[0], [0.0, 0.0, 0.0], atol=1e-6)
-    np.testing.assert_allclose(rat_out[1], [subnormal / (subnormal + 1.0), 0.5, 0.75], atol=1e-4)
-    np.testing.assert_allclose(rat_out[2], [100.0 / 101.0, 65504.0 / 65505.0, 1.0], atol=1e-4)
+    np.testing.assert_allclose(rat_out, [[0, 0, 0], [subnormal / (subnormal + 1), 0.5, 0.75], [100 / 101, 65504 / 65505, 1.0]], atol=1e-4)
 
 
 @pytest.mark.parametrize("spacing", [Uniform(), Uniform(low=-0.25, high=1.5), Logarithmic(low=-6.0, span=12.0), Rational()])
 def test_lattice_samples_and_transform_reproduce_node_values_exactly(spacing: Spacing) -> None:
     """Sampling a lattice and feeding a linear transform through transform() recovers exact values at every node."""
-    assert 33 in LATTICE_SIZES
     lattice = Lattice(size=9, spacing=spacing)
     nodes = settled(lattice.samples())
     assert nodes.shape == (9, 81, 3)
@@ -60,12 +57,8 @@ def test_lattice_samples_and_transform_reproduce_node_values_exactly(spacing: Sp
 # --- [FILES_AND_SPLITTING]
 
 
-def test_lut_format_listings_and_lut_output_written_exact_and_baked(tmp_path: pathlib.Path) -> None:
+def test_lut_output_written_exact_and_baked(tmp_path: pathlib.Path) -> None:
     """LutOutput writes exact CLF and baked cube files readable back through FileTransform."""
-    suffixes = LutFormat.readable_suffixes()
-    assert len(suffixes) == len(set(suffixes))
-    assert all(suffix.startswith(".") for suffix in suffixes)
-
     clf_fmt = next(row for row in LutFormat.writable() if row.extension == "clf")
     cube_fmt = next(row for row in LutFormat.bakeable() if row.extension == "cube")
 
@@ -85,11 +78,7 @@ def test_lut_format_listings_and_lut_output_written_exact_and_baked(tmp_path: pa
         np.testing.assert_allclose(loaded, expected, atol=2e-3)
 
     bad_path = tmp_path / "nope.lut"
-    match LutOutput(format=LutFormat(name="nonexistent_format", extension="lut")).written({bad_path: source}):
-        case Error((Fault(reason=Reason.FAILED),)):
-            pass
-        case other:
-            pytest.fail(f"Expected FAILED fault for unknown LUT format, got {other!r}")
+    assert len(refused(LutOutput(format=LutFormat(name="nonexistent_format", extension="lut")).written({bad_path: source}), Reason.FAILED)) == 1
     assert not bad_path.exists()
 
 
@@ -130,15 +119,8 @@ def test_corrections_reads_ccc_cdl_entries_with_optional_ids_and_refuses_bad_fil
         encoding="utf-8",
     )
     rows = settled(corrections(ccc))
-    assert len(rows) == 2
-    assert rows[0][0] == Some("shot_a")
-    assert rows[1][0] is NOTHING
-    np.testing.assert_allclose(rows[0][1].getSlope(), [1.2, 1.0, 0.8], atol=1e-6)
-    assert rows[0][1].getSat() == pytest.approx(1.15)
-    assert rows[1][1].getSat() == pytest.approx(0.8)
+    assert tuple(identifier for identifier, _ in rows) == (Some("shot_a"), NOTHING)
+    np.testing.assert_allclose([transform.getSlope() for _, transform in rows], [[1.2, 1.0, 0.8], [0.9, 0.9, 0.9]], atol=1e-6)
+    assert tuple(transform.getSat() for _, transform in rows) == pytest.approx((1.15, 0.8))
 
-    match corrections(tmp_path / "missing.ccc"):
-        case Error((Fault(reason=Reason.FAILED),)):
-            pass
-        case other:
-            pytest.fail(f"Expected FAILED fault for missing CDL file, got {other!r}")
+    assert len(refused(corrections(tmp_path / "missing.ccc"), Reason.FAILED)) == 1

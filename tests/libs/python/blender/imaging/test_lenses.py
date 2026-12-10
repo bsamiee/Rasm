@@ -3,7 +3,7 @@
 import math
 
 from expression import NOTHING
-from hypothesis import given, settings, strategies
+from hypothesis import given, strategies
 import numpy as np
 import pytest
 
@@ -46,11 +46,8 @@ def test_aperture_cartesian_cell_coverage_integrates_to_analytic_area(roundness:
 def test_aperture_radial_hits_vertices_and_apothems_and_soft_integral_matches_profile_grid() -> None:
     """Regular polygon radial reaches 1 at vertices and cos(pi/n) at blade midpoints; soft integral matches profile."""
     hex_iris = Aperture(blades=6, rotation=0.0, roundness=0.0, obstruction=0.25)
-    sector = hex_iris.sector
-    vertex_angles = np.array([math.pi / 2.0 + k * sector for k in range(6)])
-    mid_angles = vertex_angles + sector / 2.0
-    np.testing.assert_allclose(hex_iris.radial(vertex_angles, np), 1.0, atol=1e-12)
-    np.testing.assert_allclose(hex_iris.radial(mid_angles, np), math.cos(sector / 2.0), atol=1e-12)
+    angles = np.pi / 2 + np.arange(12) * np.pi / 6
+    np.testing.assert_allclose(hex_iris.radial(angles, np), np.tile([1.0, math.sqrt(3) / 2], 6), atol=1e-12)
 
     soft = 0.15
     analytic, _ = hex_iris.integral(soft, epsabs=1e-7, epsrel=1e-7)
@@ -86,7 +83,6 @@ def test_aperture_closed_obstruction_and_zero_radius_kernel_boundaries() -> None
 # --- [RADIAL_DISTORTION]
 
 
-@settings(max_examples=50)
 @given(
     distortion=strategies.floats(min_value=-0.4, max_value=0.4, allow_nan=False),
     scale=strategies.floats(min_value=0.5, max_value=1.0, allow_nan=False),
@@ -106,21 +102,13 @@ def test_radial_to_rectilinear_and_to_lens_are_exact_inverses(distortion: float,
 
 def test_radial_zero_coverage_outside_real_branch_and_fitted_pins_edges_and_corners() -> None:
     """Folded barrel and pincushion domains return zero coverage; fitted pins frame midpoints and corners."""
-    barrel = Radial(distortion=np.array([2.0]), scale=1.0, aspect=1.0)
-    assert barrel.to_rectilinear((np.array([1.5]), np.array([0.5]), np.array([1.0])), np)[2][0] == 0.0
-
-    pincushion = Radial(distortion=np.array([-2.0]), scale=1.0, aspect=1.0)
-    assert pincushion.to_lens((np.array([1.5]), np.array([0.5]), np.array([1.0])), np)[2][0] == 0.0
-
-    aspect = 1.5
-    smaller = 1.0 / aspect
-    fit_edge = Radial.fitted(np.array([0.25]), 0.0, smaller, np, aspect=aspect)
-    s_edge, t_edge, cov_edge = fit_edge.to_lens((np.array([1.0]), np.array([0.5]), np.array([1.0])), np)
-    np.testing.assert_allclose([s_edge[0], t_edge[0], cov_edge[0]], [1.0, 0.5, 1.0], atol=1e-12)
-
-    fit_corner = Radial.fitted(np.array([0.25]), 1.0, smaller, np, aspect=aspect)
-    s_cor, t_cor, cov_cor = fit_corner.to_lens((np.array([1.0]), np.array([1.0]), np.array([1.0])), np)
-    np.testing.assert_allclose([s_cor[0], t_cor[0], cov_cor[0]], [1.0, 1.0, 1.0], atol=1e-12)
+    beyond = np.array([1.5]), np.array([0.5]), np.array([1.0])
+    assert Radial(distortion=np.array([2.0]), scale=1.0, aspect=1.0).to_rectilinear(beyond, np)[2][0] == 0.0
+    assert Radial(distortion=np.array([-2.0]), scale=1.0, aspect=1.0).to_lens(beyond, np)[2][0] == 0.0
+    for crop, t in ((0.0, 0.5), (1.0, 1.0)):
+        fitted = Radial.fitted(np.array([0.25]), crop, 2 / 3, np, aspect=1.5)
+        point = np.array([1.0]), np.array([t]), np.array([1.0])
+        np.testing.assert_allclose(fitted.to_lens(point, np), point, atol=1e-12)
 
 
 # --- [THIN_LENS_AND_FRINGES]
@@ -132,9 +120,7 @@ def test_thin_lens_confusion_matches_closed_form_and_focus_at_focal_length_is_in
     depths = np.array([1.0, 2.0, 4.0, 1e9], dtype=np.float64)
     coc = lens.confusion(depths, np)
     asymptote = 0.05**2 / (2.0 * 2.0 * 0.036 * (2.0 - 0.05))
-    assert coc[1] == 0.0
-    assert coc[0] == pytest.approx(asymptote, rel=1e-12)
-    assert coc[2] == pytest.approx(0.5 * asymptote, rel=1e-12)
+    np.testing.assert_allclose(coc[:3], [asymptote, 0.0, 0.5 * asymptote], rtol=1e-12)
     assert coc[3] == pytest.approx(asymptote, rel=1e-6)
 
     singular = ThinLens(focal_length=0.05, f_number=2.0, focus=0.05, sensor=0.036)
@@ -143,9 +129,4 @@ def test_thin_lens_confusion_matches_closed_form_and_focus_at_focal_length_is_in
 
 def test_fringed_factors_are_antisymmetric_and_hit_endpoints() -> None:
     """Color fringe factors equal (1,1,1) at zero shift and swap R/B under sign negation."""
-    r0, g0, b0 = fringed(np.array([0.0]), np)
-    np.testing.assert_array_equal([r0[0], g0[0], b0[0]], [1.0, 1.0, 1.0])
-    rp, gp, bp = fringed(np.array([0.6]), np)
-    rn, gn, bn = fringed(np.array([-0.6]), np)
-    np.testing.assert_allclose([rp[0], gp[0], bp[0]], [0.4, 0.7, 1.0], atol=1e-12)
-    np.testing.assert_allclose([rn[0], gn[0], bn[0]], [bp[0], gp[0], rp[0]], atol=1e-12)
+    np.testing.assert_allclose(fringed(np.array([0.0, 0.6, -0.6]), np), [[1.0, 0.4, 1.0], [1.0, 0.7, 0.7], [1.0, 1.0, 0.4]], atol=1e-12)

@@ -8,13 +8,13 @@ Kernels declare `constant <type> <name> [[function_constant(<index>)]]` at progr
 
 | [INDEX] | [MISTAKE]                                           | [ANSWER]                                       |
 | :-----: | :-------------------------------------------------- | :--------------------------------------------- |
-|  [01]   | Function with constants used without specialization | Process abort, no `NSError`                    |
+|  [01]   | Required function constant left unset               | Function specialization fails                  |
 |  [02]   | Constant set with another `MTLDataType`             | Nil function and an `NSError`                  |
 |  [03]   | Array length taken from a constant                  | Compile error                                  |
 |  [04]   | Function of a namespace looked up by its short name | Nil function, as its name is `<scope>::<name>` |
 
 - `functionConstantsDictionary` on an unspecialized `MTLFunction` lists each `index`, `type`, and `required` flag for validation before specialization
-- `select` reading a constant loses its inactive arm at pipeline creation, so one kernel body covers each variant
+- Specialization enables dead-code elimination. Use `?:` when an unselected expression reads an absent resource or has a side effect
 - `is_function_constant_defined(<name>)` tests optional constants inside functions, avoiding `-Wglobal-constructors` warnings at program scope
 
 ## [02]-[COMPILATION_AND_SPECIALIZATION]
@@ -62,27 +62,27 @@ auto specialize_blend_state(id<MTL4Compiler> compiler,
 - Specialization changes properties the base pipeline left unspecialized alone
 - `MTL4PipelineStageDynamicLinkingDescriptor` and `MTL4RenderPipelineDynamicLinkingDescriptor` link `[[visible]]` functions
 - Functions without constants pass `MTL4LibraryFunctionDescriptor` as `computeFunctionDescriptor`
-- Archive lookup keys ignore `label` and hash function names plus specialized constant values
+- Match archive lookups to the same function and pipeline descriptors, including specialized constant values
 
 ## [03]-[ARCHIVES]
 
 Archives come from a recording run and rebuild offline in CI without a GPU:
-1. Create an `MTL4PipelineDataSetSerializer` with configuration `CaptureBinaries` alone and set it on `MTL4CompilerDescriptor`
+1. Attach an `MTL4PipelineDataSetSerializer` to `MTL4CompilerDescriptor` using `CaptureDescriptors` for scripts or `CaptureBinaries` for GPU binaries
 2. Build each pipeline state through that compiler
 3. Call `serializeAsArchiveAndFlushToURL:error:` for the active GPU or `serializeAsPipelinesScriptWithError:` for build scripts
-4. Rewrite absolute `libraries[].path` entries to filenames: `jq '.libraries[].path |= (split("/") | last)' <name>.mtl4-json`
-5. Compile: `xcrun metal-tt -gpu-family metal4 -macos-version-min=27.0 -L <dir> <name>.mtl4-json -o <archive>.metallib`
+4. Relocate libraries rooted at `$old_root`: `jq --arg root "$old_root/" '.libraries[].path |= ltrimstr($root)' input.mtl4-json > moved.mtl4-json`
+5. Compile: `xcrun metal-tt -gpu-family metal4 -macos-version-min=27.0 -L <dir> moved.mtl4-json -o <archive>.metallib`
 6. Load via `newArchiveWithURL:error:` using an absolute file URL
 
-- `CaptureDescriptors` beside `CaptureBinaries` makes step 3 return `NO` with a nil error, so its `BOOL` decides success
+- Capture flags can be combined; check the serialization result and its error for either output
 - `metal-tt` resolves relative library paths from its working directory or `-L` directories and ignores libraries passed as positional arguments
 
 ## [04]-[REFLECTION]
 
 Shader reflection verifies host struct layouts across Swift, C#, and `metal-cpp` binaries:
-- `reflection` stays nil until `shaderReflection` is set, and `MTL4ShaderReflectionBindingInfo` alone fills bindings and their structure members
-- `MTLBufferBinding.bufferDataSize` gives the exact `sizeof`, while `bufferStructType.members` reports each `name`, `offset`, and `dataType`
-- `packed_float3` reports `MTLDataTypeFloat3` identically to `float3`; member `offset` values distinguish packed from aligned vectors
+- Request `MTL4ShaderReflectionBindingInfo` and `MTL4ShaderReflectionBufferTypeInfo` for binding and layout information
+- Compare a bound struct's size and alignment with `bufferDataSize` and `bufferAlignment`, and offsets with `bufferStructType.members`
+- `packed_float3` and `float3` both reflect as `MTLDataTypeFloat3`; compare layout offsets and alignment, not the reflected element type alone
 
 ## [05]-[FORWARD_PROGRESS]
 
@@ -91,7 +91,7 @@ macOS 27 adds attributes and pipeline properties for spinning or persistent kern
 - `#pragma METAL contention_relief` accepts `default`, `automatic`, or `none` without parentheses, matching descriptor `contentionRelief`
 - `forwardProgressUsage` reports the descriptor's mode when non-`Automatic`, falling back to the kernel attribute
 
-Apple9 GPUs (M4 Max) exhibit these runtime behaviors:
+Observed on an Apple9 GPU (M4 Max), not guaranteed by the API:
 - `critical_section` pipelines fail with `SIMDGroupParallelForwardProgress feature is used in an unsupported shader stage and/or device`
 - `recommendedPersistentThreadgroupsPerGridForThreadsPerThreadgroup:` returns `0` on unsupported devices; launch persistent grids only when nonzero
 - Pipeline states default to Weak forward progress unless an attribute or descriptor specifies SIMD-group parallel

@@ -1,13 +1,13 @@
-import Clocks
-import Foundation
-import Interaction
-import Motion
-import Observation
-import SwiftUI
-import Synchronization
-import Testing
-import TestSupport
-import Windowing
+internal import Clocks
+internal import Foundation
+internal import Interaction
+internal import Motion
+internal import Observation
+internal import SwiftUI
+internal import Synchronization
+internal import Testing
+internal import TestSupport
+internal import Windowing
 
 @testable import Overlays
 
@@ -247,7 +247,58 @@ func headlessPanelHostRoutesPanelAndNotchBackendsAndRePresentsOnVetoRefusal() as
 }
 
 @MainActor @Test
-func surfaceLeaseBlocksLowerPriorityAndAdmitsOnRelease() async {
+func synchronousPanelCallbacksDrainAfterTheCurrentPresentation() {
+    let controller = OverlayController(panelHost: .headless())
+    let calls = Mutex<[String]>([])
+    controller.panelHost = .headless(
+        onPresent: { [weak controller] _, _, _ in
+            calls.withLock { recorded in recorded.append("present began") }
+            controller?.dismissAll(in: .hud)
+            calls.withLock { recorded in recorded.append("present ended") }
+        },
+        onDismiss: { _, _ in
+            calls.withLock { recorded in recorded.append("dismiss") }
+        },
+    )
+    controller.attach(UUID(), active: true)
+
+    let handle = controller.present(OverlayDescriptor(lane: .hud)) { Text("HUD") }
+
+    #expect(calls.withLock { $0 } == ["present began", "present ended", "dismiss"])
+    #expect(handle.state == .finished(.dismissed))
+}
+
+@MainActor @Test
+func presentationContextPassesGestureReasonToTheControllerVeto() async throws {
+    let clock = makeTestClock()
+    let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
+    let mountID = UUID()
+    controller.attach(mountID, active: true)
+    let reasons = Mutex<[OverlayCloseReason]>([])
+    let handle = controller.present(
+        OverlayDescriptor(
+            lane: .drawer,
+            closeVeto: { reason in
+                reasons.withLock { recorded in recorded.append(reason) }
+                return .refuse
+            },
+        )
+    ) { Text("Drawer") }
+    let entry = try #require(controller.entry(for: handle.id))
+    controller.install(entry, mountID: mountID)
+    controller.didPresent(entry, mountID: mountID)
+    let context = try #require(controller.context(for: handle.id))
+
+    context.dismiss(reason: .gesture)
+    #expect(handle.state == .awaitingCloseVeto(.gesture))
+    await clock.advance(by: .zero)
+
+    #expect(reasons.withLock { $0 } == [.gesture])
+    #expect(handle.state == .presented)
+}
+
+@MainActor @Test
+func surfaceLeaseBlocksLowerPriorityAndPromotesOnRelease() async {
     let controller = OverlayController(panelHost: .headless())
     controller.attach(UUID(), active: true)
 
@@ -265,8 +316,8 @@ func surfaceLeaseBlocksLowerPriorityAndAdmitsOnRelease() async {
     #expect(lowStillBlocked)
 
     lease.take()?.release()
-    let lowAdmittedAfterRelease = low.state == .presented
-    #expect(lowAdmittedAfterRelease)
+    let lowPresentedAfterRelease = low.state == .presented
+    #expect(lowPresentedAfterRelease)
 
     let blocked: OverlayHandle<Void>
     do {
@@ -277,8 +328,8 @@ func surfaceLeaseBlocksLowerPriorityAndAdmitsOnRelease() async {
         _ = ephemeral
     }
     await Task.yield()
-    let admittedOnDeinit = blocked.state == .presented
-    #expect(admittedOnDeinit)
+    let presentedOnDeinit = blocked.state == .presented
+    #expect(presentedOnDeinit)
 }
 
 @MainActor @Test
@@ -328,8 +379,8 @@ func delayAndDebounceRespectTestClockAndSuspendTimeoutOnHoverAndSleep() async {
     #expect(stillDebouncing)
 
     await clock.advance(by: .milliseconds(50))
-    let admittedAfterDebounce = secondDebounced.state == .presenting
-    #expect(admittedAfterDebounce)
+    let promotedAfterDebounce = secondDebounced.state == .presenting
+    #expect(promotedAfterDebounce)
 
     guard let entry = controller.entry(for: secondDebounced.id) else {
         Issue.record("Missing debounced entry")
@@ -375,8 +426,8 @@ func observeSleepGatePausesAndResumesTimeoutsDeterministically() async throws {
     controller.observeSleepGate(gate)
 
     let handle = controller.present(OverlayDescriptor(lane: .toast, timeout: .seconds(1))) { Text("Toast") }
-    let rawEntry = controller.entry(for: handle.id)
-    let entry = try #require(rawEntry)
+    let foundEntry = controller.entry(for: handle.id)
+    let entry = try #require(foundEntry)
     controller.install(entry, mountID: mountID)
     controller.didPresent(entry, mountID: mountID)
 
@@ -392,24 +443,6 @@ func observeSleepGatePausesAndResumesTimeoutsDeterministically() async throws {
     await clock.advance(by: .milliseconds(500))
     let timedOutAfterUnlock = handle.state == .dismissing(.timedOut)
     #expect(timedOutAfterUnlock)
-}
-
-@MainActor @Test
-func frameClockTracksRenderActivityWithoutLiveScreen() {
-    let frameClock = OverlayFrameClock { _ in }
-    let startsActive = frameClock.activity == .active
-    let initialDurationZero = frameClock.lastFrameDuration == 0
-    #expect(startsActive)
-    #expect(initialDurationZero)
-
-    frameClock.updateActivity(.throttled(hz: 60))
-    let throttledTo60 = frameClock.activity == .throttled(hz: 60)
-    #expect(throttledTo60)
-
-    frameClock.updateActivity(.paused)
-    let pausedActivity = frameClock.activity == .paused
-    #expect(pausedActivity)
-    frameClock.stop()
 }
 
 @MainActor @Test
@@ -520,8 +553,8 @@ func priorityClaimsRespectsRefillDelayBeforePreemption() async {
     #expect(stillHeldBeforeRefillCompletes)
 
     await clock.advance(by: .milliseconds(1))
-    let admittedAfterCooldown = third.state == .presenting
-    #expect(admittedAfterCooldown)
+    let promotedAfterCooldown = third.state == .presenting
+    #expect(promotedAfterCooldown)
 }
 
 @MainActor @Test

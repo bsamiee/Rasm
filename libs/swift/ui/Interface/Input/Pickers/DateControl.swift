@@ -48,19 +48,33 @@ public struct CalendarDayCell: Identifiable, Equatable, Hashable, Sendable {
 public struct CalendarMonth: Equatable, Hashable, Sendable {
     public let year: Int
     public let month: Int
+    public let era: Int?
+    public let isLeapMonth: Bool?
 
-    public init(year: Int, month: Int) {
+    public init(year: Int, month: Int, era: Int? = nil, isLeapMonth: Bool? = nil, calendar: Calendar = Calendar(identifier: .gregorian)) {
         self.year = year
-        self.month = min(max(month, 1), 12)
+        let range = calendar.maximumRange(of: .month) ?? 1..<13
+        self.month = min(max(month, range.lowerBound), range.upperBound - 1)
+        self.era = era
+        self.isLeapMonth = isLeapMonth
     }
 
     public init(containing date: Date, calendar: Calendar) {
-        let components = calendar.dateComponents([.year, .month], from: date)
-        self.init(year: components.year ?? 2026, month: components.month ?? 1)
+        let components = calendar.dateComponents([.era, .year, .month], from: date)
+        self.init(
+            year: components.year ?? 1,
+            month: components.month ?? 1,
+            era: calendar.identifier == .gregorian && components.era == 1 ? nil : components.era,
+            isLeapMonth: components.isLeapMonth == true ? true : nil,
+            calendar: calendar,
+        )
     }
 
     public func firstDate(in calendar: Calendar) -> Date {
-        calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? Date(timeIntervalSinceReferenceDate: 0)
+        var components = DateComponents(era: era, year: year, month: month, day: 1)
+        components.isLeapMonth = isLeapMonth
+        let date = calendar.date(from: components) ?? Date(timeIntervalSinceReferenceDate: 0)
+        return calendar.dateInterval(of: .month, for: date)?.start ?? date
     }
 
     public func stepping(byMonths offset: Int, in calendar: Calendar) -> Self {
@@ -95,7 +109,7 @@ public struct CalendarMonth: Equatable, Hashable, Sendable {
         let days: [CalendarDayCell] = (0..<totalSlots).compactMap { offset in
             guard let date = calendar.date(byAdding: .day, value: offset, to: gridStart) else { return nil }
             let dayStart = calendar.startOfDay(for: date)
-            let inMonth = calendar.component(.month, from: dayStart) == month && calendar.component(.year, from: dayStart) == year
+            let inMonth = calendar.isDate(dayStart, equalTo: monthStart, toGranularity: .month)
             let selectable = normalizedBounds.map { allowed in allowed.contains(dayStart) } ?? true
             return CalendarDayCell(
                 date: dayStart,
@@ -154,12 +168,13 @@ public struct DateControl: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.calendar) private var calendar
-    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.locale) private var locale
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.motionPolicy) private var motionPolicy
     @State private var displayedMonth: CalendarMonth?
     @State private var rangeAnchor: Date?
-    @State private var focusedDate: Date?
+    @FocusState private var focusedDate: Date?
+    @FocusState private var focusedHeader: Int?
 
     public init(
         _ title: LocalizedStringResource,
@@ -181,7 +196,8 @@ public struct DateControl: View {
     }
 
     private var currentMonth: CalendarMonth {
-        displayedMonth ?? CalendarMonth(containing: initialSelectedDate, calendar: calendar)
+        let selected = bounds.map { allowed in min(max(initialSelectedDate, allowed.lowerBound), allowed.upperBound) } ?? initialSelectedDate
+        return displayedMonth.flatMap { month in canDisplay(month) ? month : nil } ?? CalendarMonth(containing: selected, calendar: calendar)
     }
 
     private var activeRange: ClosedRange<Date> {
@@ -194,8 +210,20 @@ public struct DateControl: View {
         }
     }
 
+    private var dateFormat: Date.FormatStyle {
+        Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+    }
+
     private var monthTitle: String {
-        currentMonth.firstDate(in: calendar).formatted(.dateTime.month(.wide).year())
+        currentMonth.firstDate(in: calendar).formatted(dateFormat.month(.wide).year())
+    }
+
+    private var selectionCalendar: Calendar {
+        var localized = calendar
+        let firstWeekday = calendar.firstWeekday
+        localized.locale = locale
+        localized.firstWeekday = firstWeekday
+        return localized
     }
 
     // --- [BODY]
@@ -203,7 +231,7 @@ public struct DateControl: View {
     public var body: some View {
         let month = currentMonth
         let weeks = month.weeks(in: calendar, referenceToday: referenceToday, bounds: bounds)
-        let weekdays = month.weekdaySymbols(in: calendar)
+        let weekdays = month.weekdaySymbols(in: selectionCalendar)
         let shape = theme.radii.concentricShape(tier: .card)
 
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
@@ -228,11 +256,20 @@ public struct DateControl: View {
                 }
             }
             .onRovingMoveCommand(axes: [.horizontal, .vertical]) { delta in
-                let rows = weeks.map { week in week.filter(\.isSelectable).map(\.date) }
-                let anchor = focusedDate ?? calendar.startOfDay(for: initialSelectedDate)
-                guard let next = RovingFocus.step2D(in: rows, current: anchor, delta: delta, layoutDirection: layoutDirection) else {
-                    return false
-                }
+                let eligible = weeks.flatMap(\.self).filter(\.isSelectable).map(\.date)
+                let anchor = focusedDate ?? eligible.first(where: { calendar.isDate($0, inSameDayAs: initialSelectedDate) })
+                let next =
+                    switch delta {
+                        case .home: eligible.first
+                        case .end: eligible.last
+                        case .left: RovingFocus.step(in: eligible, current: anchor, offset: -1)
+                        case .right: RovingFocus.step(in: eligible, current: anchor, offset: 1)
+                        case .up: RovingFocus.step(in: eligible, current: anchor, offset: -7)
+                        case .down: RovingFocus.step(in: eligible, current: anchor, offset: 7)
+                        case .pageUp(let count): RovingFocus.step(in: eligible, current: anchor, offset: -7 * count)
+                        case .pageDown(let count): RovingFocus.step(in: eligible, current: anchor, offset: 7 * count)
+                    }
+                guard let next, eligible.contains(next) else { return false }
                 focusedDate = next
                 return true
             }
@@ -245,6 +282,7 @@ public struct DateControl: View {
         .padding(theme.spacing.sm)
         .surface(.panel, in: shape)
         .motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: month)
+        .trackFocusModality()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(title))
     }
@@ -253,36 +291,41 @@ public struct DateControl: View {
 
     private func headerBar(month: CalendarMonth) -> some View {
         HStack(spacing: theme.spacing.xs) {
-            Button {
-                displayedMonth = month.stepping(byMonths: -1, in: calendar)
-            } label: {
-                Image(systemName: "chevron.backward")
-                    .font(theme.typography.callout)
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .surface(.control(), in: theme.radii.concentricShape(tier: .control))
-            .accessibilityLabel(Text(.previousMonth))
-
+            monthButton(month: month, direction: -1)
             Spacer(minLength: 0)
-
             Text(verbatim: monthTitle)
                 .font(theme.typography.headline)
                 .foregroundStyle(theme.colors.primary)
-
             Spacer(minLength: 0)
-
-            Button {
-                displayedMonth = month.stepping(byMonths: 1, in: calendar)
-            } label: {
-                Image(systemName: "chevron.forward")
-                    .font(theme.typography.callout)
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .surface(.control(), in: theme.radii.concentricShape(tier: .control))
-            .accessibilityLabel(Text(.nextMonth))
+            monthButton(month: month, direction: 1)
         }
+    }
+
+    private func monthButton(month: CalendarMonth, direction: Int) -> some View {
+        let target = month.stepping(byMonths: direction, in: calendar)
+        let shape = theme.radii.concentricShape(tier: .control)
+        return Button {
+            displayedMonth = target
+        } label: {
+            Image(systemName: direction < 0 ? "chevron.backward" : "chevron.forward")
+                .font(theme.typography.callout)
+                .frame(width: 24, height: 24)
+                .focusVisibleRing(isFocused: focusedHeader == direction)
+        }
+        .buttonStyle(.plain)
+        .focused($focusedHeader, equals: direction)
+        .focusEffectDisabled()
+        .surface(.control(), in: shape)
+        .disabled(!canDisplay(target))
+        .accessibilityLabel(direction < 0 ? Text(.previousMonth) : Text(.nextMonth))
+    }
+
+    private func canDisplay(_ month: CalendarMonth) -> Bool {
+        bounds.map { allowed in
+            let day = month.firstDate(in: calendar)
+            guard let interval = calendar.dateInterval(of: .month, for: day) else { return false }
+            return interval.start <= allowed.upperBound && interval.end > allowed.lowerBound
+        } ?? true
     }
 
     private func dayButton(cell: CalendarDayCell) -> some View {
@@ -307,11 +350,10 @@ public struct DateControl: View {
                         case .rangeMiddle:
                             Rectangle().fill(theme.colors[.selected])
                         case .unselected:
-                            if isFocused {
-                                cellShape.fill(theme.colors[.hover])
-                            }
+                            EmptyView()
                     }
                 }
+                .focusVisibleRing(isFocused: isFocused)
                 .hairlineBorder(
                     theme.colors.accent,
                     in: cellShape,
@@ -320,21 +362,24 @@ public struct DateControl: View {
         }
         .buttonStyle(.plain)
         .disabled(!cell.isSelectable || !isEnabled)
-        .accessibilityLabel(Text(cell.date, format: .dateTime.month().day().year()))
+        .focused($focusedDate, equals: cell.date)
+        .focusEffectDisabled()
+        .accessibilityLabel(Text(cell.date, format: dateFormat.month().day().year()))
         .accessibilityAddTraits(position != .unselected ? .isSelected : [])
     }
 
-    private func dayForeground(cell: CalendarDayCell, isEndpoint: Bool) -> AnyShapeStyle {
-        switch (cell.isSelectable, isEndpoint, cell.isInDisplayedMonth) {
-            case (false, _, _): AnyShapeStyle(theme.colors.disabled)
-            case (true, true, _): AnyShapeStyle(theme.colors.foreground(theme.colors.primary, on: theme.colors.accent))
-            case (true, false, true): AnyShapeStyle(theme.colors.primary)
-            case (true, false, false): AnyShapeStyle(theme.colors.muted)
+    private func dayForeground(cell: CalendarDayCell, isEndpoint: Bool) -> SwiftUI.Color {
+        switch (cell.isSelectable && isEnabled, isEndpoint, cell.isInDisplayedMonth) {
+            case (false, _, _): theme.colors.disabled.swiftUIColor
+            case (true, true, _): SwiftUI.Color(theme.colors.foreground(theme.colors.primary, on: theme.colors.accent))
+            case (true, false, true): theme.colors.primary.swiftUIColor
+            case (true, false, false): theme.colors.muted.swiftUIColor
         }
     }
 
     private func select(day: Date) {
         let normalized = calendar.startOfDay(for: day)
+        guard isEnabled, bounds.map({ allowed in (calendar.startOfDay(for: allowed.lowerBound)...calendar.startOfDay(for: allowed.upperBound)).contains(normalized) }) ?? true else { return }
         focusedDate = normalized
         switch selection {
             case .single(let binding):

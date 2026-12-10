@@ -1,5 +1,6 @@
 internal import Appearance
 public import Foundation
+internal import Interaction
 internal import Motion
 public import SwiftUI
 
@@ -68,16 +69,8 @@ public struct FindReplaceResult: Equatable, Sendable {
 public enum FindReplaceEngine: Sendable {
     public static func search(_ query: FindQuery, in text: String) -> FindReplaceResult {
         guard !query.pattern.isEmpty else { return .empty }
-        let pattern: String =
-            switch (query.options.contains(.regularExpression), query.options.contains(.wholeWord)) {
-                case (true, true): "\\b(?:\(query.pattern))\\b"
-                case (true, false): query.pattern
-                case (false, true): "\\b\(NSRegularExpression.escapedPattern(for: query.pattern))\\b"
-                case (false, false): NSRegularExpression.escapedPattern(for: query.pattern)
-            }
-        let regexOptions: NSRegularExpression.Options = query.options.contains(.caseSensitive) ? [] : [.caseInsensitive]
         do {
-            let regex = try NSRegularExpression(pattern: pattern, options: regexOptions)
+            let regex = try expression(for: query)
             let fullRange = NSRange(location: 0, length: text.utf16.count)
             let hits = regex.matches(in: text, options: [], range: fullRange)
                 .filter { match in match.range.length > 0 }
@@ -112,42 +105,46 @@ public enum FindReplaceEngine: Sendable {
         with query: FindQuery,
     ) -> (text: String, insertedRange: NSRange)? {
         let source = text as NSString
-        guard match.range.location >= 0,
-            match.range.location + match.range.length <= source.length
+        let range = match.range
+        guard range.location >= 0, range.location <= source.length,
+            range.length > 0, range.length <= source.length - range.location
         else { return nil }
-        let replacementText: String? =
-            if query.options.contains(.regularExpression) {
-                switch Result(catching: {
-                    try NSRegularExpression(
-                        pattern: query.pattern,
-                        options: query.options.contains(.caseSensitive) ? [] : [.caseInsensitive],
-                    )
-                }) {
-                    case .success(let regex):
-                        regex.firstMatch(in: text, options: [], range: match.range).map { hit in
-                            regex.replacementString(for: hit, in: text, offset: 0, template: query.replacement)
-                        }
-                    case .failure:
-                        nil
-                }
-            } else {
-                query.replacement
-            }
-        guard let replacementText else { return nil }
-        let updated = source.replacingCharacters(in: match.range, with: replacementText)
-        return (updated, NSRange(location: match.range.location, length: replacementText.utf16.count))
+        guard !query.pattern.isEmpty, let regex = try? expression(for: query),
+            let hit = regex.firstMatch(in: text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: range),
+            hit.range == range
+        else { return nil }
+        let replacementText = replacement(for: hit, using: regex, query: query, in: text)
+        let updated = source.replacingCharacters(in: range, with: replacementText)
+        return (updated, NSRange(location: range.location, length: replacementText.utf16.count))
     }
 
     public static func replacingAll(
         in text: String,
         with query: FindQuery,
     ) -> (text: String, count: Int)? {
-        let outcome = search(query, in: text)
-        guard outcome.patternError == nil, !outcome.matches.isEmpty else { return nil }
-        let updated = outcome.matches.reversed().reduce(text) { current, match in
-            replacing(match: match, in: current, with: query)?.text ?? current
+        guard !query.pattern.isEmpty, let regex = try? expression(for: query) else { return nil }
+        let source = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: source.length))
+            .filter { hit in hit.range.length > 0 }
+        guard !matches.isEmpty else { return nil }
+        let replaced = matches.reduce(into: (text: "", end: 0)) { state, hit in
+            state.text += source.substring(with: NSRange(location: state.end, length: hit.range.location - state.end))
+            state.text += replacement(for: hit, using: regex, query: query, in: text)
+            state.end = NSMaxRange(hit.range)
         }
-        return (updated, outcome.matches.count)
+        return (replaced.text + source.substring(from: replaced.end), matches.count)
+    }
+
+    private static func expression(for query: FindQuery) throws -> NSRegularExpression {
+        let pattern = query.options.contains(.regularExpression) ? query.pattern : NSRegularExpression.escapedPattern(for: query.pattern)
+        let bounded = query.options.contains(.wholeWord) ? "\\b(?:\(pattern))\\b" : pattern
+        return try NSRegularExpression(pattern: bounded, options: query.options.contains(.caseSensitive) ? [] : [.caseInsensitive])
+    }
+
+    private static func replacement(for match: NSTextCheckingResult, using regex: NSRegularExpression, query: FindQuery, in text: String) -> String {
+        query.options.contains(.regularExpression)
+            ? regex.replacementString(for: match, in: text, offset: 0, template: query.replacement)
+            : query.replacement
     }
 }
 
@@ -167,6 +164,7 @@ public struct FindReplacePanel: View {
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
     @State private var isReplaceExpanded: Bool
+    @FocusState private var focusedOption: FindOptions?
 
     public init(
         query: Binding<FindQuery>,
@@ -218,7 +216,7 @@ public struct FindReplacePanel: View {
                     Button {
                         isReplaceExpanded.toggle()
                     } label: {
-                        Image(systemName: isReplaceExpanded ? "chevron.down" : "chevron.right")
+                        Image(systemName: isReplaceExpanded ? "chevron.down" : "chevron.forward")
                             .font(theme.typography.caption)
                             .foregroundStyle(theme.colors.secondary)
                             .frame(width: 18, height: 18)
@@ -228,7 +226,7 @@ public struct FindReplacePanel: View {
                 }
 
                 FieldControl(
-                    LocalizedStringResource("Find", bundle: #bundle),
+                    LocalizedStringResource("Find", bundle: .module),
                     text: $query.pattern,
                     mode: .search(prompt: Text(.find), showsClearButton: true) {
                         onStep(.next)
@@ -243,9 +241,9 @@ public struct FindReplacePanel: View {
                     .foregroundStyle(patternError != nil ? theme.colors.destructive : theme.colors.secondary)
                     .frame(minWidth: 52, alignment: .trailing)
 
-                optionToggle(flag: .caseSensitive, symbol: "textformat", label: LocalizedStringResource("Match case", bundle: #bundle))
-                optionToggle(flag: .wholeWord, symbol: "character.textbox", label: LocalizedStringResource("Whole word", bundle: #bundle))
-                optionToggle(flag: .regularExpression, symbol: "asterisk", label: LocalizedStringResource("Regular expression", bundle: #bundle))
+                optionToggle(flag: .caseSensitive, symbol: "textformat", label: LocalizedStringResource("Match case", bundle: .module))
+                optionToggle(flag: .wholeWord, symbol: "character.textbox", label: LocalizedStringResource("Whole word", bundle: .module))
+                optionToggle(flag: .regularExpression, symbol: "asterisk", label: LocalizedStringResource("Regular expression", bundle: .module))
 
                 Button {
                     onStep(.previous)
@@ -277,19 +275,19 @@ public struct FindReplacePanel: View {
             if showsReplace, isReplaceExpanded, let onReplace {
                 HStack(spacing: theme.spacing.xs) {
                     FieldControl(
-                        LocalizedStringResource("Replace", bundle: #bundle),
+                        LocalizedStringResource("Replace", bundle: .module),
                         text: $query.replacement,
                         mode: .plain(prompt: Text("Replace", bundle: .module)),
                         chrome: .inset,
                     )
 
-                    Button(LocalizedStringResource("Replace", bundle: #bundle)) {
+                    Button(LocalizedStringResource("Replace", bundle: .module)) {
                         onReplace()
                     }
                     .disabled(matchCount == 0 || activeMatchIndex == nil)
 
                     if let onReplaceAll {
-                        Button(LocalizedStringResource("Replace All", bundle: #bundle)) {
+                        Button(LocalizedStringResource("Replace All", bundle: .module)) {
                             onReplaceAll()
                         }
                         .disabled(matchCount == 0)
@@ -305,6 +303,7 @@ public struct FindReplacePanel: View {
             return .handled
         }
         .motionAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy), value: isReplaceExpanded)
+        .trackFocusModality()
     }
 
     private func optionToggle(flag: FindOptions, symbol: String, label: LocalizedStringResource) -> some View {
@@ -324,6 +323,9 @@ public struct FindReplacePanel: View {
                 }
         }
         .buttonStyle(.plain)
+        .focused($focusedOption, equals: flag)
+        .focusEffectDisabled()
+        .focusVisibleRing(isFocused: focusedOption == flag)
         .accessibilityLabel(Text(label))
         .accessibilityAddTraits(isActive ? .isSelected : [])
     }

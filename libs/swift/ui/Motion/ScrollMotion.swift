@@ -6,6 +6,8 @@ public import SwiftUI
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct RubberBand: Equatable, Hashable, Sendable {
+    // --- [STATE]
+
     public static let defaultResistance: Double = 0.075
     public static let standard = Self()
 
@@ -14,6 +16,8 @@ public struct RubberBand: Equatable, Hashable, Sendable {
     public init(resistance: Double = Self.defaultResistance) {
         self.resistance = resistance.isFinite && resistance > 0 ? resistance : Self.defaultResistance
     }
+
+    // --- [PROJECTION]
 
     public func offset(for overscroll: Double, dimension: Double) -> Double {
         guard overscroll.isFinite, dimension.isFinite, dimension > 0 else { return 0 }
@@ -27,6 +31,22 @@ public struct RubberBand: Equatable, Hashable, Sendable {
         let magnitude = min(abs(visualOffset), dimension.nextDown)
         let inverted = (magnitude * dimension) / (resistance * (dimension - magnitude))
         return visualOffset < 0 ? -inverted : inverted
+    }
+
+    public func derivative(at overscroll: Double, dimension: Double) -> Double {
+        guard overscroll.isFinite, dimension.isFinite, dimension > 0 else { return 0 }
+        let denominator = 1 + resistance * abs(overscroll) / dimension
+        return resistance / denominator / denominator
+    }
+
+    public func clampedPoint(_ proposed: CGPoint, within limits: CGRect) -> CGPoint {
+        guard proposed.x.isFinite, proposed.y.isFinite, !limits.isNull else { return proposed }
+        let x = min(max(proposed.x, limits.minX), limits.maxX)
+        let y = min(max(proposed.y, limits.minY), limits.maxY)
+        return CGPoint(
+            x: x + offset(for: proposed.x - x, dimension: limits.width),
+            y: y + offset(for: proposed.y - y, dimension: limits.height),
+        )
     }
 }
 
@@ -93,19 +113,19 @@ public struct ResidualScrollCurve: Equatable, Hashable, Sendable {
         self.spring = spring
     }
 
-    public var settlingDuration: TimeInterval {
+    public var restDuration: TimeInterval {
         spring.settlingDuration(target: delta, epsilon: 0.1)
     }
 
     public func residual(at elapsed: TimeInterval) -> Double {
-        guard delta != 0, elapsed.isFinite, elapsed < settlingDuration else { return 0 }
+        guard delta != 0, elapsed.isFinite, elapsed < restDuration else { return 0 }
         guard elapsed > 0 else { return delta }
         return delta - spring.value(target: delta, time: elapsed)
     }
 
     @MainActor
     public func makeAdditiveAnimation(keyPath: String = "transform.translation.y", sampleCount: Int = 24) -> CAKeyframeAnimation {
-        let duration = max(1.0 / 120.0, settlingDuration)
+        let duration = max(1.0 / 120.0, restDuration)
         let steps = max(2, sampleCount)
         let keyTimes = (0...steps).map { index in Double(index) / Double(steps) }
         let values = keyTimes.map { fraction in residual(at: fraction * duration) }
@@ -128,7 +148,11 @@ public struct ResidualScrollCurve: Equatable, Hashable, Sendable {
         spring: Spring = .snappy,
     ) {
         guard delta.isFinite, delta != 0 else { return }
-        let keyPath = axis == .vertical ? "transform.translation.y" : "transform.translation.x"
+        let keyPath =
+            switch axis {
+                case .vertical: "transform.translation.y"
+                case .horizontal: "transform.translation.x"
+            }
         let animation = Self(delta: delta, spring: spring).makeAdditiveAnimation(keyPath: keyPath)
         layer.add(animation, forKey: nil)
     }
@@ -182,65 +206,99 @@ public struct PixelStepAction: Sendable {
     }
 }
 
+public struct FrameTick: Equatable, Sendable {
+    public let timestamp: TimeInterval
+    public let targetTimestamp: TimeInterval
+    public let duration: TimeInterval
+    public let elapsed: TimeInterval
+    public let targetHz: Int
+
+    public init(
+        timestamp: TimeInterval,
+        targetTimestamp: TimeInterval,
+        duration: TimeInterval,
+        elapsed: TimeInterval,
+        targetHz: Int,
+    ) {
+        self.timestamp = timestamp
+        self.targetTimestamp = targetTimestamp
+        self.duration = duration
+        self.elapsed = elapsed
+        self.targetHz = targetHz
+    }
+}
+
 public struct FramePacerState: Equatable, Sendable {
-    public static let tiers: [Int] = [120, 60, 40, 30, 24]
+    // --- [STATE]
 
-    public let alpha: Double
-    public let beta: Double
-    public let headroom: Double
-    public private(set) var level: Double?
-    public private(set) var trend: Double = 0
-    public private(set) var currentTierHz: Int = 120
-    private var hardwareTierHz: Int = 120
+    public private(set) var activity: RenderActivity
+    public private(set) var preferredFrameRateRange: CAFrameRateRange?
+    public private(set) var isPaused: Bool
+    public private(set) var elapsed: TimeInterval = 0
+    private var previousTarget: TimeInterval?
 
-    public init(alpha: Double = 0.3, beta: Double = 0.15, headroom: Double = 0.85) {
-        self.alpha = alpha.isFinite && alpha > 0 && alpha <= 1 ? alpha : 0.3
-        self.beta = beta.isFinite && beta >= 0 && beta <= 1 ? beta : 0.15
-        self.headroom = headroom.isFinite && headroom > 0 && headroom <= 1 ? headroom : 0.85
+    public init(
+        activity: RenderActivity = .active,
+        preferredFrameRateRange: CAFrameRateRange? = nil,
+        isPaused: Bool = false,
+    ) {
+        self.activity = activity
+        self.preferredFrameRateRange = preferredFrameRateRange
+        self.isPaused = isPaused
     }
 
-    public func resolvedTierHz(for activity: RenderActivity) -> Int {
+    public var isEffectivelyPaused: Bool {
+        activity.isPaused || isPaused
+    }
+
+    public var frameRateRange: CAFrameRateRange? {
         switch activity.effectiveHz {
-            case 0: 0
-            case let cap?: Self.tiers.first { tier in tier <= cap && tier <= hardwareTierHz } ?? min(cap, hardwareTierHz)
-            case nil: hardwareTierHz
+            case nil: preferredFrameRateRange ?? CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            case 0: nil
+            case let hz?: CAFrameRateRange(minimum: Float(hz), maximum: Float(hz), preferred: Float(hz))
         }
     }
 
-    public mutating func syncActivity(_ activity: RenderActivity) -> Int {
-        let resolved = resolvedTierHz(for: activity)
-        currentTierHz = resolved
-        return resolved
+    // --- [TIMING]
+
+    public mutating func updateActivity(_ activity: RenderActivity) {
+        self.activity = activity
+        previousTarget = isEffectivelyPaused ? nil : previousTarget
     }
 
-    public mutating func recordFrame(duration: TimeInterval, activity: RenderActivity = .active) -> Int {
-        guard !activity.isPaused else {
-            currentTierHz = 0
-            return 0
-        }
-        let clampedDuration = duration.isFinite && duration >= 0 ? duration : 0
-        let (nextLevel, nextTrend): (Double, Double) =
-            level.map { previous in
-                let updatedLevel = alpha * clampedDuration + (1 - alpha) * (previous + trend)
-                let updatedTrend = beta * (updatedLevel - previous) + (1 - beta) * trend
-                return (updatedLevel, updatedTrend)
-            } ?? (clampedDuration, 0)
-        level = nextLevel
-        trend = nextTrend
-        let predicted = max(0, nextLevel + nextTrend)
+    public mutating func setPaused(_ paused: Bool) {
+        isPaused = paused
+        previousTarget = isEffectivelyPaused ? nil : previousTarget
+    }
 
-        hardwareTierHz =
-            Self.tiers.first { hz in
-                predicted <= (1.0 / Double(hz)) * headroom
-            } ?? (Self.tiers.last ?? 24)
-        return syncActivity(activity)
+    public mutating func updatePreferredFrameRateRange(_ range: CAFrameRateRange?) {
+        preferredFrameRateRange = range
+    }
+
+    public mutating func recordFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) -> FrameTick? {
+        guard !isEffectivelyPaused, timestamp.isFinite, targetTimestamp.isFinite else { return nil }
+        let previous = previousTarget ?? timestamp
+        guard targetTimestamp >= previous else { return nil }
+        let duration = targetTimestamp - previous
+        elapsed += duration
+        previousTarget = targetTimestamp
+        let targetHz =
+            frameRateRange.map { (range: CAFrameRateRange) -> Int in
+                let resolved: Float = range.preferred ?? range.maximum
+                return max(1, Int(resolved.rounded()))
+            } ?? 0
+        return FrameTick(
+            timestamp: timestamp,
+            targetTimestamp: targetTimestamp,
+            duration: duration,
+            elapsed: elapsed,
+            targetHz: targetHz,
+        )
     }
 
     public mutating func reset() {
-        level = nil
-        trend = 0
-        hardwareTierHz = 120
-        currentTierHz = 120
+        elapsed = 0
+        previousTarget = nil
     }
 }
 
@@ -248,24 +306,64 @@ public struct FramePacerState: Equatable, Sendable {
 
 @MainActor
 public final class FramePacer {
-    public typealias TickHandler = @MainActor (_ duration: TimeInterval, _ targetHz: Int) -> Void
+    // --- [TYPES]
+
+    public typealias TickHandler = @MainActor (FrameTick) -> Void
+
+    // --- [STATE]
 
     private var state: FramePacerState
     private var displayLink: CADisplayLink?
-    private var target: DisplayLinkTarget?
     private let onTick: TickHandler
-    public private(set) var activity: RenderActivity = .active
 
-    public init(state: FramePacerState = FramePacerState(), onTick: @escaping TickHandler) {
+    public var activity: RenderActivity { state.activity }
+
+    public var isAttached: Bool { displayLink != nil }
+
+    public var isPaused: Bool {
+        get { state.isEffectivelyPaused }
+        set {
+            guard state.isPaused != newValue else { return }
+            state.setPaused(newValue)
+            applyActivity()
+        }
+    }
+
+    public var preferredFrameRateRange: CAFrameRateRange? {
+        get { state.preferredFrameRateRange }
+        set {
+            guard state.preferredFrameRateRange != newValue else { return }
+            state.updatePreferredFrameRateRange(newValue)
+            applyActivity()
+        }
+    }
+
+    public init(state: FramePacerState, onTick: @escaping TickHandler) {
         self.state = state
         self.onTick = onTick
+    }
+
+    public convenience init(
+        activity: RenderActivity = .active,
+        preferredFrameRateRange: CAFrameRateRange? = nil,
+        isPaused: Bool = false,
+        onTick: @escaping TickHandler,
+    ) {
+        self.init(
+            state: FramePacerState(
+                activity: activity,
+                preferredFrameRateRange: preferredFrameRateRange,
+                isPaused: isPaused,
+            ),
+            onTick: onTick,
+        )
     }
 
     isolated deinit {
         stop()
     }
 
-    public var currentTierHz: Int { state.currentTierHz }
+    // --- [LIFECYCLE]
 
     public func attach(to view: NSView) {
         install { proxy, selector in
@@ -285,43 +383,34 @@ public final class FramePacer {
             self?.step(link)
         }
         let link = makeLink(proxy, #selector(DisplayLinkTarget.handle(_:)))
-        target = proxy
         displayLink = link
-        applyFrameRateRange(hz: state.syncActivity(activity))
+        applyActivity()
         link.add(to: .main, forMode: .common)
     }
 
     public func updateActivity(_ activity: RenderActivity) {
         guard self.activity != activity else { return }
-        self.activity = activity
-        applyFrameRateRange(hz: state.syncActivity(activity))
+        state.updateActivity(activity)
+        applyActivity()
     }
 
     public func stop() {
         displayLink?.invalidate()
         displayLink = nil
-        target = nil
         state.reset()
-        _ = state.syncActivity(activity)
     }
+
+    // --- [CADENCE]
 
     private func step(_ link: CADisplayLink) {
-        guard !activity.isPaused else {
-            applyFrameRateRange(hz: 0)
-            return
-        }
-        let frameDuration = max(0, link.targetTimestamp - link.timestamp)
-        let tier = state.recordFrame(duration: frameDuration, activity: activity)
-        applyFrameRateRange(hz: tier)
-        onTick(frameDuration, tier)
+        guard let tick = state.recordFrame(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp) else { return }
+        onTick(tick)
     }
 
-    private func applyFrameRateRange(hz: Int) {
+    private func applyActivity() {
         guard let displayLink else { return }
-        displayLink.isPaused = hz <= 0 || activity.isPaused
-        guard hz > 0 else { return }
-        let minimum: Float = hz >= 120 ? 80 : Float(hz)
-        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: minimum, maximum: Float(hz), preferred: Float(hz))
+        displayLink.isPaused = state.isEffectivelyPaused
+        if let range = state.frameRateRange { displayLink.preferredFrameRateRange = range }
     }
 }
 

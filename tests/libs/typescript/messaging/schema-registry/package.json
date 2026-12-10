@@ -1,0 +1,22 @@
+{
+    "name": "@rasm/test-schema-registry",
+    "private": true,
+    "description": "@rasm/schema-registry wire framing, registry service, rule lifecycle, and format conformance suites",
+    "type": "module",
+    "devDependencies": {
+        "@bufbuild/protobuf": "catalog:",
+        "@bufbuild/protovalidate": "catalog:",
+        "@confluentinc/schemaregistry": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/schema-registry": "workspace:*",
+        "@types/node": "catalog:",
+        "avsc": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "vitestIsolate": true
+        }
+    }
+}

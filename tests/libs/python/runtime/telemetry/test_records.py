@@ -14,22 +14,28 @@ from opentelemetry.sdk.trace import TracerProvider
 import pytest
 import structlog
 from structlog.contextvars import bound_contextvars
+from structlog.stdlib import BoundLogger
 from structlog.typing import EventDict, WrappedLogger
 
 import rasm_telemetry
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+pytestmark = pytest.mark.usefixtures("isolated_telemetry")
+_JSON = msgspec.json.Decoder(dict[str, object])
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [RECORDS]
 
 
-def test_a_record_is_one_line_in_the_log_record_order(handler: logging.Handler, written: list[dict[str, object]]) -> None:
+def test_a_record_is_one_line_in_the_log_record_order(handler: logging.Handler, written: io.StringIO) -> None:
     """A stdlib warning at a fixed time inside a span writes, in order, its UTC time to the millisecond, `WARN` severity 13, interpolated body, logger scope, span context, attributes, and resource."""
     record = logging.LogRecord("suite.part", logging.WARNING, "/srv/part.py", 7, "%d of %s", (3, "frames"), None, func="rendered")
     record.created, record.msecs = 1584713566.123, 123
     with TracerProvider().get_tracer("suite").start_as_current_span("render") as span:
         handler.handle(record)
-    (line,) = written
+    (line,) = map(_JSON.decode, written.getvalue().splitlines())
     assert list(line) == ["timestamp", "severity_text", "severity_number", "body", "scope", "trace_id", "span_id", "trace_flags", "attributes", "resource"]
     assert (line["timestamp"], line["severity_text"], line["severity_number"], line["body"], line["scope"]) == ("2020-03-20T14:12:46.123Z", "WARN", 13, "3 of frames", "suite.part")
     assert (line["trace_id"], line["span_id"], line["trace_flags"]) == (
@@ -41,25 +47,19 @@ def test_a_record_is_one_line_in_the_log_record_order(handler: logging.Handler, 
     assert line["resource"] == {"service.name": "suite", "service.version": "1.2.3", "process.pid": os.getpid()}
 
 
-def test_a_record_outside_a_span_and_without_a_level_holds_neither(handler: logging.Handler, written: list[dict[str, object]]) -> None:
+def test_a_record_outside_a_span_and_without_a_level_holds_neither(handler: logging.Handler, written: io.StringIO) -> None:
     """A record with level 0 outside every span is `UNSPECIFIED` severity 0 and writes no trace context."""
     handler.handle(logging.makeLogRecord({"msg": "bare", "levelno": 0, "name": "suite"}))
-    (line,) = written
+    (line,) = map(_JSON.decode, written.getvalue().splitlines())
     assert (line["severity_text"], line["severity_number"]) == ("UNSPECIFIED", 0)
     assert not {"trace_id", "span_id", "trace_flags"} & line.keys()
 
 
-def test_an_entry_writes_its_fields_its_event_name_and_its_call_site(handler: logging.Handler, written: list[dict[str, object]]) -> None:
+def test_an_entry_writes_its_fields_its_event_name_and_its_call_site(log: BoundLogger, written: io.StringIO) -> None:
     """A bound logger's entry writes its fields under `attributes` beside the file, line, and function of the call, and its `otel.event.name` as `event_name` after the body."""
-    log = rasm_telemetry.logger("suite.entries")
-    log.addHandler(handler)
-    log.setLevel(logging.INFO)
-    try:
-        called = inspect.getframeinfo(inspect.stack(context=0)[0].frame)
-        log.info("saved", frames=48, **{"otel.event.name": "Saved"})
-    finally:
-        log.removeHandler(handler)
-    (line,) = written
+    called = inspect.getframeinfo(inspect.stack(context=0)[0].frame)
+    log.info("saved", frames=48, **{"otel.event.name": "Saved"})
+    (line,) = map(_JSON.decode, written.getvalue().splitlines())
     assert list(line)[:5] == ["timestamp", "severity_text", "severity_number", "body", "event_name"]
     assert (line["body"], line["event_name"], line["scope"]) == ("saved", "Saved", "suite.entries")
     assert line["attributes"] == {"frames": 48, "code.file.path": __file__, "code.line.number": called.lineno + 1, "code.function.name": called.function}
@@ -83,10 +83,10 @@ def test_an_entry_writes_its_fields_its_event_name_and_its_call_site(handler: lo
         ("passage", False),
     ],
 )
-def test_a_field_named_like_a_credential_is_redacted(handler: logging.Handler, written: list[dict[str, object]], field: str, *, redacted: bool) -> None:
+def test_a_field_named_like_a_credential_is_redacted(handler: logging.Handler, written: io.StringIO, field: str, *, redacted: bool) -> None:
     """Fields naming a password, secret, credential, authorization, cookie, API or private key, or ending in a token word hold `[redacted]`, other fields their value."""
     handler.handle(logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", field: "s3cr3t"}))
-    (line,) = written
+    (line,) = map(_JSON.decode, written.getvalue().splitlines())
     attributes = line["attributes"]
     assert isinstance(attributes, dict)
     assert attributes[field] == ("[redacted]" if redacted else "s3cr3t")
@@ -114,7 +114,7 @@ def test_a_credential_nested_at_any_depth_is_redacted(path: list[tuple[str, Call
     assert msgspec.json.decode(msgspec.json.encode(nested({field: "[redacted]", "frames": 48}))).items() <= attributes.items()
 
 
-def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: logging.Handler, written: list[dict[str, object]]) -> None:
+def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: logging.Handler, written: io.StringIO) -> None:
     """An exception record writes `exception.type`, `exception.message`, and a stack trace holding the cause it was raised from."""
 
     def counted(text: bytes, /) -> int:
@@ -126,7 +126,7 @@ def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: loggin
     with pytest.raises(LookupError) as raised:
         counted(b"frames")
     handler.handle(logging.LogRecord("suite", logging.ERROR, __file__, 1, "failed", None, (LookupError, raised.value, raised.value.__traceback__)))
-    (line,) = written
+    (line,) = map(_JSON.decode, written.getvalue().splitlines())
     attributes = line["attributes"]
     assert isinstance(attributes, dict)
     assert (attributes["exception.type"], attributes["exception.message"]) == ("LookupError", "no frame count")
@@ -169,20 +169,16 @@ def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path
 # --- [LOGGERS]
 
 
-def test_an_entry_merges_context_local_fields(handler: logging.Handler, written: list[dict[str, object]]) -> None:
+def test_an_entry_merges_context_local_fields(log: BoundLogger, written: io.StringIO) -> None:
     """Fields bound to the context reach every entry logged inside it beside the entry's own, and no entry logged after it."""
-    log = rasm_telemetry.logger("suite.context")
-    log.addHandler(handler)
-    log.setLevel(logging.INFO)
     with bound_contextvars(job="Scene 1-24"):
         log.info("started", frames=48)
     log.info("idle")
-    log.removeHandler(handler)
-    attributes = [line["attributes"] for line in written]
+    attributes = [line["attributes"] for line in map(_JSON.decode, written.getvalue().splitlines())]
     assert [{key: value for key, value in held.items() if not key.startswith("code.")} for held in attributes if isinstance(held, dict)] == [{"job": "Scene 1-24", "frames": 48}, {}]
 
 
-def test_the_logger_ignores_structlog_process_configuration(handler: logging.Handler, written: list[dict[str, object]]) -> None:
+def test_the_logger_ignores_structlog_process_configuration(handler: logging.Handler, written: io.StringIO) -> None:
     """A process-wide structlog configuration dropping every event leaves the library's logger writing."""
 
     def dropped(_logger: WrappedLogger, _method: str, _event: EventDict, /) -> EventDict:
@@ -192,9 +188,11 @@ def test_the_logger_ignores_structlog_process_configuration(handler: logging.Han
     log = rasm_telemetry.logger("suite.configured")
     log.addHandler(handler)
     log.setLevel(logging.INFO)
-    log.info("kept")
-    log.removeHandler(handler)
-    assert [line["body"] for line in written] == ["kept"]
+    try:
+        log.info("kept")
+    finally:
+        log.removeHandler(handler)
+    assert [line["body"] for line in map(_JSON.decode, written.getvalue().splitlines())] == ["kept"]
 
 
 # --- [RELAYED]

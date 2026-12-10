@@ -88,7 +88,6 @@ extern "C" {
                                                                    CGPoint* local,
                                                                    std::uint32_t* window_id,
                                                                    std::int32_t* _Nullable owner) __asm__("_SLSFindWindowByGeometry") __attribute__((weak_import));
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -124,14 +123,13 @@ auto read_corner_radii(const rasm_sls_window_iterator iterator) noexcept -> std:
         decode_corner_radius(array.get(), 2),
         decode_corner_radius(array.get(), 3),
     };
-    return std::ranges::all_of(values, [](const std::optional<double> value) static noexcept { return value.has_value(); })
-               ? std::optional{rasm_corner_radii{
-                     .top_leading = *values[0],
-                     .top_trailing = *values[1],
-                     .bottom_trailing = *values[2],
-                     .bottom_leading = *values[3],
-                 }}
-               : std::nullopt;
+    return std::ranges::all_of(values, [](const std::optional<double> value) static noexcept { return value.has_value(); }) ? std::optional{rasm_corner_radii{
+                                                                                                                                  .top_leading = *values[0],
+                                                                                                                                  .top_trailing = *values[1],
+                                                                                                                                  .bottom_trailing = *values[2],
+                                                                                                                                  .bottom_leading = *values[3],
+                                                                                                                              }}
+                                                                                                                            : std::nullopt;
 }
 
 }
@@ -217,9 +215,7 @@ extern "C" rasm_sls_space_iterator _Nullable rasm_sls_managed_display_iterator_s
     return rasm::private_spi::invoke_weak<&rasm_raw_sls_managed_display_iterator_copy_managed_spaces>(nullptr, iterator);
 }
 
-extern "C" bool rasm_sls_space_iterator_advance(const rasm_sls_space_iterator iterator) noexcept {
-    return rasm::private_spi::invoke_weak<&rasm_raw_sls_space_iterator_advance>(false, iterator);
-}
+extern "C" bool rasm_sls_space_iterator_advance(const rasm_sls_space_iterator iterator) noexcept { return rasm::private_spi::invoke_weak<&rasm_raw_sls_space_iterator_advance>(false, iterator); }
 
 extern "C" std::uint64_t rasm_sls_space_iterator_id_get(const rasm_sls_space_iterator iterator) noexcept {
     return rasm::private_spi::invoke_weak<&rasm_raw_sls_space_iterator_get_space_id>(0ULL, iterator);

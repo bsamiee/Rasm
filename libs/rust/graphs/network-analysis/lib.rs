@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, default_field_values, iterator_try_collect, trait_alias)]
+#![feature(cmp_minmax, default_field_values, f128, float_conversions, iterator_try_collect, trait_alias)]
 
 use core::fmt;
 use core::hash::Hash;

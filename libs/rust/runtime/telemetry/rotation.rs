@@ -1,5 +1,4 @@
 use core::num::NonZero;
-use core::ops::Range;
 #[cfg(windows)]
 use std::fs::FileTimes;
 use std::fs::Metadata;
@@ -47,23 +46,13 @@ impl RotatingFile {
     pub fn open(directory: &Utf8Path, program: &str, rotation: Rotation) -> io::Result<Self> {
         fs_err::create_dir_all(directory)?;
         let path = directory.join(format!("{program}.log"));
+        let lock = locked(&path)?;
         let file = opened(&path)?;
         let identity = identity(&file.metadata()?);
         let held = Self { path, rotation, identity, file };
-        let lock = held.locked()?;
-        if located(&held.path)? == Some(held.identity) {
-            held.retained(1..rotation.files.get().saturating_add(1), Timestamp::now())?;
-        }
+        drop(held.retained(rotation.files.get(), Timestamp::now())?);
         drop(lock);
         Ok(held)
-    }
-
-    fn locked(&self) -> io::Result<File> {
-        let lock = opened(&cfg_select! {
-            unix => self.path.clone(),
-            windows => Utf8PathBuf::from(format!("{}.lock", self.path)),
-        })?;
-        lock.lock().map(|()| lock)
     }
 
     fn backup(&self, index: usize) -> Utf8PathBuf {
@@ -82,18 +71,34 @@ impl RotatingFile {
         Ok(held.len() > 0 && (held.len().saturating_add(bytes) > self.rotation.bytes.get() || born.is_some_and(|born| born >= *self.rotation.age)))
     }
 
-    fn retained(&self, kept: Range<usize>, now: Timestamp) -> io::Result<usize> {
-        let ages = (kept.start..)
-            .map(|index| match fs_err::metadata(self.backup(index)) {
-                Ok(held) => held.modified().and_then(|modified| age(modified, now)).map(|age| Some((index, age))),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error),
+    fn retained(&self, count: usize, now: Timestamp) -> io::Result<Vec<usize>> {
+        let directory = self.path.parent().filter(|directory| !directory.as_str().is_empty()).unwrap_or_else(|| Utf8Path::new("."));
+        let name = self.path.file_name().ok_or_else(|| io::Error::other("log has no file name"))?;
+        let prefix = format!("{name}.");
+        let named = fs_err::read_dir(directory)?
+            .map(|entry| {
+                let entry = entry?;
+                let index = entry.file_name().to_str().and_then(|file| file.strip_prefix(&prefix)).and_then(|suffix| {
+                    let index = suffix.parse::<NonZero<usize>>().ok()?;
+                    (index.to_string() == suffix).then_some(index.get())
+                });
+                Ok::<_, io::Error>(index.map(|index| (index, entry)))
             })
-            .map_while(Result::transpose)
+            .filter_map(Result::transpose);
+        let mut backups = named
+            .map(|entry| {
+                let (index, entry) = entry?;
+                let modified = age(entry.metadata()?.modified()?, now)?;
+                if index <= count && modified < *self.rotation.age {
+                    Ok(Some(index))
+                } else {
+                    fs_err::remove_file(entry.path()).map(|()| None)
+                }
+            })
+            .filter_map(Result::transpose)
             .collect::<io::Result<Vec<_>>>()?;
-        let fresh = ages.iter().take_while(|&&(index, age)| kept.contains(&index) && age < *self.rotation.age).count();
-        ages[fresh..].iter().try_for_each(|&(index, _)| fs_err::remove_file(self.backup(index)).or_else(|error| (error.kind() == io::ErrorKind::NotFound).ok_or(error)))?;
-        Ok(fresh)
+        backups.sort_unstable();
+        Ok(backups)
     }
 
     fn reopened(&mut self, now: Timestamp) -> io::Result<()> {
@@ -112,34 +117,37 @@ impl RotatingFile {
         Ok(())
     }
 
-    fn rotated(&mut self, bytes: u64, now: Timestamp) -> io::Result<()> {
-        let lock = self.locked()?;
-        if located(&self.path)? == Some(self.identity) && self.due(&self.file.metadata()?, bytes, now)? {
-            let shifted = self.retained(0..self.rotation.files.get(), now)?;
-            (0..shifted).rev().try_for_each(|index| fs_err::rename(self.backup(index), self.backup(index + 1)))?;
-        }
-        let reopened = self.reopened(now);
-        drop(lock);
-        reopened
+    fn rotated(&mut self, now: Timestamp) -> io::Result<()> {
+        let backups = self.retained(self.rotation.files.get() - 1, now)?;
+        backups.into_iter().rev().chain([0]).try_for_each(|index| fs_err::rename(self.backup(index), self.backup(index + 1)))?;
+        self.reopened(now)
     }
 }
 
 impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let lock = locked(&self.path)?;
         let (now, bytes) = (Timestamp::now(), buf.len().saturating_cast());
         if located(&self.path)? != Some(self.identity) {
             self.reopened(now)?;
         }
         if self.due(&self.file.metadata()?, bytes, now)? {
-            self.rotated(bytes, now)?;
+            self.rotated(now)?;
         }
-        self.file.write_all(buf).map(|()| buf.len())
+        let written = self.file.write_all(buf).map(|()| buf.len());
+        drop(lock);
+        written
     }
 
     fn flush(&mut self) -> io::Result<()> { self.file.flush() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn locked(path: &Utf8Path) -> io::Result<File> {
+    let lock = opened(&Utf8PathBuf::from(format!("{path}.lock")))?;
+    lock.lock().map(|()| lock)
+}
 
 fn opened(path: &Utf8Path) -> io::Result<File> { OpenOptions::new().create(true).append(true).open(path) }
 

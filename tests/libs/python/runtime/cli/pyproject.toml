@@ -15,6 +15,7 @@ dependencies = [
     "rasm-cli",                           # Library under test
     "rasm-records",                       # Faults of refused commands and their reasons
     "rasm-telemetry",                     # Log settings an invocation takes
+    "rasm-testing[telemetry]",             # Shared telemetry isolation and quiet environment
 
     # --- [COMMANDS]
 
@@ -27,5 +28,4 @@ dependencies = [
     "opentelemetry-api",                  # Status code of a root span
     "opentelemetry-sdk",                  # Readable span of an ended invocation
     "opentelemetry-semantic-conventions", # `error.type` attribute of a refused invocation
-    "opentelemetry-test-utils",           # Resets of the provider globals
 ]

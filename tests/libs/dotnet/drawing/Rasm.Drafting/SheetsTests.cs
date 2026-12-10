@@ -10,19 +10,18 @@ public sealed class SheetsTests {
     // --- [STANDARD_SIZES]
 
     [Fact]
-    public void AllStandardSizesHaveNonInvertedFieldsZonesAndFramesInBothOrientations() {
-        Assert.Equal(16, SheetSize.Standard.Items.Count);
-        foreach (SheetSize.Standard size in SheetSize.Standard.Items) {
-            foreach (SheetOrientation orientation in SheetOrientation.Items) {
-                Sheet sheet = new(size, orientation, size.Convention);
+    public void AllStandardSizesHaveNonInvertedFieldsZonesAndFramesInBothOrientations() =>
+        Assert.All(
+            from size in toSeq(SheetSize.Standard.Items)
+            from orientation in toSeq(SheetOrientation.Items)
+            select new Sheet(size, orientation, size.Convention),
+            static sheet => {
                 Assert.True(sheet.Extent.Width > Length.Zero && sheet.Extent.Height > Length.Zero);
                 Assert.True(sheet.Field.Left < sheet.Field.Right);
                 Assert.True(sheet.Field.Bottom < sheet.Field.Top);
                 Assert.False(sheet.Frame.IsEmpty);
                 Assert.True(sheet.Locate((sheet.Field.Left + sheet.Field.Right) / 2, (sheet.Field.Bottom + sheet.Field.Top) / 2).IsSome);
-            }
-        }
-    }
+            });
 
     // --- [CONVENTIONS_AND_CUSTOM_SIZES]
 
@@ -72,8 +71,8 @@ public sealed class SheetsTests {
             DraftingReason.Measure);
 
         Sheet mismatchedNcs = new(smallIso, SheetOrientation.Portrait, DraftingConvention.Ncs);
-        Assert.True(mismatchedNcs.Field.Left <= mismatchedNcs.Field.Right);
-        Assert.True(mismatchedNcs.Field.Bottom <= mismatchedNcs.Field.Top);
+        Assert.Equal(mismatchedNcs.Field.Left, mismatchedNcs.Field.Right);
+        Assert.True(mismatchedNcs.Field.Bottom < mismatchedNcs.Field.Top);
         Assert.True(mismatchedNcs.Zones.Columns.IsEmpty);
         Assert.True(mismatchedNcs.Zones.Rows.IsEmpty);
     }

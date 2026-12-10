@@ -1,5 +1,5 @@
 import { Array, Boolean, Effect, Equal, Function, Number, Random } from 'effect';
-import { errorFunction, extentSorted, maxSorted, mean, medianAbsoluteDeviation, medianSorted, numericSort, quantileSorted, sampleWithReplacement, uniqueCountSorted, wilcoxonRankSum } from 'simple-statistics';
+import { errorFunction, extentSorted, maxSorted, mean, medianAbsoluteDeviation, medianSorted, numericSort, quantile, quantileSorted, sampleWithReplacement, uniqueCountSorted, wilcoxonRankSum } from 'simple-statistics';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,6 +13,19 @@ class Sample {
     }
 
     static readonly of = (values: readonly number[]): Sample => new Sample(numericSort(values.flatMap((value) => (globalThis.Number.isFinite(value) ? [value + 0] : []))));
+
+    // --- [ROUND_COMPARISON]
+
+    static readonly compareRounds = (baseline: readonly (readonly number[])[], candidate: readonly (readonly number[])[], options?: { readonly iterations?: number; readonly confidence?: number; readonly seed?: number }) => {
+        const stats = Sample.of(baseline.flat()).compare(Sample.of(candidate.flat()));
+        const replicates = roundDeltas(baseline, candidate, { ...options, probability: 0.5 });
+        const { sorted, count } = replicates;
+        const pValue = count === 0 ? 1 : Number.min(1, (2 * (1 + Number.min(sorted.filter((value) => value >= 0).length, sorted.filter((value) => value <= 0).length))) / (count + 1));
+        return { ...stats, pValue, exact: false, ...confidenceBounds(replicates, options?.confidence) };
+    };
+
+    static readonly bootstrapQuantileDeltaCI = (baseline: readonly (readonly number[])[], candidate: readonly (readonly number[])[], options: { readonly probability: number; readonly iterations?: number; readonly confidence?: number; readonly seed?: number }) =>
+        confidenceBounds(roundDeltas(baseline, candidate, options), options.confidence);
 
     // --- [DISTRIBUTION]
 
@@ -111,6 +124,46 @@ class Sample {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const randomIndex = (seed: number, length: number): number => {
+    const mixed = Math.imul((seed ^ (seed >>> 16)) >>> 0, 0x7f_eb_35_2d);
+    const final = Math.imul((mixed ^ (mixed >>> 15)) >>> 0, 0x84_6c_a6_8b);
+    return Math.floor((((final ^ (final >>> 16)) >>> 0) / 4_294_967_296) * length);
+};
+
+const roundDeltas = (baseline: readonly (readonly number[])[], candidate: readonly (readonly number[])[], { probability, iterations = 1000, seed = 0x7a_31_29_ab }: { readonly probability: number; readonly iterations?: number; readonly seed?: number }) => {
+    const pools = [baseline, candidate].map((rounds) =>
+        rounds.flatMap((round) => {
+            const finite = round.filter(globalThis.Number.isFinite);
+            return Array.isReadonlyArrayNonEmpty(finite) ? [finite] : [];
+        }),
+    );
+    const requested = globalThis.Number.isFinite(iterations) ? Number.max(1, Math.floor(iterations)) : 1000;
+    const count = pools.every(Array.isReadonlyArrayNonEmpty) ? requested : 0;
+    const draw = (rounds: readonly Array.NonEmptyReadonlyArray<number>[], offset: number): number =>
+        quantile(
+            Array.makeBy(rounds.length, (index) => {
+                const round = Array.getUnsafe(rounds, randomIndex(offset + index, rounds.length));
+                const roundSeed = Math.imul(offset + index, 0x9e_37_79_b9);
+                return Array.makeBy(round.length, (sample) => Array.getUnsafe(round, randomIndex(roundSeed + sample, round.length)));
+            }).flat(),
+            probability,
+        );
+    const sorted = numericSort(
+        Array.makeBy(count, (index) => {
+            const offset = Math.imul(seed + index, 0x85_eb_ca_6b);
+            const [left, right] = pools;
+            return draw(right ?? [], offset) - draw(left ?? [], offset ^ 0xc2_b2_ae_35);
+        }),
+    );
+    return { sorted, count };
+};
+
+const confidenceBounds = ({ sorted, count }: ReturnType<typeof roundDeltas>, confidence = 0.95) => {
+    const level = globalThis.Number.isFinite(confidence) ? Number.clamp(confidence, { minimum: 0, maximum: 1 }) : 0.95;
+    const tail = (1 - level) / 2;
+    return { lower: count > 0 ? quantileSorted(sorted, tail) : 0, upper: count > 0 ? quantileSorted(sorted, 1 - tail) : 0, confidence: level, iterations: count };
+};
 
 const resample = (active: boolean, options: { readonly iterations?: number; readonly confidence?: number; readonly seed?: number | string } | undefined, draw: (next: () => number) => number) => {
     const rawIterations = options?.iterations ?? 1000;

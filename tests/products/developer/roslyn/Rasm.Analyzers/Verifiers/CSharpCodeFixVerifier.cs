@@ -46,14 +46,6 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
 
     public ImmutableArray<MetadataReference> PackageReferences { get; init; } = AdditionalMetadataReferences.Packages;
 
-    public string GlobalConfig {
-        get;
-        init {
-            field = value;
-            TestState.AnalyzerConfigFiles.Add(("/.globalconfig", value));
-        }
-    } = "";
-
     protected override CompilationOptions CreateCompilationOptions() =>
         ((CSharpCompilationOptions)base.CreateCompilationOptions())
             .WithOutputKind(OutputKind)
@@ -92,9 +84,6 @@ public abstract class CSharpCodeFixVerifier<TAnalyzer, TCodeFix> : CodeFixVerifi
 
     protected new Task VerifyCodeFixAsync(string source, string fixedSource) =>
         VerifyCodeFixAsync(source, [], fixedSource);
-
-    protected new Task VerifyCodeFixAsync(string source, DiagnosticResult expected, string fixedSource) =>
-        VerifyCodeFixAsync(source, [expected], fixedSource);
 
     protected new Task VerifyCodeFixAsync(string source, DiagnosticResult[] expected, string fixedSource) =>
         VerifyAsync(new() { TestCode = source, FixedCode = fixedSource }, expected);

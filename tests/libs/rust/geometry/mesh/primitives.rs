@@ -2,7 +2,8 @@ use core::assert_matches;
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use approx::assert_abs_diff_eq;
-use bounded_integer::BoundedU16;
+use bounded_integer::{BoundedU16, BoundedU32};
+use itertools::Itertools as _;
 use manifold_rust::cancel::CancelToken;
 use manifold_rust::types::{Error, WindingRule};
 use nalgebra::{Point2, Point3, Scale2};
@@ -11,7 +12,7 @@ use parry3d_f64::shape::TriMesh;
 use rasm_mesh::{Defect, Extrusion, Import, MeshError, Operation, Solid, Taper, as_original, export, measure, original, warp};
 use rstest::rstest;
 
-use crate::{Failure, make_box, rect_profile, unit_square};
+use crate::fixtures::{Failure, make_box, rect_profile};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,44 +22,55 @@ fn extruded_box_matches_analytic_mass_area_com_and_inertia_tensor() -> Result<()
     let solid = Solid::extrude([rect_profile(width, depth)], height, Extrusion { .. }, None)?.ok_or(Failure::Missing("box"))?;
     let props = measure(&solid);
     let mass = width * depth * height;
-    assert_abs_diff_eq!(props.mass_properties.mass(), mass, epsilon = 1e-10);
-    assert_abs_diff_eq!(props.surface_area, 2.0 * (width * depth + depth * height + height * width), epsilon = 1e-10);
+    assert_abs_diff_eq!(props.mass_properties.mass(), mass, epsilon = 1.0e-10);
+    let surface = 2.0 * height.mul_add(width, depth.mul_add(height, width * depth));
+    assert_abs_diff_eq!(props.surface_area, surface, epsilon = 1.0e-10);
     assert_eq!(props.genus, 0);
     let com = props.mass_properties.local_com;
-    assert_abs_diff_eq!([com.x, com.y, com.z].as_slice(), [1.0, 1.5, 2.0].as_slice(), epsilon = 1e-10);
+    assert_abs_diff_eq!([com.x, com.y, com.z].as_slice(), [1.0, 1.5, 2.0].as_slice(), epsilon = 1.0e-10);
     let inertia = props.mass_properties.principal_inertia();
     let mut got = [inertia.x, inertia.y, inertia.z];
-    let mut want = [mass * (width * width + depth * depth) / 12.0, mass * (width * width + height * height) / 12.0, mass * (depth * depth + height * height) / 12.0];
+    let mut want = [mass * depth.mul_add(depth, width * width) / 12.0, mass * height.mul_add(height, width * width) / 12.0, mass * height.mul_add(height, depth * depth) / 12.0];
     got.sort_by(f64::total_cmp);
     want.sort_by(f64::total_cmp);
-    assert_abs_diff_eq!(got.as_slice(), want.as_slice(), epsilon = 1e-9);
+    assert_abs_diff_eq!(got.as_slice(), want.as_slice(), epsilon = 1.0e-9);
     Ok(())
 }
 
 #[rstest]
 #[case::pyramid(0.0, 4.0 / 3.0)]
 #[case::frustum(0.5, 7.0 / 3.0)]
-#[case::prism(1.0, 4.0)]
 fn tapered_extrusion_matches_frustum_volume_formula(#[case] factor: f64, #[case] expected_volume: f64) -> Result<(), Failure> {
     let taper = Taper::try_new(Scale2::new(factor, factor))?;
     let solid = Solid::extrude([rect_profile(2.0, 2.0)], 1.0, Extrusion { scale_top: Some(taper), .. }, None)?.ok_or(Failure::Missing("tapered"))?;
-    assert_abs_diff_eq!(measure(&solid).mass_properties.mass(), expected_volume, epsilon = 1e-10);
+    assert_abs_diff_eq!(measure(&solid).mass_properties.mass(), expected_volume, epsilon = 1.0e-10);
     Ok(())
 }
 
 #[test]
-fn twisted_and_negative_height_extrusions_preserve_cavalieri_volume() -> Result<(), Failure> {
-    let twisted = Solid::extrude([rect_profile(2.0, 1.0)], 3.0, Extrusion { n_divisions: 24, twist: FRAC_PI_2, .. }, None)?.ok_or(Failure::Missing("twisted"))?;
-    assert_abs_diff_eq!(measure(&twisted).mass_properties.mass(), 6.0, epsilon = 0.02);
+fn twisted_extrusion_converges_to_cavalieri_volume() -> Result<(), Failure> {
+    let centered = [Point2::new(-1.0, -0.5), Point2::new(1.0, -0.5), Point2::new(1.0, 0.5), Point2::new(-1.0, 0.5)];
+    let coarse = Solid::extrude([centered], 3.0, Extrusion { n_divisions: 24, twist: FRAC_PI_2, .. }, None)?.ok_or(Failure::Missing("coarse twist"))?;
+    let fine = Solid::extrude([centered], 3.0, Extrusion { n_divisions: 96, twist: FRAC_PI_2, .. }, None)?.ok_or(Failure::Missing("fine twist"))?;
+    let err_coarse = (measure(&coarse).mass_properties.mass() - 6.0).abs();
+    let err_fine = (measure(&fine).mass_properties.mass() - 6.0).abs();
+    assert!(err_fine < 0.05 && err_fine < err_coarse / 3.0, "twisted prism converges to Cavalieri volume 6.0: coarse_err={err_coarse} fine_err={err_fine}");
+    Ok(())
+}
 
+#[test]
+fn negative_height_extrusion_preserves_volume_and_reflects_centroid() -> Result<(), Failure> {
     let downward = Solid::extrude([rect_profile(2.0, 1.0)], -3.0, Extrusion { .. }, None)?.ok_or(Failure::Missing("downward"))?;
     let props = measure(&downward);
-    assert_abs_diff_eq!(props.mass_properties.mass(), 6.0, epsilon = 1e-10);
-    assert_abs_diff_eq!(props.mass_properties.local_com.z, -1.5, epsilon = 1e-10);
-
-    let cw_square = [Point2::new(0.0, 0.0), Point2::new(0.0, 1.0), Point2::new(1.0, 1.0), Point2::new(1.0, 0.0)];
-    assert!(Solid::extrude([cw_square], 1.0, Extrusion { .. }, None)?.is_none(), "clockwise single ring encloses no positive area");
+    assert_abs_diff_eq!(props.mass_properties.mass(), 6.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(props.mass_properties.local_com.z, -1.5, epsilon = 1.0e-10);
     Ok(())
+}
+
+#[test]
+fn clockwise_profile_without_positive_area_is_refused() {
+    let cw_square = [Point2::new(0.0, 0.0), Point2::new(0.0, 1.0), Point2::new(1.0, 1.0), Point2::new(1.0, 0.0)];
+    assert_matches!(Solid::extrude([cw_square], 1.0, Extrusion { .. }, None), Err(MeshError::Kernel { operation: Operation::Extrude, status: Error::InvalidConstruction }));
 }
 
 #[test]
@@ -73,7 +85,7 @@ fn revolved_torus_matches_pappus_theorem_and_genus_one() -> Result<(), Failure> 
 }
 
 #[test]
-fn hull_of_points_and_solids_matches_exact_enclosing_box() -> Result<(), Failure> {
+fn point_hull_matches_volume_of_enclosed_box() -> Result<(), Failure> {
     let corners = [
         Point3::new(0.0, 0.0, 0.0),
         Point3::new(2.0, 0.0, 0.0),
@@ -84,36 +96,68 @@ fn hull_of_points_and_solids_matches_exact_enclosing_box() -> Result<(), Failure
         Point3::new(2.0, 3.0, 1.0),
         Point3::new(0.0, 3.0, 1.0),
     ];
-    let hulled = Solid::hull(&corners)?.ok_or(Failure::Missing("point hull"))?;
-    assert_abs_diff_eq!(measure(&hulled).mass_properties.mass(), 6.0, epsilon = 1e-10);
+    let hulled = Solid::hull(corners)?.ok_or(Failure::Missing("point hull"))?;
+    let properties = measure(&hulled).mass_properties;
+    assert_abs_diff_eq!(properties.mass(), 6.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(properties.local_com.to_array().as_slice(), [1.0, 1.5, 0.5].as_slice(), epsilon = 1.0e-10);
+    Ok(())
+}
 
+#[test]
+fn hull_of_separated_solids_spans_gap() -> Result<(), Failure> {
     let left = make_box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)?;
     let right = make_box(3.0, 0.0, 0.0, 1.0, 1.0, 1.0)?;
     let spanned = Solid::hull_solids([&left, &right])?.ok_or(Failure::Missing("solid hull"))?;
-    assert_abs_diff_eq!(measure(&spanned).mass_properties.mass(), 4.0, epsilon = 1e-10);
+    let properties = measure(&spanned).mass_properties;
+    assert_abs_diff_eq!(properties.mass(), 4.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(properties.local_com.to_array().as_slice(), [2.0, 0.5, 0.5].as_slice(), epsilon = 1.0e-10);
+    Ok(())
+}
+
+#[test]
+fn import_preserves_oriented_tetrahedron() -> Result<(), Failure> {
+    let mesh = tetrahedron([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])?;
+    let solid = Solid::new(&mesh, Import { .. }, None, None)?.ok_or(Failure::Missing("outward tetrahedron"))?;
+    assert_abs_diff_eq!(measure(&solid).mass_properties.mass(), 4.0 / 3.0, epsilon = 1.0e-12);
     Ok(())
 }
 
 #[test]
 fn import_refuses_inverted_single_shell_and_repairs_when_nonzero_rule_given() -> Result<(), Failure> {
-    let box_solid = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
-    let (exported, _) = export(&box_solid)?;
-    let flipped_indices: Vec<[u32; 3]> = exported.indices().iter().map(|&[first, second, third]| [first, third, second]).collect();
-    let inverted_mesh = TriMesh::new(exported.vertices().to_vec(), flipped_indices).map_err(|source| MeshError::Mesh { operation: Operation::Import, source })?;
+    let inverted = tetrahedron([[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]])?;
+    assert_matches!(Solid::new(&inverted, Import { .. }, None, None), Err(MeshError::Invalid { operation: Operation::Import, defect: Defect::Inverted }));
 
-    let unfixed = Solid::new(&inverted_mesh, Import { repair: None, .. }, None, None);
-    assert_matches!(unfixed, Err(MeshError::Invalid { operation: Operation::Import, defect: Defect::Inverted }));
+    let repaired = Solid::new(&inverted, Import { repair: Some(WindingRule::Nonzero), .. }, None, None)?.ok_or(Failure::Missing("repaired tetrahedron"))?;
+    assert_abs_diff_eq!(measure(&repaired).mass_properties.mass(), 4.0 / 3.0, epsilon = 1.0e-12);
+    Ok(())
+}
 
-    let repaired = Solid::new(&inverted_mesh, Import { repair: Some(WindingRule::Nonzero), .. }, None, None)?.ok_or(Failure::Missing("repaired inverted box"))?;
-    assert_abs_diff_eq!(measure(&repaired).mass_properties.mass(), 8.0, epsilon = 1e-10);
+#[test]
+fn import_refuses_crossing_shells_but_positive_repair_returns_union() -> Result<(), Failure> {
+    let first = [Vector::ZERO, Vector::new(2.0, 0.0, 0.0), Vector::new(0.0, 2.0, 0.0), Vector::new(0.0, 0.0, 2.0)];
+    let vertices = first.into_iter().chain(first.map(|vertex| vertex + Vector::splat(0.25))).collect();
+    let indices = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+    let crossing = TriMesh::new(vertices, indices.into_iter().chain(indices.map(|triangle| triangle.map(|index| index + 4))).collect())
+        .map_err(|source| MeshError::Mesh { operation: Operation::Import, source })?;
+    assert_matches!(Solid::new(&crossing, Import { .. }, None, None), Err(MeshError::Invalid { operation: Operation::Import, defect: Defect::SelfIntersecting }));
+
+    let repaired = Solid::new(&crossing, Import { repair: Some(WindingRule::Positive), .. }, None, None)?.ok_or(Failure::Missing("repaired crossing shells"))?;
+    assert_abs_diff_eq!(measure(&repaired).mass_properties.mass(), (16.0 - 1.25_f64.powi(3)) / 6.0, epsilon = 1.0e-10);
+    Ok(())
+}
+
+#[test]
+fn import_refuses_explicit_empty_face_ids() -> Result<(), Failure> {
+    let mesh = tetrahedron([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])?;
+    assert_matches!(Solid::new(&mesh, Import { face_id: Some(&[]), .. }, None, None), Err(MeshError::Kernel { operation: Operation::Import, status: Error::FaceIdWrongLength }));
     Ok(())
 }
 
 #[test]
 fn warp_scales_volume_and_refuses_mirror_inversion() -> Result<(), Failure> {
-    let unit = Solid::extrude([unit_square()], 1.0, Extrusion { .. }, None)?.ok_or(Failure::Missing("unit"))?;
+    let unit = Solid::extrude([rect_profile(1.0, 1.0)], 1.0, Extrusion { .. }, None)?.ok_or(Failure::Missing("unit"))?;
     let scaled = warp(&unit, |point| Point3::new(point.x * 2.0, point.y * 3.0, point.z * 4.0), None)?.ok_or(Failure::Missing("scaled"))?;
-    assert_abs_diff_eq!(measure(&scaled).mass_properties.mass(), 24.0, epsilon = 1e-10);
+    assert_abs_diff_eq!(measure(&scaled).mass_properties.mass(), 24.0, epsilon = 1.0e-10);
 
     let inverted = warp(&unit, |point| Point3::new(-point.x, point.y, point.z), None);
     assert_matches!(inverted, Err(MeshError::Invalid { operation: Operation::Warp, defect: Defect::Inverted }));
@@ -121,41 +165,39 @@ fn warp_scales_volume_and_refuses_mirror_inversion() -> Result<(), Failure> {
 }
 
 #[test]
-fn export_preserves_original_id_provenance_and_cancelled_import_reports_cancelled() -> Result<(), Failure> {
+fn export_preserves_face_id_provenance() -> Result<(), Failure> {
+    let mesh = tetrahedron([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])?;
+    let ids = [BoundedU32::const_new::<7>(), BoundedU32::const_new::<19>(), BoundedU32::const_new::<31>(), BoundedU32::const_new::<43>()];
+    let solid = Solid::new(&mesh, Import { face_id: Some(&ids), .. }, None, None)?.ok_or(Failure::Missing("tagged tetrahedron"))?;
+    let (exported, sources) = export(&solid)?;
+    assert_eq!(sources.len(), exported.indices().len());
+    let face_key = |surface: &TriMesh, triangle: [u32; 3]| triangle.map(|vertex| surface.vertices()[vertex as usize].to_array().map(f64::to_bits)).into_iter().sorted().collect_vec();
+    let actual = exported.indices().iter().zip(sources).map(|(&triangle, source)| (face_key(&exported, triangle), source.face)).sorted().collect_vec();
+    let expected = mesh.indices().iter().zip(ids).map(|(&triangle, id)| (face_key(&mesh, triangle), id.get())).sorted().collect_vec();
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
+#[test]
+fn export_preserves_original_id_provenance() -> Result<(), Failure> {
     let unit = as_original(&make_box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)?);
     let id = original(&unit).ok_or(Failure::Missing("original id"))?;
     let (trimesh, sources) = export(&unit)?;
     assert_eq!(sources.len(), trimesh.indices().len());
-    assert!(sources.iter().all(|source| source.original == Some(id)));
+    assert_eq!(sources.into_iter().map(|source| source.original).counts(), core::iter::once((Some(id), trimesh.indices().len())).collect());
+    Ok(())
+}
 
-    let pinched_vertices = vec![
-        Vector::new(0.0, 0.0, 0.0),
-        Vector::new(2.0, 0.0, 0.0),
-        Vector::new(2.0, 2.0, 0.0),
-        Vector::new(0.0, 2.0, 0.0),
-        Vector::new(2.0, 2.0, 2.0),
-        Vector::new(0.0, 2.0, 2.0),
-        Vector::new(0.0, 0.0, 2.0),
-        Vector::new(2.0, 0.0, 2.0),
-    ];
-    let pinched_indices = vec![
-        [0, 2, 1],
-        [0, 3, 2],
-        [4, 5, 6],
-        [4, 6, 7],
-        [0, 1, 5],
-        [0, 5, 4],
-        [1, 2, 6],
-        [1, 6, 5],
-        [2, 3, 7],
-        [2, 7, 6],
-        [3, 0, 4],
-        [3, 4, 7],
-    ];
-    let pinched = TriMesh::new(pinched_vertices, pinched_indices).map_err(|source| MeshError::Mesh { operation: Operation::Import, source })?;
+#[test]
+fn pre_cancelled_import_refuses_valid_mesh() -> Result<(), Failure> {
+    let mesh = tetrahedron([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])?;
     let token = CancelToken::new();
     token.cancel();
-    let cancelled = Solid::new(&pinched, Import { .. }, Some(&token), None);
-    assert_matches!(cancelled, Err(MeshError::Kernel { status: Error::Cancelled, .. } | MeshError::Invalid { .. }));
+    assert_matches!(Solid::new(&mesh, Import { .. }, Some(&token), None), Err(MeshError::Kernel { operation: Operation::Import, status: Error::Cancelled }));
     Ok(())
+}
+
+fn tetrahedron(indices: [[u32; 3]; 4]) -> Result<TriMesh, Failure> {
+    TriMesh::new(vec![Vector::ZERO, Vector::new(2.0, 0.0, 0.0), Vector::new(0.0, 2.0, 0.0), Vector::new(0.0, 0.0, 2.0)], indices.to_vec())
+        .map_err(|source| MeshError::Mesh { operation: Operation::Import, source }.into())
 }

@@ -5,15 +5,14 @@ from itertools import pairwise
 import math
 import zoneinfo
 
-from expression import Error
 from hypothesis import given, strategies
 import msgspec
 import numpy as np
 import pytest
 
-from rasm_records import Fault, Reason
+from rasm.testing import refused, settled
+from rasm_records import Reason
 from rasm_rendering import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
-from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -100,7 +99,6 @@ def test_sun_position_is_pole_safe_with_continuous_unwrapped_azimuth(latitude: f
     position = SunPosition.at(site, seconds)
     assert np.all(np.isfinite(position.azimuth))
     assert np.all(np.isfinite(position.elevation))
-    assert np.all(np.isfinite(position.vectors))
     assert np.all(np.abs(np.diff(position.azimuth)) < math.pi)
     assert np.allclose(np.linalg.norm(position.vectors, axis=-1), 1.0, atol=1e-12)
 
@@ -203,41 +201,33 @@ def test_sun_paths_arcs_distinguish_cyclic_daytime_loops_from_open_horizon_cross
 # --- [STUDIES_AND_DST]
 
 
-def test_study_whole_day_steps_preserve_wall_clock_hour_across_dst_transitions() -> None:
-    """Whole-day studies keep wall-clock time across spring-forward (23h UTC) and fall-back (25h UTC)."""
-    zone = zoneinfo.ZoneInfo("America/New_York")
-    spring_start = datetime.datetime.combine(datetime.date(2024, 3, 9), datetime.time(9, 0))
-    spring = settled(Study(start=spring_start, step=datetime.timedelta(days=1), frames=3).moments(zone))
-    assert tuple((m.month, m.day, m.hour, m.minute) for m in spring) == ((3, 9, 9, 0), (3, 10, 9, 0), (3, 11, 9, 0))
-    assert spring[1].astimezone(datetime.UTC) - spring[0].astimezone(datetime.UTC) == datetime.timedelta(hours=23)
-
-    fall_start = datetime.datetime.combine(datetime.date(2024, 11, 2), datetime.time(9, 0))
-    fall = settled(Study(start=fall_start, step=datetime.timedelta(days=1), frames=3).moments(zone))
-    assert tuple((m.month, m.day, m.hour, m.minute) for m in fall) == ((11, 2, 9, 0), (11, 3, 9, 0), (11, 4, 9, 0))
-    assert fall[1].astimezone(datetime.UTC) - fall[0].astimezone(datetime.UTC) == datetime.timedelta(hours=25)
-
-
-def test_study_subday_steps_advance_in_utc_elapsed_time_across_dst() -> None:
-    """Sub-day studies step in exact UTC intervals, skipping nonexistent spring-forward hours and traversing both fall-back folds."""
-    zone = zoneinfo.ZoneInfo("America/New_York")
-    spring_start = datetime.datetime.combine(datetime.date(2024, 3, 10), datetime.time(1, 0))
-    spring = settled(Study(start=spring_start, step=datetime.timedelta(hours=1), frames=3).moments(zone))
-    assert tuple((m.hour, m.minute) for m in spring) == ((1, 0), (3, 0), (4, 0))
-    assert tuple(b.astimezone(datetime.UTC) - a.astimezone(datetime.UTC) for a, b in pairwise(spring)) == (datetime.timedelta(hours=1), datetime.timedelta(hours=1))
-
-    fall_start = datetime.datetime.combine(datetime.date(2024, 11, 3), datetime.time(0, 30))
-    fall = settled(Study(start=fall_start, step=datetime.timedelta(hours=1), frames=4).moments(zone))
-    assert tuple((m.hour, m.minute, m.fold) for m in fall) == ((0, 30, 0), (1, 30, 0), (1, 30, 1), (2, 30, 0))
+@pytest.mark.parametrize(
+    "start, step, expected, elapsed",
+    [
+        (datetime.datetime.combine(datetime.date(2024, 3, 9), datetime.time(9, 0)), datetime.timedelta(days=1), ((3, 9, 9, 0, 0), (3, 10, 9, 0, 0), (3, 11, 9, 0, 0)), (23, 24)),
+        (datetime.datetime.combine(datetime.date(2024, 11, 2), datetime.time(9, 0)), datetime.timedelta(days=1), ((11, 2, 9, 0, 0), (11, 3, 9, 0, 0), (11, 4, 9, 0, 0)), (25, 24)),
+        (datetime.datetime.combine(datetime.date(2024, 3, 10), datetime.time(1, 0)), datetime.timedelta(hours=1), ((3, 10, 1, 0, 0), (3, 10, 3, 0, 0), (3, 10, 4, 0, 0)), (1, 1)),
+        (
+            datetime.datetime.combine(datetime.date(2024, 11, 3), datetime.time(0, 30)),
+            datetime.timedelta(hours=1),
+            ((11, 3, 0, 30, 0), (11, 3, 1, 30, 0), (11, 3, 1, 30, 1), (11, 3, 2, 30, 0)),
+            (1, 1, 1),
+        ),
+    ],
+)
+def test_study_daily_steps_keep_wall_clock_and_subday_steps_keep_elapsed_time(
+    start: datetime.datetime, step: datetime.timedelta, expected: tuple[tuple[int, int, int, int, int], ...], elapsed: tuple[int, ...]
+) -> None:
+    """Daily steps keep local time through 23h/25h days; hourly steps traverse missing and repeated hours in UTC."""
+    moments = settled(Study(start=start, step=step, frames=len(expected)).moments(zoneinfo.ZoneInfo("America/New_York")))
+    assert tuple((m.month, m.day, m.hour, m.minute, m.fold) for m in moments) == expected
+    assert tuple(b.astimezone(datetime.UTC) - a.astimezone(datetime.UTC) for a, b in pairwise(moments)) == tuple(datetime.timedelta(hours=hours) for hours in elapsed)
 
 
 def test_study_moments_overflow_returns_failed_fault() -> None:
     """Stepping past datetime.MAXYEAR returns a FAILED fault."""
     study = Study(start=datetime.datetime.combine(datetime.date(9999, 12, 31), datetime.time(12, 0)), step=datetime.timedelta(days=1), frames=3)
-    match study.moments(zoneinfo.ZoneInfo("UTC")):
-        case Error((Fault(reason=Reason.FAILED),)):
-            pass
-        case unexpected:
-            pytest.fail(f"expected FAILED overflow fault, got {unexpected}")
+    (_,) = refused(study.moments(zoneinfo.ZoneInfo("UTC")), Reason.FAILED)
 
 
 def test_study_positions_honors_refraction_flag() -> None:

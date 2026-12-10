@@ -1,0 +1,5 @@
+# [ARROW]
+
+The dataset contains 100,000, 1,000,000, or 5,000,000 energy readings with exactly 5% null zone labels. Easy inputs have sorted sensor UUIDs and 32 zones; hard inputs transpose the UUID order across row groups and have one zone per pair of sensors. The Parquet projection scan and 256-key lookup read an in-memory Parquet fixture written through `rasm-arrow`; the IPC workload groups dictionary-encoded zone strings after typed decoding. Each result is checked against the generated records or independently derived group totals using an ordered Xxh3 digest.
+
+The `arrow` target measures wall time without allocator instrumentation; `paired` interleaves the selective lookup matrix. The `alloc` target uses forced-moving reallocation accounting and checks zero retained bytes; `counters` reports Darwin process instructions, cycles and footprint. An independent DHAT allocation executable can be compiled with `cargo bench --locked -p rasm-bench-data --bench alloc --features heap -- --output <path>`; its peak bytes are heap high-water marks, not RSS. Its separate raw report must not overwrite a CountingAlloc baseline.

@@ -1,6 +1,6 @@
 internal import AppKit
 public import CoreGraphics
-import Pointer
+internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,6 +29,43 @@ public enum ScrubPrecision: Equatable, Hashable, Sendable {
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+@MainActor
+public struct EditableField<ID: Hashable, Value> {
+    public let id: ID
+    private let read: @MainActor (ID) -> Value?
+    private let write: @MainActor (ID, Value, Value, Transaction) -> Value?
+
+    public init(
+        id: ID,
+        read: @escaping @MainActor (_ id: ID) -> Value?,
+        commit: @escaping @MainActor (_ id: ID, _ expected: Value, _ proposed: Value, _ transaction: Transaction) -> Value?,
+    ) {
+        self.id = id
+        self.read = read
+        self.write = commit
+    }
+
+    public var value: Value? { read(id) }
+
+    @discardableResult
+    public func commit(
+        _ proposed: Value,
+        replacing expected: Value,
+        transaction: Transaction = .init(),
+    ) -> Value? {
+        write(id, expected, proposed, transaction)
+    }
+
+    public func binding(fallback: @autoclosure @escaping @MainActor () -> Value) -> Binding<Value> {
+        Binding(
+            get: { read(id) ?? fallback() },
+            set: { proposed, transaction in
+                _ = write(id, read(id) ?? fallback(), proposed, transaction)
+            },
+        )
+    }
+}
 
 public struct ScrubSession<Value: Equatable & Sendable>: Equatable, Sendable {
     public let origin: Value
@@ -69,10 +106,10 @@ public enum ValueScrubbingMath: Sendable {
         modifiers: EventModifiers,
     ) -> Double {
         let divisor = resolvedDivisor(pointsPerStep: pointsPerStep)
-        let rawDistance = axis == .horizontal ? Double(translation.width) : Double(-translation.height)
+        let axisDistance = axis == .horizontal ? Double(translation.width) : Double(-translation.height)
         let sign = directionalSign(axis: axis, layoutDirection: layoutDirection)
         let precision = ScrubPrecision(modifiers: modifiers).multiplier
-        return (rawDistance * sign / divisor) * precision
+        return axisDistance * sign / divisor * precision
     }
 
     static func wheelStepDelta(
@@ -263,7 +300,7 @@ private struct ScalarValueScrubbingModifier: ViewModifier {
     private func handleDrag(_ transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
             case (.active, let sample?):
-                let active =
+                var active =
                     session
                     ?? {
                         onEditingChanged?(true)
@@ -276,14 +313,12 @@ private struct ScalarValueScrubbingModifier: ViewModifier {
                     layoutDirection: layoutDirection,
                     modifiers: sample.modifiers,
                 )
-                let next = scale.dragged(from: active.origin, by: steps) ?? active.origin
-                var updated = active
-                updated.update(next)
-                session = updated
+                let next = scale.dragged(from: active.origin, by: steps, precision: ScrubPrecision(modifiers: sample.modifiers)) ?? active.origin
+                active.update(next)
+                session = active
                 value = next
             case (.ended, _):
-                if session != nil {
-                    session = nil
+                if session.take() != nil {
                     onEditingChanged?(false)
                 }
             case (.cancelled, _):
@@ -302,26 +337,33 @@ private struct ScalarValueScrubbingModifier: ViewModifier {
     private func handleScroll(_ event: NSEvent) -> Bool {
         guard isEnabled, session == nil, let sample = WheelSample(event, axis: axis) else { return false }
         if sample.startsSequence { wheel = .idle }
+        let modifiers = EventModifiers(appKitFlags: event.modifierFlags)
         let steps = ValueScrubbingMath.wheelStepDelta(
             delta: sample.delta,
             isPrecise: sample.isPrecise,
             axis: axis,
             pointsPerStep: pointsPerStep,
             layoutDirection: layoutDirection,
-            modifiers: EventModifiers(appKitFlags: event.modifierFlags),
+            modifiers: modifiers,
         )
         let fresh = WheelAnchor(value: value, cursor: scale.clamp(value))
-        let current = wheel.unsettledPosition.flatMap { anchor in anchor.value.bitPattern == fresh.value.bitPattern ? anchor : nil } ?? fresh
+        let current = wheel.pendingPosition.flatMap { anchor in anchor.value.bitPattern == fresh.value.bitPattern ? anchor : nil } ?? fresh
         guard
             let next = wheel.receiving(
                 sample,
                 position: current,
                 advance: { anchor in
-                    scale.scrolled(value: anchor.value, cursor: anchor.cursor, by: steps, isPrecise: sample.isPrecise).map { updated in
+                    scale.scrolled(
+                        value: anchor.value,
+                        cursor: anchor.cursor,
+                        by: steps,
+                        isPrecise: sample.isPrecise,
+                        precision: ScrubPrecision(modifiers: modifiers),
+                    ).map { updated in
                         WheelAnchor(value: updated.value, cursor: updated.cursor)
                     }
                 },
-                settle: { anchor in WheelAnchor(value: anchor.value, cursor: scale.clamp(anchor.value)) },
+                finalize: { anchor in WheelAnchor(value: anchor.value, cursor: scale.clamp(anchor.value)) },
             )
         else { return false }
         if next.position.value.bitPattern != current.value.bitPattern {
@@ -401,7 +443,7 @@ private struct PlanarValueScrubbingModifier: ViewModifier {
     private func handleDrag(_ transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
             case (.active, let sample?):
-                let active =
+                var active =
                     session
                     ?? {
                         onEditingChanged?(true)
@@ -413,16 +455,15 @@ private struct PlanarValueScrubbingModifier: ViewModifier {
                     layoutDirection: layoutDirection,
                     modifiers: sample.modifiers,
                 )
-                let nextX = xScale.dragged(from: active.origin.x, by: delta.x) ?? active.origin.x
-                let nextY = yScale.dragged(from: active.origin.y, by: delta.y) ?? active.origin.y
-                var updated = active
-                let nextPoint = updated.update(Point2D(x: nextX, y: nextY))
-                session = updated
+                let precision = ScrubPrecision(modifiers: sample.modifiers)
+                let nextX = xScale.dragged(from: active.origin.x, by: delta.x, precision: precision) ?? active.origin.x
+                let nextY = yScale.dragged(from: active.origin.y, by: delta.y, precision: precision) ?? active.origin.y
+                let nextPoint = active.update(Point2D(x: nextX, y: nextY))
+                session = active
                 x = nextPoint.x
                 y = nextPoint.y
             case (.ended, _):
-                if session != nil {
-                    session = nil
+                if session.take() != nil {
                     onEditingChanged?(false)
                 }
             case (.cancelled, _):

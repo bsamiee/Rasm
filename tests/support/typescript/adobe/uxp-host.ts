@@ -1,6 +1,5 @@
 import { createContext, runInContext } from 'node:vm';
-import { Array, Cause, Deferred, Effect, Function, Layer, Option, Record, Ref, Schema } from 'effect';
-import { assert, vi } from 'vitest';
+import { Array, Cause, Effect, Function, Option, Record, Ref, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -66,16 +65,18 @@ class HostEmitter extends EventTarget {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stubGlobals = (entries: Record.ReadonlyRecord<string, unknown>) =>
-    Effect.acquireRelease(
-        Effect.sync(() => {
-            Record.toEntries(entries).forEach(([name, value]) => {
-                vi.stubGlobal(name, value);
-            });
-        }),
-        () =>
-            Effect.sync(() => {
-                vi.unstubAllGlobals();
-            }),
+    Effect.forEach(
+        Record.toEntries(entries),
+        ([name, value]) =>
+            Effect.acquireRelease(
+                Effect.sync(() => {
+                    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+                    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+                    return previous;
+                }),
+                (previous) => Effect.sync(() => (previous === undefined ? Reflect.deleteProperty(globalThis, name) : Object.defineProperty(globalThis, name, previous))),
+            ),
+        { discard: true },
     );
 
 const stubHostRequire = (modules: Record.ReadonlyRecord<string, unknown>, globals: Record.ReadonlyRecord<string, unknown> = {}) =>
@@ -120,42 +121,20 @@ const runVm = (
 const runVmDecoded = <A>(source: string, schema: Schema.Decoder<A>, options?: Parameters<typeof runVm>[1]) => runVm(source, options).pipe(Effect.flatMap(({ result, context }) => Effect.map(Schema.decodeUnknownEffect(schema)(result), (decoded) => ({ result: decoded, context }))));
 
 const makePeerHost = Effect.fnUntraced(function* (initialLevel: string = 'interactive') {
-    const subscribed = yield* Deferred.make<void>();
     const observed = yield* Ref.make<readonly string[]>([]);
     const host = { level: initialLevel };
     return {
         host,
-        subscribed,
         observe: Effect.suspend(() => Ref.update(observed, Array.append(host.level)).pipe(Effect.as(host.level))),
         seen: Ref.get(observed),
-        markSubscribed: Deferred.succeed(subscribed, undefined),
     };
-});
-
-const verifyContainment = Effect.fnUntraced(function* <E>(
-    containment: {
-        readonly resolve: (specifier: unknown) => Effect.Effect<unknown, E>;
-        readonly reference: (item: unknown) => Effect.Effect<unknown, E>;
-    },
-    items: readonly { readonly item: unknown; readonly specifier: unknown }[],
-) {
-    yield* Effect.forEach(
-        items,
-        Effect.fnUntraced(function* ({ item, specifier }) {
-            assert.strictEqual(yield* containment.resolve(specifier), item);
-            assert.deepStrictEqual(yield* containment.reference(item), specifier);
-        }),
-        { discard: true },
-    );
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const UxpHostFixture = {
-    HostEmitter,
     stubGlobals,
     stubHostRequire,
-    layerHostRequire: (modules: Record.ReadonlyRecord<string, unknown>, globals: Record.ReadonlyRecord<string, unknown> = {}) => Layer.effectDiscard(stubHostRequire(modules, globals)),
     withHostRequire:
         (modules: Record.ReadonlyRecord<string, unknown>, globals: Record.ReadonlyRecord<string, unknown> = {}) =>
         <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -165,7 +144,6 @@ const UxpHostFixture = {
     runVmDecoded,
     makeEmitter: (options?: ConstructorParameters<typeof HostEmitter>[0]) => new HostEmitter(options),
     makePeerHost,
-    verifyContainment,
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

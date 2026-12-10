@@ -1,4 +1,4 @@
-import Relay
+internal import Relay
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

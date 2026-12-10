@@ -12,7 +12,16 @@ const PLAYWRIGHT_CONFIG_FILES = ['playwright.config.ts', 'playwright.config.mts'
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['outputPath', 'baselinesPath', 'ledgerPath', 'suiteArtifactsPath'], Schema.optionalKey(Schema.NonEmptyString)))) {}
+
+const ProjectHost = Schema.Struct({
+    metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.NonEmptyString) })),
+    tags: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+    targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ executor: Schema.optionalKey(Schema.String) }))),
+});
+const PackageHost = Schema.Struct({ nx: Schema.optionalKey(ProjectHost) });
+
+class FilePatterns extends Schema.Opaque<FilePatterns>()(Schema.Struct({ include: Schema.Array(Schema.String), exclude: Schema.Array(Schema.String), includeSource: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))) })) {}
 
 const Reply = Schema.Struct({
     suite: Schema.OptionFromOptionalKey(
@@ -29,11 +38,8 @@ const Reply = Schema.Struct({
                     setup: Schema.Array(Schema.String),
                     written: Schema.Array(Schema.String),
                     providers: Schema.Array(Schema.String),
-                    benchmark: Schema.Struct({
-                        include: Schema.Array(Schema.String),
-                        exclude: Schema.Array(Schema.String),
-                        includeSource: Schema.Array(Schema.String),
-                    }),
+                    benchmark: FilePatterns,
+                    test: FilePatterns,
                 }),
             ),
         }),
@@ -47,7 +53,7 @@ const plugin = Plugin({
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vitest',
     options: Options,
-    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetGlob, isProject, input, relativize, resolveOutput, glob, platformInput }) {
+    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetName, targetGlob, isProject, input, readJson, relativize, resolveOutput, glob, platformInput }) {
         const [{ buildPackageJsonPatterns, findProjectForPath }, { evaluate }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/worker/evaluate'))], { concurrency: 'unbounded' });
         return (file: string) => {
             const folder = posix.dirname(file);
@@ -81,6 +87,16 @@ const plugin = Plugin({
                               const grouped = Array.groupBy(projects, Struct.get('root'));
                               const triggers = suite.triggers.map((trigger) => (isAbsolute(trigger) ? relativize(trigger) : normalizePath(trigger))).filter(paths.isContained);
                               const roots = new Map(Array.difference(Record.keys(grouped), paths.ancestors(file)).map((root) => [root, root]));
+                              const patterns = (project: string, home: string, config: FilePatterns) => {
+                                  const [kept, negated] = Array.partition([...config.include, ...config.includeSource], (raw) => (raw.startsWith('!') ? Result.fail(raw.slice(1)) : Result.succeed(raw)));
+                                  return {
+                                      project,
+                                      home,
+                                      rawPatterns: Array.dedupe(kept),
+                                      positive: Array.dedupe(kept.flatMap((raw) => Option.toArray(scope(home, raw)))),
+                                      exclude: Array.dedupe([...negated.flatMap((raw) => Option.toArray(scope(home, raw))), ...config.exclude.flatMap((pattern) => (pattern.startsWith('**/') ? [pattern] : Option.toArray(scope(home, pattern))))]),
+                                  };
+                              };
                               const prepared = Record.collect(grouped, (root, group) => {
                                   const setup = Array.dedupe(group.flatMap(Struct.get('setup')));
                                   return {
@@ -88,23 +104,15 @@ const plugin = Plugin({
                                       group,
                                       setup,
                                       loadedConfigFiles: Array.dedupe([...evaluated.loaded.filter((at) => (findProjectForPath(at, roots) ?? root) === root), ...group.flatMap(Struct.get('loaded')).filter((at) => (findProjectForPath(at, roots) ?? root) === root), ...setup]),
-                                      benches: Array.dedupe(
-                                          group.map(({ project, home, benchmark }) => {
-                                              const [kept, negated] = Array.partition([...benchmark.include, ...benchmark.includeSource], (raw) => (raw.startsWith('!') ? Result.fail(raw.slice(1)) : Result.succeed(raw)));
-                                              return {
-                                                  project,
-                                                  home,
-                                                  rawPatterns: Array.dedupe(kept),
-                                                  positive: Array.dedupe(kept.flatMap((raw) => Option.toArray(scope(home, raw)))),
-                                                  exclude: Array.dedupe([...negated.flatMap((raw) => Option.toArray(scope(home, raw))), ...benchmark.exclude.flatMap((pattern) => (pattern.startsWith('**/') ? [pattern] : Option.toArray(scope(home, pattern))))]),
-                                              };
-                                          }),
-                                      ),
+                                      benches: Array.dedupe(group.map(({ project, home, benchmark }) => patterns(project, home, benchmark))),
+                                      tests: Array.dedupe(group.map(({ project, home, test }) => patterns(project, home, test))),
                                   };
                               });
                               const existingFiles = new Set(yield* Effect.filter(Array.dedupe(prepared.flatMap(Struct.get('loadedConfigFiles'))), (at) => fs.exists(join(workspaceRoot, at)), { concurrency: 'unbounded' }));
-                              const positivesByExclude = Array.reduce(prepared.flatMap(Struct.get('benches')), HashMap.empty<readonly string[], readonly string[]>(), (held, { exclude, positive }) =>
-                                  HashMap.modifyAt(held, exclude, (prior) => prior.pipe(Option.getOrElse(Array.empty<string>), Array.appendAll(positive), Array.dedupe, Option.some)),
+                              const positivesByExclude = Array.reduce(
+                                  prepared.flatMap(({ benches, tests }) => [...benches, ...tests]),
+                                  HashMap.empty<readonly string[], readonly string[]>(),
+                                  (held, { exclude, positive }) => HashMap.modifyAt(held, exclude, (prior) => prior.pipe(Option.getOrElse(Array.empty<string>), Array.appendAll(positive), Array.dedupe, Option.some)),
                               );
                               const matched = HashMap.fromIterable(
                                   yield* Effect.forEach(
@@ -132,7 +140,7 @@ const plugin = Plugin({
                               const sharedJsonCache = new Map();
                               const evaluatedSuites = yield* Effect.forEach(
                                   prepared,
-                                  Effect.fnUntraced(function* ({ root, group, setup, loadedConfigFiles, benches }) {
+                                  Effect.fnUntraced(function* ({ root, group, setup, loadedConfigFiles, benches, tests }) {
                                       const attachmentsDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'attachments'));
                                       const written = Array.dedupe([...Array.fromNullishOr(attachmentsDir), ...[...group.flatMap(Struct.get('written')), ...(Record.size(grouped) === 1 ? [...(attachmentsDir === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(
                                           paths.isContained,
@@ -160,37 +168,56 @@ const plugin = Plugin({
                                           platformInput,
                                           { env: 'NODE_ENV' },
                                       ]);
-                                      const benched = benches.filter(({ positive, exclude }) =>
+                                      const hasMatches = ({ positive, exclude }: ReturnType<typeof patterns>) =>
                                           matched.pipe(
                                               HashMap.get(exclude),
                                               Option.exists((found) => positive.some((pattern) => found.has(pattern))),
-                                          ),
-                                      );
+                                          );
+                                      const benched = benches.filter(hasMatches);
+                                      const tested = tests.filter(hasMatches);
+                                      const declaredMeta = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectHost), () => readJson(posix.join(root, 'package.json'), PackageHost).pipe(Option.flatMapNullishOr(Struct.get('nx'))));
+                                      const declaredBenchExecutor = Option.flatMapNullishOr(declaredMeta, ({ targets }) => targets?.[targetName('bench')]?.executor).pipe(Option.getOrUndefined);
+                                      const inferBench = benched.length > 0 && (declaredBenchExecutor === undefined || declaredBenchExecutor === executor('bench'));
+                                      const host = Option.flatMapNullishOr(declaredMeta, ({ metadata }) => metadata?.host).pipe(Option.getOrUndefined);
+                                      const declaredTags = Option.flatMapNullishOr(declaredMeta, Struct.get('tags')).pipe(Option.getOrElse(Array.empty<string>));
+                                      const benchmarkProject = Option.firstSomeOf([Array.head(benched).pipe(Option.map(Struct.get('project'))), Option.fromUndefinedOr(declaredBenchExecutor), Array.findFirst(declaredTags, (tag) => tag === 'bench:host' || tag === 'bench:headless')]);
+                                      const testProjects = Array.dedupe(Option.match(benchmarkProject, { onNone: () => tests, onSome: () => tested }).map(Struct.get('project')));
+                                      const benchOutputDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'bench'));
+                                      const benchTag = host !== undefined || declaredTags.includes('bench:host') ? 'bench:host' : 'bench:headless';
+                                      const durable = declaredTags.includes(benchTag);
+                                      const hub = posix.dirname(root);
+                                      const baselinesDir = UndefinedOr.map(options.baselinesPath, (template) => resolveOutput(template, root)) ?? (durable ? posix.join(hub, 'baselines') : undefined);
+                                      const ledgerPath = UndefinedOr.map(options.ledgerPath, (template) => resolveOutput(template, root)) ?? (durable ? posix.join(hub, 'ledger', 'decision.tsv') : undefined);
+                                      const suiteArtifactsDir = UndefinedOr.map(options.suiteArtifactsPath, (template) => resolveOutput(template, root)) ?? (durable && host !== undefined ? posix.join('.artifacts', 'bench', host) : undefined);
                                       return {
                                           root,
                                           node: {
                                               ...(providers.length > 0 && { metadata: { technologies: Array.dedupe(['vitest', ...providers]) } }),
+                                              ...(benched.length > 0 && { tags: [benchTag] }),
                                               targets: [
-                                                  {
-                                                      verb: 'test',
-                                                      ...(hasSiblingPlaywright && { tool: 'vitest' }),
-                                                      target: {
-                                                          executor: executor(providers.length > 0 ? 'browser' : 'test'),
-                                                          options: {
-                                                              config: file,
-                                                              projects: Array.dedupe(group.map(Struct.get('project'))),
-                                                              ...(attachmentsDir !== undefined && { attachmentsDir }),
-                                                          },
-                                                          dependsOn: [...configInput.dependsOn],
-                                                          cache: true,
-                                                          inputs: Array.dedupe([testRootInput, ...sharedInputs, ...benches.flatMap(Struct.get('positive')).map((at) => `!${posix.join('{workspaceRoot}', at)}`)]),
-                                                          outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, paths.ancestors(at)))).map((at) => paths.fileset(at)),
-                                                          metadata: { help: { command: `${exec()} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
-                                                      },
-                                                  },
-                                                  ...(benched.length === 0
+                                                  ...(testProjects.length === 0
                                                       ? []
                                                       : [
+                                                            {
+                                                                verb: 'test',
+                                                                ...(hasSiblingPlaywright && { tool: 'vitest' }),
+                                                                target: {
+                                                                    executor: executor(providers.length > 0 ? 'browser' : 'test'),
+                                                                    options: {
+                                                                        config: file,
+                                                                        projects: testProjects,
+                                                                        ...(attachmentsDir !== undefined && { attachmentsDir }),
+                                                                    },
+                                                                    dependsOn: [...configInput.dependsOn],
+                                                                    cache: true,
+                                                                    inputs: Array.dedupe([testRootInput, ...sharedInputs, ...benches.flatMap(Struct.get('positive')).map((at) => `!${posix.join('{workspaceRoot}', at)}`)]),
+                                                                    outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, paths.ancestors(at)))).map((at) => paths.fileset(at)),
+                                                                    metadata: { help: { command: `${exec()} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
+                                                                },
+                                                            },
+                                                        ]),
+                                                  ...(inferBench
+                                                      ? [
                                                             {
                                                                 verb: 'bench',
                                                                 standalone: true,
@@ -201,6 +228,15 @@ const plugin = Plugin({
                                                                         projects: Array.dedupe(benched.map(Struct.get('project'))),
                                                                         benchmark: true,
                                                                         ...(attachmentsDir !== undefined && { attachmentsDir }),
+                                                                        ...(benchOutputDir !== undefined && { outputDir: benchOutputDir }),
+                                                                        ...(baselinesDir !== undefined && { baselinesDir }),
+                                                                        ...(ledgerPath !== undefined && { ledgerPath }),
+                                                                        ...(suiteArtifactsDir !== undefined && { suiteArtifactsDir }),
+                                                                        ...(host !== undefined && { ecosystem: host }),
+                                                                    },
+                                                                    configurations: {
+                                                                        update: { updateBaseline: true },
+                                                                        smoke: { smoke: true },
                                                                     },
                                                                     dependsOn: Array.dedupe([...configInput.dependsOn, `^${targetGlob('build')}`]),
                                                                     cache: false,
@@ -209,7 +245,8 @@ const plugin = Plugin({
                                                                     metadata: { help: { command: `${exec()} vitest bench --help`, example: { args: ['--reporter', 'verbose'] } } },
                                                                 },
                                                             },
-                                                        ]),
+                                                        ]
+                                                      : []),
                                               ],
                                           },
                                           tsconfigs: configInput.tsconfigs,
@@ -250,7 +287,10 @@ const plugin = Plugin({
                                   listings: Array.dedupe(
                                       suite.listed
                                           ? Record.collect(
-                                                Array.groupBy(prepared.flatMap(Struct.get('benches')), ({ home }) => (home === '.' ? '.' : (home.split('/')[0] ?? home))),
+                                                Array.groupBy(
+                                                    prepared.flatMap(({ benches, tests }) => [...benches, ...tests]),
+                                                    ({ home }) => (home === '.' ? '.' : (home.split('/')[0] ?? home)),
+                                                ),
                                                 (prefix, entries) =>
                                                     entries.length >= 2
                                                         ? [
@@ -264,7 +304,7 @@ const plugin = Plugin({
                                                           ]
                                                         : entries.flatMap(Struct.get('positive')),
                                             ).flat()
-                                          : prepared.flatMap(({ benches }) => benches.flatMap(Struct.get('positive'))),
+                                          : prepared.flatMap(({ benches, tests }) => [...benches, ...tests].flatMap(Struct.get('positive'))),
                                   ),
                                   environment: ['NODE_ENV'],
                               };

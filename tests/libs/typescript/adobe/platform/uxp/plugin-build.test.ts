@@ -2,7 +2,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { uxpConfig } from '@rasm/uxp/vite.node';
-import { Array, Cause, Effect, FileSystem, Formatter, Path, Predicate, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Formatter, Number, Path, Predicate, Result, Schema, SemVer, Struct } from 'effect';
 import sharp from 'sharp';
 import { build, mergeConfig } from 'vite';
 
@@ -16,6 +16,7 @@ const COMMAND = { id: 'reset', label: 'Reset', type: 'command' } as const;
 const PANEL = { id: 'typesetting', label: 'Typesetting', type: 'panel' } as const;
 const ADDON = { addon: { name: 'Typesetting' } } as const;
 const LINK = { url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as const;
+const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,22 +35,15 @@ const Written = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const built = Effect.fnUntraced(function* (manifest: object, main: string) {
+const built = Effect.fnUntraced(function* (manifest: object, main: string, options?: { readonly link?: URL | undefined; readonly icon?: string }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
     yield* fs.makeDirectory(path.join(folder, 'icons'));
     const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-    yield* Effect.all(
-        [
-            fs.writeFileString(path.join(folder, 'manifest.json'), yield* json(manifest)),
-            fs.writeFileString(path.join(folder, 'main.ts'), main),
-            fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>'),
-        ],
-        { discard: true },
-    );
+    yield* Effect.all([fs.writeFileString(path.join(folder, 'manifest.json'), yield* json(manifest)), fs.writeFileString(path.join(folder, 'main.ts'), main), fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), options?.icon ?? ICON)], { discard: true });
     const out = path.join(folder, 'out');
     yield* Effect.tryPromise({
-        try: () => build(mergeConfig(uxpConfig({ link: new URL(LINK.url) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
+        try: () => build(mergeConfig(uxpConfig({ link: options === undefined ? new URL(LINK.url) : options.link }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
         catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
     });
     return { out, text: yield* fs.readFileString(path.join(out, UxpManifest.file)) };
@@ -75,8 +69,39 @@ describe(UxpManifest, () => {
         { arbitrary: { seed: 2026 } },
     );
 
-    it('refuses host naming no minVersion', () => {
-        assert.isTrue(Result.isFailure(Schema.decodeUnknownResult(UxpManifest)({ ...STATED, host: { app: STATED.host.app }, entrypoints: [] })));
+    it.each(['1.2', '1.2.3-beta.2', '1.2.3+build.7'])('refuses version %s outside major.minor.patch', (version) => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(UxpManifest)({ ...STATED, version, entrypoints: [] })));
+    });
+
+    it.each([
+        { named: 'manifest 4 single host', manifestVersion: 4, host: { app: 'PS', minVersion: '26.1.0' }, expected: [['PS', '26.1.0']] },
+        {
+            named: 'manifest 5 host list',
+            manifestVersion: 5,
+            host: [
+                { app: 'ID', minVersion: '20.5.1' },
+                { app: 'AI', minVersion: '29.2.0' },
+            ],
+            expected: [
+                ['ID', '20.5.1'],
+                ['AI', '29.2.0'],
+            ],
+        },
+        { named: 'manifest 6 single host', manifestVersion: 6, host: { app: 'ame', minVersion: '25.2.0' }, expected: [['ame', '25.2.0']] },
+    ])('normalizes $named for installation', ({ manifestVersion, host, expected }) => {
+        const manifest = Schema.decodeSync(UxpManifest.Package)(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ ...STATED, manifestVersion, host }));
+        assert.deepStrictEqual(
+            manifest.host.map(({ app, minVersion }) => [app, SemVer.format(minVersion)]),
+            expected,
+        );
+    });
+
+    it.each([
+        { host: [], version: '1.2.3' },
+        { host: { app: 'PS' }, version: '1.2.3' },
+        { host: { app: 'PS', minVersion: '26.0.0-rc.1' }, version: '1.2.3' },
+    ])('refuses an invalid package host: $host', ({ host, version }) => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(UxpManifest.Package)(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ ...STATED, host, version }))));
     });
 
     it.each([
@@ -99,7 +124,8 @@ it.live(
         const [command, panel] = written.entrypoints;
         const rows = [...written.icons, ...panel.icons];
         yield* Schema.decodeEffect(UxpManifest.Json)(text);
-        assert.deepStrictEqual([written.main, written.host.data.loadEvent], ['main.js', 'startup']);
+        assert.deepStrictEqual([written.main, SemVer.format(written.host.minVersion), written.host.data.loadEvent], ['main.js', '27.11.0', 'startup']);
+        assert.deepStrictEqual([command.id, panel.id], ['reset', 'typesetting']);
         assert.isFalse(Predicate.hasProperty(command, 'icons'));
         assert.deepStrictEqual(Array.dedupe(Array.map(rows, ({ species: [species], scale }) => `${species} ${scale.join(',')}`)), ['pluginList 1,2', 'toolbar 1,2']);
         assert.sameMembers(Array.flatMap(written.icons, Struct.get('theme')), Struct.keys(TONES));
@@ -127,10 +153,40 @@ it.live(
     }, Effect.provide(layer)),
 );
 
+it.live.each(['node:fs', 'fs'])(
+    'refuses a Node builtin import %s that the UXP host lacks',
+    Effect.fnUntraced(function* (module) {
+        const { message } = yield* Effect.flip(built({ ...STATED, entrypoints: [] }, `import { readFileSync } from '${module}';\nexport const read = readFileSync;\n`));
+        assert.include(message, `main.ts imports ${module}`);
+    }, Effect.provide(layer)),
+);
+
+it.live.each([
+    { app: 'PS', link: new URL('https://example.test:9443/app?q=1'), domain: 'wss://example.test:9443', opacity: 204, loadEvent: 'startup' },
+    { app: 'ID', link: undefined, domain: 'https://already.test', opacity: 166, loadEvent: 'use' },
+] as const)(
+    '$app emits its host opacity and retains or replaces the network origin with link $link',
+    Effect.fnUntraced(function* ({ app, link, domain, opacity, loadEvent }) {
+        const { out, text } = yield* built({ ...STATED, entrypoints: [PANEL], host: { app, minVersion: '27.11.0', data: { loadEvent: 'use' } }, requiredPermissions: { network: { domains: ['https://already.test'] } } }, 'export {};\n', { link });
+        const decoded = yield* Schema.decodeEffect(UxpManifest.Json)(text);
+        assert.deepStrictEqual(decoded.requiredPermissions.network?.domains, [domain]);
+        assert.strictEqual(decoded.host.data?.loadEvent, loadEvent);
+        const { join } = yield* Path.Path;
+        const { data } = yield* Effect.promise(() =>
+            sharp(join(out, 'icons', 'typesetting-light@2x.png'))
+                .ensureAlpha()
+                .raw()
+                .toBuffer({ resolveWithObject: true }),
+        );
+        const alpha = Array.reduce(Array.chunksOf(Array.fromIterable(data), 4), 0, (max, pixel) => Number.max(max, pixel[3] ?? 0));
+        assert.closeTo(alpha, opacity, 1);
+    }, Effect.provide(layer)),
+);
+
 it.live(
-    'refuses an entry importing a Node builtin the UXP host lacks, naming the import and its importer',
+    'fails the bundle when a panel icon violates its toolbar drawing grid',
     Effect.fnUntraced(function* () {
-        const { message } = yield* Effect.flip(built({ ...STATED, entrypoints: [] }, "import { readFileSync } from 'node:fs';\nexport const read = readFileSync;\n"));
-        assert.match(message, /main\.ts imports node:fs/u);
+        const { message } = yield* Effect.flip(built({ ...STATED, entrypoints: [PANEL] }, 'export {};\n', { icon: ICON.replace('stroke-width="1.5"', 'stroke-width="4"') }));
+        assert.include(message, 'typesetting.svg breaks the toolbar grid');
     }, Effect.provide(layer)),
 );

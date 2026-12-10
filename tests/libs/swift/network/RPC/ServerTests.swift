@@ -1,12 +1,12 @@
-import AsyncAlgorithms
-import CasePathsCore
-import CustomDump
-import Encoding
-import Errors
-import Foundation
-import RPC
-import System
-import Testing
+internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import CustomDump
+internal import Encoding
+internal import Errors
+internal import Foundation
+internal import RPC
+internal import System
+internal import Testing
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,6 +19,11 @@ private enum Request: Decodable, Sendable {
     case count(to: Int)
     case buffered(to: Int)
     case wait(id: Int)
+}
+
+private struct WideRequest: Decodable, Sendable {
+    let wide: Int128
+    let absent: UInt128?
 }
 
 private struct Session {
@@ -134,6 +139,29 @@ struct ServerTests {
         try session.call(31, "add", ["left": .integer(9), "right": .integer(4)])
         let replies = [try await session.reply()] + (try await session.closed())
         expectNoDifference(replies, [answer(31, .integer(5))])
+    }
+
+    @Test
+    func decodesScalarMethodParametersBeyond64BitsAndLeavesOtherKeysAbsent() async throws {
+        let (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
+        let (written, output) = AsyncStream<JSONValue>.makeStream()
+        let server = Task {
+            defer { output.finish() }
+            try await RPCServer.serve(
+                reading: lines,
+                writing: { line in output.yield(try JSONDecoder().decode(JSONValue.self, from: line)) },
+                onDrop: { Issue.record($0) },
+            ) { (request: WideRequest) in
+                .value([request.wide.description, request.absent?.description ?? "absent"])
+            }
+        }
+        defer { server.cancel() }
+        input.yield(Data(#"{"jsonrpc":"2.0","id":1,"method":"wide","params":18446744073709551617}"#.utf8))
+        var replies = written.makeAsyncIterator()
+        let reply = try #require(await replies.next(isolation: nil))
+        input.finish()
+        try await server.value
+        expectNoDifference(reply, answer(1, .array([.string("18446744073709551617"), .string("absent")])))
     }
 
     @Test(arguments: [("find", ""), ("wrapped", "wrapped wrapped ")])

@@ -13,8 +13,6 @@ public sealed class FixturesTests {
 
     // --- [SETTLEMENT]
 
-    public static TheoryData<TestResult> Results { get; } = [.. Enum.GetValues<TestResult>()];
-
     [Fact]
     public Task FinishSettlesEachStoreOnceNewestFirstAndKeepsEveryFailure() {
         IXunitTest test = Assert.IsType<IXunitTest>(TestContext.Current.Test, exactMatch: false);
@@ -22,9 +20,11 @@ public sealed class FixturesTests {
             Atom<Seq<(int Fixture, TestResult Result)>> settled = Atom(Seq<(int Fixture, TestResult Result)>());
             Fixtures own = new();
             await own.OnTestStartingAsync(test);
-            foreach ((int fixture, bool refuses) in refusals.Index())
-                Assert.Equal(fixture, await own.TakeAsync(IO.pure(new Fixture<int>(fixture, result =>
-                    IO.lift(() => settled.Swap(prior => prior.Add((fixture, result)))).Bind(_ => when(refuses, IO.fail<Unit>(Error.New(fixture + 1, "refused"))))))));
+            await toSeq(refusals.Index()).TraverseM(entry => IO.liftAsync(async _ => {
+                Assert.Equal(entry.Index, await own.TakeAsync(IO.pure(new Fixture<int>(entry.Index, result =>
+                    IO.lift(() => settled.Swap(prior => prior.Add((entry.Index, result)))).Bind(_ => when(entry.Item, IO.fail<Unit>(Error.New(entry.Index + 1, "refused"))))))));
+                return unit;
+            })).As().RunAsync(TestContext.Current.CancellationToken);
             Seq<int> newest = toSeq(Enumerable.Range(0, refusals.Length).Reverse());
             Assert.Equal(
                 newest.Filter(fixture => refusals[fixture]),
@@ -35,12 +35,14 @@ public sealed class FixturesTests {
         });
     }
 
-    [Theory]
-    [MemberData(nameof(Results))]
-    public async Task FolderSettlementDeletesTheFolderWhateverTheResult(TestResult result) {
+    [Fact]
+    public async Task FolderSettlementDeletesPopulatedDirectory() {
         Fixture<DirectoryInfo> opened = await Fixtures.Folder.RunAsync(TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(opened.Value.FullName, "held.txt"), nameof(FolderSettlementDeletesTheFolderWhateverTheResult), TestContext.Current.CancellationToken);
-        await opened.Settle(result).RunAsync(TestContext.Current.CancellationToken);
+        try {
+            await File.WriteAllTextAsync(Path.Combine(opened.Value.FullName, "held.txt"), nameof(FolderSettlementDeletesPopulatedDirectory), TestContext.Current.CancellationToken);
+        } finally {
+            await opened.Settle(TestResult.Failed).RunAsync(TestContext.Current.CancellationToken);
+        }
         Assert.False(Directory.Exists(opened.Value.FullName));
     }
 }

@@ -1,6 +1,10 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum Hex: Sendable {
+    // --- [CASE]
+
+    public enum Case: Sendable { case lower, upper }
+
     // --- [CONSTANTS]
 
     private static let lowerDigits: InlineArray<16, UInt8> = [
@@ -14,23 +18,44 @@ public enum Hex: Sendable {
 
     // --- [CODING]
 
-    public static func encode(_ bytes: some Sequence<UInt8>, uppercase: Bool = false) -> String {
-        let source = Array(bytes)
-        guard !source.isEmpty else { return "" }
-        let digits = uppercase ? upperDigits : lowerDigits
-        let utf8 = [UInt8](capacity: source.count * 2) { span in
-            source.forEach { byte in
-                span.append(digits[Int(byte >> 4)])
-                span.append(digits[Int(byte & 0x0F)])
+    public static func encode(_ bytes: some Sequence<UInt8>, letterCase: Case = .lower) -> String {
+        let digits =
+            switch letterCase {
+                case .lower: lowerDigits
+                case .upper: upperDigits
             }
+        return bytes.withContiguousStorageIfAvailable { buffer in
+            unsafe encodeSpan(Span(_unsafeElements: buffer), digits: digits)
+        } ?? encodeSpan(Array(bytes).span, digits: digits)
+    }
+
+    public static func encode(_ bytes: some Sequence<UInt8>, uppercase: Bool) -> String {
+        encode(bytes, letterCase: uppercase ? .upper : .lower)
+    }
+
+    private static func encodeSpan(_ source: Span<UInt8>, digits: InlineArray<16, UInt8>) -> String {
+        guard !source.isEmpty else { return "" }
+        return String(unsafeUninitializedCapacity: source.count * 2) { buffer in
+            for index in source.indices {
+                let byte = source[index]
+                unsafe buffer.initializeElement(at: index * 2, to: digits[Int(byte >> 4)])
+                unsafe buffer.initializeElement(at: index * 2 + 1, to: digits[Int(byte & 0x0F)])
+            }
+            return source.count * 2
         }
-        return String(decoding: utf8, as: UTF8.self)
     }
 
     public static func decode<Output: RangeReplaceableCollection<UInt8>>(_ text: some StringProtocol, as _: Output.Type = [UInt8].self) -> Output? {
-        let nibbles = text.utf8.compactMap(nibble)
-        guard nibbles.count == text.utf8.count, nibbles.count.isMultiple(of: 2) else { return nil }
-        return Output(stride(from: 0, to: nibbles.count, by: 2).lazy.map { index in (nibbles[index] << 4) | nibbles[index + 1] })
+        let count = text.utf8.count
+        guard count.isMultiple(of: 2) else { return nil }
+        var decoded = Output()
+        decoded.reserveCapacity(count / 2)
+        var bytes = text.utf8.makeIterator()
+        while let first = bytes.next() {
+            guard let high = nibble(first), let low = bytes.next().flatMap(nibble) else { return nil }
+            decoded.append((high << 4) | low)
+        }
+        return decoded
     }
 
     private static func nibble(_ byte: UInt8) -> UInt8? {

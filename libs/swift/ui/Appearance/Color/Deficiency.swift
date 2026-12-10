@@ -106,11 +106,11 @@ extension ColorDeficiency {
         switch self {
             case .dichromacy(let cone):
                 PerceptualColor(xyz: ss2000ToXYZ * deprive(cone: cone, severity: 1.0, lms: ss2000FromXYZ * color.xyz), alpha: color.alpha)
-            case .anomaly(let cone, let rawSeverity):
+            case .anomaly(let cone, let severity):
                 cone.anomalyMatrices.map { table in
-                    let matrix = interpolatedMatrix(table, severity: min(max(rawSeverity, 0.0), 1.0))
+                    let matrix = interpolatedMatrix(table, severity: min(max(severity, 0.0), 1.0))
                     return PerceptualColor(gamut: .sRGB, linear: matrix * color.linear(.sRGB), alpha: color.alpha)
-                } ?? PerceptualColor(xyz: ss2000ToXYZ * deprive(cone: cone, severity: min(max(rawSeverity, 0.0), 1.0), lms: ss2000FromXYZ * color.xyz), alpha: color.alpha)
+                } ?? PerceptualColor(xyz: ss2000ToXYZ * deprive(cone: cone, severity: min(max(severity, 0.0), 1.0), lms: ss2000FromXYZ * color.xyz), alpha: color.alpha)
             case .monochromacy:
                 PerceptualColor(xyz: d65XYZWhite * color.luminance, alpha: color.alpha)
         }

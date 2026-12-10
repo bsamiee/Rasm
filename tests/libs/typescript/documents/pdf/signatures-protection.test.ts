@@ -1,6 +1,6 @@
-import { CryptoKeySigner, SignatureError } from '@libpdf/core';
 import { assert, describe, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
+import { CryptoKeySigner, SignatureError } from '@libpdf/core';
 import { Assembly } from '@rasm/pdf/assembly';
 import { OptionalContent } from '@rasm/pdf/content/optional-content';
 import { Document } from '@rasm/pdf/document';
@@ -35,14 +35,7 @@ const commonNameRdn = (commonName: string): RelativeDistinguishedNames => {
     return RelativeDistinguishedNames.fromBER(Bytes.concat([new Uint8Array([0x30, set.length]), set]));
 };
 
-const issueCertificate = (options: {
-    readonly serial: number;
-    readonly subject: string;
-    readonly issuer: string;
-    readonly publicKey: CryptoKey;
-    readonly signingKey: CryptoKey;
-    readonly isCa: boolean;
-}) =>
+const issueCertificate = (options: { readonly serial: number; readonly subject: string; readonly issuer: string; readonly publicKey: CryptoKey; readonly signingKey: CryptoKey; readonly isCa: boolean }) =>
     Effect.promise(async () => {
         const certificate = new Certificate();
         certificate.version = 2;
@@ -85,11 +78,7 @@ const makeIdentity = Effect.fnUntraced(function* () {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@libpdf/core DocMDP certification patch guard and Signatures verification', () => {
-    it.effect.each([
-        { permissions: 1 as const },
-        { permissions: 2 as const },
-        { permissions: 3 as const },
-    ])(
+    it.effect.each([{ permissions: 1 as const }, { permissions: 2 as const }, { permissions: 3 as const }])(
         'writes DocMDP /Reference TransformParams P=$permissions and catalog /Perms /DocMDP when certifying',
         Effect.fnUntraced(function* ({ permissions }) {
             const { leafSigner } = yield* makeIdentity();
@@ -129,8 +118,7 @@ describe('@libpdf/core DocMDP certification patch guard and Signatures verificat
             const approvalSigned = yield* Signatures.sign(plain, { signer: leafSigner, fieldName: 'Approval1' });
 
             const error = yield* Signatures.sign(approvalSigned, { signer: leafSigner, fieldName: 'LateCert', certification: { permissions: 1 } }).pipe(Effect.flip);
-            assert.strictEqual(error.reason._tag, 'Engine');
-            assert.strictEqual(error.reason.engine, 'libpdf');
+            assert.deepStrictEqual(error.reason, { _tag: 'Engine', engine: 'libpdf' });
             assert.instanceOf(error.cause, SignatureError);
             assert.strictEqual(error.cause.code, 'CERTIFICATION_NOT_FIRST');
         }),
@@ -267,9 +255,7 @@ describe('HiddenInformation detection and selective removal across all 9 categor
         'finds all 9 hidden information categories, hidden OCGs, and revisions, then removes only chosen categories',
         Effect.fnUntraced(function* () {
             const base = yield* Fixtures.singlePage('Clean body text');
-            const withForm = yield* Forms.create(base, [
-                Forms.FieldSpec.Text({ name: 'note', widgets: [{ page: 0, bounds: Box.make({ x: 50, y: 50, width: 120, height: 24 }) }] }),
-            ]);
+            const withForm = yield* Forms.create(base, [Forms.FieldSpec.Text({ name: 'note', widgets: [{ page: 0, bounds: Box.make({ x: 50, y: 50, width: 120, height: 24 }) }] })]);
 
             const populatedBytes = yield* Document.open(withForm).pipe(
                 Effect.tap((doc) => Metadata.write(doc, { info: { Title: 'Hidden Title', Author: 'Audit' } })),

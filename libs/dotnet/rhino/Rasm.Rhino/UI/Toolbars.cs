@@ -6,7 +6,6 @@ using Rasm.Rhino.PlugIns;
 using Rasm.Rhino.UI.Rows;
 using Rhino;
 using Rhino.UI;
-using SuperLinq;
 using UUIDNext;
 
 namespace Rasm.Rhino.UI;
@@ -56,7 +55,7 @@ public abstract partial record ScriptValue {
         Switch(
             named: static held => $"_{held.Value}",
             quoted: static held => $"\"{held.Value}\"",
-            number: static held => held.Value.ToString("R", CultureInfo.InvariantCulture));
+            number: static held => held.Value.ToString(CultureInfo.InvariantCulture));
 
     public sealed record Named(string Value) : ScriptValue;
 
@@ -67,16 +66,13 @@ public abstract partial record ScriptValue {
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ScriptStep {
-    public static ScriptStep Pause { get; } = new Pick(nameof(Pause));
-    public static ScriptStep Enter { get; } = new Pick(nameof(Enter));
+    public static ScriptStep Pause { get; } = new Literal(new ScriptValue.Named(nameof(Pause)));
+    public static ScriptStep Enter { get; } = new Literal(new ScriptValue.Named(nameof(Enter)));
 
     public string Text =>
         Switch(
-            pick: static held => $"_{held.Option}",
             assign: static held => $"_{held.Option}={held.Value.Text}",
             literal: static held => held.Value.Text);
-
-    public sealed record Pick(string Option) : ScriptStep;
 
     public sealed record Assign(string Option, ScriptValue Value) : ScriptStep;
 
@@ -142,12 +138,15 @@ internal abstract partial record MenuEntry {
 
     public Guid Id { get; }
 
-    internal Seq<MenuEntry> Flattened =>
-        toSeq(SuperEnumerable.TraverseDepthFirst(this, static entry => entry.Switch(separator: static _ => Seq<MenuEntry>(), item: static _ => Seq<MenuEntry>(), submenu: static held => held.Children)));
+    internal Seq<Item> Items =>
+        Switch(
+            separator: static _ => Seq<Item>(),
+            item: static held => Seq(held),
+            submenu: static held => held.Children.Bind(static child => child.Items));
 
     public sealed record Separator(Guid Id) : MenuEntry(Id);
 
-    public sealed record Item(Guid Menu, Guid Id, Command<Macro>.Run Run, bool Radio) : MenuEntry(Id);
+    public sealed record Item(Guid Menu, Guid Id, Command<Macro>.Run Run, Action<RuiUpdateUi, bool> Mark) : MenuEntry(Id);
 
     public sealed record Submenu(Guid Id, Command<Macro>.Menu Menu, Seq<MenuEntry> Children) : MenuEntry(Id);
 }
@@ -168,16 +167,16 @@ public static class Toolbars {
 
     // --- [MENUS]
 
-    internal static Seq<MenuEntry> Entries(Guid file, MenuExtension extension) => Entries(ExtensionsId(file), extension.Text, extension.Groups, identity);
+    internal static Seq<MenuEntry> Entries(Guid file, MenuExtension extension) => Entries(ExtensionsId(file), extension.Groups, identity, extension.Text);
 
-    internal static Seq<MenuEntry> Entries(Guid file, Command<Macro>.Menu menu) => Entries(MenuId(file, menu), "menu_item", menu.Groups, run => run.Within(menu.Enabled));
+    internal static Seq<MenuEntry> Entries(Guid file, Command<Macro>.Menu menu) => Entries(MenuId(file, menu), menu.Groups, run => run.Within(menu.Enabled));
 
-    private static Seq<MenuEntry> Entries(Guid menu, string scope, Seq<Seq<Command<Macro>>> groups, Func<Command<Macro>.Run, Command<Macro>.Run> within) =>
+    private static Seq<MenuEntry> Entries(Guid menu, Seq<Seq<Command<Macro>>> groups, Func<Command<Macro>.Run, Command<Macro>.Run> within, string scope = "menu_item") =>
         groups.Map(group => group.Bind(command => command.Switch(
             (Menu: menu, Within: within),
-            run: static (at, run) => Seq<Func<Guid, MenuEntry>>(id => new MenuEntry.Item(at.Menu, id, at.Within(run), Radio: false)),
-            choice: static (at, choice) => choice.Members.Map(member => (Func<Guid, MenuEntry>)(id => new MenuEntry.Item(at.Menu, id, at.Within(member.Within(choice.Enabled)), Radio: true))),
-            menu: static (at, sub) => Seq<Func<Guid, MenuEntry>>(id => new MenuEntry.Submenu(id, sub, Entries(id, "menu_item", sub.Groups, run => at.Within(run.Within(sub.Enabled))))))))
+            run: static (at, run) => Seq<Func<Guid, MenuEntry>>(id => new MenuEntry.Item(at.Menu, id, at.Within(run), static (ui, held) => ui.Checked = held)),
+            choice: static (at, choice) => choice.Members.Map<Func<Guid, MenuEntry>>(member => id => new MenuEntry.Item(at.Menu, id, at.Within(member.Within(choice.Enabled)), static (ui, held) => ui.RadioChecked = held)),
+            menu: static (at, sub) => Seq<Func<Guid, MenuEntry>>(id => new MenuEntry.Submenu(id, sub, Entries(id, sub.Groups, run => at.Within(run.Within(sub.Enabled))))))))
             .Intersperse(Seq<Func<Guid, MenuEntry>>(static id => new MenuEntry.Separator(id)))
             .Flatten()
             .Map((entry, index) => entry(ItemId(menu, scope, index)));
@@ -188,36 +187,33 @@ public static class Toolbars {
         toolbars.Traverse(static declared =>
             from file in IO.lift(static () => PlugInRegistry.Identity(Session.Assembly))
             let entries = declared.Extensions.Bind(extension => Entries(file, extension)) + declared.Menus.Bind(menu => Entries(file, menu))
-            let items = toHashMap(entries.Bind(static entry => entry.Flattened).Choose(static entry => Optional(entry as MenuEntry.Item)).Map(static item => (item.Id, item)))
-            from live in use(static () => new CancellationTokenSource(), static source => Products.Each(Seq(IO.lift(source.Cancel), IO.lift(source.Dispose))).Map(unit))
-            let handler = Updated(items, live.Token)
-            from registered in IO.lift(Products.Each(items.Values.ToSeq(), (item, index) => Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, handler), RhinoReason.Declined, item.Id, index)))
+            from live in use(() => toAtomHashMap(entries.Bind(static entry => entry.Items).Map(static item => (item.Id, item))), static items => items.Clear())
+            let handler = Updated(live)
+            from registered in IO.lift(Products.Each(live.Values.ToSeq(), (item, index) => Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, handler), RhinoReason.Declined, item.Id, index)))
             from post in Mailboxes.Idle<Unit, Unit>(_ => Placed(file, declared.Groups))
             from queued in post(unit, unit)
             select unit).As().Map(unit);
 
     private static IO<Unit> Placed(Guid file, Seq<ToolbarGroupRow> rows) =>
-        Preference.Setting(SettingsNode.Current.Child(nameof(Toolbars)), nameof(Placed), fallback: false) switch {
-            var placed => placed.Read.Bind(held => unless(held,
-                from groups in Groups(file)
-                from applied in IO.lift(() => rows.Iter(row => groups.Find(shown => shown.Id == GroupId(file, row)).Iter(shown => shown.Visible = row.Visible)))
-                from recorded in placed.Write(value: true)
-                select unit).As()),
-        };
+        from placed in IO.lift(static () => Preference.Setting(SettingsNode.Current.Child(nameof(Toolbars)), nameof(Placed), fallback: false))
+        from held in placed.Read
+        from restored in unless(held,
+            from groups in Groups(file)
+            from applied in IO.lift(() => toSeq(rows.Join(groups, row => GroupId(file, row), static shown => shown.Id, static (row, shown) => (Row: row, Shown: shown))).Iter(static pair => pair.Shown.Visible = pair.Row.Visible))
+            from recorded in placed.Write(value: true)
+            select recorded).As()
+        select restored;
 
-    private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(HashMap<Guid, MenuEntry.Item> items, CancellationToken live) =>
-        (_, ui) => Session.Run(unless(live.IsCancellationRequested, items.Find(ui.MenuItemId).Traverse(item =>
+    private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(AtomHashMap<Guid, MenuEntry.Item> live) =>
+        (_, ui) => Session.Run(live.Find(ui.MenuItemId).Traverse(item =>
             from scope in RowScope.Open(Optional(RhinoDoc.ActiveDoc), new CommitMode.Immediate())
             from enabled in scope.Holds(item.Run.Enabled)
             from marked in item.Run.Marked.Traverse(rule => rule.Holds(scope)).As()
             from written in IO.lift(() => {
                 (ui.Enabled, ui.Text) = (enabled, item.Run.Appearance.Text);
-                marked.Iter(held => {
-                    if (item.Radio) ui.RadioChecked = held;
-                    else ui.Checked = held;
-                });
+                marked.Iter(held => item.Mark(ui, held));
             })
-            select unit).As().Map(unit)).As());
+            select unit).As());
 
     // --- [HOST_FILES]
 

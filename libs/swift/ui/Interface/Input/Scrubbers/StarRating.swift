@@ -27,7 +27,7 @@ public struct StarRatingScale: Equatable, Hashable, Sendable {
     }
 
     public func clamped(_ value: Double) -> Double {
-        guard value.isFinite else { return 0 }
+        guard value.isFinite else { return allowsClear ? 0 : step }
         let bounded = min(max(value, 0), Double(maximum))
         let quantized = (bounded / step).rounded() * step
         return allowsClear ? quantized : max(step, quantized)
@@ -37,8 +37,8 @@ public struct StarRatingScale: Equatable, Hashable, Sendable {
         let clampedX = min(max(x, 0), 1)
         let directed = layoutDirection == .rightToLeft ? 1 - clampedX : clampedX
         if allowsClear, directed <= 0.04 { return 0 }
-        let raw = directed * Double(maximum)
-        let stepped = (raw / step).rounded(.up) * step
+        let continuous = directed * Double(maximum)
+        let stepped = (continuous / step).rounded(.up) * step
         return clamped(stepped)
     }
 }
@@ -57,7 +57,8 @@ public struct StarRating: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.motionPolicy) private var motionPolicy
-    @State private var stripWidth: CGFloat = 120
+    @FocusState private var isFocused: Bool
+    @State private var stripWidth: CGFloat = 0
     @State private var hoveredRating: Double?
     @State private var dragOriginRating: Double?
 
@@ -81,25 +82,26 @@ public struct StarRating: View {
 
     public var body: some View {
         let current = scale.clamped(rating)
-        let stars = Array(1...scale.maximum)
 
         HStack(spacing: theme.spacing.xs) {
             HStack(spacing: 4) {
-                ForEach(stars, id: \.self) { index in
+                ForEach(1...scale.maximum, id: \.self) { index in
                     starGlyph(for: index, displayed: displayedRating)
                 }
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
             } action: { width in
-                if width > 0 { stripWidth = width }
+                stripWidth = width
             }
-            .onAdmittedHover { admitted in
-                if !admitted { hoveredRating = nil }
-            }
-            .onPointerSample { sample in
+            .onHoverIntent(onSample: { sample in
                 guard isEnabled, sample.isInside, dragOriginRating == nil, stripWidth > 0 else { return }
                 hoveredRating = scale.value(atNormalizedX: Double(sample.location.x / stripWidth), layoutDirection: layoutDirection)
+            }) { hovering in
+                if !hovering { hoveredRating = nil }
+            }
+            .onChange(of: isEnabled) { _, enabled in
+                if !enabled { hoveredRating = nil }
             }
             .pointerDrag(
                 Drag.Configuration(minimumDistance: 0, axisLock: .horizontal, cancelsOnEscape: true),
@@ -108,24 +110,20 @@ public struct StarRating: View {
                 handleDrag(transition)
             }
             .cursorStyle(.link)
+            .focusVisibleRing(isFocused: isFocused)
             .focusable(isEnabled)
+            .focused($isFocused)
+            .focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow, .delete], phases: [.down, .repeat]) { press in
                 handleKeyPress(press)
             }
             .motionSensoryFeedback(.selection, trigger: current)
 
             if scale.allowsClear, current > 0, isEnabled {
-                Button {
-                    rating = 0
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(theme.typography.caption)
-                        .foregroundStyle(theme.colors.muted)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Clear rating", bundle: .module))
+                FieldClearButton(label: LocalizedStringResource("Clear rating", bundle: .module)) { rating = 0 }
             }
         }
+        .trackFocusModality()
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(title))
         .accessibilityValue(
@@ -162,22 +160,22 @@ public struct StarRating: View {
     // --- [EVENTS]
 
     private func handleDrag(_ transition: Drag.Transition) {
-        guard stripWidth > 0 else { return }
         switch (transition.phase, transition.sample) {
-            case (.active, let sample?):
+            case (.active, let sample?) where stripWidth > 0:
                 if dragOriginRating == nil {
                     dragOriginRating = scale.clamped(rating)
+                    isFocused = true
                 }
                 let candidate = scale.value(atNormalizedX: Double(sample.location.x / stripWidth), layoutDirection: layoutDirection)
                 hoveredRating = nil
                 rating = candidate
-            case (.ended, let sample?):
+            case (.ended, let sample?) where stripWidth > 0:
                 let candidate = scale.value(atNormalizedX: Double(sample.location.x / stripWidth), layoutDirection: layoutDirection)
                 let wasTapOnCurrent = sample.translation.width.magnitude < 2 && dragOriginRating == candidate && scale.allowsClear
                 rating = wasTapOnCurrent ? 0 : candidate
                 dragOriginRating = nil
                 hoveredRating = nil
-            case (.ended, nil):
+            case (.ended, _):
                 dragOriginRating = nil
                 hoveredRating = nil
             case (.cancelled, _):
@@ -185,7 +183,7 @@ public struct StarRating: View {
                     rating = origin
                 }
                 hoveredRating = nil
-            case (.idle, _), (.pending, _), (.active, nil):
+            case (.idle, _), (.pending, _), (.active, _):
                 break
         }
     }
@@ -193,19 +191,12 @@ public struct StarRating: View {
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
         guard isEnabled else { return .ignored }
         let current = scale.clamped(rating)
-        let sign = ValueScrubbingMath.directionalSign(axis: .horizontal, layoutDirection: layoutDirection)
-        switch press.key {
-            case .rightArrow:
-                rating = scale.clamped(current + scale.step * sign)
-                return .handled
-            case .leftArrow:
-                rating = scale.clamped(current - scale.step * sign)
-                return .handled
-            case .delete where scale.allowsClear:
-                rating = 0
-                return .handled
-            default:
-                return .ignored
+        if press.key == .delete, scale.allowsClear, press.modifiers.isDisjoint(with: [.command, .control]) {
+            rating = 0
+            return .handled
         }
+        guard let delta = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection) else { return .ignored }
+        rating = scale.clamped(current + scale.step * delta.x)
+        return .handled
     }
 }

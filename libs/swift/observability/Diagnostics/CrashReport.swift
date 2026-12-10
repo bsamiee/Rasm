@@ -1,11 +1,12 @@
-import AsyncAlgorithms
-import CasePathsCore
-import Concurrency
-import Files
+internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import Concurrency
+internal import Errors
+internal import Files
 package import Foundation
 package import Processes
-import System
-import UniformTypeIdentifiers
+internal import System
+internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -154,75 +155,72 @@ extension CrashReport {
 
     package init?(_ file: URL) throws(DiagnosticError) {
         let subject = file.path(percentEncoded: false)
-        guard
-            let data = try Result(catching: { try file.ifPresent { try Data(contentsOf: file, options: .mappedIfSafe) } })
-                .mapError({ error in DiagnosticError(subject: subject, error) })
-                .get()
-        else { return nil }
-        switch (UTType(filenameExtension: file.pathExtension), Kind(rawValue: file.pathExtension)) {
-            case (let type?, _) where type == Self.analyticsReport:
-                let end = data.firstIndex(of: UInt8(ascii: "\n")) ?? data.endIndex
-                let body: Body? = try Result { () throws -> Body? in
+        do {
+            guard let data = try file.ifPresent({ try Data(contentsOf: file, options: .mappedIfSafe) }) else { return nil }
+            switch (UTType(filenameExtension: file.pathExtension), Kind(rawValue: file.pathExtension)) {
+                case (let type?, _) where type == Self.analyticsReport:
+                    let end = data.firstIndex(of: UInt8(ascii: "\n")) ?? data.endIndex
                     guard try Self.decoder.decode(Header.self, from: data[..<end]).bugType == "309" else { return nil }
-                    return try Self.decoder.decode(Body.self, from: data[end...].dropFirst())
-                }
-                .mapError { error in DiagnosticError(subject: subject, error) }
-                .get()
-                guard let body, (body.isSimulated ?? 0) == 0 else { return nil }
-                let images = body.usedImages ?? []
-                self.init(
-                    url: file,
-                    kind: .crash,
-                    date: body.captureTime,
-                    pid: body.pid,
-                    launched: body.procLaunch,
-                    name: body.procName,
-                    executable: body.procPath,
-                    coalition: body.coalitionName,
-                    bundleIdentifier: body.bundleInfo?[kCFBundleIdentifierKey as String],
-                    event: nil,
-                    exception: body.exception,
-                    termination: body.termination,
-                    applicationSpecificInformation: body.asi,
-                    virtualMemoryRegionInfo: body.vmRegionInfo,
-                    faultingThread: body.threads?.lazy.compactMap(\.frames).first?.map { frame in
-                        Frame(
-                            image: images.indices.contains(frame.imageIndex) ? images[frame.imageIndex].name : nil,
-                            imageOffset: frame.imageOffset,
-                            symbol: frame.symbol,
-                            symbolLocation: frame.symbolLocation,
-                        )
-                    },
-                )
-            case (_, let kind?) where kind != .crash:
-                let lines = String(decoding: data.prefix(1 << 14), as: UTF8.self).matches(of: /^([^:\n]+):[ \t]*(.*)$/.anchorsMatchLineEndings())
-                let fields = Dictionary(lines.compactMap { line in Field(rawValue: String(line.output.1)).map { field in (field, String(line.output.2)) } }, uniquingKeysWith: { first, _ in first })
-                let (pid, date): (pid_t, Date) = try Result { () throws(DecodingError) -> (pid_t, Date) in
-                    guard let process = fields[.pid] else { throw .keyNotFound(Field.pid, DecodingError.Context(codingPath: [], debugDescription: "")) }
-                    guard let captured = fields[.dateTime] else { throw .keyNotFound(Field.dateTime, DecodingError.Context(codingPath: [], debugDescription: "")) }
-                    guard let number = pid_t(process) else { throw .dataCorrupted(DecodingError.Context(codingPath: [Field.pid], debugDescription: "\(process) is not a process id")) }
-                    return try (number, Self.date(captured, at: [Field.dateTime]))
-                }
-                .mapError { error in DiagnosticError(subject: subject, error) }
-                .get()
-                self.init(
-                    url: file,
-                    kind: kind,
-                    date: date,
-                    pid: pid,
-                    launched: nil,
-                    name: fields[.command],
-                    executable: fields[.path],
-                    coalition: nil,
-                    bundleIdentifier: fields[.identifier],
-                    event: fields[.event],
-                    exception: nil,
-                    termination: nil,
-                    applicationSpecificInformation: nil,
-                    virtualMemoryRegionInfo: nil,
-                    faultingThread: nil,
-                )
-            default: return nil
+                    let body = try Self.decoder.decode(Body.self, from: data[end...].dropFirst())
+                    guard (body.isSimulated ?? 0) == 0 else { return nil }
+                    let images = body.usedImages ?? []
+                    self.init(
+                        url: file,
+                        kind: .crash,
+                        date: body.captureTime,
+                        pid: body.pid,
+                        launched: body.procLaunch,
+                        name: body.procName,
+                        executable: body.procPath,
+                        coalition: body.coalitionName,
+                        bundleIdentifier: body.bundleInfo?[kCFBundleIdentifierKey as String],
+                        event: nil,
+                        exception: body.exception,
+                        termination: body.termination,
+                        applicationSpecificInformation: body.asi,
+                        virtualMemoryRegionInfo: body.vmRegionInfo,
+                        faultingThread: body.threads?.lazy.compactMap(\.frames).first?.map { frame in
+                            Frame(
+                                image: images.indices.contains(frame.imageIndex) ? images[frame.imageIndex].name : nil,
+                                imageOffset: frame.imageOffset,
+                                symbol: frame.symbol,
+                                symbolLocation: frame.symbolLocation,
+                            )
+                        },
+                    )
+                case (_, let kind?) where kind != .crash:
+                    let lines = String(decoding: data.prefix(1 << 14), as: UTF8.self).matches(of: /^([^:\n]+):[ \t]*(.*)$/.anchorsMatchLineEndings())
+                    let fields = Dictionary(
+                        lines.compactMap { line in Field(rawValue: String(line.output.1)).map { field in (field, String(line.output.2)) } },
+                        uniquingKeysWith: { first, _ in first },
+                    )
+                    guard let process = fields[.pid] else { throw DecodingError.keyNotFound(Field.pid, .init(codingPath: [], debugDescription: "")) }
+                    guard let captured = fields[.dateTime] else { throw DecodingError.keyNotFound(Field.dateTime, .init(codingPath: [], debugDescription: "")) }
+                    guard let pid = pid_t(process) else {
+                        throw DecodingError.dataCorrupted(.init(codingPath: [Field.pid], debugDescription: "\(process) is not a process id"))
+                    }
+                    let date = try Self.date(captured, at: [Field.dateTime])
+                    self.init(
+                        url: file,
+                        kind: kind,
+                        date: date,
+                        pid: pid,
+                        launched: nil,
+                        name: fields[.command],
+                        executable: fields[.path],
+                        coalition: nil,
+                        bundleIdentifier: fields[.identifier],
+                        event: fields[.event],
+                        exception: nil,
+                        termination: nil,
+                        applicationSpecificInformation: nil,
+                        virtualMemoryRegionInfo: nil,
+                        faultingThread: nil,
+                    )
+                default: return nil
+            }
+        } catch {
+            throw DiagnosticError(subject: subject, error)
         }
     }
 
@@ -266,26 +264,30 @@ extension CrashReport {
     ) -> (reports: [Self], failures: [DiagnosticError]) {
         let listed = directories.map { directory in list(directory, since: earliest) }
         let reads = listed.flatMap(\.files).compactMap { file in read(file, since: earliest) }
-        let reports = reads.compactMap { result in result[case: \.success] }.filter(matching).sorted(using: KeyPathComparator(\.date, order: .reverse)).prefix(limit)
+        let reports = reads.compactMap { result in result[case: \.success] }.filter(matching).top(limit: limit, by: \.date)
         let failures = listed.flatMap(\.failures) + reads.compactMap { result in result[case: \.failure] }
-        return (Array(reports), failures)
+        return (reports, failures)
     }
 
     private static func list(_ directory: URL, since earliest: Date) -> (files: [URL], failures: [DiagnosticError]) {
-        switch Result(catching: { try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) } ?? [] }) {
-            case .success(let entries): modified(entries, since: earliest)
-            case .failure(let error): ([], [DiagnosticError(subject: directory.path(percentEncoded: false), error)])
+        do {
+            let entries = try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) } ?? []
+            return modified(entries, since: earliest)
+        } catch {
+            return ([], [DiagnosticError(subject: directory.path(percentEncoded: false), error)])
         }
     }
 
     private static func modified(_ entries: some Sequence<URL>, since earliest: Date) -> (files: [URL], failures: [DiagnosticError]) {
         let checks: [Result<URL?, DiagnosticError>] = entries.map { url in
-            Result<URLResourceValues?, any Error>(catching: { try url.ifPresent { try url.resourceValues(forKeys: keys) } })
-                .map { (values: URLResourceValues?) -> URL? in
-                    guard let values, values.isRegularFile == true, values.isHidden == false, (values.contentModificationDate ?? .distantPast) >= earliest else { return nil }
-                    return url
-                }
-                .mapError { error in DiagnosticError(subject: url.path(percentEncoded: false), error) }
+            do {
+                guard let values = try url.ifPresent({ try url.resourceValues(forKeys: keys) }),
+                    values.isRegularFile == true, values.isHidden == false, (values.contentModificationDate ?? .distantPast) >= earliest
+                else { return .success(nil) }
+                return .success(url)
+            } catch {
+                return .failure(DiagnosticError(subject: url.path(percentEncoded: false), error))
+            }
         }
         return (checks.compactMap { check in check[case: \.success].flatMap(\.self) }, checks.compactMap { check in check[case: \.failure] })
     }

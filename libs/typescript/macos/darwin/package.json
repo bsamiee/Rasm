@@ -22,6 +22,8 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./ffi": "./ffi.ts",
+        "./sdk": "./sdk.ts",
         "./frameworks/core-foundation": "./frameworks/core-foundation.ts",
         "./frameworks/keychain": "./frameworks/keychain.ts",
         "./frameworks/vision": "./frameworks/vision.ts",

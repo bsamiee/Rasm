@@ -6,23 +6,23 @@ from typing import override
 import bpy
 from colour.models.rgb.transfer_functions.st_2084 import eotf_inverse_ST2084, eotf_ST2084
 from expression import Some
+import msgspec
 import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
-import pytest
-from rasm_blender_testing.pixels import assert_pixels_close
 
+from rasm.blender_host.pixels import assert_pixels_close
+from rasm.testing import settled
 from rasm_extension.data import Identity
 from rasm_extension.nodes import column, Expr, rgba, sampled, xyz
 from rasm_extension.render import CompositorRecord, curved, from_ycc, grades, GraphInputs, hsy, logarithmic, matrixed, Mix, nonnegative, preserved, ycc
 from rasm_imaging import converted, Lattice, lin_to_log, Uniform
 from rasm_records import Outcome
-from rasm_testing import settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class _LogRoundtrip(CompositorRecord, frozen=True):
+class _LogRoundtrip(CompositorRecord, frozen=True, kw_only=True):
     """Forward then inverse `logarithmic` transform."""
 
     @override
@@ -30,7 +30,7 @@ class _LogRoundtrip(CompositorRecord, frozen=True):
         return logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, shell.color).bind(lambda logged: logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, logged))
 
 
-class _LogForward(CompositorRecord, frozen=True):
+class _LogForward(CompositorRecord, frozen=True, kw_only=True):
     """Forward `logarithmic` transform."""
 
     @override
@@ -38,7 +38,7 @@ class _LogForward(CompositorRecord, frozen=True):
         return logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, shell.color)
 
 
-class _HsyRoundtrip(CompositorRecord, frozen=True):
+class _HsyRoundtrip(CompositorRecord, frozen=True, kw_only=True):
     """Forward then inverse `hsy` transform."""
 
     @override
@@ -46,13 +46,13 @@ class _HsyRoundtrip(CompositorRecord, frozen=True):
         return hsy(shell.config, PyOpenColorIO.TRANSFORM_DIR_FORWARD, shell.color).bind(lambda encoded: hsy(shell.config, PyOpenColorIO.TRANSFORM_DIR_INVERSE, encoded))
 
 
-class _ToneGrade(CompositorRecord, frozen=True):
+class _ToneGrade(CompositorRecord, frozen=True, kw_only=True):
     """Non-trivial 5-zone `grades.tone` matching OCIO `GradingToneTransform`."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         def zone(rgb: tuple[float, float, float], master: float, start: float, width: float) -> grades.Zone:
-            return grades.Zone(rgb=tuple(xyz(v, v, v)["X"] for v in rgb), master=xyz(master, 0.0, 0.0)["X"], start=xyz(start, 0.0, 0.0)["X"], width=xyz(width, 0.0, 0.0)["X"])
+            return grades.Zone(rgb=(xyz(rgb[0])["X"], xyz(rgb[1])["X"], xyz(rgb[2])["X"]), master=xyz(master, 0.0, 0.0)["X"], start=xyz(start, 0.0, 0.0)["X"], width=xyz(width, 0.0, 0.0)["X"])
 
         return grades.tone(
             shell.color,
@@ -65,7 +65,7 @@ class _ToneGrade(CompositorRecord, frozen=True):
         )
 
 
-class _LutGrade(CompositorRecord, frozen=True):
+class _LutGrade(CompositorRecord, frozen=True, kw_only=True):
     """Tetrahedral 3D LUT via `grades.latticed`."""
 
     @override
@@ -96,7 +96,8 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
 
     mat_tx = PyOpenColorIO.MatrixTransform([1.1, 0.1, -0.05, 0.0, -0.05, 0.95, 0.1, 0.0, 0.02, -0.08, 1.08, 0.0, 0.0, 0.0, 0.0, 1.0], [0.02, -0.01, 0.03, 0.0])
     m_vals = settled(grades.matrix_values(PyOpenColorIO.Config.CreateRaw(), mat_tx))
-    mat_out = matrixed(c, (xyz(*m_vals["red"]), xyz(*m_vals["green"]), xyz(*m_vals["blue"])), xyz(*m_vals["offset"]))
+    red, green, blue, offset = (xyz(*msgspec.convert(m_vals[channel], tuple[float, float, float])) for channel in ("red", "green", "blue", "offset"))
+    mat_out = matrixed(c, (red, green, blue), offset)
 
     out_ycc, out_nn, out_pres, out_mat = settled(sampled(identity, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": np.ones(len(rgb), dtype=np.float32)}, ycc_rt, nn, pres, mat_out))
 
@@ -159,9 +160,10 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
     assert float(eotf_ST2084(out_eetf[2, 2])) <= 1000.5
 
 
-def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(eval_effect: Callable[[CompositorRecord, npt.NDArray[np.float32], Mix], npt.NDArray[np.float32]]) -> None:
+def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
+    eval_effect: Callable[[CompositorRecord, npt.NDArray[np.float32], Mix], npt.NDArray[np.float32]], ocio_config: PyOpenColorIO.Config
+) -> None:
     """Real compositor execution of `logarithmic`, `hsy`, `tone`, `latticed` tetrahedral LUT, and `pointwise_color` zero-alpha preservation matches PyOpenColorIO."""
-    config = PyOpenColorIO.GetCurrentConfig()
     plane = np.array(
         [
             [[0.05, 0.18, 0.50, 1.0], [0.40, 0.20, 0.08, 0.5], [0.18, 0.18, 0.18, 1.0], [0.30, 0.12, 0.06, 0.0]],
@@ -174,7 +176,7 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(eval_effe
     assert_pixels_close(log_rt, plane, atol=2e-3, label="logarithmic-roundtrip")
 
     log_fwd = eval_effect(_LogForward(), plane, Mix.REPLACE)
-    ocio_log = settled(converted(config, lin_to_log(), plane[..., :3].reshape(-1, 3))).reshape((*plane.shape[:2], 3))
+    ocio_log = settled(converted(ocio_config, lin_to_log(), plane[..., :3].reshape(-1, 3))).reshape((*plane.shape[:2], 3))
     assert_pixels_close(log_fwd[..., :3], ocio_log, atol=2e-3, label="logarithmic-vs-ocio")
 
     hsy_rt = eval_effect(_HsyRoundtrip(), plane, Mix.STRAIGHT)
@@ -191,18 +193,18 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(eval_effe
     gt.whites = PyOpenColorIO.GradingRGBMSW(1.0, 1.05, 0.95, 0.96, 0.0, 8.0)
     gt.scontrast = 1.15
     tone_tx = PyOpenColorIO.GradingToneTransform(gt, PyOpenColorIO.GRADING_LIN)
-    ocio_tone = settled(converted(config, tone_tx, opaque[..., :3].reshape(-1, 3))).reshape((*opaque.shape[:2], 3))
+    ocio_tone = settled(converted(ocio_config, tone_tx, opaque[..., :3].reshape(-1, 3))).reshape((*opaque.shape[:2], 3))
     assert_pixels_close(tone_out[..., :3], ocio_tone, atol=3e-3, label="tone-vs-ocio")
 
     unit_plane = np.clip(opaque, 0.0, 1.0)
     lut_out = eval_effect(_LutGrade(), unit_plane, Mix.REPLACE)
     cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.15, 0.95, 1.05], offset=[0.02, -0.01, 0.01], power=[1.05, 0.98, 1.02], sat=1.1)
-    ocio_cdl = settled(converted(config, cdl_tx, unit_plane[..., :3].reshape(-1, 3))).reshape((*unit_plane.shape[:2], 3))
+    ocio_cdl = settled(converted(ocio_config, cdl_tx, unit_plane[..., :3].reshape(-1, 3))).reshape((*unit_plane.shape[:2], 3))
     assert_pixels_close(lut_out[..., :3], ocio_cdl, atol=5e-3, label="tetrahedral-lut-vs-ocio")
 
-    r_pts, g_pts, b_pts = settled(curved(config, cdl_tx, (0.0, 1.0), count=33))
+    r_pts, g_pts, b_pts = settled(curved(ocio_config, cdl_tx, (0.0, 1.0), count=33))
     ramp_in = np.repeat(np.linspace(0.0, 1.0, 33, dtype=np.float32)[:, None], 3, axis=-1)
-    expected_curves = settled(converted(config, cdl_tx, ramp_in))
+    expected_curves = settled(converted(ocio_config, cdl_tx, ramp_in))
     for channel, pts in enumerate((r_pts, g_pts, b_pts)):
         xs, ys = np.asarray(pts, dtype=np.float32).T
         np.testing.assert_allclose(xs, ramp_in[:, 0], atol=1e-6)

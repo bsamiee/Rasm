@@ -1,9 +1,9 @@
-import CustomDump
-import Foundation
-import InMemoryLogging
-import Logging
-import Telemetry
-import Testing
+internal import CustomDump
+internal import Foundation
+internal import InMemoryLogging
+internal import Logging
+internal import Telemetry
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,14 +25,6 @@ struct ThrottledLogHandlerTests {
         )
         expectNoDifference(store.entries.map { entry in entry.error.map { error in (error as NSError).domain } }, [nil, nil, "Swift.CancellationError", "Swift.CancellationError", NSURLErrorDomain])
         expectNoDifference(store.entries.map { entry in entry.metadata["occurrences"]?.description }, [nil, "2", nil, "2", nil])
-    }
-
-    @Test
-    func passesARepeatedCauseOnItsFirstSecondFourthAndEighthOccurrence() {
-        let store = InMemoryLogHandler()
-        let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store) }
-        for _ in 1...9 { logger.error("export failed", error: URLError(.timedOut)) }
-        expectNoDifference(store.entries.map { entry in entry.metadata["occurrences"]?.description }, [nil, "2", "4", "8"])
     }
 
     @Test

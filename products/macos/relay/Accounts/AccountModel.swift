@@ -1,5 +1,13 @@
-import Foundation
-import Observation
+internal import Foundation
+internal import Observation
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum StorageState: Equatable, Sendable {
+    case loading
+    case available
+    case unavailable(AccountError)
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,7 +23,8 @@ final class AccountModel: Codable {
     var signIn: SignInCause?
     var usage: UsageState
     var isActive: Bool = false
-    private(set) var running: (token: UUID, kind: AccountOperation, task: Task<Void, Never>)?
+    var running: (token: UUID, kind: AccountOperation, task: Task<Void, Never>)?
+    @ObservationIgnored var failure: FailureRecord?
 
     init(account: Account, usage: UsageState, signIn: SignInCause? = nil) {
         (self.account, self.usage, self.signIn) = (account, usage, signIn)
@@ -51,23 +60,19 @@ final class AccountModel: Codable {
         }
     }
 
-    func run(_ operation: AccountOperation, _ work: @escaping @MainActor () async -> Void) {
-        guard acceptsOperation else { return }
-        let previous = running?.task
-        let token = UUID()
-        running = (
-            token,
-            operation,
-            Task(name: operation.name.description) { [self] in
-                await withTaskCancellationHandler {
-                    await previous?.value
-                } onCancel: {
-                    previous?.cancel()
-                }
-                await work()
-                guard running?.token == token else { return }
-                running = nil
-            },
-        )
+    func needsUsage(at now: Date) -> Bool {
+        !isBusy && (!isConnected || usageReadAfter.map { $0 <= now } ?? true)
+    }
+}
+
+struct FailureRecord {
+    let operation: AccountOperation
+    let cause: AccountError
+    let repeats: Int
+
+    init(operation: AccountOperation, cause: AccountError, after previous: Self?) {
+        self.operation = operation
+        self.cause = cause
+        repeats = previous.map { previous in previous.operation == operation && previous.cause == cause ? previous.repeats + 1 : 0 } ?? 0
     }
 }

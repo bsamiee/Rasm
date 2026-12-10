@@ -10,18 +10,30 @@
     },
     "files": [
         "dist/**/*.js",
-        "dist/**/*.d.ts"
+        "dist/**/*.d.ts",
+        "executors.json",
+        "executors/*/schema.json"
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         ".": "./plugin.ts",
+        "./executors.json": "./executors.json",
+        "./executors/*/executor": "./executors/*/executor.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
             ".": "./dist/plugin.js",
+            "./executors.json": "./executors.json",
+            "./executors/*/executor": "./dist/executors/*/executor.js",
             "./version-actions": "./dist/version-actions.js",
             "./package.json": "./package.json"
         },
@@ -43,5 +55,6 @@
     },
     "engines": {
         "node": ">=27.0.0-0"
-    }
+    },
+    "executors": "./executors.json"
 }

@@ -341,7 +341,7 @@ class Overlay extends Context.Service<
                 return {
                     left: Number.clamp(along({ start: anchor.x, extent: anchor.width, room: size.width, align }), { minimum: 0, maximum: Math.max(0, viewport.width - size.width) }),
                     top: opens ? anchor.y + anchor.height : Math.max(0, anchor.y - size.height),
-                    maxHeight: opens ? below : anchor.y,
+                    maxHeight: Math.max(below, anchor.y),
                 };
             },
         });

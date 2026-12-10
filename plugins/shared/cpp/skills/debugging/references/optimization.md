@@ -4,33 +4,32 @@ Covers defects that show in an optimized build alone, and reading values where t
 
 ## [01]-[CLASSIFICATION]
 
-Rebuild at `-O2` with one test at a time, and the first test that changes the result names the defect class:
+Rebuild at `-O2` with one diagnostic flag change at a time. Changed results narrow the search but do not prove a cause:
 
-| [INDEX] | [TEST]                                                         | [DEFECT]                         | [CHECK]                |
+| [INDEX] | [TEST]                                                         | [SUSPECT]                        | [CHECK]                |
 | :-----: | :------------------------------------------------------------- | :------------------------------- | :--------------------- |
 |  [01]   | `-fno-strict-aliasing` restores `-O0` output                   | Access through an unrelated type | `-fsanitize=type`      |
 |  [02]   | `-fwrapv` restores `-O0` output                                | Signed overflow                  | `-fsanitize=undefined` |
 |  [03]   | `-ftrivial-auto-var-init=zero` and `=pattern` differ in output | Uninitialized local              | `clang++ --analyze`    |
-|  [04]   | No test changes output                                         | Other undefined behavior         | Pass bisection below   |
+|  [04]   | No test changes output                                         | Unresolved                       | Pass bisection below   |
 
-- Floating results that `-ffp-contract=off` changes come from fused multiply-add contraction, which Clang applies on arm64 at `-O0` as at `-O2`
-- Uninitialized heap reads at `-O2` can fold to a constant, so `MallocScribble=1` decides them at `-O0` alone
+- For floating results that `-ffp-contract=off` changes, compare rounding and fused multiply-add behavior against the numerical contract
 
-Pass bisection finds the transform and function where undefined behavior turns into a failure:
-1. `-mllvm -opt-bisect-limit=-1` on the unit's compile prints `BISECT: running pass (<n>) <pass> on <function>` for every pass
+Pass bisection restricts optional compiler transformations to find where behavior changes:
+1. `-mllvm -opt-bisect-limit=-1` on the unit's compile prints `BISECT: running pass (<n>) <pass> on <target>` for bisectable passes
 2. Rebuild with `-mllvm -opt-bisect-limit=<n>`, halving the range of `<n>` by whether the failure shows
-3. Smallest `<n>` that fails names the pass and the mangled function, and `c++filt` reads its name
-4. Undefined behavior sits in that function or one inlined into it, and rows [01] to [03] check it
+3. Compare the adjacent passing and failing limits to name the pass and affected function or module, `c++filt` demangles a function name
+4. Check source and generated code to distinguish source defects from compiler defects
 
 ## [02]-[VALUES]
 
-Optimized frames read `[opt]`, inlined ones `[inlined]`, and `<variable not available>` or `<no location, value may have been optimized out>` mark a local after its last use. Builds keeping values readable to the end of their scope:
+Optimized frames read `[opt]`, inlined ones `[inlined]`. A local without a location can be outside its live range or removed by optimization. Flags that improve debug information:
 
-| [INDEX] | [FLAGS]                          | [LLVM_CLANG]       | [APPLE_CLANG]      |
-| :-----: | :------------------------------- | :----------------- | :----------------- |
-|  [01]   | `-Og`                            | Locals, parameters | Locals, parameters |
-|  [02]   | `-O2 -fextend-variable-liveness` | Locals, parameters | Parameters         |
+| [INDEX] | [FLAGS]                             | [EFFECT]                              |
+| :-----: | :---------------------------------- | :------------------------------------ |
+|  [01]   | `-Og -g`                            | Debug-oriented optimization           |
+|  [02]   | `-O2 -g -fextend-variable-liveness` | Extends live ranges of user variables |
 
-- Stops at function entry read no better, as locals of an inlined callee have no location there
+- Stop at lines where the required local is live
 - Function breakpoints bind each inlined copy, and `up` reads the caller's values
 - Registers of unused parameters of a `static` function hold no argument, as the optimizer drops them from its calls

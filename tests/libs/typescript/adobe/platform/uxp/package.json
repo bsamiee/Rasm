@@ -10,6 +10,7 @@
         "@rasm/macos-automation": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/rpc": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

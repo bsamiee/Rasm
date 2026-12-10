@@ -1,17 +1,32 @@
 """Native UI modal gesture tests (`Gesture.TRACK` cancel/commit/undo/redo, `Gesture.DRAG_X`, and unregister-while-modal disposal) driven through `UiPump`."""
 
 from collections.abc import Generator
+from dataclasses import dataclass
 from types import ModuleType
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import pytest
-from rasm_blender_testing.plugin import UiPump
 
+from rasm.blender_host.plugin import UiPump
+from rasm.testing import settled
 from rasm_extension.commands import Answer, Call, Done, Empty, Gesture, Modal, Operator, Travel
 from rasm_extension.data import Registration
 from rasm_records import Outcome
-from rasm_testing import settled
+
+# --- [MODELS] ---------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class _ModalWitness:
+    """Modal operator bundled with its recorded preview, release, apply, and status logs."""
+
+    operator: Operator[Empty]
+    previewed: list[tuple[int, int]]
+    released: list[float]
+    applied: list[float]
+    displayed: list[float]
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -27,7 +42,12 @@ def _drag_origin(ui_pump: UiPump) -> tuple[bpy.types.Area, bpy.types.Region, int
     return area, region, x, y, threshold
 
 
-def _modal_operator(gesture: Gesture, target_name: str, previewed: list[tuple[int, int]], released: list[float], applied: list[float], displayed: list[float]) -> Operator[Empty]:
+def _modal_witness(gesture: Gesture, target_name: str) -> _ModalWitness:
+    previewed: list[tuple[int, int]] = []
+    released: list[float] = []
+    applied: list[float] = []
+    displayed: list[float] = []
+
     def begin(_context: bpy.types.Context, _travel: Travel) -> Outcome[float]:
         return Ok(bpy.data.objects[target_name].location.z)
 
@@ -54,7 +74,7 @@ def _modal_operator(gesture: Gesture, target_name: str, previewed: list[tuple[in
         applied.append(bpy.data.objects[target_name].location.z)
         return Ok(Done())
 
-    return move_witness
+    return _ModalWitness(operator=move_witness, previewed=previewed, released=released, applied=applied, displayed=displayed)
 
 
 @pytest.mark.blender_ui
@@ -65,31 +85,26 @@ def test_modal_track_cancel_restores_and_releases(addon: ModuleType, ui_pump: Ui
     target = bpy.data.objects.new("ModalCancelCube", None)
     target.location.z = 3.0
     scene.collection.objects.link(target)
+    witness = _modal_witness(Gesture.TRACK, target.name)
 
-    previewed: list[tuple[int, int]] = []
-    released: list[float] = []
-    applied: list[float] = []
-    displayed: list[float] = []
-    op = _modal_operator(Gesture.TRACK, target.name, previewed, released, applied, displayed)
-
-    with Registration(addon.__name__, (op,)).opened() as enabled:
+    with Registration(addon.__name__, (witness.operator,)).opened() as enabled:
         active = settled(enabled)
-        native = getattr(getattr(bpy.ops, active.manifest.id), op.key)
+        native = getattr(getattr(bpy.ops, active.manifest.id), witness.operator.key)
         ui_pump.window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=x, y=y)
         with bpy.context.temp_override(window=ui_pump.window, area=area):
             assert native("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
-        yield from ui_pump.until(lambda: bool(displayed), describe=lambda: (list(ui_pump.window.modal_operators), displayed))
-        assert displayed[-1] == pytest.approx(3.0)
+        yield from ui_pump.until(lambda: bool(witness.displayed), describe=lambda: (list(ui_pump.window.modal_operators), witness.displayed))
+        assert witness.displayed[-1] == pytest.approx(3.0)
 
         ui_pump.window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=x + cancel_dx, y=y + 11)
-        yield from ui_pump.until(lambda: (cancel_dx, 11) in previewed, describe=lambda: previewed)
+        yield from ui_pump.until(lambda: (cancel_dx, 11) in witness.previewed, describe=lambda: witness.previewed)
         assert target.location.z == pytest.approx(3.0 + cancel_dx)
 
         ui_pump.window.event_simulate(type="ESC", value="PRESS", x=x + cancel_dx, y=y + 11)
         yield from ui_pump.until(lambda: not ui_pump.window.modal_operators, describe=lambda: list(ui_pump.window.modal_operators))
         assert target.location.z == pytest.approx(3.0)
-        assert not applied
-        assert released == [pytest.approx(3.0)]
+        assert not witness.applied
+        assert witness.released == [pytest.approx(3.0)]
 
 
 @pytest.mark.blender_ui
@@ -100,32 +115,27 @@ def test_modal_track_commit_undo_and_redo(addon: ModuleType, ui_pump: UiPump, sc
     target = bpy.data.objects.new("ModalCommitCube", None)
     target.location.z = 3.0
     scene.collection.objects.link(target)
+    witness = _modal_witness(Gesture.TRACK, target.name)
 
-    previewed: list[tuple[int, int]] = []
-    released: list[float] = []
-    applied: list[float] = []
-    displayed: list[float] = []
-    op = _modal_operator(Gesture.TRACK, target.name, previewed, released, applied, displayed)
-
-    with Registration(addon.__name__, (op,)).opened() as enabled:
+    with Registration(addon.__name__, (witness.operator,)).opened() as enabled:
         active = settled(enabled)
-        native = getattr(getattr(bpy.ops, active.manifest.id), op.key)
+        native = getattr(getattr(bpy.ops, active.manifest.id), witness.operator.key)
         assert bpy.ops.ed.undo_push(message="Before modal commit") == {"FINISHED"}
 
         ui_pump.window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=x, y=y)
         with bpy.context.temp_override(window=ui_pump.window, area=area):
             assert native("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
-        yield from ui_pump.until(lambda: bool(displayed), describe=lambda: displayed)
+        yield from ui_pump.until(lambda: bool(witness.displayed), describe=lambda: witness.displayed)
 
         ui_pump.window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=x + drag_dx, y=y + 7)
         ui_pump.window.event_simulate(type="LEFTMOUSE", value="PRESS", x=x + apply_dx, y=y + 9)
         yield from ui_pump.until(lambda: not ui_pump.window.modal_operators, describe=lambda: list(ui_pump.window.modal_operators))
 
-        assert (drag_dx, 7) in previewed
-        assert previewed[-1] == (apply_dx, 9)
+        assert (drag_dx, 7) in witness.previewed
+        assert witness.previewed[-1] == (apply_dx, 9)
         assert bpy.data.objects["ModalCommitCube"].location.z == pytest.approx(3.0 + apply_dx)
-        assert applied == [pytest.approx(3.0 + apply_dx)]
-        assert released == [pytest.approx(3.0)]
+        assert witness.applied == [pytest.approx(3.0 + apply_dx)]
+        assert witness.released == [pytest.approx(3.0)]
 
         with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
             assert bpy.ops.ed.undo() == {"FINISHED"}
@@ -143,31 +153,26 @@ def test_modal_drag_x_and_unregister_while_modal_disposes(addon: ModuleType, ui_
     target = bpy.data.objects.new("ModalDragXCube", None)
     target.location.z = 5.0
     scene.collection.objects.link(target)
+    witness = _modal_witness(Gesture.DRAG_X, target.name)
 
-    previewed: list[tuple[int, int]] = []
-    released: list[float] = []
-    applied: list[float] = []
-    displayed: list[float] = []
-    op = _modal_operator(Gesture.DRAG_X, target.name, previewed, released, applied, displayed)
-
-    with Registration(addon.__name__, (op,)).opened() as enabled:
+    with Registration(addon.__name__, (witness.operator,)).opened() as enabled:
         active = settled(enabled)
-        native = getattr(getattr(bpy.ops, active.manifest.id), op.key)
+        native = getattr(getattr(bpy.ops, active.manifest.id), witness.operator.key)
         ui_pump.window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=x, y=y)
         with bpy.context.temp_override(window=ui_pump.window, area=area):
             assert native("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
-        yield from ui_pump.until(lambda: bool(displayed), describe=lambda: displayed)
+        yield from ui_pump.until(lambda: bool(witness.displayed), describe=lambda: witness.displayed)
 
         ui_pump.window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=x + dx, y=y + 5)
         ui_pump.window.event_simulate(type="LEFTMOUSE", value="RELEASE", x=x + dx, y=y + 5)
         yield from ui_pump.until(lambda: not ui_pump.window.modal_operators, describe=lambda: list(ui_pump.window.modal_operators))
-        assert applied == [pytest.approx(5.0 + dx)]
-        assert released == [pytest.approx(5.0)]
+        assert witness.applied == [pytest.approx(5.0 + dx)]
+        assert witness.released == [pytest.approx(5.0)]
 
-        displayed_before = len(displayed)
+        displayed_before = len(witness.displayed)
         ui_pump.window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=x, y=y)
         with bpy.context.temp_override(window=ui_pump.window, area=area):
             assert native("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
-        yield from ui_pump.until(lambda: len(displayed) > displayed_before, describe=lambda: displayed)
+        yield from ui_pump.until(lambda: len(witness.displayed) > displayed_before, describe=lambda: witness.displayed)
 
-    assert len(released) == 2
+    assert len(witness.released) == 2

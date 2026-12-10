@@ -103,6 +103,14 @@ package struct AutomationError: ModuleError, Equatable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationError {
+    static func mapping<Value>(_ body: () throws(WindowServerError) -> Value) throws(Self) -> Value {
+        do throws(WindowServerError) {
+            return try body()
+        } catch {
+            throw Self(error)
+        }
+    }
+
     init(_ error: ApplicationError) {
         let reason: Reason =
             switch error.reason {

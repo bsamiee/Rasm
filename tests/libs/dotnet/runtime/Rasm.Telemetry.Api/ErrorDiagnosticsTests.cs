@@ -11,7 +11,7 @@ internal sealed record DiagnosticReason(string Message) : IFaultReason {
     public static readonly DiagnosticReason Broken = new("broken");
 }
 
-internal sealed record LogEntry(LogLevel Level, string Message, Exception? Exception, Seq<KeyValuePair<string, object?>> Properties);
+internal sealed record LogEntry(LogLevel Level, string Message, Exception? Exception);
 
 internal sealed class RecordingLogger : ILogger {
     private readonly List<LogEntry> _entries = [];
@@ -23,11 +23,7 @@ internal sealed class RecordingLogger : ILogger {
     public bool IsEnabled(LogLevel logLevel) => true;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-        _entries.Add(new LogEntry(
-            logLevel,
-            formatter(state, exception),
-            exception,
-            state is IEnumerable<KeyValuePair<string, object?>> pairs ? toSeq(pairs).Strict() : []));
+        _entries.Add(new LogEntry(logLevel, formatter(state, exception), exception));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -177,5 +173,7 @@ public sealed class ErrorDiagnosticsTests {
 
         Assert.Equal(LogLevel.Error, logger.Entries[4].Level);
         Assert.Null(logger.Entries[4].Exception);
+        Assert.Contains("OpBlankExpected failed with", logger.Entries[4].Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(": ", logger.Entries[4].Message, StringComparison.Ordinal);
     }
 }

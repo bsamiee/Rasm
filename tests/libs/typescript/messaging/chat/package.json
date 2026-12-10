@@ -1,0 +1,19 @@
+{
+    "name": "@rasm/test-chat",
+    "private": true,
+    "description": "@rasm/chat agent, dispatch, and platform adapter contract suites",
+    "type": "module",
+    "devDependencies": {
+        "@effect/chat-slack": "catalog:",
+        "@effect/chat-teams": "catalog:",
+        "@effect/chat-telegram": "catalog:",
+        "@effect/chat-whatsapp": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/chat": "workspace:*",
+        "@rasm/webhooks": "workspace:*",
+        "@types/node": "catalog:",
+        "dfx": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

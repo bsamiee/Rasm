@@ -112,7 +112,8 @@ package struct Capture: Encodable, Sendable {
         if let missing = Permission.screenCapture.missing {
             throw AutomationError(subject: "screenshot", reason: .privacy(missing))
         }
-        let plans: [CapturePlan] = try await CapturePlan.displays()
+        let connection = try AutomationError.mapping { try ServerConnection() }
+        let plans: [CapturePlan] = try await CapturePlan.displays(connection: connection)
         return await concurrentMap(plans) { plan in
             await Result { () async throws(AutomationError) -> Self in
                 Self(
@@ -132,7 +133,7 @@ struct CapturePlan: Sendable {
     // --- [TYPES]
 
     enum Content: Sendable {
-        case backingStore(row: InstanceState.Window, connection: ServerConnection)
+        case backingStore(row: InstanceState.Window)
         case filter(SCContentFilter, windows: [CGWindowID], displays: [SCDisplay], density: Float)
         case regions([(filter: SCContentFilter, frame: CGRect)], windows: [CGWindowID])
     }
@@ -142,10 +143,11 @@ struct CapturePlan: Sendable {
     let content: Content
     let frame: CGRect
     let subject: String
+    let connection: ServerConnection
 
     var windows: [CGWindowID] {
         switch content {
-            case .backingStore(let row, _): [row.number]
+            case .backingStore(let row): [row.number]
             case .filter(_, let windows, _, _), .regions(_, let windows): windows
         }
     }
@@ -156,7 +158,7 @@ struct CapturePlan: Sendable {
 
     // --- [OPERATIONS]
 
-    func fit(at scale: CGFloat, longestSide: Capture.LongestSide?) -> (width: Int, height: Int) {
+    static func fit(frame: CGRect, at scale: CGFloat, longestSide: Capture.LongestSide?) -> (width: Int, height: Int) {
         let longest: CGFloat = max(frame.width, frame.height) * scale
         let factor: CGFloat = scale * min(1, longestSide.flatMap { limit in longest > 0 ? CGFloat(limit.rawValue) / longest : nil } ?? 1)
         return (width: max(1, Int((frame.width * factor).rounded())), height: max(1, Int((frame.height * factor).rounded())))
@@ -176,7 +178,7 @@ struct CapturePlan: Sendable {
         }
     }
 
-    static func displays() async throws(AutomationError) -> [Self] {
+    static func displays(connection: ServerConnection) async throws(AutomationError) -> [Self] {
         let content: SCShareableContent = try await shareable()
         return content.displays.map { display in
             let shown: [SCWindow] = content.windows.filter { window in window.frame.intersects(display.frame) }
@@ -185,110 +187,46 @@ struct CapturePlan: Sendable {
                 content: .filter(filter, windows: shown.map(\.windowID), displays: [display], density: filter.pointPixelScale),
                 frame: display.frame,
                 subject: "display \(display.displayID)",
+                connection: connection,
             )
         }
     }
 
-    private static func take(subject: String, _ work: () async throws -> SCScreenshotOutput) async throws(AutomationError) -> CGImage {
-        let output: SCScreenshotOutput =
-            switch await Result(catching: work) {
-                case .success(let output): output
-                case .failure(let error) where error is CancellationError: throw AutomationError(subject: subject, reason: .cancelled)
-                case .failure(let error): throw AutomationError(subject: subject, reason: .foundation(error as NSError))
-            }
-        guard let image = output.sdrImage ?? output.hdrImage else { throw AutomationError(subject: subject, reason: .absent) }
-        return image
-    }
-
     func capture(longestSide: Capture.LongestSide?) async throws(AutomationError) -> CGImage {
         let subject = "capture \(self.subject)"
-        switch content {
-            case .backingStore(let row, let connection):
-                return try await captureBackingStore(row: row, connection: connection, longestSide: longestSide, subject: subject)
-            case .filter(let filter, _, let displays, let density):
-                let size: (width: Int, height: Int) = fit(at: CGFloat(density), longestSide: longestSide)
-                let configuration = SCScreenshotConfiguration()
-                configuration.showsCursor = false
-                configuration.ignoreShadows = true
-                configuration.width = size.width
-                configuration.height = size.height
-                configuration.sourceRect = frame.offsetBy(dx: -filter.contentRect.minX, dy: -filter.contentRect.minY)
-                do throws(AutomationError) {
-                    return try await Self.take(subject: subject) {
-                        try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
-                    }
-                } catch let refusal where refusal.reason.is(\.foundation) && !displays.isEmpty {
-                    let overlapping = displays.filter { display in display.frame.intersects(frame) }
-                    let regions: [(filter: SCContentFilter, frame: CGRect)] = overlapping.compactMap { display in
-                        let intersected = frame.intersection(display.frame)
-                        return intersected.isEmpty ? nil : (SCContentFilter(display: display, excludingWindows: []), intersected)
-                    }
-                    guard !regions.isEmpty else { throw refusal }
-                    do throws(AutomationError) {
-                        return try await captureParts(regions, longestSide: longestSide, subject: subject)
-                    } catch let second where second.reason.is(\.foundation) {
-                        throw AutomationError(subject: subject, reason: .attempts([refusal, second]))
-                    }
-                }
-            case .regions(let parts, _):
-                return try await captureParts(parts, longestSide: longestSide, subject: subject)
-        }
-    }
-
-    private func captureBackingStore(
-        row: InstanceState.Window,
-        connection: ServerConnection,
-        longestSide: Capture.LongestSide?,
-        subject: String,
-    ) async throws(AutomationError) -> CGImage {
-        let service = CaptureService(
-            connection: connection,
-            catalog: WindowCatalog(connection: connection),
-            policy: CapturePolicy(
-                source: .backingStore,
-                includeChildSheets: false,
-                markTransientCache: true,
-                rejectZeroAlphaBackingStore: true,
-            ),
-        )
-        let captured: CapturedWindowFrame =
-            switch await Result(catching: { () async throws(WindowServerError) in try await service.captureWindow(row.number) }) {
-                case .success(let frame): frame
-                case .failure(let error): throw AutomationError(error)
+        let catalog = WindowCatalog(connection: connection)
+        do throws(WindowServerError) {
+            switch content {
+                case .backingStore(let row):
+                    let service = CaptureService(
+                        connection: connection,
+                        catalog: catalog,
+                        policy: CapturePolicy(
+                            source: .backingStore,
+                            includeChildSheets: false,
+                            markTransientCache: true,
+                            rejectZeroAlphaBackingStore: true,
+                        ),
+                    )
+                    let options = CaptureRequestOptions(sourceRect: frame, longestSide: longestSide?.rawValue)
+                    return try await service.captureWindow(row.number, options: options).image
+                case .filter(let filter, _, let displays, let density):
+                    let service = CaptureService(connection: connection, catalog: catalog)
+                    let options = CaptureRequestOptions(
+                        sourceRect: frame,
+                        longestSide: longestSide?.rawValue,
+                        ignoreShadows: true,
+                        fallbackDisplays: displays,
+                    )
+                    return try await service.captureFilter(filter, frame: frame, scale: Double(density), options: options, subject: subject)
+                case .regions(let parts, _):
+                    let service = CaptureService(connection: connection, catalog: catalog)
+                    let options = CaptureRequestOptions(longestSide: longestSide?.rawValue, ignoreShadows: true)
+                    return try await service.captureRegions(parts, in: frame, options: options, subject: subject)
             }
-        return try captured.image.croppedAndScaled(
-            to: frame,
-            within: row.frame,
-            longestSide: longestSide,
-            subject: subject,
-        )
-    }
-
-    private func captureParts(_ parts: [(filter: SCContentFilter, frame: CGRect)], longestSide: Capture.LongestSide?, subject: String) async throws(AutomationError) -> CGImage {
-        guard !parts.isEmpty, frame.width > 0, frame.height > 0 else { throw AutomationError(subject: subject, reason: .absent) }
-        let density: Float = parts.map(\.filter.pointPixelScale).max() ?? 1
-        let size: (width: Int, height: Int) = fit(at: CGFloat(density), longestSide: longestSide)
-        let across: CGFloat = CGFloat(size.width) / frame.width
-        let down: CGFloat = CGFloat(size.height) / frame.height
-        let shots: [(image: CGImage, frame: CGRect)] = try await concurrentMap(parts) { part async throws(AutomationError) -> (image: CGImage, frame: CGRect) in
-            let configuration = Self.makeConfiguration(part: part.frame, filter: part.filter, across: across, down: down)
-            let image = try await Self.take(subject: subject) {
-                try await SCScreenshotManager.captureScreenshot(contentFilter: part.filter, configuration: configuration)
-            }
-            return (image, part.frame)
+        } catch {
+            throw AutomationError(error)
         }
-        if shots.count == 1, let only = shots.first, only.frame == frame { return only.image }
-        return try CGImage.composite(shots, in: frame, size: size, subject: subject)
-    }
-
-    private static func makeConfiguration(part: CGRect, filter: SCContentFilter, across: CGFloat, down: CGFloat) -> SCScreenshotConfiguration {
-        let configuration = SCScreenshotConfiguration()
-        configuration.showsCursor = false
-        configuration.ignoreShadows = true
-        configuration.width = max(1, Int((part.width * across).rounded()))
-        configuration.height = max(1, Int((part.height * down).rounded()))
-        configuration.sourceRect = part.offsetBy(dx: -filter.contentRect.minX, dy: -filter.contentRect.minY)
-        return configuration
     }
 
     static func build(
@@ -327,7 +265,7 @@ struct CapturePlan: Sendable {
         guard !bounds.isNull, !bounds.isEmpty else { throw closed }
         if row?.onScreen == false {
             guard let row else { throw closed }
-            return Self(content: .backingStore(row: row, connection: connection), frame: bounds, subject: subject)
+            return Self(content: .backingStore(row: row), frame: bounds, subject: subject, connection: connection)
         }
         guard let shown = fetchedContent else { throw closed }
         let named: SCWindow? = row.flatMap { row in shown.windows.first { window in window.windowID == row.number } }
@@ -351,9 +289,9 @@ struct CapturePlan: Sendable {
             }
         guard let built else {
             guard let row else { throw closed }
-            return Self(content: .backingStore(row: row, connection: connection), frame: bounds, subject: subject)
+            return Self(content: .backingStore(row: row), frame: bounds, subject: subject, connection: connection)
         }
-        return Self(content: built, frame: area, subject: subject)
+        return Self(content: built, frame: area, subject: subject, connection: connection)
     }
 
     private static func singleWindowContent(_ only: SCWindow, area: CGRect, displays: [SCDisplay]) -> Content? {
@@ -388,7 +326,7 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> (plans: [CapturePlan], content: SCShareableContent?) {
         let catalog = WindowCatalog(connection: connection)
         let rows: [CGWindowID: InstanceState.Window] = try Dictionary(
-            InstanceState.Window.all(.optionAll, of: instance.process.pid, catalog: catalog).map { row in (row.number, row) }
+            InstanceState.Window.all(.optionAll, catalog: catalog, of: instance.process.pid).map { row in (row.number, row) }
         ) { first, _ in first }
         let closed = AutomationError(subject: "window", reason: .absent)
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), AutomationError>] =

@@ -47,11 +47,7 @@ public enum FieldValidation: Equatable, Sendable {
     }
 
     public var captionRole: Palette.Role {
-        switch self {
-            case .valid: .secondary
-            case .warning: .warning
-            case .invalid: .destructive
-        }
+        borderRole ?? .secondary
     }
 
     public func merging(with other: Self) -> Self {
@@ -128,21 +124,20 @@ extension FieldRule where Value: StringProtocol & Sendable {
         trimmingWhitespace: Bool = true,
         message: LocalizedStringResource? = nil,
     ) -> Self {
-        let resolvedMessage = message ?? LocalizedStringResource("This field is required.", bundle: #bundle)
-        return Self { value in
-            let text = trimmingWhitespace ? value.trimmingCharacters(in: .whitespacesAndNewlines) : String(value)
-            return text.isEmpty ? .invalid(Text(resolvedMessage)) : .valid
-        }
+        .predicate(
+            { value in
+                let text = trimmingWhitespace ? value.trimmingCharacters(in: .whitespacesAndNewlines) : String(value)
+                return !text.isEmpty
+            },
+            invalid: message ?? LocalizedStringResource("This field is required.", bundle: .module),
+        )
     }
 
     public static func length(
         in range: ClosedRange<Int>,
         message: LocalizedStringResource? = nil,
     ) -> Self {
-        let resolvedMessage = message ?? LocalizedStringResource("Value length is out of range.", bundle: #bundle)
-        return Self { value in
-            range.contains(value.count) ? .valid : .invalid(Text(resolvedMessage))
-        }
+        .predicate({ value in range.contains(value.count) }, invalid: message ?? LocalizedStringResource("Value length is out of range.", bundle: .module))
     }
 }
 
@@ -151,10 +146,7 @@ extension FieldRule where Value: Comparable & Sendable {
         _ bounds: ClosedRange<Value>,
         message: LocalizedStringResource? = nil,
     ) -> Self {
-        let resolvedMessage = message ?? LocalizedStringResource("Value is out of range.", bundle: #bundle)
-        return Self { value in
-            bounds.contains(value) ? .valid : .invalid(Text(resolvedMessage))
-        }
+        .predicate({ bounds.contains($0) }, invalid: message ?? LocalizedStringResource("Value is out of range.", bundle: .module))
     }
 }
 
@@ -272,21 +264,16 @@ public final class FormController<FieldID: Hashable & Sendable> {
 
     public func markDirty(_ id: FieldID) {
         fields[id, default: FormFieldState()].isDirty = true
-        if let validator = validators[id] {
-            fields[id, default: FormFieldState()].validation = validator()
-        }
+        validate(id)
     }
 
     public func touch(_ id: FieldID) {
         fields[id, default: FormFieldState()].isTouched = true
-        if let validator = validators[id] {
-            fields[id, default: FormFieldState()].validation = validator()
-        }
+        validate(id)
     }
 
     public func reset() {
         submissionCount = 0
-        isSubmitting = false
         for id in fields.keys {
             let refreshed = validators[id]?() ?? .valid
             fields[id] = FormFieldState(validation: refreshed, isDirty: false, isTouched: false)
@@ -318,8 +305,11 @@ public final class FormController<FieldID: Hashable & Sendable> {
             read: read,
             commit: { fieldID, expected, proposed, transaction in
                 let validation = rule.evaluate(proposed)
-                self.setValidation(validation, for: fieldID)
-                self.markDirty(fieldID)
+                self.fields[fieldID] = FormFieldState(
+                    validation: validation,
+                    isDirty: true,
+                    isTouched: self.state(for: fieldID).isTouched,
+                )
                 guard !validation.isInvalid else { return expected }
                 return commit(fieldID, expected, proposed, transaction)
             },
@@ -327,7 +317,7 @@ public final class FormController<FieldID: Hashable & Sendable> {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
     @Entry public var fieldValidation: FieldValidation = .valid

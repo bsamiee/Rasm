@@ -47,7 +47,7 @@ actor BoundedIngestQueue<Packet: Sendable> {
     func registerAndReplay() -> AsyncStream<Packet> {
         let (stream, continuation) = AsyncStream<Packet>.makeStream(bufferingPolicy: .bufferingNewest(8))
         let id = UUID()
-        latest.map { _ = continuation.yield($0) }
+        _ = latest.map { continuation.yield($0) }
         continuation.onTermination = { [weak self] _ in self?.lock.withLock { _ = $0?.removeValue(forKey: id) } }
         let finished = lock.withLock { $0?[id] = continuation; return $0 == nil }
         if finished { continuation.finish() }
@@ -151,7 +151,7 @@ struct TypedPacketSequence<Source: AsyncIteratorProtocol<Data, E>, E: Error>: As
 }
 ```
 
-Protocol acknowledgements iterate `next()` directly on an `AsyncIterator` via `contains(where:)` rather than discarding `next()` inside `for await`:
+Protocol acknowledgements read `next(isolation: #isolation)` directly on an `AsyncIterator` inside `for await` so non-`Sendable` closures and iterators stay on caller isolation without crossing `@concurrent` `AsyncSequence` predicates:
 
 ```swift
 func transferWithAcks(
@@ -160,11 +160,11 @@ func transferWithAcks(
     send: ([UInt8]) async -> Void,
 ) async -> Bool {
     var ackIterator = acks.makeAsyncIterator()
-    let stalled = await chunks.contains { chunk in
+    for await chunk in chunks {
         await send(chunk)
-        return (await ackIterator.next(isolation: #isolation)) != true
+        guard (await ackIterator.next(isolation: #isolation)) == true else { return false }
     }
-    return !stalled
+    return true
 }
 ```
 

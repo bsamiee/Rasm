@@ -3,6 +3,7 @@ internal import Carbon.HIToolbox
 public import CoreGraphics
 internal import Encoding
 public import Foundation
+internal import Host
 internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -13,42 +14,6 @@ public final class KeyboardLayout: Sendable {
     private struct CacheKey: Hashable, Sendable {
         let keyboardType: CGEventSourceKeyboardType
         let data: Data
-    }
-
-    private final class InputSourceObserver: Sendable {
-        private let continuation: AsyncStream<Void>.Continuation
-        private let stopped = Atomic<Bool>(false)
-
-        private static let callback: CFNotificationCallback = { _, observer, _, _, _ in
-            guard let observer = unsafe observer else { return }
-            let instance = unsafe Unmanaged<InputSourceObserver>.fromOpaque(observer).takeUnretainedValue()
-            guard !instance.stopped.load(ordering: .acquiring) else { return }
-            instance.continuation.yield()
-        }
-
-        init(continuation: AsyncStream<Void>.Continuation) {
-            self.continuation = continuation
-            unsafe CFNotificationCenterAddObserver(
-                CFNotificationCenterGetDistributedCenter(),
-                unsafe Unmanaged.passUnretained(self).toOpaque(),
-                Self.callback,
-                kTISNotifySelectedKeyboardInputSourceChanged,
-                nil,
-                .deliverImmediately,
-            )
-        }
-
-        func stop() {
-            guard !stopped.exchange(true, ordering: .acquiringAndReleasing) else { return }
-            unsafe CFNotificationCenterRemoveEveryObserver(
-                CFNotificationCenterGetDistributedCenter(),
-                unsafe Unmanaged.passUnretained(self).toOpaque(),
-            )
-        }
-
-        deinit {
-            stop()
-        }
     }
 
     // --- [CONSTANTS]
@@ -308,10 +273,7 @@ public final class KeyboardLayout: Sendable {
     }
 
     public static func inputSourceChanges() -> AsyncStream<Void> {
-        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let observer = InputSourceObserver(continuation: continuation)
-        continuation.onTermination = { _ in observer.stop() }
-        return stream
+        DistributedNotification.stream(names: [kTISNotifySelectedKeyboardInputSourceChanged as String])
     }
 
     public func strokes(typing character: Character, holding modifiers: Set<Modifier>) -> [Stroke]? {

@@ -21,7 +21,7 @@ namespace Rasm.Rhino.Rui;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-file sealed record Translations(HashMap<EqInt, int, HashMap<EqStringOrdinal, string, string>> Tables) {
+internal sealed record Translations(HashMap<EqInt, int, HashMap<EqStringOrdinal, string, string>> Tables) {
 
     // --- [LOCALIZATION]
 
@@ -38,24 +38,28 @@ file sealed record Translations(HashMap<EqInt, int, HashMap<EqStringOrdinal, str
     public static Translations Read(Assembly plugIn) =>
         new([.. toSeq(plugIn.GetManifestResourceNames())
             .Filter(static name => name.Contains(".Localization.", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
-            .Choose(name => from lcid in Culture(Path.GetExtension(Path.GetFileNameWithoutExtension(name)).TrimStart('.')) from table in Table(plugIn, name) select (lcid, table))]);
+            .Choose(name => from lcid in Culture(Path.GetExtension(Path.GetFileNameWithoutExtension(name)).TrimStart('.')) from rows in Rows(plugIn, name) select (Lcid: lcid, Rows: rows))
+            .GroupBy(static entry => entry.Lcid)
+            .Select(static locale => (locale.Key, HashMap<EqStringOrdinal, string, string>().TryAddRange(locale.SelectMany(static entry => entry.Rows)
+                .OrderBy(static row => row.Contextual).Select(static row => (row.Key, row.Local)))))]);
 
     private static Option<int> Culture(string segment) =>
         parseInt(segment) || Try.lift(() => CultureInfo.GetCultureInfo(segment).LCID).Run().ToOption();
 
-    private static Option<HashMap<EqStringOrdinal, string, string>> Table(Assembly plugIn, string resource) =>
+    private static Option<Seq<(string Key, bool Contextual, string Local)>> Rows(Assembly plugIn, string resource) =>
         Optional(plugIn.GetManifestResourceStream(resource)).Map(static stream => {
             using Stream owned = stream;
-            return toHashMap<EqStringOrdinal, string, string>(toSeq(XDocument.Load(owned).Descendants("RMASTRING"))
+            return toSeq(XDocument.Load(owned).Descendants("RMASTRING"))
                 .Choose(static row => from english in Optional(row.Attribute("English")?.Value)
                                       from local in Optional(row.Attribute("Localized")?.Value)
-                                      select (Key: english.Split("[[", 2)[0], Local: local)));
+                                      let parts = english.Split("[[", 2)
+                                      select (Key: parts[0], Contextual: parts.Length > 1, Local: local));
         });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-file static class RuiFiles {
+internal static class RuiFiles {
 
     // --- [FILES]
 
@@ -74,7 +78,8 @@ file static class RuiFiles {
                             using XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true });
                             held.Save(writer);
                         }))),
-                        None: () => IO.lift(() => File.Delete(rui)))
+                        None: () => IO.lift(() => File.Delete(rui))
+                            .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)))
                     select written,
                 Fin: static handler => IO.lift(() => AssemblyLoadContext.Default.Resolving -= handler)),
         };
@@ -94,7 +99,7 @@ file static class RuiFiles {
         .Choose(Optional).Head
         .Bind(static definition => definition.Toolbars);
 
-    private static Fin<XDocument> Document(Assembly plugIn, RuiFile declared) =>
+    internal static Fin<XDocument> Document(Assembly plugIn, RuiFile declared) =>
         from file in PlugInRegistry.Identity(plugIn)
         let text = Translations.Read(plugIn)
         let groups = declared.Groups + declared.Groups.Bind(static toolbarGroup => toSeq(toolbarGroup.Tabs)).Choose(static tab => tab.Sidebar)

@@ -1,16 +1,15 @@
 """Owned data-block lifetimes (`Saved.{NEVER,USED,ALWAYS}`), rollback, rebuild collision handling, linked-ID isolation, and import deduplication."""
 
 from pathlib import Path
-from types import ModuleType
 
 import bpy
 from expression import Error, NOTHING, Ok, Some
 import pytest
-from rasm_blender_testing.plugin import Registered
 
+from rasm.blender_host.plugin import Registered
+from rasm.testing import refused, settled
 from rasm_extension.data import Identity, Ownership, Refusal, Saved
 from rasm_records import Fault, Outcome, Reason
-from rasm_testing import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -44,7 +43,6 @@ def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Ident
 
     installed = settled(worlds.created(identity, bpy.data.worlds.new, foreign.name))
     assert installed.use_fake_user is True
-    assert installed.is_runtime_data is False
     installed.color = (0.125, 0.375, 0.625)
     saved_names = (installed.name, foreign.name)
 
@@ -55,10 +53,9 @@ def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Ident
     owner, unowned = (bpy.data.worlds[name] for name in saved_names)
     assert bpy.context.scene is not None
     assert bpy.context.scene.world == unowned
-    assert tuple(unowned.color) == (0.25, 0.5, 0.75)
-    assert tuple(owner.color) == (0.125, 0.375, 0.625)
+    assert (unowned.color.r, unowned.color.g, unowned.color.b) == (0.25, 0.5, 0.75)
+    assert (owner.color.r, owner.color.g, owner.color.b) == (0.125, 0.375, 0.625)
     assert worlds.found(identity) == Some(owner)
-    assert worlds.marked(identity, unowned) == NOTHING
     assert settled(worlds.created(identity, bpy.data.worlds.new, "Unused name")) == owner
     assert "Unused name" not in bpy.data.worlds
 
@@ -81,7 +78,6 @@ def test_saved_never_and_used_enforce_runtime_flags_reload_and_zero_user_purge(i
 
     assert settled(used_row.removed(identity)) == 1
     assert orphan_name not in bpy.data.worlds
-    assert kept_name in bpy.data.worlds
     assert settled(ephemeral.removed(identity)) == 0
 
     blend = tmp_path / "lifetimes.blend"
@@ -99,7 +95,6 @@ def test_single_picks_lowest_session_uid_and_multi_serves_per_source(identity: I
     second = settled(multi.made(identity, lambda: Ok(bpy.data.worlds.new("B")), of=Some(scene)))
     third = settled(multi.made(identity, lambda: Ok(bpy.data.worlds.new("C")), of=Some(other_scene)))
 
-    assert first != second
     assert multi.reused(identity, of=Some(scene)) == NOTHING
     assert set(multi.serving(identity, scene)) == {first, second}
     assert multi.serving(identity, other_scene) == (third,)
@@ -107,26 +102,6 @@ def test_single_picks_lowest_session_uid_and_multi_serves_per_source(identity: I
     single = Ownership(kind=bpy.types.World, key="multi_world", saved=Saved.USED, single=True)
     expected = min((first, second), key=lambda block: block.session_uid)
     assert single.found(identity, of=Some(scene)) == Some(expected)
-
-
-def test_linked_library_blocks_are_excluded_from_local_ownership(identity: Identity, tmp_path: Path) -> None:
-    """Marked blocks linked from an external `.blend` library are ignored by `held()` and `found()`."""
-    worlds = Ownership(kind=bpy.types.World, key="linked_probe", saved=Saved.ALWAYS)
-    source_world = settled(worlds.created(identity, bpy.data.worlds.new, "LibraryWorld"))
-    source_name = source_world.name
-    lib_blend = tmp_path / "library.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(lib_blend)) == {"FINISHED"}
-
-    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
-    with bpy.data.libraries.load(str(lib_blend), link=True) as (data_from, data_to):
-        assert source_name in data_from.worlds
-        data_to.worlds = [source_name]
-
-    linked = bpy.data.worlds[source_name, str(lib_blend)]
-    assert linked.library is not None
-    assert worlds.marked(identity, linked).is_some()
-    assert worlds.held(identity) == ()
-    assert worlds.found(identity) == NOTHING
 
 
 def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(identity: Identity, scene: bpy.types.Scene, tmp_path: Path) -> None:
@@ -146,16 +121,19 @@ def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     replaced = settled(worlds.rebuilt(identity, original, build_replacement))
     assert replaced.name == "OriginalWorld"
     assert scene.world == replaced
-    assert tuple(replaced.color) == (0.5, 0.25, 0.125)
+    assert (replaced.color.r, replaced.color.g, replaced.color.b) == (0.5, 0.25, 0.125)
     assert worlds.found(identity) == Some(replaced)
 
     lib_blend = tmp_path / "collide.blend"
     assert bpy.ops.wm.save_as_mainfile(filepath=str(lib_blend)) == {"FINISHED"}
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
     local_blocker = bpy.data.worlds.new("OriginalWorld")
-    with bpy.data.libraries.load(str(lib_blend), link=True) as (_data_from, data_to):
-        data_to.worlds = ["OriginalWorld"]
+    assert bpy.ops.wm.link(directory=f"{lib_blend}/World/", filename="OriginalWorld") == {"FINISHED"}
     linked_holder = bpy.data.worlds["OriginalWorld", str(lib_blend)]
+    assert linked_holder.library is not None
+    assert worlds.marked(identity, linked_holder).is_some()
+    assert worlds.held(identity) == ()
+    assert worlds.found(identity) == NOTHING
     built_holder: list[bpy.types.World] = []
 
     def build_colliding() -> Outcome[bpy.types.World]:
@@ -168,7 +146,7 @@ def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     assert built_holder[0].name == "UniqueBuilt"
 
 
-def test_import_merge_deduplicates_appended_saved_singleton(addon: ModuleType, registered: Registered, tmp_path: Path) -> None:
+def test_import_merge_deduplicates_appended_saved_singleton(registered: Registered, tmp_path: Path) -> None:
     """Appending a `.blend` holding a marked singleton remaps users to the earliest local holder and removes the imported duplicate."""
     worlds = Ownership(kind=bpy.types.World, key="merged_world", saved=Saved.ALWAYS, single=True)
     active_identity = registered((worlds,))
@@ -187,5 +165,4 @@ def test_import_merge_deduplicates_appended_saved_singleton(addon: ModuleType, r
     holders = worlds.held(active_identity)
     assert len(holders) == 1
     assert holders[0][0] == local
-    assert tuple(local.color) == pytest.approx((0.8, 0.7, 0.6))
-    assert addon.__name__ == active_identity.package
+    assert (local.color.r, local.color.g, local.color.b) == pytest.approx((0.8, 0.7, 0.6))

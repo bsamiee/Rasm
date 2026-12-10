@@ -2,13 +2,13 @@ import { PgClient } from '@effect/sql-pg';
 import { assert } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Pg } from '@rasm/database/dialects/postgres/pg';
-import { ReconciliationError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
 import { containers } from '@rasm/testing/containers';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { Array, Cause, Config, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Context, Deferred, Duration, Effect, Fiber, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError, SqlResolver, type Statement } from 'effect/sql';
 import { Store } from '#/reconciling';
+import { Relational } from '#/rows';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,8 +19,6 @@ const privileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] as const
 
 const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
 const children = Table.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] });
-const annotated = Table.make('parents', { ...parents.schema.fields, note: Schema.NullOr(Schema.String) });
-const ranked = Table.make('parents', { ...parents.schema.fields, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
 const lookups = Table.make('lookups', { id: Schema.String, label: Schema.String });
 const sought = Table.make('lookups', lookups.schema.fields, { indexes: [{ columns: ['label'] }] });
 const widened = Table.make('lookups', { ...lookups.schema.fields, note: Schema.NullOr(Schema.String) });
@@ -108,30 +106,7 @@ Store.layer(Postgres.layer, Postgres.database)('postgres', (it) => {
         }),
     );
 
-    it.effect(
-        'keeps rows when concurrent multi-connection reconciles extend and retype one table',
-        Effect.fnUntraced(function* () {
-            yield* Catalog.reconcile(Store.declared([parents, children]));
-            yield* Table.insert(parents, [{ id: 'p', label: 'Parent' }]);
-            yield* Table.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
-            const [extended, retyped] = yield* Effect.all([Effect.exit(Catalog.reconcile(Store.declared([annotated, children]))), Effect.exit(Catalog.reconcile(Store.declared([ranked, children])))], { concurrency: 'unbounded' });
-            const isExpected = (exit: typeof extended) =>
-                Exit.isSuccess(exit) ||
-                exit.cause.pipe(
-                    Cause.findErrorOption,
-                    Option.exists((error) => Schema.is(ReconciliationError)(error) || SqlError.isSqlError(error)),
-                );
-            assert.deepStrictEqual(
-                {
-                    settled: Exit.isSuccess(extended) || Exit.isSuccess(retyped),
-                    outcomes: [isExpected(extended), isExpected(retyped)],
-                    parents: (yield* Store.stored('parents')).map(Struct.pick(['id', 'label'])),
-                    children: yield* Store.stored('children'),
-                },
-                { settled: true, outcomes: [true, true], parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] },
-            );
-        }),
-    );
+    Relational.concurrentReconciles(it);
 
     it.effect(
         'enforces row-level tenant isolation across roles and renames tenant policies when the table is renamed',

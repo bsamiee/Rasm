@@ -504,7 +504,8 @@ public actor WindowController {
 private final class LiveServerBridge: Sendable {
     private struct Handles: Sendable {
         let connection: ServerConnection
-        let spaces: SpaceController
+        let parkRegistry: UnmanagedSpaceRegistry
+        let spaceSwitcher: SpaceSwitcher
         let cursor: CursorController
         let accessor: AXWindowAccess
         let batchWriter: FrameBatchWriter
@@ -533,7 +534,6 @@ private final class LiveServerBridge: Sendable {
             try await FrameWriter.focusWindow(
                 windowID: windowID,
                 pid: pid,
-                connection: live.connection,
                 accessor: live.accessor,
                 sameAppHandoff: sameAppHandoff,
             )
@@ -565,13 +565,13 @@ private final class LiveServerBridge: Sendable {
             case .quit:
                 _ = NSRunningApplication(processIdentifier: pid)?.terminate()
             case .fullscreen:
-                invokeSystemMenu("Enter Full Screen", command: command, windowID: windowID, pid: pid)
+                invokeSystemMenu(.enterFullScreen, command: command, windowID: windowID, pid: pid)
             case .minimize:
-                invokeSystemMenu("Minimize", command: command, windowID: windowID, pid: pid)
+                invokeSystemMenu(.minimize, command: command, windowID: windowID, pid: pid)
             case .minimizeOthers:
-                invokeSystemMenu("Minimize All", command: command, windowID: windowID, pid: pid)
+                invokeSystemMenu(.minimizeAll, command: command, windowID: windowID, pid: pid)
             case .close:
-                invokeSystemMenu("Close", command: command, windowID: windowID, pid: pid)
+                invokeSystemMenu(.close, command: command, windowID: windowID, pid: pid)
         }
     }
 
@@ -583,7 +583,7 @@ private final class LiveServerBridge: Sendable {
         currentSpaceID: SpaceID?,
     ) async {
         await withHandlesAsync("Park for window \(windowID)") { live throws(WindowServerError) in
-            let parked = try live.spaces.park(
+            let parked = try live.parkRegistry.park(
                 windowID: windowID,
                 originalFrame: originalFrame,
                 displayBounds: displayBounds,
@@ -598,7 +598,7 @@ private final class LiveServerBridge: Sendable {
 
     func unparkWindow(windowID: CGWindowID, pid: pid_t, targetSpaceID: SpaceID?) async {
         await withHandlesAsync("Unpark for window \(windowID)") { live throws(WindowServerError) in
-            if let restored = try live.spaces.unpark(windowID: windowID, targetSpaceID: targetSpaceID),
+            if let restored = try live.parkRegistry.unpark(windowID: windowID, targetSpaceID: targetSpaceID),
                 restored.parkedFrame != nil
             {
                 await writeFrames([FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: restored.originalFrame, lane: .ordinary)])
@@ -608,19 +608,19 @@ private final class LiveServerBridge: Sendable {
 
     func switchNativeSpace(_ target: NativeSpaceTarget) {
         withHandles("Native space switch for \(target)") { live throws(WindowServerError) in
-            try live.spaces.switchToNativeSpace(target)
+            try live.spaceSwitcher.switchToNativeSpace(target)
         }
     }
 
     func syncWindowNotifications(_ windowIDs: [CGWindowID]) {
         guard let live = resolveHandles() else { return }
-        live.connection.scheduleWindowNotifications(for: windowIDs)
+        live.connection.setObservedWindows(windowIDs)
     }
 
-    private func invokeSystemMenu(_ selectorName: String, command: SystemWindowCommand, windowID: CGWindowID, pid: pid_t) {
+    private func invokeSystemMenu(_ action: SystemTilingAction, command: SystemWindowCommand, windowID: CGWindowID, pid: pid_t) {
         withHandles("System window command \(command.rawValue) for window \(windowID)") { live throws(WindowServerError) in
             try FrameWriter.invokeSystemTilingMenu(
-                selectorName: selectorName,
+                action,
                 windowID: windowID,
                 pid: pid,
                 accessor: live.accessor,
@@ -652,18 +652,20 @@ private final class LiveServerBridge: Sendable {
         }
         do throws(WindowServerError) {
             let connection = try ServerConnection()
-            let spaces = SpaceController(connection: connection, journalPath: spacesJournalPath)
+            let parkRegistry = UnmanagedSpaceRegistry(connection: connection, journalPath: spacesJournalPath)
             do throws(WindowServerError) {
-                _ = try spaces.recoverPendingJournal()
+                _ = try parkRegistry.recoverPendingJournal()
             } catch {
                 logger.error("Failed to recover pending spaces journal: \(error)")
             }
+            let spaceSwitcher = SpaceSwitcher(connection: connection)
             let cursor = CursorController(connection: connection)
             let accessor = AXWindowAccess.live(connectionID: connection.sharedConnectionID)
             let batchWriter = FrameBatchWriter(accessor: accessor)
             let created = Handles(
                 connection: connection,
-                spaces: spaces,
+                parkRegistry: parkRegistry,
+                spaceSwitcher: spaceSwitcher,
                 cursor: cursor,
                 accessor: accessor,
                 batchWriter: batchWriter,

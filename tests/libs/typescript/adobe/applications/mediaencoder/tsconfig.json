@@ -5,6 +5,12 @@
     },
     "references": [
         {
+            "path": "../../../../../support/typescript"
+        },
+        {
+            "path": "../../../../../../libs/typescript/data/search"
+        },
+        {
             "path": "../../../../../../libs/typescript/adobe/applications/mediaencoder"
         },
         {

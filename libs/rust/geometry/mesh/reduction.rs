@@ -41,7 +41,7 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
     let locks = Vec::from_fn(positions.len(), lock);
     let indices = mesh.indices().as_flattened();
     let target = triangles.saturating_mul(3).min(indices.len());
-    let target_error = crate::tolerance(target_error).cast::<f32>();
+    let target_error = target_error.map_or(f32::INFINITY, |bound| bound.get().cast::<f32>());
     let mut result_error = 0.0;
     let (simplified, scale) = match simplifier {
         Simplifier::Topology(options) => (meshopt::simplify_with_locks(indices, &vertices, &locks, target, target_error, options | SimplifyOptions::ErrorAbsolute, Some(&mut result_error)), 1.0),

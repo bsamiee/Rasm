@@ -1,7 +1,107 @@
 public import AppKit
 public import Foundation
 public import SwiftUI
-import UniformTypeIdentifiers
+internal import Synchronization
+public import UniformTypeIdentifiers
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct FileCandidateMetadata: Equatable, Sendable {
+    public let isRegularFile: Bool
+    public let isDirectory: Bool
+    public let isPackage: Bool
+    public let contentType: UTType?
+
+    public init(
+        isRegularFile: Bool,
+        isDirectory: Bool,
+        isPackage: Bool,
+        contentType: UTType?,
+    ) {
+        self.isRegularFile = isRegularFile
+        self.isDirectory = isDirectory
+        self.isPackage = isPackage
+        self.contentType = contentType
+    }
+
+    public init?(url: URL) {
+        guard url.isFileURL else { return nil }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isPackageKey, .contentTypeKey]
+        do {
+            let info = try url.resourceValues(forKeys: keys)
+            let contentType = info.contentType
+            let isPackage = info.isPackage == true || contentType?.conforms(to: .package) == true
+            self.init(
+                isRegularFile: info.isRegularFile == true,
+                isDirectory: info.isDirectory == true,
+                isPackage: isPackage,
+                contentType: contentType,
+            )
+        } catch {
+            return nil
+        }
+    }
+}
+
+public struct FileDropPolicy: Equatable, Hashable, Sendable {
+    public let allowedContentTypes: [UTType]
+    public let allowsDirectories: Bool
+    public let allowsMultiple: Bool
+
+    public init(
+        allowedContentTypes: [UTType] = [],
+        allowsDirectories: Bool = false,
+        allowsMultiple: Bool = true,
+    ) {
+        self.allowedContentTypes = allowedContentTypes
+        self.allowsDirectories = allowsDirectories
+        self.allowsMultiple = allowsMultiple
+    }
+
+    public var selectableTypes: [UTType] {
+        let files = allowedContentTypes.isEmpty ? [.data, .package] : allowedContentTypes
+        return allowsDirectories ? files + [.directory] : files
+    }
+
+    public func accepts(contentType: UTType?) -> Bool {
+        allowedContentTypes.isEmpty
+            || contentType.map { type in allowedContentTypes.contains(where: type.conforms) } == true
+    }
+
+    public func accepts(_ metadata: FileCandidateMetadata) -> Bool {
+        switch (metadata.isRegularFile, metadata.isDirectory, metadata.isPackage) {
+            case (_, true, false): allowsDirectories
+            case (true, _, _), (_, true, true): accepts(contentType: metadata.contentType)
+            case (false, false, _): false
+        }
+    }
+
+    public func accepted(_ urls: [URL]) -> [URL] {
+        acceptedItems(urls, url: \.self)
+    }
+
+    public func acceptedItems<Item>(_ items: [Item], url: (Item) -> URL) -> [Item] {
+        func matches(_ item: Item) -> Bool {
+            FileCandidateMetadata(url: url(item)).map(accepts) ?? false
+        }
+        return allowsMultiple ? items.filter(matches) : items.first(where: matches).map { [$0] } ?? []
+    }
+
+    public func withAcceptedFiles<Item, Value, Failure: Error>(
+        _ items: [Item],
+        url: (Item) -> URL,
+        _ apply: ([Item]) throws(Failure) -> Value,
+    ) throws(Failure) -> Value {
+        let accessed = items.compactMap { item -> URL? in
+            let file = url(item)
+            return file.isFileURL && file.startAccessingSecurityScopedResource() ? file : nil
+        }
+        defer {
+            for file in accessed { file.stopAccessingSecurityScopedResource() }
+        }
+        return try apply(acceptedItems(items, url: url))
+    }
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -11,7 +111,7 @@ public final class FilePromiseDropReceiver: NSView {
 
     public var policy = FileDropPolicy() {
         didSet {
-            if oldValue != policy { admission = nil }
+            if oldValue != policy { acceptedDrop = nil }
         }
     }
 
@@ -20,20 +120,12 @@ public final class FilePromiseDropReceiver: NSView {
     public var reportTarget: (@MainActor (Bool) -> Void)?
     public var importFiles: (@MainActor ([URL]) -> Bool)?
 
-    private var admission: (sequence: Int, accepted: IndexSet)?
+    private var acceptedDrop: (sequence: Int, accepted: IndexSet)?
     private var hiddenPreviews: [Int: () -> [NSDraggingImageComponent]] = [:]
-    private let promiseQueue: OperationQueue = {
-        let queue = OperationQueue()
-        queue.name = "com.rasm.interaction.file-promise"
-        return queue
-    }()
-
     private var receiveTasks: [UUID: Task<Void, Never>] = [:]
 
     isolated deinit {
-        for task in receiveTasks.values { task.cancel() }
-        receiveTasks.removeAll()
-        promiseQueue.cancelAllOperations()
+        cancelReceives()
     }
 
     // --- [REGISTRATION]
@@ -46,17 +138,17 @@ public final class FilePromiseDropReceiver: NSView {
     // --- [NSDRAGGING_DESTINATION]
 
     public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        admission = nil
+        acceptedDrop = nil
         hiddenPreviews.removeAll()
         return draggingUpdated(sender)
     }
 
     public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let accepted = isDropEnabled && sender.draggingSourceOperationMask.contains(.copy) ? acceptedIndices(in: sender) : IndexSet()
-        let admitted = !accepted.isEmpty
-        if admitted { sender.numberOfValidItemsForDrop = accepted.count }
-        reportTarget?(admitted)
-        return admitted ? .copy : []
+        let isAccepted = !accepted.isEmpty
+        sender.numberOfValidItemsForDrop = accepted.count
+        reportTarget?(isAccepted)
+        return isAccepted ? .copy : []
     }
 
     public override func draggingExited(_: (any NSDraggingInfo)?) {
@@ -109,34 +201,28 @@ public final class FilePromiseDropReceiver: NSView {
             }
 
         guard !acceptedPromises.isEmpty else { return directHandled }
-        receiveFilePromises(acceptedPromises)
-        return true
+        return receiveFilePromises(acceptedPromises.map(\.receiver)) || directHandled
     }
 
     // --- [RESOLUTION]
 
     private func acceptedIndices(in sender: any NSDraggingInfo) -> IndexSet {
         let sequence = sender.draggingSequenceNumber
-        if let admission, admission.sequence == sequence { return admission.accepted }
+        if let acceptedDrop, acceptedDrop.sequence == sequence { return acceptedDrop.accepted }
         let extracted = draggingCandidates(in: sender)
         let urlIndices = policy.withAcceptedFiles(extracted.urls, url: \.url) { entries in
             IndexSet(entries.map(\.index))
         }
-        let promiseIndices = IndexSet(acceptedPromiseReceivers(from: extracted.promises).map(\.index))
+        let promiseIndices = IndexSet(
+            extracted.promises.filter { candidate in
+                candidate.receiver.fileTypes.contains { typeIdentifier in
+                    policy.accepts(contentType: UTType(typeIdentifier))
+                }
+            }.map(\.index)
+        )
         let combined = policy.allowsMultiple ? urlIndices.union(promiseIndices) : IndexSet(urlIndices.union(promiseIndices).prefix(1))
-        admission = (sequence, combined)
+        acceptedDrop = (sequence, combined)
         return combined
-    }
-
-    private func acceptedPromiseReceivers(
-        from candidates: [(index: Int, receiver: NSFilePromiseReceiver)]
-    ) -> [(index: Int, receiver: NSFilePromiseReceiver)] {
-        let matching = candidates.filter { candidate in
-            candidate.receiver.fileTypes.contains { rawType in
-                policy.accepts(contentType: UTType(rawType))
-            }
-        }
-        return policy.allowsMultiple ? matching : Array(matching.prefix(1))
     }
 
     private func draggingCandidates(
@@ -162,50 +248,58 @@ public final class FilePromiseDropReceiver: NSView {
         return (urls, promises)
     }
 
-    private func receiveFilePromises(_ items: [(index: Int, receiver: NSFilePromiseReceiver)]) {
+    private func receiveFilePromises(_ receivers: [NSFilePromiseReceiver]) -> Bool {
+        let ownsDestination = promiseDestination == nil
         let destination =
             promiseDestination
             ?? FileManager.default.temporaryDirectory.appending(path: "FilePromises-\(UUID().uuidString)", directoryHint: .isDirectory)
         do {
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         } catch {
-            return
+            return false
         }
 
-        let receivers = items.map(\.receiver)
-        let queue = promiseQueue
+        let receiveQueue = OperationQueue()
+        receiveQueue.isSuspended = true
         let taskID = UUID()
-        let (stream, continuation) = AsyncStream<URL?>.makeStream()
+        let (stream, continuation) = AsyncStream<URL>.makeStream()
+        let remaining = Mutex(receivers.reduce(0) { count, receiver in count + max(1, receiver.fileNames.count) })
+        continuation.onTermination = { termination in
+            if case .cancelled = termination { receiveQueue.cancelAllOperations() }
+        }
         for receiver in receivers {
-            receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: queue) { url, error in
-                continuation.yield(error == nil ? url : nil)
+            receiver.receivePromisedFiles(atDestination: destination, options: [:], operationQueue: receiveQueue) { @Sendable url, error in
+                if error == nil { continuation.yield(url) }
+                let isComplete = remaining.withLock { count in
+                    count -= 1
+                    return count == 0
+                }
+                if isComplete { continuation.finish() }
             }
         }
-        let expectedCount = receivers.count
         let task = Task { @MainActor [weak self] in
             defer { self?.receiveTasks.removeValue(forKey: taskID) }
-            let collected = await Self.collectDelivered(from: stream, count: expectedCount)
-            continuation.finish()
-            guard !Task.isCancelled, let self, !collected.isEmpty else { return }
-            let filtered = policy.accepted(collected)
-            if !filtered.isEmpty {
-                _ = importFiles?(filtered)
+            let collected = await stream.reduce(into: [URL]()) { @Sendable urls, file in urls.append(file) }
+            let accepted = Task.isCancelled ? [] : self?.policy.accepted(collected) ?? []
+            let handedOff = !accepted.isEmpty && self?.importFiles?(accepted) == true
+            if !handedOff, ownsDestination {
+                receiveQueue.addBarrierBlock {
+                    try? FileManager.default.removeItem(at: destination)
+                }
             }
         }
         receiveTasks[taskID] = task
+        receiveQueue.isSuspended = false
+        return true
     }
 
-    private nonisolated static func collectDelivered(from stream: AsyncStream<URL?>, count: Int) async -> [URL] {
-        var urls: [URL] = []
-        urls.reserveCapacity(count)
-        for await case let url? in stream.prefix(count) {
-            urls.append(url)
-        }
-        return urls
+    fileprivate func cancelReceives() {
+        receiveTasks.values.forEach { task in task.cancel() }
+        receiveTasks.removeAll()
     }
 
     private func clearTarget() {
-        admission = nil
+        acceptedDrop = nil
         hiddenPreviews.removeAll()
         reportTarget?(false)
     }
@@ -310,6 +404,7 @@ private struct FilePromiseDropRepresentable: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ receiver: FilePromiseDropReceiver, coordinator _: Void) {
+        receiver.cancelReceives()
         receiver.reportTarget = nil
         receiver.importFiles = nil
         receiver.unregisterDraggedTypes()

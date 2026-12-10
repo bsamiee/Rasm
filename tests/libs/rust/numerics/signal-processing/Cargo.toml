@@ -16,11 +16,16 @@ path = "main.rs"
 
 [dev-dependencies]
 approx                 = { workspace = true }
+biquad                 = { workspace = true }
+nalgebra               = { workspace = true }
+ndarray                = { workspace = true }
+ndarray-conv           = { workspace = true }
+num-complex            = { workspace = true }
 proptest               = { workspace = true }
 rasm-signal-processing = { workspace = true }
-rasm-testing           = { workspace = true }
 rstest                 = { workspace = true }
-thiserror              = { workspace = true }
+rustfft                = { workspace = true }
+uom                    = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -1,0 +1,21 @@
+{
+    "name": "@rasm/test-telemetry",
+    "private": true,
+    "description": "@rasm/telemetry suites covering log records, rotation, operation metrics, OS counters, and telemetry SDK lifecycle",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@opentelemetry/api": "catalog:",
+        "@opentelemetry/browser-api": "catalog:",
+        "@opentelemetry/sdk-logs": "catalog:",
+        "@opentelemetry/sdk-metrics": "catalog:",
+        "@rasm/telemetry": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

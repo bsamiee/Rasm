@@ -44,7 +44,7 @@ const Diagnostics = Rpc.make('diagnostics', {
     error: AutomationError.Thrown,
 });
 const Pushed = Schema.toCodecJson(Event);
-const AutomationRpcs = RpcGroup.make(
+const ApplicationRpcs = RpcGroup.make(
     Rpc.make('subscribe', { success: Schema.Json, stream: true }),
     Rpc.make('installations', { payload: { name: Schema.String }, success: Installation.Listing, error: AutomationError.Thrown }),
     Rpc.make('installation', { payload: { url: Schema.URL }, success: Installation, error: AutomationError.Thrown }),
@@ -71,6 +71,8 @@ const AutomationRpcs = RpcGroup.make(
         error: AutomationError.Thrown,
         stream: true,
     }),
+);
+const InteractionRpcs = RpcGroup.make(
     Rpc.make('act', { payload: { instance, steps: Schema.NonEmptyArray(Action.Step), record: Schema.optionalKey(Action.Recording) }, success: Action.Outcome, error: AutomationError.Thrown }),
     Rpc.make('activate', { payload: { instance }, success: Instance.ActivationState, error: AutomationError.Thrown }),
     Rpc.make('quit', {
@@ -84,6 +86,8 @@ const AutomationRpcs = RpcGroup.make(
         success: ExecuteOutcome,
         error: AutomationError.Thrown,
     }),
+);
+const CaptureRpcs = RpcGroup.make(
     Rpc.make('capture', { payload: { instance, ...Capture.fields }, success: Capture.Outcome, error: AutomationError.Thrown }),
     Rpc.make('screen', { payload: Struct.pick(Capture.fields, ['longestSide']), success: Capture.Outcome, error: AutomationError.Thrown }),
     Rpc.make('scale', {
@@ -91,17 +95,18 @@ const AutomationRpcs = RpcGroup.make(
         success: Scaled,
         error: AutomationError.Thrown,
     }),
-    Diagnostics,
 );
+const Rpcs: RpcGroup.RpcGroup<RpcGroup.Rpcs<typeof ApplicationRpcs | typeof InteractionRpcs | typeof CaptureRpcs> | typeof Diagnostics> = ApplicationRpcs.merge(InteractionRpcs, CaptureRpcs).add(Diagnostics);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class AutomationClient extends Context.Service<AutomationClient, Effect.Success<ReturnType<typeof make>>>()('@rasm/macos-automation/client.node/AutomationClient') {
     static readonly Diagnostics = Diagnostics;
+    static readonly Rpcs: typeof Rpcs = Rpcs;
     static readonly fromBundle = Effect.fnUntraced(function* (executable: string, forceKillAfter: Option.Option<Duration.Duration>) {
         const [path, started, connections] = yield* Effect.all([Path.Path, Deferred.make<AutomationClient['Service']>(), SubscriptionRef.make(0)]);
         const child = spawn([executable], { stderr: 'inherit', forceKillAfter: Option.getOrUndefined(forceKillAfter) });
-        const linked = RpcClient.make(AutomationRpcs, { spanPrefix: AutomationClient.key }).pipe(Effect.flatMap((client) => make(client, connections)));
+        const linked = RpcClient.make(Rpcs, { spanPrefix: AutomationClient.key }).pipe(Effect.flatMap((client) => make(client, connections)));
         const hooks = Layer.succeed(RpcClient.ConnectionHooks)({ onConnect: SubscriptionRef.update(connections, Number.increment), onDisconnect: Effect.void });
         const protocol = Subprocess.layerProtocol(child).pipe(Layer.provide([hooks, RpcSerialization.layerNdJsonRpc({ maxBufferSize: 'unbounded' })]));
         return {
@@ -140,7 +145,7 @@ const onResult =
             onFailure: (failure) => Effect.logWarning(`${subject} read failed`, failure),
         });
 
-const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, connections: SubscriptionRef.SubscriptionRef<number>) {
+const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpcs, RpcClientError.RpcClientError>, connections: SubscriptionRef.SubscriptionRef<number>) {
     const [listings, snapshots, sessionRef, changes, observations] = yield* Effect.all([
         firstRef<typeof Installation.Listing.Type>(),
         firstRef<Result.Result.Success<typeof Event.cases.instances.Type.read>>(),

@@ -1,4 +1,4 @@
-import Darwin
+internal import Darwin
 package import System
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,8 +22,8 @@ package struct MainThread: Sendable {
 extension MainThread {
     package init(of instance: ProcessInstance) throws(Errno) {
         let (process, thread): (proc_bsdinfo, proc_threadinfo) = try instance.read(exited: .noSuchProcess) { () throws(Errno) -> (proc_bsdinfo, proc_threadinfo) in
-            let process = try information(of: instance.pid, PROC_PIDTBSDINFO, proc_bsdinfo())
-            let thread = try information(of: instance.pid, PROC_PIDTHREADINFO, proc_threadinfo(), argument: information(of: instance.pid, PROC_PIDLISTTHREADS, UInt64.zero))
+            let process = try information(of: instance.pid, PROC_PIDTBSDINFO, as: proc_bsdinfo.self)
+            let thread = try information(of: instance.pid, PROC_PIDTHREADINFO, as: proc_threadinfo.self, argument: information(of: instance.pid, PROC_PIDLISTTHREADS, as: UInt64.self))
             return (process, thread)
         }
         self.init(process, thread, at: .now)

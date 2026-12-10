@@ -1,10 +1,10 @@
-import CasePathsCore
-import CustomDump
-import Encoding
-import Foundation
-import Testing
+internal import CasePathsCore
+internal import CustomDump
+internal import Encoding
+internal import Foundation
+internal import Testing
 
-@testable import Diagnostics
+@testable internal import Diagnostics
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

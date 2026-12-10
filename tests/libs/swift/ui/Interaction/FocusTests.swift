@@ -1,9 +1,9 @@
-import AppKit
-import CasePathsCore
-import CustomDump
-import Interaction
-import SwiftUI
-import Testing
+internal import AppKit
+internal import CasePathsCore
+internal import CustomDump
+internal import Interaction
+internal import SwiftUI
+internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

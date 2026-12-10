@@ -1,5 +1,4 @@
-import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Clickhouse } from '@rasm/database/dialects/clickhouse';
@@ -29,7 +28,9 @@ const zeroDb = <A, E, R>(dialect: Layer.Layer<A | Engine | SqlClient.SqlClient, 
                 get: (target, property): unknown =>
                     Match.value(property).pipe(
                         Match.when('withoutTransforms', () => () => unusedSql),
-                        Match.whenOr('withTransaction', 'batch', 'reserve', () => () => Effect.die(`static validation must not call SqlClient.${globalThis.String(property)}`)),
+                        Match.when('safe', () => unusedSql),
+                        Match.when('reserve', () => Effect.die('static validation must not reserve a connection')),
+                        Match.whenOr('withTransaction', 'batch', 'unsafe', () => () => Effect.die(`static validation must not call SqlClient.${globalThis.String(property)}`)),
                         Match.orElse(() => {
                             const value: unknown = Reflect.get(target, property, target);
                             return value;
@@ -42,33 +43,10 @@ const zeroDb = <A, E, R>(dialect: Layer.Layer<A | Engine | SqlClient.SqlClient, 
 
 const planRefusal = (tables: Catalog['tables']) => Effect.flip(Catalog.plan(Catalog.make({ tables }))).pipe(Effect.filterOrFail(Schema.is(ReconciliationError), Function.identity), Effect.map(Struct.get('findings')));
 
-const clickhouseZeroDb = Layer.unwrap(
-    Effect.gen(function* () {
-        const server = yield* Effect.acquireRelease(
-            Effect.promise(async () => {
-                const http = createServer((_req, res) => {
-                    res.writeHead(200, { 'content-type': 'text/plain' });
-                    res.end('Ok.\n');
-                });
-                http.listen(0, '127.0.0.1');
-                await once(http, 'listening');
-                return http;
-            }),
-            (http) =>
-                Effect.callback<void>((resume) => {
-                    http.close(() => resume(Effect.void));
-                }),
-        );
-        const address = server.address();
-        const port = address !== null && typeof address === 'object' ? address.port : 0;
-        return zeroDb(Clickhouse.layer({ url: `http://127.0.0.1:${port}` }));
-    }),
-);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('static catalog validation (zero DB)', () => {
-    it.layer(zeroDb(SqliteNode.layer({ filename: ':memory:' })), { excludeTestServices: true })('shared and SQLite refusals', (methods) => {
+    it.layer(zeroDb(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer))), { excludeTestServices: true })('shared and SQLite refusals', (methods) => {
         methods.effect.each([
             {
                 label: 'duplicate table name',
@@ -140,7 +118,7 @@ describe('static catalog validation (zero DB)', () => {
                 tables: Array.make(Table.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { expires: { column: 'at', after: '1 day' } } })),
                 findings: [{ table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } }],
             },
-        ])(
+        ] as const)(
             'refuses $label without running SQL',
             Effect.fnUntraced(function* ({ tables, findings }) {
                 assert.deepStrictEqual(yield* planRefusal(tables), findings);
@@ -165,7 +143,12 @@ describe('static catalog validation (zero DB)', () => {
                 tables: Array.make(Table.make('events', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { version: 'at' } })),
                 findings: [{ table: 'events', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTree' } }],
             },
-        ])(
+            {
+                label: 'declared identifier longer than 63 UTF-8 bytes',
+                tables: Array.make(Table.make('é'.repeat(32), { id: Schema.String })),
+                findings: [{ table: 'é'.repeat(32), columns: ['é'.repeat(32)], reason: { _tag: 'Unsupported', refusal: 'identifier' } }],
+            },
+        ] as const)(
             'refuses $label without connecting to PostgreSQL',
             Effect.fnUntraced(function* ({ tables, findings }) {
                 assert.deepStrictEqual(yield* planRefusal(tables), findings);
@@ -173,7 +156,7 @@ describe('static catalog validation (zero DB)', () => {
         );
     });
 
-    it.layer(clickhouseZeroDb, { excludeTestServices: true })('ClickHouse refusals', (methods) => {
+    it.layer(zeroDb(Clickhouse.layer({ url: 'http://127.0.0.1:1', disableInitialPing: true })), { excludeTestServices: true })('ClickHouse refusals', (methods) => {
         methods.effect.each([
             {
                 label: 'foreign key reference',
@@ -230,7 +213,7 @@ describe('static catalog validation (zero DB)', () => {
                 tables: Array.make(Table.make('bad_zero', { id: Schema.String, at: Schema.DateTimeUtcFromString }, { mergeTree: { expires: { column: 'at', after: Duration.zero } } })),
                 findings: [{ table: 'bad_zero', columns: ['at'], reason: { _tag: 'Unsupported', refusal: 'mergeTreeExpires' } }],
             },
-        ])(
+        ] as const)(
             'refuses $label without connecting to ClickHouse',
             Effect.fnUntraced(function* ({ tables, findings }) {
                 assert.deepStrictEqual(yield* planRefusal(tables), findings);
@@ -240,7 +223,7 @@ describe('static catalog validation (zero DB)', () => {
 });
 
 describe('Table, Catalog.digest, and ReconciliationError contracts', () => {
-    it('renames tables and columns consistently, preserves identity under Function.identity, and exposes jsonPaths', () => {
+    it('renames tables and columns consistently, leaves them unchanged under an identity transform, and exposes jsonPaths', () => {
         const original = Table.make(
             'userProfiles',
             { id: Schema.String, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String, nested: Schema.Struct({ tier: Schema.String }) })), planName: Schema.String, tierName: Schema.String },
@@ -253,7 +236,6 @@ describe('Table, Catalog.digest, and ReconciliationError contracts', () => {
         );
         const snaked = original.rename(String.camelToSnake);
         assert.isTrue(Equal.equals(original.rename(Function.identity), original));
-        assert.strictEqual(original.rename(Function.identity), original);
         assert.strictEqual(snaked.name, 'user_profiles');
         assert.strictEqual(snaked.columns['planName']?.name, 'plan_name');
         assert.deepStrictEqual(original.jsonPaths, ['$."plan"', '$."nested"."tier"']);

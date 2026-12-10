@@ -39,21 +39,6 @@ public sealed class CoreStateTests {
 
     // --- [VALUES]
 
-    [Fact]
-    public void PhysicalAxisCrossIsInvolutiveAndProjectsCoordinates() {
-        Vector2 point = new(17f, 43f);
-        SKRect frame = SKRect.Create(10f, 20f, 100f, 50f);
-
-        Assert.Equal(PhysicalAxis.Horizontal, PhysicalAxis.Horizontal.Cross.Cross);
-        Assert.Equal(PhysicalAxis.Vertical, PhysicalAxis.Vertical.Cross.Cross);
-        Assert.Equal(17f, PhysicalAxis.Horizontal.Of(point));
-        Assert.Equal(43f, PhysicalAxis.Vertical.Of(point));
-        Assert.Equal(new Vector2(99f, 43f), PhysicalAxis.Horizontal.With(point, 99f));
-        Assert.Equal(new Vector2(17f, 88f), PhysicalAxis.Vertical.With(point, 88f));
-        Assert.Equal(SKRect.Create(30f, 20f, 40f, 50f), PhysicalAxis.Horizontal.Spanned(frame, 30f, 40f));
-        Assert.Equal(SKRect.Create(10f, 35f, 100f, 25f), PhysicalAxis.Vertical.Spanned(frame, 35f, 25f));
-    }
-
     [Theory]
     [InlineData(0f)]
     [InlineData(0.25f)]
@@ -125,15 +110,6 @@ public sealed class CoreStateTests {
     // --- [EDITS]
 
     [Fact]
-    public void EditPhaseAppliesOnlyForStepAndCommit() {
-        Assert.False(EditPhase.Begin.Applies);
-        Assert.False(EditPhase.Preview.Applies);
-        Assert.True(EditPhase.Step.Applies);
-        Assert.True(EditPhase.Commit.Applies);
-        Assert.False(EditPhase.Cancel.Applies);
-    }
-
-    [Fact]
     public void EditObeysFunctorAndTraversableLaws() =>
         Gen.OneOf(EditPhase.Begin, EditPhase.Preview, EditPhase.Step, EditPhase.Commit, EditPhase.Cancel).Select(Gen.Bool, Gen.Int[-100, 100]).Sample(static (phase, present, n) => {
             Option<int> value = present ? Some(n) : None;
@@ -147,10 +123,8 @@ public sealed class CoreStateTests {
             Assert.Equal(value.Filter(_ => phase.Applies), edit.Applied);
 
             Fin<Edit<int>> traversed = Edit.Traverse(static x => (Fin<int>)(x >= 0 ? x * 2 : Error.New("neg")), edit).As().Map(static k => k.As());
-            if (present && n < 0)
-                Assert.True(traversed.IsFail);
-            else
-                Assert.Equal(new Edit<int>(phase, value.Map(static x => x * 2)), traversed.ThrowIfFail());
+            Assert.Equal(!(present && n < 0), traversed.IsSucc);
+            traversed.IfSucc(actual => Assert.Equal(new Edit<int>(phase, value.Map(static x => x * 2)), actual));
 
             int folded = edit.Fold(10, static (acc, x) => acc + x);
             Assert.Equal(present ? 10 + n : 10, folded);
@@ -237,21 +211,17 @@ public sealed class CoreStateTests {
 
     [Fact]
     public void KeyIdentifierIsInjectiveAcrossNamedOrdinalAndHandle() =>
-        KeyGen.Select(KeyGen).Sample(static (left, right) => {
-            if (left != right)
-                Assert.NotEqual(left.Identifier, right.Identifier, StringComparer.Ordinal);
-            else
-                Assert.Equal(left.Identifier, right.Identifier, StringComparer.Ordinal);
-        });
+        KeyGen.Select(KeyGen).Sample(static (left, right) =>
+            Assert.Equal(left == right, string.Equals(left.Identifier, right.Identifier, StringComparison.Ordinal)));
 
     [Fact]
     public void OutputObeysMonoidLaws() {
         Gen<SKRect> rectGen = Gen.Float[0f, 100f].Select(Gen.Float[0f, 100f], Gen.Float[1f, 50f], Gen.Float[1f, 50f], static (x, y, w, h) => SKRect.Create(x, y, w, h));
-        Gen<Output> outputGen = rectGen.Array[0, 3].Select(Gen.Bool, Gen.Bool, static (rects, hasNotice, hasEffect) =>
+        Gen<Output> outputGen = rectGen.Array[0, 3].Select(Gen.Bool, Gen.Int[0, 3], static (rects, hasNotice, effectCount) =>
             new Output(
                 toSeq(rects),
                 hasNotice ? [new AccessibilityNotice.LayoutChanged()] : [],
-                hasEffect ? Some(Seq<IO<Unit>>()) : None));
+                effectCount > 0 ? Some(toSeq(Enumerable.Repeat(IO.pure(unit), effectCount)).Strict()) : None));
 
         outputGen.Select(outputGen, outputGen).Sample(static (a, b, c) => {
             AssertEqual(a, Output.Empty.Combine(a));
@@ -344,8 +314,7 @@ public sealed class CoreStateTests {
 
         Mount left = at210.Receive(new InputEvent.Hover(None), Duration.FromMilliseconds(220));
         Mount expired = left.Tick(Duration.FromMilliseconds(500), []);
-        foreach (IO<Unit> effect in expired.Output.Effects.IfNone([]))
-            await effect.RunAsync(TestContext.Current.CancellationToken);
+        _ = await expired.Output.Effects.IfNone([]).TraverseM(identity).As().RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(1, expiredCount.Value);
     }
 

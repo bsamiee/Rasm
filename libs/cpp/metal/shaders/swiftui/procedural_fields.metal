@@ -18,10 +18,10 @@ inline auto sample_noise_basis(const uint mode, const float2 uv, const float4 pt
     switch (mode) {
     case 0U:
         return 0.5F + 0.5F * gradient_noise(3, pt, seed);
-    case 1U: {
-        const Ranked_sites cells = cell_ranked(2, float4(uv * scale + float2(t * 0.2F, 0.0F), 0.0F, 0.0F), 2.0F, 1.0F, false, seed);
-        return metal::saturate(cells.second.value - cells.first.value);
-    }
+    case 1U:
+        return cell_ranked(2, float4(uv * scale + float2(t * 0.2F, 0.0F), 0.0F, 0.0F), 2.0F, 1.0F, seed, [](const Noise_sample first, const Noise_sample second) {
+            return metal::saturate(second.value - first.value);
+        });
     default:
         return 0.5F + 0.5F * metal::sin((uv.x + uv.y) * scale * math_pi + t + gradient_noise(2, pt, seed) * 3.0F);
     }

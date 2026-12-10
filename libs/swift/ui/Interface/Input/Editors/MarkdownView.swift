@@ -1,5 +1,7 @@
+internal import Algorithms
 internal import AppKit
 internal import Appearance
+internal import Combine
 public import Foundation
 public import SwiftUI
 
@@ -33,151 +35,106 @@ public struct MarkdownDocument: Equatable, Hashable, Sendable {
 
     public init(source: String) {
         self.source = source
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map { line in String(line) }
-        blocks = Self.parseBlocks(lines: lines)
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
+        blocks =
+            switch Result(catching: { try AttributedString(markdown: source, options: options) }) {
+                case .success(let parsed):
+                    Self.parseBlocks(
+                        parsed.runs.map { run in
+                            (text: AttributedString(parsed[run.range]), path: Array(run.presentationIntent?.components.reversed() ?? []))
+                        }[...],
+                        depth: 0,
+                    )
+                case .failure: [.paragraph(AttributedString(source))]
+            }
     }
 
     // --- [PARSING]
 
-    private static func parseBlocks(lines: [String]) -> [MarkdownBlock] {
-        Array(
-            sequence(state: 0) { index -> MarkdownBlock? in
-                while index < lines.count, lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
-                    index += 1
-                }
-                guard index < lines.count else { return nil }
-                let line = lines[index]
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
+    private typealias Run = (text: AttributedString, path: [PresentationIntent.IntentType])
 
-                if trimmed.hasPrefix("```") {
-                    let language = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                    index += 1
-                    let start = index
-                    while index < lines.count, !lines[index].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                        index += 1
-                    }
-                    let code = lines[start..<index].joined(separator: "\n")
-                    if index < lines.count { index += 1 }
-                    return .codeBlock(language: language.isEmpty ? nil : language, code: code)
-                }
-
-                if isThematicBreak(trimmed) {
-                    index += 1
-                    return .thematicBreak
-                }
-
-                if let heading = parseHeading(trimmed) {
-                    index += 1
-                    return heading
-                }
-
-                if trimmed.hasPrefix(">") {
-                    let start = index
-                    while index < lines.count, lines[index].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
-                        index += 1
-                    }
-                    let inner = lines[start..<index].map { raw -> String in
-                        let stripped = raw.trimmingCharacters(in: .whitespaces).dropFirst()
-                        return stripped.hasPrefix(" ") ? String(stripped.dropFirst()) : String(stripped)
-                    }
-                    return .blockquote(parseBlocks(lines: inner))
-                }
-
-                if index + 1 < lines.count, isTableRow(trimmed), isTableSeparator(lines[index + 1]) {
-                    let headers = splitTableCells(trimmed).map(parseInline)
-                    index += 2
-                    let start = index
-                    while index < lines.count, isTableRow(lines[index].trimmingCharacters(in: .whitespaces)) {
-                        index += 1
-                    }
-                    let rows = lines[start..<index].map { row in splitTableCells(row).map(parseInline) }
-                    return .table(headers: headers, rows: rows)
-                }
-
-                if let firstItem = parseListItem(trimmed) {
-                    let ordered = firstItem.ordered
-                    let start = index
-                    while index < lines.count, let candidate = parseListItem(lines[index].trimmingCharacters(in: .whitespaces)), candidate.ordered == ordered {
-                        index += 1
-                    }
-                    let items = lines[start..<index].compactMap { raw in parseListItem(raw.trimmingCharacters(in: .whitespaces))?.item }
-                    return .list(ordered: ordered, items: items)
-                }
-
-                let start = index
-                while index < lines.count {
-                    let next = lines[index].trimmingCharacters(in: .whitespaces)
-                    if next.isEmpty || next.hasPrefix("```") || next.hasPrefix(">") || parseHeading(next) != nil || parseListItem(next) != nil || isThematicBreak(next) {
-                        break
-                    }
-                    index += 1
-                }
-                let paragraphText = lines[start..<max(start + 1, index)].joined(separator: " ")
-                if index == start { index += 1 }
-                return .paragraph(parseInline(paragraphText))
+    private static func parseBlocks(_ runs: ArraySlice<Run>, depth: Int) -> [MarkdownBlock] {
+        runs.chunked(on: { run in run.path.dropFirst(depth).first?.identity }).map { _, group in
+            switch group.first?.path.dropFirst(depth).first?.kind {
+                case .header(let level): .heading(level: level, text: inlineText(group))
+                case .codeBlock(let language):
+                    codeBlock(language: language, runs: group)
+                case .blockQuote: .blockquote(parseBlocks(group, depth: depth + 1))
+                case .orderedList: .list(ordered: true, items: listItems(group, depth: depth + 1))
+                case .unorderedList: .list(ordered: false, items: listItems(group, depth: depth + 1))
+                case .thematicBreak: .thematicBreak
+                case .table(let columns):
+                    table(group, columns: columns.count, depth: depth + 1)
+                case .paragraph, .listItem, .tableHeaderRow, .tableRow, .tableCell, nil:
+                    .paragraph(inlineText(group))
+                @unknown default: .paragraph(inlineText(group))
             }
-        )
-    }
-
-    private static func parseHeading(_ line: String) -> MarkdownBlock? {
-        let hashes = line.prefix { char in char == "#" }
-        guard (1...6).contains(hashes.count) else { return nil }
-        let remainder = line.dropFirst(hashes.count)
-        guard remainder.first == " " else { return nil }
-        return .heading(level: hashes.count, text: parseInline(String(remainder.dropFirst())))
-    }
-
-    private static func isThematicBreak(_ line: String) -> Bool {
-        let stripped = line.filter { char in !char.isWhitespace }
-        guard stripped.count >= 3, let first = stripped.first, first == "-" || first == "*" || first == "_" else { return false }
-        return stripped.allSatisfy { char in char == first }
-    }
-
-    private static func parseListItem(_ line: String) -> (ordered: Bool, item: MarkdownListItem)? {
-        if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
-            let body = String(line.dropFirst(2))
-            let task: (completed: Bool?, text: String) =
-                switch body.prefix(4) {
-                    case "[x] ", "[X] ": (true, String(body.dropFirst(4)))
-                    case "[ ] ": (false, String(body.dropFirst(4)))
-                    default: (nil, body)
-                }
-            return (false, MarkdownListItem(text: parseInline(task.text), isCompleted: task.completed))
-        }
-        let digits = line.prefix(while: \.isNumber)
-        guard !digits.isEmpty else { return nil }
-        let afterDigits = line.dropFirst(digits.count)
-        guard afterDigits.hasPrefix(". ") else { return nil }
-        return (true, MarkdownListItem(text: parseInline(String(afterDigits.dropFirst(2)))))
-    }
-
-    private static func isTableRow(_ line: String) -> Bool {
-        line.contains("|") && line.trimmingCharacters(in: .whitespaces).count >= 2
-    }
-
-    private static func isTableSeparator(_ line: String) -> Bool {
-        let cells = splitTableCells(line)
-        return !cells.isEmpty
-            && cells.allSatisfy { cell in
-                let trimmed = cell.trimmingCharacters(in: .whitespaces)
-                return trimmed.count >= 3 && trimmed.allSatisfy { char in char == "-" || char == ":" }
-            }
-    }
-
-    private static func splitTableCells(_ line: String) -> [String] {
-        var trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
-        if trimmed.hasSuffix("|") { trimmed.removeLast() }
-        return trimmed.split(separator: "|", omittingEmptySubsequences: false).map { cell in
-            cell.trimmingCharacters(in: .whitespaces)
         }
     }
 
-    private static func parseInline(_ source: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return switch Result(catching: { try AttributedString(markdown: source, options: options) }) {
-            case .success(let parsed): parsed
-            case .failure: AttributedString(source)
+    private static func codeBlock(language: String?, runs: ArraySlice<Run>) -> MarkdownBlock {
+        let code = String(inlineText(runs).characters)
+        return .codeBlock(language: language, code: code.hasSuffix("\n") ? String(code.dropLast()) : code)
+    }
+
+    private static func inlineText(_ runs: ArraySlice<Run>) -> AttributedString {
+        var text = runs.reduce(into: AttributedString()) { text, run in text.append(run.text) }
+        text.presentationIntent = nil
+        return text
+    }
+
+    private static func listItems(_ runs: ArraySlice<Run>, depth: Int) -> [MarkdownListItem] {
+        runs.chunked(on: { run in run.path.dropFirst(depth).first?.identity }).map { _, group in
+            let paragraphs = group.chunked(on: { run in run.path.dropFirst(depth + 1).first?.identity }).map { _, paragraph in inlineText(paragraph) }
+            let text = paragraphs.reduce(into: AttributedString()) { content, paragraph in
+                if !content.characters.isEmpty { content.append(AttributedString("\n")) }
+                content.append(paragraph)
+            }
+            let completed: Bool? =
+                switch String(text.characters.prefix(4)) {
+                    case "[x] ", "[X] ": true
+                    case "[ ] ": false
+                    default: nil
+                }
+            let content = completed == nil ? text : AttributedString(text[text.characters.index(text.startIndex, offsetBy: 4)...])
+            return MarkdownListItem(text: content, isCompleted: completed)
+        }
+    }
+
+    private static func table(_ runs: ArraySlice<Run>, columns: Int, depth: Int) -> MarkdownBlock {
+        let rows = runs.chunked(on: { run in run.path.dropFirst(depth).first?.identity }).compactMap { _, row -> (isHeader: Bool, cells: [AttributedString])? in
+            let isHeader: Bool
+            switch row.first?.path.dropFirst(depth).first?.kind {
+                case .tableHeaderRow: isHeader = true
+                case .tableRow: isHeader = false
+                default: return nil
+            }
+            let fields = Dictionary(
+                uniqueKeysWithValues: row.chunked(on: { run in run.path.dropFirst(depth + 1).first?.identity }).compactMap { _, cell -> (Int, AttributedString)? in
+                    guard case .tableCell(let column)? = cell.first?.path.dropFirst(depth + 1).first?.kind else { return nil }
+                    return (column, inlineText(cell))
+                }
+            )
+            return (isHeader, (0..<columns).map { fields[$0] ?? AttributedString() })
+        }
+        let (body, headers) = rows.partitioned(by: \.isHeader)
+        return .table(headers: headers.first?.cells ?? Array(repeating: AttributedString(), count: columns), rows: body.map(\.cells))
+    }
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@MainActor
+private final class MarkdownCache: ObservableObject {
+    @Published private(set) var document: MarkdownDocument
+
+    init(source: String) {
+        document = MarkdownDocument(source: source)
+    }
+
+    func update(_ source: String) {
+        if document.source != source {
+            document = MarkdownDocument(source: source)
         }
     }
 }
@@ -186,28 +143,28 @@ public struct MarkdownDocument: Equatable, Hashable, Sendable {
 
 public struct MarkdownView: View {
     private let source: String
+    private let highlight: ((String?, String) -> CodeSyntaxSnapshot?)?
 
     @Environment(\.theme) private var theme
     @Environment(\.syntaxTheme) private var syntaxTheme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @State private var cachedDocument: MarkdownDocument
+    @StateObject private var cache: MarkdownCache
 
-    public init(_ source: String) {
+    public init(_ source: String, highlight: ((String?, String) -> CodeSyntaxSnapshot?)? = nil) {
         self.source = source
-        _cachedDocument = State(initialValue: MarkdownDocument(source: source))
+        self.highlight = highlight
+        _cache = StateObject(wrappedValue: MarkdownCache(source: source))
     }
 
     public var body: some View {
         let resolvedSyntax = syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast)
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
-            MarkdownBlocksView(blocks: cachedDocument.blocks, resolvedSyntax: resolvedSyntax)
+            MarkdownBlocksView(blocks: cache.document.blocks, resolvedSyntax: resolvedSyntax, highlight: highlight)
         }
         .textSelection(.enabled)
         .onChange(of: source) { _, updated in
-            if cachedDocument.source != updated {
-                cachedDocument = MarkdownDocument(source: updated)
-            }
+            cache.update(updated)
         }
     }
 }
@@ -215,6 +172,7 @@ public struct MarkdownView: View {
 private struct MarkdownBlocksView: View {
     let blocks: [MarkdownBlock]
     let resolvedSyntax: ResolvedSyntaxTheme
+    let highlight: ((String?, String) -> CodeSyntaxSnapshot?)?
 
     @Environment(\.theme) private var theme
 
@@ -224,7 +182,7 @@ private struct MarkdownBlocksView: View {
         }
     }
 
-    @ViewBuilder
+    @ContentBuilder
     private func blockView(_ block: MarkdownBlock) -> some View {
         switch block {
             case .heading(let level, let text):
@@ -239,7 +197,7 @@ private struct MarkdownBlocksView: View {
                     .foregroundStyle(theme.colors.primary)
 
             case .codeBlock(let language, let code):
-                MarkdownCodeBlockView(language: language, code: code, resolvedSyntax: resolvedSyntax)
+                MarkdownCodeBlockView(language: language, code: code, resolvedSyntax: resolvedSyntax, snapshot: highlight?(language, code))
 
             case .blockquote(let inner):
                 HStack(alignment: .top, spacing: theme.spacing.sm) {
@@ -247,7 +205,7 @@ private struct MarkdownBlocksView: View {
                         .fill(theme.colors.accent)
                         .frame(width: 3)
                     VStack(alignment: .leading, spacing: theme.spacing.xs) {
-                        Self(blocks: inner, resolvedSyntax: resolvedSyntax)
+                        Self(blocks: inner, resolvedSyntax: resolvedSyntax, highlight: highlight)
                     }
                     .foregroundStyle(theme.colors.secondary)
                 }
@@ -304,7 +262,7 @@ private struct MarkdownBlocksView: View {
         }
     }
 
-    @ViewBuilder
+    @ContentBuilder
     private func listMarker(ordered: Bool, index: Int, isCompleted: Bool?) -> some View {
         switch (isCompleted, ordered) {
             case (let completed?, _):
@@ -331,7 +289,7 @@ private struct MarkdownCodeBlockView: View {
     let resolvedSyntax: ResolvedSyntaxTheme
 
     @Environment(\.theme) private var theme
-    @State private var copied = false
+    let snapshot: CodeSyntaxSnapshot?
 
     var body: some View {
         let shape = theme.radii.concentricShape(tier: .control)
@@ -344,31 +302,15 @@ private struct MarkdownCodeBlockView: View {
                         .foregroundStyle(theme.colors.secondary)
                 }
                 Spacer(minLength: 0)
-                Button {
+                CopyFeedbackButton(Text("Copy code", bundle: .module)) {
                     let pasteboard = NSPasteboard.general
                     pasteboard.clearContents()
-                    pasteboard.setString(code, forType: .string)
-                    copied = true
-                } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(theme.typography.caption)
-                        .foregroundStyle(theme.colors.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(copied ? "Copied" : "Copy code", bundle: .module))
-                .task(id: copied) {
-                    guard copied else { return }
-                    do {
-                        try await Task.sleep(for: .seconds(2))
-                    } catch {
-                        return
-                    }
-                    copied = false
+                    return pasteboard.setString(code, forType: .string)
                 }
             }
 
             ScrollView(.horizontal) {
-                Text(verbatim: code)
+                Text(highlightedCode)
                     .font(theme.typography.code)
                     .foregroundStyle(resolvedSyntax[.plain].swiftUIColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -377,5 +319,19 @@ private struct MarkdownCodeBlockView: View {
         .padding(theme.spacing.sm)
         .background(shape.fill(resolvedSyntax.canvas.swiftUIColor))
         .hairlineBorder(theme.colors.borderSubtle, in: shape)
+    }
+
+    private var highlightedCode: AttributedString {
+        var text = AttributedString(code)
+        text.foregroundColor = resolvedSyntax[.plain].swiftUIColor
+        guard let snapshot, snapshot.source.utf16.elementsEqual(code.utf16) else { return text }
+        for span in snapshot.renderingSpans {
+            guard let range = Range(span.range, in: code),
+                let lower = AttributedString.Index(range.lowerBound, within: text),
+                let upper = AttributedString.Index(range.upperBound, within: text)
+            else { continue }
+            text[lower..<upper].foregroundColor = resolvedSyntax[span.role].swiftUIColor
+        }
+        return text
     }
 }

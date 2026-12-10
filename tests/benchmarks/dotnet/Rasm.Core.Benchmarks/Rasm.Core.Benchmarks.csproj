@@ -63,6 +63,10 @@
         <PackageReference Include="OpenTelemetry.Api" />
     </ItemGroup>
 
+    <ItemGroup Label="Embedded Fonts">
+        <EmbeddedResource Include="../../../../assets/fonts/perso-arabic/naskh/Mansub/Mansub-Regular.ttf" LogicalName="Rasm.Core.Benchmarks.Mansub-Regular.ttf" />
+    </ItemGroup>
+
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../Rasm.Benchmarks.Harness/Rasm.Benchmarks.Harness.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />

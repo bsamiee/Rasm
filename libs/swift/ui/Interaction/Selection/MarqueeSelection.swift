@@ -1,6 +1,6 @@
-import Appearance
+internal import Appearance
 public import CoreGraphics
-import Pointer
+internal import Pointer
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -33,18 +33,13 @@ public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
     }
 
     public func resolvedSelection(in items: [(id: ID, frame: CGRect)]) -> Set<ID> {
-        let hitIDs = Set(
-            items.compactMap { item in
-                item.frame.intersects(rect) ? item.id : nil
-            }
-        )
-        if modifiers.contains(.command) {
-            return baselineSelection.symmetricDifference(hitIDs)
+        let bounds = rect
+        let hitIDs = Set(items.lazy.filter { item in item.frame.intersects(bounds) }.map(\.id))
+        return switch (modifiers.contains(.command), modifiers.contains(.shift)) {
+            case (true, _): baselineSelection.symmetricDifference(hitIDs)
+            case (false, true): baselineSelection.union(hitIDs)
+            case (false, false): hitIDs
         }
-        if modifiers.contains(.shift) {
-            return baselineSelection.union(hitIDs)
-        }
-        return hitIDs
     }
 }
 
@@ -113,7 +108,7 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
 
     private func handleDrag(_ transition: Drag.Transition) {
         switch (transition.phase, transition.sample) {
-            case (.active, let sample?):
+            case (.active, let sample?), (.ended, let sample?):
                 let baseline = marquee?.baselineSelection ?? selection
                 let updated = MarqueeState(
                     origin: sample.startLocation,
@@ -121,23 +116,12 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
                     baselineSelection: baseline,
                     modifiers: sample.modifiers,
                 )
-                marquee = updated
+                marquee = transition.phase == .active ? updated : nil
                 selection = updated.resolvedSelection(in: itemFrames())
-            case (.ended, let sample?):
-                let baseline = marquee?.baselineSelection ?? selection
-                let finalState = MarqueeState(
-                    origin: sample.startLocation,
-                    current: sample.location,
-                    baselineSelection: baseline,
-                    modifiers: sample.modifiers,
-                )
-                selection = finalState.resolvedSelection(in: itemFrames())
-                marquee = nil
             case (.cancelled, _):
-                if let baseline = marquee?.baselineSelection {
-                    selection = baseline
-                }
+                let baseline = marquee?.baselineSelection
                 marquee = nil
+                if let baseline { selection = baseline }
             case (.idle, _), (.pending, _), (.active, nil), (.ended, nil):
                 break
         }

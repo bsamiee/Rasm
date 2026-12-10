@@ -35,25 +35,21 @@
 
     <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
+        <PackageReference Include="System.Drawing.Common" />
         <Reference Include="System.Windows.Forms" Condition="$([MSBuild]::IsOSPlatform(`OSX`))">
             <HintPath>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll</HintPath>
             <Private>true</Private>
         </Reference>
     </ItemGroup>
 
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
-    </ItemGroup>
-
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" ResolvePlugInBody="true" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
         <NxTestPackage Include="Darkroom;Arches" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Desktop">
+        <Compile Include="$(RepositoryRoot)tests/support/dotnet/Rhino/RhinoLease.cs" Link="Host/RhinoLease.cs" />
+        <None Update="rendered_frames.py" CopyToOutputDirectory="PreserveNewest" />
         <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(RhinoApplication)" />
         <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
         <RuntimeHostConfigurationOption Include="PublishedArtifacts" Value="$(ArtifactsPath)/publish" />
@@ -63,17 +59,4 @@
         <SupportedPlatform Remove="@(SupportedPlatform)" />
         <SupportedPlatform Include="macOS" />
     </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="ResolveDarkroomBody" AfterTargets="ResolveProjectReferences" BeforeTargets="ResolveAssemblyReferences">
-        <ItemGroup>
-            <_BodyProject Include="@(_MSBuildProjectReferenceExistent->WithMetadataValue('ResolvePlugInBody', 'true'))" />
-        </ItemGroup>
-        <MSBuild Projects="@(_BodyProject)" Targets="GetPlugInBody"
-                Properties="%(_BodyProject.SetConfiguration);%(_BodyProject.SetPlatform);%(_BodyProject.SetTargetFramework)"
-                RemoveProperties="%(_BodyProject.GlobalPropertiesToRemove)">
-            <Output TaskParameter="TargetOutputs" ItemName="Reference" />
-        </MSBuild>
-    </Target>
 </Project>

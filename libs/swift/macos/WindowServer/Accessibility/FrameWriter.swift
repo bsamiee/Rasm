@@ -1,7 +1,6 @@
 public import AppKit
 public import CoreGraphics
 internal import PrivateSPI.SkyLightProcesses
-internal import PrivateSPI.WindowOverlay
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,6 +9,48 @@ public enum FrameWriteMode: String, Hashable, Codable, Sendable, CaseIterable {
     case sizeThenPosition
     case tripleSet
 }
+
+public enum SystemTilingAction: String, Hashable, Codable, CaseIterable, Sendable {
+    case enterFullScreen = "Enter Full Screen"
+    case minimize = "Minimize"
+    case minimizeAll = "Minimize All"
+    case close = "Close"
+    case zoom = "Zoom"
+    case fill = "Fill"
+    case center = "Center"
+    case leftHalf = "Left"
+    case rightHalf = "Right"
+    case topHalf = "Top"
+    case bottomHalf = "Bottom"
+    case topLeftQuarter = "Top Left"
+    case topRightQuarter = "Top Right"
+    case bottomLeftQuarter = "Bottom Left"
+    case bottomRightQuarter = "Bottom Right"
+    case returnToPreviousSize = "Return to Previous Size"
+
+    public var selectorIdentifier: String {
+        switch self {
+            case .enterFullScreen: "toggleFullScreen:"
+            case .minimize: "performMiniaturize:"
+            case .minimizeAll: "miniaturizeAll:"
+            case .close: "performClose:"
+            case .zoom: "performZoom:"
+            case .fill: "_zoomFill:"
+            case .center: "_zoomCenter:"
+            case .leftHalf: "_zoomLeft:"
+            case .rightHalf: "_zoomRight:"
+            case .topHalf: "_zoomTop:"
+            case .bottomHalf: "_zoomBottom:"
+            case .topLeftQuarter: "_zoomTopLeft:"
+            case .topRightQuarter: "_zoomTopRight:"
+            case .bottomLeftQuarter: "_zoomBottomLeft:"
+            case .bottomRightQuarter: "_zoomBottomRight:"
+            case .returnToPreviousSize: "_zoomUndo:"
+        }
+    }
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 public struct FrameWritePolicy: Equatable, Sendable {
     // --- [PROPERTIES]
@@ -94,32 +135,53 @@ public final class OwnWindowRegistry {
     }
 }
 
+package struct FocusDriver: Sendable {
+    // --- [PROPERTIES]
+
+    package var processSerialNumber: @Sendable (pid_t) -> UInt64?
+    package var postHandoff: @Sendable (UInt64) throws(WindowServerError) -> Void
+    package var focusKeyWindow: @Sendable (UInt64, CGWindowID, UInt32) throws(WindowServerError) -> Void
+
+    // --- [CONSTANTS]
+
+    package static let skyLight = Self(
+        processSerialNumber: { pid in
+            var psn: UInt64 = 0
+            return unsafe rasm_sls_pid_psn_get(pid, &psn) ? psn : nil
+        },
+        postHandoff: { psn throws(WindowServerError) in
+            let status = CGError(rawValue: rasm_sls_focus_handoff_post(psn)) ?? .failure
+            guard status == .success else {
+                throw WindowServerError(status, subject: "rasm_sls_focus_handoff_post(\(psn))")
+            }
+        },
+        focusKeyWindow: { psn, windowID, frontOptions throws(WindowServerError) in
+            let status = CGError(rawValue: rasm_sls_focus_key_window_post(psn, windowID, frontOptions)) ?? .failure
+            guard status == .success else {
+                throw WindowServerError(status, subject: "rasm_sls_focus_key_window_post(\(windowID))")
+            }
+        },
+    )
+
+    // --- [INITIALIZATION]
+
+    package init(
+        processSerialNumber: @escaping @Sendable (pid_t) -> UInt64? = { _ in 1 },
+        postHandoff: @escaping @Sendable (UInt64) throws(WindowServerError) -> Void = { _ in },
+        focusKeyWindow: @escaping @Sendable (UInt64, CGWindowID, UInt32) throws(WindowServerError) -> Void = { _, _, _ in },
+    ) {
+        self.processSerialNumber = processSerialNumber
+        self.postHandoff = postHandoff
+        self.focusKeyWindow = focusKeyWindow
+    }
+}
+
 package enum FrameWriter {
     // --- [WITNESSES]
-
-    package typealias SingleWindowActivator = @Sendable (CGWindowID, pid_t, Bool, ServerConnection) throws(WindowServerError) -> Void
 
     package static let systemAssistiveTechnologyActive: @Sendable () async -> Bool = {
         await MainActor.run {
             NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
-        }
-    }
-
-    package static let skyLightFocus: SingleWindowActivator = { windowID, pid, sameAppHandoff, connection throws(WindowServerError) in
-        var psn: UInt64 = 0
-        guard unsafe rasm_sls_pid_psn_get(pid, &psn) else {
-            throw WindowServerError(subject: "pid \(pid)", reason: .noSuchProcess)
-        }
-        try connection.focusProcess(pid: pid, windowID: windowID, options: 0x2)
-        let keyStatus = CGError(rawValue: rasm_focus_key_window_post(psn, windowID)) ?? .failure
-        guard keyStatus == .success else {
-            throw WindowServerError(keyStatus, subject: "rasm_focus_key_window_post(\(windowID))")
-        }
-        if sameAppHandoff {
-            let handoffStatus = CGError(rawValue: rasm_focus_same_app_handoff_post(psn)) ?? .failure
-            guard handoffStatus == .success else {
-                throw WindowServerError(handoffStatus, subject: "rasm_focus_same_app_handoff_post(\(pid))")
-            }
         }
     }
 
@@ -134,13 +196,8 @@ package enum FrameWriter {
         ownWindows: OwnWindowRegistry? = nil,
         isAssistiveTechnologyActive: @escaping @Sendable () async -> Bool = systemAssistiveTechnologyActive,
     ) async throws(WindowServerError) -> CGRect {
-        if let ownWindows {
-            let handledLocally = await MainActor.run {
-                ownWindows.setFrame(targetFrame, for: windowID)
-            }
-            if handledLocally {
-                return targetFrame
-            }
+        if let ownWindows, await MainActor.run(body: { ownWindows.setFrame(targetFrame, for: windowID) }) {
+            return targetFrame
         }
 
         return try await withSuspendedEnhancedUserInterface(
@@ -176,7 +233,7 @@ package enum FrameWriter {
             return try body()
         }
 
-        let needsRestore = wasEnhanced ? (try disableEnhancedUserInterface(for: pid, accessor: accessor)) : false
+        let needsRestore = wasEnhanced ? try disableEnhancedUserInterface(for: pid, accessor: accessor) : false
         defer {
             if needsRestore {
                 _ = try? accessor.setEnhancedUserInterface(true, pid)
@@ -222,11 +279,17 @@ package enum FrameWriter {
         for attribute in writeSequence(for: mode) {
             try accessor.writeFrameAttribute(attribute, .rect(targetFrame), windowID, pid)
         }
-        let resolved = try accessor.frame(windowID, pid) ?? targetFrame
-        if verifyReadBack, !framesRoughlyEqual(resolved, targetFrame, tolerance: tolerance) {
-            throw WindowServerError(subject: "window \(windowID) frame", reason: .readBack(.rect(resolved)))
+        let readBack = try accessor.frame(windowID, pid)
+        return switch (verifyReadBack, readBack) {
+            case (true, nil):
+                throw WindowServerError(subject: "window \(windowID) frame", reason: .unanswered)
+            case (true, let resolved?) where !framesRoughlyEqual(resolved, targetFrame, tolerance: tolerance):
+                throw WindowServerError(subject: "window \(windowID) frame", reason: .readBack(.rect(resolved)))
+            case (_, let resolved?):
+                resolved
+            case (false, nil):
+                targetFrame
         }
-        return resolved
     }
 
     // --- [FOCUS]
@@ -234,43 +297,44 @@ package enum FrameWriter {
     package static func focusWindow<ClockType: Clock>(
         windowID: CGWindowID,
         pid: pid_t,
-        connection: ServerConnection,
         accessor: AXWindowAccess,
         sameAppHandoff: Bool = false,
-        activateSingleWindow: SingleWindowActivator = skyLightFocus,
+        frontOptions: UInt32 = 0x2,
+        driver: FocusDriver = .skyLight,
         ownWindows: OwnWindowRegistry? = nil,
         policy: FrameWritePolicy = .default,
         clock: ClockType = ContinuousClock(),
     ) async throws(WindowServerError) where ClockType.Duration == Duration {
-        if let ownWindows {
-            let focusedOwn = await MainActor.run {
-                ownWindows.focus(windowID: windowID)
-            }
-            if focusedOwn {
-                return
-            }
+        if let ownWindows, await MainActor.run(body: { ownWindows.focus(windowID: windowID) }) {
+            return
         }
 
-        try activateSingleWindow(windowID, pid, sameAppHandoff, connection)
-        if policy.focusStepDelay > .zero {
-            do {
-                try await clock.sleep(for: policy.focusStepDelay)
-            } catch {
-                throw WindowServerError(subject: "focus window \(windowID)", reason: .cancelled)
+        guard let psn = driver.processSerialNumber(pid) else {
+            throw WindowServerError(subject: "pid \(pid)", reason: .noSuchProcess)
+        }
+        if sameAppHandoff {
+            try driver.postHandoff(psn)
+            if policy.focusStepDelay > .zero {
+                do {
+                    try await clock.sleep(for: policy.focusStepDelay)
+                } catch {
+                    throw WindowServerError(subject: "focus window \(windowID)", reason: .cancelled)
+                }
             }
         }
+        try driver.focusKeyWindow(psn, windowID, frontOptions)
         try accessor.performRaise(windowID, pid)
     }
 
     // --- [SYSTEM_MENU]
 
     package static func invokeSystemTilingMenu(
-        selectorName: String,
+        _ action: SystemTilingAction,
         windowID: CGWindowID,
         pid: pid_t,
         accessor: AXWindowAccess,
     ) throws(WindowServerError) {
-        try accessor.performSystemMenuAction(selectorName, windowID, pid)
+        try accessor.performSystemMenuAction(action.rawValue, windowID, pid)
     }
 
     // --- [HELPERS]

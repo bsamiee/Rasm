@@ -15,12 +15,32 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx       = { workspace = true }
-proptest     = { workspace = true }
-rasm-testing = { workspace = true }
-rasm-typst   = { workspace = true }
-rstest       = { workspace = true }
-thiserror    = { workspace = true }
+cap-std              = { workspace = true }
+fs-err               = { workspace = true }
+hayro-syntax         = { workspace = true }
+indexmap             = { workspace = true }
+insta                = { workspace = true }
+jiff                 = { workspace = true }
+merman               = { workspace = true }
+nonempty-collections = { workspace = true }
+png                  = { workspace = true }
+proptest             = { workspace = true }
+rasm-typst           = { workspace = true }
+rayon                = { workspace = true }
+reqwest              = { workspace = true }
+rstest               = { workspace = true }
+serde                = { workspace = true }
+tempfile             = { workspace = true }
+thiserror            = { workspace = true }
+tokio                = { workspace = true }
+typst                = { workspace = true }
+typst-bundle         = { workspace = true }
+typst-kit            = { workspace = true, features = ["embedded-fonts"] }
+typst-layout         = { workspace = true }
+typst-pdf            = { workspace = true }
+typst-svg            = { workspace = true }
+validated            = { workspace = true }
+wiremock             = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

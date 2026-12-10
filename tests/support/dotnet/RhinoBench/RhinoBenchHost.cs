@@ -5,20 +5,9 @@ using System.Runtime.InteropServices;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.ConsoleArguments;
 using BenchmarkDotNet.ConsoleArguments.ListBenchmarks;
-using BenchmarkDotNet.Diagnosers;
-using BenchmarkDotNet.Engines;
-using BenchmarkDotNet.Exporters.Json;
 using BenchmarkDotNet.Filters;
-using BenchmarkDotNet.Jobs;
-using BenchmarkDotNet.Loggers;
-using BenchmarkDotNet.Reports;
-using BenchmarkDotNet.Running;
-using BenchmarkDotNet.Toolchains;
-using BenchmarkDotNet.Toolchains.InProcess;
-using BenchmarkDotNet.Toolchains.InProcess.Emit;
-using BenchmarkDotNet.Validators;
 using Microsoft.VisualStudio.Threading;
-using Perfolizer.Horology;
+using Rasm.Benchmarks.Harness;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rhino;
@@ -42,56 +31,16 @@ public static class RhinoBenchHost {
 
     // --- [TOOLCHAIN]
 
-    private const int DefaultMinIterationCount = 15;
-    private const int DefaultMaxIterationCount = 20;
-    private const int DefaultIterationMilliseconds = 250;
-
-    private static readonly Job s_defaultJob = Job.Default
-        .WithJitTieringMode(JitTieringMode.Force)
-        .WithWarmupCount(0)
-        .WithIterationTime(TimeInterval.FromMilliseconds(DefaultIterationMilliseconds))
-        .WithMinIterationCount(DefaultMinIterationCount)
-        .WithMaxIterationCount(DefaultMaxIterationCount)
-        .DontEnforcePowerPlan();
-
-    private static readonly FrozenDictionary<string, Job> s_jobs = Seq<(string Name, Job Job)>(
-            ("dry", Job.Dry),
-            ("short", Job.ShortRun),
-            ("medium", Job.MediumRun),
-            ("long", Job.LongRun),
-            ("verylong", Job.VeryLongRun))
-        .ToFrozenDictionary(static row => row.Name, static row => row.Job, StringComparer.OrdinalIgnoreCase);
-
-    public static IToolchain Toolchain { get; } = InProcessEmitToolchain.From(new InProcessEmitSettings { ExecuteOnSeparateThread = false });
-
-    public static IConfig CreateConfig(string[] args) =>
-        CreateConfig(ConfigParser.Parse(args, NullLogger.Instance, DefaultConfig.Instance) is (true, _, var parsed) ? parsed : null, Environment.CurrentDirectory);
-
-    internal static IConfig CreateConfig(CommandLineOptions? options, string launchDirectory) =>
-        ManualConfig.Create(DefaultConfig.Instance)
-            .WithArtifactsPath(ArtifactsPath(launchDirectory))
-            .WithOption(ConfigOptions.DontOverwriteResults, value: true)
-            .AddJob(SelectBaseJob(options).WithToolchain(Toolchain).AsDefault())
-            .AddDiagnoser(MemoryDiagnoser.Default)
-            .AddDiagnoser(ThreadingDiagnoser.Default)
-            .AddDiagnoser(ExceptionDiagnoser.Default)
-            .AddExporter(JsonExporter.Full)
-            .AddValidator(InProcessValidator.FailOnError)
-            .AddValidator(JitOptimizationsValidator.FailOnError)
-            .AddValidator(DeferredExecutionValidator.FailOnError)
-            .AddValidator(ReturnValueValidator.FailOnError) switch {
-                var config => RhinoBenchProcess.Mode is RhinoMode.Headless
-                    ? config.AddFilter(new SimpleFilter(static benchmark => !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))))
-                    : config,
-            };
-
-    private static string ArtifactsPath(string launchDirectory) =>
-        Environment.GetEnvironmentVariable("ARTIFACTS_DIR") is { Length: > 0 } artifacts
-            ? Path.Combine(Path.GetFullPath(artifacts, launchDirectory), "dotnet", "bench", AppDomain.CurrentDomain.FriendlyName)
-            : Path.Combine(AppContext.BaseDirectory, "bench");
-
-    private static Job SelectBaseJob(CommandLineOptions? options) =>
-        options is { BaseJob: { Length: > 0 } name } && s_jobs.TryGetValue(name, out Job? selected) ? selected : s_defaultJob;
+    internal static IConfig CreateConfig(CommandLineOptions? options, string launchDirectory) {
+        string artifactsPath = BenchmarkEntry.ResolveArtifactsPath(typeof(RhinoBenchProcess).Assembly, launchDirectory);
+        ManualConfig config = options is { BaseJob: { Length: > 0 } name } && !name.Equals("default", StringComparison.OrdinalIgnoreCase)
+            ? BenchmarkConfigs.RhinoMainThread(artifactsPath, BenchmarkEntry.ParseArguments(["--job", name]).Config?.GetJobs().Single()
+                ?? throw new InvalidOperationException($"Could not resolve benchmark job '{name}'."))
+            : BenchmarkConfigs.RhinoMainThread(artifactsPath);
+        return config.AddFilter(new SimpleFilter(static benchmark =>
+            (RhinoBenchProcess.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&
+            (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS"))));
+    }
 
     // --- [EFFECTS]
 
@@ -209,28 +158,19 @@ public static partial class RhinoBenchProcess {
     }
 
     private static async Task<int> RunBenchmarksAsync(string[] args, string launchDirectory) {
-        BenchmarkSwitcher switcher = BenchmarkSwitcher.FromAssembly(typeof(RhinoBenchProcess).Assembly);
-        (bool isSuccess, _, CommandLineOptions? options) = ConfigParser.Parse(args, NullLogger.Instance, DefaultConfig.Instance);
-        IConfig config = RhinoBenchHost.CreateConfig(options, launchDirectory);
-        if (!isSuccess) {
-            _ = await switcher.RunAsync(args, config, CancellationToken.None).ConfigureAwait(false);
-            return 1;
-        }
-        if (options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled }) {
-            _ = await switcher.RunAsync(args, config, CancellationToken.None).ConfigureAwait(false);
-            return 0;
-        }
+        (bool isSuccess, _, CommandLineOptions? options) = BenchmarkEntry.ParseArguments(args);
+        IConfig config = RhinoBenchHost.CreateConfig(isSuccess ? options : null, launchDirectory);
+        if (!isSuccess || options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled })
+            return await BenchmarkEntry.RunAsync(typeof(RhinoBenchProcess).Assembly, args, config, CancellationToken.None).ConfigureAwait(false);
 
         s_requested.Set();
         TimeSpan startup = Debugger.IsAttached ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2);
         await s_booted.WaitAsync(startup, CancellationToken.None).ConfigureAwait(false);
 
         FaultCollector failures = new();
-        Summary[] summaries = [];
+        int status;
         try {
-            summaries = [.. HasFilters(options)
-                ? await switcher.RunAsync(args, config, CancellationToken.None).ConfigureAwait(false)
-                : await switcher.RunAllAsync(config, args, CancellationToken.None).ConfigureAwait(false)];
+            status = await BenchmarkEntry.RunAsync(typeof(RhinoBenchProcess).Assembly, args, config, CancellationToken.None).ConfigureAwait(false);
             await failures.RunAsync(static () => RhinoBenchHost.CheckFaultsAsync("after benchmarks")).ConfigureAwait(false);
         } finally {
             await failures.RunAsync(static () => {
@@ -239,15 +179,8 @@ public static partial class RhinoBenchProcess {
             }).ConfigureAwait(false);
         }
         failures.ThrowIfFaulted();
-        return summaries.Length > 0 && summaries.All(static summary =>
-            !summary.HasCriticalValidationErrors && !summary.Reports.IsEmpty &&
-            summary.Reports.All(static report => report is { Success: true, ResultStatistics: not null }))
-            ? 0
-            : 1;
+        return status;
     }
-
-    private static bool HasFilters(CommandLineOptions? options) =>
-        options is not null && (options.Filters.Any() || options.AttributeNames.Any() || options.AllCategories.Any() || options.AnyCategories.Any() || options.AnyJobCategories.Any());
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool RunOnMainThread(Task<int> benchmarks, out IDisposable? lease) {

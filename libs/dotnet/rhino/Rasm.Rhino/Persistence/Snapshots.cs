@@ -12,28 +12,20 @@ namespace Rasm.Rhino.Persistence;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<string>(SkipIParsable = true)]
+[ValueObject<string>(SkipFactoryMethods = true)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-[ValidationError<Fault<RhinoReason>>]
 public sealed partial class SnapshotText {
-    public static Fin<SnapshotText> Validated(string value) => TryCreate(value, out SnapshotText? text, out Fault<RhinoReason>? fault) ? text : fault;
-
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        validationError = Quotable(value) ? null : Fault.Of(RhinoReason.Unqualified, value);
+    public static Fin<SnapshotText> Validated(string value) => Fault.Unless(Quotable(value), RhinoReason.Unqualified, value).Map(_ => new SnapshotText(value));
 
     internal static bool Quotable(string value) => value.Length > 0 && !value.AsSpan().ContainsAny('"', '\r', '\n');
 }
 
-[ValueObject<string>(SkipIParsable = true, EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
+[ValueObject<string>(SkipFactoryMethods = true, EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
-[ValidationError<Fault<RhinoReason>>]
 public sealed partial class SnapshotName {
-    public static Fin<SnapshotName> Validated(string value) => TryCreate(value, out SnapshotName? name, out Fault<RhinoReason>? fault) ? name : fault;
-
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        validationError = SnapshotText.Quotable(value) ? null : Fault.Of(RhinoReason.Unqualified, value);
+    public static Fin<SnapshotName> Validated(string value) => Fault.Unless(SnapshotText.Quotable(value), RhinoReason.Unqualified, value).Map(_ => new SnapshotName(value));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -56,39 +48,37 @@ public abstract partial record SnapshotChange {
     // --- [EXECUTION]
 
     public IO<Unit> Run(RhinoDoc doc) =>
-        from names in IO.lift(() => Conversions.Rows(doc.Snapshots.Names))
-        from script in IO.lift(Script(names))
+        from script in IO.lift(() => Script(Conversions.Rows(doc.Snapshots.Names)))
         from ran in Documents.RunScript(doc, script, echo: false, display: None)
         select ran;
 
     // --- [SCRIPTS]
 
     private Fin<string> Script(Seq<string> names) => Switch(names,
-        save: static Fin<string> (held, change) => $"""_-Snapshots _Save _Parameters=_All "{change.Name}" {(Holds(held, change.Name) ? "_Yes " : "")}_Enter""",
-        restore: static (held, change) => Expecting(held, [(change.Name, true)], $"""_-Snapshots _Restore "{change.Name}" _Enter _Enter"""),
-        delete: static (held, change) => Expecting(held, [(change.Name, true)], $"""_-Snapshots _Delete "{change.Name}" _Enter"""),
-        rename: static (held, change) => Expecting(held, [(change.Name, true), (change.NewName, false)], $"""_-Snapshots _Rename "{change.Name}" "{change.NewName}" _Enter"""),
-        import: static (_, change) => SnapshotText.Quotable(change.Path)
-            ? $"""_-Snapshots _Import "{change.Path}" _Enter"""
-            : Fault.Of(RhinoReason.Unreadable, change.Path),
-        userText: static (held, change) => Expecting(held, [(change.Name, true)], change.Value.Match(
+        save: static Fin<string> (held, change) => held.Exists(stored => change.Name == stored)
+            ? $"""_-Snapshots _Save _Parameters=_All "{change.Name}" _Yes _Enter"""
+            : $"""_-Snapshots _Save _Parameters=_All "{change.Name}" _Enter""",
+        restore: static (held, change) => Present(held, change.Name).Map(_ => $"""_-Snapshots _Restore "{change.Name}" _Enter _Enter"""),
+        delete: static (held, change) => Present(held, change.Name).Map(_ => $"""_-Snapshots _Delete "{change.Name}" _Enter"""),
+        rename: static (held, change) =>
+            (Present(held, change.Name), Fault.Unless(held.ForAll(stored => change.NewName != stored), RhinoReason.Taken, change.NewName))
+                .Apply((_, _) => $"""_-Snapshots _Rename "{change.Name}" "{change.NewName}" _Enter""").As(),
+        import: static (_, change) => Fault.Unless(SnapshotText.Quotable(change.Path), RhinoReason.Unreadable, change.Path)
+            .Map(_ => $"""_-Snapshots _Import "{change.Path}" _Enter"""),
+        userText: static (held, change) => Present(held, change.Name).Map(_ => change.Value.Match(
             Some: value => $"""_-Snapshots _UserText "{change.Name}" _Set "{change.Key}" "{value}" _Enter _Enter""",
             None: () => $"""_-Snapshots _UserText "{change.Name}" _Set "{change.Key}" _Enter _Enter _Enter""")));
 
-    private static Fin<string> Expecting(Seq<string> names, Seq<(SnapshotName Name, bool Present)> rows, string script) =>
-        rows.Traverse(row => Holds(names, row.Name) == row.Present ? Fin.Succ(unit)
-            : Fault.Of(row.Present ? RhinoReason.Missing : RhinoReason.Taken, row.Name)).As().Map(_ => script);
-
-    private static bool Holds(Seq<string> names, SnapshotName name) =>
-        names.Exists(stored => name == stored);
+    private static Fin<Unit> Present(Seq<string> names, SnapshotName name) =>
+        Fault.Unless(names.Exists(stored => name == stored), RhinoReason.Missing, name);
 }
 
 public sealed record SnapshotState(StateName Name) : NamedState(Snapshots.Table, Name) {
-    internal override IO<NamedWrite> Save(RhinoDoc doc) => Snapshots.Ran(doc, static held => new SnapshotChange.Save(held), Name);
+    internal override IO<NamedWrite> Save(RhinoDoc doc) => Snapshots.Ran(doc, SnapshotName.Validated(Name).Map(static SnapshotChange (held) => new SnapshotChange.Save(held)));
 }
 
 public sealed record SnapshotRestore(StateName Name) : NamedRestore(Snapshots.Table, Name) {
-    internal override IO<NamedWrite> Restore(RhinoDoc doc) => Snapshots.Ran(doc, static held => new SnapshotChange.Restore(held), Name);
+    internal override IO<NamedWrite> Restore(RhinoDoc doc) => Snapshots.Ran(doc, SnapshotName.Validated(Name).Map(static SnapshotChange (held) => new SnapshotChange.Restore(held)));
 }
 
 public sealed record SnapshotObject(RhinoDoc Doc, RhinoObject Object, Transform Transform);
@@ -108,27 +98,23 @@ public sealed record SnapshotRecord<TSubject, TState>(uint TypeCode, DictionaryC
         select written;
 
     internal IO<Unit> Restore(TSubject subject, BinaryArchiveReader archive) =>
-        from state in Decoded(archive)
-        from written in IO.lift(() => Write(subject, Placed(subject, state))).Flatten()
-        select written;
+        Placed(subject, Decoded(archive));
 
-    internal IO<bool> InAny(BinaryArchiveReader current, Seq<BinaryArchiveReader> stored) =>
+    internal IO<bool> InAny(BinaryArchiveReader current, SimpleArrayBinaryArchiveReader stored) =>
         from now in Decoded(current)
-        from held in stored.TraverseM(Stored).As()
+        from held in toSeq(Range(0, stored.Count)).TraverseM(index => Stored(stored.Get(index))).As()
         select held.Exists(state => state.Exists(value => EqualityComparer<TState>.Default.Equals(value, now)));
 
     internal IO<Option<SnapshotFrames<TSubject>>> Prepare(TSubject subject, BinaryArchiveReader start, BinaryArchiveReader stop) =>
-        Tween.Match(
-            Some: tween =>
-                from first in Decoded(start)
-                from last in Decoded(stop)
-                select Some(new SnapshotFrames<TSubject>(
-                    (frame, position) => IO.lift(() => Write(frame, Placed(frame, tween.Between(first, last, position)))).Flatten(),
-                    tween.Bounds.Map(bounds => bounds(subject, first, last)))),
-            None: static () => IO.pure(Option<SnapshotFrames<TSubject>>.None));
+        Tween.Traverse(tween =>
+            from first in Decoded(start)
+            from last in Decoded(stop)
+            select new SnapshotFrames<TSubject>(
+                (frame, position) => Placed(frame, IO.lift(() => tween.Between(first, last, position))),
+                tween.Bounds.Map(bounds => bounds(subject, first, last)))).As();
 
-    private TState Placed(TSubject subject, TState state) =>
-        Transformed.Map(place => place(subject, state)).IfNone(state);
+    private IO<Unit> Placed(TSubject subject, IO<TState> source) =>
+        source.Bind(state => Write(subject, Transformed.Fold(state, (held, place) => place(subject, held))));
 
     private IO<TState> Decoded(BinaryArchiveReader archive) =>
         Stored(archive).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, Codec.Name))));
@@ -172,36 +158,32 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
 
     public override bool SupportsDocument() => definition.Document.IsSome;
 
-    public override bool SaveDocument(RhinoDoc doc, BinaryArchiveWriter archive) => Succeeded(definition.Document.Map(state => state.Save(doc, archive)));
+    public override bool SaveDocument(RhinoDoc doc, BinaryArchiveWriter archive) => Succeeded(definition.Document, doc, (state, subject) => state.Save(subject, archive));
 
-    public override bool RestoreDocument(RhinoDoc doc, BinaryArchiveReader archive) => Succeeded(definition.Document.Map(state => state.Restore(doc, archive)));
+    public override bool RestoreDocument(RhinoDoc doc, BinaryArchiveReader archive) => Succeeded(definition.Document, doc, (state, subject) => state.Restore(subject, archive));
 
-    public override void SnapshotRestored(RhinoDoc doc) => Session.Run(definition.Restored.Map(restored => IO.lift(() => restored(doc)).Flatten()).IfNone(IO.pure(unit)));
+    public override void SnapshotRestored(RhinoDoc doc) => Session.Run(definition.Restored.Traverse(restored => IO.lift(() => restored(doc)).Flatten()).As());
 
     public override bool IsCurrentModelStateInAnySnapshot(RhinoDoc doc, BinaryArchiveReader archive, SimpleArrayBinaryArchiveReader archive_array, TextLog? text_log = null) =>
-        Session.Run(definition.Document.Map(state => state.InAny(archive, Stored(archive_array))).IfNone(IO.pure(value: true)), failed: false);
+        Session.Run(definition.Document.Map(state => state.InAny(archive, archive_array)).IfNone(IO.pure(value: true)), failed: false);
 
     // --- [OBJECTS]
 
     public override bool SupportsObjects() => definition.Objects.IsSome;
 
     public override bool SupportsObject(RhinoObject doc_object) =>
-        Session.Run(definition.Objects.Map(objects => IO.lift(() => objects.Supports(doc_object))).IfNone(IO.pure(value: false)), failed: false);
+        Session.Run(IO.lift(() => definition.Objects.Exists(objects => objects.Supports(doc_object))), failed: false);
 
-    public override bool SaveObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveWriter archive) {
-        SnapshotObject subject = new(doc, doc_object, transform);
-        return Succeeded(definition.Objects.Map(objects => objects.Record.Save(subject, archive)));
-    }
+    public override bool SaveObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveWriter archive) =>
+        Succeeded(definition.Objects, new SnapshotObject(doc, doc_object, transform), (objects, subject) => objects.Record.Save(subject, archive));
 
-    public override bool RestoreObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive) {
-        SnapshotObject subject = new(doc, doc_object, transform);
-        return Succeeded(definition.Objects.Map(objects => objects.Record.Restore(subject, archive)));
-    }
+    public override bool RestoreObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive) =>
+        Succeeded(definition.Objects, new SnapshotObject(doc, doc_object, transform), (objects, subject) => objects.Record.Restore(subject, archive));
 
     public override bool ObjectTransformNotification(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive) => SupportsObject(doc_object);
 
     public override bool IsCurrentModelStateInAnySnapshot(RhinoDoc doc, RhinoObject doc_object, BinaryArchiveReader archive, SimpleArrayBinaryArchiveReader archive_array, TextLog? text_log = null) =>
-        Session.Run(definition.Objects.Map(objects => objects.Record.InAny(archive, Stored(archive_array))).IfNone(IO.pure(value: true)), failed: false);
+        Session.Run(definition.Objects.Map(objects => objects.Record.InAny(archive, archive_array)).IfNone(IO.pure(value: true)), failed: false);
 
     // --- [ANIMATION]
 
@@ -211,28 +193,24 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
     public override void AnimationStart(RhinoDoc doc, int iFrames) { }
 
     public override bool PrepareForDocumentAnimation(RhinoDoc doc, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) =>
-        Succeeded(definition.Document.Map(state => state.Prepare(doc, archive_start, archive_stop).Bind(frames => writeIO(_documentFrames, frames))));
+        Succeeded(definition.Document, doc, (state, subject) => state.Prepare(subject, archive_start, archive_stop).Bind(frames => writeIO(_documentFrames, frames)));
 
     public override void ExtendBoundingBoxForDocumentAnimation(RhinoDoc doc, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop, ref BoundingBox bbox) =>
-        bbox = Extended(bbox, _documentFrames.Value.Bind(static frames => frames.Extent));
+        bbox = _documentFrames.Value.Bind(static frames => frames.Extent).Fold(bbox, BoundingBox.Union);
 
     public override bool AnimateDocument(RhinoDoc doc, double dPos, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) =>
-        Succeeded(_documentFrames.Value.Map(frames => frames.Animate(doc, dPos)));
+        Succeeded(_documentFrames.Value, doc, (frames, subject) => frames.Animate(subject, dPos));
 
-    public override bool PrepareForObjectAnimation(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) {
-        SnapshotObject subject = new(doc, doc_object, transform);
-        return Succeeded(definition.Objects.Map(objects => objects.Record.Prepare(subject, archive_start, archive_stop)
-            .Bind(frames => IO.lift(() => _objectFrames.SwapKey(doc_object.Id, _ => frames)))));
-    }
+    public override bool PrepareForObjectAnimation(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) =>
+        Succeeded(definition.Objects, new SnapshotObject(doc, doc_object, transform), (objects, subject) => objects.Record.Prepare(subject, archive_start, archive_stop)
+            .Bind(frames => IO.lift(() => _objectFrames.SwapKey(subject.Object.Id, _ => frames))));
 
     public override void ExtendBoundingBoxForObjectAnimation(
         RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop, ref BoundingBox bbox) =>
-        bbox = Extended(bbox, _objectFrames.Find(doc_object.Id).Bind(static frames => frames.Extent));
+        bbox = _objectFrames.Find(doc_object.Id).Bind(static frames => frames.Extent).Fold(bbox, BoundingBox.Union);
 
-    public override bool AnimateObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, double dPos, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) {
-        SnapshotObject subject = new(doc, doc_object, transform);
-        return Succeeded(_objectFrames.Find(doc_object.Id).Map(frames => frames.Animate(subject, dPos)));
-    }
+    public override bool AnimateObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, double dPos, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) =>
+        Succeeded(_objectFrames.Find(doc_object.Id), new SnapshotObject(doc, doc_object, transform), (frames, subject) => frames.Animate(subject, dPos));
 
     public override bool AnimationStop(RhinoDoc doc) =>
         Session.Run(
@@ -241,14 +219,8 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
             select true,
             failed: false);
 
-    private static bool Succeeded<T>(Option<IO<T>> effect, [CallerMemberName] string member = "") =>
-        Session.Run(effect.Map(static held => held.Map(static _ => true)).IfNone(IO.pure(value: false)), failed: false, member);
-
-    private static BoundingBox Extended(BoundingBox box, Option<BoundingBox> extent) =>
-        extent.Map(added => BoundingBox.Union(box, added)).IfNone(box);
-
-    private static Seq<BinaryArchiveReader> Stored(SimpleArrayBinaryArchiveReader stored) =>
-        toSeq(Range(0, stored.Count)).Map(stored.Get).Strict();
+    private static bool Succeeded<THeld, TSubject, T>(Option<THeld> held, TSubject subject, Func<THeld, TSubject, IO<T>> effect, [CallerMemberName] string member = "") =>
+        Session.Run(held.Traverse(present => effect(present, subject)).As().Map(static ran => ran.IsSome), failed: false, member);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -257,20 +229,19 @@ public static class Snapshots {
     public static NamedTable Table { get; } = new(nameof(Snapshots), StringComparer.OrdinalIgnoreCase) {
         Batches = false,
         Entries = Listed,
-        Rename = static (doc, entry, name) =>
-            IO.lift(() => (SnapshotName.Validated(entry.Name), SnapshotName.Validated(name)).Apply(static (current, renamed) => new SnapshotChange.Rename(current, renamed)).As())
-                .Bind(rename => rename.Run(doc)).Map(static _ => NamedWrite.Undoable),
-        Delete = static (doc, entry) => Ran(doc, static held => new SnapshotChange.Delete(held), entry.Name),
+        Rename = static (doc, entry, name) => Ran(doc, (SnapshotName.Validated(entry.Name), SnapshotName.Validated(name))
+            .Apply(static SnapshotChange (current, renamed) => new SnapshotChange.Rename(current, renamed)).As()),
+        Delete = static (doc, entry) => Ran(doc, SnapshotName.Validated(entry.Name).Map(static SnapshotChange (held) => new SnapshotChange.Delete(held))),
         Hold = static (doc, _) =>
-            from name in IO.lift(static () => SnapshotName.Validated(Guid.NewGuid().ToString("D")))
+            from name in IO.lift(static () => SnapshotName.Validated(Guid.NewGuid().ToString()))
             from saved in new SnapshotChange.Save(name).Run(doc)
             select new NamedWrite(new SnapshotChange.Restore(name).Run(doc), new SnapshotChange.Delete(name).Run(doc)),
-        Import = Some(NamedTable.Whole(static (doc, path) => new SnapshotChange.Import(path).Run(doc).Map(static _ => NamedWrite.Undoable))),
+        Import = Some(NamedTable.Whole(static (doc, path) => Ran(doc, new SnapshotChange.Import(path)))),
     };
 
     private static IO<Seq<NamedEntry>> Listed(RhinoDoc doc) =>
         IO.lift(() => Conversions.Rows(doc.Snapshots.Names).Map(static name => new NamedEntry(Table, name, None)).Strict());
 
-    internal static IO<NamedWrite> Ran(RhinoDoc doc, Func<SnapshotName, SnapshotChange> change, string name) =>
-        IO.lift(() => SnapshotName.Validated(name)).Bind(held => change(held).Run(doc)).Map(static _ => NamedWrite.Undoable);
+    internal static IO<NamedWrite> Ran(RhinoDoc doc, Fin<SnapshotChange> change) =>
+        IO.lift(change).Bind(held => held.Run(doc)).Map(static _ => NamedWrite.Undoable);
 }

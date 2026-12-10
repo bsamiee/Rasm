@@ -5,7 +5,22 @@ name            = "rasm-extension-tests"
 version         = "0.1.0"
 requires-python = "==3.13.*"
 
-dependencies = ["expression", "rasm-extension", "rasm-records"]
+dependencies = [
+    "coloraide",
+    "colour-science",
+    "expression",
+    "msgspec",
+    "numpy",
+    "opencolorio",
+    "openimageio",
+    "pytest",
+    "rasm-blender-host",
+    "rasm-extension",
+    "rasm-imaging",
+    "rasm-records",
+    "rasm-rendering",
+    "rasm-testing[arrays,ocio]",
+]
 
 # --- [RUFF] -----------------------------------------------------------------------------
 

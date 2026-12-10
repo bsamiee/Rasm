@@ -6,15 +6,14 @@ import bpy
 from expression import NOTHING, Ok, Some
 from mathutils import Vector
 import numpy as np
-import OpenImageIO
 import PyOpenColorIO
 import pytest
-from rasm_blender_testing.plugin import Registered
 
-from rasm_extension.data import aspect, Change, Handle, Handler, hit, holder, IdName, instances, meshed, normalized, Refusal, retained, Tag, Update
-from rasm_imaging import emitted, Subimage
+from rasm.blender_host.bench.devices import configure_cycles_cpu
+from rasm.blender_host.plugin import Registered
+from rasm.testing import refused, settled
+from rasm_extension.data import aspect, Change, Handle, Handler, hit, holder, IdName, instances, meshed, normalized, Refusal, retained, Tag, Update, written
 from rasm_records import Reason
-from rasm_testing import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -32,9 +31,8 @@ def _cube_object(scene: bpy.types.Scene, name: str = "UnitCube") -> bpy.types.Ob
 
 def _abort_in_meshed(cube: bpy.types.Object, depsgraph: bpy.types.Depsgraph, captured: list[bpy.types.Mesh]) -> None:
     with meshed(cube, depsgraph) as held:
-        mesh = settled(held)
-        captured.append(mesh)
-        assert len(mesh.vertices) == 8
+        captured.append(settled(held))
+        assert len(captured[0].vertices) == 8
         raise RuntimeError("abort inside meshed")
 
 
@@ -46,8 +44,6 @@ def test_handle_survives_undo_and_resolves_embedded_node_trees(scene: bpy.types.
     tree_handle = Handle.of(mat.node_tree)
     cube_handle = Handle.of(cube)
 
-    assert tree_handle.embedded is True
-    assert tree_handle.uid == mat.session_uid
     assert holder(mat.node_tree) == Some(mat)
     assert settled(tree_handle.resolve()) == mat.node_tree
 
@@ -57,7 +53,6 @@ def test_handle_survives_undo_and_resolves_embedded_node_trees(scene: bpy.types.
     assert bpy.ops.ed.undo() == {"FINISHED"}
 
     resolved_cube = settled(cube_handle.resolve())
-    assert resolved_cube.name == "UnitCube"
     assert resolved_cube.location.x == pytest.approx(0.0)
     resolved_tree = settled(tree_handle.resolve())
     assert resolved_tree.id_data == bpy.data.materials["ProbeMat"].node_tree
@@ -85,8 +80,7 @@ def test_idname_distinguishes_local_and_linked_blocks(tmp_path: Path) -> None:
 
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
     fresh_local = bpy.data.worlds.new("SharedName")
-    with bpy.data.libraries.load(str(blend), link=True) as (_src, dst):
-        dst.worlds = ["SharedName"]
+    assert bpy.ops.wm.link(directory=f"{blend}/World/", filename="SharedName") == {"FINISHED"}
     linked = bpy.data.worlds["SharedName", str(blend)]
 
     assert IdName.of(fresh_local).resolve(bpy.types.World) == Some(fresh_local)
@@ -113,10 +107,8 @@ def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(reg
 
     copied = instances(depsgraph)
     cube_instances = tuple(item for item in copied if item.source == cube)
-    assert len(cube_instances) == 1
-    assert cube_instances[0].matrix[0][3] == pytest.approx(3.0)
-    assert cube_instances[0].matrix[1][3] == pytest.approx(-2.0)
-    assert cube_instances[0].matrix[2][3] == pytest.approx(5.0)
+    (instance,) = cube_instances
+    assert tuple(row[3] for row in instance.matrix[:3]) == pytest.approx((3.0, -2.0, 5.0))
 
     ray_hit = settled(hit(cube, depsgraph, Vector((0.0, 0.0, 5.0)), 10.0, Some(Vector((0.0, 0.0, -1.0)))))
     assert ray_hit.is_some()
@@ -139,16 +131,14 @@ def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(reg
     registered((Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=_capture),))
     cube.location.z = 9.0
     depsgraph.update()
-    assert seen_updates
     assert any(Change.TRANSFORM in entry.changes for entry in seen_updates)
 
 
-def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_path: Path) -> None:
+def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_path: Path, ocio_config: PyOpenColorIO.Config, camera_scene: bpy.types.Scene) -> None:
     """`normalized` flips bottom-first Blender buffers to top-first, linearizes sRGB without leaking scenes, preserves `is_data` images, and unconditionally refuses `MULTILAYER` images with `UNMET`."""
-    config = PyOpenColorIO.GetCurrentConfig()
-
     data_img = bpy.data.images.new("DataProbe", width=3, height=2, alpha=True, float_buffer=True)
-    data_img.colorspace_settings.name = "Non-Color"
+    assert data_img.colorspace_settings is not None
+    settled(written(data_img.colorspace_settings, ("name",), "Non-Color"))
     bottom_first = np.array(
         [[[0.05, 0.15, 0.25, 0.25], [0.35, 0.45, 0.55, 0.75], [0.65, 0.75, 0.85, 1.00]], [[0.10, 0.20, 0.30, 0.50], [0.40, 0.50, 0.60, 0.50], [0.70, 0.80, 0.90, 1.00]]], dtype=np.float32
     )
@@ -156,21 +146,19 @@ def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_
     data_img.display_aspect = (2.0, 1.0)
     assert settled(aspect(data_img)) == pytest.approx(3.0)
 
-    data_out = settled(normalized(data_img, config))
+    data_out = settled(normalized(data_img, ocio_config))
     assert data_out.colorspace == "Non-Color"
-    np.testing.assert_allclose(data_out.pixels[0], bottom_first[1], atol=1e-6)
-    np.testing.assert_allclose(data_out.pixels[1], bottom_first[0], atol=1e-6)
+    np.testing.assert_allclose(data_out.pixels, bottom_first[::-1], atol=1e-6)
 
-    refused(Tag(space=Some("NoSuchColorSpaceXYZ")).members(Some(config)), Reason.ABSENT)
+    refused(Tag(space=Some("NoSuchColorSpaceXYZ")).members(Some(ocio_config)), Reason.ABSENT)
     settled(Tag(alpha=Some("PREMUL"), view_as_render=Some(True)).applied(data_img))
-    assert data_img.alpha_mode == "PREMUL"
-    assert data_img.use_view_as_render is True
+    assert (data_img.alpha_mode, data_img.use_view_as_render) == ("PREMUL", True)
 
     byte_img = bpy.data.images.new("ByteProbe", width=2, height=1, alpha=True, float_buffer=False)
     byte_img.alpha_mode = "STRAIGHT"
     byte_img.pixels.foreach_set(np.array([0.5, 0.25, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0], dtype=np.float32))
     scenes_before = len(bpy.data.scenes)
-    linearized = settled(normalized(byte_img, config))
+    linearized = settled(normalized(byte_img, ocio_config))
     assert len(bpy.data.scenes) == scenes_before
     assert linearized.pixels.shape == (1, 2, 4)
     assert np.all(np.isfinite(linearized.pixels))
@@ -178,9 +166,13 @@ def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_
     assert linearized.pixels[0, 1, 3] == pytest.approx(0.0, abs=1e-4)
 
     multi_path = tmp_path / "layered.exr"
-    spec = OpenImageIO.ImageSpec(2, 2, 4, OpenImageIO.FLOAT)
-    spec.channelnames = ("ViewLayer.Combined.R", "ViewLayer.Combined.G", "ViewLayer.Combined.B", "ViewLayer.Combined.A")
-    settled(emitted(multi_path, lambda _out: (Subimage(spec=spec, attributes=(), pixels=lambda: Ok(np.ones((2, 2, 4), dtype=np.float32))),)))
+    configure_cycles_cpu(camera_scene, resolution=(8, 8))
+    camera_scene.view_layers[0].use_pass_z = True
+    settled(written(camera_scene.render.image_settings, ("media_type",), "MULTI_LAYER_IMAGE"))
+    settled(written(camera_scene.render.image_settings, ("file_format",), "OPEN_EXR_MULTILAYER"))
+    camera_scene.render.filepath = str(multi_path)
+    assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
     multi_img = bpy.data.images.load(str(multi_path))
-    assert multi_img.type == "MULTILAYER"
-    refused(normalized(multi_img, config), Reason.UNMET)
+    size = tuple(multi_img.size)
+    assert multi_img.type == "MULTILAYER", size
+    refused(normalized(multi_img, ocio_config), Reason.UNMET)

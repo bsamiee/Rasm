@@ -3,13 +3,17 @@
     "private": true,
     "description": "@rasm/indesign suites over do script bodies against a host double, and shortcut sets",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/extendscript": "workspace:*",
         "@rasm/indesign": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "indesign-uxp-types": "catalog:",

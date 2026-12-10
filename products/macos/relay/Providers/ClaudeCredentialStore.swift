@@ -1,11 +1,11 @@
-import CasePaths
-import CryptoKit
-import Encoding
-import Errors
-import Files
-import Foundation
-import Subprocess
-import System
+internal import CasePaths
+internal import CryptoKit
+internal import Encoding
+internal import Errors
+internal import Files
+internal import Foundation
+internal import Subprocess
+internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -137,18 +137,22 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         let file = existingConfigFile
         try file.deletingLastPathComponent().createDirectory()
         try await Self.runLocked([Lockfile(file.appendingPathExtension("lock"))]) { () async throws(AccountError) in
-            let fields = try Self.read(file)?.fields ?? [:]
-            let mode = try Result { try file.ifPresent { () throws(Errno) in try FilePath(file.path(percentEncoded: false)).stat().permissions } }
-                .mapError { error in AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError)) }
-                .get()
-            try await JSONEncoder()
-                .encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true)), subject: file.lastPathComponent)
-                .write(to: file, permissions: mode ?? .ownerReadWrite)
+            do {
+                let fields = try Self.read(file)?.fields ?? [:]
+                let mode = try file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions }
+                try await JSONEncoder()
+                    .encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true)), subject: file.lastPathComponent)
+                    .write(to: file, permissions: mode ?? .ownerReadWrite)
+            } catch let error as AccountError {
+                throw error
+            } catch {
+                throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError))
+            }
         }
     }
 
     private var existingConfigFile: URL {
-        if case .success(let stat) = Result(catching: { () throws(Errno) in try FilePath(directoryConfigFile.path(percentEncoded: false)).stat() }), stat.type == .regular,
+        if case .success(let stat) = Result(catching: { () throws(Errno) in try directoryConfigFile.filePath.stat() }), stat.type == .regular,
             stat.size > 0 || (!stat.permissions.isDisjoint(with: [.ownerWrite, .groupWrite, .otherWrite]) && !FileManager.default.fileExists(atPath: configFile.path(percentEncoded: false)))
         {
             directoryConfigFile
@@ -208,13 +212,15 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }
             .map { directory throws(AccountError) in
                 try directory.createDirectory()
-                let canonical = try Result { try directory.canonical() }
-                    .mapError { error in AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError)) }
-                    .get()
-                return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
-                    Lockfile(url, stale: .seconds(60), update: .seconds(5))
+                do throws(Errno) {
+                    let canonical = try directory.canonical()
+                    return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
+                        Lockfile(url, stale: .seconds(60), update: .seconds(5))
+                    }
+                        + [Lockfile(storageWriteLockfile(in: directory), stale: .seconds(15))]
+                } catch {
+                    throw AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError))
                 }
-                    + [Lockfile(storageWriteLockfile(in: directory), stale: .seconds(15))]
             }
         return try await runLocked(lockfiles.flatMap(\.self), body)
     }
@@ -223,11 +229,12 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         _ lockfiles: [Lockfile],
         _ body: @escaping @Sendable () async throws(AccountError) -> Value,
     ) async throws(AccountError) -> Value {
-        let (outcome, released) = try await Result { () async throws(AggregateError<FileError>) in
-            try await Lockfile.withLocks(lockfiles, within: .seconds(10), body)
+        let (outcome, released): (Result<Value, AccountError>, AggregateError<FileError>?)
+        do throws(AggregateError<FileError>) {
+            (outcome, released) = try await Lockfile.withLocks(lockfiles, within: .seconds(10), body)
+        } catch {
+            throw AccountError(lockErrors: error)
         }
-        .mapError(AccountError.init(lockErrors:))
-        .get()
         return switch (outcome, released) {
             case (.success(let value), .none): value
             case (.success, .some(let errors)): throw AccountError(lockErrors: errors)

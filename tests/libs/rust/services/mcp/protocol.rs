@@ -1,7 +1,6 @@
 use core::assert_matches;
 use core::num::NonZero;
 use core::time::Duration;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use rasm_mcp::{Hub, HubService, Progress, Routers, Server, Settings};
@@ -137,6 +136,8 @@ async fn cancelled_destructive_call_runs_until_it_returns() -> Result<(), Failur
     reached(&app.entered).await?;
     client.send(json!({ "method": "notifications/cancelled", "params": { "requestId": 7 } })).await?;
     reached(&app.cancelled).await?;
+    client.silent().await;
+    assert_eq!(app.cancelled.available_permits(), 0, "the destructive call has not exited while its gate is closed");
     app.kept.add_permits(1);
     reached(&app.cancelled).await?;
     Ok(())
@@ -211,25 +212,14 @@ async fn pagination_cursors_walk_every_tool_in_sorted_order_without_duplicates_o
     })
     .await?;
     let mut client = Client::opened(&hub).await?;
-    let mut cursor: Option<String> = None;
-    let mut collected = Vec::new();
-    let mut request_id = 1_u64;
-    loop {
-        let params = cursor.as_ref().map_or_else(|| json!({}), |tok| json!({ "cursor": tok }));
+    let mut cursor = Value::Null;
+    for (request_id, (expected, next)) in (1_u64..).zip([(["alpha", "beta"], json!("beta")), (["delta", "epsilon"], json!("epsilon")), (["gamma", "noisy_progress"], Value::Null)]) {
+        let params = cursor.as_str().map_or_else(|| json!({}), |token| json!({ "cursor": token }));
         let page = client.asked(request_id, "tools/list", params).await?;
-        request_id += 1;
-        let items = page["result"]["tools"].as_array().ok_or(Failure::Missing("tools array"))?;
-        assert!(items.len() <= 2, "page size capped at 2");
-        for item in items {
-            collected.push(item["name"].as_str().ok_or(Failure::Missing("tool name"))?.to_owned());
-        }
-        cursor = page["result"]["nextCursor"].as_str().map(str::to_owned);
-        if cursor.is_none() {
-            break;
-        }
+        let names = page["result"]["tools"].as_array().ok_or(Failure::Missing("tools array"))?.iter().map(|item| item["name"].as_str()).collect::<Vec<_>>();
+        assert_eq!(names, expected.map(Some), "each page contains the expected tool names exactly once");
+        assert_eq!(page["result"]["nextCursor"], next, "the continuation belongs to the last returned tool until the final page");
+        cursor = page["result"]["nextCursor"].clone();
     }
-    let expected = vec!["alpha", "beta", "delta", "epsilon", "gamma", "noisy_progress"];
-    assert_eq!(collected, expected, "cursor pagination visits every tool sorted once");
-    assert_eq!(collected.iter().collect::<BTreeSet<_>>().len(), expected.len(), "no duplicates across pages");
     Ok(())
 }

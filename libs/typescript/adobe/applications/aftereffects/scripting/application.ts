@@ -35,7 +35,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/s
                 base: 1,
                 key: Identified,
                 by: { id: (project, id) => project.itemByID(id) },
-                is: Schema.is(Identified.check(Schema.makeFilter((item) => item instanceof CompItem || item instanceof FolderItem || item instanceof FootageItem)))<object>,
+                is: Schema.is(HostObject(Identified.fields, (item): item is object => item instanceof CompItem || item instanceof FolderItem || item instanceof FootageItem))<object>,
                 owner: () => app.project,
             }),
             layer: Containment.kind({

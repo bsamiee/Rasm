@@ -11,13 +11,13 @@ extension OverlayController {
         inventory: CommandInventory<ID>,
         recent: [ID] = [],
         placeholder: LocalizedStringResource? = nil,
+        maxWidth: CGFloat = 560,
         maxHeight: CGFloat = 360,
     ) async throws(CancellationError) -> Command<ID>? {
         let descriptor = OverlayDescriptor<Command<ID>>(
             lane: .commandPalette,
-            layout: OverlayLayout(placement: .top, maxWidth: 560, maxHeight: maxHeight + 80),
+            layout: OverlayLayout(placement: .top, maxWidth: maxWidth),
             interaction: .modal(),
-            requiresTwoStageEscape: true,
             transition: .scaleFade(scale: 0.96, anchor: .top),
         )
         let outcome = try await presentValue(descriptor) { handle in
@@ -29,7 +29,6 @@ extension OverlayController {
                 onSelect: { command in handle.complete(command) },
                 onDismiss: { handle.dismiss() },
             )
-            .padding(.top, 48)
         }
         return outcome.value
     }
@@ -48,6 +47,7 @@ public struct CommandPaletteView<ID: Hashable & Sendable>: View {
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
     @State private var query = ""
+    @State private var highlightedID: ID?
     @State private var selectionModel = SelectionModel<ID>(allowsMultipleSelection: false, allowsEmptySelection: false)
     @FocusState private var searchFocused: Bool
 
@@ -69,18 +69,18 @@ public struct CommandPaletteView<ID: Hashable & Sendable>: View {
 
     public var body: some View {
         let matches = inventory.results(query: query, recent: recent, locale: locale)
+        let eligible = matches.filter(\.isEnabled)
 
         PanelSections(showsResults: true) {
-            searchField
+            searchField(eligible: eligible)
         } results: {
             SelectableList(
                 matches,
                 selectionModel: selectionModel,
                 isSelectable: \.isEnabled,
-                scrollStyle: .fitted(maxHeight: maxHeight),
-                onActivate: { command in
-                    if command.isEnabled { onSelect(command) }
-                },
+                maxFittedHeight: maxHeight,
+                highlightedID: $highlightedID,
+                onActivate: onSelect,
             ) { command, isSelected, isHighlighted in
                 CollectionRow(
                     Text(command.title),
@@ -92,7 +92,7 @@ public struct CommandPaletteView<ID: Hashable & Sendable>: View {
                     if let systemImage = command.systemImage {
                         Image(systemName: systemImage)
                             .foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary)
-                            .frame(width: 18)
+                            .frame(minWidth: theme.spacing.lg)
                             .accessibilityHidden(true)
                     }
                 } trailing: {
@@ -107,39 +107,58 @@ public struct CommandPaletteView<ID: Hashable & Sendable>: View {
                     }
                 }
             }
-            .frame(maxHeight: maxHeight)
             .surface(.panel, in: theme.radii.concentricShape(tier: .panel))
         }
-        .onKeyPress(.escape) {
-            if query.isEmpty {
-                onDismiss()
+        .onExitCommand(perform: dismissOrClear)
+        .onChange(of: query) { highlightedID = eligible.first?.id }
+        .onChange(of: highlightedID, initial: true) { _, id in
+            if let id {
+                selectionModel.replaceSelection(with: [id])
             } else {
-                query = ""
+                selectionModel.reconcile(validIDs: [])
             }
-            return .handled
         }
         .onAppear { searchFocused = true }
+        .padding(.top, theme.spacing.xxl)
+        .trackFocusModality()
     }
 
-    private var searchField: some View {
+    private func searchField(eligible: [Command<ID>]) -> some View {
         HStack(spacing: theme.spacing.sm) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(theme.colors.secondary)
                 .accessibilityHidden(true)
-            TextField(String(localized: placeholder), text: $query)
+            TextField(placeholder, text: $query)
                 .textFieldStyle(.plain)
                 .font(theme.typography.title3)
                 .focused($searchFocused)
-            if !query.isEmpty {
-                Button(LocalizedStringResource("Clear search", bundle: .module), systemImage: "xmark.circle.fill") {
-                    query = ""
+                .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                    guard press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]),
+                        let next = selectionModel.moveListFocus(press.key == .upArrow ? .up : .down, in: eligible.map(\.id), current: highlightedID)
+                    else { return .ignored }
+                    highlightedID = next
+                    return .handled
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
+                .onKeyPress(.escape) {
+                    dismissOrClear()
+                    return .handled
+                }
+                .onSubmit {
+                    let command = eligible.first { candidate in candidate.id == highlightedID } ?? eligible.first
+                    if let command { onSelect(command) }
+                }
+            if !query.isEmpty {
+                FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) { query = "" }
             }
         }
-        .padding(.horizontal, theme.spacing.md)
-        .padding(.vertical, theme.spacing.sm)
-        .surface(.field(isFocused: searchFocused), in: theme.radii.concentricShape(tier: .panel))
+        .modifier(FieldChromeModifier(chrome: .glass, isFocused: searchFocused))
+    }
+
+    private func dismissOrClear() {
+        if query.isEmpty {
+            onDismiss()
+        } else {
+            query = ""
+        }
     }
 }

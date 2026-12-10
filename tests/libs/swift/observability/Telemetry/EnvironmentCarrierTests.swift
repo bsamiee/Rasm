@@ -1,8 +1,8 @@
-import CustomDump
-import InMemoryTracing
-import Instrumentation
-import Telemetry
-import Testing
+internal import CustomDump
+internal import InMemoryTracing
+internal import Instrumentation
+internal import Telemetry
+internal import Testing
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

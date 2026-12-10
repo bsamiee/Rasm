@@ -1,0 +1,21 @@
+{
+    "name": "@rasm/test-automation-tools",
+    "private": true,
+    "description": "@rasm/automation-tools suites for handle state, interface reconciliation and tool handlers",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/automation-tools": "workspace:*",
+        "@rasm/darwin": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
+        "@rasm/mcp": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

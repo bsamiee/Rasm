@@ -46,17 +46,16 @@ internal sealed partial class FilmicLook {
 
     private readonly Option<string> _resource;
 
-    public Option<Lut1D> Curve => _resource.Map(FormationTables.Curve);
+    public Option<Lut1D> Curve => _resource.Map(static resource => FormationTables.Only<ColorTransform.ChannelCurve>(resource, LutFormat.Spi1d).Table);
 }
 
 [SmartEnum]
 internal sealed partial class AgXBase {
-    private static readonly DynamicRange s_rec2100HlgRange = new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance);
-
     public static readonly AgXBase Rec1886 = new("AgX_Base_sRGB.cube", new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Rec1886));
     public static readonly AgXBase DisplayP3 = new("AgX_Base_P3.cube", new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Rec1886));
     public static readonly AgXBase Rec2020 = new("AgX_Base_Rec2020.cube", new ColorEncoding(Gamut.Rec2020, Transfer.Gamma.Rec1886));
-    public static readonly AgXBase Rec2100Hlg = new("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(Gamut.Rec2020, Transfer.Hlg.Of(s_rec2100HlgRange).ThrowIfFail()));
+    public static readonly AgXBase Rec2100Hlg = new("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(
+        Gamut.Rec2020, Transfer.Hlg.Of(new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance)).ThrowIfFail()));
 
     private readonly string _resource;
 
@@ -112,142 +111,117 @@ internal sealed record CurveControls(float PreserveHue, float Purity, Option<Gam
 [JsonDerivedType(typeof(Hable), nameof(Hable))]
 [JsonDerivedType(typeof(PbrNeutral), nameof(PbrNeutral))]
 internal abstract partial record ToneMapping {
-    public abstract Fin<ViewTransform> Transform(PassContext context, Display display);
+    public Fin<ViewTransform> Transform(PassContext context, Display display) =>
+        Switch<(Gamut Working, Display Display), Fin<ViewTransform>>(
+            (context.Working, display),
+            agXView: static (state, view) =>
+                ViewTransform.AgX(FormationTables.AgXLog, view.Look.ToSeq().Bind(static look => look.Steps), state.Display.AgX.Table, state.Display.AgX.Signal),
+            agXFalseColor: static (_, view) => ViewTransform.FalseColor(
+                FormationTables.AgXLog, view.Look.ToSeq().Bind(static look => look.Steps), AgXBase.Rec2020.Table,
+                FormationTables.Only<ColorTransform.ChannelCurve>("AgX_False_Color.spi1d", LutFormat.Spi1d).Table),
+            acesOutput: static (state, _) => ViewTransform.Aces(state.Display.Device),
+            filmicView: static (_, view) => ViewTransform.Filmic(FormationTables.Only<ColorTransform.Cube>("filmic_desat_33.cube", LutFormat.Cube).Lattice, view.Look.Curve),
+            filmPrint: static (_, print) => print.Stock.Developed(),
+            tonyMcMapface: static (_, _) => ViewTransform.Lattice(
+                LutSpace.Rational(Gamut.StandardRgb), FormationTables.Table(("tony_mc_mapface.dds", LutFormat.DirectDrawSurface)), new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())),
+            sigmoid: static (state, curve) =>
+                ToneCurve.Sigmoid(curve.Contrast, curve.Skew, curve.Black, state.Display.Device.Peak).Bind(shape => curve.Controls.Applied(state.Working, shape)),
+            hablePiecewise: static (state, curve) => curve.Controls.Applied(
+                state.Working, ToneCurve.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength)),
+            logarithmic: static (state, curve) =>
+                ToneCurve.Drago(curve.Bias, Whitened(curve.White, state.Working), state.Display.Device.Peak).Bind(shape => curve.Controls.Applied(state.Working, shape)),
+            photoreceptor: static (state, eye) => ViewTransform.Photoreceptor(state.Working, eye.Intensity, eye.Contrast, eye.LightAdaptation, eye.ChromaticAdaptation),
+            reinhard: static (state, _) => ViewTransform.Curve(state.Working, new ToneCurveShape.Reinhard()),
+            reinhardExtended: static (state, curve) => ViewTransform.Curve(state.Working, new ToneCurveShape.ReinhardExtended(Whitened(curve.White, state.Working))),
+            hable: static (state, curve) => ViewTransform.Curve(
+                state.Working, new ToneCurveShape.Hable(curve.A, curve.B, curve.C, curve.D, curve.E, curve.F, Whitened(curve.White, state.Working))),
+            pbrNeutral: static (_, _) => ViewTransform.PbrNeutral);
 
     private static WhiteLevel Whitened(Option<float> stops, Gamut working) =>
         stops.Match<WhiteLevel>(Some: static chosen => new WhiteLevel.Fixed(float.Exp2(chosen)), None: () => new WhiteLevel.Measured(FrameStatistic.White, working));
 
     public sealed record AgXView(Option<AgXLook> Look) : ToneMapping {
         public static AgXView Default { get; } = new(None);
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            ViewTransform.AgX(FormationTables.AgXLog, Look.ToSeq().Bind(static look => look.Steps), display.AgX.Table, display.AgX.Signal);
     }
 
     public sealed record AgXFalseColor(Option<AgXLook> Look) : ToneMapping {
         public static AgXFalseColor Default { get; } = new(None);
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            ViewTransform.FalseColor(FormationTables.AgXLog, Look.ToSeq().Bind(static look => look.Steps), AgXBase.Rec2020.Table, FormationTables.Curve("AgX_False_Color.spi1d"));
     }
 
-    public sealed record AcesOutput : ToneMapping {
-        public static AcesOutput Default { get; } = new();
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.Aces(display.Device);
-    }
+    public sealed record AcesOutput : ToneMapping;
 
     public sealed record FilmicView(FilmicLook Look) : ToneMapping {
         public static FilmicView Default { get; } = new(FilmicLook.MediumContrast);
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.Filmic(FormationTables.Lattice("filmic_desat_33.cube"), Look.Curve);
     }
 
     public sealed record FilmPrint(FilmStock Stock) : ToneMapping {
         public static FilmPrint Default { get; } = new(FilmStock.Default);
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) => Stock.Developed();
     }
 
-    public sealed record TonyMcMapface : ToneMapping {
-        public static TonyMcMapface Default { get; } = new();
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            ViewTransform.Lattice(LutSpace.Rational(Gamut.StandardRgb), FormationTables.Table(("tony_mc_mapface.dds", LutFormat.DirectDrawSurface)), new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
-    }
+    public sealed record TonyMcMapface : ToneMapping;
 
     public sealed record Sigmoid(float Contrast, float Skew, float Black, CurveControls Controls) : ToneMapping {
         public static Sigmoid Default { get; } = new(1.5f, 0f, 0.000152f, CurveControls.Default);
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            ToneCurve.Sigmoid(Contrast, Skew, Black, display.Device.Peak).Bind(shape => Controls.Applied(context.Working, shape));
     }
 
     public sealed record HablePiecewise(float ToeStrength, float ToeLength, float ShoulderAngle, float Gamma, float ShoulderStrength, float ShoulderLength, CurveControls Controls) : ToneMapping {
         public static HablePiecewise Default { get; } = new(0.5f, 0.5f, 1f, 1f, 2f, 0.5f, CurveControls.Default);
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            Controls.Applied(context.Working, ToneCurve.Piecewise(ToeStrength, ToeLength, ShoulderAngle, Gamma, ShoulderStrength, ShoulderLength));
     }
 
     public sealed record Logarithmic(float Bias, Option<float> White, CurveControls Controls) : ToneMapping {
         public static Logarithmic Default { get; } = new(0.85f, None, CurveControls.Default);
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            ToneCurve.Drago(Bias, Whitened(White, context.Working), display.Device.Peak).Bind(shape => Controls.Applied(context.Working, shape));
     }
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float LightAdaptation, float ChromaticAdaptation) : ToneMapping {
         public static Photoreceptor Default { get; } = new(0f, None, 0f, 0f);
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            ViewTransform.Photoreceptor(context.Working, Intensity, Contrast, LightAdaptation, ChromaticAdaptation);
     }
 
-    public sealed record Reinhard : ToneMapping {
-        public static Reinhard Default { get; } = new();
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.Curve(context.Working, new ToneCurveShape.Reinhard());
-    }
+    public sealed record Reinhard : ToneMapping;
 
     public sealed record ReinhardExtended(Option<float> White) : ToneMapping {
         public static ReinhardExtended Default { get; } = new(None);
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.Curve(context.Working, new ToneCurveShape.ReinhardExtended(Whitened(White, context.Working)));
     }
 
     public sealed record Hable(float A, float B, float C, float D, float E, float F, Option<float> White) : ToneMapping {
         public static Hable Default { get; } = new(0.15f, 0.5f, 0.1f, 0.2f, 0.02f, 0.3f, float.Log2(11.2f));
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) =>
-            ViewTransform.Curve(context.Working, new ToneCurveShape.Hable(A, B, C, D, E, F, Whitened(White, context.Working)));
     }
 
-    public sealed record PbrNeutral : ToneMapping {
-        public static PbrNeutral Default { get; } = new();
-
-        public override Fin<ViewTransform> Transform(PassContext context, Display display) => ViewTransform.PbrNeutral;
-    }
+    public sealed record PbrNeutral : ToneMapping;
 }
 
 internal sealed record ImageFormation(ToneMapping View, Display Device) : IPixelStage<ImageFormation> {
     public static ImageFormation Default { get; } = new(ToneMapping.AgXView.Default, Display.Srgb);
 
     public static Seq<(string Name, Func<ImageFormation, ImageFormation> Look)> Looks { get; } =
-        toSeq(AgXLook.Items).Map(static look => Viewed($"{nameof(ToneMapping.AgXView)} {look}", new ToneMapping.AgXView(look)))
-        + toSeq(FilmicLook.Items).Map(static look => Viewed($"{nameof(ToneMapping.FilmicView)} {look}", new ToneMapping.FilmicView(look)))
-        + Seq(Viewed($"{nameof(ToneMapping.FilmPrint)} {nameof(FilmStock.Nostalgia)}", new ToneMapping.FilmPrint(FilmStock.Nostalgia)),
-            Viewed($"{nameof(ToneMapping.FilmPrint)} {nameof(FilmStock.Silver)}", new ToneMapping.FilmPrint(FilmStock.Silver)));
+        ((Seq<(string Name, ToneMapping View)>)[
+            .. AgXLook.Items.Select(static look => (look.Key, new ToneMapping.AgXView(look))),
+            .. FilmicLook.Items.Select(static look => (look.Key, new ToneMapping.FilmicView(look))),
+            (nameof(FilmStock.Nostalgia), new ToneMapping.FilmPrint(FilmStock.Nostalgia)),
+            (nameof(FilmStock.Silver), new ToneMapping.FilmPrint(FilmStock.Silver)),
+        ]).Map(static row => ($"{row.View.GetType().Name} {row.Name}", fun((ImageFormation formation) => formation with { View = row.View })));
 
     public static Fin<Option<PixelPass>> Pass(ImageFormation state, PixelPass input, PassContext context) =>
         state.View.Transform(context, state.Device)
-            .Map(view => Some<PixelPass>(new PixelPass.Point(input, view.Formed(new ColorEncoding(context.Working, context.Signal), state.Device.Device.Encoding))));
+            .Map(view => Some<PixelPass>(new PixelPass.Point(input, view.Formed(context.Encoding, state.Device.Device.Encoding))));
 
     public static PassContext Continued(ImageFormation state, float mix, PassContext context) =>
         context with { Display = state.Device.Device, Working = state.Device.Device.Encoding.Gamut, Signal = state.Device.Device.Encoding.Transfer };
-
-    private static (string Name, Func<ImageFormation, ImageFormation> Look) Viewed(string name, ToneMapping view) => (name, formation => formation with { View = view });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class FormationTables {
     public static Func<(string Resource, LutFormat Format), ColorTransform> Table { get; } = memoUnsafe(static ((string Resource, LutFormat Format) source) =>
-        Embedded(source.Resource).Bind(stream => {
-            using Stream owned = stream;
-            using MemoryStream bytes = new();
-            owned.CopyTo(bytes);
-            return source.Format.Decode(bytes.ToArray());
-        }).ThrowIfFail());
+        (from reader in use(IO.lift(() => Optional(typeof(FormationTables).Assembly.GetManifestResourceStream(source.Resource))
+             .ToFin(Fault.Of(DarkroomReason.Missing, source.Resource)).Map(static stream => new BinaryReader(stream))))
+         from table in IO.lift(() => source.Format.Decode(reader.ReadBytes((int)reader.BaseStream.Length)))
+         select table).Bracket().Run());
 
-    public static LutSpace AgXLog { get; } = LutSpace.AgX(Lattice("luminance_compensation_bt2020.cube"));
+    public static LutSpace AgXLog { get; } = LutSpace.AgX(Only<ColorTransform.Cube>("luminance_compensation_bt2020.cube", LutFormat.Cube).Lattice);
 
-    public static Lut3D Lattice(string resource) =>
-        (Table((resource, LutFormat.Cube)).Steps is [ColorTransform.Cube cube] ? Fin.Succ(cube.Lattice) : Fault.Of(DarkroomReason.TableShape, resource)).ThrowIfFail();
-
-    public static Lut1D Curve(string resource) =>
-        (Table((resource, LutFormat.Spi1d)).Steps is [ColorTransform.ChannelCurve curve] ? Fin.Succ(curve.Table) : Fault.Of(DarkroomReason.TableShape, resource)).ThrowIfFail();
-
-    private static Fin<Stream> Embedded(string resource) =>
-        Optional(typeof(FormationTables).Assembly.GetManifestResourceStream(resource)).ToFin(Fault.Of(DarkroomReason.Missing, resource));
+    public static T Only<T>(string resource, LutFormat format) where T : ColorTransform =>
+        Table((resource, format)).Steps switch {
+            [T table] => table,
+            _ => Fault.Of(DarkroomReason.TableShape, resource).Throw<T>(),
+        };
 }

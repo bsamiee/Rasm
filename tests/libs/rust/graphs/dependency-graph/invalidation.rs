@@ -1,5 +1,4 @@
-use core::assert_matches;
-use core::iter;
+use core::{assert_matches, iter};
 use std::collections::{BTreeMap, BTreeSet};
 
 use nonempty_collections::NEBTreeSet;
@@ -32,17 +31,10 @@ fn reach_slices_forward_and_backward_subgraphs_and_refuses_missing_nodes() -> Re
     assert_eq!(backward.node_weights().copied().copied().collect::<BTreeSet<_>>(), BTreeSet::from(["root", "left", "leaf"]), "backward reach from leaf");
     assert_eq!(reach(&network, [isolated], Direction::Outgoing)?.node_count(), 1, "isolated node reaches only itself");
     let missing = NodeIndex::new(99);
-    assert_matches!(reach(&network, [missing], Direction::Outgoing), Err(error) if error == DependencyError::Refused { reason: Refusal::Missing, nodes: NEBTreeSet::new(missing) }, "missing seed refused");
-    assert_eq!(
-        propagate(&network, [missing], None, |_, _| ()),
-        Err(DependencyError::Refused { reason: Refusal::Missing, nodes: NEBTreeSet::new(missing) }),
-        "missing dirty node refused",
-    );
-    assert_eq!(
-        propagate(&network, [root], Some(&[missing]), |_, _| ()),
-        Err(DependencyError::Refused { reason: Refusal::Missing, nodes: NEBTreeSet::new(missing) }),
-        "missing requested node refused",
-    );
+    let refused = DependencyError::Refused { reason: Refusal::Missing, nodes: NEBTreeSet::new(missing) };
+    assert_matches!(reach(&network, [missing], Direction::Outgoing), Err(error) if error == refused, "missing seed refused");
+    assert_eq!(propagate(&network, [missing], None, |_, _| ()), Err(refused.clone()), "missing dirty node refused");
+    assert_eq!(propagate(&network, [root], Some(&[missing]), |_, _| ()), Err(refused), "missing requested node refused");
     Ok(())
 }
 
@@ -107,7 +99,10 @@ fn propagation_matches_reachability_lattice_with_requested_slice_dirty_and_outst
         let reached = inputs.fold(start, |held, input| Some(held.map_or(input, |held| stronger(held, input))));
         let run = reached == Some(Outcome::Changed);
         runs.push(run);
-        received.push(reached.map(|reached| if run { outcomes[node] } else { reached }));
+        received.push(reached.map(|reached| match reached {
+            Outcome::Changed => outcomes[node],
+            Outcome::Failed | Outcome::Unchanged => reached,
+        }));
     }
 
     let expected_runs: BTreeSet<usize> = (0..count).filter(|&node| runs[node]).collect();

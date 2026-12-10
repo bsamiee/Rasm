@@ -1,7 +1,7 @@
 package import Darwin
+internal import DarwinC.Quarantine
 import Processes
 package import System
-internal import DarwinC.Quarantine
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

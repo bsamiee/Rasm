@@ -5,7 +5,7 @@ use core::str::FromStr;
 use core::{fmt, iter};
 use std::io;
 
-use csv::{QuoteStyle, ReaderBuilder, StringRecord, WriterBuilder};
+use csv::{ReaderBuilder, StringRecord, WriterBuilder};
 use itertools::{Either, Itertools as _};
 use jiff::fmt::strtime::{self, BrokenDownTime};
 use jiff::tz::{Offset, TimeZone};
@@ -462,7 +462,7 @@ where R: io::Read {
         };
         Ok((saving, repeated::<(String, Day)>(record, 5)?.collect_vec()))
     });
-    let comment = |stated| header(&headers, stated, |line, _| Ok(line.iter().skip(1).join(",").trim_end_matches(',').to_owned()));
+    let comment = |stated| header(&headers, stated, |line, _| Ok(line.iter().skip(1).join(",")));
     let comments = comment(Keyword::FirstComment).map2(comment(Keyword::SecondComment), |first, second| [first, second]);
     let decoded = rows
         .into_iter()
@@ -480,21 +480,30 @@ where R: io::Read {
         .map4(calendar, comments, data.map2(decoded, |data, records| (data, records)), |stated, calendar, comments, series| (stated, calendar, comments, series))
         .ok()?;
     let zone = TimeZone::fixed(offset);
-    let (years, records) = match runs(&records).count() {
-        ..=1 => (None, records),
-        _ => (
-            Some(records.iter().map(|record| zone.to_datetime(record.interval.end).checked_sub(SignedDuration::from_mins(1)).map(civil::DateTime::year)).collect::<Result<_, _>>()?),
-            records
-                .into_iter()
-                .scan(None, |previous: &mut Option<(i16, _)>, record| {
-                    let local = zone.to_datetime(record.interval.start);
-                    let within = (local.month(), local.day(), local.time());
-                    let year = previous.map_or_else(|| local.year(), |(year, earlier)| year + i16::from(within < earlier));
-                    *previous = Some((year, within));
-                    Some(redated(record, &zone, year))
-                })
-                .collect::<Result<_, _>>()?,
-        ),
+    let (years, records) = if runs(&records).nth(1).is_none() {
+        (None, records)
+    } else {
+        let years = records.iter().map(|record| zone.to_datetime(record.interval.end).checked_sub(SignedDuration::from_mins(1)).map(civil::DateTime::year)).collect::<Result<_, _>>()?;
+        let start = |record: &Hour| zone.to_datetime(record.interval.start);
+        let within = |record: &Hour| {
+            let local = start(record);
+            (local.month(), local.day(), local.time())
+        };
+        let cycles = records
+            .chunk_by(|earlier, later| within(earlier) <= within(later))
+            .scan(None, |previous: &mut Option<i16>, cycle| {
+                let first = previous.map_or_else(|| start(&cycle[0]).year(), |year| year.saturating_add(1));
+                let year = if cycle.iter().any(|record| matches!(within(record), (2, 29, _))) {
+                    (first..=civil::Date::MAX.year()).find(|&year| civil::Date::new(year, 2, 29).is_ok()).unwrap_or(first)
+                } else {
+                    first
+                };
+                *previous = Some(year);
+                Some((year, cycle.len()))
+            })
+            .collect_vec();
+        let normalized = iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).collect::<Result<_, _>>()?;
+        (Some(years), normalized)
     };
     Ok(Epw { station, design, periods, ground, daylight_saving, holidays, comments, weekday, years, hours: Hours::try_new(Place { position, elevation, zone }, records)? })
 }
@@ -545,7 +554,7 @@ where W: io::Write {
         _ => |Row { month, day, .. }| format!("{month:>2}/{day:>2}"),
     };
     let located = (place.position.latitude(), place.position.longitude(), Time::new::<time::second>(f64::from(offset.seconds())), *place.elevation);
-    let mut output = WriterBuilder::new().has_headers(false).flexible(true).quote_style(QuoteStyle::Never).from_writer(writer);
+    let mut output = WriterBuilder::new().has_headers(false).flexible(true).from_writer(writer);
     output.serialize((Keyword::Location, station, SerializeAsWrap::<_, (Stated<Direction, 2>, Stated<Direction, 2>, Stated<Elapsed, 1>, Stated<Depth, 1>)>::new(&located)))?;
     output.serialize((Keyword::DesignConditions, design::encode(design.as_ref())))?;
     output.serialize((Keyword::Periods, periods.len(), periods.iter().map(|Period { name, kind, days }| (name, kind, days.start, days.last)).collect_vec()))?;

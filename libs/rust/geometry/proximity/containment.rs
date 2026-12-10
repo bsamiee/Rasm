@@ -23,7 +23,7 @@ pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: Positi
                 .leaves(|node| node.aabb().distance_to_local_point(target, true) <= tolerance)
                 .filter_map(|leaf| {
                     let (element, pose, shape) = assembly.element(leaf)?;
-                    let projection = shape.project_point(pose, target, false);
+                    let projection = distances::surface(shape, pose, target, f64::INFINITY)?;
                     Some(distances::signed(element, projection, projection.point.distance(target), shape.contains_point(pose, target))).filter(|projection| projection.distance <= tolerance)
                 })
                 .sorted_by(|left, right| left.distance.total_cmp(&right.distance).then(left.element.cmp(&right.element)))

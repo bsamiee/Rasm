@@ -114,7 +114,7 @@ pub enum LayoutError {
     #[error(transparent)]
     Force(#[from] manatee::Error),
     #[error("arrowsize {value} of edge {}", edge.index())]
-    Arrowsize { edge: EdgeIndex, value: String, source: ParseFloatError },
+    Arrowsize { edge: EdgeIndex, value: String, source: Option<ParseFloatError> },
     #[error("export {format}")]
     Export { format: Format, source: io::Error },
 }
@@ -153,7 +153,7 @@ where
     match NEBTreeSet::try_from_set(refusals) {
         Some(refusals) => Err(LayoutError::Refused { refusals }),
         None => Ok(Hierarchy {
-            titles: nodes.iter().filter_map(|(&index, &Node { extent, .. })| (is_cluster(&parents, index) && !extent.into_inner().is_zero_area()).then_some((index, extent))).collect(),
+            titles: nodes.iter().filter_map(|(&index, &Node { extent, .. })| (is_cluster(&parents, index) && extent.into_inner() != Size::ZERO).then_some((index, extent))).collect(),
             nodes,
             edges: graph.edge_references().map(|reference| (reference.id(), reference.source(), reference.target(), edge(reference.id(), reference.weight()))).collect(),
             parents,

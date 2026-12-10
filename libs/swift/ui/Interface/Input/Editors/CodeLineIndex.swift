@@ -17,10 +17,13 @@ public struct CodeSyntaxSpan: Equatable, Hashable, Sendable {
 public struct CodeSyntaxSnapshot: Equatable, Sendable {
     public let source: String
     public let renderingSpans: [CodeSyntaxSpan]
+    let utf16Length: Int
+    private let generation = UUID()
 
     public init(source: String, spans: [CodeSyntaxSpan]) {
         self.source = source
         let totalLength = source.utf16.count
+        utf16Length = totalLength
         let filtered = spans.filter { span in
             guard
                 span.range.location >= 0,
@@ -40,7 +43,7 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
             next: valid.startIndex,
             lower: valid.first?.range.location ?? totalLength,
         )
-        let rawSegments = Array(
+        let segments = Array(
             sequence(state: initial) { state -> CodeSyntaxSpan? in
                 while state.lower < totalLength {
                     while state.next < valid.endIndex, valid[state.next].range.location == state.lower {
@@ -64,7 +67,7 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
             }
         )
 
-        renderingSpans = rawSegments.reduce(into: []) { merged, span in
+        renderingSpans = segments.reduce(into: []) { merged, span in
             if let last = merged.last, last.role == span.role, last.range.upperBound == span.range.location {
                 merged[merged.count - 1] = CodeSyntaxSpan(
                     range: NSRange(location: last.range.location, length: span.range.upperBound - last.range.location),
@@ -77,7 +80,7 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.source.utf16.elementsEqual(rhs.source.utf16) && lhs.renderingSpans == rhs.renderingSpans
+        lhs.generation == rhs.generation
     }
 }
 
@@ -115,7 +118,6 @@ public struct CodeLineIndex: Equatable, Hashable, Sendable {
     }
 
     public func lineRange(forLine line: Int) -> NSRange {
-        guard !lineStarts.isEmpty else { return NSRange(location: 0, length: 0) }
         let clampedLine = min(max(line, 0), lineStarts.count - 1)
         let start = lineStarts[clampedLine]
         let end = clampedLine + 1 < lineStarts.count ? lineStarts[clampedLine + 1] : utf16Length
@@ -131,7 +133,7 @@ public struct CodeLineIndex: Equatable, Hashable, Sendable {
 
     public func utf16Offset(at position: CodeLinePosition) -> Int {
         let range = lineRange(forLine: position.line)
-        return min(range.location + position.column, range.upperBound)
+        return range.location + min(position.column, range.length)
     }
 
     // --- [UPDATES]
@@ -141,19 +143,31 @@ public struct CodeLineIndex: Equatable, Hashable, Sendable {
         editedRange: NSRange,
         changeInLength delta: Int,
     ) {
-        guard editedRange.location != NSNotFound, text.length - delta == utf16Length else {
+        guard editedRange.location >= 0,
+            editedRange.location <= text.length,
+            editedRange.length >= 0,
+            editedRange.length <= text.length - editedRange.location,
+            text.length - utf16Length == delta,
+            editedRange.length >= delta
+        else {
             lineStarts = [0] + Self.lineBreaks(in: text, range: 0..<text.length)
             utf16Length = text.length
             return
         }
         let first = lineIndex(atUTF16Offset: max(0, editedRange.location - 1))
         let previousEnd = editedRange.upperBound - delta
-        let suffix = lineStarts.partitioningIndex { start in start > min(utf16Length, previousEnd + 1) }
+        let afterBoundary = previousEnd < utf16Length ? previousEnd + 1 : utf16Length
+        let suffix = lineStarts.partitioningIndex { start in start > afterBoundary }
         let scanEnd = suffix == lineStarts.endIndex ? text.length : lineStarts[suffix] + delta
         let scanStart = lineStarts[first]
         let updated = Self.lineBreaks(in: text, range: scanStart..<scanEnd)
-        let shiftedTail = lineStarts[min(suffix + 1, lineStarts.count)...].map { start in start + delta }
-        lineStarts = Array(lineStarts[...first]) + updated + shiftedTail
+        let tail = min(suffix + 1, lineStarts.count)
+        if delta != 0 {
+            for index in tail..<lineStarts.count {
+                lineStarts[index] += delta
+            }
+        }
+        lineStarts.replaceSubrange((first + 1)..<tail, with: updated)
         utf16Length = text.length
     }
 

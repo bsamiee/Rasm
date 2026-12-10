@@ -55,12 +55,14 @@ public sealed class WidgetMathAndGraphsTests {
         Assert.True(numbers[^1].Step >= 100d);
         AssertMonotonic(numbers);
 
-        foreach (DimensionStyle.AngleDisplayFormat format in Enum.GetValues<DimensionStyle.AngleDisplayFormat>()) {
+        Assert.All(Enum.GetValues<DimensionStyle.AngleDisplayFormat>(), static format => {
             AssertMonotonic(Graduation.Angular(format));
             Seq<Graduation> compass = Graduation.Compass(format);
             AssertMonotonic(compass);
-            Assert.IsType<ValueFormat.Item>(compass[^1].Format);
-        }
+            ValueFormat.Item cardinal = Assert.IsType<ValueFormat.Item>(compass[^1].Format);
+            Assert.Equal(Math.PI / 4d, compass[^1].Step, precision: 12);
+            Assert.Equal(["N", "NE", "E", "SE", "S", "SW", "W", "NW"], cardinal.Labels);
+        });
 
         AssertMonotonic(Graduation.Time());
     }
@@ -71,20 +73,25 @@ public sealed class WidgetMathAndGraphsTests {
             Assert.True(double.IsFinite(row.Step) && row.Step > 0d);
             Assert.True(row.Divisions >= 1);
         });
-        for (int i = 1; i < series.Count; i++) Assert.True(series[i].Step > series[i - 1].Step);
+        Assert.All(series.Zip(series.Tail), static pair => Assert.True(pair.Second.Step > pair.First.Step));
     }
 
     // --- [WIDGET_STYLE_MONOID]
 
     [Fact]
-    public void WidgetStyleAndStyleSheetSatisfyMonoidIdentityAndAssociativity() {
+    public void WidgetStyleAndStyleSheetSatisfyMonoidIdentityAssociativityAndRightBiasMerge() {
         WidgetStyle a = new() { Opacity = Some<Scalar>(0.5d), Gap = 4d, States = HashMap((WidgetStyleState.Hover, new WidgetStyle { WidthFactor = 1.2d })) };
         WidgetStyle b = new() { Opacity = Some<Scalar>(0.8d), Tracking = 1.5d, States = HashMap((WidgetStyleState.Hover, new WidgetStyle { HaloWidth = 2d })) };
         WidgetStyle c = new() { Gap = 8d, Uppercase = true };
 
         Assert.Equal(a, WidgetStyle.Empty.Combine(a));
         Assert.Equal(a, a.Combine(WidgetStyle.Empty));
-        Assert.Equal(a.Combine(b).Combine(c), a.Combine(b.Combine(c)));
+        WidgetStyle ab = a.Combine(b);
+        Assert.Equal(Some<Scalar>(0.8d), ab.Opacity);
+        Assert.Equal(Some(4d), ab.Gap);
+        Assert.Equal(Some(1.2d), ab.States[WidgetStyleState.Hover].WidthFactor);
+        Assert.Equal(Some(2d), ab.States[WidgetStyleState.Hover].HaloWidth);
+        Assert.Equal(ab.Combine(c), a.Combine(b.Combine(c)));
 
         WidgetStyleSheet s1 = new(HashMap(((WidgetRole.Handle, Option<uint>.None), a)));
         WidgetStyleSheet s2 = new(HashMap(((WidgetRole.Handle, Option<uint>.None), b)));
@@ -126,16 +133,19 @@ public sealed class WidgetMathAndGraphsTests {
             ("root", Seq("ok", "missing")),
             ("ok", Seq("leaf")),
             ("leaf", Seq<string>()));
-        (ArrayBidirectionalGraph<string, SEquatableEdge<string>> reached, HashMap<string, Fin<Seq<string>>> readings) = await Graphs.Reached<string, Seq<string>, SEquatableEdge<string>>(
+        (ArrayBidirectionalGraph<string, SEquatableEdge<string>> reached, HashMap<string, Fin<Seq<SEquatableEdge<string>>>> readings) = await Graphs.Reached<string, Seq<SEquatableEdge<string>>, SEquatableEdge<string>>(
             "root",
             vertex => adj.Find(vertex).Match(
-                Some: IO.pure,
-                None: () => IO.fail<Seq<string>>(Fault.Of(RhinoReason.Missing, vertex))),
-            static neighbors => neighbors.Map(static target => new SEquatableEdge<string>("root", target))).RunAsync(TestContext.Current.CancellationToken);
+                Some: neighbors => IO.pure(neighbors.Map(target => new SEquatableEdge<string>(vertex, target)).Strict()),
+                None: () => IO.fail<Seq<SEquatableEdge<string>>>(Fault.Of(RhinoReason.Missing, vertex))),
+            identity).RunAsync(TestContext.Current.CancellationToken);
 
-        Assert.Contains("ok", reached.Vertices, StringComparer.Ordinal);
-        Assert.Contains("missing", reached.Vertices, StringComparer.Ordinal);
+        Assert.Equal(Set("root", "ok", "missing", "leaf"), toSet(reached.Vertices));
+        Assert.Equal(
+            HashSet(new SEquatableEdge<string>("root", "ok"), new SEquatableEdge<string>("root", "missing"), new SEquatableEdge<string>("ok", "leaf")),
+            toHashSet(reached.Edges));
         Assert.True(readings["ok"].IsSucc);
+        Assert.True(readings["leaf"].IsSucc);
         _ = Expect.FailedReason(readings["missing"], RhinoReason.Missing);
     }
 
@@ -146,8 +156,10 @@ public sealed class WidgetMathAndGraphsTests {
 
         Seq<RowPlan<string, string>> kept = Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Keep).ThrowIfFail();
         Assert.Equal(2, kept.Count);
-        Assert.IsType<RowPlan<string, string>.Change>(kept[0]);
-        Assert.IsType<RowPlan<string, string>.Create>(kept[1]);
+        RowPlan<string, string>.Change change = Assert.IsType<RowPlan<string, string>.Change>(kept[0]);
+        Assert.Equal(("keep", "keep"), (change.Row, change.Spec));
+        RowPlan<string, string>.Create create = Assert.IsType<RowPlan<string, string>.Create>(kept[1]);
+        Assert.Equal("add", create.Spec);
 
         Seq<RowPlan<string, string>> deleted = Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Delete).ThrowIfFail();
         Assert.Equal(3, deleted.Count);

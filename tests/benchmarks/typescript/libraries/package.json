@@ -1,0 +1,66 @@
+{
+    "name": "@rasm/bench-libraries",
+    "private": true,
+    "description": "Headless TypeScript and Node 27 multi-regime benchmark suites over graphics, typography, PDF, Adobe compilers/parsers, macOS interface maps, data, and shell",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@duckdb/node-api": "catalog:",
+        "@effect/platform-node": "catalog:",
+        "@fontsource-variable/inter": "catalog:",
+        "@fontsource-variable/noto-naskh-arabic": "catalog:",
+        "@fontsource-variable/noto-nastaliq-urdu": "catalog:",
+        "@fontsource-variable/source-serif-4": "catalog:",
+        "@libpdf/core": "catalog:",
+        "@material-symbols/svg-400": "catalog:",
+        "@neslinesli93/qpdf-wasm": "catalog:",
+        "@rasm/acrobat": "workspace:*",
+        "@rasm/adobe-installation": "workspace:*",
+        "@rasm/color": "workspace:*",
+        "@rasm/database": "workspace:*",
+        "@rasm/extendscript": "workspace:*",
+        "@rasm/format": "workspace:*",
+        "@rasm/iconography": "workspace:*",
+        "@rasm/illustrator": "workspace:*",
+        "@rasm/indesign": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
+        "@rasm/nx": "workspace:*",
+        "@rasm/object-model": "workspace:*",
+        "@rasm/pdf": "workspace:*",
+        "@rasm/photoshop": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@rasm/shell": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@rasm/typography": "workspace:*",
+        "@rasm/vector": "workspace:*",
+        "@types/node": "catalog:",
+        "acorn": "catalog:",
+        "apache-arrow": "catalog:",
+        "asn1js": "catalog:",
+        "colorjs.io": "catalog:",
+        "effect": "catalog:",
+        "es5-shim": "catalog:",
+        "fast-png": "catalog:",
+        "harfbuzzjs": "catalog:",
+        "icu": "catalog:",
+        "pkijs": "catalog:",
+        "sh-syntax": "catalog:",
+        "vitest": "catalog:",
+        "woff-lib": "catalog:"
+    },
+    "nx": {
+        "tags": [
+            "bench:headless"
+        ],
+        "targets": {
+            "bench": {
+                "options": {
+                    "baselinesDir": "tests/benchmarks/baselines",
+                    "ledgerPath": "tests/benchmarks/ledger/decision.tsv"
+                }
+            }
+        }
+    }
+}

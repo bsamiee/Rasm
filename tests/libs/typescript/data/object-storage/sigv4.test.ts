@@ -37,6 +37,14 @@ const REQUEST_CASES = [
         expectedSignedHeaders: ['content-length', 'content-type', 'host', 'if-none-match'],
     },
     {
+        label: 'PutObject without optional headers',
+        request: PutObject.make({ key: 'photos/hero.jpg' }),
+        options: {},
+        expectedQuery: { 'X-Amz-Expires': '900' },
+        expectedHeaders: { 'If-None-Match': '*' },
+        expectedSignedHeaders: ['host', 'if-none-match'],
+    },
+    {
         label: 'CreateMultipartUpload',
         request: CreateMultipartUpload.make({ key: 'videos/reel.mp4' }),
         options: { contentType: 'video/mp4' },
@@ -96,15 +104,15 @@ it.effect.each(REQUEST_CASES)(
 
         assert.strictEqual(parsed.origin, 'https://internal.s3.test');
         assert.strictEqual(parsed.pathname, `/base/rasm-media/${request.key}`);
-        assert.strictEqual(parsed.searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
-        assert.include(parsed.searchParams.get('X-Amz-Credential') ?? '', 'AKIATESTKEY/');
-        assert.include(parsed.searchParams.get('X-Amz-Credential') ?? '', '/eu-west-1/s3/aws4_request');
-        assert.match(parsed.searchParams.get('X-Amz-Signature') ?? '', /^[0-9a-f]{64}$/u);
-        assert.deepStrictEqual((parsed.searchParams.get('X-Amz-SignedHeaders') ?? '').split(';').toSorted(), [...expectedSignedHeaders]);
+        const { 'X-Amz-Date': date = '', 'X-Amz-Signature': signature = '', ...query } = Record.fromEntries(parsed.searchParams.entries());
+        assert.match(date, /^\d{8}T\d{6}Z$/u);
+        assert.match(signature, /^[0-9a-f]{64}$/u);
         assert.deepStrictEqual(signed.headers, expectedHeaders);
-
-        Record.toEntries(expectedQuery).forEach(([name, value]) => {
-            assert.strictEqual(parsed.searchParams.get(name), value);
+        assert.deepStrictEqual(query, {
+            ...expectedQuery,
+            'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+            'X-Amz-Credential': `AKIATESTKEY/${date.slice(0, 8)}/eu-west-1/s3/aws4_request`,
+            'X-Amz-SignedHeaders': expectedSignedHeaders.join(';'),
         });
     }),
 );
@@ -121,7 +129,7 @@ it.effect(
 );
 
 it.effect(
-    'uses publicEndpoint, resolves relative publicEndpoint against HttpServerRequest, and includes sessionToken',
+    'absolute public endpoint overrides internal origin and scoped session token appears in the signed query',
     Effect.fnUntraced(function* () {
         const absoluteLayer = S3.layer({
             ...BASE_CONFIG,
@@ -134,14 +142,16 @@ it.effect(
         assert.strictEqual(absoluteUrl.origin, 'https://cdn.public.test');
         assert.strictEqual(absoluteUrl.pathname, '/s3/rasm-media/a.bin');
         assert.strictEqual(absoluteUrl.searchParams.get('X-Amz-Security-Token'), 'session-tok-99');
+    }),
+);
 
+it.effect(
+    'resolves relative public endpoint against request origin and refuses missing request context',
+    Effect.fnUntraced(function* () {
         const relativeLayer = S3.layer({ ...BASE_CONFIG, publicEndpoint: Option.some('/storage-proxy') });
         const relative = yield* ObjectStorage.use((storage) => storage.sign(GetObject.make({ key: 'a.bin' }))).pipe(
             Effect.provide(relativeLayer),
-            Effect.provideService(
-                HttpServerRequest.HttpServerRequest,
-                HttpServerRequest.fromWeb(new Request('https://app.public.test/upload', { headers: { host: 'app.public.test' } })),
-            ),
+            Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://app.public.test/upload', { headers: { host: 'app.public.test' } }))),
         );
         const relativeUrl = new URL(relative.url);
         assert.strictEqual(relativeUrl.origin, 'https://app.public.test');

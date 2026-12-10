@@ -36,11 +36,14 @@ inline auto sq_bezier_winding(const float2 q0, const float2 q1, const float2 q2)
     const float2 c = q0;
     const bool linear_y = (a.y == 0.0F);
     const float linear_root = b.y != 0.0F ? c.y / (2.0F * b.y) : 0.0F;
-    const float disc = metal::max(b.y * b.y - a.y * c.y, 0.0F);
+    const float disc = b.y * b.y - a.y * c.y;
+    if (disc < 0.0F) {
+        return 0;
+    }
     const float s = metal::sqrt(disc);
     const float q = b.y + metal::copysign(s, b.y);
     const float q_over_a = !linear_y ? q / a.y : linear_root;
-    const float c_over_q = q != 0.0F ? c.y / q : 0.0F;
+    const float c_over_q = disc != 0.0F && q != 0.0F ? c.y / q : q_over_a;
     const float t1 = metal::select(b.y < 0.0F ? q_over_a : c_over_q, linear_root, linear_y);
     const float t2 = metal::select(b.y < 0.0F ? c_over_q : q_over_a, linear_root, linear_y);
     const float x1 = (a.x * t1 - 2.0F * b.x) * t1 + c.x;

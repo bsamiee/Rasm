@@ -2,9 +2,8 @@ internal import AppKit
 internal import Files
 public import Foundation
 public import KeyLayout
-internal import PrivateSPI.SkyLightProcesses
-internal import Synchronization
 public import System
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,10 +75,10 @@ package struct HotKeyClient {
             GlobalHotKey.isSuspended = suspended
         },
         isSymbolicHotKeyEnabled: { hotKeyID in
-            rasm_sls_symbolic_hotkey_get(hotKeyID)
+            ServerConnection.isSymbolicHotKeyEnabled(hotKeyID)
         },
         setSymbolicHotKey: { hotKeyID, enabled in
-            rasm_sls_symbolic_hotkey_set(hotKeyID, enabled) == 0
+            (try? ServerConnection.setSymbolicHotKey(hotKeyID, enabled: enabled)) != nil
         },
         register: { shortcut, handler throws(KeyLayoutError) -> AnyObject in
             try GlobalHotKey(shortcut: shortcut, handler: handler)
@@ -230,11 +229,12 @@ public final class HotkeyRegistrar {
     public func recoverPendingSymbolicHotKeyJournal(from journalURL: URL) throws(DesktopInputError) -> [UInt32] {
         let loaded = try loadSymbolicJournal(from: journalURL)
         guard !loaded.isEmpty else { return [] }
-        for entry in loaded {
-            _ = client.setSymbolicHotKey(entry.hotKeyID, entry.wasEnabled)
+        let failed = loaded.filter { entry in
+            !client.setSymbolicHotKey(entry.hotKeyID, entry.wasEnabled)
         }
-        try persistSymbolicJournal([], to: journalURL)
-        return loaded.map(\.hotKeyID)
+        try persistSymbolicJournal(failed, to: journalURL)
+        let failedIDs = Set(failed.map(\.hotKeyID))
+        return loaded.map(\.hotKeyID).filter { id in !failedIDs.contains(id) }
     }
 
     public func recoverPendingSymbolicHotKeyJournal(from journalPath: FilePath) throws(DesktopInputError) -> [UInt32] {
@@ -284,20 +284,16 @@ public final class HotkeyRegistrar {
     }
 
     private func loadSymbolicJournal(from url: URL) throws(DesktopInputError) -> [SymbolicHotKeyJournalEntry] {
-        do {
-            guard let data = try url.ifPresent({ try Data(contentsOf: url) }) else { return [] }
-            return try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: data)
+        do throws(FileError) {
+            return try AtomicJournal<SymbolicHotKeyJournalEntry>(url: url).load()
         } catch {
             throw DesktopInputError(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))
         }
     }
 
     private func persistSymbolicJournal(_ entries: [SymbolicHotKeyJournalEntry], to url: URL) throws(DesktopInputError) {
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            let data = try encoder.encode(entries)
-            try url.writeAtomically(data)
+        do throws(FileError) {
+            try AtomicJournal<SymbolicHotKeyJournalEntry>(url: url).save(entries)
         } catch {
             throw DesktopInputError(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))
         }

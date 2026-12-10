@@ -128,22 +128,15 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
     );
 
     methods.effect(
-        'parses OpenSSH config text and files with token expansion, convtime, ProxyJump recursion, cycle detection, and disabled Match exec',
+        'resolves a config alias with token expansion, durations, and its jump host',
         Effect.fnUntraced(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const dir = yield* fs.makeTempDirectoryScoped();
-            const configText = [
-                'Match exec "true"',
-                '  HostName hijacked.invalid',
-                '  User hijacked',
-                '',
+            const text = [
                 'Host bastion',
                 '  HostName 10.0.0.10',
                 '  User ops',
                 '  Port 2222',
                 '  IdentityFile ~/.ssh/id_bastion',
                 '  StrictHostKeyChecking accept-new',
-                '',
                 'Host app',
                 '  HostName %n.internal',
                 '  User deploy',
@@ -156,37 +149,67 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
                 '  IdentityFile ~/.ssh/%r_%p',
                 '  UserKnownHostsFile ~/.ssh/known_%n',
                 '  CanonicalizeHostname yes',
-                '',
-                'Host looped-a',
-                '  HostName 10.0.0.1',
-                '  ProxyJump looped-b',
-                '',
-                'Host looped-b',
-                '  HostName 10.0.0.2',
-                '  ProxyJump looped-a',
-                '',
-                'Host proxied',
-                '  HostName 10.0.0.5',
-                '  User admin',
-                '  ProxyCommand nc %h %p',
             ].join('\n');
-            const parsed = yield* Destination.fromConfigText('app', { text: configText, home: '/home/tester', defaultUser: 'tester' });
-            assert.strictEqual(parsed.name, 'app');
-            assert.strictEqual(Host.formatHost(parsed.host), 'app.internal');
-            assert.strictEqual(parsed.user, 'deploy');
-            assert.strictEqual(Duration.toSeconds(parsed.persist), 150);
-            assert.strictEqual(Option.map(parsed.timeout, Duration.toSeconds).pipe(Option.getOrUndefined), 15);
-            assert.strictEqual(parsed.compression, true);
-            assertTrue(parsed.route._tag === 'Jump', 'the app must route through ProxyJump');
-            assert.strictEqual(parsed.route.hops.length, 1);
-            assert.strictEqual(parsed.route.hops[0].name, 'bastion');
-            const configFile = path.join(dir, 'ssh_config');
-            yield* fs.writeFileString(configFile, configText);
-            const fromFile = yield* Destination.fromConfig('proxied', { path: configFile, home: '/home/tester', defaultUser: 'tester' });
-            assertTrue(fromFile.route._tag === 'ProxyCommand', 'the proxied host must route through ProxyCommand');
-            assert.deepStrictEqual(fromFile.route.command, ['nc', '10.0.0.5', '22']);
-            const cycleError = yield* Effect.flip(Destination.fromConfigText('looped-a', { text: configText, home: '/home/tester', defaultUser: 'tester' }));
-            assert.strictEqual(cycleError._tag, 'SshError');
+            const parsed = yield* Destination.fromConfigText('app', { text, home: '/home/tester', defaultUser: 'tester' });
+            assert.deepStrictEqual<unknown>(
+                {
+                    name: parsed.name,
+                    host: Host.formatHost(parsed.host),
+                    user: parsed.user,
+                    persist: Duration.toSeconds(parsed.persist),
+                    timeout: Option.map(parsed.timeout, Duration.toSeconds),
+                    keepalive: Option.map(parsed.keepalive, ({ interval, count }) => ({ interval: Duration.toSeconds(interval), count })),
+                    compression: parsed.compression,
+                    identity: parsed.identity,
+                    trust: parsed.trust,
+                },
+                {
+                    name: 'app',
+                    host: 'app.internal',
+                    user: 'deploy',
+                    persist: 150,
+                    timeout: Option.some(15),
+                    keepalive: Option.some({ interval: 30, count: 4 }),
+                    compression: true,
+                    identity: { _tag: 'Key', file: '/home/tester/.ssh/deploy_22', certificate: Option.none() },
+                    trust: { _tag: 'KnownHosts', files: ['/home/tester/.ssh/known_app'] },
+                },
+            );
+            assertTrue(parsed.route._tag === 'Jump');
+            assert.deepStrictEqual<unknown>(
+                parsed.route.hops.map(({ name, host, port, user, identity, trust }) => ({ name, host: Host.formatHost(host), port, user, identity, trust })),
+                [{ name: 'bastion', host: '10.0.0.10', port: Option.some(2222), user: 'ops', identity: { _tag: 'Key', file: '/home/tester/.ssh/id_bastion', certificate: Option.none() }, trust: { _tag: 'AcceptNew', knownHosts: Option.none() } }],
+            );
+        }),
+    );
+
+    methods.effect(
+        'does not apply Match exec directives when resolving a config alias',
+        Effect.fnUntraced(function* () {
+            const text = ['Match exec "true"', '  HostName ignored.invalid', '  User ignored', 'Host app', '  HostName app.internal', '  User deploy'].join('\n');
+            const parsed = yield* Destination.fromConfigText('app', { text, home: '/home/tester', defaultUser: 'tester' });
+            assert.deepStrictEqual([Host.formatHost(parsed.host), parsed.user], ['app.internal', 'deploy']);
+        }),
+    );
+
+    methods.effect(
+        'resolves a ProxyCommand from a config file with the specified destination tokens',
+        Effect.fnUntraced(function* () {
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const config = path.join(yield* fs.makeTempDirectoryScoped(), 'ssh_config');
+            yield* fs.writeFileString(config, ['Host proxied', '  HostName 10.0.0.5', '  User admin', '  ProxyCommand nc %h %p'].join('\n'));
+            const host = yield* Destination.fromConfig('proxied', { path: config, home: '/home/tester', defaultUser: 'tester' });
+            assert.deepStrictEqual(host.route, { _tag: 'ProxyCommand', command: ['nc', '10.0.0.5', '22'] });
+        }),
+    );
+
+    methods.effect(
+        'refuses a cycle in ProxyJump resolution',
+        Effect.fnUntraced(function* () {
+            const text = ['Host looped-a', '  ProxyJump looped-b', 'Host looped-b', '  ProxyJump looped-a'].join('\n');
+            const error = yield* Effect.flip(Destination.fromConfigText('looped-a', { text, home: '/home/tester', defaultUser: 'tester' }));
+            assertTrue(error._tag === 'SshError');
+            assert.deepStrictEqual(error.reason, { _tag: 'Protocol', detail: 'ProxyJump cycle at looped-a' });
         }),
     );
 
@@ -219,69 +242,6 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
             );
         }),
         { arbitrary: { runs: 15, concurrency: 8, seed: 2026 } },
-    );
-
-    methods.effect(
-        'parses OpenSSH config text and files with token expansion, convtime, ProxyJump recursion, cycle detection, and disabled Match exec',
-        Effect.fnUntraced(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const dir = yield* fs.makeTempDirectoryScoped();
-            const configText = [
-                'Match exec "true"',
-                '  HostName hijacked.invalid',
-                '  User hijacked',
-                '',
-                'Host bastion',
-                '  HostName 10.0.0.10',
-                '  User ops',
-                '  Port 2222',
-                '  IdentityFile ~/.ssh/id_bastion',
-                '  StrictHostKeyChecking accept-new',
-                '',
-                'Host app',
-                '  HostName %n.internal',
-                '  User deploy',
-                '  ProxyJump bastion',
-                '  ControlPersist 2m30s',
-                '  ConnectTimeout 15s',
-                '  ServerAliveInterval 30s',
-                '  ServerAliveCountMax 4',
-                '  Compression yes',
-                '  IdentityFile ~/.ssh/%r_%p',
-                '  UserKnownHostsFile ~/.ssh/known_%n',
-                '  CanonicalizeHostname yes',
-                '',
-                'Host looped-a',
-                '  HostName 10.0.0.1',
-                '  ProxyJump looped-b',
-                '',
-                'Host looped-b',
-                '  HostName 10.0.0.2',
-                '  ProxyJump looped-a',
-                '',
-                'Host proxied',
-                '  HostName 10.0.0.5',
-                '  User admin',
-                '  ProxyCommand nc %h %p',
-            ].join('\n');
-            const parsed = yield* Destination.fromConfigText('app', { text: configText, home: '/home/tester', defaultUser: 'tester' });
-            assert.strictEqual(parsed.name, 'app');
-            assert.strictEqual(Host.formatHost(parsed.host), 'app.internal');
-            assert.strictEqual(parsed.user, 'deploy');
-            assert.strictEqual(Duration.toSeconds(parsed.persist), 150);
-            assert.strictEqual(Option.map(parsed.timeout, Duration.toSeconds).pipe(Option.getOrUndefined), 15);
-            assert.strictEqual(parsed.compression, true);
-            assertTrue(parsed.route._tag === 'Jump', 'the app must route through ProxyJump');
-            assert.strictEqual(parsed.route.hops.length, 1);
-            assert.strictEqual(parsed.route.hops[0].name, 'bastion');
-            const configFile = path.join(dir, 'ssh_config');
-            yield* fs.writeFileString(configFile, configText);
-            const fromFile = yield* Destination.fromConfig('proxied', { path: configFile, home: '/home/tester', defaultUser: 'tester' });
-            assertTrue(fromFile.route._tag === 'ProxyCommand', 'the proxied host must route through ProxyCommand');
-            assert.deepStrictEqual(fromFile.route.command, ['nc', '10.0.0.5', '22']);
-            const cycleError = yield* Effect.flip(Destination.fromConfigText('looped-a', { text: configText, home: '/home/tester', defaultUser: 'tester' }));
-            assert.strictEqual(cycleError._tag, 'SshError');
-        }),
     );
 
     methods.prop(

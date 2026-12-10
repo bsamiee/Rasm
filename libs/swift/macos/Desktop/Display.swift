@@ -1,7 +1,6 @@
 package import AppKit
 import ColorSync
 package import CoreGraphics
-import Dispatch
 package import Foundation
 import IOKit
 import IOKit.pwr_mgt
@@ -373,49 +372,41 @@ extension Display {
 
     // --- [RECONFIGURATION]
 
-    private struct ReconfigurationState {
-        var isRegistered = false
-        var observers: [UUID: AsyncStream<Void>.Continuation] = [:]
-    }
-
-    private static let reconfigurationState = Mutex(ReconfigurationState())
-    private static let reconfigurationQueue = DispatchQueue(label: String(reflecting: Self.self))
+    private static let reconfigurationRegistered = Mutex(false)
+    private static let reconfigurationObservers = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
 
     private static let reconfigurationCallback: CGDisplayReconfigurationCallBack = { _, flags, _ in
         guard !flags.contains(.beginConfigurationFlag) else { return }
-        let continuations = reconfigurationState.withLock { state in Array(state.observers.values) }
-        guard !continuations.isEmpty else { return }
-        reconfigurationQueue.async {
-            for continuation in continuations { continuation.yield() }
-        }
+        let continuations = reconfigurationObservers.withLock { observers in Array(observers.values) }
+        for continuation in continuations { continuation.yield() }
     }
 
     package static func changes() throws(DesktopError) -> AsyncStream<Void> {
         let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let id = UUID()
-        let registered: CGError = reconfigurationState.withLock { state in
-            if !state.isRegistered {
-                let status = unsafe CGDisplayRegisterReconfigurationCallback(reconfigurationCallback, nil)
-                guard status == .success else { return status }
-                state.isRegistered = true
+        let registered: CGError = reconfigurationRegistered.withLock { isRegistered in
+            reconfigurationObservers.withLock { observers in observers[id] = continuation }
+            guard !isRegistered else { return .success }
+            let status = unsafe CGDisplayRegisterReconfigurationCallback(reconfigurationCallback, nil)
+            if status == .success {
+                isRegistered = true
+            } else {
+                reconfigurationObservers.withLock { observers in _ = observers.removeValue(forKey: id) }
             }
-            state.observers[id] = continuation
-            return .success
+            return status
         }
         guard registered == .success else {
             throw DesktopError(subject: "CGDisplayRegisterReconfigurationCallback", reason: .graphics(GraphicsStatus(registered)))
         }
         continuation.onTermination = { _ in
-            let shouldRemove = reconfigurationState.withLock { state in
-                state.observers.removeValue(forKey: id) != nil && state.isRegistered && state.observers.isEmpty
-            }
-            guard shouldRemove else { return }
-            reconfigurationQueue.async {
-                reconfigurationState.withLock { state in
-                    guard state.isRegistered, state.observers.isEmpty else { return }
-                    let status = unsafe CGDisplayRemoveReconfigurationCallback(reconfigurationCallback, nil)
-                    if status == .success { state.isRegistered = false }
+            reconfigurationRegistered.withLock { isRegistered in
+                let isEmpty = reconfigurationObservers.withLock { observers in
+                    _ = observers.removeValue(forKey: id)
+                    return observers.isEmpty
                 }
+                guard isRegistered, isEmpty else { return }
+                let status = unsafe CGDisplayRemoveReconfigurationCallback(reconfigurationCallback, nil)
+                if status == .success { isRegistered = false }
             }
         }
         return stream

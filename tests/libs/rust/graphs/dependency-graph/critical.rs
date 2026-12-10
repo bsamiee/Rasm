@@ -52,9 +52,7 @@ fn schedule_matches_hand_computed_critical_path() -> Result<(), Failure> {
 fn schedule_validates_activity_durations(#[case] durations: &[i32], #[case] bad_indices: &[usize]) -> Result<(), Failure> {
     let mut graph = StableDiGraph::<i32, i32>::new();
     let nodes: Vec<NodeIndex> = durations.iter().map(|&dur| graph.add_node(dur)).collect();
-    if nodes.len() >= 2 {
-        graph.add_edge(nodes[0], nodes[1], 0);
-    }
+    graph.add_edge(nodes[0], nodes[1], 0);
     let network = evaluation(graph)?;
     let outcome = schedule(&network, |duration: &i32| *duration, |_: &i32| EnumMap::default(), finish_to_start, 0, None);
     match NEBTreeSet::try_from_set(bad_indices.iter().map(|&idx| nodes[idx]).collect()) {
@@ -109,26 +107,22 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
         proptest::collection::vec(proptest::option::weighted(0.35, (proptest::bool::ANY, proptest::bool::ANY, -5_i64..=5)), count * count.saturating_sub(1) / 2),
         proptest::collection::vec(proptest::bool::weighted(0.15), count),
     ))]
-    (start, deadline, durations, constraints, links, holes): (
-        i64,
-        Option<i64>,
-        Vec<i64>,
-        Vec<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)>,
-        Vec<Option<(bool, bool, i64)>>,
-        Vec<bool>,
-    ),
+    (start, deadline, durations, constraints, links, holes): (i64, Option<i64>, Vec<i64>, Vec<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)>, Vec<Option<(bool, bool, i64)>>, Vec<bool>),
 ) {
     let event = |finish: bool| if finish { Event::Finish } else { Event::Start };
     let pairs = (0..durations.len()).flat_map(|source| (source + 1..durations.len()).map(move |target| (source, target)));
     let all_linked: Vec<_> = pairs.zip(&links).filter_map(|(pair, link)| link.map(|(from, to, lag)| (pair, Precedence { predecessor: event(from), successor: event(to), lag }))).collect();
     let mut graph = StableDiGraph::<usize, Precedence<i64>>::new();
-    let mut all_nodes = Vec::new();
-    for (idx, &insert_hole) in holes.iter().enumerate() {
-        if insert_hole {
-            let dummy = graph.add_node(usize::MAX);
-            graph.remove_node(dummy);
-        }
-        all_nodes.push(graph.add_node(idx));
+    let (all_nodes, dropped): (Vec<_>, Vec<_>) = holes
+        .iter()
+        .enumerate()
+        .map(|(idx, &insert_hole)| {
+            let dummy = insert_hole.then(|| graph.add_node(usize::MAX));
+            (graph.add_node(idx), dummy)
+        })
+        .unzip();
+    for dummy in dropped.into_iter().flatten() {
+        graph.remove_node(dummy);
     }
     let edges: Vec<_> = all_linked.iter().map(|&((source, target), precedence)| graph.add_edge(all_nodes[source], all_nodes[target], precedence)).collect();
     let network = evaluation(graph)?;
@@ -148,20 +142,11 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
     let mut early = vec![start; durations.len()];
     for node in 0..durations.len() {
         let (es, _, ef, _) = constraints[node];
-        let mut current = start;
-        if let Some(earliest_start) = es {
-            current = current.max(earliest_start);
-        }
-        if let Some(earliest_finish) = ef {
-            current = current.max(earliest_finish - durations[node]);
-        }
-        for &((source, target), prec) in &all_linked {
-            if target == node {
-                let candidate = at(early[source], source, prec.predecessor) + prec.lag - at(0, node, prec.successor);
-                current = current.max(candidate);
-            }
-        }
-        early[node] = current;
+        early[node] = es
+            .into_iter()
+            .chain(ef.map(|finish| finish - durations[node]))
+            .chain(all_linked.iter().filter(|((_, target), _)| *target == node).map(|&((source, _), prec)| at(early[source], source, prec.predecessor) + prec.lag - at(0, node, prec.successor)))
+            .fold(start, i64::max);
     }
     let completion = (0..durations.len()).map(|node| early[node] + durations[node]).max();
     let close = deadline.unwrap_or_else(|| completion.unwrap_or(start));
@@ -169,20 +154,17 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
     let mut late = vec![close; durations.len()];
     for node in (0..durations.len()).rev() {
         let (_, ls, _, lf) = constraints[node];
-        let mut current = close;
-        if let Some(latest_start) = ls {
-            current = current.min(latest_start + durations[node]);
-        }
-        if let Some(latest_finish) = lf {
-            current = current.min(latest_finish);
-        }
-        for &((source, target), prec) in &all_linked {
-            if source == node {
-                let candidate = at(late[target] - durations[target], target, prec.successor) - prec.lag + durations[node] - at(0, node, prec.predecessor);
-                current = current.min(candidate);
-            }
-        }
-        late[node] = current;
+        late[node] = ls
+            .map(|bound| bound + durations[node])
+            .into_iter()
+            .chain(lf)
+            .chain(
+                all_linked
+                    .iter()
+                    .filter(|((source, _), _)| *source == node)
+                    .map(|&((_, target), prec)| at(late[target] - durations[target], target, prec.successor) - prec.lag + durations[node] - at(0, node, prec.predecessor)),
+            )
+            .fold(close, i64::min);
     }
     let floats: Vec<[i64; 2]> = all_linked
         .iter()

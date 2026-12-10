@@ -59,7 +59,12 @@ const setup = async (project: TestProject) => {
             name: container.getHostname(),
             served: mappedPort(22),
         };
-    }).pipe(Scope.provide(scope), Effect.provide(layer), Effect.runPromise);
+    }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+        Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+        Effect.runPromise,
+    );
     project.provide('sshd', provided);
     return () => Effect.runPromise(Scope.close(scope, Exit.void));
 };

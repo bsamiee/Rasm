@@ -15,12 +15,20 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx            = { workspace = true }
-proptest          = { workspace = true }
-rasm-graph-layout = { workspace = true }
-rasm-testing      = { workspace = true }
-rstest            = { workspace = true }
-thiserror         = { workspace = true }
+approx               = { workspace = true }
+dugong               = { workspace = true }
+kurbo                = { workspace = true }
+manatee              = { workspace = true }
+nonempty-collections = { workspace = true }
+petgraph             = { workspace = true }
+proptest             = { workspace = true }
+rasm-graph-layout    = { workspace = true }
+roxmltree            = { workspace = true }
+rstest               = { workspace = true }
+strict-num           = { workspace = true }
+thiserror            = { workspace = true }
+typed_floats         = { workspace = true }
+uom                  = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

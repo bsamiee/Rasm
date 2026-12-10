@@ -4,9 +4,9 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use diffsol::{
-    ConstantOp, ConstantOpSens, ConstantOpSensAdjoint, FaerContext, FaerSparseMat, FaerVec, LinearOp, LinearOpTranspose, Matrix, NonLinearOp, NonLinearOpAdjoint, NonLinearOpJacobian, NonLinearOpSens,
-    NonLinearOpSensAdjoint, OdeBuilder, OdeEquations, OdeEquationsAdjoint, OdeEquationsImplicitAdjoint, OdeEquationsImplicitSens, OdeEquationsRef, OdeSolverProblem, Op, UnitCallable, Vector as _,
-    VectorCommon as _,
+    ConstantOp, ConstantOpSens, ConstantOpSensAdjoint, DefaultSolver, FaerContext, FaerSparseMat, FaerVec, LinearOp, LinearOpTranspose, Matrix, NonLinearOp, NonLinearOpAdjoint, NonLinearOpJacobian,
+    NonLinearOpSens, NonLinearOpSensAdjoint, OdeBuilder, OdeEquations, OdeEquationsAdjoint, OdeEquationsImplicitAdjoint, OdeEquationsImplicitSens, OdeEquationsRef, OdeSolverProblem,
+    OdeSolverState as _, Op, UnitCallable, Vector as _, VectorCommon as _,
 };
 use faer::linalg::solvers::Solve as _;
 use faer::sparse::linalg::matmul::sparse_dense_matmul;
@@ -496,6 +496,16 @@ impl Instance {
             }
             .ok_or(DynamicsError::Reference { reference })
         })
+    }
+
+    pub(crate) fn initialize(&mut self, time: Time) -> Result<(), DynamicsError> {
+        self.problem.t0 = time.get::<second>();
+        let state = self.problem.bdf_state::<<FaerSparseMat<f64> as DefaultSolver>::LS>()?;
+        let equations = &mut self.problem.eqn;
+        let scratch = equations.scratch.get_mut();
+        spread(&equations.network, state.as_ref().y.inner().col_as_slice(0), scratch.prescribed.iter().map(ThermodynamicTemperature::get::<kelvin>), &mut scratch.temperatures);
+        iter::zip(&mut self.state, &scratch.temperatures).for_each(|(held, &temperature)| *held = ThermodynamicTemperature::new::<kelvin>(temperature));
+        Ok(())
     }
 
     pub(crate) fn get(&self, references: &[usize]) -> impl Iterator<Item = Result<f64, DynamicsError>> {

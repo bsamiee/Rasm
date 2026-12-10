@@ -4,8 +4,7 @@ public import CoreGraphics
 internal import CryptoKit
 public import Encoding
 internal import Foundation
-internal import PrivateSPI.SkyLightSession
-internal import Synchronization
+internal import PrivateSPI.SkyLightCursor
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,16 +55,16 @@ package struct CursorSource: Sendable {
     package var cursorLocation: @Sendable (Int32) -> CGPoint?
     package var cursorScale: @Sendable (Int32) -> Double
     package var warpCursor: @Sendable (CGPoint, Int32) -> CGError
-    package var currentSystemCursorName: @Sendable (Int32) -> String?
-    package var currentGlobalCursorDescriptor: @Sendable (Int32) -> DesktopCursor.Shape?
+    package var currentSystemCursorName: @Sendable (Int32) async -> String?
+    package var currentGlobalCursorDescriptor: @Sendable (Int32) async -> DesktopCursor.Shape?
 
     package init(
         cursorSeed: @escaping @Sendable () -> Int32 = { 0 },
         cursorLocation: @escaping @Sendable (Int32) -> CGPoint? = { _ in nil },
         cursorScale: @escaping @Sendable (Int32) -> Double = { _ in 1 },
         warpCursor: @escaping @Sendable (CGPoint, Int32) -> CGError = { _, _ in .failure },
-        currentSystemCursorName: @escaping @Sendable (Int32) -> String? = { _ in nil },
-        currentGlobalCursorDescriptor: @escaping @Sendable (Int32) -> DesktopCursor.Shape? = { _ in nil },
+        currentSystemCursorName: @escaping @Sendable (Int32) async -> String? = { _ in nil },
+        currentGlobalCursorDescriptor: @escaping @Sendable (Int32) async -> DesktopCursor.Shape? = { _ in nil },
     ) {
         self.cursorSeed = cursorSeed
         self.cursorLocation = cursorLocation
@@ -76,7 +75,24 @@ package struct CursorSource: Sendable {
     }
 
     package static func skyLight() -> Self {
-        let cache = SkyLightCursorCache()
+        skyLight(runOnConnection: { connectionID, work in
+            work(connectionID)
+        })
+    }
+
+    package static func skyLight(connection: ServerConnection) -> Self {
+        skyLight(runOnConnection: { _, work in
+            connection.withQueryConnection { queryID in work(queryID) }
+        })
+    }
+
+    private static func skyLight(
+        runOnConnection:
+            @escaping @Sendable (Int32, (Int32) -> (data: (bytes: [UInt8], info: SLSCursorImageInfo)?, status: CGError)) -> (
+                data: (bytes: [UInt8], info: SLSCursorImageInfo)?, status: CGError
+            )
+    ) -> Self {
+        let cache = SkyLightCursorCache(runOnConnection: runOnConnection)
         return Self(
             cursorSeed: { rasm_sls_cursor_seed_get() },
             cursorLocation: { connectionID in
@@ -93,120 +109,184 @@ package struct CursorSource: Sendable {
                 CGError(rawValue: rasm_sls_cursor_warp(connectionID, location)) ?? .failure
             },
             currentSystemCursorName: { connectionID in
-                cache.currentSystemCursorName(connectionID: connectionID)
+                await cache.currentSystemCursorName(connectionID: connectionID)
             },
             currentGlobalCursorDescriptor: { connectionID in
-                cache.currentGlobalCursorDescriptor(connectionID: connectionID)
+                await cache.currentGlobalCursorDescriptor(connectionID: connectionID)
             },
         )
     }
 }
 
-private final class SkyLightCursorCache: Sendable {
-    private struct SystemDescriptor: Sendable {
-        let name: String
-        let hash: String
+private actor SkyLightCursorCache {
+    typealias CursorRead = (data: (bytes: [UInt8], info: SLSCursorImageInfo)?, status: CGError)
+    typealias ConnectionRunner = @Sendable (Int32, (Int32) -> CursorRead) -> CursorRead
+
+    private enum ProbeResult {
+        case matched(hash: String, name: String)
+        case skipped
+        case invalid
     }
 
-    private let cachedSystemDescriptors = Mutex<[SystemDescriptor]?>(nil)
-    private let warmingStarted = Atomic<Bool>(false)
+    private static let consecutiveInvalidStopLimit = 8
 
-    func currentSystemCursorName(connectionID: Int32) -> String? {
-        scheduleWarmupIfNeeded(connectionID: connectionID)
-        guard let descriptors = cachedSystemDescriptors.withLock({ $0 }), let global = readGlobalCursorData(connectionID: connectionID) else {
-            return nil
-        }
-        let digest = Hex.encode(SHA256.hash(data: global.bytes))
-        return descriptors.first(where: { descriptor in descriptor.hash == digest })?.name
+    private let runOnConnection: ConnectionRunner
+    private var cachedNamesByHash: [String: String]?
+    private var inFlightWarmup: Task<[String: String], Never>?
+
+    init(runOnConnection: @escaping ConnectionRunner) {
+        self.runOnConnection = runOnConnection
     }
 
-    func currentGlobalCursorDescriptor(connectionID: Int32) -> DesktopCursor.Shape? {
-        if let systemName = currentSystemCursorName(connectionID: connectionID) {
-            return .system(name: systemName)
-        }
+    func currentSystemCursorName(connectionID: Int32) async -> String? {
+        let namesByHash = await resolveSystemCursorTable(connectionID: connectionID)
         guard let global = readGlobalCursorData(connectionID: connectionID) else { return nil }
-        return .custom(
-            width: Int(global.info.bounds.width.rounded()),
-            height: Int(global.info.bounds.height.rounded()),
-            hotSpot: global.info.hot_spot,
-            hash: Hex.encode(SHA256.hash(data: global.bytes)),
-        )
+        return namesByHash[Self.hashBytes(global.bytes)]
     }
 
-    private func scheduleWarmupIfNeeded(connectionID: Int32) {
-        let (_, shouldStart) = warmingStarted.compareExchange(expected: false, desired: true, ordering: .relaxed)
-        guard shouldStart else { return }
-        Task { @MainActor [weak self] in
-            await self?.warmSystemCursorTable(connectionID: connectionID)
+    func currentGlobalCursorDescriptor(connectionID: Int32) async -> DesktopCursor.Shape? {
+        let namesByHash = await resolveSystemCursorTable(connectionID: connectionID)
+        guard let global = readGlobalCursorData(connectionID: connectionID) else { return nil }
+        let digest = Self.hashBytes(global.bytes)
+        return namesByHash[digest].map(DesktopCursor.Shape.system(name:))
+            ?? .custom(
+                width: Int(global.info.bounds.width.rounded()),
+                height: Int(global.info.bounds.height.rounded()),
+                hotSpot: global.info.hot_spot,
+                hash: digest,
+            )
+    }
+
+    private func resolveSystemCursorTable(connectionID: Int32) async -> [String: String] {
+        if let cachedNamesByHash {
+            return cachedNamesByHash
         }
+        if let inFlightWarmup {
+            return await inFlightWarmup.value
+        }
+        let runner = runOnConnection
+        let task = Task {
+            await Self.warmSystemCursorTable(connectionID: connectionID, runOnConnection: runner)
+        }
+        inFlightWarmup = task
+        let resolved = await task.value
+        cachedNamesByHash = resolved
+        inFlightWarmup = nil
+        return resolved
     }
 
-    private func warmSystemCursorTable(connectionID: Int32) async {
-        guard cachedSystemDescriptors.withLock({ $0 == nil }) else { return }
+    private static func warmSystemCursorTable(
+        connectionID: Int32,
+        runOnConnection: @escaping ConnectionRunner,
+    ) async -> [String: String] {
         let coreEntries = await MainActor.run {
-            Self.systemCursorTable.compactMap { entry -> (name: String, coreType: Int32)? in
+            systemCursorTable.compactMap { entry -> (name: String, coreType: Int32)? in
                 var coreType: Int32 = 0
                 guard unsafe rasm_sls_cursor_core_type_get(entry.cursor as CFTypeRef, &coreType) else { return nil }
                 return (entry.name, coreType)
             }
         }
-        let coreDescriptors = coreEntries.compactMap { entry in
-            readCoreCursorData(coreType: entry.coreType, connectionID: connectionID).map { data in
-                SystemDescriptor(name: entry.name, hash: Hex.encode(SHA256.hash(data: data.bytes)))
+        let corePairs: [(String, String)] = coreEntries.compactMap { entry in
+            runOnConnection(connectionID) { activeID in
+                readCoreCursorData(coreType: entry.coreType, connectionID: activeID)
+            }.data.map { data in
+                (hashBytes(data.bytes), entry.name)
             }
         }
-        let systemDescriptors = (Int32(0)..<48).compactMap { cursorID -> SystemDescriptor? in
-            guard
-                let namePointer = unsafe rasm_sls_system_cursor_name_get(cursorID),
-                let data = readSystemCursorData(cursorID: cursorID, connectionID: connectionID)
-            else { return nil }
-            return SystemDescriptor(name: unsafe String(cString: namePointer), hash: Hex.encode(SHA256.hash(data: data.bytes)))
+        let systemPairs: [(String, String)] = Array(
+            sequence(state: (cursorID: Int32(0), invalidStreak: 0)) { state -> (String, String)?? in
+                guard state.invalidStreak < consecutiveInvalidStopLimit else { return nil }
+                let id = state.cursorID
+                state.cursorID += 1
+                switch probeSystemCursor(cursorID: id, connectionID: connectionID, runOnConnection: runOnConnection) {
+                    case .matched(let hash, let name):
+                        state.invalidStreak = 0
+                        return .some((hash, name))
+                    case .skipped:
+                        state.invalidStreak = 0
+                        return .some(nil)
+                    case .invalid:
+                        state.invalidStreak += 1
+                        return .some(nil)
+                }
+            }.compactMap(\.self)
+        )
+        return Dictionary(corePairs + systemPairs, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func probeSystemCursor(
+        cursorID: Int32,
+        connectionID: Int32,
+        runOnConnection: ConnectionRunner,
+    ) -> ProbeResult {
+        let namePointer = unsafe rasm_sls_system_cursor_name_get(cursorID)
+        let readResult = runOnConnection(connectionID) { activeID in
+            readSystemCursorDataWithStatus(cursorID: cursorID, connectionID: activeID)
         }
-        cachedSystemDescriptors.withLock { current in
-            if current == nil {
-                current = coreDescriptors + systemDescriptors
-            }
+        switch (unsafe namePointer, readResult.data, readResult.status) {
+            case (let pointer?, let data?, _):
+                return .matched(hash: hashBytes(data.bytes), name: unsafe String(cString: pointer))
+            case (nil, nil, .illegalArgument), (nil, nil, .invalidOperation), (nil, nil, .notImplemented):
+                return .invalid
+            default:
+                return .skipped
         }
+    }
+
+    private static func hashBytes(_ bytes: [UInt8]) -> String {
+        Hex.encode(SHA256.hash(data: bytes))
     }
 
     private func readGlobalCursorData(connectionID: Int32) -> (bytes: [UInt8], info: SLSCursorImageInfo)? {
-        unsafe readCursorImageData(
-            readSize: { sizePtr in unsafe rasm_sls_global_cursor_data_size_get(connectionID, sizePtr) },
-            readData: { buf, sizePtr, infoPtr in unsafe rasm_sls_global_cursor_data_read(connectionID, buf, sizePtr, infoPtr) },
+        runOnConnection(connectionID) { activeID in
+            Self.readCursorImageData(
+                readSize: { size in unsafe rasm_sls_global_cursor_data_size_get(activeID, &size) },
+                readData: { span, outLength, info in
+                    unsafe rasm_sls_global_cursor_data_read(activeID, &span, &outLength, &info)
+                },
+            )
+        }.data
+    }
+
+    private static func readCoreCursorData(coreType: Int32, connectionID: Int32) -> CursorRead {
+        readCursorImageData(
+            readSize: { size in unsafe rasm_sls_core_cursor_data_size_get(connectionID, coreType, &size) },
+            readData: { span, outLength, info in
+                unsafe rasm_sls_core_cursor_data_read(connectionID, coreType, &span, &outLength, &info)
+            },
         )
     }
 
-    private func readCoreCursorData(coreType: Int32, connectionID: Int32) -> (bytes: [UInt8], info: SLSCursorImageInfo)? {
-        unsafe readCursorImageData(
-            readSize: { sizePtr in unsafe rasm_sls_core_cursor_data_size_get(connectionID, coreType, sizePtr) },
-            readData: { buf, sizePtr, infoPtr in unsafe rasm_sls_core_cursor_data_read(connectionID, coreType, buf, sizePtr, infoPtr) },
+    private static func readSystemCursorDataWithStatus(
+        cursorID: Int32,
+        connectionID: Int32,
+    ) -> (data: (bytes: [UInt8], info: SLSCursorImageInfo)?, status: CGError) {
+        readCursorImageData(
+            readSize: { size in unsafe rasm_sls_system_cursor_data_size_get(connectionID, cursorID, &size) },
+            readData: { span, outLength, info in
+                unsafe rasm_sls_system_cursor_data_read(connectionID, cursorID, &span, &outLength, &info)
+            },
         )
     }
 
-    private func readSystemCursorData(cursorID: Int32, connectionID: Int32) -> (bytes: [UInt8], info: SLSCursorImageInfo)? {
-        unsafe readCursorImageData(
-            readSize: { sizePtr in unsafe rasm_sls_system_cursor_data_size_get(connectionID, cursorID, sizePtr) },
-            readData: { buf, sizePtr, infoPtr in unsafe rasm_sls_system_cursor_data_read(connectionID, cursorID, buf, sizePtr, infoPtr) },
-        )
-    }
-
-    @unsafe
-    private func readCursorImageData(
-        readSize: (UnsafeMutablePointer<Int32>) -> Int32,
-        readData: (UnsafeMutableRawPointer?, UnsafeMutablePointer<Int32>, UnsafeMutablePointer<SLSCursorImageInfo>) -> Int32,
-    ) -> (bytes: [UInt8], info: SLSCursorImageInfo)? {
+    private static func readCursorImageData(
+        readSize: (inout Int32) -> Int32,
+        readData: (inout MutableSpan<UInt8>, inout Int, inout SLSCursorImageInfo) -> Int32,
+    ) -> (data: (bytes: [UInt8], info: SLSCursorImageInfo)?, status: CGError) {
         var size: Int32 = 0
-        let sizeStatus = unsafe CGError(rawValue: readSize(&size)) ?? .failure
-        guard sizeStatus == .success, size > 0 else { return nil }
+        let sizeStatus = CGError(rawValue: readSize(&size)) ?? .failure
+        guard sizeStatus == .success, size > 0 else { return (nil, sizeStatus) }
         var buffer = [UInt8](repeating: 0, count: Int(size))
-        var actualSize = size
-        var info = SLSCursorImageInfo(bounds: .zero, hot_spot: .zero, length: 0, row_bytes: 0, depth: 0, components: 0, bits: 0, frames: 0, duration: 0)
-        let readStatus = buffer.withUnsafeMutableBytes { rawBuffer -> CGError in
-            unsafe CGError(rawValue: readData(rawBuffer.baseAddress, &actualSize, &info)) ?? .failure
-        }
-        guard readStatus == .success else { return nil }
-        let trimmed = actualSize >= 0 ? Array(buffer.prefix(Int(actualSize))) : buffer
-        return (trimmed, info)
+        var actualLength = 0
+        var info = SLSCursorImageInfo()
+        let rawStatus: Int32 = {
+            var span = buffer.mutableSpan
+            return readData(&span, &actualLength, &info)
+        }()
+        let readStatus = CGError(rawValue: rawStatus) ?? .failure
+        guard readStatus == .success else { return (nil, readStatus) }
+        let trimmed = actualLength <= buffer.count ? Array(buffer.prefix(actualLength)) : buffer
+        return ((trimmed, info), .success)
     }
 
     @MainActor
@@ -256,7 +336,7 @@ public final class CursorController: Sendable {
     // --- [INITIALIZATION]
 
     public convenience init(connection: ServerConnection) {
-        self.init(connection: connection, source: .skyLight())
+        self.init(connection: connection, source: .skyLight(connection: connection))
     }
 
     package init(connection: ServerConnection, source: CursorSource) {
@@ -266,13 +346,24 @@ public final class CursorController: Sendable {
 
     // --- [READS]
 
-    public func currentCursor(windows: [WindowRecord] = []) -> DesktopCursor? {
-        guard let location = source.cursorLocation(connection.sharedConnectionID) else { return nil }
+    public func cursorLocation() -> CGPoint? {
+        connection.withQueryConnection { queryID in
+            source.cursorLocation(queryID)
+        }
+    }
+
+    public func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? {
+        let snapshot: (location: CGPoint, scale: Double)? = connection.withQueryConnection { queryID in
+            guard let location = source.cursorLocation(queryID) else { return nil }
+            return (location, source.cursorScale(queryID))
+        }
+        guard let snapshot else { return nil }
+        let shape = await source.currentGlobalCursorDescriptor(connection.queryConnectionID)
         return DesktopCursor(
-            location: location,
-            scale: source.cursorScale(connection.sharedConnectionID),
+            location: snapshot.location,
+            scale: snapshot.scale,
             seed: source.cursorSeed(),
-            shape: source.currentGlobalCursorDescriptor(connection.sharedConnectionID),
+            shape: shape,
             draggingFrame: draggingFrame(in: windows),
         )
     }

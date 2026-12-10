@@ -18,7 +18,7 @@ public static class AdditionalMetadataReferences {
 
     public static ImmutableArray<MetadataReference> Packages { get; } = [.. s_stated
         .Where(static reference => reference.Key.StartsWith("AdditionalReference.", StringComparison.Ordinal))
-        .Select(static reference => (MetadataReference)MetadataReference.CreateFromFile(reference.Value))];
+        .Select(static reference => MetadataReference.CreateFromFile(reference.Value))];
 
     public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];
@@ -28,7 +28,7 @@ public static class AdditionalMetadataReferences {
 
     public static ImmutableArray<MetadataReference> Without(params ReadOnlySpan<string> fileNames) {
         FrozenSet<string> excluded = [with(StringComparer.Ordinal), .. fileNames];
-        return [.. Packages.Where(reference => !excluded.Contains(Path.GetFileName(reference.Display) ?? ""))];
+        return [.. Packages.Where(reference => !Optional(Path.GetFileName(reference.Display)).Exists(excluded.Contains))];
     }
 
     internal static Solution AddPackages(Solution solution, ImmutableArray<MetadataReference> packages) =>

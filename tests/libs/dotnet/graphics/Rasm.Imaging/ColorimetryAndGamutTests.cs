@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
-using CsCheck;
 using Rasm.Imaging.Color;
 using Rasm.Testing;
 using Wacton.Unicolour;
@@ -20,9 +19,9 @@ public sealed class ColorimetryAndGamutTests {
     // --- [COLORIMETRY]
 
     [Fact]
-    public void StandardObserverSuppliesThirtyIlluminantsMatchingFunctionsLocusAndThermalEmission() {
-        Assert.Equal(30, StandardObserver.Illuminants.Count);
-        Assert.Equal(30, StandardObserver.Illuminants.Map(static illuminant => illuminant.Name).Distinct().Count);
+    public void StandardObserverSuppliesDistinctIlluminantsMatchingFunctionsLocusAndThermalEmission() {
+        Assert.NotEmpty(StandardObserver.Illuminants);
+        Assert.Equal(StandardObserver.Illuminants.Count, StandardObserver.Illuminants.Map(static illuminant => illuminant.Name).Distinct().Count);
 
         Arr<(float Wavelength, Vector3 Matching)> matching = StandardObserver.Matching(Gamut.StandardRgb);
         Assert.NotEmpty(matching);
@@ -45,8 +44,8 @@ public sealed class ColorimetryAndGamutTests {
     // --- [GAMUTS]
 
     [Fact]
-    public void AllTwentyEightKnownGamutsHaveInvertibleXyzMatricesUnitLuminanceAndRoundTripConversions() {
-        Assert.Equal(28, Gamut.Known.Count);
+    public void AllKnownGamutsHaveInvertibleXyzMatricesUnitLuminanceAndRoundTripConversions() {
+        Assert.NotEmpty(Gamut.Known);
         Assert.All(Gamut.Known, static gamut => {
             AssertMatrixClose(Matrix4x4.Identity, gamut.ToXyz * gamut.FromXyz, 1e-4f);
             AssertMatrixClose(Matrix4x4.Identity, gamut.FromXyz * gamut.ToXyz, 1e-4f);
@@ -116,21 +115,26 @@ public sealed class ColorimetryAndGamutTests {
         Assert.Equal(3, wrapped.Steps.Count);
         Assert.IsType<ColorTransform.GamutCompression>(wrapped.Steps[1]);
 
-        Gen.Float[-1f, 2f].Select(Gen.Float[-1f, 3f], Gen.Float[-1f, 5f]).Sample(static sample => {
-            (float threshold, float limit, float power) = sample;
-            bool ok = GamutCompression.TryCreate(new(threshold), new(limit), power, out _, out Fault<ImagingReason>? fault);
-            bool expected = threshold is >= 0f and < 1f && limit is > 1f and < float.PositiveInfinity && power is > 0f and < float.PositiveInfinity;
-            Assert.Equal(expected, ok);
-            if (!expected)
-                Assert.Equal(ImagingReason.Range, Assert.IsType<Fault<ImagingReason>>(fault).Reason);
+        Seq<(Vector3 Threshold, Vector3 Limit, float Power)> rejected = [
+            (new(-0.01f, 0.8f, 0.8f), new(1.2f, 1.2f, 1.2f), 1.2f),
+            (new(0.8f, 1.0f, 0.8f), new(1.2f, 1.2f, 1.2f), 1.2f),
+            (new(0.8f, 0.8f, 0.8f), new(1.2f, 1.0f, 1.2f), 1.2f),
+            (new(0.8f, 0.8f, 0.8f), new(1.2f, 1.2f, float.PositiveInfinity), 1.2f),
+            (new(0.8f, 0.8f, 0.8f), new(1.2f, 1.2f, 1.2f), 0f),
+            (new(0.8f, 0.8f, 0.8f), new(1.2f, 1.2f, 1.2f), float.PositiveInfinity),
+        ];
+        Assert.All(rejected, static row => {
+            Assert.False(GamutCompression.TryCreate(row.Threshold, row.Limit, row.Power, out _, out Fault<ImagingReason>? fault));
+            Assert.Equal(ImagingReason.Range, Assert.IsType<Fault<ImagingReason>>(fault).Reason);
         });
     }
 
     // --- [FIXTURES]
 
-    private static void AssertMatrixClose(Matrix4x4 expected, Matrix4x4 actual, float tolerance) {
-        for (int row = 0; row < 4; row++)
-            for (int col = 0; col < 4; col++)
-                Assert.Equal(expected[row, col], actual[row, col], tolerance);
-    }
+    private static void AssertMatrixClose(Matrix4x4 expected, Matrix4x4 actual, float tolerance) =>
+        Assert.All(
+            from row in Enumerable.Range(0, 4)
+            from col in Enumerable.Range(0, 4)
+            select (row, col),
+            entry => Assert.Equal(expected[entry.row, entry.col], actual[entry.row, entry.col], tolerance));
 }

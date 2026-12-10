@@ -1,5 +1,5 @@
-import Errors
-import Foundation
+internal import Errors
+internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,34 +12,57 @@ private enum CodingKeys: CodingKey {
 public struct EncodedError: Encodable, Sendable {
     // --- [ERROR]
 
-    public let error: any Error
+    public enum SearchHandling: Sendable { case hoist, nest }
 
-    public init(error: any Error) { self.error = error }
+    public let error: any Error
+    private let search: SearchHandling
+
+    public init(error: any Error, search: SearchHandling = .hoist) {
+        self.error = error
+        self.search = search
+    }
 
     // --- [ENCODING]
 
     public func encode(to encoder: any Encoder) throws {
-        let walker = ErrorCauseWalker(error, stoppingAt: { cause in cause is SearchError })
-        if let miss = walker.nodes.last?.original as? SearchError {
-            try miss.encode(to: encoder, message: walker.nodes[0].bridged.localizedDescription)
-        } else {
-            try Self.encode(walker.nodes.startIndex, in: walker, to: encoder)
+        let walker = ErrorCauseWalker(
+            error,
+            stoppingAt: { cause in
+                switch search {
+                    case .hoist: cause is any HoistableError
+                    case .nest: false
+                }
+            },
+        )
+        switch (search, walker.nodes.last?.original as? any HoistableError) {
+            case (.hoist, let miss?):
+                try miss.encode(to: encoder, message: walker.nodes[0].bridged.localizedDescription)
+            case (.hoist, nil), (.nest, _):
+                try Self.encodeCauses(in: walker, to: encoder)
         }
     }
 
-    private static func encode(_ index: Int, in walker: ErrorCauseWalker, to encoder: any Encoder) throws {
-        let node = walker.nodes[index]
-        if let failure = node.original as? any ModuleError {
-            try failure.encode(to: encoder)
-        } else {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(node.bridged.domain, forKey: .name)
-            try fields.encode(node.bridged.localizedDescription, forKey: .message)
-            try fields.encodeIfPresent(node.bridged.localizedRecoverySuggestion, forKey: .recoverySuggestion)
-        }
-        if let child = walker.firstChild(of: index) {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try Self.encode(child, in: walker, to: fields.superEncoder(forKey: .cause))
+    private static func encodeCauses(in walker: ErrorCauseWalker, to encoder: any Encoder) throws {
+        var target = encoder
+        var index = walker.nodes.startIndex
+        while true {
+            let node = walker.nodes[index]
+            switch node.original {
+                case let miss as any HoistableError:
+                    try miss.encode(to: target)
+                    return
+                case let failure as any ModuleError:
+                    try failure.encode(to: target)
+                default:
+                    var fields = target.container(keyedBy: CodingKeys.self)
+                    try fields.encode(node.bridged.domain, forKey: .name)
+                    try fields.encode(node.bridged.localizedDescription, forKey: .message)
+                    try fields.encodeIfPresent(node.bridged.localizedRecoverySuggestion, forKey: .recoverySuggestion)
+            }
+            guard let child = walker.firstChild(of: index) else { return }
+            var fields = target.container(keyedBy: CodingKeys.self)
+            target = fields.superEncoder(forKey: .cause)
+            index = child
         }
     }
 }

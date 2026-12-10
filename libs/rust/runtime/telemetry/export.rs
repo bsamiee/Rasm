@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::sync::mpsc::{self, RecvTimeoutError, SendError};
 use std::sync::nonpoison::Mutex;
 use std::thread;
+use std::time::Instant;
 
 use enum_map::EnumMap;
 use nonempty_collections::NEVec;
@@ -21,7 +22,6 @@ use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider};
 use opentelemetry_sdk::{Resource, logs, trace};
 use opentelemetry_semantic_conventions::SCHEMA_URL;
 use opentelemetry_semantic_conventions::attribute::PROCESS_COMMAND_ARGS;
-use tokio::time::Instant;
 use tracing::{Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{LevelFilter, Targets, dynamic_filter_fn, filter_fn};
@@ -90,6 +90,7 @@ impl Providers {
         spans.and_then(self.logger.as_ref().map(OpenTelemetryTracingBridge::new)).with_filter(exported)
     }
 
+    #[expect(clippy::disallowed_methods, reason = "Synchronous recv_timeout measures real monotonic time even when the Tokio clock is paused")]
     pub fn shutdown(&self, limit: Duration) -> Result<(), NEVec<ObservabilityError>> {
         let started = Instant::now();
         let stopping = self.exported.into_iter().filter(|(_, exported)| *exported).map(|(signal, _)| {

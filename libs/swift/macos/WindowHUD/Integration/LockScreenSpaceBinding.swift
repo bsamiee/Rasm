@@ -1,22 +1,30 @@
 public import AppKit
-internal import PrivateSPI.SkyLightSession
-internal import PrivateSPI.WindowOverlay
+internal import WindowServer
 public import Windowing
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor
 public final class LockScreenSpaceSession {
-    public let connectionID: Int32
+    private let requestedConnectionID: Int32?
+    private var space: LockScreenSpace?
+
     public let level: Int32
-    public private(set) var spaceID: UInt64?
     public private(set) var boundWindowIDs: Set<UInt32> = []
+
+    public var connectionID: Int32 {
+        space?.connectionID ?? requestedConnectionID ?? 0
+    }
+
+    public var spaceID: UInt64? {
+        space?.spaceID
+    }
 
     public init(
         connectionID: Int32? = nil,
         level: Int32 = LockScreenSpaceBinding.defaultSpaceLevel,
     ) {
-        self.connectionID = connectionID ?? rasm_sls_main_connection_get()
+        self.requestedConnectionID = connectionID
         self.level = level
     }
 
@@ -26,40 +34,35 @@ public final class LockScreenSpaceSession {
 
     @discardableResult
     public func ensureSpace() -> UInt64? {
-        if let spaceID {
-            return spaceID
+        if let existing = space?.spaceID {
+            return existing
         }
-        guard connectionID != 0 else { return nil }
-        let created = rasm_space_overlay_lock_space_create(connectionID, level)
-        guard created != 0 else { return nil }
-        spaceID = created
-        return created
+        guard let created = try? LockScreenSpace(connectionID: requestedConnectionID, level: level) else {
+            return nil
+        }
+        let createdID = created.spaceID
+        space = consume created
+        return createdID
     }
 
     @discardableResult
     public func bind(window: NSWindow, options: UInt32 = LockScreenSpaceBinding.defaultBindOptions) -> Bool {
-        guard window.windowNumber > 0,
-            rasm_space_overlay_bridge_available_check(),
-            let activeSpace = ensureSpace()
-        else {
+        guard window.windowNumber > 0, LockScreenSpace.isAvailable, ensureSpace() != nil else {
             return false
         }
-        let wid = UInt32(window.windowNumber)
-        let added = rasm_space_overlay_windows_add_and_remove(activeSpace, [wid].span, options)
+        let added = space?.bind(window: window, options: options) ?? false
         if added {
-            boundWindowIDs.insert(wid)
+            boundWindowIDs.insert(UInt32(window.windowNumber))
         }
         return added
     }
 
     @discardableResult
     public func destroy() -> Bool {
-        defer {
-            spaceID = nil
-            boundWindowIDs.removeAll()
-        }
-        guard let activeSpace = spaceID, connectionID != 0 else { return false }
-        return rasm_space_overlay_lock_space_destroy(connectionID, activeSpace) == 0
+        boundWindowIDs.removeAll()
+        guard let active = space.take() else { return false }
+        active.close()
+        return true
     }
 
     public var windowSpaceBinder: WindowSpaceBinder {
@@ -72,11 +75,11 @@ public final class LockScreenSpaceSession {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum LockScreenSpaceBinding: Sendable {
-    public static let defaultSpaceLevel: Int32 = 400
-    public static let defaultBindOptions: UInt32 = 7
+    public static let defaultSpaceLevel: Int32 = LockScreenSpace.defaultLevel
+    public static let defaultBindOptions: UInt32 = LockScreenSpace.defaultBindOptions
 
     public static var isBridgeAvailable: Bool {
-        rasm_space_overlay_bridge_available_check()
+        LockScreenSpace.isAvailable
     }
 
     @MainActor

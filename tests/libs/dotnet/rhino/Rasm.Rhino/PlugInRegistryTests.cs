@@ -1,0 +1,60 @@
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.InteropServices;
+using Rasm.Rhino.PlugIns;
+using Rhino.PlugIns;
+using Xunit;
+
+namespace Rasm.Rhino.Tests;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class PlugInRegistryTests {
+
+    // --- [IDENTITY]
+
+    [Fact]
+    public void DeclaredAssemblyGuidIsThePlugInIdentity() =>
+        Assert.Equal(new Guid(0x5f0c9b8e, 0x3d2a, 0x4c61, 0x9a, 0x7e, 0x2b, 0x1d, 0x6e, 0x4f, 0x8a, 0x03), PlugInRegistry.Identity(typeof(PlugInRegistryTests).Assembly).ThrowIfFail());
+
+    [Fact]
+    public void AssemblyWithoutAGuidDeclarationHasNoIdentity() =>
+        Expect.FailedReason(PlugInRegistry.Identity(AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoIdentity"), AssemblyBuilderAccess.RunAndCollect)), RhinoReason.Missing);
+
+    [Fact]
+    public void MalformedDeclaredGuidIsAnInvalidIdentityRatherThanAMissingOne() {
+        AssemblyBuilder assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("InvalidIdentity"), AssemblyBuilderAccess.RunAndCollect);
+        ConstructorInfo? constructor = typeof(GuidAttribute).GetConstructor([typeof(string)]);
+        Assert.NotNull(constructor);
+        assembly.SetCustomAttribute(new CustomAttributeBuilder(constructor, ["not-a-guid"]));
+        Expect.FailedReason(PlugInRegistry.Identity(assembly), RhinoReason.Invalid);
+    }
+
+    // --- [REGISTRY]
+
+    [Fact]
+    public async Task UnknownPlugInCannotBeLoadedOrHaveItsProtectionChanged() {
+        Guid unknown = Guid.NewGuid();
+        Assert.Null(await RhinoHost.RunAsync(IO.lift(() => PlugIn.GetPlugInInfo(unknown)).OnUiThread()));
+        await Expect.FailReasonAsync(PlugInRegistry.LoadPlugIns([unknown]).OnUiThread(), RhinoReason.Missing);
+        await Expect.FailReasonAsync(PlugInRegistry.SetLoadProtection(unknown, loadSilently: true).OnUiThread(), RhinoReason.Missing);
+    }
+
+    [Fact]
+    public async Task LoadedPlugInRejectsAChangeOfLoadProtectionButAcceptsTheExistingSetting() {
+        (Guid id, bool silent) = await RhinoHost.RunAsync(PlugInRegistry.InstalledPlugIns.Map(static rows => {
+            PlugInInfo loaded = rows.First(static row => row.IsLoaded);
+            loaded.IsLoadProtected(out bool silent);
+            return (loaded.Id, silent);
+        }).OnUiThread());
+
+        await RhinoHost.RunAsync(PlugInRegistry.SetLoadProtection(id, silent).OnUiThread());
+        await Expect.FailReasonAsync(PlugInRegistry.SetLoadProtection(id, !silent).OnUiThread(), RhinoReason.Unavailable);
+
+        Assert.Equal((true, silent), await RhinoHost.RunAsync(IO.lift(() => {
+            PlugInInfo actual = PlugIn.GetPlugInInfo(id);
+            actual.IsLoadProtected(out bool retained);
+            return (actual.IsLoaded, retained);
+        }).OnUiThread()));
+    }
+}

@@ -6,8 +6,10 @@ from pathlib import Path
 import re
 import types
 
+from pybind11_stubgen.parser.mixins.error_handlers import LocalErrors, LoggerData
+from pybind11_stubgen.parser.mixins.fix import RewritePybind11EnumValueRepr
 from pybind11_stubgen.printer import Printer
-from pybind11_stubgen.structs import Argument, InvalidExpression
+from pybind11_stubgen.structs import InvalidExpression, QualifiedName
 import pytest
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -17,17 +19,9 @@ _HOOK_PATH = Path(__file__).resolve().parents[5] / "libs/python/blender/opencolo
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _load_hook() -> types.ModuleType:
-    spec = importlib.util.spec_from_file_location("opencolorio_stubs_hatch_build", _HOOK_PATH)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _parser(hook_module: types.ModuleType, /) -> object:
+def _parser(hook_module: types.ModuleType, /) -> RewritePybind11EnumValueRepr:
     parser = vars(hook_module)["_Parser"]()
+    assert isinstance(parser, RewritePybind11EnumValueRepr)
     parser.set_pybind11_enum_locations({re.compile(r".*"): "PyOpenColorIO.PyOpenColorIO"})
     return parser
 
@@ -53,17 +47,16 @@ def test_opaque_replaces_object_repr_defaults_and_keeps_enums_or_unclosed(hook_m
 def test_parser_rewrites_object_repr_defaults_containing_commas_before_argument_splitting(hook_module: types.ModuleType) -> None:
     """An object repr containing commas parses as one argument defaulted to `...` instead of splitting mid-repr."""
     parser = _parser(hook_module)
-    args: list[Argument] = parser.parse_args_str("cfg: int = <Config a, b at 0xdead>, count: int = 2")  # type: ignore[attr-defined]
-    assert [arg.name for arg in args] == ["cfg", "count"]
-    assert str(args[0].default) == "..."
-    assert str(args[1].default) == "2"
+    args = parser.parse_args_str("cfg: int = <Config a, b at 0xdead>, count: int = 2")
+    assert [(arg.name, str(arg.default)) for arg in args] == [("cfg", "..."), ("count", "2")]
 
 
 def test_parser_keeps_unclosed_angle_bracket_as_invalid_expression(hook_module: types.ModuleType) -> None:
     """An unclosed `<` default is left untouched so pybind11-stubgen flags it as an `InvalidExpression`."""
     parser = _parser(hook_module)
-    parser.stack.append(types.SimpleNamespace(path="probe", errors=set()))  # type: ignore[attr-defined]
-    (arg,) = parser.parse_args_str("broken: int = <unclosed")  # type: ignore[attr-defined]
+    assert isinstance(parser, LoggerData)
+    with LocalErrors(QualifiedName.from_str("probe"), set(), parser.stack):
+        (arg,) = parser.parse_args_str("broken: int = <unclosed")
     assert isinstance(arg.default, InvalidExpression)
 
 
@@ -82,12 +75,10 @@ def test_fix_module_names_resolves_cxx_annotations_and_qualifies_shadowed_builti
     LocalTransform.__module__ = probe.__name__
     LocalTransform.__qualname__ = "LocalTransform"
     make_transform.__module__ = probe.__name__
-    probe.LocalTransform = LocalTransform  # type: ignore[attr-defined]
-    probe.make_transform = make_transform  # type: ignore[attr-defined]
-    probe.type = "shadowing builtin type"  # type: ignore[attr-defined]
+    vars(probe).update(LocalTransform=LocalTransform, make_transform=make_transform, type="shadowing builtin type")
 
     parser = _parser(hook_module)
-    parsed = parser.handle_module(vars(hook_module)["QualifiedName"].from_str("probe_mod"), probe)  # type: ignore[attr-defined]
+    parsed = parser.handle_module(QualifiedName.from_str(probe.__name__), probe)
     assert parsed is not None
     rendered = "\n".join(Printer(invalid_expr_as_ellipses=True, print_value_comments=False).print_module(parsed))
     assert "def make_transform(kind: builtins.type, count: int) -> LocalTransform:" in rendered
@@ -141,12 +132,9 @@ def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: type
         assert placed[str(root)] == "PyOpenColorIO-stubs"
         stubs = sorted(root.rglob("*.pyi"))
         assert stubs
-        names: set[str] = set()
-        for stub in stubs:
-            text = stub.read_text(encoding="utf-8")
-            assert "from __future__ import annotations" not in text
-            tree = ast.parse(text, filename=str(stub))
-            names.update(node.name for node in tree.body if isinstance(node, ast.ClassDef))
+        sources = tuple((stub, stub.read_text(encoding="utf-8")) for stub in stubs)
+        assert all("from __future__ import annotations" not in text for _, text in sources)
+        names = {node.name for stub, text in sources for node in ast.parse(text, filename=str(stub)).body if isinstance(node, ast.ClassDef)}
         assert {"Config", "ColorSpace", "GradingToneTransform", "Lut3DTransform"} <= names
     finally:
         hook.finalize("standard", build_data, "")
@@ -158,5 +146,10 @@ def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: type
 
 @pytest.fixture(scope="module")
 def hook_module() -> types.ModuleType:
-    """Loads `libs/python/blender/opencolorio-stubs/hatch_build.py` as a module once for the test file."""
-    return _load_hook()
+    """Loads the build hook once for the test file."""
+    spec = importlib.util.spec_from_file_location("opencolorio_stubs_hatch_build", _HOOK_PATH)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

@@ -1,68 +1,92 @@
 use core::assert_matches;
 
+use approx::assert_abs_diff_eq;
+use geo::{Area, BooleanOps as _, Contains as _};
+use geo_types::{MultiPolygon, Polygon};
+use itertools::Itertools as _;
 use nalgebra::Point2;
 use proptest::collection::vec;
-use proptest::test_runner::TestCaseError;
-use proptest::{prop_assert, property_test};
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_planar_geometry::{Closure, PlanarError, Polyline, Region, voronoi};
+use rstest::rstest;
 
-use crate::{Failure, rect, region_area, tol};
+use crate::fixtures::{Failure, rect, region_area, tol};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[test]
 fn voronoi_refuses_non_finite_site_and_handles_duplicate_sites() -> Result<(), Failure> {
-    let eps = tol(1e-7)?;
+    let eps = tol(1.0e-7)?;
     let boundary = Region::from(rect(0.0, 0.0, 10.0, 10.0, eps)?);
     let bad = voronoi([Point2::new(1.0, 1.0), Point2::new(f64::NAN, 2.0)], &boundary, eps);
     assert_matches!(bad, Err(PlanarError::Insertion { sites }) if sites.first().0 == 1);
 
     let cells = voronoi([Point2::new(2.0, 5.0), Point2::new(2.0, 5.0), Point2::new(8.0, 5.0)], &boundary, eps)?;
     assert_eq!(cells.len(), 3);
-    assert!((region_area(&cells[0]) - 50.0).abs() < 1e-5);
-    assert!((region_area(&cells[1]) - 0.0).abs() < 1e-9, "duplicate site gets empty cell");
-    assert!((region_area(&cells[2]) - 50.0).abs() < 1e-5);
+    assert!((region_area(&cells[0]) - 50.0).abs() < 1.0e-5);
+    assert!((region_area(&cells[1]) - 0.0).abs() < 1.0e-9, "duplicate site gets empty cell");
+    assert!((region_area(&cells[2]) - 50.0).abs() < 1.0e-5);
+    Ok(())
+}
+
+#[rstest]
+#[case::no_sites(vec![], vec![])]
+#[case::one_site_inside(vec![Point2::new(2.0, 2.0)], vec![96.0])]
+#[case::one_site_outside(vec![Point2::new(-100.0, 50.0)], vec![96.0])]
+fn voronoi_without_competing_sites_keeps_the_entire_clipping_region(#[case] sites: Vec<Point2<f64>>, #[case] areas: Vec<f64>) -> Result<(), Failure> {
+    let eps = tol(1.0e-7)?;
+    let domain = Region::new([(rect(0.0, 0.0, 10.0, 10.0, eps)?, [rect(3.0, 4.0, 5.0, 6.0, eps)?])], eps)?;
+    let cells = voronoi(sites, &domain, eps)?;
+    let obtained = cells.iter().map(|cell| cell.to_multi_polygon(eps).map(|polygon| polygon.unsigned_area())).collect::<Result<Vec<_>, _>>()?;
+    assert_abs_diff_eq!(obtained.as_slice(), areas.as_slice(), epsilon = 1.0e-6);
     Ok(())
 }
 
 #[property_test(config = proptest::test_runner::Config::with_cases(32))]
-fn voronoi_partitions_non_convex_holed_region_with_nearest_site_property(
-    #[strategy = vec((0.5_f64..9.5, 0.5_f64..9.5), 3..=7)] coords: Vec<(f64, f64)>,
-) -> Result<(), TestCaseError> {
-    let eps = tol(1e-6).map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
+fn voronoi_partitions_non_convex_holed_region_with_nearest_site_property(#[strategy = vec((0_u8..20, 0_u8..20), 3..=7)] coords: Vec<(u8, u8)>) {
+    let eps = tol(1.0e-6)?;
     let l_shape = Polyline::<{ Closure::Closed }>::new(
-        [
-            (Point2::new(0.0, 0.0), 0.0),
-            (Point2::new(10.0, 0.0), 0.0),
-            (Point2::new(10.0, 5.0), 0.0),
-            (Point2::new(5.0, 5.0), 0.0),
-            (Point2::new(5.0, 10.0), 0.0),
-            (Point2::new(0.0, 10.0), 0.0),
-        ],
+        [(Point2::new(0.0, 0.0), 0.0), (Point2::new(10.0, 0.0), 0.0), (Point2::new(10.0, 5.0), 0.0), (Point2::new(5.0, 5.0), 0.0), (Point2::new(5.0, 10.0), 0.0), (Point2::new(0.0, 10.0), 0.0)],
         eps,
-    )
-    .map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
-    let hole = rect(1.0, 1.0, 3.0, 3.0, eps).map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
-    let boundary = Region::new([(l_shape, vec![hole])], eps).map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
-    let sites: Vec<Point2<f64>> = coords.into_iter().map(|(px, py)| Point2::new(px, py)).collect();
+    )?;
+    let hole = rect(1.0, 1.0, 3.0, 3.0, eps)?;
+    let boundary = Region::new([(l_shape, vec![hole])], eps)?;
+    let sites: Vec<Point2<f64>> = coords.into_iter().map(|(px, py)| Point2::new(f64::from(px) / 2.0, f64::from(py) / 2.0)).collect();
 
-    let cells = voronoi(&sites, &boundary, eps).map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
+    let cells = voronoi(&sites, &boundary, eps)?;
     prop_assert_eq!(cells.len(), sites.len());
 
-    let total_cell_area: f64 = cells.iter().map(region_area).sum();
-    let expected_area = region_area(&boundary);
-    prop_assert!((total_cell_area - expected_area).abs() < 1e-4, "partition of unity: {total_cell_area} vs {expected_area}");
-
-    let flat_tol = tol(1e-2).map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
-    for (site_idx, cell) in cells.iter().enumerate() {
-        for (exterior, _) in cell.polygons() {
-            let pts = exterior.points(flat_tol).map_err(|err| TestCaseError::fail(format!("{err:?}")))?;
-            for point in pts {
-                let own_dist = (point - sites[site_idx]).norm();
-                let min_dist = sites.iter().map(|other| (point - other).norm()).fold(f64::INFINITY, f64::min);
-                prop_assert!(own_dist <= min_dist + 1e-4, "Voronoi vertex closer to another site: {own_dist} > {min_dist}");
+    let polygons = cells.iter().map(|cell| cell.to_multi_polygon(eps)).collect::<Result<Vec<_>, _>>()?;
+    let domain = MultiPolygon(vec![Polygon::new(
+        vec![(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (5.0, 5.0), (5.0, 10.0), (0.0, 10.0), (0.0, 0.0)].into(),
+        vec![vec![(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0), (1.0, 1.0)].into()],
+    )]);
+    let total_cell_area: f64 = polygons.iter().map(Area::unsigned_area).sum();
+    prop_assert!((total_cell_area - 71.0).abs() < 1.0e-4, "partition area {total_cell_area} for {sites:?}");
+    for (site_idx, cell) in polygons.iter().enumerate() {
+        prop_assert!(cell.difference(&domain).unsigned_area() < 1.0e-5, "cell {site_idx} escapes clipping domain");
+        if sites[..site_idx].contains(&sites[site_idx]) {
+            prop_assert_eq!(cell, &MultiPolygon(vec![]), "duplicate site {}", site_idx);
+        }
+        for other in polygons.iter().skip(site_idx + 1) {
+            prop_assert!(cell.intersection(other).unsigned_area() < 1.0e-5, "cells overlap at {site_idx}");
+        }
+        for coord in cell.0.iter().flat_map(|polygon| polygon.exterior().coords()) {
+            let point = Point2::new(coord.x, coord.y);
+            let own_dist = (point - sites[site_idx]).norm();
+            let min_dist = sites.iter().map(|other| (point - other).norm()).fold(f64::INFINITY, f64::min);
+            prop_assert!(own_dist <= min_dist + 1.0e-4, "Voronoi vertex {point:?} closer to another site: {own_dist} > {min_dist}");
+        }
+    }
+    for (x, y) in (0..10).cartesian_product(0..10) {
+        let probe = geo_types::Point::new(f64::from(x) + 0.31, f64::from(y) + 0.27);
+        if domain.contains(&probe) {
+            let point = Point2::new(probe.x(), probe.y());
+            let distances = sites.iter().map(|site| (point - site).norm_squared()).collect_vec();
+            let winner = distances.iter().position_min_by(|left, right| left.total_cmp(right)).ok_or(Failure::Missing("nearest site"))?;
+            if distances.iter().filter(|distance| (**distance - distances[winner]).abs() < 1.0e-9).count() == 1 {
+                prop_assert!(polygons[winner].contains(&probe), "nearest site {winner} loses {probe:?}");
             }
         }
     }
-    Ok(())
 }

@@ -339,8 +339,7 @@ extension ApplicationSession {
             let others: [SCRunningApplication] = content.applications.filter { running in running.processID != instance.process.pid }
             let filter = SCContentFilter(display: display, excludingApplications: others, exceptingWindows: [])
             let shown: CGRect = joint.frame.intersection(display.frame)
-            let size: (width: Int, height: Int) = CapturePlan(content: joint.content, frame: shown, subject: joint.subject)
-                .fit(at: CGFloat(filter.pointPixelScale), longestSide: longestSide)
+            let size: (width: Int, height: Int) = CapturePlan.fit(frame: shown, at: CGFloat(filter.pointPixelScale), longestSide: longestSide)
             let configuration = SCStreamConfiguration()
             configuration.width = size.width
             configuration.height = size.height

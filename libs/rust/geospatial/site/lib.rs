@@ -1,12 +1,13 @@
 #![feature(float_conversions)]
 
-use core::fmt;
+use core::{fmt, iter};
 use std::path::PathBuf;
 
 use geo::validation::InvalidMultiPolygon;
 use geo::{BoundingRect as _, GeodesicArea as _, LinesIter as _, Validation as _};
 use geo_types::{Line, MultiPolygon, Point, Rect};
 use geographiclib_rs::{Geodesic, InverseGeodesic as _};
+use itertools::{Either, Itertools as _};
 use jiff::tz::{self, TimeZone};
 use nalgebra::Point3;
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator, nev};
@@ -186,11 +187,38 @@ pub fn zone<'name>(position: Position, find: impl FnOnce(f64, f64) -> &'name str
 
 #[must_use]
 pub fn measure(boundary: &Boundary) -> Survey {
-    let half = half_turn();
     let geodesic = Geodesic::wgs84();
+    let meridian = |line: &Line<f64>| line.start.x.total_cmp(&line.end.x).is_eq() && line.start.x.abs().total_cmp(&half_turn()).is_eq();
+    let seams = boundary.lines_iter().filter(meridian).collect::<Vec<_>>();
     let courses = boundary
         .lines_iter()
-        .filter(|line| line.start.x.total_cmp(&line.end.x).is_ne() || line.start.x.abs().total_cmp(&half).is_ne())
+        .flat_map(|line| {
+            if meridian(&line) {
+                let (lower, upper) = (line.start.y.min(line.end.y), line.start.y.max(line.end.y));
+                let overlaps = seams
+                    .iter()
+                    .filter(|other| other.start.x.total_cmp(&-line.start.x).is_eq())
+                    .filter_map(|other| {
+                        let (from, to) = (lower.max(other.start.y.min(other.end.y)), upper.min(other.start.y.max(other.end.y)));
+                        (from < to).then_some((from, to))
+                    })
+                    .collect::<Vec<_>>();
+                let ascending = line.start.y < line.end.y;
+                let breaks = iter::once(lower)
+                    .chain(iter::once(upper))
+                    .chain(overlaps.iter().copied().flat_map(<[f64; 2]>::from))
+                    .sorted_by(|left, right| if ascending { left.total_cmp(right) } else { right.total_cmp(left) })
+                    .dedup_by(|left, right| left.total_cmp(right).is_eq());
+                Either::Left(
+                    breaks
+                        .tuple_windows()
+                        .filter(move |&(start, end)| !overlaps.iter().any(|&(begin, finish)| begin <= start.min(end) && start.max(end) <= finish))
+                        .map(move |(start, end)| Line::new((line.start.x, start), (line.start.x, end))),
+                )
+            } else {
+                Either::Right(iter::once(line))
+            }
+        })
         .map(|line| {
             let (distance, bearing, _, _): (f64, f64, f64, f64) = geodesic.inverse(line.start.y, line.start.x, line.end.y, line.end.x);
             (line, Angle::new::<degree>(bearing.rem_euclid(Angle::FULL_TURN.get::<degree>())), Length::new::<meter>(distance))

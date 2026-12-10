@@ -28,7 +28,7 @@ internal sealed partial class Keystone {
         TryCreate(width, projection, out Keystone? keystone, out Fault<ArchReason>? fault) ? keystone : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref double width, ref double projection) =>
-        validationError = double.IsFinite(width) && width > 0d && double.IsFinite(projection) && projection >= 0d
+        validationError = (width, projection) is ( > 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
             ? null
             : Fault.Of(ArchReason.KeystoneOutside, (width, projection));
 }
@@ -49,11 +49,13 @@ internal sealed partial class ArchBody {
     public Seq<double> Rings => Seq(Ring, Ring + Keystone.Map(static keystone => keystone.Projection).IfNone(0d));
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref double ring, ref double depth, ref int voussoirs, ref Option<Keystone> keystone) {
-        validationError = !double.IsFinite(ring) || ring <= 0d ? Fault.Of(ArchReason.RingOutside, ring)
-            : !double.IsFinite(depth) || depth is 0d ? Fault.Of(ArchReason.DepthOutside, depth)
-            : voussoirs < 1 ? Fault.Of(ArchReason.VoussoirsOutside, voussoirs)
-            : null;
-        voussoirs |= keystone.IsSome ? 1 : 0;
+        validationError = (ring, depth, voussoirs) switch {
+            (not (> 0d and < double.PositiveInfinity), _, _) => Fault.Of(ArchReason.RingOutside, ring),
+            (_, 0d or not (> double.NegativeInfinity and < double.PositiveInfinity), _) => Fault.Of(ArchReason.DepthOutside, depth),
+            (_, _, < 1) => Fault.Of(ArchReason.VoussoirsOutside, voussoirs),
+            _ => null,
+        };
+        voussoirs |= keystone.Count();
     }
 }
 
@@ -61,18 +63,16 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
 
     // --- [DOCUMENTS]
 
-    public static DictionaryCodec<ArchState> Codec { get; } = ArchivableDictionaries.Json<ArchState>(nameof(ArchState), version: 1);
-
     public static ObjectDefinition<ArchState> Definition { get; } =
-        new(Codec, static (tolerances, arch) => arch.Form.Geometry(tolerances, arch), static (arch, xform) => (arch.Span.Frame, Up: xform * arch.Span.Frame.YAxis) switch {
-            var (frame, up) =>
-                from span in ArchSpan.Validated(xform * arch.Span.Start, xform * arch.Span.End, Vector3d.CrossProduct(xform * frame.XAxis, up))
-                let placed = span.Frame
-                let scale = up * placed.YAxis
-                from keystone in arch.Body.Keystone.Traverse(held => Keystone.Validated(held.Width, held.Projection * scale)).As()
-                from body in ArchBody.Validated(arch.Body.Ring * scale, arch.Body.Depth * (xform * frame.ZAxis * placed.ZAxis), arch.Body.Voussoirs, keystone)
-                select arch with { Span = span, Rise = arch.Rise * scale, Body = body },
-        }) {
+        new(ArchivableDictionaries.Json<ArchState>(nameof(ArchState), version: 1), static (tolerances, arch) => arch.Form.Geometry(tolerances, arch), static (arch, xform) =>
+            from frame in Fin.Succ(arch.Span.Frame)
+            let up = xform * frame.YAxis
+            from span in ArchSpan.Validated(xform * arch.Span.Start, xform * arch.Span.End, Vector3d.CrossProduct(xform * frame.XAxis, up))
+            let placed = span.Frame
+            let scale = up * placed.YAxis
+            from keystone in arch.Body.Keystone.Traverse(held => Keystone.Validated(held.Width, held.Projection * scale)).As()
+            from body in ArchBody.Validated(arch.Body.Ring * scale, arch.Body.Depth * (xform * frame.ZAxis * placed.ZAxis), arch.Body.Voussoirs, keystone)
+            select arch with { Span = span, Rise = arch.Rise * scale, Body = body }) {
             Shell = static geometry => geometry switch {
                 Curve curve => new ArchProfile(curve),
                 Brep brep => new ArchSolid(brep),
@@ -86,16 +86,13 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
     public double Rise { get => Nearest(field, 0d); init; } = Rise;
 
     public Fin<ArchState> Risen(Tolerances tolerances, double rise) =>
-        Nearest(rise, tolerances.Absolute) switch {
-            var nearest => Fault.Unless(nearest == rise, ArchReason.RiseOutside, (rise, nearest)).Map(_ => this with { Rise = rise }),
-        };
+        Nearest(rise, tolerances.Absolute) is var nearest && nearest == rise ? this with { Rise = rise } : Fault.Of(ArchReason.RiseOutside, (rise, nearest));
 
     public Interval Rises(double margin) {
         double length = Span.Baseline.Length;
         Interval ratios = Choice.Construction.RiseRatios;
-        (double least, double most) = (ratios.T0 * length, double.Min(ratios.T1 * length, double.MaxValue));
-        double inset = double.Min(margin, (most - least) / 2d);
-        return new Interval(least + inset, most - inset);
+        Interval rises = new(ratios.T0 * length, double.Min(ratios.T1 * length, double.MaxValue));
+        return new Interval(double.Min(rises.T0 + margin, rises.Mid), double.Max(rises.T1 - margin, rises.Mid));
     }
 
     private double Nearest(double rise, double margin) => Rises(margin) switch { var rises => double.CopySign(double.Clamp(double.Abs(rise), rises.T0, rises.T1), rise) };

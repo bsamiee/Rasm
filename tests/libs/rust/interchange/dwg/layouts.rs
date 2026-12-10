@@ -1,15 +1,19 @@
+use core::num::NonZero;
 use std::assert_matches;
 use std::collections::BTreeMap;
-use std::num::NonZero;
 use std::sync::Arc;
 
 use acadrust::entities::{EntityType, Line, Viewport};
-use acadrust::objects::{ObjectType, PlotPaperUnits};
-use acadrust::Vector3;
+use acadrust::objects::{KnownXRecordKind, ObjectType, PlotPaperUnits, XRecordValue};
+use acadrust::sheet_set::SheetSetDatabase;
+use acadrust::tables::{Layer, LineType, LineTypeElement};
+use acadrust::{Color, LineWeight, Transparency, Vector3};
 use approx::assert_abs_diff_eq;
-use kurbo::{Affine, BezPath, Point, Size};
+use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Size};
 use linesweeper::FillRule;
-use rasm_drawing::{Element, Region, pages};
+use proptest::test_runner::TestCaseError;
+use proptest::{prop_assert, prop_assert_eq, property_test};
+use rasm_drawing::{Color as DrawingColor, Element, Region, pages};
 use rasm_dwg::layouts::{drawing, pages as read_pages, set};
 use rasm_dwg::{CadError, Refusal, Unit};
 use rstest::rstest;
@@ -25,7 +29,7 @@ fn layouts_drawing_and_pages_roundtrip_sheet_viewports_and_sheet_set_fields() ->
     let border_layer = visible_layer("TITLE", vec![stroke_line(10.0, 10.0, 410.0, 10.0)?]);
     let viewport = pages::Viewport {
         boundary: Some(rect_region(20.0, 20.0, 220.0, 220.0)?),
-        placement: placement(Affine::translate((20.0, 20.0)))?,
+        placement: placement(Affine::translate((20.0, 20.0)) * Affine::FLIP_Y)?,
         scale: pages::Scale { paper: NonZero::new(1).ok_or(Failure::Missing("nz"))?, model: NonZero::new(2).ok_or(Failure::Missing("nz"))? },
         layers: vec![model_layer],
     };
@@ -38,19 +42,127 @@ fn layouts_drawing_and_pages_roundtrip_sheet_viewports_and_sheet_set_fields() ->
     let page = pages::Page { size: sheet_size, unit: mm_unit()?, viewports: vec![viewport], layers: vec![border_layer], fields, .. };
     let input = vec![(Arc::from("Sheet1"), page)];
     let mut doc = drawing(input.clone(), &authoring(Unit::Millimeters)?)?;
-    let database = set(&doc, "Project Set", "plan.dwg", &input);
+    let database = SheetSetDatabase::from_bytes(&set(&doc, "Project Set", "plan.dwg", &input).to_bytes())?;
     let out = read_pages(&mut doc, &projection()?, Some((&database, "plan.dwg")))?;
     assert_eq!(out.len(), 1);
     let (name, got) = &out[0];
     assert_eq!(&**name, "Sheet1");
-    assert_abs_diff_eq!(got.size.width, 420.0, epsilon = 1e-6);
-    assert_abs_diff_eq!(got.size.height, 297.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(got.size.width, 420.0, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(got.size.height, 297.0, epsilon = 1.0e-6);
     assert_eq!(got.viewports.len(), 1);
     assert_eq!(got.viewports[0].scale.paper.get(), 1);
     assert_eq!(got.viewports[0].scale.model.get(), 2);
-    assert_eq!(got.fields.get("Number").map(|s| &**s), Some("A-101"));
-    assert_eq!(got.fields.get("Title").map(|s| &**s), Some("Ground Floor Plan"));
-    assert_eq!(got.fields.get("Discipline").map(|s| &**s), Some("Architecture"));
+    assert_eq!(got.fields.get("Number").map(AsRef::as_ref), Some("A-101"));
+    assert_eq!(got.fields.get("Title").map(AsRef::as_ref), Some("Ground Floor Plan"));
+    assert_eq!(got.fields.get("Desc").map(AsRef::as_ref), Some("Level 01"));
+    assert_eq!(got.fields.get("Discipline").map(AsRef::as_ref), Some("Architecture"));
+    assert_eq!(got.viewports[0].boundary.as_ref().ok_or(Failure::Missing("viewport boundary"))?.bounding_box(), Rect::new(20.0, 20.0, 220.0, 220.0));
+    assert_eq!(got.viewports[0].layers[0].name.as_ref(), "WALLS");
+    assert_eq!(*got.viewports[0].placement, Affine::translate((20.0, 20.0)) * Affine::FLIP_Y);
+    Ok(())
+}
+
+#[property_test(config = proptest::test_runner::Config::with_cases(24))]
+fn multiple_viewports_roundtrip_independent_placements_clips_and_frozen_layers(#[strategy = 20.0_f64..75.0] x: f64, #[strategy = 15.0_f64..60.0] y: f64, #[strategy = 1_u32..6] denominator: u32) {
+    let arrangement = || -> Result<_, Failure> {
+        let triangular_clip = Region::new(
+            BezPath::from_vec(vec![PathEl::MoveTo(Point::new(x + 110.0, y)), PathEl::LineTo(Point::new(x + 210.0, y)), PathEl::LineTo(Point::new(x + 110.0, y + 80.0)), PathEl::ClosePath]),
+            FillRule::NonZero,
+            tol(1.0e-3)?,
+        )?;
+        let page = pages::Page {
+            size: Size::new(300.0, 200.0),
+            unit: mm_unit()?,
+            viewports: vec![
+                pages::Viewport {
+                    boundary: Some(rect_region(x, y, x + 100.0, y + 80.0)?),
+                    placement: placement(Affine::translate((x, y)) * Affine::FLIP_Y)?,
+                    scale: pages::Scale { paper: NonZero::<u32>::MIN, model: NonZero::new(denominator).ok_or(Failure::Missing("positive scale"))? },
+                    layers: vec![visible_layer("Walls", vec![stroke_line(1.0, 2.0, 11.0, 17.0)?])],
+                },
+                pages::Viewport {
+                    boundary: Some(triangular_clip),
+                    placement: placement(Affine::translate((x + 110.0, y)) * Affine::FLIP_Y)?,
+                    scale: pages::Scale { paper: NonZero::<u32>::MIN, model: NonZero::<u32>::MIN },
+                    layers: vec![visible_layer("Doors", vec![stroke_line(3.0, 5.0, 13.0, 19.0)?])],
+                },
+            ],
+            ..
+        };
+        let mut doc = drawing(vec![(Arc::from("Composite"), page)], &authoring(Unit::Millimeters)?)?;
+        read_pages(&mut doc, &projection()?, None).map_err(Into::into)
+    };
+    let out = arrangement().map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let [(name, page)] = out.as_slice() else {
+        return Err(TestCaseError::fail("one paper layout"));
+    };
+    prop_assert_eq!(name.as_ref(), "Composite");
+    let [first, second] = page.viewports.as_slice() else {
+        return Err(TestCaseError::fail("two independent viewports"));
+    };
+    for (viewport, origin, layer, expected, bounds, clip_area) in
+        [(first, Point::new(x, y), "Walls", denominator, Rect::new(1.0, 2.0, 11.0, 17.0), 8000.0), (second, Point::new(x + 110.0, y), "Doors", 1, Rect::new(3.0, 5.0, 13.0, 19.0), 4000.0)]
+    {
+        prop_assert_eq!(viewport.scale.model.get(), expected);
+        prop_assert_eq!(viewport.scale.paper.get(), 1);
+        let projected = *viewport.placement * Point::ORIGIN;
+        prop_assert!(projected.distance(origin) <= 1.0e-6, "view placement {projected:?}, expected {origin:?}");
+        let region = viewport.boundary.as_ref().ok_or_else(|| TestCaseError::fail("missing clip"))?;
+        prop_assert!((region.area() - clip_area).abs() <= 1.0e-5);
+        let [got] = viewport.layers.as_slice() else {
+            return Err(TestCaseError::fail("frozen layer leaked into viewport"));
+        };
+        prop_assert_eq!(got.name.to_ascii_lowercase(), layer.to_ascii_lowercase());
+        let [Element::Stroke { path, .. }] = got.elements.as_slice() else {
+            return Err(TestCaseError::fail("missing model geometry"));
+        };
+        prop_assert_eq!(path.bounding_box(), bounds);
+    }
+}
+
+#[test]
+fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> {
+    let mut doc = mm_doc();
+    doc.header.paper_space_linetype_scaling = false;
+    let layer = doc.allocate_handle();
+    doc.layers.add_or_replace(Layer { handle: layer, color: Color::from_rgb(1, 2, 3), line_weight: LineWeight::from_value(25), ..Layer::new("Walls") });
+    let line_type = doc.allocate_handle();
+    doc.line_types.add_or_replace(LineType {
+        handle: line_type,
+        elements: vec![LineTypeElement { length: 2.0, complex: None }, LineTypeElement { length: -3.0, complex: None }],
+        pattern_length: 5.0,
+        ..LineType::new("Dash")
+    });
+    let mut line = Line::from_coords(1.0, 2.0, 0.0, 11.0, 17.0, 0.0);
+    line.common.layer = "Walls".to_owned();
+    line.common.color = Color::ByLayer;
+    line.common.transparency = Transparency::ByLayer;
+    line.common.line_weight = LineWeight::ByLayer;
+    line.common.linetype = "ByLayer".to_owned();
+    doc.add_entity(EntityType::Line(line))?;
+    let viewport = |id, x| Viewport { id, ..Viewport::with_size(Vector3::new(x, 50.0, 0.0), 40.0, 40.0) };
+    let target = doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport(2, 50.0))), "Layout1")?;
+    doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport(3, 120.0))), "Layout1")?;
+    for (kind, value) in [
+        (KnownXRecordKind::LayerViewportColorOverride, XRecordValue::Int32(0x0014_283C)),
+        (KnownXRecordKind::LayerViewportLineweightOverride, XRecordValue::Int32(70)),
+        (KnownXRecordKind::LayerViewportAlphaOverride, XRecordValue::Int32(0x0200_0080)),
+        (KnownXRecordKind::LayerViewportLinetypeOverride, XRecordValue::Handle(line_type)),
+    ] {
+        assert!(doc.set_layer_viewport_override(layer, kind, target, value));
+    }
+    let out = read_pages(&mut doc, &projection()?, None)?;
+    let [(_, page)] = out.as_slice() else { return Err(Failure::Missing("paper layout")) };
+    let [first, second] = page.viewports.as_slice() else { return Err(Failure::Missing("two viewports")) };
+    let [Element::Stroke { pen, linetype, .. }] = first.layers[0].elements.as_slice() else { return Err(Failure::Missing("overridden stroke")) };
+    assert_eq!(pen.color, DrawingColor::Srgb(color::OpaqueColor::from_rgb8(20, 40, 60)));
+    assert_abs_diff_eq!(pen.width.into_inner(), 0.7, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(pen.opacity.get(), 128.0 / 255.0, epsilon = 1.0e-6);
+    assert_eq!(linetype.as_ref().ok_or(Failure::Missing("viewport dash"))?.dashes.iter().copied().collect::<Vec<_>>(), vec![2.0, 3.0]);
+    let [Element::Stroke { pen: original_pen, linetype: original_linetype, .. }] = second.layers[0].elements.as_slice() else { return Err(Failure::Missing("original stroke")) };
+    assert_eq!(original_pen.color, DrawingColor::Srgb(color::OpaqueColor::from_rgb8(1, 2, 3)));
+    assert_abs_diff_eq!(original_pen.width.into_inner(), 0.25, epsilon = 1.0e-6);
+    assert_eq!(original_linetype, &None);
     Ok(())
 }
 
@@ -62,54 +174,64 @@ fn layouts_drawing_and_pages_roundtrip_sheet_viewports_and_sheet_set_fields() ->
 fn layouts_pages_applies_plot_rotation_to_paper_frame(#[case] rotation: i16, #[case] want_w: f64, #[case] want_h: f64, #[case] want_point: Point) -> Result<(), Failure> {
     let mut doc = mm_doc();
     let paper_block = doc.header.paper_space_block_handle;
-    if let Some(ObjectType::Layout(layout)) = doc.objects.values_mut().find(|o| matches!(o, ObjectType::Layout(l) if l.block_record == paper_block)) {
-        layout.paper_width = 200.0;
-        layout.paper_height = 100.0;
-        layout.plot_margin_left = 0.0;
-        layout.plot_margin_bottom = 0.0;
-        layout.plot_origin_x = 0.0;
-        layout.plot_origin_y = 0.0;
-        layout.plot_scale_numerator = 1.0;
-        layout.plot_scale_denominator = 1.0;
-        layout.plot_paper_units = PlotPaperUnits::Millimeters.to_code();
-        layout.plot_rotation = rotation;
-    }
-    doc.add_entity_to_layout(EntityType::Line(Line::from_coords(20.0, 30.0, 0.0, 20.0, 30.0, 0.0)), "Layout1")?;
+    let Some(ObjectType::Layout(layout)) = doc.objects.values_mut().find(|object| matches!(object, ObjectType::Layout(candidate) if candidate.block_record == paper_block)) else {
+        return Err(Failure::Missing("paper layout"));
+    };
+    layout.paper_width = 200.0;
+    layout.paper_height = 100.0;
+    layout.plot_margin_left = 0.0;
+    layout.plot_margin_bottom = 0.0;
+    layout.plot_origin_x = 0.0;
+    layout.plot_origin_y = 0.0;
+    layout.plot_scale_numerator = 1.0;
+    layout.plot_scale_denominator = 1.0;
+    layout.plot_paper_units = PlotPaperUnits::Millimeters.to_code();
+    layout.plot_rotation = rotation;
+    doc.add_entity_to_layout(EntityType::Line(Line::from_coords(20.0, 30.0, 0.0, 25.0, 35.0, 0.0)), "Layout1")?;
     let out = read_pages(&mut doc, &projection()?, None)?;
     assert_eq!(out.len(), 1);
     let page = &out[0].1;
-    assert_abs_diff_eq!(page.size.width, want_w, epsilon = 1e-6);
-    assert_abs_diff_eq!(page.size.height, want_h, epsilon = 1e-6);
+    assert_abs_diff_eq!(page.size.width, want_w, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(page.size.height, want_h, epsilon = 1.0e-6);
     let got_point = page
         .layers
         .iter()
-        .flat_map(|l| &l.elements)
+        .flat_map(|layer| &layer.elements)
         .find_map(|el| match el {
-            Element::Stroke { path, .. } => path.elements().first().and_then(|e| e.end_point()),
+            Element::Stroke { path, .. } => path.elements().first().and_then(PathEl::end_point),
             _ => None,
         })
         .ok_or(Failure::Missing("paper stroke"))?;
-    assert_abs_diff_eq!(got_point.x, want_point.x, epsilon = 1e-6);
-    assert_abs_diff_eq!(got_point.y, want_point.y, epsilon = 1e-6);
+    assert_abs_diff_eq!(got_point.x, want_point.x, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(got_point.y, want_point.y, epsilon = 1.0e-6);
     Ok(())
 }
 
 #[test]
-fn layouts_refuses_pixel_paper_units_non_plan_viewport_and_multi_contour_clip() -> Result<(), Failure> {
+fn layouts_refuse_pixel_paper_units() -> Result<(), Failure> {
     let mut pixel_doc = mm_doc();
     let paper = pixel_doc.header.paper_space_block_handle;
-    if let Some(ObjectType::Layout(layout)) = pixel_doc.objects.values_mut().find(|o| matches!(o, ObjectType::Layout(l) if l.block_record == paper)) {
-        layout.plot_paper_units = PlotPaperUnits::Pixels.to_code();
-    }
-    assert_matches!(read_pages(&mut pixel_doc, &projection()?, None), Err(e) if matches!(e.first(), CadError::Refused { reason: Refusal::Units, .. }));
+    let Some(ObjectType::Layout(layout)) = pixel_doc.objects.values_mut().find(|object| matches!(object, ObjectType::Layout(candidate) if candidate.block_record == paper)) else {
+        return Err(Failure::Missing("paper layout"));
+    };
+    layout.plot_paper_units = PlotPaperUnits::Pixels.to_code();
+    assert_matches!(read_pages(&mut pixel_doc, &projection()?, None), Err(errors) if matches!(errors.first(), CadError::Refused { reason: Refusal::Units, .. }));
+    Ok(())
+}
 
+#[test]
+fn layouts_refuse_non_plan_viewport() -> Result<(), Failure> {
     let mut tilted_doc = mm_doc();
     let mut vp = Viewport::with_size(Vector3::new(50.0, 50.0, 0.0), 40.0, 40.0);
     vp.id = 2;
     vp.view_direction = Vector3::new(1.0, 0.0, 1.0);
     tilted_doc.add_entity_to_layout(EntityType::Viewport(Box::new(vp)), "Layout1")?;
-    assert_matches!(read_pages(&mut tilted_doc, &projection()?, None), Err(e) if matches!(e.first(), CadError::Refused { reason: Refusal::View, .. }));
+    assert_matches!(read_pages(&mut tilted_doc, &projection()?, None), Err(errors) if matches!(errors.first(), CadError::Refused { reason: Refusal::View, .. }));
+    Ok(())
+}
 
+#[test]
+fn authoring_refuses_multi_contour_viewport_clip() -> Result<(), Failure> {
     let mut two_boxes = BezPath::new();
     for (x0, y0, x1, y1) in [(0.0, 0.0, 10.0, 10.0), (20.0, 0.0, 30.0, 10.0)] {
         two_boxes.move_to((x0, y0));
@@ -118,7 +240,7 @@ fn layouts_refuses_pixel_paper_units_non_plan_viewport_and_multi_contour_clip() 
         two_boxes.line_to((x0, y1));
         two_boxes.close_path();
     }
-    let multi = Region::new(two_boxes, FillRule::NonZero, tol(1e-3)?)?;
+    let multi = Region::new(two_boxes, FillRule::NonZero, tol(1.0e-3)?)?;
     let bad_page = pages::Page {
         size: Size::new(100.0, 100.0),
         unit: mm_unit()?,
@@ -134,7 +256,7 @@ fn layouts_refuses_pixel_paper_units_non_plan_viewport_and_multi_contour_clip() 
     };
     assert_matches!(
         drawing(vec![(Arc::from("Bad"), bad_page)], &authoring(Unit::Millimeters)?),
-        Err(e) if matches!(e.first(), CadError::Refused { reason: Refusal::Boundary, .. })
+        Err(errors) if matches!(errors.first(), CadError::Refused { reason: Refusal::Boundary, .. })
     );
     Ok(())
 }

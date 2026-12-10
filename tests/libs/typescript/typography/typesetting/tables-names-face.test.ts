@@ -8,269 +8,189 @@ import { TypographyError } from '@rasm/typography/errors';
 import { CharacterSets } from '@rasm/typography/font/character-sets';
 import { Face } from '@rasm/typography/font/face';
 import { FontFallback } from '@rasm/typography/font/fallback';
-import { Names } from '@rasm/typography/font/names';
 import { Paint } from '@rasm/typography/font/paint';
 import { FontStack } from '@rasm/typography/font/stack';
-import { Tables } from '@rasm/typography/font/tables';
 import { Variations } from '@rasm/typography/font/variations';
 import { TypeScale } from '@rasm/typography/scale';
 import { CharacterStyle } from '@rasm/typography/style/character';
-import { Array, Effect, Equal, ErrorReporter, Layer, Option, Order, Schema, Struct } from 'effect';
+import { Effect, ErrorReporter, Layer, Option, Record, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
-import { Blob, Face as HarfBuzzFace } from 'harfbuzzjs';
-import { tagFromString, tagToString } from 'harfbuzzjs/constants';
-import { Font as OpenTypeFont, Glyph, Path } from 'opentype.js';
+import { tagFromString } from 'harfbuzzjs/constants';
+import { woff2Decode } from 'woff-lib/decode';
+import { SyntheticFont } from '#/synthetic-font';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const REQUIRE = createRequire(import.meta.url);
 const ENCODER = new TextEncoder();
 const INTER_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
-const SOURCE_SERIF_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2'));
 const GOOGLE_SANS_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2'));
-const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const u16 = (value: number) => Uint8Array.of((value >>> 8) & 0xff, value & 0xff);
-const i16 = (value: number) => u16(value & 0xff_ff);
-const u32 = (value: number) => Uint8Array.of((value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff);
-const fixed = (value: number) => u32(Math.round(value * 0x1_00_00) >>> 0);
-
-const concatBytes = (parts: readonly Uint8Array[]): Uint8Array => {
-    const out = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
-    parts.reduce((offset, part) => {
-        out.set(part, offset);
-        return offset + part.byteLength;
-    }, 0);
-    return out;
-};
-
-const withTables = (sfnt: Uint8Array, additions: ReadonlyMap<string, Uint8Array>): Uint8Array => {
-    const view = new DataView(sfnt.buffer, sfnt.byteOffset, sfnt.byteLength);
-    const existing = new Map(
-        Array.makeBy(view.getUint16(4), (index) => {
-            const at = 12 + index * 16;
-            const offset = view.getUint32(at + 8);
-            const length = view.getUint32(at + 12);
-            return [tagToString(view.getUint32(at)), sfnt.slice(offset, offset + length)] as const;
-        }),
-    );
-    const merged = Array.sortWith([...new Map([...existing, ...additions]).entries()], ([tag]) => tagFromString(tag) >>> 0, Order.Number);
-    const numTables = merged.length;
-    const entrySelector = Math.floor(Math.log2(numTables));
-    const searchRange = 2 ** entrySelector * 16;
-    const [, records] = Array.mapAccum(merged, 12 + numTables * 16, (offset, [tag, data]) => {
-        const rem = data.byteLength & 3;
-        const padded = rem === 0 ? data : concatBytes([data, new Uint8Array(4 - rem)]);
-        const paddedView = new DataView(padded.buffer, padded.byteOffset, padded.byteLength);
-        const checksum = Array.makeBy(padded.byteLength / 4, (index) => paddedView.getUint32(index * 4)).reduce((sum, word) => (sum + word) >>> 0, 0);
-        return [offset + padded.byteLength, { tag, data, padded, offset, checksum }] as const;
-    });
-    return concatBytes([
-        u32(view.getUint32(0)),
-        u16(numTables),
-        u16(searchRange),
-        u16(entrySelector),
-        u16(numTables * 16 - searchRange),
-        ...records.flatMap(({ tag, checksum, offset, data }) => [u32(tagFromString(tag)), u32(checksum), u32(offset), u32(data.byteLength)]),
-        ...records.map(Struct.get('padded')),
-    ]);
-};
-
-const boxPath = (width: number, height: number): Path => {
-    const path = new Path();
-    path.moveTo(0, 0);
-    path.lineTo(width, 0);
-    path.lineTo(width, height);
-    path.lineTo(0, height);
-    path.close();
-    return path;
-};
-
-const makeBaseFont = (options: { readonly family?: string; readonly style?: string; readonly color?: boolean } = {}): Uint8Array => {
-    const font = new OpenTypeFont({
-        familyName: options.family ?? 'TablesProbe',
-        styleName: options.style ?? 'Regular',
-        unitsPerEm: 1000,
-        ascender: 800,
-        descender: -200,
-        createdTimestamp: 1_700_000_000,
-        glyphs: [
-            new Glyph({ name: '.notdef', unicode: 0, advanceWidth: 500, path: boxPath(400, 600) }),
-            new Glyph({ name: 'A', unicode: 0x41, advanceWidth: 600, path: boxPath(500, 700) }),
-            new Glyph({ name: 'B', unicode: 0x42, advanceWidth: 600, path: boxPath(500, 700) }),
-            new Glyph({ name: 'eacute', unicode: 0xe9, advanceWidth: 550, path: boxPath(450, 500) }),
-        ],
-    });
-    if (options.color === true) {
-        font.palettes.extend(['#ff0000ff', '#0000ffff']);
-        font.palettes.extend(['#00ff00ff', '#ffff00ff']);
-        font.layers.add(1, [
-            { glyph: 1, paletteIndex: 0 },
-            { glyph: 2, paletteIndex: 1 },
-        ]);
-    }
-    return new Uint8Array(font.toArrayBuffer());
-};
-
-const makeOpbdWithLookup = (lookupHeader: Uint8Array, boundsOffset: number, bounds: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }): Uint8Array => {
-    const header = concatBytes([fixed(1), u16(0), lookupHeader]);
-    const padding = new Uint8Array(Math.max(0, boundsOffset - header.byteLength));
-    return concatBytes([header, padding, i16(bounds.left), i16(bounds.top), i16(bounds.right), i16(bounds.bottom)]);
-};
+const FACE_LAYER = Layer.provideMerge(Face.layer(64), Digest.layerWebCrypto);
+const BASE_GLYPHS = [
+    { name: 'A', unicode: 0x41, advance: 600, right: 500, top: 700 },
+    { name: 'B', unicode: 0x42, advance: 600, right: 500, top: 700 },
+    { name: 'eacute', unicode: 0xe9, advance: 550, right: 450, top: 500 },
+] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/typography binary Tables, Names, and TypographyError', () => {
-    it.effect.each([
-        { label: 'installable', fsType: 0x00_00, expected: { permission: 'installable', subsetting: true, outlines: true } },
-        { label: 'editable + no subsetting', fsType: 0x01_08, expected: { permission: 'editable', subsetting: false, outlines: true } },
-        { label: 'preview + bitmap only', fsType: 0x02_04, expected: { permission: 'preview', subsetting: true, outlines: false } },
-        { label: 'restricted', fsType: 0x00_02, expected: { permission: 'restricted', subsetting: true, outlines: true } },
-    ] as const)(
-        'decodes OS/2 fsType flags for $label',
-        Effect.fnUntraced(function* ({ fsType, expected }) {
-            const base = makeBaseFont();
-            const os2 = new Uint8Array(78);
-            const view = new DataView(os2.buffer);
-            view.setUint16(8, fsType);
-            view.setInt16(68, 760);
-            view.setInt16(70, -240);
-            const handle = new HarfBuzzFace(new Blob(withTables(base, new Map([['OS/2', os2]]))), 0);
-            const tables = yield* Tables.of(handle, 'probe');
-            assert.deepStrictEqual(Option.getOrUndefined(tables.fsType), expected);
-            assert.deepStrictEqual(Option.getOrUndefined(tables.typo), { ascender: 760, descender: -240 });
-        }),
-    );
+describe('@rasm/typography binary tables, names, Face, Variations, Paint, FontStack, Fallback, CharacterSets, and TypeScale', () => {
+    it.layer(FACE_LAYER, { excludeTestServices: true })('Face table decoding and font services', (methods) => {
+        methods.effect.each([
+            { label: 'installable', fsType: 0x00_00, expected: { permission: 'installable', subsetting: true, outlines: true } },
+            { label: 'editable + no subsetting', fsType: 0x01_08, expected: { permission: 'editable', subsetting: false, outlines: true } },
+            { label: 'preview + bitmap only', fsType: 0x02_04, expected: { permission: 'preview', subsetting: true, outlines: false } },
+            { label: 'restricted', fsType: 0x00_02, expected: { permission: 'restricted', subsetting: true, outlines: true } },
+        ] as const)(
+            'decodes OS/2 fsType flags and typo metrics for $label through Face.open',
+            Effect.fnUntraced(function* ({ fsType, expected }) {
+                const os2 = new Uint8Array(78);
+                const view = new DataView(os2.buffer);
+                view.setUint16(8, fsType);
+                view.setInt16(68, 760);
+                view.setInt16(70, -240);
+                const face = yield* Face.open(Face.Source.make({ data: SyntheticFont.build({ glyphs: BASE_GLYPHS, tables: new Map([['OS/2', os2]]) }) }));
+                assert.deepStrictEqual(Option.getOrUndefined(face.embedding), expected);
+                assert.deepStrictEqual(Option.getOrUndefined(face.metrics.extents.typo), { ascender: 0.76, descender: -0.24 });
+            }),
+        );
 
-    it.effect.each([
-        { label: 'format 0 simple array', lookup: concatBytes([u16(0), u16(0), u16(20), u16(0), u16(0)]), boundsOffset: 20 },
-        { label: 'format 2 segment single', lookup: concatBytes([u16(2), u16(6), u16(1), u16(6), u16(0), u16(0), u16(1), u16(1), u16(32)]), boundsOffset: 32 },
-        { label: 'format 4 segment array', lookup: concatBytes([u16(4), u16(6), u16(1), u16(6), u16(0), u16(0), u16(1), u16(1), u16(18), u16(36)]), boundsOffset: 36 },
-        { label: 'format 6 single table', lookup: concatBytes([u16(6), u16(4), u16(1), u16(4), u16(0), u16(0), u16(1), u16(32)]), boundsOffset: 32 },
-        { label: 'format 8 trimmed array', lookup: concatBytes([u16(8), u16(1), u16(1), u16(24)]), boundsOffset: 24 },
-        { label: 'format 10 extended array', lookup: concatBytes([u16(10), u16(2), u16(1), u16(1), u16(24)]), boundsOffset: 24 },
-    ] as const)(
-        'parses AAT opbd lookup $label',
-        Effect.fnUntraced(function* ({ lookup, boundsOffset }) {
-            const opbd = makeOpbdWithLookup(lookup, boundsOffset, { left: 25, top: 0, right: 30, bottom: 0 });
-            const handle = new HarfBuzzFace(new Blob(withTables(makeBaseFont(), new Map([['opbd', opbd]]))), 0);
-            const tables = yield* Tables.of(handle, 'probe');
-            assert.strictEqual(tables.opticalBounds.left.get(1), 25);
-            assert.strictEqual(tables.opticalBounds.right.get(1), -30);
-        }),
-    );
+        methods.effect.each([
+            { label: 'format 0 simple array', lookup: SyntheticFont.concat([SyntheticFont.u16(0), SyntheticFont.u16(0), SyntheticFont.u16(20), SyntheticFont.u16(0), SyntheticFont.u16(0)]), boundsOffset: 20 },
+            { label: 'format 2 segment single', lookup: SyntheticFont.concat([SyntheticFont.u16(2), SyntheticFont.u16(6), SyntheticFont.u16(1), SyntheticFont.u16(6), SyntheticFont.u16(0), SyntheticFont.u16(0), SyntheticFont.u16(1), SyntheticFont.u16(1), SyntheticFont.u16(32)]), boundsOffset: 32 },
+            { label: 'format 4 segment array', lookup: SyntheticFont.concat([SyntheticFont.u16(4), SyntheticFont.u16(6), SyntheticFont.u16(1), SyntheticFont.u16(6), SyntheticFont.u16(0), SyntheticFont.u16(0), SyntheticFont.u16(1), SyntheticFont.u16(1), SyntheticFont.u16(18), SyntheticFont.u16(36)]), boundsOffset: 36 },
+            { label: 'format 6 single table', lookup: SyntheticFont.concat([SyntheticFont.u16(6), SyntheticFont.u16(4), SyntheticFont.u16(1), SyntheticFont.u16(4), SyntheticFont.u16(0), SyntheticFont.u16(0), SyntheticFont.u16(1), SyntheticFont.u16(32)]), boundsOffset: 32 },
+            { label: 'format 8 trimmed array', lookup: SyntheticFont.concat([SyntheticFont.u16(8), SyntheticFont.u16(1), SyntheticFont.u16(1), SyntheticFont.u16(24)]), boundsOffset: 24 },
+            { label: 'format 10 extended array', lookup: SyntheticFont.concat([SyntheticFont.u16(10), SyntheticFont.u16(2), SyntheticFont.u16(1), SyntheticFont.u16(1), SyntheticFont.u16(24)]), boundsOffset: 24 },
+        ] as const)(
+            'parses AAT opbd lookup $label through face.layout.opticalBound',
+            Effect.fnUntraced(function* ({ lookup, boundsOffset }) {
+                const header = SyntheticFont.concat([SyntheticFont.fixed(1), SyntheticFont.u16(0), lookup]);
+                const opbd = SyntheticFont.concat([header, new Uint8Array(Math.max(0, boundsOffset - header.byteLength)), SyntheticFont.i16(25), SyntheticFont.i16(0), SyntheticFont.i16(30), SyntheticFont.i16(0)]);
+                const face = yield* Face.open(Face.Source.make({ data: SyntheticFont.build({ glyphs: BASE_GLYPHS, tables: new Map([['opbd', opbd]]) }) }));
+                assert.strictEqual(Option.getOrUndefined(face.layout.opticalBound(face.font, 1, 'left')), 0.025);
+                assert.strictEqual(Option.getOrUndefined(face.layout.opticalBound(face.font, 1, 'right')), -0.03);
+            }),
+        );
 
-    it.effect(
-        'parses AAT lcar ligature carets and STAT formats 1, 2, 3, 4 with elidedFallbackNameID',
-        Effect.fnUntraced(function* () {
-            const lcar = concatBytes([fixed(1), u16(0), u16(8), u16(1), u16(1), u16(16), new Uint8Array(2), u16(2), i16(250), i16(500)]);
-            const designAxesOffset = 20;
-            const axisValueArrayOffset = 36;
-            const axisValueOffsets = concatBytes([u16(8), u16(20), u16(40), u16(56)]);
-            const format1 = concatBytes([u16(1), u16(0), u16(0x00_02), u16(260), fixed(400)]);
-            const format2 = concatBytes([u16(2), u16(0), u16(0), u16(261), fixed(700), fixed(650), fixed(750)]);
-            const format3 = concatBytes([u16(3), u16(1), u16(0x00_01), u16(262), fixed(0), fixed(1)]);
-            const format4 = concatBytes([u16(4), u16(2), u16(0), u16(263), u16(0), fixed(700), u16(1), fixed(1)]);
-            const stat = concatBytes([
-                u16(1),
-                u16(1),
-                u16(8),
-                u16(2),
-                u32(designAxesOffset),
-                u16(4),
-                u32(axisValueArrayOffset),
-                u16(299),
-                u32(tagFromString('wght')),
-                u16(256),
-                u16(0),
-                u32(tagFromString('ital')),
-                u16(257),
-                u16(1),
-                axisValueOffsets,
-                format1,
-                format2,
-                format3,
-                format4,
-            ]);
-            const handle = new HarfBuzzFace(
-                new Blob(
-                    withTables(
-                        makeBaseFont(),
-                        new Map([
-                            ['lcar', lcar],
-                            ['STAT', stat],
-                        ]),
-                    ),
-                ),
-                0,
-            );
-            const tables = yield* Tables.of(handle, 'probe');
-            assert.deepStrictEqual(tables.carets.get(1), [250, 500]);
-            assert.strictEqual(Option.getOrUndefined(tables.stat.fallbackNameId), 299);
-            assert.strictEqual(tables.stat.values.length, 4);
-            assert.strictEqual(tables.stat.values[0]?.elidable, true);
-            assert.deepStrictEqual(tables.stat.values[1]?.values['wght'], { _tag: 'Range', min: 650, nominal: 700, max: 750 });
-            assert.strictEqual(tables.stat.values[2]?.olderSibling, true);
-            assert.deepStrictEqual(tables.stat.values[2]?.values['ital'], { _tag: 'Point', value: 0, linked: Option.some(1) });
-            assert.deepStrictEqual(Object.keys(tables.stat.values[3]?.values ?? {}), ['wght', 'ital']);
-        }),
-    );
+        methods.effect(
+            'parses AAT lcar carets, STAT formats 1-4 with fallback, meta dlng/slng, Mac Shift_JIS names, and Adobe TN#5902 >127-char truncation',
+            Effect.fnUntraced(function* () {
+                const { u16, i16, u32, fixed, concat, utf16Be, nameTable } = SyntheticFont;
+                const lcar = concat([fixed(1), u16(0), u16(8), u16(1), u16(1), u16(16), new Uint8Array(2), u16(2), i16(250), i16(500)]);
+                const stat = concat([
+                    u16(1),
+                    u16(1),
+                    u16(8),
+                    u16(2),
+                    u32(20),
+                    u16(5),
+                    u32(36),
+                    u16(299),
+                    u32(tagFromString('wght')),
+                    u16(256),
+                    u16(0),
+                    u32(tagFromString('ital')),
+                    u16(257),
+                    u16(1),
+                    concat([u16(10), u16(22), u16(42), u16(58), u16(78)]),
+                    concat([u16(1), u16(0), u16(0x00_02), u16(260), fixed(400)]),
+                    concat([u16(2), u16(0), u16(0), u16(261), fixed(700), fixed(650), fixed(750)]),
+                    concat([u16(3), u16(1), u16(0x00_02), u16(262), fixed(0), fixed(1)]),
+                    concat([u16(4), u16(2), u16(0), u16(263), u16(0), fixed(700), u16(1), fixed(1)]),
+                    concat([u16(1), u16(0), u16(0x00_01), u16(264), fixed(300)]),
+                ]);
+                const dlng = ENCODER.encode('en, fa');
+                const slng = ENCODER.encode('Latn, Arab');
+                const meta = concat([u32(1), u32(0), u32(40), u32(2), u32(tagFromString('dlng')), u32(40), u32(dlng.byteLength), u32(tagFromString('slng')), u32(40 + dlng.byteLength), u32(slng.byteLength), dlng, slng]);
+                const names = nameTable([
+                    { platformId: 1, encodingId: 1, languageId: 11, nameId: 4, data: Uint8Array.of(0x82, 0xa0) },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 1, data: utf16Be('TablesProbe') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 2, data: utf16Be('Regular') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 6, data: utf16Be('TablesProbe-Regular') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 256, data: utf16Be('Weight') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 257, data: utf16Be('Italic') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 260, data: utf16Be('Regular') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 261, data: utf16Be('Bold') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 262, data: utf16Be('Roman') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 263, data: utf16Be('Bold Italic') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 264, data: utf16Be('Light') },
+                    { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 299, data: utf16Be('Fallback') },
+                ]);
+                const face = yield* Face.open(
+                    Face.Source.make({
+                        data: SyntheticFont.build({
+                            glyphs: BASE_GLYPHS,
+                            tables: new Map([
+                                ['lcar', lcar],
+                                ['STAT', stat],
+                                ['meta', meta],
+                                ['name', names],
+                            ]),
+                        }),
+                    }),
+                );
+                assert.deepStrictEqual(face.layout.ligatureCarets(face.font, 1), [0.25, 0.5]);
+                assert.strictEqual(Option.getOrUndefined(face.fullName), 'あ');
+                assert.deepStrictEqual(face.languages, { design: ['en', 'fa'], supported: ['Latn', 'Arab'] });
+                assert.strictEqual(Option.getOrUndefined(face.stat.fallback), 'Fallback');
+                assert.strictEqual(face.stat.values.length, 5);
+                const [firstStat, secondStat, thirdStat, fourthStat, fifthStat] = face.stat.values;
+                assert.isDefined(firstStat);
+                assert.isDefined(secondStat);
+                assert.isDefined(thirdStat);
+                assert.isDefined(fourthStat);
+                assert.isDefined(fifthStat);
+                assert.strictEqual(firstStat.elidable, true);
+                assert.deepStrictEqual(secondStat.values['wght'], { _tag: 'Range', min: 650, nominal: 700, max: 750 });
+                assert.strictEqual(thirdStat.elidable, true);
+                assert.deepStrictEqual(thirdStat.values['ital'], { _tag: 'Point', value: 0, linked: Option.some(1) });
+                assert.deepStrictEqual(Record.keys(fourthStat.values), ['wght', 'ital']);
+                assert.strictEqual(fifthStat.olderSibling, true);
+                assert.strictEqual(Option.getOrUndefined(Variations.name(face, { wght: 400, ital: 0 })), 'Fallback');
+                assert.strictEqual(Option.getOrUndefined(Variations.name(face, { wght: 700, ital: 1 })), 'Bold Italic');
 
-    it.effect(
-        'spells 16.16 coordinates in shortest Adobe TN#5902 form, truncates >127-char names via SHA-1, and decodes Mac encodings',
-        Effect.fnUntraced(function* () {
-            assert.strictEqual(Names.spelled(0), '0');
-            assert.strictEqual(Names.spelled(0.5), '.5');
-            assert.strictEqual(Names.spelled(-0.5), '-.5');
-            assert.strictEqual(Names.spelled(400), '400');
-            assert.strictEqual(Names.spelled(12.25), '12.25');
+                const interSfnt = yield* Effect.promise(() => woff2Decode(INTER_WOFF2));
+                const longInter = SyntheticFont.withTables(
+                    interSfnt,
+                    new Map([
+                        [
+                            'name',
+                            nameTable([
+                                { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 1, data: utf16Be('InterLong') },
+                                { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 2, data: utf16Be('Regular') },
+                                { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 6, data: utf16Be('InterLong-Regular') },
+                                { platformId: 3, encodingId: 1, languageId: 0x04_09, nameId: 25, data: utf16Be('A'.repeat(120)) },
+                            ]),
+                        ],
+                    ]),
+                );
+                const truncated = yield* Face.open(Face.Source.make({ data: longInter }), Face.Instance.make({ variations: { wght: 512.25 } }));
+                const spelled = Option.getOrThrow(truncated.postscriptName);
+                assert.strictEqual(spelled.length, 127);
+                assert.isTrue(spelled.endsWith('...'));
 
-            const decoded = Schema.decodeSync(Names.Generated)('Inter_700wght_-10slnt');
-            assert.deepStrictEqual(decoded, { prefix: 'Inter', variations: { wght: 700, slnt: -10 } });
+                const customInstance = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }), Face.Instance.make({ variations: { wght: 412.25 } }));
+                const generatedName = Option.getOrThrow(customInstance.postscriptName);
+                assert.isTrue(generatedName.endsWith('_412.25wght'));
+                const reopened = yield* Face.open(Face.Source.make({ data: INTER_WOFF2, postscriptName: Option.some(generatedName) }));
+                assert.strictEqual(reopened.weight, customInstance.weight);
 
-            const handle = new HarfBuzzFace(new Blob(makeBaseFont()), 0);
-            const names = Names.of(handle, [
-                Tables.NameRecord.make({ platformId: 1, encodingId: 0, languageId: 0, nameId: 1, data: ENCODER.encode('A'.repeat(120)) }),
-                Tables.NameRecord.make({ platformId: 1, encodingId: 1, languageId: 11, nameId: 4, data: Uint8Array.of(0x82, 0xa0) }),
-            ]);
-            assert.strictEqual(Option.getOrUndefined(names.find('fullName', 'ja')), 'あ');
-            const longName = yield* names.generated('UltraExpandedExtraBoldCondensedItalic').pipe(Effect.provide(Digest.layerWebCrypto));
-            assert.isTrue(Option.isSome(longName));
-            const spelled = Option.getOrThrow(longName);
-            assert.strictEqual(spelled.length, 127);
-            assert.isTrue(spelled.endsWith('...'));
+                const unreadable = TypographyError.of({ _tag: 'Unreadable' }, 'bad.ttf');
+                const unmapped = TypographyError.of({ _tag: 'Unmapped', characters: ['x'] }, 'probe');
+                assert.strictEqual(unreadable[ErrorReporter.severity], 'Warn');
+                assert.isFalse(unreadable[ErrorReporter.ignore]);
+                assert.strictEqual(unmapped[ErrorReporter.severity], 'Info');
+                assert.isTrue(unmapped[ErrorReporter.ignore]);
+            }),
+        );
 
-            const unreadable = TypographyError.of({ _tag: 'Unreadable' }, 'bad.ttf');
-            const unmapped = TypographyError.of({ _tag: 'Unmapped', characters: ['x'] }, 'probe');
-            assert.strictEqual(unreadable[ErrorReporter.severity], 'Warn');
-            assert.isFalse(unreadable[ErrorReporter.ignore]);
-            assert.strictEqual(unmapped[ErrorReporter.severity], 'Info');
-            assert.isTrue(unmapped[ErrorReporter.ignore]);
-        }),
-    );
-
-    it.prop(
-        'round-trips Names.spelled to the exact nearest 16.16 fixed-point value',
-        { fixedUnits: Schema.Int.check(Schema.isBetween({ minimum: -65_536 * 500, maximum: 65_536 * 500 })) },
-        ({ fixedUnits }) => {
-            const spelled = Names.spelled(fixedUnits / 65_536);
-            assert.strictEqual(Math.round(Number(spelled) * 65_536), fixedUnits);
-        },
-        { arbitrary: { seed: 4202 } },
-    );
-});
-
-describe('@rasm/typography Face, Variations, Palettes, Paint, FontStack, Fallback, CharacterSets, and TypeScale', () => {
-    it.layer(FACE_LAYER, { excludeTestServices: true })('Face and font services', (methods) => {
         methods.effect(
             'opens variable WOFF2 faces with cache identity, rejects corrupt bytes and unknown selections, and checks NFC/presentation coverage',
             Effect.fnUntraced(function* () {
                 const interA = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
                 const interB = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
                 assert.strictEqual(interA, interB);
-                assert.isTrue(Equal.equals(interA, interB));
                 assert.isAbove(interA.axes.length, 0);
                 assert.isTrue(interA.covers('A'));
                 assert.isTrue(interA.covers('e\u{0301}'));
@@ -279,17 +199,21 @@ describe('@rasm/typography Face, Variations, Palettes, Paint, FontStack, Fallbac
                 assert.isAbove(interA.aspect('ex-height'), 0.3);
 
                 const bad = yield* Effect.flip(Face.open(Face.Source.make({ data: Uint8Array.of(1, 2, 3, 4) })));
-                assert.isTrue(Schema.is(TypographyError)(bad));
-                assert.strictEqual(bad.reason._tag, 'Unreadable');
+                assert.strictEqual(Option.liftPredicate(bad, Schema.is(TypographyError)).pipe(Option.getOrThrow).reason._tag, 'Unreadable');
 
                 const missing = yield* Effect.flip(Face.open(Face.Source.make({ data: INTER_WOFF2, postscriptName: Option.some('NoSuchInstance-Bold') })));
                 assert.isTrue(Schema.is(SearchError)(missing));
 
+                const interClamped = Variations.resolve(interA, CharacterStyle.make({ weight: 1000 }));
+                const interWght = interA.axes.find((axis) => axis.tag === 'wght');
+                assert.isDefined(interWght);
+                assert.strictEqual(interClamped['wght'], interWght.max);
+
                 const flex = yield* Face.open(Face.Source.make({ data: GOOGLE_SANS_WOFF2 }));
-                const resolved = Variations.resolve(flex, CharacterStyle.make({ weight: 9999, width: 10, slope: { _tag: 'Oblique', angle: 12 }, size: 24 }));
-                const wghtAxis = flex.axes.find((axis) => axis.tag === 'wght');
-                assert.isDefined(wghtAxis);
-                assert.strictEqual(resolved['wght'], wghtAxis.max);
+                const resolved = Variations.resolve(flex, CharacterStyle.make({ weight: 700, width: 10, slope: { _tag: 'Oblique', angle: 12 }, size: 24 }));
+                const wdthAxis = flex.axes.find((axis) => axis.tag === 'wdth');
+                assert.isDefined(wdthAxis);
+                assert.strictEqual(resolved['wdth'], wdthAxis.min);
                 assert.isTrue(Option.isSome(Variations.name(flex, { wght: 400 })));
             }),
         );
@@ -297,29 +221,26 @@ describe('@rasm/typography Face, Variations, Palettes, Paint, FontStack, Fallbac
         methods.effect(
             'selects and mixes CPAL palettes and paints COLRv0 and gzipped SVG glyphs',
             Effect.fnUntraced(function* () {
-                const colorFace = yield* Face.open(Face.Source.make({ data: makeBaseFont({ color: true }) }));
+                const colorFace = yield* Face.open(Face.Source.make({ data: SyntheticFont.build({ glyphs: BASE_GLYPHS, color: true }) }));
                 assert.strictEqual(colorFace.palettes.palettes.length, 2);
-                const firstPalette = colorFace.palettes.select({ base: 0 });
-                const mixedPalette = colorFace.palettes.select({
+                const [firstEntry] = colorFace.palettes.select({ base: 0 });
+                const [mixedEntry] = colorFace.palettes.select({
                     mix: [
                         { palette: { base: 0 }, weight: 0.5 },
                         { palette: { base: 1 }, weight: 0.5 },
                     ],
                 });
-                assert.strictEqual(firstPalette.length, 2);
-                assert.strictEqual(mixedPalette.length, 2);
-                assert.isFalse(mixedPalette[0]?.equals(firstPalette[0] ?? Color.of(Color.gamuts.sRGB.space, [0, 0, 0])));
+                assert.isDefined(firstEntry);
+                assert.isDefined(mixedEntry);
+                assert.isFalse(mixedEntry.equals(firstEntry));
 
                 const painted = yield* Paint.of(colorFace, 1, { foreground: Color.of(Color.gamuts.sRGB.space, [0, 0, 0]) });
-                assert.isTrue(Option.isSome(painted));
                 assert.strictEqual(Option.getOrThrow(painted)._tag, 'Group');
 
-                const svgText = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100"/></svg>';
-                const gzSvg = gzipSync(ENCODER.encode(svgText));
-                const svgTable = concatBytes([u16(0), u32(10), u32(0), u16(1), u16(1), u16(1), u32(14), u32(gzSvg.byteLength), gzSvg]);
-                const svgFace = yield* Face.open(Face.Source.make({ data: withTables(makeBaseFont(), new Map([['SVG ', svgTable]])) }));
+                const gzSvg = gzipSync(ENCODER.encode('<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100"/></svg>'));
+                const svgTable = SyntheticFont.concat([SyntheticFont.u16(0), SyntheticFont.u32(10), SyntheticFont.u32(0), SyntheticFont.u16(1), SyntheticFont.u16(1), SyntheticFont.u16(1), SyntheticFont.u32(14), SyntheticFont.u32(gzSvg.byteLength), gzSvg]);
+                const svgFace = yield* Face.open(Face.Source.make({ data: SyntheticFont.build({ glyphs: BASE_GLYPHS, tables: new Map([['SVG ', svgTable]]) }) }));
                 const svgPaint = yield* Paint.of(svgFace, 1, { foreground: Color.of(Color.gamuts.sRGB.space, [0, 0, 0]) });
-                assert.isTrue(Option.isSome(svgPaint));
                 assert.strictEqual(Option.getOrThrow(svgPaint)._tag, 'Transform');
                 const nonePaint = yield* Paint.of(svgFace, 2, { foreground: Color.of(Color.gamuts.sRGB.space, [0, 0, 0]) });
                 assert.isTrue(Option.isNone(nonePaint));
@@ -330,36 +251,58 @@ describe('@rasm/typography Face, Variations, Palettes, Paint, FontStack, Fallbac
             'matches CSS Fonts 4 FontStack families, solves FontFallback overrides, and evaluates CharacterSets and TypeScale',
             Effect.fnUntraced(function* () {
                 const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-                const serif = yield* Face.open(Face.Source.make({ data: SOURCE_SERIF_WOFF2 }));
-                const probe = yield* Face.open(Face.Source.make({ data: makeBaseFont() }));
+                const probe = yield* Face.open(Face.Source.make({ data: SyntheticFont.build({ glyphs: BASE_GLYPHS }) }));
 
                 const stack = FontStack.of([probe], [inter]);
-                const boldMatch = stack.match(CharacterStyle.make({ weight: 700, slope: { _tag: 'Oblique', angle: 14 } }));
-                assert.isTrue(boldMatch[0].synthesis.bold);
-                assert.strictEqual(Option.getOrUndefined(boldMatch[0].synthesis.slant), 14);
-                assert.isFalse(boldMatch[1].synthesis.bold);
+                const [firstMatch, secondMatch] = stack.match(CharacterStyle.make({ weight: 700, slope: { _tag: 'Oblique', angle: 14 } }));
+                assert.isDefined(secondMatch);
+                assert.isTrue(firstMatch.synthesis.bold);
+                assert.strictEqual(Option.getOrUndefined(firstMatch.synthesis.slant), 14);
+                assert.isFalse(secondMatch.synthesis.bold);
 
                 const runs = stack.runs('Axyz', CharacterStyle.make({}));
                 assert.strictEqual(runs.length, 2);
-                assert.strictEqual(runs[0]?.face, probe);
-                assert.strictEqual(runs[1]?.face, inter);
-                assert.deepStrictEqual(stack.missing('A\u{10_FF_FD}', CharacterStyle.make({})), ['\u{10_FF_FD}']);
+                const [firstRun, secondRun] = runs;
+                assert.isDefined(firstRun);
+                assert.isDefined(secondRun);
+                assert.strictEqual(firstRun.face, probe);
+                assert.strictEqual(secondRun.face, inter);
+                assert.deepStrictEqual(stack.missing('A\u{10FFFD}', CharacterStyle.make({})), ['\u{10FFFD}']);
 
-                const fallback = yield* FontFallback.of(inter, serif, { language: 'en', text: 'Hello World', size: 16 });
-                assert.isAbove(fallback.sizeAdjust, 0.5);
-                assert.isBelow(fallback.sizeAdjust, 2);
-                assert.isTrue(fallback.descriptors()['size-adjust'].endsWith('%'));
+                const local = yield* Face.open(
+                    Face.Source.make({
+                        data: SyntheticFont.build({
+                            family: 'FallbackProbe',
+                            glyphs: [
+                                { name: 'A', unicode: 0x41, advance: 300, right: 250, top: 700 },
+                                { name: 'B', unicode: 0x42, advance: 450, right: 400, top: 700 },
+                            ],
+                        }),
+                    }),
+                );
+                const fallback = yield* FontFallback.of(probe, local, { language: 'en', text: 'AB', size: 16 });
+                assert.strictEqual(fallback.sizeAdjust, 1.6);
+                const { ascender, descender, lineGap } = probe.metrics.extents.horizontal;
+                assert.closeTo(fallback.ascentOverride * fallback.sizeAdjust, ascender, 1e-6);
+                assert.closeTo(fallback.descentOverride * fallback.sizeAdjust, -descender, 1e-6);
+                assert.closeTo(fallback.lineGapOverride * fallback.sizeAdjust, lineGap, 1e-6);
 
                 const unmapped = yield* Effect.flip(FontFallback.of(inter, probe, { language: 'en', text: 'xyz', size: 16 }));
                 assert.strictEqual(unmapped.reason._tag, 'Unmapped');
 
                 const decodedSets = yield* CharacterSets.decode('Latin\tMissing\nU+0041\tU+10FFFD\n0x42\t\n');
                 const { covered, missing } = decodedSets.coverage(probe);
-                assert.deepStrictEqual([...(covered.sets['Latin'] ?? [])], ['A', 'B']);
-                assert.deepStrictEqual([...(missing.sets['Missing'] ?? [])], ['\u{10_FF_FD}']);
+                const coveredLatin = covered.sets['Latin'];
+                const missingSet = missing.sets['Missing'];
+                assert.isDefined(coveredLatin);
+                assert.isDefined(missingSet);
+                assert.deepStrictEqual([...coveredLatin], ['A', 'B']);
+                assert.deepStrictEqual([...missingSet], ['\u{10FFFD}']);
 
                 const exemplars = yield* CharacterSets.exemplars('en');
-                assert.isTrue(exemplars.sets['main']?.has('a') ?? false);
+                const mainExemplars = exemplars.sets['main'];
+                assert.isDefined(mainExemplars);
+                assert.isTrue(mainExemplars.has('a'));
 
                 const scale = TypeScale.make({
                     width: { min: 320, max: 1280 },
@@ -376,8 +319,24 @@ describe('@rasm/typography Face, Variations, Palettes, Paint, FontStack, Fallbac
                     ],
                 });
                 const steps = scale.steps();
-                assert.deepStrictEqual(steps.map(Struct.get('step')), [-1, 0, 1, 2]);
-                assert.isTrue(Array.window(steps, 2).every(([low, high]) => low.size.min < high.size.min && low.size.max < high.size.max));
+                assert.deepStrictEqual(
+                    steps.map(({ step, size }) => ({ step, size })),
+                    [
+                        { step: -1, size: { min: 13.3333, max: 16 } },
+                        { step: 0, size: { min: 16, max: 20 } },
+                        { step: 1, size: { min: 19.2, max: 25 } },
+                        { step: 2, size: { min: 23.04, max: 31.25 } },
+                    ],
+                );
+                const [below, base] = steps;
+                assert.isDefined(below);
+                assert.isDefined(base);
+                assert.strictEqual(below.leading.min, 1.6);
+                assert.strictEqual(below.tracking.min, 0.01);
+                assert.closeTo(base.leading.min, 1.5555555556, 1e-6);
+                assert.closeTo(base.leading.max, 1.4666666667, 1e-6);
+                assert.closeTo(base.tracking.min, 0.0066666667, 1e-6);
+                assert.closeTo(base.tracking.max, 0, 1e-6);
             }),
         );
     });

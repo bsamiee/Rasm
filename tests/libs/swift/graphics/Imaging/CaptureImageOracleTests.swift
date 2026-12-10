@@ -1,9 +1,9 @@
-import CoreGraphics
-import CustomDump
-import Foundation
-import Imaging
-import TestSupport
-import Testing
+internal import CoreGraphics
+internal import CustomDump
+internal import Foundation
+internal import Imaging
+internal import TestSupport
+internal import Testing
 
 // --- [SUITES] --------------------------------------------------------------------------
 

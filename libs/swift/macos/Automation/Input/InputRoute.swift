@@ -6,8 +6,6 @@ package import CoreGraphics
 import Encoding
 import Foundation
 import KeyLayout
-import PrivateSPI.SkyLightProcesses
-import PrivateSPI.SkyLightSession
 import Processes
 import Synchronization
 import WindowServer
@@ -65,78 +63,55 @@ private final class SessionEventTap: Sendable {
 
     static let subject = "\(CGEvent.self) session tap"
 
-    private final class Receipts: Sendable {
-        @unsafe static let deliver: CGEventTapCallBack = { _, type, event, info in
-            let receipts: Receipts? = unsafe info.map { ptr in unsafe Unmanaged<Receipts>.fromOpaque(ptr).takeUnretainedValue() }
-            guard let receipts else { return unsafe Unmanaged.passUnretained(event) }
-            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                receipts.continuation.yield(.failure(AutomationError(subject: SessionEventTap.subject, reason: .refused)))
-                receipts.continuation.finish()
-                return unsafe Unmanaged.passUnretained(event)
-            }
-            let remaining = receipts.state.withLock { held -> Int? in
-                let sourceState = event.getIntegerValueField(.eventSourceStateID)
-                let receipt = event.getIntegerValueField(.eventSourceUserData)
-                guard sourceState == held.stateID, let expected = held.pending[receipt] else { return nil }
-                if expected == type {
-                    held.pending.removeValue(forKey: receipt)
-                    receipts.continuation.yield(.success(receipt))
-                    return held.pending.count
-                }
-                return nil
-            }
-            if remaining == 0 {
-                receipts.continuation.finish()
-            }
-            return unsafe Unmanaged.passUnretained(event)
-        }
-
-        private struct State: Sendable {
-            let stateID: Int64
-            var pending: [Int64: CGEventType]
-        }
-
-        private let state: Mutex<State>
-        private let continuation: AsyncStream<Result<Int64, AutomationError>>.Continuation
-
-        init(_ releases: [Int64: CGEventType], stateID: Int64, continuation: AsyncStream<Result<Int64, AutomationError>>.Continuation) {
-            state = Mutex(State(stateID: stateID, pending: releases))
-            self.continuation = continuation
-        }
+    private struct State: Sendable {
+        let stateID: Int64
+        var pending: [Int64: CGEventType]
     }
 
     // --- [STATE]
 
     let events: AsyncStream<Result<Int64, AutomationError>>
-    private let receipts: Receipts
-    private let runLoopSource: Mutex<RunLoopSource?>
+    private let tap: EventTap
 
     // --- [INITIALIZATION]
 
     init(releases: [Int64: CGEventType], stateID: Int64) throws(AutomationError) {
         let mask: CGEventMask = releases.values.reduce(0) { mask, type in mask | CGEventMask(1) << type.rawValue }
         let (events, continuation) = AsyncStream<Result<Int64, AutomationError>>.makeStream(bufferingPolicy: .bufferingOldest(releases.count))
-        let receipts = Receipts(releases, stateID: stateID, continuation: continuation)
-        let port: CFMachPort? = unsafe CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .listenOnly,
-            eventsOfInterest: mask,
-            callback: Receipts.deliver,
-            userInfo: Unmanaged.passUnretained(receipts).toOpaque(),
-        )
-        guard let port, let source = RunLoopSource(port: port, runLoop: CFRunLoopGetMain()) else {
+        let state = Mutex(State(stateID: stateID, pending: releases))
+        do throws(WindowServerError) {
+            tap = try EventTap(
+                location: .cgSessionEventTap,
+                placement: .headInsertEventTap,
+                options: .listenOnly,
+                eventsOfInterest: mask,
+                threadName: "rasm.automation.session-tap",
+            ) { type, event in
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    continuation.yield(.failure(AutomationError(subject: Self.subject, reason: .refused)))
+                    continuation.finish()
+                    return .passThrough
+                }
+                let remaining = state.withLock { held -> Int? in
+                    let sourceState = event.getIntegerValueField(.eventSourceStateID)
+                    let receipt = event.getIntegerValueField(.eventSourceUserData)
+                    guard sourceState == held.stateID, let expected = held.pending[receipt], expected == type else { return nil }
+                    held.pending.removeValue(forKey: receipt)
+                    continuation.yield(.success(receipt))
+                    return held.pending.count
+                }
+                if remaining == 0 { continuation.finish() }
+                return .passThrough
+            }
+        } catch {
             continuation.finish()
             throw AutomationError(subject: Self.subject, reason: .refused)
         }
         self.events = events
-        self.receipts = receipts
-        runLoopSource = Mutex(source)
-        CGEvent.tapEnable(tap: port, enable: true)
     }
 
     func close() {
-        runLoopSource.withLock { held in held = nil }
+        tap.invalidate()
     }
 }
 
@@ -154,7 +129,7 @@ extension InputRoute {
         let receiver: pid_t
         let stamps: [(field: CGEventField, value: Int64)]
         let version: UInt32?
-        let activation: (serial: ProcessSerial, record: CGEvent)?
+        let activation: (serial: ProcessSerial, windowID: CGWindowID)?
     }
 
     func post<Proof: Sendable>(
@@ -178,7 +153,7 @@ extension InputRoute {
             try await validateSystemDelivery(timeline: timeline, process: process, pointing: pointing, connection: connection, subject: subject)
         }
         let target = try resolveTarget(process: process, connection: connection, authenticated: keyed && !tapped)
-        let pointer: CGPoint? = pointing && cursorRestore ? CursorController(connection: connection).currentCursor()?.location : nil
+        let pointer: CGPoint? = pointing && cursorRestore ? CursorController(connection: connection).cursorLocation() : nil
         guard let source = CGEventSource(stateID: .privateState) else {
             throw AutomationError(subject: subject, reason: .refused)
         }
@@ -202,18 +177,12 @@ extension InputRoute {
                 }
             )
             : [:]
-        let sessionTap: SessionEventTap? =
-            if releases.isEmpty {
-                nil
-            } else {
-                try await MainActor.run {
-                    Result { () throws(AutomationError) in try SessionEventTap(releases: releases, stateID: stateID) }
-                }.get()
-            }
+        let sessionTap: SessionEventTap? = releases.isEmpty ? nil : try SessionEventTap(releases: releases, stateID: stateID)
         defer { sessionTap?.close() }
         if let activation = target.activation, try !Self.receivingIsActive(target.receiver) {
-            let opened: CGError = Self.deliverActivation(activation)
-            guard opened == .success else { throw AutomationError(opened, subject: "window focus \(activation.serial.number)") }
+            try AutomationError.mapping {
+                try activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: true)
+            }
         }
         let dispatched = await dispatchTimeline(
             timeline,
@@ -277,12 +246,12 @@ extension InputRoute {
         if let first = claimed.first {
             throw AutomationError(subject: "\(subject) \(first)", reason: .systemShortcut)
         }
-        let front: pid_t? = try ProcessSerial.frontProcess()
+        let front: pid_t? = try AutomationError.mapping { try ProcessSerial.frontProcess() }
         if let front, front != process {
             throw AutomationError(subject: subject, reason: .frontElsewhere(connection.processDisplayName(of: front)))
         }
         if !pointing {
-            let keyFocus: pid_t? = try ProcessSerial.keyFocusProcess()
+            let keyFocus: pid_t? = try AutomationError.mapping { try ProcessSerial.keyFocusProcess() }
             if let keyFocus, keyFocus != process {
                 throw AutomationError(subject: subject, reason: .keyFocusElsewhere(connection.processDisplayName(of: keyFocus)))
             }
@@ -320,10 +289,7 @@ extension InputRoute {
             return described
         }
         let receiver: pid_t = target?.owner ?? serving ?? process
-        guard let windowNumberField = CGEventField(rawValue: rasm_sls_event_window_number_field),
-            let compoundSubtypeField = CGEventField(rawValue: rasm_sls_event_compound_subtype_field),
-            let appKitDefinedEventType = CGEventType(rawValue: rasm_sls_event_app_kit_defined_type)
-        else {
+        guard let windowNumberField = WindowServerEventConstants.windowNumberField else {
             throw AutomationError(subject: "window server event fields", reason: .absent)
         }
         let stamps: [(field: CGEventField, value: Int64)] =
@@ -337,16 +303,12 @@ extension InputRoute {
             } ?? []
         let serial: ProcessSerial? = ProcessSerial(process: receiver)
         let unserved = AutomationError(subject: "window server serial of pid \(receiver)", reason: .absent)
-        let version: UInt32? = try authenticated ? serial?.owner()?.version : nil
+        let version: UInt32? = try authenticated ? AutomationError.mapping { try serial?.owner()?.version } : nil
         guard version != nil || !authenticated else { throw unserved }
-        let activation: (serial: ProcessSerial, record: CGEvent)? =
-            try focused.map { number throws(AutomationError) -> (serial: ProcessSerial, record: CGEvent) in
-                guard let serial, let record = CGEvent(source: nil) else { throw unserved }
-                record.type = appKitDefinedEventType
-                record.setIntegerValueField(compoundSubtypeField, value: 1)
-                record.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(receiver))
-                record.setIntegerValueField(windowNumberField, value: Int64(number))
-                return (serial, record)
+        let activation: (serial: ProcessSerial, windowID: CGWindowID)? =
+            try focused.map { number throws(AutomationError) -> (serial: ProcessSerial, windowID: CGWindowID) in
+                guard let serial else { throw unserved }
+                return (serial, number)
             }
         return Target(number: number, origin: target?.frame.origin, receiver: receiver, stamps: stamps, version: version, activation: activation)
     }
@@ -394,7 +356,7 @@ extension InputRoute {
             if !tapped, !isKey, !hovered, target.number != nil {
                 let enter = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: position, mouseButton: .left)
                 if let enter {
-                    rasm_sls_event_window_location_set(enter, local)
+                    ServerConnection.setEventWindowLocation(enter, local)
                     enter.setIntegerValueField(.eventSourceStateID, value: stateID)
                     for (field, value) in target.stamps { enter.setIntegerValueField(field, value: value) }
                     enter.postToPid(target.receiver)
@@ -405,7 +367,7 @@ extension InputRoute {
             event.setIntegerValueField(.eventSourceStateID, value: stateID)
             event.setIntegerValueField(.eventSourceUserData, value: eventID)
             if !tapped {
-                if !isKey { rasm_sls_event_window_location_set(event, local) }
+                if !isKey { ServerConnection.setEventWindowLocation(event, local) }
                 for (field, value) in target.stamps { event.setIntegerValueField(field, value: value) }
                 if let version = target.version {
                     guard connection.authenticateEvent(event, pid: target.receiver, version: version) else {
@@ -468,20 +430,11 @@ extension InputRoute {
         timeout: Duration,
         cancelled: AutomationError,
     ) async -> AutomationError? {
-        let closed: Result<CGError, AutomationError> = Result { () throws(AutomationError) in
-            guard let activation = target.activation else { return .success }
-            guard let windowNumberField = CGEventField(rawValue: rasm_sls_event_window_number_field),
-                let compoundSubtypeField = CGEventField(rawValue: rasm_sls_event_compound_subtype_field),
-                let dockControlEventType = CGEventType(rawValue: rasm_sls_event_dock_control_type),
-                let record = CGEvent(source: nil)
-            else {
-                throw AutomationError(subject: "window server event fields", reason: .absent)
+        let closed: Result<Void, AutomationError> = Result { () throws(AutomationError) in
+            guard let activation = target.activation else { return }
+            try AutomationError.mapping {
+                try activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: false)
             }
-            record.type = dockControlEventType
-            record.setIntegerValueField(compoundSubtypeField, value: 0)
-            record.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(target.receiver))
-            record.setIntegerValueField(windowNumberField, value: Int64(target.number ?? 0))
-            return Self.deliverActivation((activation.serial, record))
         }
         let released: Result<Int64, AutomationError>? = await withTaskCancellationShield { () async -> Result<Int64, AutomationError>? in
             guard tapped, let sessionReleases = sessionTap?.events, let postedRelease, releases[postedRelease] != nil else { return nil }
@@ -504,12 +457,7 @@ extension InputRoute {
             } else {
                 nil
             }
-        let unclosed: AutomationError? =
-            switch closed {
-                case .success(let status) where status != .success: AutomationError(status, subject: "window focus restore")
-                case .failure(let error): error
-                default: nil
-            }
+        let unclosed: AutomationError? = closed[case: \.failure]
         let unreleased: AutomationError? = released?[case: \.failure]
         let errors = [unclosed, unreleased, unrestored].compactMap(\.self)
         return errors.count > 1 ? AutomationError(subject: kind.rawValue, reason: .attempts(errors)) : errors.first
@@ -530,7 +478,7 @@ extension InputRoute {
     }
 
     private static func receivingIsActive(_ receiver: pid_t) throws(AutomationError) -> Bool {
-        if let front = try ProcessSerial.frontProcess() {
+        if let front = try AutomationError.mapping({ try ProcessSerial.frontProcess() }) {
             return front == receiver
         }
         do throws(ApplicationError) {
@@ -538,9 +486,5 @@ extension InputRoute {
         } catch {
             throw AutomationError(error)
         }
-    }
-
-    private static func deliverActivation(_ activation: (serial: ProcessSerial, record: CGEvent)) -> CGError {
-        CGError(rawValue: rasm_sls_cg_event_record_post(activation.serial.number, activation.record)) ?? .failure
     }
 }

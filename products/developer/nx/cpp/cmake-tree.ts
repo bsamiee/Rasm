@@ -100,6 +100,7 @@ const Target = Schema.fromJsonString(
         paths: Schema.optionalKey(Schema.Struct({ build: Schema.String, source: Schema.String })),
         artifacts: Schema.Struct({ path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
         compileGroups: Schema.Struct({ language: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+        link: Schema.optionalKey(Schema.Struct({ commandFragments: Schema.Struct({ fragment: Schema.String }).pipe(Schema.Array, Schema.optionalKey) })),
         ...Struct.Record(
             ['linkLibraries', 'interfaceLinkLibraries', 'compileDependencies', 'interfaceCompileDependencies', 'objectDependencies', 'orderDependencies', 'dependencies'],
             Schema.Struct({ id: Schema.optionalKey(Schema.String), backtrace: Schema.optionalKey(Schema.Int) }).pipe(Schema.Array, Schema.optionalKey),

@@ -1,4 +1,6 @@
+use core::f64::consts::PI;
 use std::assert_matches;
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use color::{AlphaColor, Srgb};
@@ -13,7 +15,7 @@ use proptest::prelude::*;
 use proptest::property_test;
 use rasm_bcf::{
     Alphabet, AspectRatio, BcfError, BimSnippet, Bitmap, Camera, ClippingPlane, Coloring, Comment, CommentUuid, Component, Components, Constraint, DateTime, Document, DocumentReference,
-    DocumentReferenceUuid, Extension, File, IfcGuid, Issues, Line, Project, Projection, Resource, Text, Topic, Uuid, ViewSetupHint, Viewpoint, Visibility, Visualization, read, write,
+    DocumentReferenceUuid, Extension, File, Guid, IfcGuid, Issues, Line, Project, Projection, Resource, Text, Topic, Uuid, ViewSetupHint, Viewpoint, Visibility, Visualization, read, write,
 };
 use rasm_drawing::PositiveLength;
 use rstest::rstest;
@@ -43,8 +45,8 @@ fn full_roundtrip_issues() -> Result<Issues, Failure> {
     let did = doc_uuid(0x4001);
     let drid1 = DocumentReferenceUuid::from_untyped_uuid(Uuid::from_u128(0x5001));
     let drid2 = DocumentReferenceUuid::from_untyped_uuid(Uuid::from_u128(0x5002));
-    let wall = IfcGuid::from(Uuid::from_u128(0x9808_fcdb_dc18_478e_a217_628e_e83d_5551));
-    let slab = IfcGuid::from(Uuid::from_u128(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10));
+    let wall = IfcGuid::from(Uuid::from_u128(0x9808_FCDB_DC18_478E_A217_628E_E83D_5551));
+    let slab = IfcGuid::from(Uuid::from_u128(0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10));
     let vis = Visualization {
         components: Components {
             selection: vec![Component { originating_system: Some(text("Revit")?), reference: EitherOrBoth::Both(wall, text("wall-42")?) }],
@@ -141,9 +143,19 @@ fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
     diff_eq!(pass1, pass2);
     assert_eq!(AsRef::<Option<Project>>::as_ref(&pass1), AsRef::<Option<Project>>::as_ref(&original));
     assert_eq!(AsRef::<IndexMap<_, Document>>::as_ref(&pass1), AsRef::<IndexMap<_, Document>>::as_ref(&original));
-    assert_eq!(AsRef::<IndexMap<_, Topic>>::as_ref(&pass1).len(), 2);
-    assert!(AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&pass1)[Extension::Priority].contains(&text("High")?));
-    assert!(AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&pass1)[Extension::Stage].contains(&text("DD")?));
+    diff_eq!(AsRef::<IndexMap<_, Topic>>::as_ref(&pass1), AsRef::<IndexMap<_, Topic>>::as_ref(&original));
+    let expected = EnumMap::from_fn(|kind| match kind {
+        Extension::TopicType => &["Clash"][..],
+        Extension::TopicStatus => &["Open"][..],
+        Extension::Priority => &["High"][..],
+        Extension::TopicLabel => &["Structural", "MEP"][..],
+        Extension::User => &["architect@example.com", "lead@example.com", "engineer@example.com", "a@example.com", "b@example.com", "c@example.com"][..],
+        Extension::SnippetType => &["IFC"][..],
+        Extension::Stage => &["DD"][..],
+    });
+    for (kind, values) in AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&pass1) {
+        assert_eq!(values.iter().map(|value| value.as_str()).collect::<BTreeSet<_>>(), expected[kind].iter().copied().collect::<BTreeSet<_>>(), "extension {kind:?}");
+    }
     Ok(())
 }
 
@@ -173,8 +185,12 @@ fn namespaced_bcf3_xml_archive_decodes_all_parts() -> Result<(), Failure> {
     let tid = topic_uuid(0x0000_0000_0000_0000_0000_0000_0000_00AA);
     let vid = viewpoint_uuid(0x0000_0000_0000_0000_0000_0000_0000_00BB);
     let ns_version = r#"<?xml version="1.0" encoding="UTF-8"?><Version xmlns="http://www.buildingsmart-tech.org/bcf/version/3" VersionId="3.0"/>"#;
-    let ns_project = r#"<?xml version="1.0" encoding="UTF-8"?><ProjectInfo xmlns="http://www.buildingsmart-tech.org/bcf/project/3"><Project ProjectId="NS-1"><Name>Namespaced</Name></Project></ProjectInfo>"#;
-    let ns_extensions = r#"<?xml version="1.0" encoding="UTF-8"?><Extensions xmlns="http://www.buildingsmart-tech.org/bcf/extensions/3"><TopicTypes><TopicType>Clash</TopicType></TopicTypes><TopicStatuses><TopicStatus>Open</TopicStatus></TopicStatuses></Extensions>"#;
+    let ns_project =
+        r#"<?xml version="1.0" encoding="UTF-8"?><ProjectInfo xmlns="http://www.buildingsmart-tech.org/bcf/project/3"><Project ProjectId="NS-1"><Name>Namespaced</Name></Project></ProjectInfo>"#;
+    let ns_extensions = r#"<?xml version="1.0" encoding="UTF-8"?><Extensions xmlns="http://www.buildingsmart-tech.org/bcf/extensions/3">
+  <TopicTypes><TopicType>Clash</TopicType></TopicTypes>
+  <TopicStatuses><TopicStatus>Open</TopicStatus></TopicStatuses>
+</Extensions>"#;
     let ns_markup = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <Markup xmlns="http://www.buildingsmart-tech.org/bcf/markup/3">
@@ -210,10 +226,16 @@ fn namespaced_bcf3_xml_archive_decodes_all_parts() -> Result<(), Failure> {
         (&format!("{tid}/{vid}.bcfv"), ns_viewpoint.as_bytes()),
     ])?;
     let issues = read(Cursor::new(bytes))?;
-    assert_eq!(AsRef::<Option<Project>>::as_ref(&issues).as_ref().map(|p| p.id.as_str()), Some("NS-1"));
+    assert_eq!(AsRef::<Option<Project>>::as_ref(&issues).as_ref().map(|project| project.id.as_str()), Some("NS-1"));
+    let extensions = AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&issues);
+    assert_eq!(extensions[Extension::TopicType], IndexSet::from([text("Clash")?]));
+    assert_eq!(extensions[Extension::TopicStatus], IndexSet::from([text("Open")?]));
     let topic = AsRef::<IndexMap<_, Topic>>::as_ref(&issues).get(&tid).ok_or(Failure::Missing("topic"))?;
     assert_eq!(topic.title.as_str(), "Namespaced Topic");
-    assert!(topic.viewpoints.contains_key(&vid));
+    let camera = topic.viewpoints.get(&vid).and_then(|viewpoint| viewpoint.visualization.as_ref()).ok_or(Failure::Missing("namespaced camera"))?.camera;
+    assert_eq!(camera.placement, minimal_camera()?.placement);
+    assert_eq!(camera.projection, minimal_camera()?.projection);
+    assert_eq!(camera.aspect_ratio, AspectRatio::try_new(1.5)?);
     Ok(())
 }
 
@@ -272,6 +294,13 @@ fn colliding_archive_entries_with_different_content_are_refused_on_write(#[case]
     Ok(())
 }
 
+#[test]
+fn archive_read_refuses_ambiguous_case_insensitive_entry_names() -> Result<(), Failure> {
+    let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), ("notes.txt", b"first note"), ("Notes.txt", b"second note")])?;
+    assert_matches!(read(Cursor::new(bytes)), Err(errors) if matches!(errors.first(), BcfError::Archive { entry, .. } if entry.as_ref() == "notes.txt"));
+    Ok(())
+}
+
 #[rstest]
 #[case::unsupported_2_0("2.0")]
 #[case::unsupported_4_0("4.0")]
@@ -285,16 +314,19 @@ fn unsupported_bcf_version_is_refused(#[case] version: &str) -> Result<(), Failu
 
 #[test]
 fn corrupt_zip_and_missing_version_return_archive_error() -> Result<(), Failure> {
-    assert_matches!(read(Cursor::new(b"not a zip archive")), Err(errors) if matches!(errors.first(), BcfError::Archive { .. }));
+    assert_matches!(read(Cursor::new(b"not a zip archive")), Err(errors) if matches!(errors.first(), BcfError::Archive { entry, .. } if entry.as_ref() == "central directory"));
     let missing_version = zip_bytes(&[("extensions.xml", b"<Extensions/>")])?;
-    assert_matches!(read(Cursor::new(missing_version)), Err(errors) if matches!(errors.first(), BcfError::Archive { .. }));
+    assert_matches!(
+        read(Cursor::new(missing_version)),
+        Err(errors) if matches!(errors.first(), BcfError::Archive { entry, source: zip::result::ZipError::FileNotFound } if entry.as_ref() == "bcf.version")
+    );
     Ok(())
 }
 
 #[test]
 fn malformed_xml_returns_xml_error() -> Result<(), Failure> {
     let bytes = zip_bytes(&[("bcf.version", b"<Version VersionId=\"3.0\"><unclosed>")])?;
-    assert_matches!(read(Cursor::new(bytes)), Err(errors) if matches!(errors.first(), BcfError::Xml { .. }));
+    assert_matches!(read(Cursor::new(bytes)), Err(errors) if matches!(errors.first(), BcfError::Xml { entry, .. } if entry.as_ref() == "bcf.version"));
     Ok(())
 }
 
@@ -305,7 +337,7 @@ fn duplicate_topic_guids_return_duplicate_error() -> Result<(), Failure> {
         r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Dup</Title><CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor></Topic></Markup>"#
     );
     let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), ("folder_a/markup.bcf", markup.as_bytes()), ("folder_b/markup.bcf", markup.as_bytes())])?;
-    assert_matches!(read(Cursor::new(bytes)), Err(errors) if matches!(errors.first(), BcfError::Duplicate { .. }));
+    assert_matches!(read(Cursor::new(bytes)), Err(errors) if matches!(errors.first(), BcfError::Duplicate { guid: Guid::Topic(duplicate), .. } if *duplicate == tid));
     Ok(())
 }
 
@@ -319,12 +351,20 @@ fn dangling_comment_viewpoint_and_document_reference_are_accumulated() -> Result
         CommentUuid::from_untyped_uuid(Uuid::from_u128(0x9003)),
         Comment { date: timestamp("2026-03-15T10:30:00Z")?, author: text("a@b.c")?, remark: EitherOrBoth::Right(absent_vp), modified_date: None, modified_author: None },
     );
-    topic.document_references.insert(
-        DocumentReferenceUuid::from_untyped_uuid(Uuid::from_u128(0x9004)),
-        DocumentReference { target: Either::Left(absent_doc), description: None },
-    );
+    topic.document_references.insert(DocumentReferenceUuid::from_untyped_uuid(Uuid::from_u128(0x9004)), DocumentReference { target: Either::Left(absent_doc), description: None });
     let got = Issues::new(None, EnumMap::default(), IndexMap::new(), IndexMap::from([(tid, topic)]));
-    assert_matches!(got, Err(errors) if errors.len().get() == 2 && errors.iter().all(|e| matches!(e, BcfError::Dangling { topic, .. } if *topic == tid)));
+    let Err(errors) = got else { return Err(Failure::Missing("dangling reference errors")) };
+    assert_eq!(errors.len().get(), 2);
+    assert_eq!(
+        errors
+            .iter()
+            .filter_map(|error| match error {
+                BcfError::Dangling { topic: subject, guid } if *subject == tid => Some(*guid),
+                _ => None,
+            })
+            .collect::<IndexSet<_>>(),
+        IndexSet::from([Guid::Viewpoint(absent_vp), Guid::Document(absent_doc)]),
+    );
     Ok(())
 }
 
@@ -335,12 +375,20 @@ fn coloring_decodes_six_and_eight_hex_argb(#[case] hex: &str, #[case] want: Alph
     let tid = topic_uuid(0x8100);
     let vid = viewpoint_uuid(0x8101);
     let markup = format!(
-        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Color</Title><CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor><Viewpoints><ViewPoint Guid="{vid}"><Viewpoint>{vid}.bcfv</Viewpoint></ViewPoint></Viewpoints></Topic></Markup>"#
+        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Color</Title>
+  <CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor>
+  <Viewpoints><ViewPoint Guid="{vid}"><Viewpoint>{vid}.bcfv</Viewpoint></ViewPoint></Viewpoints>
+</Topic></Markup>"#
     );
     let bcfv = format!(
         r#"<VisualizationInfo Guid="{vid}">
   <Components><Coloring><Color Color="{hex}"><Components><Component IfcGuid="0000000000000000000001"/></Components></Color></Coloring></Components>
-  <PerspectiveCamera><CameraViewPoint><X>0</X><Y>0</Y><Z>0</Z></CameraViewPoint><CameraDirection><X>0</X><Y>0</Y><Z>1</Z></CameraDirection><CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector><FieldOfView>60</FieldOfView><AspectRatio>1</AspectRatio></PerspectiveCamera>
+  <PerspectiveCamera>
+    <CameraViewPoint><X>0</X><Y>0</Y><Z>0</Z></CameraViewPoint>
+    <CameraDirection><X>0</X><Y>0</Y><Z>1</Z></CameraDirection>
+    <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>
+    <FieldOfView>60</FieldOfView><AspectRatio>1</AspectRatio>
+  </PerspectiveCamera>
 </VisualizationInfo>"#
     );
     let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/{vid}.bcfv"), bcfv.as_bytes())])?;
@@ -351,43 +399,60 @@ fn coloring_decodes_six_and_eight_hex_argb(#[case] hex: &str, #[case] want: Alph
 }
 
 #[rstest]
-#[case::wrong_length("FF", true)]
-#[case::non_hex("ZZZZZZ", false)]
-fn coloring_refuses_malformed_hex(#[case] bad_hex: &str, #[case] length_error: bool) -> Result<(), Failure> {
+#[case::wrong_length("FF", Either::Left(Constraint::Color(1)))]
+#[case::non_hex("ZZZZZZ", Either::Right(Alphabet::Hexadecimal))]
+fn coloring_refuses_malformed_hex(#[case] bad_hex: &str, #[case] expected: Either<Constraint, Alphabet>) -> Result<(), Failure> {
     let tid = topic_uuid(0x8102);
     let vid = viewpoint_uuid(0x8103);
     let markup = format!(
-        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>BadColor</Title><CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor><Viewpoints><ViewPoint Guid="{vid}"><Viewpoint>{vid}.bcfv</Viewpoint></ViewPoint></Viewpoints></Topic></Markup>"#
+        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>BadColor</Title>
+  <CreationDate>2026-03-15T10:30:00Z</CreationDate><CreationAuthor>a@b.c</CreationAuthor>
+  <Viewpoints><ViewPoint Guid="{vid}"><Viewpoint>{vid}.bcfv</Viewpoint></ViewPoint></Viewpoints>
+</Topic></Markup>"#
     );
     let bcfv = format!(
         r#"<VisualizationInfo Guid="{vid}">
   <Components><Coloring><Color Color="{bad_hex}"><Components><Component IfcGuid="0000000000000000000001"/></Components></Color></Coloring></Components>
-  <PerspectiveCamera><CameraViewPoint><X>0</X><Y>0</Y><Z>0</Z></CameraViewPoint><CameraDirection><X>0</X><Y>0</Y><Z>1</Z></CameraDirection><CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector><FieldOfView>60</FieldOfView><AspectRatio>1</AspectRatio></PerspectiveCamera>
+  <PerspectiveCamera>
+    <CameraViewPoint><X>0</X><Y>0</Y><Z>0</Z></CameraViewPoint>
+    <CameraDirection><X>0</X><Y>0</Y><Z>1</Z></CameraDirection>
+    <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>
+    <FieldOfView>60</FieldOfView><AspectRatio>1</AspectRatio>
+  </PerspectiveCamera>
 </VisualizationInfo>"#
     );
     let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/{vid}.bcfv"), bcfv.as_bytes())])?;
     let got = read(Cursor::new(bytes));
-    if length_error {
-        assert_matches!(got, Err(errors) if matches!(errors.first(), BcfError::Content { source, .. } if matches!(source.as_ref(), BcfError::Constrained(Constraint::Color(1)))));
-    } else {
-        assert_matches!(got, Err(errors) if matches!(errors.first(), BcfError::Content { source, .. } if matches!(source.as_ref(), BcfError::Encoded { alphabet: Alphabet::Hexadecimal, .. })));
-    }
+    let Err(errors) = got else { return Err(Failure::Missing("color refusal")) };
+    let BcfError::Content { source, .. } = errors.first() else { return Err(Failure::Missing("color content error")) };
+    let actual = match source.as_ref() {
+        BcfError::Constrained(constraint) => Either::Left(constraint.clone()),
+        BcfError::Encoded { alphabet, .. } => Either::Right(*alphabet),
+        _ => return Err(Failure::Missing("color constraint or encoding error")),
+    };
+    assert_eq!(actual, expected, "color `{bad_hex}`");
     Ok(())
 }
 
 #[rstest]
-#[case::with_offset("2026-06-01T14:30:00+02:00", true)]
-#[case::civil_no_offset("2026-06-01T14:30:00", false)]
-#[case::date_only("2026-06-01", false)]
-fn datetime_preserves_offset_vs_civil_representation(#[case] raw: &str, #[case] is_timestamp: bool) -> Result<(), Failure> {
+#[case::with_offset("2026-06-01T14:30:00+02:00", Either::Left("2026-06-01T12:30:00Z"))]
+#[case::civil_no_offset("2026-06-01T14:30:00", Either::Right(civil::date(2026, 6, 1).at(14, 30, 0, 0)))]
+#[case::date_only("2026-06-01", Either::Right(civil::date(2026, 6, 1).at(0, 0, 0, 0)))]
+fn datetime_preserves_offset_vs_civil_representation(#[case] raw: &str, #[case] expected: Either<&str, civil::DateTime>) -> Result<(), Failure> {
     let tid = topic_uuid(0x8200);
-    let markup = format!(
-        r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Dates</Title><CreationDate>{raw}</CreationDate><CreationAuthor>a@b.c</CreationAuthor></Topic></Markup>"#
-    );
+    let markup =
+        format!(r#"<Markup><Topic Guid="{tid}" TopicType="Clash" TopicStatus="Open"><Title>Dates</Title><CreationDate>{raw}</CreationDate><CreationAuthor>a@b.c</CreationAuthor></Topic></Markup>"#);
     let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes())])?;
     let issues = read(Cursor::new(bytes))?;
     let date: DateTime = AsRef::<IndexMap<_, Topic>>::as_ref(&issues)[&tid].creation_date;
-    assert_eq!(date.is_left(), is_timestamp, "raw `{raw}` -> {date:?}");
+    assert_eq!(
+        date,
+        match expected {
+            Either::Left(instant) => timestamp(instant)?,
+            Either::Right(civil) => Either::Right(civil),
+        },
+        "raw `{raw}`"
+    );
     Ok(())
 }
 
@@ -396,37 +461,47 @@ fn camera_frame_roundtrips_within_machine_tolerance(
     #[strategy = -1000.0_f64..1000.0] x: f64,
     #[strategy = -1000.0_f64..1000.0] y: f64,
     #[strategy = -1000.0_f64..1000.0] z: f64,
-    #[strategy = -std::f64::consts::PI..std::f64::consts::PI] roll: f64,
+    #[strategy = -PI..PI] roll: f64,
     #[strategy = -1.4_f64..1.4] pitch: f64,
-    #[strategy = -std::f64::consts::PI..std::f64::consts::PI] yaw: f64,
+    #[strategy = -PI..PI] yaw: f64,
     #[strategy = 1.0_f64..170.0] fov: f64,
     #[strategy = 0.25_f64..4.0] aspect: f64,
     #[strategy = any::<bool>()] ortho: bool,
 ) {
     let placement = Isometry3::from_parts(Translation3::new(x, y, z), UnitQuaternion::from_euler_angles(roll, pitch, yaw));
     let projection = if ortho {
-        Projection::Orthogonal(PositiveLength::try_new(Length::new::<meter>(fov)).map_err(|e| TestCaseError::fail(e.to_string()))?)
+        Projection::Orthogonal(PositiveLength::try_new(Length::new::<meter>(fov)).map_err(|error| TestCaseError::fail(error.to_string()))?)
     } else {
-        Projection::Perspective(rasm_bcf::FieldOfView::try_new(uom::si::f64::Angle::new::<uom::si::angle::degree>(fov)).map_err(|e| TestCaseError::fail(e.to_string()))?)
+        Projection::Perspective(rasm_bcf::FieldOfView::try_new(uom::si::f64::Angle::new::<uom::si::angle::degree>(fov)).map_err(|error| TestCaseError::fail(error.to_string()))?)
     };
-    let camera = Camera { placement, projection, aspect_ratio: AspectRatio::try_new(aspect).map_err(|e| TestCaseError::fail(e.to_string()))? };
+    let camera = Camera { placement, projection, aspect_ratio: AspectRatio::try_new(aspect).map_err(|error| TestCaseError::fail(error.to_string()))? };
     let tid = topic_uuid(0xAA01);
     let vid = viewpoint_uuid(0xAA02);
-    let mut topic = sample_topic("Prop").map_err(|e| TestCaseError::fail(e.to_string()))?;
-    topic.viewpoints.insert(vid, Viewpoint { visualization: Some(Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() }), snapshot: None });
-    let issues = sample_issues(tid, topic).map_err(|e| TestCaseError::fail(e.to_string()))?;
-    let bytes1 = write(&issues, Cursor::new(Vec::new())).map_err(|e| TestCaseError::fail(e.to_string()))?.into_inner();
-    let pass1 = read(Cursor::new(&bytes1)).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
-    let bytes2 = write(&pass1, Cursor::new(Vec::new())).map_err(|e| TestCaseError::fail(e.to_string()))?.into_inner();
-    let pass2 = read(Cursor::new(&bytes2)).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
+    let mut topic = sample_topic("Prop").map_err(|error| TestCaseError::fail(error.to_string()))?;
+    topic.viewpoints.insert(
+        vid,
+        Viewpoint { visualization: Some(Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() }), snapshot: None },
+    );
+    let issues = sample_issues(tid, topic).map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let bytes1 = write(&issues, Cursor::new(Vec::new())).map_err(|error| TestCaseError::fail(error.to_string()))?.into_inner();
+    let pass1 = read(Cursor::new(&bytes1)).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
+    let bytes2 = write(&pass1, Cursor::new(Vec::new())).map_err(|error| TestCaseError::fail(error.to_string()))?.into_inner();
+    let pass2 = read(Cursor::new(&bytes2)).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let cam1 = AsRef::<IndexMap<_, Topic>>::as_ref(&pass1)[&tid].viewpoints[&vid].visualization.as_ref().ok_or_else(|| TestCaseError::fail("missing vis"))?.camera;
     let cam2 = AsRef::<IndexMap<_, Topic>>::as_ref(&pass2)[&tid].viewpoints[&vid].visualization.as_ref().ok_or_else(|| TestCaseError::fail("missing vis"))?.camera;
-    prop_assert!((cam1.placement.translation.vector - placement.translation.vector).norm() <= 1e-12);
-    prop_assert!((cam1.placement.rotation.transform_vector(&Vector3::z()) - placement.rotation.transform_vector(&Vector3::z())).norm() <= 1e-12);
-    prop_assert!((cam1.placement.rotation.transform_vector(&Vector3::y()) - placement.rotation.transform_vector(&Vector3::y())).norm() <= 1e-12);
-    prop_assert!((cam2.placement.translation.vector - cam1.placement.translation.vector).norm() <= 1e-12);
-    prop_assert!((cam2.placement.rotation.transform_vector(&Vector3::z()) - cam1.placement.rotation.transform_vector(&Vector3::z())).norm() <= 1e-12);
-    prop_assert!((cam2.placement.rotation.transform_vector(&Vector3::y()) - cam1.placement.rotation.transform_vector(&Vector3::y())).norm() <= 1e-12);
+    prop_assert_eq!(cam1.aspect_ratio, camera.aspect_ratio);
+    let projection_error = match (camera.projection, cam1.projection) {
+        (Projection::Orthogonal(expected), Projection::Orthogonal(actual)) => (expected.get::<meter>() - actual.get::<meter>()).abs(),
+        (Projection::Perspective(expected), Projection::Perspective(actual)) => (expected.into_inner().get::<uom::si::angle::degree>() - actual.into_inner().get::<uom::si::angle::degree>()).abs(),
+        _ => f64::INFINITY,
+    };
+    prop_assert!(projection_error <= 1.0e-12, "projection {:?} did not preserve {:?}", cam1.projection, camera.projection);
+    prop_assert!((cam1.placement.translation.vector - placement.translation.vector).norm() <= 1.0e-12);
+    prop_assert!((cam1.placement.rotation.transform_vector(&Vector3::z()) - placement.rotation.transform_vector(&Vector3::z())).norm() <= 1.0e-12);
+    prop_assert!((cam1.placement.rotation.transform_vector(&Vector3::y()) - placement.rotation.transform_vector(&Vector3::y())).norm() <= 1.0e-12);
+    prop_assert!((cam2.placement.translation.vector - cam1.placement.translation.vector).norm() <= 1.0e-12);
+    prop_assert!((cam2.placement.rotation.transform_vector(&Vector3::z()) - cam1.placement.rotation.transform_vector(&Vector3::z())).norm() <= 1.0e-12);
+    prop_assert!((cam2.placement.rotation.transform_vector(&Vector3::y()) - cam1.placement.rotation.transform_vector(&Vector3::y())).norm() <= 1.0e-12);
     prop_assert_eq!(cam2.aspect_ratio, cam1.aspect_ratio);
     prop_assert_eq!(cam2.projection, cam1.projection);
 }

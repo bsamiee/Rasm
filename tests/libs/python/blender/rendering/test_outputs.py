@@ -2,13 +2,13 @@
 
 from pathlib import Path
 
-from expression import Error, NOTHING, Some
+from expression import NOTHING, Option, Some
 from hypothesis import given, strategies
 import pytest
 
-from rasm_records import Fault, Reason
+from rasm.testing import refused, settled
+from rasm_records import Reason
 from rasm_rendering import Field, Fields, NumberField, NumberKey, Output, OutputName, stepped, TextField, TextKey
-from rasm_testing import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -50,11 +50,7 @@ _SAFE_CHARS = strategies.characters(min_codepoint=33, max_codepoint=126, blackli
 )
 def test_output_name_refuses_malformed_or_ambiguous_templates(template: str, expected_reason: Reason) -> None:
     """Templates with syntax errors, literal braces/NUL, unknown fields, conversions, bad widths, unseparated fields, or conflicting widths are refused."""
-    match OutputName.of(template):
-        case Error((Fault(reason=reason), *_)):
-            assert reason is expected_reason
-        case unexpected:
-            pytest.fail(f"expected {expected_reason} refusal for {template!r}, got {unexpected}")
+    assert refused(OutputName.of(template), expected_reason)[0].reason is expected_reason
 
 
 def test_output_name_exposes_parsed_fields_and_keys() -> None:
@@ -101,16 +97,17 @@ def test_frame_formatting_preserves_sign_and_minimum_digit_width(width: int, val
     assert settled(name.parse(rendered)) == fields
 
 
-def test_parse_requires_repeated_fields_to_agree() -> None:
-    """Templates naming a field twice accept matching occurrences and refuse mismatched ones."""
+def test_parse_accepts_matching_repeated_fields() -> None:
+    """Repeated text and number fields accept matching occurrences."""
     name = settled(OutputName.of("{scene}/{scene}_{frame:4}_{frame:4}"))
     assert settled(name.parse("Hall/Hall_0012_0012")) == Fields(texts={TextKey.SCENE: "Hall"}, numbers={NumberKey.FRAME: 12})
-    for mismatched in ("Hall/Lobby_0012_0012", "Hall/Hall_0012_0013"):
-        match name.parse(mismatched):
-            case Error((Fault(reason=Reason.OUTSIDE),)):
-                pass
-            case unexpected:
-                pytest.fail(f"expected OUTSIDE refusal for {mismatched!r}, got {unexpected}")
+
+
+@pytest.mark.parametrize("name", ["Hall/Lobby_0012_0012", "Hall/Hall_0012_0013"])
+def test_parse_refuses_mismatched_repeated_fields(name: str) -> None:
+    """Repeated text and number fields refuse disagreeing occurrences."""
+    template = settled(OutputName.of("{scene}/{scene}_{frame:4}_{frame:4}"))
+    (_,) = refused(template.parse(name), Reason.OUTSIDE)
 
 
 @pytest.mark.parametrize(
@@ -132,24 +129,16 @@ def test_parse_requires_repeated_fields_to_agree() -> None:
 def test_compose_refuses_invalid_field_values(template: str, fields: Fields) -> None:
     """Negative version/order, invalid enum/date spellings, template separators, slashes, and illegal filename characters are refused."""
     name = settled(OutputName.of(template))
-    match name.compose(fields):
-        case Error((Fault(reason=Reason.OUTSIDE), *_)):
-            pass
-        case unexpected:
-            pytest.fail(f"expected OUTSIDE refusal for {fields}, got {unexpected}")
+    assert refused(name.compose(fields), Reason.OUTSIDE)[0].reason is Reason.OUTSIDE
 
 
 def test_compose_accumulates_every_missing_field_and_supports_written_override() -> None:
     """Missing fields report all refusals in order, while `written` overrides individual fields."""
     name = settled(OutputName.of("{scene}_{layer}_{frame:4}"))
-    match name.compose(Fields()):
-        case Error(faults):
-            assert tuple(fault.subject for fault in faults) == ("{scene}", "{layer}", "{frame}")
-            assert all(fault.reason is Reason.OUTSIDE for fault in faults)
-        case unexpected:
-            pytest.fail(f"expected accumulated faults, got {unexpected}")
+    faults = refused(name.compose(Fields()), Reason.OUTSIDE)
+    assert tuple((fault.reason, fault.subject) for fault in faults) == tuple((Reason.OUTSIDE, subject) for subject in ("{scene}", "{layer}", "{frame}"))
 
-    def placeholder(part: Field) -> Some[str] | type(NOTHING):
+    def placeholder(part: Field) -> Option[str]:
         return Some("####") if isinstance(part, NumberField) else NOTHING
 
     fields = Fields(texts={TextKey.SCENE: "Main", TextKey.LAYER: "Hero"})
@@ -180,11 +169,7 @@ def test_path_refuses_traversal_outside_root(tmp_path: Path, template: str, fiel
     root = tmp_path / "renders"
     root.mkdir()
     name = settled(OutputName.of(template))
-    match name.path(root, fields, suffix=suffix):
-        case Error((Fault(reason=Reason.OUTSIDE),)):
-            pass
-        case unexpected:
-            pytest.fail(f"expected OUTSIDE traversal refusal, got {unexpected}")
+    (_,) = refused(name.path(root, fields, suffix=suffix), Reason.OUTSIDE)
 
 
 def test_path_refuses_symlink_escaping_root(tmp_path: Path) -> None:
@@ -196,11 +181,7 @@ def test_path_refuses_symlink_escaping_root(tmp_path: Path) -> None:
     (root / "escape").symlink_to(outside, target_is_directory=True)
     name = settled(OutputName.of("{scene}/{layer}"))
     fields = Fields(texts={TextKey.SCENE: "escape", TextKey.LAYER: "frame"})
-    match name.path(root, fields, suffix=".exr"):
-        case Error((Fault(reason=Reason.OUTSIDE),)):
-            pass
-        case unexpected:
-            pytest.fail(f"expected OUTSIDE symlink escape refusal, got {unexpected}")
+    (_,) = refused(name.path(root, fields, suffix=".exr"), Reason.OUTSIDE)
 
 
 # --- [VERSIONING_AND_STEPPING]
@@ -235,6 +216,6 @@ def test_next_version_scans_matching_files_and_strips_stem_suffixes(tmp_path: Pa
         ("plain_render.exr", 1, NOTHING),
     ],
 )
-def test_stepped_updates_matching_last_version_tokens_and_guards_floor(text: str, offset: int, expected: Some[str] | type(NOTHING)) -> None:
+def test_stepped_updates_matching_last_version_tokens_and_guards_floor(text: str, offset: int, expected: Option[str]) -> None:
     """`stepped` increments or decrements every token equal to the last version while preserving per-token padding and refusing negatives."""
     assert stepped(text, offset) == expected

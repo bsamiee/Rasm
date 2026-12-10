@@ -1,15 +1,14 @@
-import AppKit
-import CasePathsCore
-import Concurrency
-import Encoding
-import Files
-import Foundation
-import Logging
-import Processes
-import RPC
-import Subprocess
-import System
-import Telemetry
+internal import AppKit
+internal import CasePathsCore
+internal import Concurrency
+internal import Files
+internal import Foundation
+internal import Logging
+internal import Processes
+internal import RPC
+internal import Subprocess
+internal import System
+internal import Telemetry
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,7 +18,7 @@ private nonisolated struct CodexPackage: Decodable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-actor CodexClient: ProviderClient {
+actor CodexClient {
     typealias Connection = RPCConnection<CodexProtocol.Method, AccountError>
 
     // --- [STATE]
@@ -49,6 +48,17 @@ actor CodexClient: ProviderClient {
     private func identity(at home: URL) throws(AccountError) -> AccountIdentity {
         guard let identity = try CodexAuthFile.read(in: home)?.identity else { throw AccountError(subject: CodexAuthFile.file(in: home).lastPathComponent, reason: .signInRequired(.missing)) }
         return identity
+    }
+
+    nonisolated var driver: ProviderDriver {
+        ProviderDriver(
+            activeIdentity: { account in try await self.activeIdentity(active: account) },
+            activate: { account, outgoing, _ in try await self.activate(account, outgoing: outgoing) },
+            signIn: { target in .identity(try await self.signIn(target)) },
+            signOut: { account, isActive in try await self.signOut(account, isActive: isActive) },
+            deletePrivateStore: { id in try await self.deletePrivateStore(id: id) },
+            usage: .polling { account, isActive in try await self.prepareUsage(for: account, isActive: isActive) },
+        )
     }
 
     // --- [ACTIVE_ACCOUNT]
@@ -106,8 +116,9 @@ actor CodexClient: ProviderClient {
         }
         let identity = try identity(at: home)
         guard expected.map(identity.isSameAccount(as:)) ?? true else {
-            try await signOut(home: home)
-            throw AccountError(.openAI, .signInRequired(.otherAccount))
+            throw AccountError(.openAI, .signInRequired(.otherAccount)).releasing(
+                await Result { () async throws(AccountError) in try await signOut(home: home) }
+            )
         }
         return identity
     }
@@ -129,13 +140,22 @@ actor CodexClient: ProviderClient {
 
     // --- [USAGE]
 
-    func usage(for account: Account, isActive: Bool) async throws(AccountError) -> AccountUsage {
+    private func prepareUsage(for account: Account, isActive: Bool) async throws(AccountError) -> ProviderDriver.UsageRead {
         let home = home(for: account, isActive: isActive)
         let identity = try identity(at: home)
         guard identity.isSameAccount(as: account.identity) else { throw AccountError(.openAI, isActive ? .activeAccountChanged : .signInRequired(.otherAccount)) }
-        return try await connection(for: home)
-            .request(.accountRateLimitsRead, params: CodexProtocol.RateLimitsReadParams(excludeResetCreditDetails: true), returning: CodexProtocol.AccountRateLimits.self)
-            .usage(identity: identity, observedAt: Date())
+        let connection = try await connection(for: home)
+        return .request { () async throws(AccountError) in
+            let report = try await connection.request(
+                .accountRateLimitsRead,
+                params: CodexProtocol.RateLimitsReadParams(excludeResetCreditDetails: true),
+                returning: CodexProtocol.AccountRateLimits.self,
+            )
+            guard try CodexAuthFile.read(in: home)?.identity.map(identity.isSameAccount(as:)) == true else {
+                throw AccountError(.openAI, isActive ? .activeAccountChanged : .signInRequired(.otherAccount))
+            }
+            return try report.usage(identity: identity, observedAt: Date())
+        }
     }
 
     // --- [SERVERS]
@@ -155,7 +175,7 @@ actor CodexClient: ProviderClient {
             guard let package = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.desktopBundleIdentifier).flatMap(Bundle.init(url:))?.url(forResource: "codex-cli", withExtension: nil),
                 let manifest = try package.appending(path: "codex-package.json").contents()
             else { throw AccountError(subject: Provider.openAI.tool, reason: .notInstalled) }
-            executable = FilePath(package.appending(path: try JSONDecoder().decode(CodexPackage.self, from: manifest, subject: "codex-package.json").entrypoint).path(percentEncoded: false))
+            executable = package.appending(path: try JSONDecoder().decode(CodexPackage.self, from: manifest, subject: "codex-package.json").entrypoint).filePath
         } catch {
             throw AccountError(subject: Provider.openAI.tool, reason: .process(ProcessError(subject: "codex", error)))
         }
@@ -165,13 +185,13 @@ actor CodexClient: ProviderClient {
             executable: .path(executable),
             arguments: ["app-server"],
             environment: .custom(environment.filter { key, _ in !key.rawValue.hasPrefix("CODEX_") && !excluded.contains(key) }).updating([
-                "CODEX_HOME": FilePath(home.path(percentEncoded: false)).string
+                "CODEX_HOME": home.filePath.string
             ]
             ),
             platformOptions: .session(shutDownWithin: .seconds(2)),
         )
         let subject = "Codex app server"
-        let ready = AsyncStream<Result<Connection, AccountError>>.makeStream()
+        let ready = Deferred<Result<Connection, AccountError>>()
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in
             let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
             do {
@@ -195,38 +215,37 @@ actor CodexClient: ProviderClient {
                             AccountError(subject: subject, reason: failure.reason.is(\.cancelled) ? .cancelled : .rpc(failure))
                         },
                     ) { connection in
-                        ready.continuation.yield(
+                        ready.resolve(
                             await Result { () async throws(AccountError) in
                                 try await connection.request(.initialize, params: CodexProtocol.InitializeParams())
                                 try await connection.notify(.initialized)
                                 return connection
                             }
                         )
-                        ready.continuation.finish()
                         _ = await connection.waitUntilClosed()
                     }
                     try await execution.standardInputWriter.finish()
                     await standardError
                 }
                 .terminationStatus
+                ready.resolve(.failure(AccountError(.openAI, child: ProcessError(subject: invocation.executable.description, reason: .exit(status, standardError: "")))))
                 logger.log(
                     level: Task.isCancelled ? .info : .notice,
                     "codex app-server ended",
                     metadata: fields.merging(["status": "\(status, privacy: .public)", "stoppedByRelay": .stringConvertible(Task.isCancelled)]) { _, stated in stated },
                 )
             } catch {
-                ready.continuation.yield(.failure(AccountError(.openAI, child: ProcessError(subject: invocation.executable.description, error))))
-                ready.continuation.finish()
+                ready.resolve(.failure(AccountError(.openAI, child: ProcessError(subject: invocation.executable.description, error))))
             }
         }
-        switch await ready.stream.first(where: { _ in true }) ?? .failure(AccountError(subject: subject, reason: .cancelled)) {
-            case .success(let connection):
-                servers[home] = (connection, task, identity)
-                return connection
-            case .failure(let error):
-                task.cancel()
-                await task.value
-                throw error
+        do {
+            let connection = try await ready.wait().get()
+            servers[home] = (connection, task, identity)
+            return connection
+        } catch {
+            task.cancel()
+            await task.value
+            throw (error as? AccountError) ?? AccountError(subject: subject, reason: .cancelled)
         }
     }
 

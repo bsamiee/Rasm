@@ -53,10 +53,12 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
             new ModeValue.Packaged("env.hdr"),
         ];
 
-        foreach (ModeValue value in values) {
+        Assert.All(values, value => {
             string formatted = value.Formatted(Some(package)).ThrowIfFail();
             Assert.True(value.Holds(formatted, Some(package)));
-        }
+        });
+        Assert.Equal("10,20,30", new ModeValue.Colour(Color.FromArgb(200, 10, 20, 30)).Formatted(Some(package)).ThrowIfFail());
+        Assert.Equal(asset, new ModeValue.Packaged("env.hdr").Formatted(Some(package)).ThrowIfFail());
 
         Assert.False(new ModeValue.Flag(Value: true).Holds("maybe", Some(package)));
         Assert.False(new ModeValue.Whole(10).Holds("10.5", Some(package)));
@@ -67,9 +69,8 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
     // --- [MODE_TABLE_INI]
 
     [Fact]
-    public async Task ModeTableIniRoundTripsAndComputesOwnedSinceCoversAndHolds() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderPath package = FolderPath.Of(folder.FullName).ThrowIfFail();
+    public void ModeTableIniRoundTripsAndComputesOwnedSinceCoversAndHolds() {
+        FolderPath package = FolderPath.Of(Path.GetTempPath()).ThrowIfFail();
         Guid modeId = Guid.NewGuid();
         HashMap<ModeKey, ModeValue> declared = HashMap<ModeKey, ModeValue>(
             (ModeKey.s_englishName, new ModeValue.Text("Drafting")),

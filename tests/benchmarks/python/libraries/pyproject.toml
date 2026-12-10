@@ -1,0 +1,30 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "rasm-libraries-bench"
+version         = "0.1.0"
+requires-python = ">=3.15"
+
+dependencies = [
+    # --- [CORE]
+
+    "anyio",             # CLI invocation runs
+    "cyclopts",          # CLI command dispatch and parameter binding
+    "expression",        # Result and Option combinators
+    "fonttools",         # Procedural TrueType font generation for offline benchmarks
+    "msgspec",           # Frozen record serialization and schema validation
+    "opentelemetry-sdk", # In-memory tracer provider for correlated log records
+    "pydantic",          # TypeAdapter JSON schema comparison against msgspec
+    "pytest",            # Benchmark discovery, parametrization, and fixtures
+    "opentelemetry-api", # No-op and enabled span API
+    "opentelemetry-proto", # OTLP protobuf request round-trip
+    "opentelemetry-exporter-otlp-proto-common", # OTLP protobuf serialization
+    "pyicu",             # Unicode bidi runs
+    "python-bidi",       # Independent bidi layout
+    "rasm-cli",          # Settings, folder resolution, and invocation pipeline
+    "rasm-records",      # Keyed owner trees, record files, and BLAKE2b content hashes
+    "rasm-telemetry",    # Structured JSON log formatting and credential redaction
+    "rasm-testing[fonts,telemetry]", # Outcome, font, telemetry, and benchmark helpers
+    "rasm-typography",   # Outline geometry, OpenType rules, and HarfBuzz shaping
+    "uharfbuzz",          # Independent native shaping oracle
+]

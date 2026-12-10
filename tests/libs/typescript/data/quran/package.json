@@ -1,0 +1,17 @@
+{
+    "name": "@rasm/test-quran",
+    "private": true,
+    "description": "@rasm/quran suites for corpus decoding, divisions, text marks, tajweed edition integrity, and domain errors",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@quran.ws/tajwid-annotations": "catalog:",
+        "@quran.ws/text": "catalog:",
+        "@rasm/format": "workspace:*",
+        "@rasm/quran": "workspace:*",
+        "@rasm/search": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

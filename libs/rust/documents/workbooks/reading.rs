@@ -26,7 +26,7 @@ where
     H: AsRef<str> + Clone,
 {
     let moments = crate::cells(&range)
-        .filter(|&(_, _, cell)| matches!(cell, Data::DateTime(_)))
+        .filter(|&(_, _, cell)| matches!(cell, Data::DateTime(_) | Data::DateTimeIso(_) | Data::DurationIso(_)))
         .map(|(_, at, cell)| {
             value(at, cell).map(|moment| match moment {
                 Value::DateTime(datetime) => Some((at, Data::DateTimeIso(datetime.to_string()))),

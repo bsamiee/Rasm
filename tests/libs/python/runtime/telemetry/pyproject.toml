@@ -12,7 +12,7 @@ dependencies = [
     "msgspec",                                         # Decoding of each JSON line a handler writes
     "pytest",                                          # Fixtures, parameters, captured logs, and patched members
     "rasm-telemetry[configuration,otlp-http,process]", # Library under test with every extra its process scope and collector import
-    "rasm-testing[hosting]",                           # HTTP server a test hosts, its answers, and the requests it received
+    "rasm-testing[hosting,telemetry]",                 # HTTP server a test hosts, its answers, and the requests it received
 
     # --- [LOGGING]
 
@@ -25,5 +25,4 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-http",          # Compression values of the HTTP exporter
     "opentelemetry-proto",                             # Trace request a collector posts
     "opentelemetry-sdk",                               # Providers, processors, and in-memory span and log exporters
-    "opentelemetry-test-utils",                        # Resets of the provider globals
 ]

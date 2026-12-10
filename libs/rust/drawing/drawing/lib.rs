@@ -248,17 +248,25 @@ impl Shape for Region {
         match self.0.as_ref() {
             [Contour { path, outer: true, .. }] => {
                 let bounds = path.bounding_box();
-                let area = bounds.area();
-                let perimeter = bounds.perimeter(0.0);
-                let on_border = path.segments().all(|segment| match segment {
-                    PathSeg::Line(kurbo::Line { p0, p1 }) => [[bounds.x0; 2], [bounds.x1; 2]].contains(&[p0.x, p1.x]) || [[bounds.y0; 2], [bounds.y1; 2]].contains(&[p0.y, p1.y]),
-                    PathSeg::Quad(_) | PathSeg::Cubic(_) => false,
-                });
-                (area > 0.0
-                    && on_border
-                    && (path.area().abs() - area).abs() <= 4.0 * f64::EPSILON * area
-                    && (path.perimeter(0.0) - perimeter).abs() <= 4.0 * f64::EPSILON * perimeter)
-                    .then_some(bounds)
+                let sides = [
+                    Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y0),
+                    Rect::new(bounds.x1, bounds.y0, bounds.x1, bounds.y1),
+                    Rect::new(bounds.x0, bounds.y1, bounds.x1, bounds.y1),
+                    Rect::new(bounds.x0, bounds.y0, bounds.x0, bounds.y1),
+                ];
+                let direction = |p0: Point, p1: Point| {
+                    let span = Rect::from_points(p0, p1);
+                    sides.iter().zip([p1.x > p0.x, p1.y > p0.y, p1.x < p0.x, p1.y < p0.y]).find_map(|(side, forward)| side.contains_rect(span).then_some(forward))
+                };
+                let (_, corners) = path.segments().try_fold((None, 0_usize), |(winding, corners), segment| match segment {
+                    PathSeg::Line(kurbo::Line { p0, p1 }) if p0 == p1 => Some((winding, corners)),
+                    PathSeg::Line(kurbo::Line { p0, p1 }) => {
+                        let next = direction(p0, p1)?;
+                        winding.is_none_or(|held| held == next).then_some((Some(next), corners + usize::from(p0 == bounds.origin())))
+                    }
+                    PathSeg::Quad(_) | PathSeg::Cubic(_) => None,
+                })?;
+                (bounds.width() > 0.0 && bounds.height() > 0.0 && corners == 1).then_some(bounds)
             }
             [Contour { outer: false, .. }] | [] | [_, _, ..] => None,
         }

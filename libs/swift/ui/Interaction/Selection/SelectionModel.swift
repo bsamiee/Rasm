@@ -1,4 +1,4 @@
-import Observation
+internal import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,11 +36,9 @@ public final class SelectionModel<ID: Hashable & Sendable> {
         self.allowsEmptySelection = allowsEmptySelection
         let effectiveLimit = allowsMultipleSelection ? normalizedLimit : 1
         self.selectedIDs =
-            if let effectiveLimit, selectedIDs.count > effectiveLimit {
-                Set(selectedIDs.prefix(effectiveLimit))
-            } else {
-                selectedIDs
-            }
+            effectiveLimit.flatMap { limit in
+                limit < selectedIDs.count ? Set(selectedIDs.prefix(limit)) : nil
+            } ?? selectedIDs
         self.anchorID = self.selectedIDs.first
         self.focusID = self.selectedIDs.first
     }
@@ -60,9 +58,7 @@ public final class SelectionModel<ID: Hashable & Sendable> {
     }
 
     public func canSelect(_ id: ID) -> Bool {
-        if selectedIDs.contains(id) { return true }
-        guard let selectionLimit else { return true }
-        return selectedIDs.count < selectionLimit
+        selectedIDs.contains(id) || (selectionLimit.map { selectedIDs.count < $0 } ?? true)
     }
 
     // --- [MUTATIONS]
@@ -80,70 +76,41 @@ public final class SelectionModel<ID: Hashable & Sendable> {
 
         let shift = modifiers.contains(.shift)
         let command = modifiers.contains(.command)
-        switch (allowsMultipleSelection, shift, command) {
-            case (true, true, _):
-                if let anchor = anchorID ?? focusID,
-                    let anchorIndex = orderedIDs.firstIndex(of: anchor),
-                    let targetIndex = orderedIDs.firstIndex(of: id)
-                {
-                    applyRange(Self.orderedRange(from: anchorIndex, to: targetIndex, in: orderedIDs), preserving: command ? selectedIDs : [])
-                } else {
-                    selectedIDs = [id]
-                    anchorID = id
-                }
-            case (true, false, true) where selectedIDs.contains(id):
-                if allowsEmptySelection || selectedIDs.count > 1 {
-                    selectedIDs.remove(id)
-                }
-            case (true, false, true):
-                if canSelect(id) {
-                    selectedIDs.insert(id)
-                    anchorID = id
-                }
-            case (false, _, true) where selectedIDs == [id] && allowsEmptySelection:
-                selectedIDs.removeAll()
-            default:
-                selectedIDs = [id]
-                anchorID = id
-        }
+        let range: Set<ID>? =
+            switch (allowsMultipleSelection, shift, anchorID ?? focusID) {
+                case (true, true, let anchor?):
+                    rangeSelection(from: anchor, to: id, in: orderedIDs, preserving: command ? selectedIDs : [])
+                default: nil
+            }
+        (selectedIDs, anchorID) =
+            switch (allowsMultipleSelection, shift, command, range) {
+                case (true, true, _, let range?): (range, anchorID)
+                case (true, false, true, _) where selectedIDs.contains(id):
+                    (allowsEmptySelection || selectedIDs.count > 1 ? selectedIDs.subtracting([id]) : selectedIDs, anchorID)
+                case (true, false, true, _) where canSelect(id): (selectedIDs.union([id]), id)
+                case (true, false, true, _): (selectedIDs, anchorID)
+                case (false, _, true, _) where selectedIDs == [id] && allowsEmptySelection: ([], anchorID)
+                default: ([id], id)
+            }
         focusID = id
         return disposition
     }
 
     public func extendSelection(to id: ID, in orderedIDs: [ID]) {
-        guard allowsMultipleSelection else {
-            selectedIDs = [id]
-            anchorID = id
-            focusID = id
-            return
-        }
         let anchor = anchorID ?? focusID ?? id
-        guard let anchorIndex = orderedIDs.firstIndex(of: anchor),
-            let targetIndex = orderedIDs.firstIndex(of: id)
-        else {
-            selectedIDs = [id]
-            anchorID = id
-            focusID = id
-            return
-        }
-        applyRange(Self.orderedRange(from: anchorIndex, to: targetIndex, in: orderedIDs), preserving: [])
-        anchorID = anchor
+        let range = allowsMultipleSelection ? rangeSelection(from: anchor, to: id, in: orderedIDs, preserving: []) : nil
+        selectedIDs = range ?? [id]
+        anchorID = range == nil ? id : anchor
         focusID = id
     }
 
     public func replaceSelection(with ids: Set<ID>) {
-        let updated: Set<ID> =
-            if !allowsMultipleSelection {
-                Set(ids.prefix(1))
-            } else if let selectionLimit {
-                Set(ids.prefix(selectionLimit))
-            } else {
-                ids
-            }
-        selectedIDs = updated
-        if !allowsEmptySelection, selectedIDs.isEmpty, let fallback = focusID ?? anchorID {
-            selectedIDs = [fallback]
-        }
+        let limit = allowsMultipleSelection ? selectionLimit : 1
+        let updated = limit.map { Set(ids.prefix($0)) } ?? ids
+        selectedIDs =
+            !allowsEmptySelection && updated.isEmpty
+            ? (focusID ?? anchorID).map { Set([$0]) } ?? updated
+            : updated
         if let anchorID, !selectedIDs.contains(anchorID) {
             self.anchorID = selectedIDs.first
         }
@@ -173,19 +140,15 @@ public final class SelectionModel<ID: Hashable & Sendable> {
         }
     }
 
-    private static func orderedRange(from anchorIndex: Int, to targetIndex: Int, in orderedIDs: [ID]) -> [ID] {
-        anchorIndex <= targetIndex
+    private func rangeSelection(from anchor: ID, to target: ID, in orderedIDs: [ID], preserving existing: Set<ID>) -> Set<ID>? {
+        guard let anchorIndex = orderedIDs.firstIndex(of: anchor),
+            let targetIndex = orderedIDs.firstIndex(of: target)
+        else { return nil }
+        let range =
+            anchorIndex <= targetIndex
             ? Array(orderedIDs[anchorIndex...targetIndex])
             : Array(orderedIDs[targetIndex...anchorIndex].reversed())
-    }
-
-    private func applyRange(_ rangeIDs: [ID], preserving existing: Set<ID>) {
-        guard let selectionLimit else {
-            selectedIDs = existing.union(rangeIDs)
-            return
-        }
-        let remainingCapacity = max(0, selectionLimit - existing.count)
-        let additions = rangeIDs.filter { id in !existing.contains(id) }.prefix(remainingCapacity)
-        selectedIDs = existing.union(additions)
+        let remainingCapacity = selectionLimit.map { max(0, $0 - existing.count) } ?? range.count
+        return existing.union(range.lazy.filter { !existing.contains($0) }.prefix(remainingCapacity))
     }
 }

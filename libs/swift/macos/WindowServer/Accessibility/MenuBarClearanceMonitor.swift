@@ -3,6 +3,7 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import CoreFoundation
 public import CoreGraphics
+internal import Desktop
 internal import Foundation
 internal import Synchronization
 public import WindowLayout
@@ -48,6 +49,7 @@ public final class MenuBarClearanceMonitor<ClockType: Clock & Sendable>: Sendabl
     // --- [TYPES]
 
     package typealias Sampler = @Sendable (DisplayID, CGRect, Double, pid_t?) -> MenuBarClearance
+    package typealias TriggerStreamFactory = @Sendable () -> AsyncStream<Void>
 
     private struct MonitorState: Sendable {
         var latest: MenuBarClearance?
@@ -59,29 +61,42 @@ public final class MenuBarClearanceMonitor<ClockType: Clock & Sendable>: Sendabl
 
     private let sampler: Sampler
     private let clock: ClockType
-    private let pollInterval: Duration
+    private let debounceInterval: Duration
+    private let makeTriggers: TriggerStreamFactory
     private let state = Mutex(MonitorState())
 
     // --- [INITIALIZATION]
 
-    public convenience init(pollInterval: Duration = .milliseconds(500)) where ClockType == ContinuousClock {
-        self.init(sampler: Self.liveSampler(timeoutSeconds: 0.25), clock: ContinuousClock(), pollInterval: pollInterval)
+    public convenience init(
+        connection: ServerConnection,
+        catalog: WindowCatalog? = nil,
+        debounceInterval: Duration = .milliseconds(50),
+    ) where ClockType == ContinuousClock {
+        let resolvedCatalog = catalog ?? WindowCatalog(connection: connection)
+        self.init(
+            sampler: Self.liveSampler(catalog: resolvedCatalog, timeoutSeconds: 0.25),
+            clock: ContinuousClock(),
+            debounceInterval: debounceInterval,
+            triggers: Self.liveTriggers(connection: connection),
+        )
     }
 
     package init(
         sampler: @escaping Sampler,
         clock: ClockType,
-        pollInterval: Duration = .milliseconds(500),
+        debounceInterval: Duration = .milliseconds(50),
+        triggers: @escaping TriggerStreamFactory = { AsyncStream { continuation in continuation.finish() } },
     ) {
         self.sampler = sampler
         self.clock = clock
-        self.pollInterval = pollInterval
+        self.debounceInterval = debounceInterval
+        makeTriggers = triggers
     }
 
-    package static func liveSampler(timeoutSeconds: Float = 0.25) -> Sampler {
+    package static func liveSampler(catalog: WindowCatalog, timeoutSeconds: Float = 0.25) -> Sampler {
         { displayID, displayBounds, menuBarHeight, frontmostPID in
             let leftMax = frontmostPID.map { pid in rightmostAppMenuItemX(for: pid, displayBounds: displayBounds, timeoutSeconds: timeoutSeconds) } ?? displayBounds.minX
-            let rightMin = leftmostControlCenterItemX(displayBounds: displayBounds) ?? displayBounds.maxX
+            let rightMin = leftmostControlCenterItemX(displayBounds: displayBounds, catalog: catalog) ?? displayBounds.maxX
             return MenuBarClearance(
                 displayID: displayID,
                 menuBarHeight: menuBarHeight,
@@ -119,8 +134,9 @@ public final class MenuBarClearanceMonitor<ClockType: Clock & Sendable>: Sendabl
     public func updates(
         provider: @escaping @Sendable () -> (displayID: DisplayID, displayBounds: CGRect, menuBarHeight: Double, frontmostPID: pid_t?)?
     ) -> AsyncStream<MenuBarClearance> {
-        let interval = pollInterval
+        let interval = debounceInterval
         let clock = clock
+        let triggers = makeTriggers
         return AsyncStream { continuation in
             let token = state.withLock { current -> UInt in
                 let assigned = current.nextToken
@@ -131,7 +147,7 @@ public final class MenuBarClearanceMonitor<ClockType: Clock & Sendable>: Sendabl
                 return assigned
             }
             let task = Task { [weak self] in
-                for await _ in AsyncTimerSequence(interval: interval, clock: clock) {
+                for await _ in triggers().debounce(for: interval, clock: clock) {
                     guard !Task.isCancelled, let self else { break }
                     if let input = provider() {
                         _ = refresh(
@@ -153,6 +169,44 @@ public final class MenuBarClearanceMonitor<ClockType: Clock & Sendable>: Sendabl
 
     // --- [PRIVATE_HELPERS]
 
+    private static func liveTriggers(connection: ServerConnection) -> TriggerStreamFactory {
+        {
+            AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+                let task = Task {
+                    let displayStream: AsyncStream<Void> =
+                        (try? Display.changes()) ?? AsyncStream { streamContinuation in streamContinuation.finish() }
+                    let windowEvents = connection.notifications(
+                        for: [.windowMoved, .windowResized, .windowCreated, .windowDestroyed, .activeSpaceChanged]
+                    ).map { _ in () }
+                    for await _ in merge(workspaceActivationChanges(), displayStream, windowEvents) {
+                        guard !Task.isCancelled else { break }
+                        continuation.yield(())
+                    }
+                    continuation.finish()
+                }
+                continuation.onTermination = { @Sendable _ in
+                    task.cancel()
+                }
+            }
+        }
+    }
+
+    private static func workspaceActivationChanges() -> AsyncStream<Void> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let workspace = NSWorkspace.shared
+            let center = workspace.notificationCenter
+            let token = center.addObserver(
+                of: workspace,
+                for: NSWorkspace.DidActivateApplicationMessage.self,
+            ) { _ in
+                continuation.yield(())
+            }
+            continuation.onTermination = { @Sendable _ in
+                center.removeObserver(token)
+            }
+        }
+    }
+
     private static func rightmostAppMenuItemX(for pid: pid_t, displayBounds: CGRect, timeoutSeconds: Float) -> Double {
         let app = AXUIElementCreateApplication(pid)
         _ = app.setMessagingTimeout(timeoutSeconds)
@@ -162,26 +216,23 @@ public final class MenuBarClearanceMonitor<ClockType: Clock & Sendable>: Sendabl
         let children = (menuBar.rawAttribute(.children).value as? [AnyObject] ?? []).compactMap { candidate in
             AXUIElement.decode(candidate as CFTypeRef)
         }
-        let frames: [CGRect] = children.compactMap(\.frame)
-        return
-            frames
+        return children.lazy
+            .compactMap(\.frame)
             .filter { frame in displayBounds.intersects(frame) }
             .map { frame in Double(frame.maxX) }
             .max() ?? Double(displayBounds.minX)
     }
 
-    private static func leftmostControlCenterItemX(displayBounds: CGRect) -> Double? {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return windows.compactMap { entry -> Double? in
-            guard
-                let layer = entry[kCGWindowLayer as String] as? Int,
-                layer == 25,
-                let boundsDict = entry[kCGWindowBounds as String] as? [String: Any],
-                let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-                displayBounds.intersects(rect),
-                rect.width < displayBounds.width * 0.5
-            else { return nil }
-            return rect.minX
-        }.min()
+    private static func leftmostControlCenterItemX(displayBounds: CGRect, catalog: WindowCatalog) -> Double? {
+        let statusLevel = Int32(CGWindowLevelForKey(.statusWindow))
+        return catalog.allWindows(options: []).lazy
+            .filter { window in
+                window.level == statusLevel
+                    && window.alpha > 0
+                    && displayBounds.intersects(window.bounds)
+                    && window.bounds.width < displayBounds.width * 0.5
+            }
+            .map { window in Double(window.bounds.minX) }
+            .min()
     }
 }

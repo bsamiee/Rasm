@@ -48,7 +48,7 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
 
             internal static UnvalidatedTag Unvalidated(int raw) => UnvalidatedTag.Create(raw);
 
-            internal static Progress Whole => Progress.Create(1, 1);
+            internal static Seq<Progress> Whole => Seq(1, 2).Map(x => Progress.Create(x, 1));
 
             internal static Option<Progress> Checked(long value, long total) => Progress.Validate(value, total, out Progress? item) is null ? Optional(item) : None;
         }

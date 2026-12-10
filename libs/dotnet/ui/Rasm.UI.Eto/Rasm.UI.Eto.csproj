@@ -29,4 +29,8 @@
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <InternalsVisibleTo Include="Rasm.UI.Eto.Tests" />
+    </ItemGroup>
 </Project>

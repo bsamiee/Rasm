@@ -2,7 +2,6 @@ internal import Appearance
 public import CasePaths
 public import Foundation
 public import Interaction
-internal import Motion
 internal import Pointer
 public import SwiftUI
 
@@ -62,11 +61,6 @@ public struct ValueSlider: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.motionPolicy) private var motionPolicy
-    @State private var trackWidth: CGFloat = 200
-    @State private var activeHandle: RangeBoundHandle?
-    @State private var dragOriginRange: ClosedRange<Double>?
 
     public init(
         _ title: LocalizedStringResource,
@@ -104,18 +98,20 @@ public struct ValueSlider: View {
     // --- [BODY]
 
     public var body: some View {
-        switch mode {
-            case .single(let binding, let enabledBounds):
-                singleBody(binding: binding, enabledBounds: enabledBounds)
-            case .range(let binding):
-                rangeBody(binding: binding)
+        Group {
+            switch mode {
+                case .single(let binding, let enabledBounds):
+                    singleBody(binding: binding, enabledBounds: enabledBounds)
+                case .range(let binding):
+                    rangeBody(binding: binding)
+            }
         }
+        .trackFocusModality()
     }
 
     // --- [SINGLE_SLIDER]
 
     private func singleBody(binding: Binding<Double>, enabledBounds: ClosedRange<Double>?) -> some View {
-        let bounds = scale.boundedRange ?? 0...1
         let clampedBinding = Binding<Double>(
             get: { scale.clamp(binding.wrappedValue) },
             set: { updated in
@@ -146,7 +142,7 @@ public struct ValueSlider: View {
                 .frame(width: 84)
             }
 
-            if !ticks.isEmpty {
+            if let bounds = scale.boundedRange {
                 Slider(
                     value: clampedBinding,
                     in: bounds,
@@ -161,16 +157,6 @@ public struct ValueSlider: View {
                     onEditingChanged: { editing in onEditingChanged?(editing) },
                 )
                 .labelsHidden()
-            } else {
-                Slider(
-                    value: clampedBinding,
-                    in: bounds,
-                    neutralValue: scale.neutralDetent?.value,
-                    enabledBounds: enabledBounds,
-                    label: { Text(title) },
-                    onEditingChanged: { editing in onEditingChanged?(editing) },
-                )
-                .labelsHidden()
             }
         }
     }
@@ -178,142 +164,187 @@ public struct ValueSlider: View {
     // --- [RANGE_SLIDER]
 
     private func rangeBody(binding: Binding<ClosedRange<Double>>) -> some View {
-        let lowerFraction = scale.fraction(binding.wrappedValue.lowerBound) ?? 0
-        let upperFraction = scale.fraction(binding.wrappedValue.upperBound) ?? 1
-        let isRTL = layoutDirection == .rightToLeft
-        let visualStart = isRTL ? 1 - upperFraction : lowerFraction
-        let visualEnd = isRTL ? 1 - lowerFraction : upperFraction
-        let spanWidth = max(0, CGFloat(visualEnd - visualStart) * trackWidth)
-        let startX = CGFloat(visualStart) * trackWidth
-
-        return VStack(alignment: .leading, spacing: theme.spacing.xs) {
+        VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
                 Text(title)
                     .font(theme.typography.callout)
                     .foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
-
                 Spacer(minLength: theme.spacing.xs)
-
-                Text(verbatim: "\(binding.wrappedValue.lowerBound.formatted(format)) – \(binding.wrappedValue.upperBound.formatted(format))")
+                Text("\(Text(binding.wrappedValue.lowerBound, format: format)) – \(Text(binding.wrappedValue.upperBound, format: format))", bundle: .module)
                     .font(theme.typography.caption)
                     .monospacedDigit()
                     .foregroundStyle(theme.colors.secondary)
+                if let unit { unit.font(theme.typography.caption).foregroundStyle(theme.colors.secondary) }
             }
-
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(theme.colors.border)
-                    .frame(height: 4)
-
-                Capsule()
-                    .fill(isEnabled ? theme.colors.accent : theme.colors.disabled)
-                    .frame(width: spanWidth, height: 4)
-                    .offset(x: startX)
-
-                rangeThumb(handle: .lower, fraction: isRTL ? 1 - lowerFraction : lowerFraction, binding: binding)
-                rangeThumb(handle: .upper, fraction: isRTL ? 1 - upperFraction : upperFraction, binding: binding)
-            }
-            .frame(height: 24)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
-            } action: { width in
-                if width > 0 { trackWidth = width }
-            }
-            .pointerDrag(
-                Drag.Configuration(minimumDistance: 0, axisLock: .horizontal, cancelsOnEscape: true),
-                isEnabled: isEnabled,
-            ) { transition in
-                handleRangeDrag(transition: transition, binding: binding)
-            }
-            .motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: activeHandle)
+            TrackSlider(mode: .range(binding), scale: scale, track: Capsule().fill(theme.colors.border), format: format, unit: unit, onEditingChanged: onEditingChanged)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(title))
     }
+}
 
-    private func rangeThumb(
-        handle: RangeBoundHandle,
-        fraction: Double,
-        binding: Binding<ClosedRange<Double>>,
-    ) -> some View {
-        let (value, label): (Double, Text) =
-            switch handle {
-                case .lower: (binding.wrappedValue.lowerBound, Text("Lower bound", bundle: .module))
-                case .upper: (binding.wrappedValue.upperBound, Text("Upper bound", bundle: .module))
+struct SliderTrackGeometry {
+    let width: CGFloat
+    let thumbDiameter: CGFloat
+    let layoutDirection: LayoutDirection
+
+    var travel: CGFloat { max(0, width - thumbDiameter) }
+
+    func position(at fraction: Double) -> CGFloat {
+        let directed = layoutDirection == .rightToLeft ? 1 - fraction : fraction
+        return min(width, thumbDiameter) / 2 + CGFloat(directed) * travel
+    }
+
+    func fraction(at position: CGFloat) -> Double {
+        guard travel > 0 else { return 0 }
+        let directed = min(max(Double((position - thumbDiameter / 2) / travel), 0), 1)
+        return layoutDirection == .rightToLeft ? 1 - directed : directed
+    }
+}
+
+struct TrackSlider<Track: View>: View {
+    let mode: ValueSliderMode
+    let scale: NumericScale
+    var format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2))
+    var unit: Text?
+    var title: Text?
+    var onEditingChanged: (@MainActor (Bool) -> Void)?
+    let track: Track
+
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.layoutDirection) private var layoutDirection
+    @FocusState private var focusedHandle: RangeBoundHandle?
+    @State private var active: (handle: RangeBoundHandle, origin: ClosedRange<Double>)?
+
+    init(
+        mode: ValueSliderMode,
+        scale: NumericScale,
+        track: Track,
+        format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)),
+        unit: Text? = nil,
+        title: Text? = nil,
+        onEditingChanged: (@MainActor (Bool) -> Void)? = nil,
+    ) {
+        self.mode = mode
+        self.scale = scale
+        self.format = format
+        self.unit = unit
+        self.title = title
+        self.onEditingChanged = onEditingChanged
+        self.track = track
+    }
+
+    private var bounds: ClosedRange<Double> {
+        switch mode {
+            case .single(let value, _):
+                let clamped = scale.clamp(value.wrappedValue)
+                return clamped...clamped
+            case .range(let range): return range.wrappedValue
+        }
+    }
+
+    private var handles: [RangeBoundHandle] {
+        switch mode {
+            case .single: [.lower]
+            case .range: RangeBoundHandle.allCases
+        }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let geometry = SliderTrackGeometry(width: proxy.size.width, thumbDiameter: 16, layoutDirection: layoutDirection)
+            let lower = geometry.position(at: scale.fraction(bounds.lowerBound) ?? 0)
+            let upper = geometry.position(at: scale.fraction(bounds.upperBound) ?? 1)
+            ZStack {
+                track
+                    .frame(width: geometry.travel, height: 6)
+                if case .range = mode {
+                    Capsule()
+                        .fill(isEnabled ? theme.colors.accent : theme.colors.disabled)
+                        .frame(width: abs(upper - lower), height: 6)
+                        .position(x: (lower + upper) / 2, y: proxy.size.height / 2)
+                }
+                ForEach(handles, id: \.self) { handle in
+                    thumb(handle, diameter: geometry.thumbDiameter)
+                        .position(x: handle == .lower ? lower : upper, y: proxy.size.height / 2)
+                }
             }
-        let xPosition = CGFloat(min(max(fraction, 0), 1)) * max(1, trackWidth - 16) + 8
+            .contentShape(.rect)
+            .pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .horizontal, cancelsOnEscape: true), isEnabled: isEnabled) { transition in
+                handleDrag(transition, geometry: geometry)
+            }
+            .environment(\.layoutDirection, .leftToRight)
+        }
+        .frame(height: 24)
+    }
 
+    private func thumb(_ handle: RangeBoundHandle, diameter: CGFloat) -> some View {
+        let value = handle == .lower ? bounds.lowerBound : bounds.upperBound
+        let label = title ?? Text(handle == .lower ? "Lower bound" : "Upper bound", bundle: .module)
         return Circle()
             .fill(theme.colors.canvas)
-            .frame(width: 16, height: 16)
-            .hairlineBorder(
-                activeHandle == handle ? theme.colors.accent : theme.colors.border,
-                in: Circle(),
-                widthMultiplier: activeHandle == handle ? 2 : 1.5,
-            )
+            .frame(width: diameter, height: diameter)
+            .hairlineBorder(active?.handle == handle ? theme.colors.accent : theme.colors.border, in: Circle(), widthMultiplier: 1.5)
+            .focusVisibleRing(isFocused: focusedHandle == handle, in: Circle())
             .shadow(radius: 1.5)
-            .position(x: xPosition, y: 12)
             .focusable(isEnabled)
+            .focused($focusedHandle, equals: handle)
+            .focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
                 guard isEnabled else { return .ignored }
-                let multiplier = ScrubPrecision(modifiers: press.modifiers).multiplier
-                let sign = ValueScrubbingMath.directionalSign(axis: .horizontal, layoutDirection: layoutDirection)
-                let step = (press.key == .rightArrow ? 1.0 : -1.0) * sign
-                let next = scale.advance(value, steps: step, scaleMultiplier: multiplier)
-                binding.wrappedValue = RangeSliderMath.updatedRange(binding.wrappedValue, moving: handle, to: next, scale: scale)
+                guard let delta = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection) else { return .ignored }
+                change(handle, to: scale.advance(value, steps: delta.x))
                 return .handled
             }
             .accessibilityLabel(label)
-            .accessibilityValue(Text(value, format: format))
+            .accessibilityValue(unit.map { Text("\(Text(value, format: format)) \($0)") } ?? Text(value, format: format))
             .accessibilityAdjustableAction { direction in
                 guard isEnabled else { return }
-                let step: Double =
-                    switch direction {
-                        case .increment: 1
-                        case .decrement: -1
-                        @unknown default: 0
-                    }
-                if step != 0 {
-                    let next = scale.advance(value, steps: step)
-                    binding.wrappedValue = RangeSliderMath.updatedRange(binding.wrappedValue, moving: handle, to: next, scale: scale)
+                switch direction {
+                    case .increment: change(handle, to: scale.advance(value, steps: 1))
+                    case .decrement: change(handle, to: scale.advance(value, steps: -1))
+                    @unknown default: break
                 }
             }
     }
 
-    private func handleRangeDrag(transition: Drag.Transition, binding: Binding<ClosedRange<Double>>) {
-        guard trackWidth > 0 else { return }
-        switch (transition.phase, transition.sample) {
-            case (.active, let sample?):
-                let rawFraction = min(max(Double(sample.location.x / trackWidth), 0), 1)
-                let logicalFraction = layoutDirection == .rightToLeft ? 1 - rawFraction : rawFraction
-                let targetHandle: RangeBoundHandle =
-                    activeHandle
-                    ?? {
-                        let chosen = RangeSliderMath.nearestHandle(forFraction: logicalFraction, in: binding.wrappedValue, scale: scale)
-                        activeHandle = chosen
-                        dragOriginRange = binding.wrappedValue
-                        onEditingChanged?(true)
-                        return chosen
-                    }()
-                if let candidate = scale.value(atFraction: logicalFraction) {
-                    binding.wrappedValue = RangeSliderMath.updatedRange(binding.wrappedValue, moving: targetHandle, to: candidate, scale: scale)
-                }
-            case (.ended, _):
-                if activeHandle != nil {
-                    activeHandle = nil
-                    dragOriginRange = nil
-                    onEditingChanged?(false)
-                }
-            case (.cancelled, _):
-                if let origin = dragOriginRange.take() {
-                    binding.wrappedValue = origin
-                }
-                if activeHandle != nil {
-                    activeHandle = nil
-                    onEditingChanged?(false)
-                }
-            case (.idle, _), (.pending, _), (.active, nil):
-                break
+    private func change(_ handle: RangeBoundHandle, to candidate: Double) {
+        switch mode {
+            case .single(let value, let enabled):
+                let snapped = scale.snap(candidate)
+                value.wrappedValue = enabled.map { allowed in min(max(snapped, allowed.lowerBound), allowed.upperBound) } ?? snapped
+            case .range(let range):
+                range.wrappedValue = RangeSliderMath.updatedRange(range.wrappedValue, moving: handle, to: candidate, scale: scale)
         }
+    }
+
+    private func handleDrag(_ transition: Drag.Transition, geometry: SliderTrackGeometry) {
+        switch (transition.phase, transition.sample) {
+            case (.active, let sample?), (.ended, let sample?):
+                let fraction = geometry.fraction(at: sample.location.x)
+                guard geometry.travel > 0, let candidate = scale.value(atFraction: fraction) else { return }
+                let handle = active?.handle ?? (handles.count == 1 ? .lower : RangeSliderMath.nearestHandle(forFraction: fraction, in: bounds, scale: scale))
+                if active == nil {
+                    active = (handle, bounds)
+                    focusedHandle = handle
+                    onEditingChanged?(true)
+                }
+                change(handle, to: candidate)
+                if transition.phase == .ended, active.take() != nil { onEditingChanged?(false) }
+            case (.ended, nil):
+                if active.take() != nil { onEditingChanged?(false) }
+            case (.cancelled, _): cancel()
+            case (.idle, _), (.pending, _), (.active, nil): break
+        }
+    }
+
+    private func cancel() {
+        guard let origin = active.take()?.origin else { return }
+        switch mode {
+            case .single(let value, _): value.wrappedValue = origin.lowerBound
+            case .range(let value): value.wrappedValue = origin
+        }
+        onEditingChanged?(false)
     }
 }

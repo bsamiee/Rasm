@@ -6,7 +6,7 @@ Covers Blueprint script an editor runs as Kismet bytecode on the game thread, wh
 
 Breakpoints bind only where the Blueprint compiler wrote debug sites:
 - Compilers write `EX_Tracepoint` and `EX_WireTracepoint` around nodes only while `GIsEditor` holds and no commandlet runs
-- Commandlets (`-run=`) and `-game` raise no Blueprint stop and no error, so a Blueprint question runs in an editor, `-Cmd` ones included
+- Run Blueprint breakpoint reproductions in an editor, including `-Cmd` editors, rather than in commandlets (`-run=`) or `-game`
 - Sites and runtime errors call `FBlueprintCoreDelegates::ThrowScriptException`, which broadcasts `OnScriptException` on the game thread alone
 - Breakpoints set in the Blueprint editor persist per asset in `PerBlueprintSettings` of `EditorPerProjectUserSettings.ini`
 - Hits of those breakpoints hold the game thread in a loop ticking Slate alone, so remote execution and MCP answer nothing until a resume
@@ -29,6 +29,6 @@ Reproductions take these flags:
 ## [03]-[CHECKS]
 
 Compile and asset checks are commandlet runs of `SKILL.md`, `-run=CompileAllBlueprints` and `-run=DataValidation`:
-- `CompileAllBlueprints` exits with a count of fatal issues and failed loads, which wraps to 0 at 256, so its `Compiling Completed with` line decides
-- `DataValidation` exits 2 when validation could not run and 1 for invalid assets through logged errors, so its `Error` lines decide
+- `CompileAllBlueprints` returns a count of fatal issues and failed loads. Read its `Compiling Completed with` summary as exit status values truncate
+- `DataValidation` returns 2 if validation could not run. Read validation results, as its default result handler returns true for invalid assets too
 - `BlueprintTools.compile_blueprint(<blueprint>, <warnings_as_errors>)` of `editor_toolset.toolsets.blueprint` compiles one asset in a running editor

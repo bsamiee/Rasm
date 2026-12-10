@@ -21,6 +21,14 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./handle/interface-index": "./handle/interface-index.ts",
+        "./handle/notices": "./handle/notices.ts",
+        "./handlers/act": "./handlers/act.ts",
+        "./handlers/applications": "./handlers/applications.ts",
+        "./handlers/diagnostics": "./handlers/diagnostics.ts",
+        "./handlers/inspect": "./handlers/inspect.ts",
+        "./handlers/view": "./handlers/view.ts",
+        "./tools": "./tools.ts",
         "./errors": "./errors.ts",
         "./target": "./target.ts",
         "./toolkit": "./toolkit.ts",

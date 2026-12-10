@@ -88,26 +88,26 @@ public sealed class ChainTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, Sin
     [Fact]
     public Task InlinesSingleReaderMethodsAcrossEveryDocumentAndProject() {
         CSharpCodeFixTest<SingleReaderAnalyzer, SingleReaderCodeFix> test = new();
-        ProjectState[] states = [test.TestState, test.TestState.AdditionalProjects["Other"]];
-        foreach (ProjectState state in states) {
-            ProjectState fixedState = state == test.TestState ? test.FixedState : test.FixedState.AdditionalProjects[state.Name];
-            foreach (string name in new[] { "First", "Second" }) {
-                state.Sources.Add(($"/{state.Name}/{name}.cs", $$"""
-                    internal static class {{name}} {
-                        internal static int Value => Read(1);
+        Seq<(ProjectState Before, ProjectState After)> projects = [
+            (test.TestState, test.FixedState),
+            (test.TestState.AdditionalProjects["Other"], test.FixedState.AdditionalProjects["Other"]),
+        ];
+        projects.Bind(static pair => Seq("First", "Second").Map(name => (pair.Before, pair.After, Name: name))).Iter(static entry => {
+            entry.Before.Sources.Add(($"/{entry.Before.Name}/{entry.Name}.cs", $$"""
+                internal static class {{entry.Name}} {
+                    internal static int Value => Read(1);
 
-                        private static int {|RASM3001:Read|}(int read) => read;
-                    }
-                    """));
-                fixedState.Sources.Add(($"/{state.Name}/{name}.cs", $$"""
-                    internal static class {{name}} {
-                        internal static int Value => 1;
-                    }
-                    """));
-            }
-        }
-        test.NumberOfFixAllInDocumentIterations = states.Sum(static state => state.Sources.Count);
-        test.NumberOfFixAllInProjectIterations = states.Length;
+                    private static int {|RASM3001:Read|}(int read) => read;
+                }
+                """));
+            entry.After.Sources.Add(($"/{entry.Before.Name}/{entry.Name}.cs", $$"""
+                internal static class {{entry.Name}} {
+                    internal static int Value => 1;
+                }
+                """));
+        });
+        test.NumberOfFixAllInDocumentIterations = projects.Sum(static pair => pair.Before.Sources.Count);
+        test.NumberOfFixAllInProjectIterations = projects.Count;
         return test.RunAsync(TestContext.Current.CancellationToken);
     }
 }

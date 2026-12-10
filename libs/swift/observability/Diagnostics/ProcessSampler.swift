@@ -1,8 +1,9 @@
-import Files
+internal import Errors
+internal import Files
 package import Foundation
 package import Processes
-import Subprocess
-import System
+internal import Subprocess
+internal import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -18,15 +19,17 @@ package enum ProcessSampler: Sendable {
     ) throws(DiagnosticError) -> [URL] {
         let reports = directory ?? self.directory(for: process)
         let subject = reports.path(percentEncoded: false)
-        let written: [(report: URL, at: Date)] = try Result(catching: {
-            try reports.ifPresent {
-                try FileManager.default.contentsOfDirectory(at: reports, includingPropertiesForKeys: [.contentModificationDateKey]).compactMap { report in
-                    try report.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate.map { at in (report, at) }
-                }
-            } ?? []
-        })
-        .mapError { error in DiagnosticError(subject: subject, error) }
-        .get()
+        let written: [(report: URL, at: Date)]
+        do {
+            written =
+                try reports.ifPresent {
+                    try FileManager.default.contentsOfDirectory(at: reports, includingPropertiesForKeys: [.contentModificationDateKey]).compactMap { report in
+                        try report.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate.map { at in (report, at) }
+                    }
+                } ?? []
+        } catch {
+            throw DiagnosticError(subject: subject, error)
+        }
         return written.filter { sample in sample.at >= earliest }.sorted(using: KeyPathComparator(\.at, order: .reverse)).map(\.report)
     }
 
@@ -54,16 +57,16 @@ package enum ProcessSampler: Sendable {
         } catch {
             throw DiagnosticError(subject: process.rawValue, reason: .process(error))
         }
-        switch Result(catching: { () throws(Errno) -> ProcessInstance in try ProcessInstance(of: process.pid) }) {
-            case .success(let holder) where holder != process:
-                do {
-                    try FileManager.default.removeItem(at: report)
-                } catch {
-                    throw DiagnosticError(subject: report.path(percentEncoded: false), error)
-                }
-                throw DiagnosticError(subject: process.rawValue, reason: .system(.noSuchProcess))
-            case .success, .failure:
-                return report
+        do throws(Errno) {
+            guard try ProcessInstance(of: process.pid) != process else { return report }
+        } catch {
+            return report
         }
+        do {
+            try FileManager.default.removeItem(at: report)
+        } catch {
+            throw DiagnosticError(subject: report.path(percentEncoded: false), error)
+        }
+        throw DiagnosticError(subject: process.rawValue, reason: .system(.noSuchProcess))
     }
 }

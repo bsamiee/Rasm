@@ -14,13 +14,10 @@ Spindump reports of a blocked thread name its lock's owner for some primitives a
 |  [04]   | `std::shared_mutex`, `std::condition_variable`     | None, read the frames of every thread |
 |  [05]   | `dispatch_semaphore_t`, `std::atomic::wait`        | None, read the frames of every thread |
 
-- `Dispatch Thread Soft Limit Reached` in its output -> every worker thread blocks, so work queued behind them never starts
+- `Dispatch Thread Soft Limit Reached` in its output -> inspect blocked workers and work awaiting an available thread
 - `dispatch_sync` onto the queue running its caller traps in `__DISPATCH_WAIT_FOR_QUEUE__` with a `BUG IN CLIENT OF LIBDISPATCH` message
 
-Owner of a `std::mutex` at a stop, read from libc++'s `pthread_mutex_t` on macOS:
-1. `p/x *(unsigned long(*)[8])&<mutex>` prints the mutex as eight words
-2. Element `[3]` is the owner's thread ID, matched against `tid` in `thread list`
-3. `thread select` of that thread and `bt` show the lock it waits on, which closes the cycle
+At a stop, match owner thread IDs from spindump with `tid` in `thread list`. Use `thread select` and `bt` to follow wait dependencies until a cycle closes.
 
 ## [02]-[DISPATCH_QUEUES]
 
@@ -39,8 +36,7 @@ Blocks run from a queue show the worker that drains it, not the code that queued
 
 ## [03]-[ATTACHES]
 
-Attaches interrupt the main thread's blocking system call:
-- `read`, `poll`, `kevent`, and `usleep` on the main thread return `-1` with `errno` `EINTR`, and `sleep` returns early
-- `std::cin >>` fails and sets `failbit`, so a program reading standard input ends at the attach
-- Other threads' calls and `dispatch_semaphore_wait` continue
-- Programs ending at an attach take a launch under the debugger, or retry their call on `EINTR`
+Attaching can interrupt blocking system calls and change program behavior:
+- Blocking `read`, `poll`, `kevent`, or `usleep` calls can return `-1` with `errno` equal to `EINTR`
+- Formatted input can set a stream's error state when its underlying read fails
+- If failure occurs at attach alone, launch under the debugger. Handle interruption at the system-call boundary according to each call's contract

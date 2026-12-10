@@ -3,7 +3,6 @@ using System.Diagnostics;
 using CsCheck;
 using LanguageExt.ClassInstances;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using OpenTelemetry;
 using OpenTelemetry.Context.Propagation;
 using OpenTelemetry.Logs;
@@ -36,7 +35,7 @@ public sealed class OpenTelemetryTests {
     public void ProcessEnvironmentKeyNormalizesIdentifiersAndPreservesFastPath(string? program, string name, string expected) {
         string key = ProcessEnvironment.Key(Optional(program), name);
         Assert.Equal(expected, key);
-        if (program is null && string.Equals(name, expected, StringComparison.Ordinal)) Assert.Same(name, key);
+        Assert.Equal(program is null && string.Equals(name, expected, StringComparison.Ordinal), ReferenceEquals(name, key));
     }
 
     [Fact]
@@ -55,6 +54,7 @@ public sealed class OpenTelemetryTests {
         TextMapPropagator original = Propagators.DefaultTextMapPropagator;
         Baggage previousBaggage = Baggage.Current;
         Dictionary<string, string?> injected = [with(StringComparer.Ordinal)];
+        Seq<(string Key, string? Prior)> saved = [];
         try {
             Sdk.SetDefaultTextMapPropagator(new CompositeTextMapPropagator([new TraceContextPropagator(), new BaggagePropagator()]));
             using Activity active = new("parent");
@@ -67,8 +67,8 @@ public sealed class OpenTelemetryTests {
             Assert.True(injected.ContainsKey("PROBE_TRACEPARENT"));
             Assert.True(injected.ContainsKey("PROBE_BAGGAGE"));
 
-            foreach (KeyValuePair<string, string?> entry in injected)
-                Environment.SetEnvironmentVariable(entry.Key, entry.Value);
+            saved = toSeq(injected.Keys).Map(static key => (key, Environment.GetEnvironmentVariable(key))).Strict();
+            toSeq(injected).Iter(static entry => Environment.SetEnvironmentVariable(entry.Key, entry.Value));
             Baggage.Current = default;
 
             ActivityContext extracted = ProcessEnvironment.Extract(Some("probe"));
@@ -77,7 +77,7 @@ public sealed class OpenTelemetryTests {
             Assert.Equal(ActivityTraceFlags.Recorded, extracted.TraceFlags);
             Assert.Equal("studio", Baggage.Current.GetBaggage("tenant"));
         } finally {
-            foreach (string key in injected.Keys) Environment.SetEnvironmentVariable(key, value: null);
+            saved.Iter(static entry => Environment.SetEnvironmentVariable(entry.Key, entry.Prior));
             Baggage.Current = previousBaggage;
             Sdk.SetDefaultTextMapPropagator(original);
         }
@@ -100,37 +100,47 @@ public sealed class OpenTelemetryTests {
                     Some<Action<LoggerProviderBuilder>>(_ => logsWired++))),
                 ("metrics-only", new SignalExporter(None, Some<Action<MeterProviderBuilder>>(_ => metricsWired++), None)));
 
-            IConfiguration disabledConfig = BuildConfig([
+            IConfiguration disabledConfig = FoldersTests.Configuration([
                 ("OTEL_SDK_DISABLED", "true"),
                 ("OTEL_TRACES_EXPORTER", "probe"),
                 ("OTEL_PROPAGATORS", "tracecontext"),
             ]);
-            using (OpenTelemetrySdk disabledSdk = OpenTelemetrySdk.Create(sdk => sdk.UseConfiguredExporters(disabledConfig, exporters, _ => resourceConfigured++))) {
+            string sourceName = $"Rasm.Telemetry.Tests.Disabled.{Guid.NewGuid():N}";
+            using (OpenTelemetrySdk disabledSdk = OpenTelemetrySdk.Create(sdk => {
+                _ = sdk.WithTracing(tracing => tracing.AddSource(sourceName));
+                _ = sdk.UseConfiguredExporters(disabledConfig, exporters, _ => resourceConfigured++);
+            })) {
                 Assert.Equal(0, tracesWired);
                 Assert.Equal(0, resourceConfigured);
                 Assert.IsType<TraceContextPropagator>(Propagators.DefaultTextMapPropagator);
                 Assert.NotNull(disabledSdk.TracerProvider);
 
-                string sourceName = $"Rasm.Telemetry.Tests.Disabled.{Guid.NewGuid():N}";
                 using ActivitySource source = new(sourceName);
                 using Activity? sampled = source.StartActivity("suppressed");
-                Assert.Null(sampled);
+                Assert.NotNull(sampled);
+                Assert.False(sampled.Recorded);
+                Assert.False(sampled.IsAllDataRequested);
             }
 
-            IConfiguration partialConfig = BuildConfig([
+            IConfiguration partialConfig = FoldersTests.Configuration([
                 ("OTEL_SDK_DISABLED", "maybe"),
                 ("OTEL_PROPAGATORS", "baggage, bogus"),
                 ("OTEL_TRACES_EXPORTER", "probe, missing, none"),
                 ("OTEL_METRICS_EXPORTER", "none"),
                 ("OTEL_LOGS_EXPORTER", "metrics-only"),
             ]);
-            List<SettingRejection> captured = [];
+            Seq<SettingRejection> rejections = [];
             using (OpenTelemetrySdk partialSdk = OpenTelemetrySdk.Create(sdk => {
+                _ = sdk.WithTracing(tracing => tracing.AddSource(sourceName));
                 _ = sdk.UseConfiguredExporters(partialConfig, exporters, _ => resourceConfigured++);
-                foreach (ServiceDescriptor descriptor in sdk.Services)
-                    if (descriptor.ImplementationInstance is SettingRejection rejection) captured.Add(rejection);
+                rejections = toSeq(sdk.Services).Choose(static descriptor => descriptor.ImplementationInstance is SettingRejection rejection ? Some(rejection) : None).Strict();
             })) {
                 Assert.NotNull(partialSdk.TracerProvider);
+                using ActivitySource source = new(sourceName);
+                using Activity? recorded = source.StartActivity("exported");
+                Assert.NotNull(recorded);
+                Assert.True(recorded.Recorded);
+                Assert.True(recorded.IsAllDataRequested);
             }
 
             Assert.Equal(1, tracesWired);
@@ -139,7 +149,6 @@ public sealed class OpenTelemetryTests {
             Assert.Equal(1, resourceConfigured);
             Assert.IsType<BaggagePropagator>(Propagators.DefaultTextMapPropagator);
 
-            Seq<SettingRejection> rejections = toSeq(captured).Strict();
             Assert.Equal(
                 Set(("OTEL_SDK_DISABLED", "maybe"), ("OTEL_PROPAGATORS", "bogus"), ("OTEL_TRACES_EXPORTER", "missing"), ("OTEL_LOGS_EXPORTER", "metrics-only")),
                 toSet(rejections.Map(static r => (r.Setting, r.Value))));
@@ -147,9 +156,4 @@ public sealed class OpenTelemetryTests {
             Sdk.SetDefaultTextMapPropagator(original);
         }
     }
-
-    // --- [CONFIGURATION]
-
-    private static IConfiguration BuildConfig(Seq<(string Key, string? Value)> values) =>
-        new ConfigurationBuilder().AddInMemoryCollection(values.Map(static pair => new KeyValuePair<string, string?>(pair.Key, pair.Value))).Build();
 }

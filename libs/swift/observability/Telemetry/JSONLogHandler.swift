@@ -1,12 +1,12 @@
-import Encoding
-import Errors
+internal import Encoding
+internal import Errors
 package import Files
-import Foundation
+internal import Foundation
 package import Logging
 package import OTel
-import OTelSemanticConventions
-import Runtime
-import System
+internal import OTelSemanticConventions
+internal import Runtime
+internal import System
 package import os
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -119,14 +119,22 @@ package struct JSONLogHandler: LogHandler {
     // --- [RECORDS]
 
     package func log(event: LogEvent) {
+        let shouldUnified = unified.isEnabled(event.level.logType)
+        let shouldRecord = (level ?? filter.level(for: scope)) <= event.level
+        guard shouldUnified || shouldRecord else { return }
         let now = Date.now
         var attributes = [metadataProvider?.get() ?? [:], event.metadata ?? [:], event.attributes].reduce(into: metadata) { merged, next in merged.merge(next) { _, last in last } }
-        if unified.isEnabled(event.level.logType) {
-            let fields = Dictionary(grouping: attributes.sorted { first, second in first.key < second.key }) { field in LogPrivacy.of(field.value) == .public }
-                .mapValues { marked in marked.map { field in " \(field.key)=\(field.value)" }.joined() }
-            unified.write(event.level.logType, event.message.description, fields[true] ?? "", fields[false] ?? "")
+        if shouldUnified {
+            let fields = attributes.sorted { first, second in first.key < second.key }.reduce(into: (visible: "", masked: "")) { fields, field in
+                let text = " \(field.key)=\(field.value)"
+                switch LogPrivacy.of(field.value) {
+                    case .public: fields.visible += text
+                    case .private: fields.masked += text
+                }
+            }
+            unified.write(event.level.logType, event.message.description, fields.visible, fields.masked)
         }
-        guard (level ?? filter.level(for: scope)) <= event.level else { return }
+        guard shouldRecord else { return }
         let record = LogRecord(
             timestamp: now,
             severityText: event.level.severity.text,
@@ -148,7 +156,10 @@ package struct JSONLogHandler: LogHandler {
         let reported = file?.failure != nil
         do {
             let line = try JSONLines.encode(record, using: encoder)
-            if let file { try file.append(line, at: now) } else { try FileDescriptor.standardError.writeAll(line) }
+            switch file {
+                case let file?: try file.append(line, at: now)
+                case nil: try FileDescriptor.standardError.writeAll(line)
+            }
         } catch {
             guard !reported else { return }
             StreamLogHandler.standardError(label: scope).log(
@@ -185,6 +196,18 @@ extension Logging.Logger.Level {
 }
 
 extension LogEvent {
+    private func backtraceDescriptions() -> [String] {
+        do {
+            let backtrace = try Backtrace.capture(images: ImageMap.capture())
+            return backtrace.frames.map(\.description)
+                + (backtrace.images.map { images in
+                    images[RangeSet(backtrace.frames.compactMap { frame in images.indexOfImage(at: frame.adjustedProgramCounter) }, within: images)].map(\.description)
+                } ?? [])
+        } catch {
+            return ["Backtrace capture failed: \(error)"]
+        }
+    }
+
     var attributes: Logging.Logger.Metadata {
         let location: Logging.Logger.Metadata =
             level >= .warning
@@ -195,16 +218,7 @@ extension LogEvent {
         guard let error else { return location }
         let nodes = ErrorCauseWalker(error).nodes
         let causes = nodes.dropFirst().map { node in "Caused by \(node.bridged.domain) \(node.bridged.code): \(node.bridged.localizedDescription)" }
-        let stack: [String] =
-            switch level >= .error ? Result(catching: { try Backtrace.capture(images: ImageMap.capture()) }) : nil {
-                case .success(let backtrace):
-                    causes + backtrace.frames.map(\.description)
-                        + (backtrace.images.map { images in
-                            images[RangeSet(backtrace.frames.compactMap { frame in images.indexOfImage(at: frame.adjustedProgramCounter) }, within: images)].map(\.description)
-                        } ?? [])
-                case .failure(let failure): causes + ["Backtrace capture failed: \(failure)"]
-                case nil: causes
-            }
+        let stack = causes + (level >= .error ? backtraceDescriptions() : [])
         let exception: [String: Logging.Logger.MetadataValue?] = [
             OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [LogPrivacy.public]),
             OTelAttribute.exception.message: .attributed(

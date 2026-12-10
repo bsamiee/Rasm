@@ -64,12 +64,12 @@ internal static partial class Layouts {
         if (prior.Case is LayoutNode kept && kept.View.Equals(node) && kept.Cascade.Equals(cascade)) return kept;
         Cascade pushed = node.Sheet.Styles.IsEmpty ? cascade : cascade with { Sheet = cascade.Sheet.Combine(node.Sheet) };
         RoleStyle style = (node.Role | (node.States.IsEmpty ? None : Some(cascade.Enclosing.Role)))
-            .Map(role => pushed.Resolve(role, node.Role.IsNone || node.Painting.Inherits ? node.States.Union(cascade.Enclosing.States) : node.States))
+            .Map(role => pushed.Resolve(role, node.Role.IsNone || node.Inherits ? node.States.Union(cascade.Enclosing.States) : node.States))
             .IfNone(cascade.Enclosing);
         Cascade inner = pushed with {
             Sheet = node.Role.IsSome && !style.Cascaded.Within.IsEmpty ? pushed.Sheet.Combine(new StyleSheet(style.Cascaded.Within)) : pushed.Sheet,
             Enclosing = style,
-            Background = node.Role.IsSome && node.Painting.AcceptsBackground
+            Background = node.Role.IsSome && node.AcceptsBackground
                 ? style.Solid.Bind(value => cascade.Theme.Color(value, style)).Map(color => color.ToUnicolour().Blend(cascade.Background.ToUnicolour(), BlendMode.Normal).ToSKColorF()).IfNone(cascade.Background)
                 : cascade.Background,
         };

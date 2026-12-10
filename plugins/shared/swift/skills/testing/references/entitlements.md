@@ -23,9 +23,6 @@ Check TCC authorization synchronously without prompting during non-interactive v
 
 - Signed test hosts on macOS require consistent bundle identifiers and code signatures so TCC grants survive incremental rebuilds
 - `xcodebuild` starts `<Xcode>/…/MacOSX.platform/Developer/Library/Xcode/Agents/xctest` responsible for itself, so that binary holds the grants
-- `replayd` repeats its alert on captures bypassing the system picker every 30 days, and the alert takes focus from the run
-- Approvals sit per bundle id in `~/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist`
-- `kScreenCaptureApprovalLastAlerted` and `kScreenCapturePrivacyHintDate` at `4000-01-01` hold the alert off after `killall -HUP replayd`
 - Verify host signing requirements (`get-task-allow` in Debug, hardened runtime in Release) with `codesign -d --entitlements - <app>`
 
 ## [03]-[APPINTENTS_TESTING]

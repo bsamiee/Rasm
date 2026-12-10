@@ -13,13 +13,12 @@ use nalgebra::Point3;
 use proj::wkt::WktVersion;
 use proj::{Area, Proj, ProjBuilder, ProjCreateError, ProjError, Transform};
 use proj_sys::{PJ, PJ_CONTEXT, PJ_COORD, PJ_FACTORS, PROJ_ERR_OTHER};
-use projjson::common::{Code, CustomUnit, Id, Measure, PredefinedUnit, Unit, UnitType, ValueAndUnit};
+use projjson::common::{CustomUnit, Measure, PredefinedUnit, Unit, UnitType, ValueAndUnit};
 use projjson::crs::{self, GeodeticCrs, GeodeticCrsType};
 use projjson::cs::{Axis, AxisDirection, CoordinateSystem, CoordinateSystemSubtype};
 use projjson::datum::{DatumEnsemble, Ellipsoid, FlattenedEllipsoid, GeodeticDatum, Sphere, TwoAxisEllipsoid};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use serde_json::value::Serializer;
 use uom::si::angle::{degree, radian};
 use uom::si::f64::{Angle, Length, Ratio};
@@ -79,7 +78,7 @@ impl Crs {
             _ => (east.floor() + 180.0).rem_euclid(360.0).div_euclid(6.0).to_int_saturating::<u32>() + 1,
         };
         let code = match north {
-            _ if north > 84.0 => 32_661,
+            84.0.. => 32_661,
             ..-80.0 => 32_761,
             ..0.0 => 32_700_u32 + zone,
             _ => 32_600_u32 + zone,
@@ -145,6 +144,7 @@ impl Crs {
             id: None,
             ids: None,
         };
+        let projection = serde_path_to_error::serialize(&projected, Serializer).map_err(self.converted())?.to_string();
         let geographic = GeodeticCrs {
             r#type: Some(GeodeticCrsType::GeographicCrs),
             coordinate_system: Some(CoordinateSystem {
@@ -161,7 +161,7 @@ impl Crs {
         let geographic = serde_path_to_error::serialize(&geographic, Serializer).map_err(self.converted())?.to_string();
         let inverse = Proj::new_known_crs(self.as_ref(), &geographic, None).map_err(self.refused())?;
         let wgs84 = Proj::new_known_crs(self.as_ref(), Self::WGS84.as_ref(), None).map_err(self.refused())?;
-        let (crs, distortion, eccentricity_squared) = (self.clone(), Distortion::new(self)?, flattening * (2.0 - flattening));
+        let (crs, distortion, eccentricity_squared) = (self.clone(), Distortion::new(self, &projection)?, flattening * (2.0 - flattening));
         Ok((grid_unit, move |grid: Point3<f64>| {
             let (outside, point) = (|| SiteError::Domain { crs: crs.clone(), grid }, Point::new(grid.x, grid.y));
             let position = located(wgs84.convert(point).map_err(crs.failed())?).ok_or_else(outside)?;
@@ -169,13 +169,15 @@ impl Crs {
             let factors = distortion.at(geodetic).ok_or_else(outside)?;
             let sin = Angle::new::<degree>(geodetic.y()).get::<radian>().sin();
             let radius = major * (1.0 - eccentricity_squared).sqrt() / (eccentricity_squared * sin).mul_add(-sin, 1.0);
+            let raised = grid.z.mul_add(grid_unit.get::<meter>(), radius);
+            let elevation_scale = (raised.is_finite() && raised > 0.0).then_some(raised).map(|height| radius / height).filter(|scale| scale.is_finite() && *scale > 0.0).ok_or_else(outside)?;
             Ok(Factors {
                 position,
                 meridian_convergence: Angle::new::<radian>(factors.meridian_convergence),
                 meridional_scale: Ratio::new::<ratio>(factors.meridional_scale),
                 parallel_scale: Ratio::new::<ratio>(factors.parallel_scale),
                 areal_scale: Ratio::new::<ratio>(factors.areal_scale),
-                elevation_scale: Ratio::new::<ratio>(radius / grid.z.mul_add(grid_unit.get::<meter>(), radius)),
+                elevation_scale: Ratio::new::<ratio>(elevation_scale),
                 grid_unit,
             })
         }))
@@ -220,26 +222,25 @@ impl TryFrom<Cow<'static, str>> for Crs {
     type Error = SiteError;
 
     fn try_from(value: Cow<'static, str>) -> Result<Self, SiteError> {
-        #[derive(Deserialize)]
-        struct Identified {
-            id: Option<Id>,
-        }
-
         let crs = Self(value);
         let proj = crs.proj()?;
         proj.create_crs_to_crs_from_pj(&proj, None, None).map_err(crs.refused())?;
-        let described: Value = crs.projjson(&proj)?;
-        let Identified { id } = serde_path_to_error::deserialize(&described).map_err(crs.converted())?;
-        let identical = |code: &Self| *code != crs && code.proj().and_then(|registered| code.projjson::<Value>(&registered)).is_ok_and(|other| other == described);
-        Ok(id
-            .map(|Id { authority, code, .. }| {
-                let code = match code {
-                    Code::Integer(code) => code.to_string(),
-                    Code::String(code) => code,
-                };
-                Self(Cow::Owned(format!("{authority}:{code}")))
+        Ok(proj
+            .identifiers()
+            .map_err(crs.failed())?
+            .into_iter()
+            .find_map(|identifier| {
+                let code = identifier.to_string();
+                if code == crs.as_ref() {
+                    Some(Self(Cow::Owned(code)))
+                } else {
+                    proj.identify(Some(&identifier.auth_name))
+                        .ok()?
+                        .into_iter()
+                        .any(|(candidate, confidence)| confidence == 100 && candidate.identifiers().is_ok_and(|ids| ids.contains(&identifier)))
+                        .then_some(Self(Cow::Owned(code)))
+                }
             })
-            .filter(identical)
             .unwrap_or(crs))
     }
 }
@@ -291,13 +292,13 @@ struct Distortion {
 
 #[expect(unsafe_code, reason = "PROJ proj_factors uses proj-sys FFI until proj provides a safe wrapper")]
 impl Distortion {
-    fn new(crs: &Crs) -> Result<Self, SiteError> {
+    fn new(crs: &Crs, projection: &str) -> Result<Self, SiteError> {
         let refused = |message: String| crs.refused()(ProjCreateError::ProjError(message));
         let message = |context: *mut PJ_CONTEXT, errno: i32| {
             let text = unsafe { proj_sys::proj_context_errno_string(context, errno) };
             NonNull::new(text.cast_mut()).map_or_else(|| format!("PROJ error number {errno}"), |text| unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy().into_owned())
         };
-        let definition = CString::new(crs.as_ref()).map_err(|source| crs.refused()(ProjCreateError::ArgumentNulError(source)))?;
+        let definition = CString::new(projection).map_err(|source| crs.refused()(ProjCreateError::ArgumentNulError(source)))?;
         let context = NonNull::new(unsafe { proj_sys::proj_context_create() }).ok_or_else(|| refused(message(core::ptr::null_mut(), PROJ_ERR_OTHER.cast_signed())))?;
         NonNull::new(unsafe { proj_sys::proj_create(context.as_ptr(), definition.as_ptr()) }).map(|created| Self { context, crs: created }).ok_or_else(|| {
             let failure = refused(message(context.as_ptr(), unsafe { proj_sys::proj_context_errno(context.as_ptr()) }));
@@ -308,7 +309,10 @@ impl Distortion {
 
     fn at(&self, geodetic: Point<f64>) -> Option<PJ_FACTORS> {
         let [longitude, latitude] = [geodetic.x(), geodetic.y()].map(|degrees| Angle::new::<degree>(degrees).get::<radian>());
-        let factors = unsafe { proj_sys::proj_factors(self.crs.as_ptr(), PJ_COORD { v: [longitude, latitude, 0.0, 0.0] }) };
+        let factors = unsafe {
+            proj_sys::proj_errno_reset(self.crs.as_ptr());
+            proj_sys::proj_factors(self.crs.as_ptr(), PJ_COORD { v: [longitude, latitude, 0.0, 0.0] })
+        };
         (unsafe { proj_sys::proj_errno(self.crs.as_ptr()) } == 0).then_some(factors)
     }
 }

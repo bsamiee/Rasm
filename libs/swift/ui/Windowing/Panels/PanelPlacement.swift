@@ -115,12 +115,12 @@ public struct NotchGeometry: Equatable, Sendable {
 
         let leftEndX = leftArea.isEmpty ? screen.frame.midX : leftArea.maxX
         let rightStartX = rightArea.isEmpty ? screen.frame.midX : rightArea.minX
-        let rawNotchWidth = (!leftArea.isEmpty && !rightArea.isEmpty) ? max(0, rightStartX - leftEndX) : 0
+        let notchWidth = (!leftArea.isEmpty && !rightArea.isEmpty) ? max(0, rightStartX - leftEndX) : 0
 
         return Self(
             displayUUID: workArea?.uuid,
             screenFrame: screen.frame,
-            notchWidth: rawNotchWidth,
+            notchWidth: notchWidth,
             notchHeight: hardwareNotchHeight,
             menuBarHeight: derivedBarHeight,
             leftWingWidth: clearance?.leftEdgeWidth ?? leftArea.width,
@@ -141,7 +141,7 @@ public struct NotchGeometry: Equatable, Sendable {
             width: width,
             height: height,
         )
-        return PixelAlignedWindowLayout.alignRect(rect, backingScaleFactor: backingScaleFactor)
+        return rect.pixelAligned(scale: backingScaleFactor)
     }
 
     public func expandedFrame(bleed: CGFloat = 0, backingScaleFactor: CGFloat = Self.defaultBackingScale) -> CGRect {
@@ -151,7 +151,7 @@ public struct NotchGeometry: Equatable, Sendable {
             width: expandedSize.width,
             height: expandedSize.height + bleed,
         )
-        return PixelAlignedWindowLayout.alignRect(rect, backingScaleFactor: backingScaleFactor)
+        return rect.pixelAligned(scale: backingScaleFactor)
     }
 }
 
@@ -240,7 +240,7 @@ public enum PanelPlacementResolver {
         switch placement {
             case .frame(let rect):
                 let metrics = screenMetrics(for: targetScreen(for: rect, in: screens, fallback: referenceScreen))
-                return PixelAlignedWindowLayout.alignRect(rect, backingScaleFactor: metrics.scale)
+                return rect.pixelAligned(scale: metrics.scale)
 
             case .notch(let geometry, let bleed):
                 let screen = matchedScreen(uuid: geometry.displayUUID, displayID: nil, in: screens, fallback: referenceScreen)
@@ -282,7 +282,7 @@ public enum PanelPlacementResolver {
                     flipIfOverflow: flipIfOverflow,
                     visibleBounds: metrics.visibleFrame,
                 )
-                return PixelAlignedWindowLayout.alignRect(resolved, backingScaleFactor: metrics.scale)
+                return resolved.pixelAligned(scale: metrics.scale)
 
             case .screenEdge(let edge, let inset, let displayID):
                 let metrics = screenMetrics(for: matchedScreen(uuid: nil, displayID: displayID, in: screens, fallback: referenceScreen))
@@ -328,12 +328,10 @@ public enum PanelPlacementResolver {
         visibleBounds: CGRect,
     ) -> CGRect {
         let primary = edge.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
-        let chosen: CGRect =
-            if flipIfOverflow, edge.overflows(primary, beyond: visibleBounds) {
-                edge.opposite.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
-            } else {
-                primary
-            }
+        let chosen =
+            flipIfOverflow && edge.overflows(primary, beyond: visibleBounds)
+            ? edge.opposite.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
+            : primary
         return DisplayFrame.clampedRect(chosen, to: visibleBounds)
     }
 
@@ -352,7 +350,7 @@ public enum PanelPlacementResolver {
             .aligned(size: size, at: anchorPoint, alignment: alignment),
             in: visibleBounds,
         )
-        let raw =
+        let candidate =
             placement?.frame
             ?? DisplayFrame.clampedRect(
                 CGRect(
@@ -363,7 +361,7 @@ public enum PanelPlacementResolver {
                 ),
                 to: visibleBounds,
             )
-        return PixelAlignedWindowLayout.alignRect(raw, backingScaleFactor: scale)
+        return candidate.pixelAligned(scale: scale)
     }
 
     private static func targetScreen(for rect: CGRect, in screens: [NSScreen], fallback: NSScreen?) -> NSScreen? {
@@ -384,16 +382,36 @@ public enum PanelPlacementResolver {
         in screens: [NSScreen],
         fallback: NSScreen?,
     ) -> NSScreen? {
-        if let uuid,
-            let matched = screens.first(where: { screen in Desktop.Display.WorkArea(screen: screen)?.uuid == uuid })
-        {
-            return matched
+        let byUUID: NSScreen? = uuid.flatMap { target in
+            screens.first { screen in Desktop.Display.WorkArea(screen: screen)?.uuid == target }
         }
-        if let displayID,
-            let matched = screens.first(where: { screen in screen.cgDirectDisplayID == displayID })
-        {
-            return matched
+        let byDisplayID: NSScreen? = displayID.flatMap { target in
+            screens.first { screen in screen.cgDirectDisplayID == target }
         }
-        return fallback ?? NSScreen.main
+        return byUUID ?? byDisplayID ?? fallback
+            ?? NSScreen.main
+    }
+}
+
+extension CGFloat {
+    internal func pixelAligned(scale: CGFloat) -> CGFloat {
+        let resolvedScale = scale.isFinite && scale > 0 ? scale : 1
+        return (self * resolvedScale).rounded() / resolvedScale
+    }
+}
+
+extension CGPoint {
+    internal func pixelAligned(scale: CGFloat) -> CGPoint {
+        CGPoint(x: x.pixelAligned(scale: scale), y: y.pixelAligned(scale: scale))
+    }
+}
+
+extension CGRect {
+    internal func pixelAligned(scale: CGFloat) -> CGRect {
+        let alignedMinX = minX.pixelAligned(scale: scale)
+        let alignedMinY = minY.pixelAligned(scale: scale)
+        let alignedMaxX = maxX.pixelAligned(scale: scale)
+        let alignedMaxY = maxY.pixelAligned(scale: scale)
+        return CGRect(x: alignedMinX, y: alignedMinY, width: max(0, alignedMaxX - alignedMinX), height: max(0, alignedMaxY - alignedMinY))
     }
 }

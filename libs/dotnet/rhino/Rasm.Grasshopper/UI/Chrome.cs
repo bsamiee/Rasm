@@ -18,17 +18,15 @@ public static class Chrome {
 
     // --- [COMMANDS]
 
-    public static Command Run(Nomen nomen, Func<Canvas, IO<Unit>> run, Keys shortcut = Keys.None, Predicate<Canvas>? enabled = null) =>
-        fun((Canvas canvas) => canvas is not null && (enabled?.Invoke(canvas) ?? true)) switch {
+    public static Command Run(Nomen nomen, Func<Canvas, IO<Unit>> run, Keys shortcut = Keys.None, Func<Canvas, bool>? enabled = null) =>
+        fun((Canvas? canvas) => Optional(canvas).Filter(enabled ?? (static _ => true))) switch {
             var ready => new Command {
                 MenuText = nomen.Name,
                 ToolTip = nomen.Info,
                 Shortcut = shortcut,
                 DelegatedCommand = new RelayCommand<Canvas>(
-                    canvas => {
-                        if (ready(canvas)) Shown(nomen, run(canvas));
-                    },
-                    canvas => ready(canvas)),
+                    canvas => ready(canvas).Iter(held => Shown(nomen, run(held))),
+                    canvas => ready(canvas).IsSome),
             },
         };
 
@@ -53,93 +51,86 @@ public static class Chrome {
             unit,
             nomen.Name);
 
-    private static bool Allowed(Command command, FlexControl control) =>
-        Optional(command.DelegatedCommand).Match(Some: delegated => delegated.CanExecute(control), None: () => command.Enabled);
-
-    private static Unit Execute(Command command, FlexControl control) {
+    private static void Execute(Command command, FlexControl control) {
         command.CommandParameter = control;
-        if (Allowed(command, control)) command.Execute();
-        return unit;
+        if ((command.DelegatedCommand ?? command).CanExecute(control)) command.Execute();
     }
 
     private static bool Refreshed(CheckCommand toggle) =>
-        toggle.Tag is Preference<bool> state ? (toggle.Checked = Session.Run(state.Read, toggle.Checked)) : toggle.Checked;
+        toggle.Checked = toggle.Tag is Preference<bool> state ? Session.Run(state.Read, toggle.Checked) : toggle.Checked;
 
-    private static Unit Opened(Seq<Command> commands, bool open) =>
+    private static Unit Updated(Seq<Command> commands, Action<Command, RelayCommand<Canvas>> relayed) =>
         commands.Iter(command => {
             if (command is CheckCommand toggle) Refreshed(toggle);
-            else if (command.DelegatedCommand is RelayCommand<Canvas> relay && open) relay.UpdateCanExecute();
-            else if (command.DelegatedCommand is RelayCommand<Canvas>) command.Enabled = true;
+            else if (command.DelegatedCommand is RelayCommand<Canvas> relay) relayed(command, relay);
         });
 
     // --- [MENUS]
 
     public static IO<Unit> Editor(Func<Editor, IO<Unit>> attach) =>
-        from scope in envIO
-        from present in IO.lift(static () => Optional(Grasshopper2.UI.Editor.Instance))
-        from attached in present.Match(Some: attach, None: () => Built(scope, attach))
-        select attached;
+        IO.lift(static () => Optional(Grasshopper2.UI.Editor.Instance)).Bind(present => present.Match(Some: attach, None: () => Built(attach)));
 
-    private static IO<Unit> Built(EnvIO scope, Func<Editor, IO<Unit>> attach) =>
+    private static IO<Unit> Built(Func<Editor, IO<Unit>> attach) =>
+        from scope in envIO
         from waiting in use(() => EnvIO.New(token: scope.Token))
         from subscribed in IO.liftVAsync(() => ActiveCommands.Changed
-            .Attach(_ => IO.lift(static () => Optional(Grasshopper2.UI.Editor.Instance))
-                .Bind(built => built.Traverse(editor => IO.lift(waiting.Dispose) >> IO.liftVAsync(() => attach(editor).RunAsync(scope))).As())
-                .Map(unit)).RunAsync(waiting))
+            .Choose(static _ => Optional(Grasshopper2.UI.Editor.Instance))
+            .Attach(editor => IO.lift(waiting.Dispose) >> IO.liftVAsync(() => attach(editor).RunAsync(scope)))
+            .RunAsync(waiting))
         select subscribed;
 
     public static IO<Unit> Menu(Seq<Command> commands) =>
         unless(commands.IsEmpty, Editor(editor =>
             from host in IO.lift(() => (EditorMainMenu)editor.Menu)
-            from menu in use(IO.lift(() => {
+            from menu in use(() => {
                 SubMenuItem submenu = new() { Text = Session.PlugIn.Name };
                 commands.Iter(command => {
                     command.CommandParameter = editor.Canvas;
-                    submenu.Items.Add(command.CreateMenuItem());
+                    submenu.Items.Add(command);
                 });
                 host.Items.Insert(host.Items.IndexOf(host.Help), submenu);
                 return submenu;
-            }), attached => IO.lift(() => ignore(host.Items.Remove(attached))))
-            from opening in Subscriptions.Inline<EventArgs>(h => menu.Opening += h, h => menu.Opening -= h).Attach(_ => IO.lift(() => Opened(commands, open: true)))
-            from closing in Subscriptions.Inline<EventArgs>(h => menu.Closing += h, h => menu.Closing -= h).Attach(_ => IO.lift(() => Opened(commands, open: false)))
-            from closed in IO.lift(() => Opened(commands, open: false))
+            }, attached => host.Items.Remove(attached))
+            let closed = IO.lift(() => Updated(commands, static (command, _) => command.Enabled = true))
+            from opening in Subscriptions.Inline<EventArgs>(h => menu.Opening += h, h => menu.Opening -= h).Attach(_ => IO.lift(() => Updated(commands, static (_, relay) => relay.UpdateCanExecute())))
+            from closing in Subscriptions.Inline<EventArgs>(h => menu.Closing += h, h => menu.Closing -= h).Attach(_ => closed)
+            from settled in closed
             select unit)).As();
 
     public static IO<Unit> Context(Canvas canvas, Pick kind, Func<SelectionResult, Seq<Command>> rows) =>
-        Subscriptions.Inline<PopulateContextMenuEventArgs>(h => canvas.PopulateContextMenu += h, h => canvas.PopulateContextMenu -= h).Attach(args => IO.lift(() => {
-            SelectionResult pick = canvas.ResolvePick(canvas.Map(args.MouseEvent.Location, CoordinateSystem.Control, CoordinateSystem.Content), includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true);
-            Seq<Command> commands = pick.Kind == kind && !(canvas.AllowedActions.AllowObjectMenu && Optional(canvas.Document).Exists(document => document.Objects.Find(pick.ObjectUnderPick) is not null))
-                ? rows(pick)
-                : Seq<Command>();
-            commands.Head.Iter(_ => args.Menu.AddSeparator());
-            Opened(commands, open: true);
-            commands.Iter(command => {
-                command.CommandParameter = canvas;
-                args.Menu.Items.Add(command.CreateMenuItem());
-            });
-        }));
+        Subscriptions.Inline<PopulateContextMenuEventArgs>(h => canvas.PopulateContextMenu += h, h => canvas.PopulateContextMenu -= h).Attach(args => IO.lift(() => (
+            from document in Optional(canvas.Document)
+            let pick = canvas.ResolvePick(canvas.Map(args.MouseEvent.Location, CoordinateSystem.Control, CoordinateSystem.Content), includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true)
+            where pick.Kind == kind && (!canvas.AllowedActions.AllowObjectMenu || document.Objects.Find(pick.ObjectUnderPick) is null)
+            let commands = rows(pick)
+            where !commands.IsEmpty
+            select commands).Iter(commands => {
+                args.Menu.AddSeparator();
+                Updated(commands, static (_, relay) => relay.UpdateCanExecute());
+                commands.Iter(command => {
+                    command.CommandParameter = canvas;
+                    args.Menu.Items.Add(command);
+                });
+            })));
 
     public static IO<Unit> Floating(FlexControl control, FloatingPosition position, Seq<Command> commands) =>
-        commands.TraverseM(command => use(IO.lift(() => {
+        commands.TraverseM(command => use(() => {
             Memo<Color> rest = memo(() => control.FloatingButtons[command.MenuText].Colour);
-            control.FloatingButtons.Add(position, command.MenuText, command.ToolTip, click: (button, _) => Clicked(button));
-            _ = rest.Value;
-            Shaded(control.FloatingButtons[command.MenuText]);
+            control.FloatingButtons.Add(position, command.MenuText, command.ToolTip, click: (button, _) => {
+                Execute(command, control);
+                Shaded(button, rest.Value);
+                return Response.Handled;
+            });
+            Shaded(control.FloatingButtons[command.MenuText], rest.Value);
             return command.MenuText;
 
-            Unit Shaded(FloatingButton button) => Optional(command as CheckCommand).Iter(toggle => button.ModifyColour(Refreshed(toggle) ? SystemColors.Highlight : rest.Value));
-
-            Response Clicked(FloatingButton button) {
-                Execute(command, control);
-                Shaded(button);
-                return Response.Handled;
-            }
-        }), name => IO.lift(() => control.FloatingButtons.Close(name)))).As().Map(unit);
+            Unit Shaded(FloatingButton button, Color colour) => Optional(command as CheckCommand).Iter(toggle => button.ModifyColour(Refreshed(toggle) ? SystemColors.Highlight : colour));
+        }, name => control.FloatingButtons.Close(name))).As().Map(unit);
 
     public static IO<Unit> Shortcuts(Canvas canvas, Seq<Command> commands) =>
-        Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args => IO.lift(() =>
-            commands.Find(command => !args.Handled && command.Shortcut is not Keys.None && command.Shortcut == args.KeyData && Allowed(command, canvas)).Iter(command => {
+        Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyDown += h, h => canvas.KeyDown -= h).Attach(args => when(args is { Handled: false, KeyData: not Keys.None }, IO.lift(() =>
+            commands.Find(command => command.Shortcut == args.KeyData && (command.DelegatedCommand ?? command).CanExecute(canvas)).Iter(command => {
                 Execute(command, canvas);
                 args.Handled = true;
-            })));
+            }))).As());
 }

@@ -82,7 +82,7 @@ Select callable parameter types by ownership and inlining need:
 - Bind stateless functions and members without pointer storage via `std::bind_front<fn>`, `std::not_fn<pred>()`, and `std::cw<&Stage::eval>`
 - Collapse `&`, `const&`, `&&`, and `const&&` accessors into one explicit-object member (`this auto&& self`) using `std::forward_like`
 - Pass small trivial receivers by value (`this Vec3 self`) and write mixins with `this const auto& self` in place of CRTP
-- Place `[[clang::lifetimebound]]` on explicit `this` parameters or borrowed reference parameters to reject dangling views at compile time
+- Place `[[clang::lifetimebound]]` on explicit `this` or reference parameters so Clang's lifetime diagnostics can report dangling views
 - Annotate functions storing a borrowed reference into an output or member with `[[clang::lifetime_capture_by(out)]]`
 - Mark real-time DSP and lock-free callbacks `noexcept [[clang::nonblocking]]` or `noexcept [[clang::nonallocating]]`
 - Pass mutable state in and return its successor in place of `mutable` lambdas and non-`constexpr` static locals
@@ -98,22 +98,27 @@ Declared types hold an invariant a constructor enforces, name a case consumers v
 - Define operations as hidden friends or free function objects in the owning namespace so ADL resolves them without polluting unrelated types
 - Collapse classes differing by a predicate or state into one template, kinds with data into `std::variant`, kinds with rows into an annotated enum
 
-Enforce value refinements once at construction through a reusable `Refined` template checking compile-time literals via `pre` and runtime input via `refine`:
+Enforce value refinements at construction through a reusable `Refined` template rejecting invalid literals during constant evaluation and filtering runtime input:
 
 ```cpp
-template <typename Value, auto Holds>
+template <std::copyable Value, auto Holds>
+    requires std::predicate<decltype(Holds), const Value&>
 class Refined {
 public:
-    consteval Refined(Value raw) pre(Holds(raw))
-        : value_{raw} {}
+    consteval Refined(Value raw)
+        : value_{(Holds(std::as_const(raw)) ? void() : std::abort(), std::move(raw))} {}
 
-    static constexpr auto refine = std::views::filter(Holds) | std::views::transform([](auto raw) static { return Refined{std::in_place, raw}; });
+    Refined(const Refined&) = default;
+    Refined& operator=(const Refined&) = default;
 
-    constexpr auto value(this auto&& self [[clang::lifetimebound]]) noexcept -> auto&& { return std::forward_like<decltype(self)>(self.value_); }
+    static constexpr auto refine = std::views::filter([](const Value& raw) static { return Holds(raw); }) |
+                                   std::views::transform([](std::same_as<Value> auto raw) static { return Refined{std::in_place, std::move(raw)}; });
+
+    constexpr auto value() const -> Value { return value_; }
 
 private:
-    constexpr Refined(std::in_place_t, Value raw) noexcept
-        : value_{raw} {}
+    constexpr Refined(std::in_place_t, Value raw)
+        : value_{std::move(raw)} {}
 
     Value value_;
 };
@@ -128,11 +133,11 @@ inline constexpr auto over = [](auto member, auto step) static {
 };
 ```
 
-`Sample_rate rate = 48'000U;` validates while compiling, `inputs | Sample_rate::refine` keeps each valid input, and `std::optional{raw} | Sample_rate::refine` holds at most one. `over(&Pass_node::viewport, over(&Viewport::scale, step))` returns a record with one nested field replaced, inside `std::views::transform` or alone.
+`Sample_rate rate = 48'000U;` rejects invalid literals even when contract checks are ignored, as `std::abort()` cannot run during constant evaluation. Copy-only operations and access by value preserve refinement for value-semantic inputs. `inputs | Sample_rate::refine` keeps each valid input, and `std::optional{raw} | Sample_rate::refine` holds at most one. `over(&Pass_node::viewport, over(&Viewport::scale, step))` returns a record with one nested field replaced, inside `std::views::transform` or alone.
 
 ### [02.1]-[VISITATION_AND_BRANCHING]
 
-Fold closed sums through member `visit<Result>` over `Overloaded` arms that each name an alternative, so adding one fails to compile at every consumer until handled:
+Fold closed sums through member `visit<Result>` over `Overloaded` arms naming each alternative, with no implicit conversions or catch-all hiding new cases:
 - Compose predicates as values (`every = [](auto... tests) static { return [=](const auto& item) { return (std::invoke(tests, item) && ...); }; }`)
 - Keep each enumeration row as an annotation on its enumerator, which reflection turns into one table indexed by underlying value
 - Store mappings on other static keys in `constexpr std::array<Row, N>` searched via `std::ranges::find(rows, key, &Row::key)`
@@ -152,20 +157,21 @@ Every resource has one deterministic RAII owner and zero manual `new` or `delete
 |  [05]   | C out-parameter acquisition     | `std::out_ptr(owner)` or `std::inout_ptr(owner)`               |
 |  [06]   | Versioned immutable snapshot    | `immer::vector`, `immer::map`, `immer::box`, `immer::atom`     |
 
-- Mark internal register-sized RAII handles `[[clang::trivial_abi]]` so moves and returns pass in CPU registers
-- Name a release function as the deleter type, which keeps `std::unique_ptr` pointer-sized and runs on non-null handles alone
+- Mark internal register-sized RAII handles `[[clang::trivial_abi]]` when their lifetime permits a trivial calling convention
+- Use stateless deleters for pointer-sized implementations of `std::unique_ptr`, which invokes its deleter only for non-null handles
 - Delete move assignment on pinned resources (`auto operator=(Pinned&&) -> Pinned& = delete;`), which suppresses every copy and move
 - Pass `try_emplace` an argument with a conversion operator running the construction, so maps build expensive values on insertion alone
 
 ```cpp
-using Unique_file = std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>>;
+using Unique_file = std::unique_ptr<std::FILE, decltype([](std::FILE* stream) static noexcept { std::fclose(stream); })>;
 
 auto write_staged(std::span<const std::byte> data, const std::filesystem::path& staged, const std::filesystem::path& target)
     -> std::expected<void, std::error_code> {
     const auto proven = [](bool holds) static { return require(holds, std::error_code{errno, std::generic_category()}); };
-    auto discard = boost::scope::make_scope_exit([&] { std::remove(staged.c_str()); });
-    auto file = Unique_file{std::fopen(staged.c_str(), "wb")};
-    return proven(file != nullptr)
+    auto file = Unique_file{std::fopen(staged.c_str(), "wbx")};
+    const auto opened = proven(file != nullptr);
+    auto discard = boost::scope::make_scope_exit([&] { std::remove(staged.c_str()); }, opened.has_value());
+    return opened
         .and_then([&] { return proven(std::fwrite(data.data(), 1UZ, data.size(), file.get()) == data.size()); })
         .and_then([&] { return proven(std::fclose(file.release()) == 0); })
         .and_then([&] { return proven(std::rename(staged.c_str(), target.c_str()) == 0); })
@@ -173,7 +179,7 @@ auto write_staged(std::span<const std::byte> data, const std::filesystem::path& 
 }
 ```
 
-`require` lifts each C status into `std::expected` before a later call replaces `errno`, and any refusal leaves the guard active.
+`write_staged` uses POSIX file semantics and exclusive creation, so rollback removes a file acquired by the operation alone. `require` records each C status and `errno` before the next call.
 
 ## [03]-[PIPELINES]
 
@@ -189,10 +195,10 @@ Each traversal names its intent through a range algorithm, view adaptor, `flux` 
 |  [06]   | Filter after a costly map           | `views::cache_latest` ahead of `views::filter`                              |
 |  [07]   | Collect into container              | `std::ranges::to<std::vector>()` or `append_range`                          |
 
-- Pass range views by value or forwarding reference (`auto&&`), as `filter`, `drop_while`, and `chunk_by` cache `begin()` and refuse `const` iteration
+- Pass range views by value or forwarding reference (`auto&&`), as views caching `begin()` can refuse `const` iteration
 - Project prvalue views with a by-value lambda (`[](const auto& item) { return item.cost; }`) in place of `&Item::cost`, which dangles
-- Finish `flux` pipelines in an internal fold (`fold`, `sum`, `for_each`), which runs each `map` once, as `to` over a multipass pipeline repeats it
-- Fold trees through recursive explicit-object lambdas (`this const auto& self`), and reach fixed points by searching `flux::unfold`
+- Finish `flux` pipelines in an internal fold (`fold`, `sum`, `for_each`) when multipass container construction can repeat a costly map
+- Fold trees through recursive explicit-object lambdas (`this const auto& self`), and search bounded prefixes of `flux::unfold` for fixed points
 
 ```cpp
 struct Leaf_segment {
@@ -217,9 +223,11 @@ inline constexpr auto critical_path_ms = [](this const auto& self, const Stage_n
     });
 };
 
-inline constexpr auto converge = [](auto step, auto done, auto seed) static {
-    auto states = flux::unfold(step, std::move(seed));
-    return states[states.find_if(done)];
+inline constexpr auto converge = [](auto step, auto done, auto seed, std::uint32_t limit) static {
+    auto states = flux::unfold(step, std::move(seed)).take(limit);
+    const auto found = states.find_if(done);
+    using State = flux::value_t<decltype(states)>;
+    return states.is_last(found) ? std::optional<State>{} : std::optional<State>{states[found]};
 };
 
 auto running_energy(std::span<const float> signal) -> std::vector<float> {
@@ -235,18 +243,18 @@ auto running_energy(std::span<const float> signal) -> std::vector<float> {
 
 Every fallible operation returns its outcome as a value, selecting one type per failure kind:
 
-| [INDEX] | [TYPE]                               | [CONCERN]                                    |
-| :-----: | :----------------------------------- | :------------------------------------------- |
-|  [01]   | `std::optional<T>`                   | Value absence holding no refusal reason      |
-|  [02]   | `std::optional<T&>`                  | Borrowed lookup, empty when no entry matches |
-|  [03]   | `std::expected<T, Error>`            | Expected failure stopping at first refusal   |
-|  [04]   | `std::expected<T, immer::vector<E>>` | Independent validation joining every refusal |
-|  [05]   | `pre` / `post` / `contract_assert`   | Programmer defect violating an API invariant |
+| [INDEX] | [TYPE]                                    | [CONCERN]                                    |
+| :-----: | :---------------------------------------- | :------------------------------------------- |
+|  [01]   | `std::optional<T>`                        | Value absence holding no refusal reason      |
+|  [02]   | `std::optional<T&>`                       | Borrowed lookup, empty when no entry matches |
+|  [03]   | `std::expected<T, Error>`                 | Expected failure stopping at first refusal   |
+|  [04]   | `std::expected<T, immer::flex_vector<E>>` | Independent validation joining every refusal |
+|  [05]   | `pre` / `post` / `contract_assert`        | Programmer defect violating an API invariant |
 
 - Model refusals as scoped enumerations or a `std::variant` of typed refusal records; format human text once at reporting boundaries
 - Chain boolean preconditions via `require(a, e1).and_then([&] { return require(b, e2); })` in place of nested early returns
 - Read elements and outcomes via `.find`, bounds-proven `operator[]`, and monadic steps in place of throwing `.at()`, `.value()`, and `std::stoi`
-- Isolate foreign exceptions in one generic `catching(work, map)` boundary combinator, inspecting caught types via `std::exception_ptr_cast<E>`
+- Isolate foreign exceptions in `catching(work, map)`; inspect `std::exception_ptr_cast<E>` while its exception pointer remains alive
 
 ```cpp
 template <typename Error>
@@ -278,11 +286,11 @@ constexpr auto validate(Build build, std::expected<Values, Error>... parts) {
 }
 
 template <typename Work, typename Map, typename Error = std::invoke_result_t<Map&, std::exception_ptr>>
-constexpr auto catching(Work work, Map map) noexcept -> decltype(std::expected<void, Error>{}.transform(work)) try {
+constexpr auto catching(Work work, Map map) -> decltype(std::expected<void, Error>{}.transform(std::move(work))) try {
     return std::expected<void, Error>{}.transform(std::move(work));
 } catch (...) {
     return std::unexpected{std::invoke(map, std::current_exception())};
 }
 ```
 
-`traverse` decodes nothing past the first refusal, appends to an rvalue `immer::vector` in place, and reduces to `sequence` under `std::identity{}`. `validate` joins every refusal of independent parts, and `catching` lifts throwing `void` or valued work through one function-try-block.
+`traverse` visits the entire range but calls its decoder only until the first refusal and can reuse unshared vector nodes. `traverse(range, std::identity{})` sequences outcomes. `validate` joins independent refusals. `catching` lifts throwing `void` or valued work through one function-try-block, and errors from its mapper propagate.

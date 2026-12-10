@@ -80,7 +80,7 @@ public sealed partial class BlendingMode {
     // --- [BUILDERS]
 
     public PixelPass.Composited Composite(PixelPass backdrop, PixelPass layer, float opacity, Seq<Mask> masks, AlphaComposition alpha = AlphaComposition.SrcOver) =>
-        new(backdrop, layer, new Compositing(this, opacity, masks, alpha));
+        new(backdrop, layer, this, opacity, masks, alpha);
 
     public Option<PixelPass> Mixed(PixelPass input, PixelPass stage, float mix, Seq<Mask> masks) =>
         masks.Map(mask => mask with { Matte = mask.Matte | Some(input) }) switch {

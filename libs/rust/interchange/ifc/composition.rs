@@ -4,13 +4,13 @@ use std::sync::Arc;
 use hashbrown::HashMap;
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, Itertools as _};
-use nonempty_collections::{NEVec, NonEmptyIterator as _};
+use nonempty_collections::NEVec;
 use petgraph::Direction;
 use petgraph::algo::kosaraju_scc;
 use petgraph::graphmap::DiGraphMap;
 use validated::Validated;
 
-use crate::{Composed, Header, IfcError, Layer, Model, Name, Node, Path, descend, distinct, schemas};
+use crate::{Composed, Header, IfcError, Layer, Model, Name, Node, Path, Value, descend, distinct, schemas};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -101,6 +101,19 @@ pub fn compose(layers: NEVec<Layer>) -> Result<Model, NEVec<IfcError>> {
 
 #[must_use]
 pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
+    fn resolved(head: &Name, root: &Arc<Composed>, heads: &IndexMap<Name, Arc<Composed>>, target: &Path) -> Result<Arc<Composed>, IfcError> {
+        let (_, names) = target.0.split_first();
+        let found = if target.head() == head { names.iter().try_fold(root, |node, name| node.children.get(name)) } else { descend(heads, target) };
+        match (found, names) {
+            (Some(node), _) => Ok(Arc::clone(node)),
+            (None, []) => Ok(Arc::new(Composed { path: target.clone(), attributes: IndexMap::new(), children: IndexMap::new() })),
+            (None, _) => Err(IfcError::Missing { path: target.clone() }),
+        }
+    }
+    fn descend_mut<'node>(root: &'node mut Arc<Composed>, target: &Path) -> Option<&'node mut Arc<Composed>> {
+        let (_, names) = target.0.split_first();
+        names.iter().try_fold(root, |node, name| Arc::make_mut(node).children.get_mut(name))
+    }
     let Layer { schemas, data, .. } = federate(layers);
     let decode = schemas::decoder(schemas.iter().map(|(id, schema)| (&**id, schema)));
     let (opinions, refused) = transcoded(data.into_iter().map(|node| (node.path.clone(), node)), move |path, id, value: serde_json::Value| decode(path, id, &value).map(Arc::new));
@@ -110,74 +123,52 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
         .map(|(name, parent)| (parent, name))
         .into_grouping_map()
         .collect::<IndexSet<_>>();
-    let occurrence = |path: Path, mut root: Arc<Composed>, heads: &IndexMap<Name, Arc<Composed>>| {
-        let resolved = |target: &Path| match (descend(heads, target), target.0.split_first()) {
-            (Some(node), _) => Ok(Arc::clone(node)),
-            (None, (_, [])) => Ok(Arc::new(Composed { path: target.clone(), attributes: IndexMap::new(), children: IndexMap::new() })),
-            (None, _) => Err(IfcError::Missing { path: target.clone() }),
-        };
-        let mut path = path.0;
-        let mut pending = Vec::from([Some(Ok((None, &mut root)))]);
+    let occurrence = |head: &Name, order: &[Path], mut root: Arc<Composed>, heads: &IndexMap<Name, Arc<Composed>>| {
         let mut failures = Vec::new();
-        while let Some(next) = pending.pop() {
-            let Some(next) = next else {
-                drop(path.pop());
+        for current in order {
+            let opinion = opinions.get(current.0.iter().as_slice());
+            let below = stated.get(current.0.iter().as_slice());
+            if opinion.is_none() && below.is_none() {
                 continue;
-            };
-            let branch = match next {
-                Ok((Some(name), branch)) => {
-                    path.push(Name::clone(name));
-                    pending.push(None);
-                    branch
-                }
-                Ok((None, branch)) => branch,
-                Err(failure) => {
-                    failures.push(failure);
-                    continue;
-                }
-            };
-            let opinion = opinions.get(path.iter().as_slice());
-            let below = stated.get(path.iter().as_slice());
-            let sources = opinion.into_iter().flat_map(|opinion| opinion.inherits.values().flatten()).map(resolved).collect::<Validated<Vec<_>, _>>();
+            }
+            let resolve = |target: &Path| resolved(head, &root, heads, target);
+            let sources = opinion.into_iter().flat_map(|opinion| opinion.inherits.values().flatten()).map(resolve).collect::<Validated<Vec<_>, _>>();
             let parents = opinion
                 .into_iter()
                 .flat_map(|opinion| &opinion.children)
-                .filter_map(|(name, target)| target.as_ref().map(|target| resolved(target).map(|child| (name.clone(), child))))
+                .filter_map(|(name, target)| target.as_ref().map(|target| resolve(target).map(|child| (name.clone(), child))))
                 .collect::<Validated<Vec<_>, _>>();
-            match sources
-                .map2(parents, |sources, parents| {
-                    let node = Arc::make_mut(branch);
-                    let kept_attribute = |id: &str| opinion.is_none_or(|opinion| opinion.attributes.get(id).is_none_or(Option::is_some));
-                    let kept_child = |name: &Name| opinion.is_none_or(|opinion| opinion.children.get(name).is_none_or(Option::is_some));
-                    node.attributes.retain(|id, _| kept_attribute(id));
-                    node.attributes.extend(
-                        sources
-                            .iter()
-                            .flat_map(|source| source.attributes.iter())
-                            .filter(|(id, _)| kept_attribute(id))
-                            .chain(opinion.into_iter().flat_map(|opinion| &opinion.attributes).filter_map(|(id, value)| value.as_ref().map(|value| (id, value))))
-                            .map(|(id, value)| (id.clone(), Arc::clone(value))),
-                    );
-                    node.children.retain(|name, _| kept_child(name));
-                    node.children
-                        .extend(sources.iter().flat_map(|source| source.children.iter()).filter(|(name, _)| kept_child(name)).map(|(name, child)| (name.clone(), Arc::clone(child))).chain(parents));
-                    node
-                })
-                .ok()
-            {
-                Ok(node) => {
-                    pending.extend(
-                        below
-                            .into_iter()
-                            .flatten()
-                            .rev()
-                            .filter(|name| !node.children.contains_key(**name) && opinion.is_none_or(|opinion| !opinion.children.contains_key(**name)))
-                            .map(|name| Some(Err(IfcError::Missing { path: Path(path.nonempty_iter().chain(iter::once(*name)).cloned().collect()) }))),
-                    );
-                    pending.extend(node.children.iter_mut().rev().filter(|(name, _)| below.is_some_and(|names| names.contains(name))).map(|(name, child)| Some(Ok((Some(name), child)))));
+            let (sources, parents) = match sources.map2(parents, |sources, parents| (sources, parents)).ok() {
+                Ok(ready) => ready,
+                Err(errors) => {
+                    failures.extend(errors);
+                    continue;
                 }
-                Err(errors) => failures.extend(errors),
-            }
+            };
+            let Some(branch) = descend_mut(&mut root, current) else { continue };
+            let node = Arc::make_mut(branch);
+            let kept_attribute = |id: &str| opinion.is_none_or(|opinion| opinion.attributes.get(id).is_none_or(Option::is_some));
+            let kept_child = |name: &Name| opinion.is_none_or(|opinion| opinion.children.get(name).is_none_or(Option::is_some));
+            node.attributes.retain(|id, _| kept_attribute(id));
+            node.attributes.extend(
+                sources
+                    .iter()
+                    .flat_map(|source| source.attributes.iter())
+                    .filter(|(id, _)| kept_attribute(id))
+                    .chain(opinion.into_iter().flat_map(|opinion| &opinion.attributes).filter_map(|(id, value)| value.as_ref().map(|value| (id, value))))
+                    .map(|(id, value)| (id.clone(), Arc::clone(value))),
+            );
+            node.children.retain(|name, _| kept_child(name));
+            node.children.extend(
+                sources.iter().flat_map(|source| source.children.iter()).filter(|(name, _)| kept_child(name)).map(|(name, child)| (name.clone(), Arc::clone(child))).chain(parents),
+            );
+            failures.extend(
+                below
+                    .into_iter()
+                    .flatten()
+                    .filter(|name| !node.children.contains_key(**name) && opinion.is_none_or(|opinion| !opinion.children.contains_key(**name)))
+                    .map(|name| IfcError::Missing { path: current.child((*name).clone()) }),
+            );
         }
         NEVec::try_from_vec(failures).map_or(Ok(root), Err)
     };
@@ -185,19 +176,34 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
         graph.add_node(head);
         graph
     });
-    opinions.iter().flat_map(|(path, opinion)| opinion.inherits.values().chain(opinion.children.values()).flatten().map(|target| (path.head(), target.head()))).for_each(|(from, target)| {
-        if graph.contains_node(target) {
-            graph.add_edge(from, target, ());
-        }
+    let intra = opinions.keys().fold(HashMap::<&Name, Vec<&Path>>::new(), |mut intra, path| {
+        intra.entry(path.head()).or_default().push(path);
+        intra
     });
+    let (intra_orders, cyclic): (HashMap<_, _>, Vec<_>) = graph
+        .nodes()
+        .map(|head| intra_order(head, intra.get(head).map_or_default(Vec::as_slice), &opinions).map(|order| (head, order)).ok_or(head))
+        .partition_result();
+    for head in cyclic {
+        graph.add_edge(head, head, ());
+    }
+    opinions
+        .iter()
+        .flat_map(|(path, opinion)| opinion.inherits.values().chain(opinion.children.values()).flatten().filter(|target| path.head() != target.head()).map(|target| (path.head(), target.head())))
+        .for_each(|(from, target)| {
+            if graph.contains_node(target) {
+                graph.add_edge(from, target, ());
+            }
+        });
     let components = kosaraju_scc(&graph);
     let acyclic = |members: &&Vec<_>| matches!(members, [head] if !graph.contains_edge(*head, *head));
     let cycles = components.iter().filter(|members| !acyclic(members)).flatten().map(|head| IfcError::Cycle { head: (*head).clone() });
     let (heads, failures) =
         components.iter().filter(acyclic).flatten().fold((IndexMap::<Name, Arc<Composed>>::new(), iter::chain(refused, cycles).collect::<Vec<_>>()), |(mut heads, mut failures), &head| {
             let path = Path(NEVec::new(head.clone()));
-            let base = Arc::new(Composed { path: path.clone(), attributes: IndexMap::new(), children: IndexMap::new() });
-            match graph.neighbors(head).all(|dependency| heads.contains_key(dependency)).then(|| occurrence(path, base, &heads)) {
+            let base = Arc::new(Composed { path, attributes: IndexMap::new(), children: IndexMap::new() });
+            let order = intra_orders.get(head).map_or(&[][..], Vec::as_slice);
+            match graph.neighbors(head).all(|dependency| heads.contains_key(dependency)).then(|| occurrence(head, order, base, &heads)) {
                 Some(Ok(node)) => drop(heads.insert(head.clone(), node)),
                 Some(Err(errors)) => failures.extend(errors),
                 None => {}
@@ -212,4 +218,44 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
         held
     });
     (Model { schemas, heads, roots, nodes, holders, holding }, failures)
+}
+
+fn intra_order(head: &Name, head_paths: &[&Path], opinions: &IndexMap<Path, Node<Arc<Value>>>) -> Option<Vec<Path>> {
+    let prefixes = |target: &Path| {
+        let (first, rest) = target.0.split_first();
+        let head_path = Path(NEVec::new(first.clone()));
+        iter::once(head_path.clone())
+            .chain(rest.iter().scan(head_path, |acc, name| {
+                *acc = acc.child(name.clone());
+                Some(acc.clone())
+            }))
+            .collect::<Vec<_>>()
+    };
+    let references = head_paths
+        .iter()
+        .copied()
+        .flat_map(|path| {
+            opinions.get(path).into_iter().flat_map(|opinion| opinion.inherits.values().chain(opinion.children.values()).flatten())
+                .filter(|target| target.head() == head)
+                .map(move |target| (path, target))
+        })
+        .collect::<Vec<_>>();
+    let nodes = iter::once(Path(NEVec::new(head.clone())))
+        .chain(head_paths.iter().copied().chain(references.iter().map(|(_, target)| *target)).flat_map(prefixes))
+        .collect::<IndexSet<_>>();
+    let parents = nodes.iter().filter_map(|child| {
+        let (_, prefix) = child.0.iter().as_slice().split_last()?;
+        nodes.get(prefix).map(|parent| (child, parent))
+    });
+    let dependencies = references.into_iter().flat_map(|(from, target)| {
+        let descendants = head_paths.iter().copied().filter(move |path| path.0.iter().as_slice().starts_with(target.0.iter().as_slice()));
+        iter::once(target).chain(descendants).map(move |target| (from, target))
+    });
+    let graph = parents.chain(dependencies).fold(
+        nodes.iter().fold(DiGraphMap::<&Path, ()>::new(), |mut graph, path| { graph.add_node(path); graph }),
+        |mut graph, (from, target)| { graph.add_edge(from, target, ()); graph },
+    );
+    let components = kosaraju_scc(&graph);
+    components.iter().all(|members| matches!(members.as_slice(), &[only] if !graph.contains_edge(only, only)))
+        .then(|| components.into_iter().flatten().cloned().collect())
 }

@@ -23,6 +23,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 import structlog
 
+from rasm.testing.telemetry import QUIET_OTEL_ENV
 from rasm_telemetry import LogSettings
 from rasm_telemetry.process import instrumented
 
@@ -47,7 +48,7 @@ class Scope(Protocol):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-QUIET = {"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none", "OTEL_LOGS_EXPORTER": "none", "OTEL_PYTHON_DISABLED_INSTRUMENTATIONS": "system_metrics"}
+pytestmark = pytest.mark.usefixtures("isolated_telemetry")
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -163,7 +164,7 @@ def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scop
 
 def test_unwritable_log_folder_raises_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Passing a sink under a non-directory file raises `OSError` at scope entry."""
-    for name, value in QUIET.items():
+    for name, value in QUIET_OTEL_ENV.items():
         monkeypatch.setenv(name, value)
     blocker = tmp_path / "occupied"
     blocker.write_text("file", encoding="utf-8")
@@ -196,7 +197,7 @@ def test_locked_crash_log_and_dump_survive_peer_process_without_sigsegv(tmp_path
         "scope.__enter__()\n"
     )
     dumping = "print(flush=True)\nsys.stdin.readline()\nwith (root / f'suite.{os.getpid()}.crash.log').open('ab') as held:\n    faulthandler.dump_traceback(file=held)\nos._exit(0)\n"
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "PYTHONFAULTHANDLER"))} | QUIET
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "PYTHONFAULTHANDLER"))} | QUIET_OTEL_ENV
     with subprocess.Popen([sys.executable, "-c", f"{entered}{dumping}", str(tmp_path)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
         assert worker.stdout is not None
         worker.stdout.readline()
@@ -229,9 +230,7 @@ def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope
 
 @pytest.fixture
 def scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Scope:
-    """Returns the scope over the test's folder for service `suite`, default settings and no scope loggers unless a case names its own, under an environment naming no exporter."""
-    for name in [name for name in os.environ if name.startswith(("OTEL_", "TRACEPARENT", "BAGGAGE"))]:
-        monkeypatch.delenv(name)
-    for name, value in QUIET.items():
+    """Bind the test folder and quiet exporter defaults to process instrumentation."""
+    for name, value in QUIET_OTEL_ENV.items():
         monkeypatch.setenv(name, value)
     return functools.partial(instrumented, tmp_path, service="suite", version="1.2.3", settings=LogSettings(), scopes=())

@@ -18,61 +18,41 @@ package typealias Element = AccessibilityElement
 // --- [SERVICES] ------------------------------------------------------------------------
 
 final class ElementObservation: Sendable {
+    // --- [TYPES]
+
+    typealias Handler = AXObserverSession.InfoHandler
+
     // --- [STATE]
 
-    typealias Handler = @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
-
-    private final class State: Sendable {
-        @unsafe static let deliver: AXObserverCallbackWithInfo = { _, element, notification, info, refcon in
-            guard let observer = unsafe refcon else { return }
-            let state = unsafe Unmanaged<State>.fromOpaque(observer).takeUnretainedValue()
-            guard state.delivering.load(ordering: .acquiring) else { return }
-            let rawInfo = info as? [String: Any] ?? [:]
-            let details = Dictionary(uniqueKeysWithValues: rawInfo.map { key, value in (NSAccessibility.NotificationUserInfoKey(rawValue: key), value) })
-            state.handler(element, NSAccessibility.Notification(rawValue: notification as String), details)
-        }
-
-        let observer: AXObserver
-        let handler: Handler
-        let delivering = Atomic<Bool>(true)
-        private let runLoopSource: RunLoopSource
-
-        init(process: pid_t, handler: @escaping Handler) throws(AutomationError) {
-            var created: AXObserver?
-            let answer: AXError = unsafe AXObserverCreateWithInfoCallback(process, Self.deliver, &created)
-            guard answer == .success, let created else {
-                throw AutomationError(answer, subject: "AXObserver(\(process))", process: process)
-            }
-            observer = created
-            self.handler = handler
-            runLoopSource = RunLoopSource(source: AXObserverGetRunLoopSource(created))
-        }
-
-        deinit {
-            delivering.store(false, ordering: .releasing)
-        }
-    }
-
-    private let state: State
+    private let worker: ProcessAXWorker<ContinuousClock>
+    private let session: AXObserverSession
 
     // --- [INITIALIZATION]
 
-    init(process: pid_t, handler: @escaping Handler) throws(AutomationError) {
-        state = try State(process: process, handler: handler)
+    init(process: pid_t, connectionID: Int32 = 0, handler: @escaping Handler) throws(AutomationError) {
+        let worker = ProcessAXWorker<ContinuousClock>(pid: process, connectionID: connectionID)
+        do throws(WindowServerError) {
+            session = try worker.makeObserverSession(handler: handler)
+        } catch {
+            worker.shutdown()
+            throw AutomationError(error)
+        }
+        self.worker = worker
     }
 
     deinit {
-        state.delivering.store(false, ordering: .releasing)
+        session.invalidate()
+        worker.shutdown()
     }
 
     // --- [OPERATIONS]
 
     func addNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
-        unsafe AXObserverAddNotification(state.observer, element, notification.rawValue as CFString, Unmanaged.passUnretained(state).toOpaque())
+        session.addNotification(notification, for: element)
     }
 
     func removeNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
-        AXObserverRemoveNotification(state.observer, element, notification.rawValue as CFString)
+        session.removeNotification(notification, for: element)
     }
 }
 

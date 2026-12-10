@@ -19,7 +19,7 @@ namespace Rasm.Metal;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 internal abstract partial record Work {
     public sealed record Frame : Work;
     public sealed record Guide(GuideRole Role) : Work;
@@ -55,88 +55,66 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
     private readonly Dictionary<PixelPass, UInt128> _digests = [];
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
 
-    internal UInt128 Digest(PixelPass pass) {
-        if (_digests.TryGetValue(pass, out UInt128 known))
-            return known;
-        PixelPass resolved = Resolved(pass);
-        UInt128 digest = ReferenceEquals(resolved, pass) ? Lower(pass) : Digest(resolved);
-        _digests[pass] = digest;
-        return digest;
-    }
+    internal UInt128 Digest(PixelPass pass) =>
+        _digests.TryGetValue(pass, out UInt128 known) ? known : _digests[pass] = Lowering(pass).Match(Left: Digest, Right: work => Lower(pass, work));
 
-    private UInt128 Lower(PixelPass pass) {
-        Work work = Lowering(pass);
-        XxHash128 digest = new();
-        Seq<UInt128> edges = HashWork(digest, pass, work).Distinct().Strict();
+    private UInt128 Lower(PixelPass pass, Work work) {
+        (XxHash128 digest, Seq<UInt128> edges) = HashWork(pass, work);
         UInt128 key = digest.GetCurrentHashAsUInt128();
-        _lowered.TryAdd(key, new Node(key, work, edges, Readers: 0, Bound(key, work, edges), Key: None));
+        Seq<UInt128> inputs = edges.Distinct().Strict();
+        _lowered.TryAdd(key, new Node(key, work, inputs, Readers: 0, Bound(key, work, inputs), Key: None));
         return key;
     }
 
-    private Seq<UInt128> HashWork(XxHash128 digest, PixelPass self, Work work) =>
-        work.Switch(
-            (Self: this, Digest: digest, Hash: new StructuralHash(self, Digest, content)),
-            frame: static (state, frame) => state.Hash.Appended(state.Digest, frame),
-            guide: static (state, guide) => state.Hash.Appended(state.Digest, guide),
-            data: static (state, data) => state.Hash.Appended(state.Digest, data),
-            cached: static (state, cached) => state.Hash.Appended(state.Digest, cached),
-            fusedChain: static (state, chain) => state.Self.HashChain(state.Digest, chain),
-            kernel: static (state, kernel) => state.Self.HashKernel(state.Digest, kernel),
-            filtered: static (state, filtered) => state.Hash.Appended(state.Digest, filtered),
-            measured: static (state, measured) => state.Hash.Appended(state.Digest, measured),
-            convolved: static (state, convolved) => state.Hash.Appended(state.Digest, convolved),
-            spectrum: static (state, spectrum) => state.Hash.Appended(state.Digest, spectrum),
-            sorted: static (state, sorted) => state.Hash.Appended(state.Digest, sorted),
-            palettized: static (state, palettized) => state.Hash.Appended(state.Digest, palettized),
-            glyphs: static (state, glyphs) => state.Hash.Appended(state.Digest, glyphs),
-            denoised: static (state, denoised) => state.Hash.Appended(state.Digest, denoised),
-            upscaled: static (state, upscaled) => state.Hash.Appended(state.Digest, upscaled));
+    private (XxHash128 Digest, Seq<UInt128> Edges) HashWork(PixelPass self, Work work) =>
+        work.SwitchPartially(
+            (Graph: this, Self: self, Content: content),
+            @default: static (state, other) => new StructuralHash(state.Self, state.Graph.Digest, state.Content).Appended((new XxHash128(), []), other),
+            fusedChain: static (state, chain) => state.Graph.HashChain(chain),
+            kernel: static (state, kernel) => state.Graph.HashKernel(kernel));
 
-    private Seq<UInt128> HashChain(XxHash128 digest, Work.FusedChain chain) {
-        UInt128 source = Digest(chain.Source);
-        _ = digest.Integer(1).Integer(source).Integer(chain.Steps.Count);
-        return chain.Steps.Fold(Seq(source), (edges, step) => edges + HashDispatch(digest, step));
+    private (XxHash128 Digest, Seq<UInt128> Edges) HashChain(Work.FusedChain chain) =>
+        Digest(chain.Source) switch {
+            var source => chain.Steps.Fold((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count), Edges: Seq(source)), HashDispatch),
+        };
+
+    private (XxHash128 Digest, Seq<UInt128> Edges) HashKernel(Work.Kernel kernel) {
+        (XxHash128 digest, Seq<UInt128> edges) = kernel.Textures.Fold(
+            HashDispatch((new XxHash128().Integer(2).Integer(kernel.Textures.Count).Integer(kernel.Tables.Count), []), kernel.Dispatch),
+            (held, pass) => Digest(pass) switch { var edge => (held.Digest.Integer(edge), held.Edges.Add(edge)) });
+        XxHash128 tabled = kernel.Tables.Fold(digest, static (written, table) => written.Integer(TexturePool.Digest(table)));
+        return kernel.Coded.Bind(static coded => coded.Resampling).Fold(
+            (Digest: kernel.Extent.Fold(tabled, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), Edges: edges),
+            (held, steps) => (steps.Into + steps.Back).Fold((held.Digest.Integer(steps.Into.Count).Integer(steps.Back.Count), held.Edges), HashDispatch));
     }
 
-    private Seq<UInt128> HashKernel(XxHash128 digest, Work.Kernel kernel) {
-        _ = digest.Integer(2).Integer(kernel.Textures.Count).Integer(kernel.Tables.Count);
-        Seq<UInt128> edges = HashDispatch(digest, kernel.Dispatch);
-        edges = kernel.Textures.Fold(edges, (held, pass) => Digest(pass) switch { var edge => Wrote(digest.Integer(edge), held.Add(edge)) });
-        foreach (PixelTable table in kernel.Tables)
-            _ = digest.Integer(TexturePool.Digest(table));
-        kernel.Extent.Iter(extent => _ = digest.Integer(extent.Width).Integer(extent.Height));
-        return kernel.Coded.Bind(static coded => coded.Resampling).Match(
-            Some: steps => (steps.Into + steps.Back).Fold(Wrote(digest.Integer(steps.Into.Count).Integer(steps.Back.Count), edges), (held, step) => held + HashDispatch(digest, step)),
-            None: () => edges);
-    }
-
-    private Seq<UInt128> HashDispatch(XxHash128 digest, KernelDispatch dispatch) {
-        _ = digest.Text(dispatch.Library.GetName().FullName).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.AsSpan())
-            .Integer(dispatch.WorkUnits).Flag(dispatch.Wavefront.IsSome).Integer(dispatch.Wavefront.IfNone(0)).Integer(dispatch.Parameters.Bindings.Count);
-        return dispatch.Parameters.Bindings.Fold(Seq<UInt128>(), (edges, binding) => {
-            _ = digest.Integer(binding.Offset);
-            return binding.Source.Switch(
-                (Self: this, Digest: digest, Edges: edges),
-                pass: static (state, held) => state.Self.Digest(held.Source) switch { var edge => Wrote(state.Digest.Integer(0).Integer(edge), state.Edges.Add(edge)) },
-                texels: static (state, texels) => Wrote(state.Digest.Integer(1).Integer(TexturePool.Digest(texels)), state.Edges),
-                lattice: static (state, lattice) => Wrote(state.Digest.Integer(2).Integer(TexturePool.Digest(lattice)), state.Edges),
-                curve: static (state, curve) => Wrote(state.Digest.Integer(3).Integer(TexturePool.Digest(curve)), state.Edges));
-        });
-    }
-
-    private static Seq<UInt128> Wrote(XxHash128 _, Seq<UInt128> edges) => edges;
+    private (XxHash128 Digest, Seq<UInt128> Edges) HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch) =>
+        dispatch.Parameters.Bindings.Fold(
+            (Digest: held.Digest.Text(dispatch.Library.GetName().FullName).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.AsSpan())
+                .Integer(dispatch.WorkUnits).Flag(dispatch.Wavefront.IsSome).Integer(dispatch.Wavefront.IfNone(0)).Integer(dispatch.Parameters.Bindings.Count), held.Edges),
+            (written, binding) => binding.Source.Switch(
+                (Graph: this, Digest: written.Digest.Integer(binding.Offset), written.Edges),
+                pass: static (state, bound) => state.Graph.Digest(bound.Source) switch { var edge => (state.Digest.Integer(0).Integer(edge), state.Edges.Add(edge)) },
+                texels: static (state, texels) => (state.Digest.Integer(1).Integer(TexturePool.Digest(texels)), state.Edges),
+                lattice: static (state, lattice) => (state.Digest.Integer(2).Integer(TexturePool.Digest(lattice)), state.Edges),
+                curve: static (state, curve) => (state.Digest.Integer(3).Integer(TexturePool.Digest(curve)), state.Edges)));
 
     // --- [CONTENT]
 
     internal Seq<Node> Identified(PixelPass root) {
-        _ = Digest(root);
+        Digest(root);
         return toSeq(_lowered.Values).Filter(static node => node.Retained).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => _lowered[digest]).Strict();
     }
 
     private Option<Seq<UInt128>> Bound(UInt128 digest, Work work, Seq<UInt128> inputs) =>
-        work is Work.Frame or Work.Guide ? Some(Seq(digest))
-        : work is Work.Upscaled { Pass.Method: not UpscaleMethod.Spatial } ? None
-        : inputs.Traverse(input => _lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict());
+        work.SwitchPartially(
+            (Graph: this, Digest: digest, Inputs: inputs),
+            @default: static (state, _) => state.Inputs.Traverse(input => state.Graph._lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict()),
+            frame: static (state, _) => Some(Seq(state.Digest)),
+            guide: static (state, _) => Some(Seq(state.Digest)),
+            upscaled: static (state, upscaled) => upscaled.Pass.Method is UpscaleMethod.Spatial
+                ? state.Inputs.Traverse(input => state.Graph._lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict())
+                : None);
 
     private static Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents) =>
         node.Bound.Filter(bound => bound.IsEmpty || node.Retained)
@@ -145,199 +123,157 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
 
     // --- [SCHEDULE]
 
-    private sealed record Schedule(HashMap<UInt128, Seq<UInt128>> Readers, HashMap<UInt128, Node> Kept, Seq<UInt128> Order);
-
     internal Seq<Node> Compiled(PixelPass root, HashMap<UInt128, UInt128> contents, Func<TextureKey, Option<IMTLTexture>> cached) {
         UInt128 top = Digest(root);
-        Schedule schedule = toSeq(_lowered.Values).FoldBack(new Schedule(HashMap((top, Seq<UInt128>())), [], []), (held, node) => Visited(held, node with { Key = Key(node, contents) }, cached));
-        return schedule.Order.Map(digest => schedule.Kept[digest]).Strict();
+        Seq<Node> lowered = toSeq(_lowered.Values);
+        HashMap<UInt128, Node> kept = lowered.FoldBack((Readers: HashMap((top, Seq<UInt128>())), Kept: HashMap<UInt128, Node>()), (held, node) =>
+            (from readers in held.Readers.Find(node.Digest)
+             let read = node with { Readers = readers.Count, Key = Key(node, contents) }
+             let placed = (read.Key.Bind(cached).Map(texture => read with { Work = new Work.Cached(texture), Inputs = [] }) || Fuse(read, readers, held.Kept)).IfNone(read)
+             select (
+                 placed.Inputs.Fold(held.Readers, (reading, input) =>
+                     reading.AddOrUpdate(input, found => found.Exists(reader => reader == placed.Digest) ? found : found.Add(placed.Digest), Seq(placed.Digest))),
+                 held.Kept.AddOrUpdate(placed.Digest, placed))).IfNone(held)).Kept;
+        return lowered.Choose(node => kept.Find(node.Digest)).Strict();
     }
-
-    private Schedule Visited(Schedule held, Node node, Func<TextureKey, Option<IMTLTexture>> cached) =>
-        held.Readers.Find(node.Digest).Map(readers =>
-                (node.Key.Bind(cached).Map(texture => Kept(held, node with { Work = new Work.Cached(texture), Inputs = [], Readers = readers.Count }))
-                 || Fuse(held, node, readers).Map(outer => Read(held with { Kept = held.Kept.SetItem(outer.Digest, outer) }, node.Inputs, outer.Digest)))
-                .IfNone(() => Kept(held, node with { Readers = readers.Count })))
-            .IfNone(held);
-
-    private static Schedule Kept(Schedule held, Node node) => Read(held with { Kept = held.Kept.Add(node.Digest, node), Order = node.Digest.Cons(held.Order) }, node.Inputs, node.Digest);
-
-    private static Schedule Read(Schedule held, Seq<UInt128> inputs, UInt128 reader) =>
-        held with { Readers = inputs.Fold(held.Readers, (readers, input) => readers.AddOrUpdate(input, found => found.Exists(known => known == reader) ? found : found.Add(reader), Seq(reader))) };
 
     // --- [FUSION]
 
-    private Option<Node> Fuse(Schedule held, Node inner, Seq<UInt128> readers) =>
+    private Option<Node> Fuse(Node inner, Seq<UInt128> readers, HashMap<UInt128, Node> kept) =>
         (inner.Work, readers) is (Work.FusedChain before, [var single])
-        && held.Kept[single] is { Work: Work.FusedChain after } outer
+        && kept[single] is { Work: Work.FusedChain after } outer
         && outer.Constant == inner.Constant
         && Digest(after.Source) == inner.Digest
-        && !after.Steps.Bind(Sources).Exists(source => Digest(source) == inner.Digest)
+        && !after.Steps.Bind(static step => step.Parameters.Bindings).Exists(binding => binding.Source is TextureBinding.Pass held && Digest(held.Source) == inner.Digest)
             ? Some(outer with { Work = new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)), Inputs = (inner.Inputs + outer.Inputs.Filter(input => input != inner.Digest)).Distinct() })
             : None;
 
-    private static Seq<PixelPass> Sources(KernelDispatch dispatch) =>
-        dispatch.Parameters.Bindings.Choose(static binding => binding.Source is TextureBinding.Pass held ? Some(held.Source) : None);
-
     private static Seq<KernelDispatch> Joined(Seq<KernelDispatch> inner, Seq<KernelDispatch> outer) =>
-        inner.Last == ShaderCalls.Premultiply && outer.Head == ShaderCalls.Unpremultiply ? inner.Take(inner.Count - 1) + outer.Tail : inner + outer;
+        inner.Last == ShaderCalls.Premultiply && outer.Head == ShaderCalls.Unpremultiply ? inner.Init + outer.Tail : inner + outer;
 
     // --- [LOWERING]
-
-    private static bool IsIdentity(ColorTransform transform) =>
-        transform is ColorTransform.Transfer { Function: Transfer.Linear }
-        || (transform is ColorTransform.Sequence sequence && sequence.Steps.ForAll(IsIdentity));
-
-    private static PixelPass Resolved(PixelPass pass) =>
-        pass.Switch(
-            frame: static frame => frame,
-            guide: static guide => guide,
-            image: static image => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
-            data: static data => data,
-            point: static point => point.Transform.Steps.IsEmpty || point.Transform.Steps.ForAll(IsIdentity) ? Resolved(point.Input) : point,
-            positional: static positional =>
-                positional.Operation is PositionalOperation.EdgeSource { Source: EdgeSource.Color }
-                    ? Resolved(positional.Input)
-                    : positional.Operation is PositionalOperation.Unpremultiply && Resolved(positional.Input) is PixelPass.Positional { Operation: PositionalOperation.Premultiply } premultiplied
-                        ? Resolved(premultiplied.Input)
-                        : positional,
-            filtered: static filtered => filtered,
-            warped: static warped => warped,
-            generated: static generated => generated,
-            convolved: static convolved => convolved,
-            composited: static composited => composited,
-            measured: static measured => measured.Measurement is Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } chromaticity }
-                ? new PixelPass.Measured(
-                    new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with { Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() } }))
-                : measured,
-            quantized: static quantized => quantized.Scheme.Switch(quantized,
-                uniform: static (owner, _) => owner,
-                posterized: static (owner, _) => owner,
-                palette: static (owner, _) => owner,
-                jpeg: static (owner, jpeg) => jpeg switch {
-                    { Generations: <= 0, Coded.IsNone: true } => Resolved(owner.Input),
-                    { Generations: > 0, Encoding: not Transfer.Linear } =>
-                        new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(owner.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
-                    _ => owner,
-                }),
-            sorted: static sorted => sorted.Order is SortOrder.Spans { Direction.Transposed: true } spans ? spans.Pass(sorted.Input) : sorted,
-            denoised: static denoised => denoised,
-            upscaled: static upscaled => upscaled,
-            kernel: static kernel => kernel);
 
     private static Seq<KernelDispatch> Straight(Seq<KernelDispatch> steps) => ShaderCalls.Unpremultiply.Cons(steps).Add(ShaderCalls.Premultiply);
 
     private static Seq<KernelDispatch> ColorSteps(ColorTransform transform, PixelPass input) =>
-        IsIdentity(transform) ? [] : Straight(transform.Steps.Bind(step => ShaderCalls.Color(step, input)));
+        transform.Steps.Bind(step => ShaderCalls.Color(step, input)) switch { [] => [], var steps => Straight(steps) };
 
     private static PixelPass.Positional Unpremultiplied(PixelPass pass) => new(pass, new PositionalOperation.Unpremultiply());
 
     private static Measurement Compared(Measurement measurement) => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
 
-    private static Work Lowering(PixelPass pass) =>
-        pass.Switch(
-            frame: static _ => new Work.Frame(),
-            guide: static guide => new Work.Guide(guide.Role),
-            image: static image => Lowering(Resolved(image)),
-            data: static data => new Work.Data(data.Source),
-            point: static point => new Work.FusedChain(point.Input, ColorSteps(point.Transform, point.Input)),
-            positional: static positional => new Work.FusedChain(positional.Input, [ShaderCalls.Positional(positional.Operation)]),
-            filtered: static filtered => new Work.Filtered(filtered, ShaderCalls.Lights(filtered.Filter)),
-            warped: static warped => new Work.Kernel(ShaderCalls.Warped(warped), [warped.Input]),
-            generated: static generated => ShaderCalls.Generated(generated).Match<Work>(
+    private Either<PixelPass, Work> Lowering(PixelPass pass) =>
+        pass.Switch<PassGraph, Either<PixelPass, Work>>(this,
+            frame: static (_, _) => new Work.Frame(),
+            guide: static (_, guide) => new Work.Guide(guide.Role),
+            image: static (_, image) => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
+            data: static (_, data) => new Work.Data(data.Source),
+            point: static (_, point) => ColorSteps(point.Transform, point.Input) switch { [] => point.Input, var steps => new Work.FusedChain(point.Input, steps) },
+            positional: static (graph, positional) => positional.Operation.SwitchPartially<(PassGraph Graph, PixelPass.Positional Positional), Either<PixelPass, Work>>(
+                (graph, positional),
+                @default: static (state, operation) => new Work.FusedChain(state.Positional.Input, [ShaderCalls.Positional(operation)]),
+                unpremultiply: static (state, unpremultiply) =>
+                    state.Graph._lowered[state.Graph.Digest(state.Positional.Input)].Work is Work.FusedChain { Steps: [var only] } chain && only == ShaderCalls.Premultiply
+                        ? chain.Source
+                        : new Work.FusedChain(state.Positional.Input, [ShaderCalls.Positional(unpremultiply)]),
+                edgeSource: static (state, edgeSource) => edgeSource.Source is EdgeSource.Color
+                    ? state.Positional.Input
+                    : new Work.FusedChain(state.Positional.Input, [ShaderCalls.Positional(edgeSource)])),
+            filtered: static (_, filtered) => new Work.Filtered(filtered, ShaderCalls.Lights(filtered.Filter)),
+            warped: static (_, warped) => new Work.Kernel(ShaderCalls.Warped(warped), [warped.Input]),
+            generated: static (_, generated) => ShaderCalls.Generated(generated).Match<Work>(
                 Some: kernel => kernel with { Extent = Some(generated.Extent) },
                 None: () => generated.Field is ProceduralField.Glyphs glyphs ? new Work.Glyphs(glyphs, generated.Extent) : new Work.Spectrum(generated)),
-            convolved: static convolved => new Work.Convolved(convolved),
-            composited: static composited => new Work.Kernel(ShaderCalls.Composited(composited), [composited.Backdrop, composited.Layer]),
-            measured: static measured => new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement)),
-            quantized: static quantized => quantized.Scheme.Switch(quantized,
+            convolved: static (_, convolved) => new Work.Convolved(convolved),
+            composited: static (_, composited) => new Work.Kernel(ShaderCalls.Composited(composited), [composited.Backdrop, composited.Layer]),
+            measured: static (_, measured) => measured.Measurement is Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } chromaticity }
+                ? new PixelPass.Measured(
+                    new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with { Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() } }))
+                : new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement)),
+            quantized: static (_, quantized) => quantized.Scheme.Switch<PixelPass.Quantized, Either<PixelPass, Work>>(quantized,
                 uniform: static (owner, uniform) => uniform.Method.Pattern.Match<Work>(
                     Left: _ => new Work.FusedChain(owner.Input, Straight([ShaderCalls.Uniform(uniform)])),
                     Right: _ => new Work.Kernel(ShaderCalls.Uniform(uniform), [owner.Input])),
                 posterized: static (owner, posterized) => new Work.FusedChain(owner.Input, Straight([ShaderCalls.Posterized(posterized)])),
                 palette: static (owner, palette) => new Work.Palettized(owner.Input, palette, ShaderCalls.Palette(palette)),
-                jpeg: static (owner, jpeg) => new Work.Kernel(
-                    Parameters.Of(new Jpeg_parameters {
-                        quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Code, generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
-                        width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
-                    }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
-                    [owner.Input]) {
-                    Coded = jpeg.Coded.Map(coded => (coded, jpeg.Generations <= 0
-                        ? Some((ColorSteps(jpeg.Encoding.Encode, owner.Input), ColorSteps(jpeg.Encoding.Decode, owner.Input))) : None)),
+                jpeg: static (owner, jpeg) => jpeg switch {
+                    { Generations: <= 0, Coded.IsNone: true } => owner.Input,
+                    { Generations: > 0, Encoding: not Transfer.Linear } =>
+                        new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(owner.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
+                    _ => new Work.Kernel(
+                        Parameters.Of(new Jpeg_parameters {
+                            quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Code, generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
+                            width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
+                        }).Called(ShaderCalls.Named(jpeg)) with { WorkUnits = 576L * long.Max(jpeg.Generations, 1) },
+                        [owner.Input]) {
+                        Coded = jpeg.Coded.Map(coded => (coded, Some(jpeg.Encoding).Filter(_ => jpeg.Generations <= 0)
+                            .Map(encoding => (ColorSteps(encoding.Encode, owner.Input), ColorSteps(encoding.Decode, owner.Input))))),
+                    },
                 }),
-            sorted: static sorted => new Work.Sorted(sorted),
-            denoised: static denoised => new Work.Denoised(denoised),
-            upscaled: static upscaled => new Work.Upscaled(upscaled),
-            kernel: static kernel => ShaderCalls.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) });
+            sorted: static (_, sorted) => sorted.Order is SortOrder.Spans { Direction.Transposed: true } spans ? spans.Pass(sorted.Input) : new Work.Sorted(sorted),
+            denoised: static (_, denoised) => new Work.Denoised(denoised),
+            upscaled: static (_, upscaled) => new Work.Upscaled(upscaled),
+            kernel: static (_, kernel) => ShaderCalls.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, UInt128> Pass, Func<ImageSource, UInt128> Content) {
-    private static readonly AtomHashMap<Type, Shape> s_shapes = AtomHashMap<Type, Shape>();
+    private static readonly Func<Type, Shape> s_shapes = memoUnsafe<Type, Shape>(static type => new Shape(type));
     private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_settled = [];
 
-    internal Seq<UInt128> Appended(XxHash128 digest, object? value) =>
+    internal (XxHash128 Digest, Seq<UInt128> Edges) Appended((XxHash128 Digest, Seq<UInt128> Edges) held, object? value) =>
         value is null
-            ? Wrote(digest.Integer((byte)0))
-            : s_shapes.FindOrAdd(value.GetType(), () => Shape.Of(value.GetType())) switch { var shape => Typed(digest.Integer(shape.Key), value, shape) };
+            ? (held.Digest.Integer((byte)0), held.Edges)
+            : s_shapes(value.GetType()) switch { var shape => Typed(held.Digest.Integer(shape.Key), held.Edges, value, shape) };
 
-    private Seq<UInt128> Typed(XxHash128 digest, object value, Shape shape) =>
+    private (XxHash128 Digest, Seq<UInt128> Edges) Typed(XxHash128 digest, Seq<UInt128> edges, object value, Shape shape) =>
         value switch {
-            PixelPass pass when !ReferenceEquals(pass, Self) => Pass(pass) switch { var edge => Wrote(digest.Integer(edge)).Add(edge) },
-            PixelPass => Fields(digest, value, shape),
-            ImageSource source => Wrote(digest.Integer(Content(source))),
-            Assembly library => Wrote(digest.Text(library.GetName().FullName)),
-            string text => Wrote(digest.Text(text)),
-            bool flag => Wrote(digest.Flag(flag)),
-            byte or sbyte or short or ushort or char or int or uint or long or ulong or nint or nuint or Enum => Wrote(digest.Integer(Convert.ToInt64(value, CultureInfo.InvariantCulture))),
-            Half number => Wrote(digest.Integer(BitConverter.HalfToUInt16Bits(number))),
-            float number => Wrote(digest.Integer(BitConverter.SingleToUInt32Bits(number))),
-            double number => Wrote(digest.Integer(BitConverter.DoubleToUInt64Bits(number))),
-            byte[] bytes => Wrote(digest.Bytes(bytes)),
-            int[] numbers => Wrote(digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan()))),
-            float[] numbers => Wrote(digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan()))),
-            double[] numbers => Wrote(digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan()))),
-            Vector4[] numbers => Wrote(digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan()))),
-            ReadOnlyMemory<byte> bytes => Wrote(digest.Bytes(bytes.Span)),
-            ReadOnlyMemory2D<float> grid => Wrote(toSeq(Range(0, grid.Height)).Fold(digest.Integer(grid.Height).Integer(grid.Width), (written, row) => written.Bytes(MemoryMarshal.AsBytes(grid.Span.GetRowSpan(row))))),
-            Delegate => throw new NotSupportedException(shape.Type.FullName),
-            IConvertible<string> text => Wrote(digest.Text(text.ToValue())),
-            IConvertible<int> number => Wrote(digest.Integer(number.ToValue())),
-            IEnumerable items when shape.Unordered => Ordered(digest, toSeq(items.Cast<object?>()).Map(Child).Strict()),
-            IEnumerable items when shape.Enumerated => toSeq(items.Cast<object?>()).Strict() switch { var listed => listed.Fold(Wrote(digest.Integer(listed.Count)), (edges, item) => edges + Appended(digest, item)) },
-            _ when shape.Type.IsValueType => Fields(digest, value, shape),
-            _ when s_settled.TryGetValue(value, out StrongBox<UInt128>? settled) => Wrote(digest.Integer(settled.Value)),
-            _ => Settles(digest, value, shape),
+            PixelPass pass when !ReferenceEquals(pass, Self) => Pass(pass) switch { var edge => (digest.Integer(edge), edges.Add(edge)) },
+            PixelPass => Fields((digest, edges), value, shape),
+            ImageSource source => (digest.Integer(Content(source)), edges),
+            Assembly library => (digest.Text(library.GetName().FullName), edges),
+            string text => (digest.Text(text), edges),
+            bool or byte or sbyte or short or ushort or char or int or uint or long or ulong or nint or nuint or Enum => (digest.Integer(Convert.ToInt64(value, CultureInfo.InvariantCulture)), edges),
+            Half number => (digest.Integer(BitConverter.HalfToUInt16Bits(number)), edges),
+            float number => (digest.Integer(BitConverter.SingleToUInt32Bits(number)), edges),
+            double number => (digest.Integer(BitConverter.DoubleToUInt64Bits(number)), edges),
+            byte[] bytes => (digest.Bytes(bytes), edges),
+            int[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
+            float[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
+            double[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
+            Vector4[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
+            ReadOnlyMemory<byte> bytes => (digest.Bytes(bytes.Span), edges),
+            ReadOnlyMemory2D<float> grid => (Range(0, grid.Height).Fold(digest.Integer(grid.Height).Integer(grid.Width), (written, row) => written.Bytes(MemoryMarshal.AsBytes(grid.Span.GetRowSpan(row)))), edges),
+            Delegate => throw new NotSupportedException(value.GetType().FullName),
+            IConvertible<string> text => (digest.Text(text.ToValue()), edges),
+            IConvertible<int> number => (digest.Integer(number.ToValue()), edges),
+            IEnumerable items when shape.Unordered => Ordered((digest, edges), items),
+            IEnumerable items when shape.Enumerated => toSeq(items.Cast<object?>()).Strict() switch { var listed => listed.Fold((digest.Integer(listed.Count), edges), Appended) },
+            ValueType => Fields((digest, edges), value, shape),
+            _ when s_settled.TryGetValue(value, out StrongBox<UInt128>? settled) => (digest.Integer(settled.Value), edges),
+            _ => Fields((new XxHash128(), []), value, shape) switch {
+                (var own, []) => (digest.Integer(s_settled.GetOrAdd(value, static (_, hashed) => new StrongBox<UInt128>(hashed.GetCurrentHashAsUInt128()), own).Value), edges),
+                var (own, read) => (digest.Integer(own.GetCurrentHashAsUInt128()), edges + read),
+            },
         };
 
-    private Seq<UInt128> Settles(XxHash128 digest, object value, Shape shape) {
-        (UInt128 own, Seq<UInt128> edges) = Child(value, shape);
-        if (edges.IsEmpty)
-            _ = s_settled.TryAdd(value, new StrongBox<UInt128>(own));
-        return Wrote(digest.Integer(own)) + edges;
-    }
+    private (XxHash128 Digest, Seq<UInt128> Edges) Fields((XxHash128 Digest, Seq<UInt128> Edges) held, object value, Shape shape) =>
+        shape.Fields.Fold(held, (written, field) => Appended(written, field.GetValue(value)));
 
-    private Seq<UInt128> Fields(XxHash128 digest, object value, Shape shape) => shape.Fields.Fold(Seq<UInt128>(), (edges, field) => edges + Appended(digest, field.GetValue(value)));
+    private (XxHash128 Digest, Seq<UInt128> Edges) Ordered((XxHash128 Digest, Seq<UInt128> Edges) held, IEnumerable items) =>
+        toSeq(items.Cast<object?>()
+            .Select(item => Appended((new XxHash128(), []), item) switch { var (own, read) => (Digest: own.GetCurrentHashAsUInt128(), Edges: read) })
+            .OrderBy(static entry => entry.Digest)).Strict() switch {
+                var entries => entries.Fold((Digest: held.Digest.Integer(entries.Count), held.Edges), static (written, entry) => (written.Digest.Integer(entry.Digest), written.Edges + entry.Edges)),
+            };
 
-    private (UInt128 Digest, Seq<UInt128> Edges) Child(object value, Shape shape) =>
-        new XxHash128() switch { var own => Fields(own, value, shape) switch { var edges => (own.GetCurrentHashAsUInt128(), edges) } };
-
-    private (UInt128 Digest, Seq<UInt128> Edges) Child(object? value) =>
-        new XxHash128() switch { var own => Appended(own, value) switch { var edges => (own.GetCurrentHashAsUInt128(), edges) } };
-
-    private static Seq<UInt128> Ordered(XxHash128 digest, Seq<(UInt128 Digest, Seq<UInt128> Edges)> entries) =>
-        toSeq(entries.OrderBy(static entry => entry.Digest)).Fold(Wrote(digest.Integer(entries.Count)), (edges, entry) => Wrote(digest.Integer(entry.Digest)) + edges + entry.Edges);
-
-    private static Seq<UInt128> Wrote(XxHash128 _) => [];
-
-    private sealed record Shape(Type Type, UInt128 Key, Seq<FieldInfo> Fields, bool Unordered, bool Enumerated) {
-        internal static Shape Of(Type type) =>
-            new(type,
-                new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128(),
-                Hierarchy(type).Bind(static level => toSeq(level.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).OrderBy(static field => field.Name, StringComparer.Ordinal))).Strict(),
-                type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(HashMap<,>) || type.GetGenericTypeDefinition() == typeof(LanguageExt.HashSet<>)),
-                typeof(IEnumerable).IsAssignableFrom(type) && !(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>)));
+    private sealed class Shape(Type type) {
+        internal UInt128 Key { get; } = new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128();
+        internal Seq<FieldInfo> Fields { get; } = Hierarchy(type).Bind(static level =>
+            toSeq(level.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).OrderBy(static field => field.Name, StringComparer.Ordinal))).Strict();
+        internal bool Unordered { get; } = type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(HashMap<,>) || type.GetGenericTypeDefinition() == typeof(LanguageExt.HashSet<>));
+        internal bool Enumerated { get; } = type.IsAssignableTo(typeof(IEnumerable)) && !(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>));
 
         private static Seq<Type> Hierarchy(Type type) => Optional(type.BaseType).Map(Hierarchy).IfNone(Seq<Type>()).Add(type);
     }

@@ -25,6 +25,7 @@
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
+        "./executors/bench/decode": "./executors/bench/decode.ts",
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },
@@ -37,6 +38,7 @@
             ".": "./dist/plugin.js",
             "./executors.json": "./executors.json",
             "./executors/*/executor": "./dist/executors/*/executor.js",
+            "./executors/bench/decode": "./dist/executors/bench/decode.js",
             "./version-actions": "./dist/version-actions.js",
             "./package.json": "./package.json"
         },

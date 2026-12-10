@@ -233,7 +233,7 @@ describe('benchmark inference', () => {
             })
             .graph(plugin, { benchTargetName: 'benchmark' });
 
-        expect(graph.nodes['a']?.data.targets?.['test']?.options).toStrictEqual({ config: 'libs/a/vitest.config.ts', projects: [''] });
+        expect(graph.nodes['a']?.data.targets?.['test']).toBeUndefined();
         expect(graph.nodes['a']?.data.targets?.['benchmark']?.options).toStrictEqual({ config: 'libs/a/vitest.config.ts', projects: [''], benchmark: true });
         expect(graph.nodes['a']?.data.targets?.['bench']).toBeUndefined();
     });

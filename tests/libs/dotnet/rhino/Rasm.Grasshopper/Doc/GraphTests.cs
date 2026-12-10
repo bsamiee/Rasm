@@ -52,7 +52,7 @@ public sealed class GraphTests {
     // --- [GENERATORS]
 
     private static readonly Gen<(int Count, bool[,] Edges)> s_wiring =
-        from count in Gen.Int[2, 6]
+        from count in Gen.Int[0, 6]
         from edges in Gen.Bool.Array2D[count, count]
         select (count, edges);
 }

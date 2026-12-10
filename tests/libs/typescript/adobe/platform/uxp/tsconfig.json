@@ -8,10 +8,13 @@
             "path": "../../../../../../libs/typescript/adobe/platform/uxp"
         },
         {
-            "path": "../../../../../../libs/typescript/adobe/platform/object-model"
+            "path": "../../../../../support/typescript"
         },
         {
             "path": "../../../../../../libs/typescript/network/rpc"
+        },
+        {
+            "path": "../../../../../../libs/typescript/adobe/platform/object-model"
         },
         {
             "path": "../../../../../../libs/typescript/macos/automation"

@@ -39,7 +39,7 @@ class Metrics(measures.Rule, frozen=True, kw_only=True):
         """
         languages, vertical = corpus.languages, source.metrics
         reached = _reach(binary, tuple((text, language) for text in (*corpus.lines, *corpus.matrix) for language in languages))
-        boxes = tuple(paths.Box.of(rect) for name in source.named if (rect := source.bounds(name)) is not None)
+        boxes = tuple(paths.Box(*rect) for name in source.named if (rect := source.bounds(name)) is not None)
         win = (math.ceil(max((reached[0], *(box.ymax for box in boxes)))), math.ceil(-min((reached[1], *(box.ymin for box in boxes)))))
         match self.pitch:
             case (least, most):
@@ -74,7 +74,7 @@ class Records(measures.Rule, frozen=True, kw_only=True):
         )
         x_height, cap_height = (otRound(rect[3]) if (rect := source.bounds(source.key(code))) is not None else 0 for code in map(ord, "xH"))
         held = source.metrics
-        about = paths.Box.of(rect).middle[1] if self.stem is not None and (rect := source.bounds(source.key(self.stem))) is not None else 0.0
+        about = paths.Box(*rect).middle[1] if self.stem is not None and (rect := source.bounds(source.key(self.stem))) is not None else 0.0
         return Ok(
             msgspec.structs.replace(
                 source,

@@ -1,7 +1,7 @@
-import Foundation
-import Interaction
-import SwiftUI
-import Testing
+internal import Foundation
+internal import Interaction
+internal import SwiftUI
+internal import Testing
 
 @testable import Overlays
 
@@ -49,9 +49,9 @@ func drawerStopsResolvesDetentsRubberBandAndDimmingProgress() {
 
     let rubberBanded = stops.visibleExtent(outwardOffset: -300, canDismiss: true)
     let exceedsMaximum = rubberBanded > stops.maximum
-    let dampedBelowRaw = rubberBanded < stops.maximum + 300
+    let dampedBelowLinear = rubberBanded < stops.maximum + 300
     #expect(exceedsMaximum)
-    #expect(dampedBelowRaw)
+    #expect(dampedBelowLinear)
 
     let nonDismissible = DrawerStops(
         [.fraction(0.25), .fraction(0.5)],
@@ -81,8 +81,7 @@ func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
         canDismiss: true,
         canResize: true,
     )
-    let snappedToMinimum = snap == .snap(detent: .points(150), velocity: snap.velocityValue)
-    #expect(snappedToMinimum)
+    #expect(snap == .snap(detent: .points(150), velocity: 3))
 
     let dismissByVelocity = stops.resolveDragEnd(
         outwardOffset: 140,
@@ -91,10 +90,8 @@ func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
         canResize: true,
     )
     if case .dismiss(let departure, let velocity) = dismissByVelocity {
-        let positiveDeparture = departure > 0
-        let positiveVelocity = velocity > 0
-        #expect(positiveDeparture)
-        #expect(positiveVelocity)
+        #expect(departure == 184)
+        #expect(velocity == 500.0 / 184.0)
     } else {
         Issue.record("Expected dismiss resolution under high outward velocity")
     }
@@ -105,18 +102,22 @@ func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
         canDismiss: false,
         canResize: true,
     )
-    let clampedRefusedDismiss = refusedDismiss == .snap(detent: .points(150), velocity: refusedDismiss.velocityValue)
-    #expect(clampedRefusedDismiss)
+    if case .snap(let detent, let velocity) = refusedDismiss {
+        #expect(detent == .points(150))
+        #expect(velocity < 0)
+    } else {
+        Issue.record("Expected snap when dismissal is unavailable")
+    }
 }
 
 @Test
-func drawerScrollHandoffOnlyAdmitsOutwardDragAtBoundary() {
+func drawerScrollHandoffOnlyBeginsOutwardDragAtBoundary() {
     var handoff = DrawerScrollHandoff(isAtScrollBoundary: true)
-    #expect(handoff.shouldAdmitDrawerDrag(outwardDelta: 12))
-    #expect(!handoff.shouldAdmitDrawerDrag(outwardDelta: -12))
+    #expect(handoff.canBeginDrawerDrag(outwardDelta: 12))
+    #expect(!handoff.canBeginDrawerDrag(outwardDelta: -12))
 
     handoff = DrawerScrollHandoff(isAtScrollBoundary: false)
-    #expect(!handoff.shouldAdmitDrawerDrag(outwardDelta: 12))
+    #expect(!handoff.canBeginDrawerDrag(outwardDelta: 12))
 }
 
 @Test
@@ -260,12 +261,4 @@ func drawerStopsHandlesZeroLimitAndNearestPredicateFiltering() {
     #expect(largerIs300)
     #expect(smallerIs100)
     #expect(beyondIsNil)
-}
-
-extension DrawerDragResolution {
-    fileprivate var velocityValue: Double {
-        switch self {
-            case .snap(_, let velocity), .dismiss(_, let velocity): velocity
-        }
-    }
 }

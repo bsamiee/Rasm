@@ -27,9 +27,9 @@ public sealed record Shortcut(ConsoleKey Key, KeyModifiers Modifiers) {
 
     internal string Spelled =>
         s_named.Find(Key).Map(static named => OperatingSystem.IsMacOS() ? named.Symbol : named.Name)
-            .IfNone(() => Key is >= ConsoleKey.D0 and <= ConsoleKey.Z ? char.ToString((char)Key) : Key.ToString()) switch {
+            .IfNone(() => Key switch { >= ConsoleKey.D0 and <= ConsoleKey.Z => char.ToString((char)Key), _ => Key.ToString() }) switch {
                 var key when OperatingSystem.IsMacOS() => (Modifiers.Alternate ? "⌥" : "") + (Modifiers.Shift ? "⇧" : "") + (Modifiers.Primary ? "⌘" : "") + key,
-                var key => string.Join('+', Seq((On: Modifiers.Primary, Name: "Ctrl"), (On: Modifiers.Alternate, Name: "Alt"), (On: Modifiers.Shift, Name: "Shift")).Filter(static held => held.On).Map(static held => held.Name).Add(key)),
+                var key => (Modifiers.Primary ? "Ctrl+" : "") + (Modifiers.Alternate ? "Alt+" : "") + (Modifiers.Shift ? "Shift+" : "") + key,
             };
 }
 
@@ -63,32 +63,30 @@ public sealed partial class CursorShape {
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public sealed partial class Act {
-    public static readonly Act Press = new(activates: true);
-    public static readonly Act Confirm = new(activates: true);
-    public static readonly Act Cancel = new(activates: false);
-    public static readonly Act ShowMenu = new(activates: false);
-    public static readonly Act ScrollToVisible = new(None);
-    public static readonly Act Increment = new(activates: false);
-    public static readonly Act Decrement = new(activates: false);
-    public static readonly Act Reset = new(activates: false);
-    public static readonly Act Delete = new(activates: false);
-    public static readonly Act Next = new(None);
-    public static readonly Act Previous = new(None);
-    public static readonly Act SelectAll = new(None);
-    public static readonly Act Left = new(Some(new Bearing(PhysicalAxis.Horizontal, -1, Granularity.Step)));
-    public static readonly Act Right = new(Some(new Bearing(PhysicalAxis.Horizontal, 1, Granularity.Step)));
-    public static readonly Act Up = new(Some(new Bearing(PhysicalAxis.Vertical, -1, Granularity.Step)));
-    public static readonly Act Down = new(Some(new Bearing(PhysicalAxis.Vertical, 1, Granularity.Step)));
-    public static readonly Act PageUp = new(Some(new Bearing(PhysicalAxis.Vertical, -1, Granularity.Page)));
-    public static readonly Act PageDown = new(Some(new Bearing(PhysicalAxis.Vertical, 1, Granularity.Page)));
-    public static readonly Act Home = new(Some(new Bearing(PhysicalAxis.Horizontal, -1, Granularity.End)));
-    public static readonly Act End = new(Some(new Bearing(PhysicalAxis.Horizontal, 1, Granularity.End)));
-    public static readonly Act Top = new(Some(new Bearing(PhysicalAxis.Vertical, -1, Granularity.End)));
-    public static readonly Act Bottom = new(Some(new Bearing(PhysicalAxis.Vertical, 1, Granularity.End)));
+    public static readonly Act Press = new(None, offered: true, activates: true);
+    public static readonly Act Confirm = new(None, offered: true, activates: true);
+    public static readonly Act Cancel = new(None, offered: true, activates: false);
+    public static readonly Act ShowMenu = new(None, offered: true, activates: false);
+    public static readonly Act ScrollToVisible = new(None, offered: false, activates: false);
+    public static readonly Act Increment = new(None, offered: true, activates: false);
+    public static readonly Act Decrement = new(None, offered: true, activates: false);
+    public static readonly Act Reset = new(None, offered: true, activates: false);
+    public static readonly Act Delete = new(None, offered: true, activates: false);
+    public static readonly Act Next = new(None, offered: false, activates: false);
+    public static readonly Act Previous = new(None, offered: false, activates: false);
+    public static readonly Act SelectAll = new(None, offered: false, activates: false);
+    public static readonly Act Left = new(PhysicalAxis.Horizontal, -1, Granularity.Step);
+    public static readonly Act Right = new(PhysicalAxis.Horizontal, 1, Granularity.Step);
+    public static readonly Act Up = new(PhysicalAxis.Vertical, -1, Granularity.Step);
+    public static readonly Act Down = new(PhysicalAxis.Vertical, 1, Granularity.Step);
+    public static readonly Act PageUp = new(PhysicalAxis.Vertical, -1, Granularity.Page);
+    public static readonly Act PageDown = new(PhysicalAxis.Vertical, 1, Granularity.Page);
+    public static readonly Act Home = new(PhysicalAxis.Horizontal, -1, Granularity.End);
+    public static readonly Act End = new(PhysicalAxis.Horizontal, 1, Granularity.End);
+    public static readonly Act Top = new(PhysicalAxis.Vertical, -1, Granularity.End);
+    public static readonly Act Bottom = new(PhysicalAxis.Vertical, 1, Granularity.End);
 
-    private Act(Option<Bearing> toward) : this(toward, offered: false, activates: false) { }
-
-    private Act(bool activates) : this(None, offered: true, activates) { }
+    private Act(PhysicalAxis along, int sign, Granularity granularity) : this(Some(new Bearing(along, sign, granularity)), offered: false, activates: false) { }
 
     internal Option<Bearing> Toward { get; }
     internal bool Offered { get; }
@@ -125,18 +123,18 @@ public abstract partial record InputEvent {
     public sealed record Perform(Act Act, Target Target) : InputEvent;
 
     public static Option<InputEvent> Pointed(Edit<PointerSample> stroke, bool primary, bool secondary, int clicks, KeyModifiers modifiers) =>
-        (stroke.Phase == EditPhase.Cancel
-            ? Some<InputEvent>(new Pointer(stroke, clicks))
-            : stroke.Value.Bind(sample =>
-                stroke.Phase == EditPhase.Begin && secondary ? Some<InputEvent>(new Perform(Act.ShowMenu, new Target.At(sample.At)))
-                : stroke.Phase == EditPhase.Begin || primary ? Some<InputEvent>(new Pointer(stroke, clicks))
-                : stroke.Phase == EditPhase.Commit ? None
-                : Some<InputEvent>(new Hover(Some(sample.At)))))
+        stroke.Phase.Switch(
+            (Pointer: new Pointer(stroke, clicks), Primary: primary, Secondary: secondary),
+            begin: static held => held.Pointer.Stroke.Value.Map(InputEvent (sample) => held.Secondary ? new Perform(Act.ShowMenu, new Target.At(sample.At)) : held.Pointer),
+            preview: static held => held.Pointer.Stroke.Value.Map(InputEvent (sample) => held.Primary ? held.Pointer : new Hover(Some(sample.At))),
+            step: static held => held.Pointer.Stroke.Value.Map(InputEvent (sample) => held.Primary ? held.Pointer : new Hover(Some(sample.At))),
+            commit: static held => held.Pointer.Stroke.Value.Filter(_ => held.Primary).Map(InputEvent (_) => held.Pointer),
+            cancel: static held => Some<InputEvent>(held.Pointer))
         .Map(input => input with { Modifiers = modifiers });
 
     public static Option<InputEvent> Keyed(Option<Mount> mount, Shortcut stroke) =>
-        (mount.Bind(held => AutomationElement.Flattened(held.Tree).Find(element => element.Accessible.Shortcut == Some(stroke))).Map(static element => (InputEvent)new Perform(Act.Press, new Target.Element(element.Id)))
-            | ((stroke.Key, stroke.Modifiers) switch {
+        (mount.Bind(held => AutomationElement.Flattened(held.Tree).Find(element => element.Accessible.Shortcut == Some(stroke))).Map(static element => new Perform(Act.Press, new Target.Element(element.Id)))
+            || (stroke switch {
                 (ConsoleKey.Tab, { Shift: true }) => Act.Previous,
                 (ConsoleKey.Tab, _) => Act.Next,
                 (ConsoleKey.Home, { Primary: true }) => Act.Top,
@@ -155,6 +153,6 @@ public abstract partial record InputEvent {
                 (ConsoleKey.End, _) => Act.End,
                 (ConsoleKey.Delete or ConsoleKey.Backspace, _) => Act.Delete,
                 _ => Option<Act>.None,
-            }).Map(static act => (InputEvent)new Perform(act, new Target.Focused())))
-        .Map(input => input with { Modifiers = stroke.Modifiers });
+            }).Map(static act => new Perform(act, new Target.Focused())))
+        .Map(InputEvent (perform) => perform with { Modifiers = stroke.Modifiers });
 }

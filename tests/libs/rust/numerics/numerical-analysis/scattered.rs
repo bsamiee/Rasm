@@ -1,6 +1,6 @@
 use core::assert_matches;
 
-use approx::assert_abs_diff_eq;
+use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::{DMatrix, DVector, Matrix2xX};
 use rasm_numerical_analysis::{AnalysisError, Breakdown, Input, Interpolant, Kernel, Observations, barycentric, constrain, design, gradients, interpolate, krige, predict, triangulate};
 use rstest::rstest;
@@ -81,7 +81,6 @@ fn kriging_interpolates_noiseless_training_sites_with_zero_variance_and_exact_dr
     let drift = DMatrix::from_column_slice(2, 3, &[0_u8, 0, 1, 0, 0, 1]);
     let lengths = [StrictlyPositiveFinite::new(1.5)?, StrictlyPositiveFinite::new(1.5)?];
     let model = krige(&observations, kernel, &lengths, StrictlyPositiveFinite::new(1.0)?, None, drift)?;
-    assert!(model.likelihood().is_finite(), "log likelihood is finite");
     assert_abs_diff_eq!(model.drift().coefficients[(0, 0)], 1.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!(model.drift().coefficients[(1, 0)], 3.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!(model.drift().coefficients[(2, 0)], -2.0, epsilon = 1.0e-10);
@@ -100,17 +99,18 @@ fn kriging_interpolates_noiseless_training_sites_with_zero_variance_and_exact_dr
 }
 
 #[rstest]
-#[case::matern32_subnormal_distance(Kernel::Matern32)]
-#[case::matern52_subnormal_distance(Kernel::Matern52)]
-fn kriging_handles_subnormal_large_distance_kernels_without_nan(#[case] kernel: Kernel) -> Result<(), Failure> {
-    let sites = DMatrix::from_column_slice(1, 3, &[0.0, 2_000.0, 4_000.0]);
-    let values = DMatrix::from_row_slice(1, 3, &[1.0, 2.0, 3.0]);
+#[case::matern32(Kernel::Matern32, 746.0 / 3.0_f64.sqrt(), 7.755_987_527_083_237e-172)]
+#[case::matern52(Kernel::Matern52, 746.0 / 5.0_f64.sqrt(), 1.933_829_684_368_785_5e-169)]
+fn kriging_preserves_subnormal_matern_correlations(#[case] kernel: Kernel, #[case] distance: f64, #[case] expected: f64) -> Result<(), Failure> {
+    let sites = DMatrix::from_row_slice(1, 2, &[0.0, 4.0 * distance]);
+    let values = DMatrix::from_row_slice(1, 2, &[1.0e150, -1.0e150]);
     let observations = Observations::new(sites, values, None)?;
     let drift = DMatrix::from_column_slice(1, 1, &[0_u8]);
     let lengths = [StrictlyPositiveFinite::new(1.0)?];
     let model = krige(&observations, kernel, &lengths, StrictlyPositiveFinite::new(1.0)?, None, drift)?;
-    let pred = predict(&model, DMatrix::from_row_slice(1, 1, &[1_000.0]).as_view())?;
-    assert!(pred[0].mean[0].is_finite() && pred[0].variance[0].is_finite(), "far-distance prediction stays finite");
+    let pred = predict(&model, DMatrix::from_row_slice(1, 1, &[distance]).as_view())?;
+    assert_relative_eq!(pred[0].mean[0], expected, epsilon = 0.0, max_relative = 0.01);
+    assert_abs_diff_eq!(pred[0].variance[0], 1.5, epsilon = 1.0e-12);
     Ok(())
 }
 

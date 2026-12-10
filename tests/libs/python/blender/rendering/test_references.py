@@ -2,13 +2,12 @@
 
 import math
 
-from expression import Error
 import numpy as np
 import pytest
 
-from rasm_records import Fault, Reason
+from rasm.testing import refused, settled
+from rasm_records import Reason
 from rasm_rendering import Blinds, Dapple, Gel, Highlight, ReferenceDistribution, ReferenceImage, REFERENCES, Rim
-from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -59,22 +58,20 @@ def test_drawn_respects_each_distributions_structural_and_range_contracts() -> N
 # --- [PLANE_SYNTHESIS]
 
 
-@pytest.mark.parametrize("size", [1, 4, 15, 16])
-def test_uniform_base_plane_returns_contiguous_float32_rgb(size: int) -> None:
-    """A bare ReferenceImage produces a C-contiguous float32 (size, size, 3) plane equal to level * tint."""
-    image = ReferenceImage(level=0.25, tint=(1.0, 0.5, 0.25))
+@pytest.mark.parametrize(
+    "image, size, rgb",
+    [
+        *((ReferenceImage(level=0.25, tint=(1.0, 0.5, 0.25)), size, (0.25, 0.125, 0.0625)) for size in (1, 4, 15, 16)),
+        (ReferenceImage(level=0.1, tint=(1.0, 1.0, 1.0), highlights=(Highlight(position=(0.2, 0.8), sharpness=0.0, intensity=0.5, color=(0.8, 0.4, 0.2)),)), 8, (0.5, 0.3, 0.2)),
+    ],
+)
+def test_uniform_base_and_zero_sharpness_glow_return_contiguous_float32_rgb(image: ReferenceImage, size: int, rgb: tuple[float, float, float]) -> None:
+    """Base intensity and a zero-sharpness additive highlight yield uniform radiance independent of position."""
     plane = settled(image.plane(size))
     assert plane.shape == (size, size, 3)
     assert plane.dtype == np.float32
     assert plane.flags.c_contiguous
-    assert np.allclose(plane, np.array([0.25, 0.125, 0.0625], dtype=np.float32), atol=1e-6)
-
-
-def test_zero_sharpness_highlight_adds_uniform_glow_everywhere() -> None:
-    """A highlight with sharpness=0 acts as a flat additive term independent of position."""
-    image = ReferenceImage(level=0.1, tint=(1.0, 1.0, 1.0), highlights=(Highlight(position=(0.2, 0.8), sharpness=0.0, intensity=0.5, color=(0.8, 0.4, 0.2)),))
-    plane = settled(image.plane(8))
-    assert np.allclose(plane, np.array([0.5, 0.3, 0.2], dtype=np.float32), atol=1e-6)
+    assert np.allclose(plane, np.array(rgb, dtype=np.float32), atol=1e-6)
 
 
 def test_centered_gaussian_highlight_is_radially_symmetric_and_matches_analytic_profile() -> None:
@@ -148,11 +145,7 @@ def test_rim_and_vignette_follow_radial_reach_boundaries() -> None:
 )
 def test_plane_floating_point_overflow_returns_failed_fault(image: ReferenceImage) -> None:
     """Floating-point overflow during plane synthesis returns a FAILED fault rather than raising or returning inf."""
-    match image.plane(8):
-        case Error((Fault(reason=Reason.FAILED),)):
-            pass
-        case unexpected:
-            pytest.fail(f"expected FAILED overflow fault, got {unexpected}")
+    (_,) = refused(image.plane(8), Reason.FAILED)
 
 
 # --- [PRESETS]

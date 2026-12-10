@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use itertools::{Itertools as _, izip};
-use kurbo::{BezPath, PathEl, Point, Shape as _, flatten};
+use kurbo::{BezPath, PathEl, flatten};
 use linesweeper::{BinaryOp, FillRule};
 use manifold_rust::cancel::{self, CancelToken};
-use nalgebra::{Isometry3, Orthographic3, Point3, Translation3, UnitQuaternion, UnitVector3, Vector3};
+use nalgebra::{Isometry3, Orthographic3, Point3, Translation3, UnitQuaternion, UnitVector3, Vector3, Vector4};
 use nonempty_collections::NEVec;
 use parry3d_f64::bounding_volume::BoundingVolume as _;
 use parry3d_f64::math::Vector;
@@ -92,53 +92,60 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
             (outcomes.into_iter().map(|(Face { body, source, region, .. }, _)| ((body, source), region)).collect::<HashMap<_, _>>(), receivers)
         })
         .ok()?;
-    let mapped = |from: &Frame, to: &Frame, (anchor, normal): (Point3<f64>, UnitVector3<f64>), path: &BezPath| {
-        let normalized = from.picture.inverse();
-        let moved = |point: Point| {
-            let (near, segment) = ray(from, normalized * point);
-            line_toi_with_halfspace(Vector::from(anchor.coords), Vector::from(normal.into_inner()), Vector::from(near.coords), Vector::from(segment))
-                .and_then(|time| picture(to, clip(to, &(near + segment * time))))
-        };
-        let mut elements = Some(BezPath::new());
-        flatten(path, reach, |element| {
-            let Some(outline) = elements.as_mut() else { return };
-            match match element {
-                PathEl::MoveTo(point) => moved(point).map(PathEl::MoveTo),
-                PathEl::LineTo(point) | PathEl::QuadTo(_, point) | PathEl::CurveTo(_, _, point) => moved(point).map(PathEl::LineTo),
-                PathEl::ClosePath => Some(PathEl::ClosePath),
-            } {
-                Some(element) => outline.push(element),
-                None => elements = None,
-            }
+    let mapped = |(anchor, normal): (Point3<f64>, UnitVector3<f64>), path: &BezPath| -> Result<BezPath, LineworkError> {
+        let normalized = light.picture.inverse();
+        let mut flattened = BezPath::new();
+        flatten(path, reach, |element| flattened.push(element));
+        let projected = flattened
+            .elements()
+            .iter()
+            .filter_map(PathEl::end_point)
+            .map(|point| {
+                let (near, segment) = ray(&light, normalized * point);
+                line_toi_with_halfspace(Vector::from(anchor.coords), Vector::from(normal.into_inner()), Vector::from(near.coords), Vector::from(segment))
+                    .map(|time| clip(frame, &(near + segment * time)))
+                    .filter(|homogeneous| homogeneous.iter().all(|coord| coord.is_finite()))
+                    .ok_or(linesweeper::Error::Infinity)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let clipped = [(0, -1.0_f64), (0, 1.0), (1, -1.0), (1, 1.0), (2, -1.0), (2, 1.0)].into_iter().fold(projected, |ring, (axis, sign)| {
+            let margin = |point: &Vector4<f64>| sign.mul_add(point[axis], point.w);
+            ring.iter()
+                .circular_tuple_windows()
+                .flat_map(|(start, end)| {
+                    let [before, after] = [start, end].map(margin);
+                    let crossing = || start.lerp(end, before / (before - after));
+                    match (before >= 0.0, after >= 0.0) {
+                        (true, true) => [Some(*end), None],
+                        (true, false) => [Some(crossing()), None],
+                        (false, true) => [Some(crossing()), Some(*end)],
+                        (false, false) => [None, None],
+                    }
+                })
+                .flatten()
+                .collect()
         });
-        elements.ok_or(LineworkError::Sweep(linesweeper::Error::Infinity))
+        let points = clipped.into_iter().map(|point| picture(frame, point).ok_or(linesweeper::Error::Infinity)).collect::<Result<Vec<_>, _>>()?;
+        Ok(match points.as_slice() {
+            [first, rest @ ..] if rest.len() >= 2 => iter::once(PathEl::MoveTo(*first)).chain(rest.iter().copied().map(PathEl::LineTo)).chain(iter::once(PathEl::ClosePath)).collect(),
+            _ => BezPath::new(),
+        })
     };
-    let wide = |path: &BezPath| 2.0 * path.area().abs() > reach * path.perimeter(reach);
+    let noise = f64::EPSILON.sqrt();
     receivers
         .into_par_iter()
         .filter_map(|(Face { body, source: key, normal, region }, anchor)| {
             let plane = (anchor, normal);
-            match lit.get(&(body, key)).filter(|_| normal.dot(&sun) > 0.0) {
+            match lit.get(&(body, key)).filter(|_| normal.dot(&sun) > noise) {
                 None => Ok(region),
-                Some(sunlit) => region
+                Some(sunlit) => sunlit
                     .contours()
                     .iter()
-                    .map(|contour| mapped(frame, &light, plane, &contour.path))
+                    .map(|contour| mapped(plane, &contour.path))
                     .flatten_ok()
                     .collect::<Result<BezPath, _>>()
                     .and_then(|pictured| Region::new(pictured, FillRule::NonZero, *tolerance))
-                    .and_then(|pictured| boolean(&pictured, [sunlit], BinaryOp::Difference, *tolerance))
-                    .and_then(|unlit| {
-                        unlit
-                            .contours()
-                            .iter()
-                            .filter(|contour| wide(&contour.path))
-                            .map(|contour| mapped(&light, frame, plane, &contour.path))
-                            .filter_ok(wide)
-                            .flatten_ok()
-                            .collect::<Result<BezPath, _>>()
-                    })
-                    .and_then(|shade| Region::new(shade, FillRule::NonZero, *tolerance)),
+                    .and_then(|pictured| boolean(&region, [&pictured], BinaryOp::Difference, *tolerance)),
             }
             .map(|shade| (!shade.contours().is_empty()).then(|| Face { body, source: origins.get(&(body, key)).copied().unwrap_or(key), normal, region: shade }))
             .map_err(|refusal| ViewsError::Linework { operation: Operation::Region(body), source: refusal })

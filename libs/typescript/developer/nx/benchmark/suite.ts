@@ -25,6 +25,14 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
             gpu: Schema.optionalKey(Schema.NonEmptyString),
             cpuModel: Schema.optionalKey(Schema.String),
             cpuCores: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+            timerResolutionNs: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+            timerOverheadNs: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+            allocator: Schema.optionalKey(Schema.NonEmptyString),
+            pCoreRatio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+            runtimeFlags: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+            nodeVersion: Schema.optionalKey(Schema.NonEmptyString),
+            v8Version: Schema.optionalKey(Schema.NonEmptyString),
+            gcExposed: Schema.optionalKey(Schema.Boolean),
             commit: Schema.optionalKey(Schema.String),
             capturedAt: Schema.optionalKey(Schema.String),
         }),
@@ -36,10 +44,11 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
                 Schema.String,
                 Schema.Struct({
                     samples: Schema.NonEmptyArray(Schema.Finite),
+                    rounds: Schema.Finite.pipe(Schema.NonEmptyArray, Schema.NonEmptyArray, Schema.optionalKey),
                     unit: Schema.optionalKey(Schema.NonEmptyString),
                     polarity: MetricPolarity.pipe(Schema.withDecodingDefaultKey(Effect.succeed('lower')), Schema.withConstructorDefault(Effect.succeed('lower' as const))),
                     budget: Schema.Literals(['latency', 'zero-tolerance', 'ceiling', 'instructions']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('latency')), Schema.withConstructorDefault(Effect.succeed('latency' as const))),
-                }),
+                }).check(Schema.makeFilter(({ samples, rounds }) => rounds === undefined || (rounds.flat().length === samples.length && rounds.flat().every((value, index) => value === samples[index])) || 'Round samples must match the pooled series')),
             ),
             error: Schema.optionalKey(Schema.String),
             skipped: Schema.optionalKey(Schema.Boolean),
@@ -98,8 +107,8 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
                     cand: candScale.pipe(Option.orElse(() => Option.filter(baseScale, () => candSeries.unit === undefined))),
                 }).pipe(
                     Option.match({
-                        onNone: () => ({ isTimed: false, unit: baseline.unit ?? candSeries.unit, baseSample: sampleOf(baseline), candSample: sampleOf(candSeries) }),
-                        onSome: ({ base, cand }) => ({ isTimed: true, unit: 'ns', baseSample: sampleOf(baseline, base), candSample: sampleOf(candSeries, cand) }),
+                        onNone: () => ({ isTimed: false, unit: baseline.unit ?? candSeries.unit, baseSample: sampleOf(baseline), candSample: sampleOf(candSeries), baseRounds: roundsOf(baseline), candRounds: roundsOf(candSeries) }),
+                        onSome: ({ base, cand }) => ({ isTimed: true, unit: 'ns', baseSample: sampleOf(baseline, base), candSample: sampleOf(candSeries, cand), baseRounds: roundsOf(baseline, base), candRounds: roundsOf(candSeries, cand) }),
                     }),
                 ),
             };
@@ -143,7 +152,9 @@ const validEntries = (suite: Suite) =>
 
 const scaleOf = (series: { readonly unit?: string }) => Option.fromUndefinedOr(series.unit).pipe(Option.flatMap((unit) => Record.get(TIME_UNIT_NS, unit)));
 
-const sampleOf = (series: { readonly samples: readonly number[] }, scale = 1) => Sample.of(scale === 1 ? series.samples : series.samples.map((value) => value * scale));
+const sampleOf = (series: Suite['benchmarks'][number]['metrics'][string], scale = 1) => Sample.of(scale === 1 ? series.samples : series.samples.map((value) => value * scale));
+
+const roundsOf = (series: Suite['benchmarks'][number]['metrics'][string], scale = 1) => (series.rounds ?? [series.samples]).map((round) => (scale === 1 ? round : round.map((value) => value * scale)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

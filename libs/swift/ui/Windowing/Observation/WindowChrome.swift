@@ -39,6 +39,11 @@ public enum WindowToolbarStyle: Equatable, Sendable {
     }
 }
 
+@objc private protocol StandardEditingActions {
+    func undo(_ sender: Any?)
+    func redo(_ sender: Any?)
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct WindowChromeConfiguration: Equatable, Sendable {
@@ -114,8 +119,8 @@ public enum EditMenu {
         let containerItem = NSMenuItem(title: editTitle, action: nil, keyEquivalent: "")
         let submenu = NSMenu(title: editTitle)
         let entries: [Entry] = [
-            .item(title: String(localized: "Undo", bundle: .module), action: Selector(("undo:")), keyEquivalent: "z"),
-            .item(title: String(localized: "Redo", bundle: .module), action: Selector(("redo:")), keyEquivalent: "Z"),
+            .item(title: String(localized: "Undo", bundle: .module), action: #selector((any StandardEditingActions).undo(_:)), keyEquivalent: "z"),
+            .item(title: String(localized: "Redo", bundle: .module), action: #selector((any StandardEditingActions).redo(_:)), keyEquivalent: "Z"),
             .separator,
             .item(title: String(localized: "Cut", bundle: .module), action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
             .item(title: String(localized: "Copy", bundle: .module), action: #selector(NSText.copy(_:)), keyEquivalent: "c"),

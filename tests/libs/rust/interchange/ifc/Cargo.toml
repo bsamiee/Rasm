@@ -15,12 +15,30 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx       = { workspace = true }
-proptest     = { workspace = true }
-rasm-ifc     = { workspace = true }
-rasm-testing = { workspace = true }
-rstest       = { workspace = true }
-thiserror    = { workspace = true }
+approx               = { workspace = true }
+color                = { workspace = true }
+data-encoding        = { workspace = true }
+gauss-quad           = { workspace = true }
+indexmap             = { workspace = true }
+itertools            = { workspace = true }
+nalgebra             = { workspace = true }
+nonempty-collections = { workspace = true }
+parry3d-f64          = { workspace = true }
+pcd-rs               = { workspace = true }
+proptest             = { workspace = true }
+rasm-bcf             = { workspace = true }
+rasm-drawing         = { workspace = true }
+rasm-ifc             = { workspace = true }
+reqwest              = { workspace = true }
+rstest               = { workspace = true }
+serde_json           = { workspace = true }
+sha2                 = { workspace = true }
+thiserror            = { workspace = true }
+tokio                = { workspace = true, features = ["macros", "rt"] }
+uom                  = { workspace = true }
+url                  = { workspace = true }
+uuid                 = { workspace = true }
+wiremock             = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

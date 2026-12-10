@@ -2,7 +2,6 @@ import AppKit
 package import Applications
 import AsyncAlgorithms
 import CasePaths
-@unsafe @preconcurrency import CoreFoundation
 import CoreGraphics
 package import Diagnostics
 import Encoding
@@ -205,13 +204,18 @@ extension RunningApplication {
 
     func lifetime<C: Clock<Duration> & Sendable>(clock: C) -> some AsyncSequence<InstanceState, Never> & Sendable {
         let (terminated, terminating) = AsyncStream<Bool>.makeStream()
-        let observation = application.observe(\.isTerminated, options: [.initial]) { app, _ in
-            if app.isTerminated {
-                terminating.yield(true)
-                terminating.finish()
-            }
+        let pid = process.pid
+        let workspace = NSWorkspace.shared
+        let token = workspace.notificationCenter.addObserver(of: workspace, for: NSWorkspace.DidTerminateApplicationMessage.self) { message in
+            guard message.application.processIdentifier == pid else { return }
+            terminating.yield(true)
+            terminating.finish()
         }
-        terminating.onTermination = { _ in observation.invalidate() }
+        terminating.onTermination = { _ in NSWorkspace.shared.notificationCenter.removeObserver(token) }
+        if application.isTerminated {
+            terminating.yield(true)
+            terminating.finish()
+        }
         let reportLookup: @Sendable () -> Result<CrashReport, DiagnosticError>? = { [process] in
             let read = CrashReport.reports(limit: 1) { report in report.isWritten(by: process) }
             if let failure = read.failures.first { return .failure(failure) }
@@ -228,49 +232,60 @@ extension RunningApplication {
 }
 
 extension InstanceState.Window {
-    init?(row: [String: Any]) {
-        guard let owner = row[kCGWindowOwnerPID as String] as? pid_t,
-            let number = row[kCGWindowNumber as String] as? CGWindowID,
-            let layer = row[kCGWindowLayer as String] as? CGWindowLevel,
-            let bounds = row[kCGWindowBounds as String] as? [String: Any],
-            let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
-        else { return nil }
-        let named: String? = row[kCGWindowName as String] as? String
-        let onScreen: Bool = row[kCGWindowIsOnscreen as String] as? Bool ?? false
-        let rawSharing = row[kCGWindowSharingState as String] as? CGWindowSharingType.RawValue
-        let shared = rawSharing.flatMap(CGWindowSharingType.init(rawValue:)) != CGWindowSharingType.none
+    private static let orderedInAttributeBit: UInt32 = 1 << 1
+
+    private init(_ record: WindowRecord, spaceByID: [UInt64: Space]) {
+        let spaces = record.spaceIDs.compactMap { id in spaceByID[id] }
+        let orderedIn = (record.attributes & Self.orderedInAttributeBit) != 0
+        let onCurrentSpace = spaces.isEmpty || spaces.contains(where: \.shown)
+        let onScreen = orderedIn && onCurrentSpace && !record.tags.contains(.hidden) && !record.isMinimized
         self.init(
-            owner: owner,
-            number: number,
-            frame: frame,
-            layer: layer,
+            owner: record.ownerPID,
+            number: record.id,
+            frame: record.bounds,
+            layer: record.level,
             onScreen: onScreen,
-            title: named.flatMap { text in text.isEmpty ? nil : text },
-            shared: shared,
+            title: record.title.flatMap { text in text.isEmpty ? nil : text },
+            parent: record.parentID,
+            spaces: spaces,
+            minimized: record.isMinimized,
+            shared: !record.tags.contains(.avoidsCapture),
             presented: onScreen,
         )
     }
 
-    static func listed(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID) throws(AutomationError) -> [Self] {
-        guard let listed = CGWindowListCopyWindowInfo(option, window) as? [[String: Any]] else {
-            throw AutomationError(subject: "window list", reason: .absent)
-        }
-        return listed.compactMap(Self.init(row:))
-    }
-
-    static func described(_ number: CGWindowID, catalog: WindowCatalog? = nil) throws(AutomationError) -> Self? {
-        guard let row = try all(.optionIncludingWindow, relativeTo: number, catalog: catalog).first else { return nil }
-        return if let catalog { try querySpaces(of: [row], catalog: catalog).first } else { row }
+    static func described(_ number: CGWindowID, catalog: WindowCatalog) throws(AutomationError) -> Self? {
+        try all(.optionIncludingWindow, catalog: catalog, relativeTo: number).first
     }
 
     static func all(
         _ option: CGWindowListOption,
+        catalog: WindowCatalog,
         relativeTo window: CGWindowID = kCGNullWindowID,
         of owner: pid_t? = nil,
         remote: Bool = false,
-        catalog: WindowCatalog? = nil,
     ) throws(AutomationError) -> [Self] {
-        let listing: [Self] = try listed(option, relativeTo: window).filter { row in row.layer >= 0 && !row.frame.isEmpty }
+        let records: [WindowRecord] =
+            if option.contains(.optionIncludingWindow), window != kCGNullWindowID {
+                catalog.window(id: window, options: [.spaces], fields: [.title]).map { [$0] } ?? []
+            } else {
+                catalog.allWindows(options: [.spaces], fields: [.title])
+            }
+        guard !records.isEmpty else { return [] }
+        let spaceByID = Self.spacesByID(from: catalog)
+        let excludeDesktop = option.contains(.excludeDesktopElements)
+        let onScreenOnly = option.contains(.optionOnScreenOnly)
+        let desktopLevel = CGWindowLevelForKey(.desktopWindow)
+        let desktopIconLevel = CGWindowLevelForKey(.desktopIconWindow)
+        let listing: [Self] = records.compactMap { record -> Self? in
+            guard record.level >= 0, !record.bounds.isEmpty else { return nil }
+            if excludeDesktop, record.tags.contains(.desktopPicture) || record.level == desktopLevel || record.level == desktopIconLevel {
+                return nil
+            }
+            let row = Self(record, spaceByID: spaceByID)
+            if onScreenOnly, !row.onScreen { return nil }
+            return row
+        }
         let rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
         let ownedFrames: Set<CGRect> = Set(rows.map(\.frame))
         let byFrame: [CGRect: [Self]] = remote && owner != nil ? Dictionary(grouping: listing, by: \.frame) : [:]
@@ -289,7 +304,7 @@ extension InstanceState.Window {
         }
         let servers: [pid_t: pid_t] = Dictionary(uniqueKeysWithValues: pairs.compactMap(\.self))
         let served: [CGRect: [Self]] = Dictionary(grouping: candidates.filter { row in servers[row.owner] != nil }, by: \.frame)
-        let remapped: [Self] = rows.map { row in
+        return rows.map { row in
             guard let twin = served[row.frame]?.first(where: { candidate in candidate.title == row.title }) else { return row }
             return Self(
                 owner: row.owner,
@@ -310,47 +325,21 @@ extension InstanceState.Window {
                 presented: row.presented,
             )
         }
-        return if let catalog { try querySpaces(of: remapped, catalog: catalog) } else { remapped }
     }
 
-    static func querySpaces(of rows: [Self], catalog: WindowCatalog) throws(AutomationError) -> [Self] {
-        guard !rows.isEmpty else { return rows }
+    private static func spacesByID(from catalog: WindowCatalog) -> [UInt64: Space] {
         let displays = catalog.managedDisplays()
         let displayPairs: [(UInt64, UUID)] = displays.flatMap { entry in
             entry.spaces.map { space in (space.id, entry.displayUUID) }
         }
         let spaceDisplays: [UInt64: Set<UUID>] = Dictionary(grouping: displayPairs, by: \.0)
             .mapValues { pairs in Set(pairs.map(\.1)) }
-        let spaceByID: [UInt64: Space] = Dictionary(
+        return Dictionary(
             displays.flatMap(\.spaces).map { record in
                 let assigned = spaceDisplays[record.id, default: []]
                 return (record.id, Space(record, display: assigned.count == 1 ? assigned.first : nil))
             }
         ) { _, latest in latest }
-        let records = Dictionary(
-            catalog.allWindows(options: [.spaces]).map { record in (record.id, record) }
-        ) { first, _ in first }
-        return rows.map { row in
-            guard let record = records[row.number] else { return row }
-            return Self(
-                owner: row.owner,
-                number: row.number,
-                frame: row.frame,
-                layer: row.layer,
-                onScreen: row.onScreen,
-                title: row.title,
-                parent: record.parentID ?? row.parent,
-                spaces: record.spaceIDs.compactMap { id in spaceByID[id] },
-                minimized: record.isMinimized,
-                shared: row.shared,
-                remote: row.remote,
-                container: row.container,
-                kind: row.kind,
-                document: row.document,
-                prompting: row.prompting,
-                presented: row.presented,
-            )
-        }
     }
 
     func described(by container: Container?, blocking: Bool) -> Self {

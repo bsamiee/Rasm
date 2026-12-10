@@ -31,6 +31,7 @@
         <GenerateTestingPlatformApplicationHelper>true</GenerateTestingPlatformApplicationHelper>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
+        <ValidateXcodeVersion>false</ValidateXcodeVersion>
         <NuGetLockFilePath>packages.macos.lock.json</NuGetLockFilePath>
     </PropertyGroup>
 

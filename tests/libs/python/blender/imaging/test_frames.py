@@ -2,14 +2,13 @@
 
 import math
 
-from expression import NOTHING
-from hypothesis import given, settings, strategies
+from hypothesis import given, strategies
 import numpy as np
 import OpenImageIO
 import pytest
 
+from rasm.testing import settled
 from rasm_imaging import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
-from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -54,32 +53,30 @@ def test_raster_corners_and_centers_are_top_first_with_exact_steps() -> None:
     """Row 0 lies along the top edge and column 0 along the left edge."""
     raster = Raster(bounds=Region(left=-2.0, bottom=10.0, right=6.0, top=16.0), shape=(3, 4))
     np.testing.assert_allclose(raster.step, [2.0, 2.0])
-    np.testing.assert_allclose(raster.corners[0, 0], [-2.0, 14.0])
-    np.testing.assert_allclose(raster.corners[-1, -1], [4.0, 10.0])
-    np.testing.assert_allclose(raster.centers[0, 0], [-1.0, 15.0])
-    np.testing.assert_allclose(raster.centers[-1, -1], [5.0, 11.0])
+    np.testing.assert_allclose(raster.corners[[0, -1], [0, -1]], [[-2.0, 14.0], [4.0, 10.0]])
+    np.testing.assert_allclose(raster.centers[[0, -1], [0, -1]], [[-1.0, 15.0], [5.0, 11.0]])
 
 
 # --- [QUAD_AND_HOMOGRAPHY]
 
 
-@pytest.mark.parametrize("corners", [((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)), ((0.0, 0.0), (1.0, 0.0), (0.8, 1.0), (0.2, 1.0))])
-def test_convex_quads_produce_a_homography(corners: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]) -> None:
-    """CW and CCW strictly convex quads report convex=True and build a homography."""
+@pytest.mark.parametrize(
+    "corners, convex",
+    [
+        (((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)), True),
+        (((0.0, 0.0), (1.0, 0.0), (0.8, 1.0), (0.2, 1.0)), True),
+        (((0.0, 1.0), (1.0, 1.0), (0.3, 0.7), (0.0, 0.0)), False),
+        (((0.0, 1.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)), False),
+        (((0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (0.0, 1.0)), False),
+    ],
+    ids=["cw", "ccw", "concave", "crossed", "collinear"],
+)
+def test_only_strictly_convex_quads_produce_homographies(corners: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]], *, convex: bool) -> None:
+    """Convexity and homography availability agree for each edge topology."""
     quad = Quad(corners=corners)
-    assert quad.convex
-    assert settled(Homography.of(quad)).is_some()
+    assert (quad.convex, settled(Homography.of(quad)).is_some()) == (convex, convex)
 
 
-@pytest.mark.parametrize("corners", [((0.0, 1.0), (1.0, 1.0), (0.3, 0.7), (0.0, 0.0)), ((0.0, 1.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)), ((0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (0.0, 1.0))])
-def test_nonconvex_and_collinear_quads_return_nothing(corners: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]) -> None:
-    """Concave darts, self-intersecting bowties, and collinear quads report convex=False and NOTHING."""
-    quad = Quad(corners=corners)
-    assert not quad.convex
-    assert settled(Homography.of(quad)) is NOTHING
-
-
-@settings(max_examples=40)
 @given(u=strategies.floats(min_value=0.0, max_value=1.0, allow_nan=False), v=strategies.floats(min_value=0.0, max_value=1.0, allow_nan=False))
 def test_homography_roundtrips_perspective_quad_and_masks_past_vanishing_line(u: float, v: float) -> None:
     """Homography maps unit corners to quad corners, inverts inside the quad, and drops points past the vanishing line."""
@@ -107,24 +104,15 @@ def test_homography_roundtrips_perspective_quad_and_masks_past_vanishing_line(u:
 @pytest.mark.parametrize("wrap", [OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Mirror])
 def test_stmap_warp_honors_all_four_oiio_wrap_modes(wrap: OpenImageIO.Wrap) -> None:
     """Shifting coordinates outside [0, 1] produces exact Black, Clamp, Periodic, and Mirror samples."""
-    height, width = 8, 8
-    xs = (np.arange(width, dtype=np.float32) + 0.5) / width
-    ys = (np.arange(height, dtype=np.float32) + 0.5) / height
-    plane = np.stack((np.broadcast_to(xs[None, :], (height, width)), np.broadcast_to(ys[:, None], (height, width)), np.ones((height, width), dtype=np.float32)), axis=-1)
+    axis = (np.arange(8, dtype=np.float32) + 0.5) / 8
+    plane = np.stack((*np.meshgrid(axis, axis), np.ones((8, 8), dtype=np.float32)), axis=-1)
 
     def shifted(samples: np.ndarray) -> np.ndarray:
-        return np.stack((samples[..., 0] + 1.0, samples[..., 1], samples[..., 2]), axis=-1)
+        return samples + np.array([1.0, 0.0, 0.0])
 
-    warped = settled(StMap.bake(width, height, shifted, (wrap, wrap), source_size=(width, height)).warp(plane))
-    match wrap:
-        case OpenImageIO.Wrap.Black:
-            np.testing.assert_allclose(warped, 0.0, atol=1e-6)
-        case OpenImageIO.Wrap.Clamp:
-            np.testing.assert_allclose(warped[..., 0], np.broadcast_to(plane[:, -1:, 0], (height, width)), atol=1e-5)
-        case OpenImageIO.Wrap.Periodic:
-            np.testing.assert_allclose(warped, plane, atol=1e-5)
-        case OpenImageIO.Wrap.Mirror:
-            np.testing.assert_allclose(warped[..., 0], plane[:, ::-1, 0], atol=1e-5)
+    warped = settled(StMap.bake(8, 8, shifted, (wrap, wrap), source_size=(8, 8)).warp(plane))
+    expected = {OpenImageIO.Wrap.Black: np.zeros_like(plane), OpenImageIO.Wrap.Clamp: np.repeat(plane[:, -1:], 8, axis=1), OpenImageIO.Wrap.Periodic: plane, OpenImageIO.Wrap.Mirror: plane[:, ::-1]}
+    np.testing.assert_allclose(warped, expected[wrap], atol=1e-5)
 
 
 def test_slope_tapped_softened_and_displaced_match_analytic_fields() -> None:
@@ -134,9 +122,7 @@ def test_slope_tapped_softened_and_displaced_match_analytic_fields() -> None:
     x, y = centers[..., 0], centers[..., 1]
 
     linear = 2.5 * x - 1.25 * y + 7.0
-    grad = slope(linear, raster)
-    np.testing.assert_allclose(grad[1:-1, 1:-1, 0], 2.5, atol=1e-12)
-    np.testing.assert_allclose(grad[1:-1, 1:-1, 1], -1.25, atol=1e-12)
+    np.testing.assert_allclose(slope(linear, raster)[1:-1, 1:-1], np.broadcast_to([2.5, -1.25], (7, 9, 2)), atol=1e-12)
 
     bilinear = 1.5 * x + 0.75 * y - 0.5 * x * y + 3.0
     probes = np.array([[0.3, 3.4], [2.7, 4.8], [-0.2, 2.9]], dtype=np.float64)

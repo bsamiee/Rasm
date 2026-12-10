@@ -12,10 +12,17 @@ public static class Grasshopper2BenchPlugIn {
 
     private static readonly Lazy<Unit> s_loaded = new(LoadOnce, LazyThreadSafetyMode.ExecutionAndPublication);
 
+    private static Guid Id => PlugIn.IdFromName("Grasshopper2");
+
     public static Unit EnsureLoaded() => s_loaded.Value;
 
+    public static IO<Unit> BindNativeSession() =>
+        from plugin in IO.lift(static () => Conversions.Required(PlugIn.Find(Id)))
+        from session in use(Session.Bind(plugin, typeof(Grasshopper2BenchPlugIn)), static _ => Session.Close)
+        select unit;
+
     private static Unit LoadOnce() =>
-        RhinoBenchHost.Run((PlugInRegistry.LoadPlugIns([PlugIn.IdFromName("Grasshopper2")]) >> IO.lift(static () => {
+        RhinoBenchHost.Run((PlugInRegistry.LoadPlugIns([Id]) >> IO.lift(static () => {
             int failed = PluginServer.LoadAllScopedPlugins().failed;
             if (failed is not 0)
                 throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Grasshopper 2 failed to load {failed} scoped plug-ins."));

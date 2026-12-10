@@ -4,6 +4,26 @@ public import Interaction
 internal import Motion
 public import SwiftUI
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension View {
+    public func fileDropZoneOverlay(
+        policy: FileDropPolicy = FileDropPolicy(),
+        promiseDestination: URL? = nil,
+        isEnabled: Bool = true,
+        onDrop: @escaping @MainActor ([URL]) -> Bool,
+    ) -> some View {
+        modifier(
+            FileDropOverlayModifier(
+                policy: policy,
+                promiseDestination: promiseDestination,
+                isEnabled: isEnabled,
+                onDrop: onDrop,
+            )
+        )
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct FileDropZone<Content: View>: View {
@@ -17,6 +37,7 @@ public struct FileDropZone<Content: View>: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.motionPolicy) private var motionPolicy
     @State private var isTargeted = false
+    @FocusState private var isFocused: Bool
     @State private var isImporterPresented = false
 
     public init(
@@ -37,43 +58,60 @@ public struct FileDropZone<Content: View>: View {
         let shape = theme.radii.concentricShape(tier: .card)
         let activeTarget = isTargeted && isEnabled
 
-        content(activeTarget)
+        let prompt = content(activeTarget)
             .frame(maxWidth: .infinity)
             .padding(theme.spacing.md)
-            .surface(activeTarget ? .selection(strength: .highlight) : .control(isInteractive: allowsBrowse), in: shape)
-            .overlay {
-                shape
-                    .stroke(
-                        activeTarget ? theme.colors.accent : theme.colors.border,
-                        style: StrokeStyle(lineWidth: activeTarget ? 2 : 1, dash: activeTarget ? [] : [5, 4]),
-                    )
-                    .padding(activeTarget ? 1 : 0.5)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .fileDropTarget(
-                policy: policy,
-                promiseDestination: promiseDestination,
-                isEnabled: isEnabled,
-                isTargeted: $isTargeted,
-                onDrop: onDrop,
-            )
-            .fileImporter(
-                isPresented: $isImporterPresented,
-                allowedContentTypes: policy.selectableTypes,
-                allowsMultipleSelection: policy.allowsMultiple,
-                onCompletion: handleImportedFiles,
-            )
-            .motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: activeTarget)
-            .accessibilityAction(named: Text("Choose files", bundle: .module)) {
-                if allowsBrowse, isEnabled {
+
+        Group {
+            if allowsBrowse {
+                Button {
                     isImporterPresented = true
+                } label: {
+                    prompt.contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .focused($isFocused)
+                .focusEffectDisabled()
+                .onKeyPress(.return) {
+                    guard isEnabled else { return .ignored }
+                    isImporterPresented = true
+                    return .handled
+                }
+            } else {
+                prompt
             }
+        }
+        .surface(activeTarget ? .selection(strength: .highlight) : .control(interactivity: allowsBrowse ? .interactive : .passive), in: shape)
+        .overlay {
+            shape
+                .stroke(
+                    activeTarget ? theme.colors.accent : theme.colors.border,
+                    style: StrokeStyle(lineWidth: activeTarget ? 2 : 1, dash: activeTarget ? [] : [5, 4]),
+                )
+                .padding(activeTarget ? 1 : 0.5)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .fileDropTarget(
+            policy: policy,
+            promiseDestination: promiseDestination,
+            isEnabled: isEnabled,
+            isTargeted: $isTargeted,
+            onDrop: onDrop,
+        )
+        .focusVisibleRing(isFocused: isFocused, tier: .card)
+        .fileImporter(
+            isPresented: $isImporterPresented,
+            allowedContentTypes: policy.selectableTypes,
+            allowsMultipleSelection: policy.allowsMultiple,
+            onCompletion: handleImportedFiles,
+        )
+        .motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: activeTarget)
+        .trackFocusModality()
     }
 
     private func handleImportedFiles(_ result: Result<[URL], any Error>) {
-        guard case .success(let urls) = result else { return }
+        guard isEnabled, allowsBrowse, case .success(let urls) = result else { return }
         _ = policy.withAcceptedFiles(urls, url: { url in url }) { accepted in
             accepted.isEmpty ? false : onDrop(accepted)
         }
@@ -143,24 +181,6 @@ public struct DefaultFileDropPrompt: View {
     }
 }
 
-extension View {
-    public func fileDropZoneOverlay(
-        policy: FileDropPolicy = FileDropPolicy(),
-        promiseDestination: URL? = nil,
-        isEnabled: Bool = true,
-        onDrop: @escaping @MainActor ([URL]) -> Bool,
-    ) -> some View {
-        modifier(
-            FileDropOverlayModifier(
-                policy: policy,
-                promiseDestination: promiseDestination,
-                isEnabled: isEnabled,
-                onDrop: onDrop,
-            )
-        )
-    }
-}
-
 private struct FileDropOverlayModifier: ViewModifier {
     let policy: FileDropPolicy
     let promiseDestination: URL?
@@ -168,6 +188,7 @@ private struct FileDropOverlayModifier: ViewModifier {
     let onDrop: @MainActor ([URL]) -> Bool
 
     @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var environmentEnabled
     @State private var isTargeted = false
 
     func body(content: Content) -> some View {
@@ -176,12 +197,12 @@ private struct FileDropOverlayModifier: ViewModifier {
             .fileDropTarget(
                 policy: policy,
                 promiseDestination: promiseDestination,
-                isEnabled: isEnabled,
+                isEnabled: isEnabled && environmentEnabled,
                 isTargeted: $isTargeted,
                 onDrop: onDrop,
             )
             .overlay {
-                if isTargeted {
+                if isTargeted, isEnabled, environmentEnabled {
                     shape
                         .stroke(theme.colors.accent, lineWidth: 2)
                         .padding(1)

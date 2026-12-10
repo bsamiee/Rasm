@@ -213,7 +213,18 @@ describe('test host, benchmark, and affected discovery', () => {
     it('runs only executable benchmark projects as uncached Release benchmarks', ({ discovered: { graph } }) => {
         const benchmarks = Record.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['bench'] === undefined ? [] : [{ name, target: data.targets['bench'] }]));
 
-        expect(benchmarks).toMatchObject([{ name: 'Run', target: { cache: false, options: { commands: [{ command: 'dotnet build Run.csproj --configuration Release -warnAsError', forwardAllArgs: false }, 'dotnet exec bin/Release/net11.0/Run.dll'] } } }]);
+        expect(benchmarks).toMatchObject([
+            {
+                name: 'Run',
+                target: {
+                    executor: '@rasm/nx-dotnet:bench',
+                    cache: false,
+                    parallelism: false,
+                    options: { project: 'bench/run/Run.csproj', frameworks: ['net11.0'], ecosystem: 'dotnet', baselinesDir: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv' },
+                    configurations: { update: { updateBaseline: true }, smoke: { profile: 'smoke' } },
+                },
+            },
+        ]);
     });
 
     it('selects tests after changes to project references or linked runtime inputs and hashes linked runtime inputs', async ({ workspace }) => {

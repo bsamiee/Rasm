@@ -1,9 +1,9 @@
-import Encoding
-import Foundation
-import Processes
-import Security
-import Subprocess
-import System
+internal import Encoding
+internal import Files
+internal import Foundation
+internal import Processes
+internal import Security
+internal import Subprocess
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,7 +30,8 @@ nonisolated struct KeychainItem: Sendable {
     func write(_ password: Data, updating: Bool = true) async throws(AccountError) {
         let arguments = ["add-generic-password"] + (updating ? ["-U"] : []) + ["-a", account, "-s", service, "-X", Hex.encode(password)]
         let line = arguments.map { argument in "\"" + argument.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }.joined(separator: " ") + "\n"
-        _ = if line.utf8.count <= 4032 { try await Self.security(["-i"], input: .string(line)) } else { try await Self.security(Arguments(arguments)) }
+        let result = if line.utf8.count <= 4032 { try await Self.security(["-i"], input: .string(line)) } else { try await Self.security(Arguments(arguments)) }
+        guard result != nil else { throw AccountError(subject: service, reason: .missing) }
     }
 
     func delete() async throws(AccountError) {
@@ -43,7 +44,7 @@ nonisolated struct KeychainItem: Sendable {
             executable: .path("/usr/bin/security"),
             arguments: arguments,
             environment: .custom([:]),
-            workingDirectory: FilePath(URL.homeDirectory.path(percentEncoded: false)),
+            workingDirectory: URL.homeDirectory.filePath,
             platformOptions: .session(shutDownWithin: .seconds(2)),
         )
         do throws(ProcessError) {

@@ -12,7 +12,7 @@ use data_encoding::{DecodeError, Encoding, HEXLOWER};
 use enum_map::EnumMap;
 use imagesize::{ImageError, ImageType};
 use indexmap::{IndexMap, IndexSet};
-use itertools::Either;
+use itertools::{Either, Itertools as _};
 use jiff::{Timestamp, civil};
 use newtype_uuid_macros::impl_typed_uuid_kinds;
 use nonempty_collections::{NEVec, nev};
@@ -363,12 +363,16 @@ pub fn read<R>(stream: R) -> Result<Issues, NEVec<BcfError>>
 where R: Read + Seek {
     const UPGRADED_RELEASE: &str = "2.1";
     let zip = ZipArchive::new(stream).map_err(|source| nev![archive_error(CENTRAL_DIRECTORY)(source)])?;
-    let entries = zip
+    let entry_names = zip
         .file_names()
         .enumerate()
         .map(|(index, name)| name.map_err(archive_error(CENTRAL_DIRECTORY)).and_then(|raw| normalized(&raw).map(|clean| (clean.to_ascii_lowercase(), index))))
-        .collect::<Validated<IndexMap<_, _>, _>>()
+        .collect::<Validated<Vec<_>, _>>()
         .ok()?;
+    if let Some(entry) = entry_names.iter().map(|(entry, _)| entry).duplicates().next() {
+        return Err(nev![archive_error(entry)(ZipError::InvalidArchive("ambiguous archive entry name".into()))]);
+    }
+    let entries: IndexMap<_, _> = entry_names.into_iter().collect();
     let zip = RefCell::new(zip);
     let open = |entry: &str| -> Result<Box<[u8]>, ZipError> {
         let index = *entries.get(&entry.to_ascii_lowercase()).ok_or(ZipError::FileNotFound)?;

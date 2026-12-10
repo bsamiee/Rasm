@@ -1,0 +1,65 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-data"
+edition.workspace = true
+description       = "Columnar record, Parquet lookup and Arrow IPC aggregation benchmarks"
+publish           = false
+autobenches       = false
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+[[bench]]
+name    = "arrow"
+path    = "arrow.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+[[bench]]
+name    = "paired"
+path    = "paired.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+arrow               = { workspace = true }
+bytes               = { workspace = true }
+futures             = { workspace = true }
+newtype-uuid        = { workspace = true }
+newtype-uuid-macros = { workspace = true }
+parquet             = { workspace = true }
+rasm-arrow          = { workspace = true }
+rasm-bench          = { path = "../../../support/rust/bench" }
+serde               = { workspace = true }
+serde_with          = { workspace = true }
+
+[dev-dependencies]
+clap      = { workspace = true }
+criterion = { workspace = true }
+tango-bench = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+heap = []
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

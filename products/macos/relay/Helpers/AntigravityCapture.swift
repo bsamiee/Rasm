@@ -1,7 +1,7 @@
-import CryptoKit
-import Darwin
-import Foundation
-import System
+internal import CryptoKit
+internal import Darwin
+internal import Foundation
+internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -123,8 +123,8 @@ private struct Snapshot: Codable {
 
     static func recording(_ update: Update, from source: Source, email: String, after previous: Self?) -> Self {
         let sample = update.sample
-        var samples = previous?.samples?.filter { pid, entry in pid != source.pid && Source(pid: pid)?.started == entry.started } ?? [:]
-        samples[source.pid] = sample
+        let samples = (previous?.samples?.filter { pid, entry in pid != source.pid && Source(pid: pid)?.started == entry.started } ?? [:])
+            .merging([source.pid: sample]) { _, current in current }
         return if let previous, !update.publishes {
             Self(email: previous.email, plan: previous.plan, quota: previous.quota, capturedAt: previous.capturedAt, samples: samples)
         } else {
@@ -148,9 +148,9 @@ private func readAll(from descriptor: FileDescriptor) throws -> Data {
 }
 
 private func readSnapshot(in folder: FileDescriptor, named name: String, decoder: JSONDecoder) throws -> Snapshot? {
-    let raw = unsafe openat(folder.rawValue, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-    guard raw >= 0 else { return nil }
-    let file = FileDescriptor(rawValue: raw)
+    let handle = unsafe openat(folder.rawValue, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+    guard handle >= 0 else { return nil }
+    let file = FileDescriptor(rawValue: handle)
     let data = try file.closeAfter { try readAll(from: file) }
     return try? decoder.decode(Snapshot.self, from: data)
 }
@@ -172,10 +172,10 @@ private func capture(_ data: Data, from source: Source, at observedAt: Date, und
         let snapshot = Snapshot.recording(update, from: source, email: email, after: current)
         let encoded = try JSONEncoder().encode(snapshot)
         let temporary = ".\(UUID().uuidString)"
-        let rawOutput = unsafe openat(descriptor.rawValue, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR)
-        guard rawOutput >= 0 else { return }
+        let outputHandle = unsafe openat(descriptor.rawValue, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        guard outputHandle >= 0 else { return }
         defer { _ = unsafe unlinkat(descriptor.rawValue, temporary, 0) }
-        let output = FileDescriptor(rawValue: rawOutput)
+        let output = FileDescriptor(rawValue: outputHandle)
         try output.closeAfter {
             _ = try output.writeAll(encoded)
         }

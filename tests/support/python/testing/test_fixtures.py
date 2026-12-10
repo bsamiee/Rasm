@@ -1,0 +1,445 @@
+"""Outcomes, fault assertions, and loopback HTTP hosting of `rasm.testing`."""
+
+from enum import StrEnum
+from io import BytesIO
+import socket
+from urllib.parse import urlparse
+
+import anyio
+from anyio.from_thread import BlockingPortal
+from expression import Error, Ok
+from fontTools.ttLib import TTFont
+import numpy as np
+import pytest
+
+from rasm.testing import bench, raised, refused, settled
+from rasm.testing.arrays import digest_array, swatch_row, synthetic_hdr_grid, uniform_rgba
+from rasm.testing.fonts import draw_ttf, probe_font
+from rasm.testing.hosting import Answer, Hosted, Received
+from rasm_records import Fault, Outcome, Reason
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class _DomainReason(StrEnum):
+    """Distinct reason enum sharing a template with `Reason.FAILED` to test identity matching."""
+
+    SAME_TEXT = Reason.FAILED.value
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _exchange(url: str, raw_request: bytes, /) -> bytes:
+    """Sends one raw HTTP/1.0 request over TCP and reads until the server closes the connection."""
+    parsed = urlparse(url)
+    assert parsed.hostname is not None
+    assert parsed.port is not None
+    with socket.create_connection((parsed.hostname, parsed.port), timeout=5.0) as connection:
+        connection.sendall(raw_request)
+        chunks = list[bytes]()
+        while chunk := connection.recv(4096):
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@pytest.mark.parametrize("outcome, expected", [(Ok(42), 42), (Ok(""), ""), (Ok(None), None)], ids=["int", "empty-str", "none"])
+def test_settled_and_raised_return_ok_values(outcome: Outcome[object], expected: object) -> None:
+    """Both `settled` and `raised` pass through every `Ok` payload unchanged."""
+    assert settled(outcome) == expected
+    assert raised(outcome) == expected
+
+
+def test_settled_fails_with_all_fault_messages() -> None:
+    """`settled` reports every accumulated fault message without internal traceback noise."""
+    faults = (*Fault.of(Reason.OUTSIDE, "width", -1, member="> 0"), *Fault.of(Reason.ABSENT, "scene", member="camera"))
+    with pytest.raises(pytest.fail.Exception) as caught:
+        settled(Error(faults))
+    text = str(caught.value)
+    assert "width accepts > 0, not -1" in text
+    assert "scene holds no camera" in text
+
+
+def test_raised_rethrows_exception_cause_and_falls_back_to_settled() -> None:
+    """`raised` re-raises a `BaseException` cause directly and fails via `settled` when no exception cause exists."""
+    cause = ValueError("broken frame")
+    with pytest.raises(ValueError, match="broken frame") as caught:
+        raised(Error(Fault.of(Reason.INVALID, "frame", cause)))
+    assert caught.value is cause
+
+    with pytest.raises(pytest.fail.Exception, match="frame is invalid"):
+        raised(Error(Fault.of(Reason.INVALID, "frame", "not an exception")))
+
+
+@pytest.mark.parametrize(
+    "outcome, reason, subject, expected_count",
+    [
+        (Error(Fault.of(Reason.OUTSIDE, "width", -5, member="positive")), Reason.OUTSIDE, None, 1),
+        (Error(Fault.of(Reason.OUTSIDE, "width", -5, member="positive")), Reason.OUTSIDE, "width", 1),
+        (Error((*Fault.of(Reason.ABSENT, "a", member="x"), *Fault.of(Reason.INVALID, "b", "bad"))), Reason.INVALID, "b", 2),
+        (Error(Fault.of(Reason.FAILED, "")), Reason.FAILED, "", 1),
+    ],
+    ids=["single-reason", "single-reason-and-subject", "multi-fault-match", "empty-subject-exact"],
+)
+def test_refused_returns_faults_for_matching_refusals(outcome: Outcome[object], reason: StrEnum, subject: str | None, expected_count: int) -> None:
+    """`refused` accepts matching single or accumulated refusals and returns the full `Faults` tuple."""
+    faults = refused(outcome, reason, subject=subject)
+    assert len(faults) == expected_count
+    assert any(fault.reason is reason and (subject is None or fault.subject == subject) for fault in faults)
+
+
+@pytest.mark.parametrize(
+    "outcome, reason, subject, fragments",
+    [
+        (Ok("present"), Reason.ABSENT, None, ("ABSENT", "present")),
+        (Error(Fault.of(Reason.INVALID, "port", 0)), Reason.OUTSIDE, None, ("OUTSIDE", "INVALID", "port")),
+        (Error(Fault.of(Reason.OUTSIDE, "height", -1, member="> 0")), Reason.OUTSIDE, "width", ("width", "height")),
+        (Error(Fault.of(_DomainReason.SAME_TEXT, "job")), Reason.FAILED, None, ("Reason.FAILED", "_DomainReason.SAME_TEXT")),
+    ],
+    ids=["ok-outcome", "wrong-reason", "wrong-subject", "different-enum-same-text"],
+)
+def test_refused_fails_with_diagnostic_on_mismatch(outcome: Outcome[object], reason: StrEnum, subject: str | None, fragments: tuple[str, ...]) -> None:
+    """`refused` rejects `Ok`, wrong reason, wrong subject, and distinct StrEnum sharing template text."""
+    with pytest.raises(pytest.fail.Exception) as caught:
+        refused(outcome, reason, subject=subject)
+    message = str(caught.value)
+    for fragment in fragments:
+        assert fragment in message
+
+
+def test_tcp_opens_for_a_test_requesting_the_event_loop_and_stays_refused_for_others(pytester: pytest.Pytester) -> None:
+    """Under `--disable-socket` with warnings as errors, a test requesting `portal` creates a socket and a test requesting no fixture of the plugin is refused one."""
+    pytester.makepyfile("""
+        import socket
+
+        import pytest
+
+
+        def test_reaching(portal):
+            socket.socket().close()
+
+
+        def test_refused():
+            with pytest.raises(UserWarning, match="tried to use socket"):
+                socket.socket()
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket", "-W", "error").assert_outcomes(passed=2)
+
+
+@pytest.mark.enable_socket
+def test_hosted_captures_method_path_headers_and_body(hosted: Hosted) -> None:
+    """`hosted` serves loopback HTTP, records lower-cased headers and full body, and returns the configured answer."""
+    url, received = hosted(lambda request: Answer(status=201, headers={"X-Echo": request.headers["x-trace"]}, body=request.body.upper()))
+    raw = _exchange(url, b"POST /jobs/submit HTTP/1.0\r\nHost: 127.0.0.1\r\nX-Trace: req-99\r\nContent-Length: 7\r\n\r\nframe-7")
+    head, _, payload = raw.partition(b"\r\n\r\n")
+
+    assert head.startswith(b"HTTP/1.1 201 ") or head.startswith(b"HTTP/1.0 201 ")
+    assert b"x-echo: req-99" in head.lower()
+    assert payload == b"FRAME-7"
+    assert len(received) == 1
+    assert isinstance(received[0], Received)
+    assert (received[0].method, received[0].path, received[0].body) == ("POST", "/jobs/submit", b"frame-7")
+    assert received[0].headers["x-trace"] == "req-99"
+
+
+@pytest.mark.enable_socket
+def test_hosted_answer_gate_blocks_response_until_event_releases(hosted: Hosted, portal: BlockingPortal) -> None:
+    """An `Answer` with `gate` holds the response deterministically until `gate.set()` without wall-clock sleeps."""
+    arrived = portal.call(anyio.Event)
+    release = portal.call(anyio.Event)
+
+    def respond(_request: Received) -> Answer:
+        arrived.set()
+        return Answer(status=202, body=b"released", gate=release)
+
+    url, received = hosted(respond)
+    future = portal.start_task_soon(anyio.to_thread.run_sync, _exchange, url, b"GET /gated HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+    portal.call(arrived.wait)
+    assert len(received) == 1
+    assert not future.done()
+
+    portal.call(release.set)
+    raw = future.result(timeout=5)
+    head, _, payload = raw.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 202 ") or head.startswith(b"HTTP/1.0 202 ")
+    assert payload == b"released"
+
+
+def test_hosted_shuts_down_cleanly_while_a_gated_request_is_in_flight(pytester: pytest.Pytester) -> None:
+    """Server teardown cancels an unreleased `Answer.gate` immediately without hanging."""
+    pytester.makepyfile("""
+        import socket
+        from urllib.parse import urlparse
+
+        import anyio
+
+        from rasm.testing.hosting import Answer
+
+
+        def test_unreleased_gate_shutdown(hosted, portal):
+            arrived = portal.call(anyio.Event)
+            never = portal.call(anyio.Event)
+
+            def hold(_request):
+                arrived.set()
+                return Answer(status=200, body=b"late", gate=never)
+
+            url, _ = hosted(hold)
+            parsed = urlparse(url)
+            client = socket.create_connection((parsed.hostname, parsed.port), timeout=5.0)
+            client.sendall(b"GET /stall HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n")
+            portal.call(arrived.wait)
+            client.close()
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket").assert_outcomes(passed=1)
+
+
+def test_refused_cause_type_matches_same_fault_and_preserves_all_faults() -> None:
+    """A cause requirement accepts subclasses and exception-type tuples only on the matching fault."""
+    error = Error((*Fault.of(Reason.INVALID, "a", TypeError("x")), *Fault.of(Reason.FAILED, "", FileNotFoundError("y"))))
+    assert refused(error, Reason.FAILED, subject="", cause=(ValueError, OSError)) == error.error
+    with pytest.raises(pytest.fail.Exception, match="caused by"):
+        refused(error, Reason.INVALID, cause=OSError)
+
+
+@pytest.mark.parametrize("profile, examples", [("default", 40), ("ci", 100), ("thorough", 250)])
+def test_hypothesis_profiles_are_selected_by_environment(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, profile: str, examples: int) -> None:
+    """The base plugin selects each declared profile before test collection."""
+    monkeypatch.setenv("HYPOTHESIS_PROFILE", profile)
+    pytester.makepyfile(f"""
+        from hypothesis import settings
+
+        def test_profile():
+            assert settings.default.max_examples == {examples}
+            assert settings.default.deadline is None
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin").assert_outcomes(passed=1)
+
+
+def test_base_plugin_does_not_require_optional_dependencies(pytester: pytest.Pytester) -> None:
+    """Missing optional dependency modules, including absent dotted parents, do not prevent collection."""
+    pytester.makeconftest("""
+        from importlib.util import find_spec
+        import pytest
+        from rasm.testing import plugin
+
+        def available(module):
+            if module == "opentelemetry.test.globals_test":
+                raise ModuleNotFoundError("opentelemetry")
+            if module in ("hypercorn", "PyOpenColorIO"):
+                return None
+            return find_spec(module)
+
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_configure(config):
+            plugin.find_spec = available
+    """)
+    pytester.makepyfile("""
+        def test_base(pytestconfig):
+            manager = pytestconfig.pluginmanager
+            assert not manager.hasplugin("rasm.testing.hosting")
+            assert not manager.hasplugin("rasm.testing.telemetry")
+            assert not manager.hasplugin("rasm.testing.ocio")
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin").assert_outcomes(passed=1)
+
+
+def test_loopback_socket_is_bound_and_enabled_without_portal(pytester: pytest.Pytester) -> None:
+    """Requesting a loopback listener enables sockets, while unrelated tests remain blocked."""
+    pytester.makepyfile("""
+        import socket
+        import pytest
+        from pytest_socket import SocketBlockedError
+
+        def test_bound(loopback_socket):
+            assert loopback_socket.getsockname()[0] == "127.0.0.1"
+            with socket.create_connection(loopback_socket.getsockname(), timeout=5) as client:
+                connection, _ = loopback_socket.accept()
+                with connection:
+                    client.sendall(b"ping")
+                    assert connection.recv(4) == b"ping"
+
+        def test_other():
+            with pytest.raises(SocketBlockedError):
+                socket.socket()
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket").assert_outcomes(passed=2)
+
+
+def test_telemetry_restores_environment_and_logging_between_cases(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An isolated case sees no inherited telemetry settings and cannot leak settings or logging state into the next case."""
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "inherited")
+    monkeypatch.setenv("TRACEPARENT", "inherited-trace")
+    monkeypatch.setenv("BAGGAGE", "tenant=outer")
+    pytester.makepyfile("""
+        import logging
+        import os
+        import structlog
+        from opentelemetry import trace
+        from opentelemetry.sdk.trace import TracerProvider
+
+        root = logging.getLogger()
+        level = None
+        handlers = None
+
+        def test_inside(isolated_telemetry):
+            global level, handlers
+            level = root.level
+            handlers = root.handlers.copy()
+            for name in ("OTEL_SERVICE_NAME", "TRACEPARENT", "BAGGAGE"):
+                assert name not in os.environ
+            os.environ["OTEL_NEW"] = "inner"
+            root.setLevel(logging.CRITICAL)
+            root.addHandler(logging.NullHandler())
+            structlog.configure(processors=[])
+            trace.set_tracer_provider(TracerProvider())
+
+        def test_after():
+            assert os.environ["OTEL_SERVICE_NAME"] == "inherited"
+            assert os.environ["TRACEPARENT"] == "inherited-trace"
+            assert os.environ["BAGGAGE"] == "tenant=outer"
+            assert "OTEL_NEW" not in os.environ
+            assert root.level == level
+            assert root.handlers == handlers
+            assert not structlog.is_configured()
+            assert not isinstance(trace.get_tracer_provider(), TracerProvider)
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin").assert_outcomes(passed=2)
+
+
+@pytest.mark.parametrize("hosted", [False, True], ids=["headless", "blender"])
+def test_ocio_config_selects_host_and_is_session_scoped(pytester: pytest.Pytester, *, hosted: bool) -> None:
+    """The fixture reuses built-in or live-host configurations without requiring OCIO on the root interpreter."""
+    pytester.makepyfile(
+        PyOpenColorIO="""
+        calls = []
+        class Config:
+            @staticmethod
+            def CreateFromBuiltinConfig(name):
+                calls.append(name)
+                return object()
+
+        def GetCurrentConfig():
+            calls.append("live")
+            return object()
+    """
+    )
+    expected = "live" if hosted else "ocio://default"
+    pytester.makepyfile(
+        test_ocio=f"""
+        import sys
+        from types import ModuleType
+        import PyOpenColorIO
+
+        if {hosted!r}:
+            sys.modules["bpy"] = ModuleType("bpy")
+
+        def test_first(ocio_config):
+            assert PyOpenColorIO.calls == [{expected!r}]
+
+        def test_second(ocio_config):
+            assert PyOpenColorIO.calls == [{expected!r}]
+    """
+    )
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin").assert_outcomes(passed=2)
+
+
+def test_benchmark_plugin_collects_cyclic_garbage_around_cases(pytester: pytest.Pytester) -> None:
+    """With automatic GC disabled, the plugin collects before setup and before session finish."""
+    pytester.makeconftest("""
+        import gc
+        import pytest
+        import weakref
+
+        class Cycle:
+            def __init__(self):
+                self.self = self
+
+        gc.disable()
+        before = weakref.ref(Cycle())
+        after = None
+
+        @pytest.fixture
+        def cyclic():
+            global after
+            assert before() is None
+            after = weakref.ref(Cycle())
+            return after
+
+        def pytest_sessionfinish(session):
+            assert after() is None
+    """)
+    pytester.makepyfile("""
+        def test_cycle(cyclic):
+            assert cyclic() is not None
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.bench").assert_outcomes(passed=1)
+
+
+def test_footprint_budget_uses_native_byte_delta(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The memory gate accepts equality but refuses an increase exceeding the byte threshold."""
+    readings = iter((1000, 1100, 1000, 1101))
+    monkeypatch.setattr(bench, "memory_footprint", lambda: next(readings))
+    with bench.memory_footprint_budget(100):
+        pass
+    with pytest.raises(pytest.fail.Exception, match="101 bytes; budget 100 bytes"), bench.memory_footprint_budget(100):
+        pass
+
+
+def test_native_footprint_reads_live_process() -> None:
+    """The footprint reader reports at least the interpreter's resident memory."""
+    assert bench.memory_footprint() > 1_048_576
+
+
+def test_digest_bytes_matches_blake2b_64_bit_vector() -> None:
+    """The empty-input BLAKE2b-64 digest is independently specified by the algorithm."""
+    assert bench.digest_bytes(b"") == "e4a6a0577479b2b4"
+
+
+def test_array_digests_are_layout_independent_and_cover_shape_dtype_and_bytes() -> None:
+    """Equal logical pixels have equal digests even in strided storage; distinct fields cannot collide by omission."""
+    dense = np.arange(6, dtype=np.int16).reshape(2, 3)
+    strided = np.zeros((2, 6), dtype=np.int16)
+    strided[:, ::2] = dense
+    assert digest_array(dense) == digest_array(strided[:, ::2])
+    assert len({digest_array(dense), digest_array(dense.reshape(3, 2)), digest_array(dense.astype(np.uint16)), digest_array(dense + 1)}) == 4
+    with pytest.raises(ValueError, match="nondeterministic pointer bytes"):
+        digest_array(np.asarray(["pixel"], dtype=object))
+
+
+def test_uniform_and_swatch_arrays_preserve_color_and_alpha() -> None:
+    """RGBA premultiplication applies alpha to RGB alone; swatches are repeated across rows."""
+    np.testing.assert_array_equal(uniform_rgba((0.5, 1.0, 2.0), alpha=0.25, shape=(1, 2), premultiply=True), [[[0.125, 0.25, 0.5, 0.25]] * 2])
+    np.testing.assert_array_equal(swatch_row(((0.25, 0.5, 1.0), (1.0, 0.0, 0.5)), rows=2), [[[0.25, 0.5, 1.0], [1.0, 0.0, 0.5]]] * 2)
+
+
+def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -> None:
+    """The grid shape never changes with storage layout, and seeded outputs are reproducible."""
+    actual = synthetic_hdr_grid(16, 12, channels=4, seed=21, strided=True, denormal=True)
+    assert actual.shape == (16, 12, 4)
+    assert actual.dtype == np.float32
+    assert not actual.flags.c_contiguous
+    assert np.all((actual[:2, :1, :3] > 0) & (actual[:2, :1, :3] < np.finfo(np.float32).tiny))
+    np.testing.assert_array_equal(actual, synthetic_hdr_grid(16, 12, channels=4, seed=21, strided=True, denormal=True))
+    assert digest_array(actual) != digest_array(synthetic_hdr_grid(16, 12, channels=4, seed=22, strided=True, denormal=True))
+
+
+def test_draw_ttf_has_requested_cmap_advance_bounds_and_name() -> None:
+    """The public font binary carries the supplied glyph and metrics, readable by FontTools."""
+    binary = draw_ttf({"A": (650, (((100, 0), (300, 700), (500, 0)),))}, {65: "A"}, family="Asymmetric", style="Bold")
+    with TTFont(BytesIO(binary)) as font:
+        assert font.getBestCmap() == {65: "A"}
+        assert font["hmtx"]["A"] == (650, 100)
+        assert font["glyf"]["A"].yMax == 700
+        assert font["name"].getDebugName(1) == "Asymmetric"
+
+
+def test_probe_font_keeps_required_letters_and_layout_features() -> None:
+    """Requested script letters survive selection and lam-alef ligature is emitted in the binary."""
+    data, joining, codes = probe_font(2, with_features=True, required=(0x0627, 0x0644))
+    assert codes == (0x0627, 0x0644)
+    assert joining[0x0627] == ("R", "ALEF")
+    assert joining[0x0644] == ("D", "LAM")
+    with TTFont(BytesIO(data)) as font:
+        assert "uni0644_uni0627" in font.getGlyphOrder()
+        assert {record.FeatureTag for record in font["GSUB"].table.FeatureList.FeatureRecord} == {"fina", "init", "medi", "rlig"}

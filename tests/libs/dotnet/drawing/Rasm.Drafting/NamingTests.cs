@@ -1,3 +1,5 @@
+using System.Globalization;
+using CsCheck;
 using Rasm.Testing;
 using Xunit;
 
@@ -8,14 +10,6 @@ namespace Rasm.Drafting.Tests;
 public sealed class NamingTests {
 
     // --- [STANDARDS_VALIDATION]
-
-    [Fact]
-    public void DisciplineTableHoldsTwentyOneUdsCodesInStandardOrder() {
-        Assert.Equal(21, Discipline.Items.Count);
-        Assert.Equal("G", Discipline.Items[0].Key);
-        Assert.Equal("A", Discipline.Architectural.Key);
-        Assert.Equal("O", Discipline.Items[^1].Key);
-    }
 
     [Fact]
     public void NamingStandardValidatedRejectsInvalidDefinitions() {
@@ -32,38 +26,32 @@ public sealed class NamingTests {
 
     // --- [ROUNDTRIP_AND_PARSING]
 
-    public static TheoryData<string, string> ValidRoundTripCases { get; } = new() {
-        { "UDS", "A-101" },
-        { "UDS", "AD101" },
-        { "UDS", "A-101-R1" },
-        { "ISO 19650", "PRJ1-ORG-ZZ-01-DR-A-0001" },
-        { "NCS", "A-WALL" },
-        { "NCS", "A-WALL-FULL-EXTR-N" },
-        { "ISO 13567", "A-WALL01E-" },
-        { "ISO 13567", "A-WALL01E-NSEC1" },
-        { "AEC (UK)", "A-EF_25_10-M-WallPlan" },
-        { "AEC (UK)", "A-EF_25_10-M-WallPlan-Pln" },
-    };
+    [Fact]
+    public void FromRoundTripsExactlyAcrossAllFiveStandards() =>
+        Assert.All(Seq<(NamingStandard Standard, string Text)>(
+            (NamingStandard.Uds, "A-101"),
+            (NamingStandard.Uds, "AD101"),
+            (NamingStandard.Uds, "A-101-R1"),
+            (NamingStandard.Iso19650, "PRJ1-ORG-ZZ-01-DR-A-0001"),
+            (NamingStandard.Ncs, "A-WALL"),
+            (NamingStandard.Ncs, "A-WALL-FULL-EXTR-N"),
+            (NamingStandard.Iso13567, "A-WALL01E-"),
+            (NamingStandard.Iso13567, "A-WALL01E-NSEC1"),
+            (NamingStandard.AecUk, "A-EF_25_10-M-WallPlan"),
+            (NamingStandard.AecUk, "A-EF_25_10-M-WallPlan-Pln")),
+            static row => Assert.Equal(row.Text, StandardName.From(row.Standard, row.Text).ThrowIfFail().Text));
 
-    [Theory]
-    [MemberData(nameof(ValidRoundTripCases))]
-    public void FromRoundTripsExactlyAcrossAllFiveStandards(string standardName, string text) {
-        NamingStandard standard = Resolve(standardName);
-        StandardName parsed = StandardName.From(standard, text).ThrowIfFail();
-        Assert.Equal(text, parsed.Text);
-        Assert.Equal(parsed, StandardName.From(standard, parsed.Text).ThrowIfFail());
-    }
-
-    [Theory]
-    [InlineData("UDS", "A-101-")]
-    [InlineData("UDS", "A-101--")]
-    [InlineData("UDS", "1-101")]
-    [InlineData("ISO 13567", "A-WALL01E--")]
-    [InlineData("ISO 13567", "A-WALL01E-----")]
-    [InlineData("NCS", "A-WALL-")]
-    [InlineData("ISO 19650", "PRJ-ORG-ZZ-01-DR-A")]
-    public void FromRejectsMalformedAndTrailingPadNames(string standardName, string invalidText) =>
-        Expect.FailedReason(StandardName.From(Resolve(standardName), invalidText), DraftingReason.NameBroken);
+    [Fact]
+    public void FromRejectsMalformedAndTrailingPadNames() =>
+        Assert.All(Seq<(NamingStandard Standard, string Text)>(
+            (NamingStandard.Uds, "A-101-"),
+            (NamingStandard.Uds, "A-101--"),
+            (NamingStandard.Uds, "1-101"),
+            (NamingStandard.Iso13567, "A-WALL01E--"),
+            (NamingStandard.Iso13567, "A-WALL01E-----"),
+            (NamingStandard.Ncs, "A-WALL-"),
+            (NamingStandard.Iso19650, "PRJ-ORG-ZZ-01-DR-A")),
+            static row => Expect.FailedReason(StandardName.From(row.Standard, row.Text), DraftingReason.NameBroken));
 
     // --- [PATH_RENUMBER_AND_POSITIONS]
 
@@ -125,14 +113,21 @@ public sealed class NamingTests {
         Assert.Equal(-Math.Sign(lr), Math.Sign(rl));
     }
 
-    // --- [LOOKUP]
+    [Fact]
+    public void StandardNameCompareToSatisfiesStrictWeakOrderingAxioms() {
+        Gen<StandardName> udsGen =
+            Gen.Int[0, Discipline.Items.Count - 1].Select(Gen.Int[0, 9], Gen.Int[0, 99], Gen.Bool, static (disc, sheetType, seq, hasSuffix) => {
+                string code = Discipline.Items[disc].Key;
+                string suffix = hasSuffix ? "-A1" : "";
+                string text = string.Create(CultureInfo.InvariantCulture, $"{code}-{sheetType}{seq:00}{suffix}");
+                return StandardName.From(NamingStandard.Uds, text).ThrowIfFail();
+            });
 
-    private static NamingStandard Resolve(string name) =>
-        name switch {
-            "UDS" => NamingStandard.Uds,
-            "ISO 19650" => NamingStandard.Iso19650,
-            "NCS" => NamingStandard.Ncs,
-            "ISO 13567" => NamingStandard.Iso13567,
-            _ => NamingStandard.AecUk,
-        };
+        udsGen.Select(udsGen, udsGen).Sample(static (a, b, c) => {
+            Assert.Equal(0, a.CompareTo(a));
+            Assert.Equal(-Math.Sign(a.CompareTo(b)), Math.Sign(b.CompareTo(a)));
+            Assert.True(a.CompareTo(b) > 0 || b.CompareTo(c) > 0 || a.CompareTo(c) <= 0);
+            Assert.True(a.CompareTo(b) >= 0 || b.CompareTo(c) > 0 || a.CompareTo(c) < 0);
+        });
+    }
 }

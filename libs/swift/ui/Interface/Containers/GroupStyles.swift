@@ -1,5 +1,5 @@
 public import Appearance
-public import Foundation
+public import CoreFoundation
 internal import Motion
 internal import Observation
 public import SwiftUI
@@ -9,11 +9,15 @@ public import SwiftUI
 @MainActor
 @Observable
 public final class DisclosureExpansion<ID: Hashable & Sendable> {
+    // --- [STATE]
+
     public private(set) var expandedIDs: Set<ID>
 
     public init(expandedIDs: Set<ID> = []) {
         self.expandedIDs = expandedIDs
     }
+
+    // --- [EXPANSION]
 
     public func isExpanded(_ id: ID) -> Bool {
         expandedIDs.contains(id)
@@ -73,9 +77,24 @@ extension DisclosureGroupStyle where Self == HeaderDisclosureGroupStyle {
     public static var header: Self { Self() }
 }
 
+extension ControlGroupStyle where Self == GlassClusterControlGroupStyle {
+    public static var glassCluster: Self { Self() }
+
+    public static func glassCluster(
+        axis: Axis = .horizontal,
+        spacing: CGFloat = 6,
+        shape: ControlShape = .capsule,
+        isInteractive: Bool = true,
+    ) -> Self {
+        Self(axis: axis, spacing: spacing, shape: shape, isInteractive: isInteractive)
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct CardGroupBoxStyle: GroupBoxStyle {
+    // --- [STATE]
+
     private let tier: SurfaceTier
 
     @Environment(\.theme) private var theme
@@ -83,6 +102,8 @@ public struct CardGroupBoxStyle: GroupBoxStyle {
     public init(tier: SurfaceTier = .opaque(.raisedSurface)) {
         self.tier = tier
     }
+
+    // --- [BODY]
 
     public func makeBody(configuration: Configuration) -> some View {
         let shape = theme.radii.concentricShape(tier: .card)
@@ -100,6 +121,8 @@ public struct CardGroupBoxStyle: GroupBoxStyle {
 }
 
 public struct ReadableFormStyle: FormStyle {
+    // --- [STATE]
+
     private let maxWidth: CGFloat
 
     @Environment(\.theme) private var theme
@@ -107,6 +130,8 @@ public struct ReadableFormStyle: FormStyle {
     public init(maxWidth: CGFloat = 680) {
         self.maxWidth = maxWidth.isFinite && maxWidth > 0 ? maxWidth : 680
     }
+
+    // --- [BODY]
 
     public func makeBody(configuration: Configuration) -> some View {
         let shape = theme.radii.concentricShape(tier: .card)
@@ -140,10 +165,14 @@ public struct ReadableFormStyle: FormStyle {
 }
 
 public struct AdaptiveLabeledContentStyle: LabeledContentStyle {
+    // --- [STATE]
+
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public init() {}
+
+    // --- [BODY]
 
     public func makeBody(configuration: Configuration) -> some View {
         let layout =
@@ -158,7 +187,6 @@ public struct AdaptiveLabeledContentStyle: LabeledContentStyle {
         layout {
             configuration.label
                 .foregroundStyle(theme.colors.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
             configuration.content
                 .foregroundStyle(theme.colors.primary)
         }
@@ -166,10 +194,15 @@ public struct AdaptiveLabeledContentStyle: LabeledContentStyle {
 }
 
 public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
+    // --- [STATE]
+
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.layoutDirection) private var layoutDirection
 
     public init() {}
+
+    // --- [BODY]
 
     public func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
@@ -180,10 +213,10 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
                 }
             } label: {
                 HStack(spacing: theme.spacing.xs) {
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(theme.typography.caption)
                         .foregroundStyle(theme.colors.secondary)
-                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .rotationEffect(.degrees(configuration.isExpanded ? (layoutDirection == .rightToLeft ? -90 : 90) : 0))
                         .motionAnimation(theme.motion.animation(for: .micro, policy: motionPolicy), value: configuration.isExpanded)
                         .accessibilityHidden(true)
                     configuration.label
@@ -204,6 +237,8 @@ public struct HeaderDisclosureGroupStyle: DisclosureGroupStyle {
 }
 
 public struct DividedStack<Content: View>: View {
+    // --- [STATE]
+
     private let axis: Axis
     private let spacing: CGFloat
     private let content: Content
@@ -220,6 +255,8 @@ public struct DividedStack<Content: View>: View {
         self.spacing = spacing.isFinite ? max(0, spacing) : 8
         self.content = content()
     }
+
+    // --- [BODY]
 
     public var body: some View {
         Group(subviews: content) { subviews in
@@ -247,44 +284,63 @@ public struct DividedStack<Content: View>: View {
     }
 }
 
-public struct CompactEmptyState<Actions: View>: View {
-    private let title: LocalizedStringResource
-    private let systemImage: String
-    private let description: LocalizedStringResource?
-    private let actions: Actions
+public struct GlassClusterControlGroupStyle: ControlGroupStyle {
+    // --- [STATE]
+
+    private let axis: Axis
+    private let spacing: CGFloat
+    private let shape: ControlShape
+    private let isInteractive: Bool
 
     @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Namespace private var clusterNamespace
 
     public init(
-        _ title: LocalizedStringResource,
-        systemImage: String,
-        description: LocalizedStringResource? = nil,
-        @ContentBuilder actions: () -> Actions = { EmptyView() },
+        axis: Axis = .horizontal,
+        spacing: CGFloat = 6,
+        shape: ControlShape = .capsule,
+        isInteractive: Bool = true,
     ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.description = description
-        self.actions = actions()
+        self.axis = axis
+        self.spacing = spacing.isFinite ? max(0, spacing) : 6
+        self.shape = shape
+        self.isInteractive = isInteractive
     }
 
-    public var body: some View {
-        ContentUnavailableView {
-            Label {
-                Text(title)
-                    .font(theme.typography.headline)
-            } icon: {
-                Image(systemName: systemImage)
-                    .foregroundStyle(theme.colors.secondary)
-            }
-        } description: {
-            if let description {
-                Text(description)
-                    .font(theme.typography.callout)
-                    .foregroundStyle(theme.colors.secondary)
-            }
-        } actions: {
-            actions
+    // --- [BODY]
+
+    @ContentBuilder
+    public func makeBody(configuration: Configuration) -> some View {
+        switch shape {
+            case .automatic, .rounded:
+                cluster(configuration, in: theme.radii.concentricShape(tier: .control))
+            case .capsule: cluster(configuration, in: Capsule())
+            case .circle: cluster(configuration, in: Circle())
         }
-        .padding(theme.spacing.contentPadding)
+    }
+
+    private func cluster(_ configuration: Configuration, in outline: some Shape) -> some View {
+        let layout =
+            switch axis {
+                case .horizontal: AnyLayout(HStackLayout(spacing: spacing))
+                case .vertical: AnyLayout(VStackLayout(spacing: spacing))
+            }
+
+        return GlassEffectContainer(spacing: spacing) {
+            Group(subviews: configuration.content) { subviews in
+                layout {
+                    ForEach(subviews) { subview in
+                        subview
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, theme.spacing.sm)
+                            .padding(.vertical, theme.spacing.xs)
+                            .glassEffect(.regular.interactive(isEnabled && isInteractive), in: outline)
+                            .glassEffectUnion(id: "glass-cluster", namespace: clusterNamespace)
+                            .contentShape([.interaction, .focusEffect], outline)
+                    }
+                }
+            }
+        }
     }
 }

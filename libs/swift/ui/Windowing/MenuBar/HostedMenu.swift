@@ -10,7 +10,7 @@ public import SwiftUI
 public enum HostedMenu {
     public static let defaultCardWidth: CGFloat = 280
     private static let fallbackCardHeight: CGFloat = 36
-    public static func makeMenu<Content: View>(@ViewBuilder rootView: () -> Content) -> NSHostingMenu<Content> {
+    public static func makeMenu<Content: View>(@ContentBuilder rootView: () -> Content) -> NSHostingMenu<Content> {
         NSHostingMenu(rootView: rootView())
     }
 
@@ -195,5 +195,25 @@ public final class InteractiveStatusMenu: NSMenu {
         Task { @MainActor in
             window.sendEvent(event)
         }
+    }
+}
+
+@MainActor
+public final class HostedScenes<Content: Scene> {
+    public let representation: NSHostingSceneRepresentation<Content>
+    public private(set) var isInstalled = false
+
+    public var environment: EnvironmentValues {
+        representation.environment
+    }
+
+    public init(@SceneBuilder rootScene: () -> Content) {
+        self.representation = NSHostingSceneRepresentation(rootScene: rootScene)
+    }
+
+    public func install(into application: NSApplication = .shared) {
+        guard !isInstalled else { return }
+        application.addSceneRepresentation(representation)
+        isInstalled = true
     }
 }

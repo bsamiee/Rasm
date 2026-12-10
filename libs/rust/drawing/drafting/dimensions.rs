@@ -15,7 +15,9 @@ use uom::si::{self, Quantity, SI};
 
 use crate::notation::{self, Sign};
 use crate::text::{Frame, Label, Typesetter, labelled};
-use crate::{DraftingError, Geometry, Graphics, Head, Lettering, Terminator, bounds, directed, fraction, indexed, joined, oriented, polyline, readable, stroked, symbols, terminated, transformed};
+use crate::{
+    DraftingError, Geometry, Graphics, Head, Lettering, Terminator, bounds, directed, fraction, indexed, joined, oriented, polyline, readable, stroked, symbols, tangent, terminated, transformed,
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -196,18 +198,10 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         let accuracy = style.tolerance.get();
         let settings = &style.dimension;
         let [size, overshoot] = [settings.terminator.size, settings.overshoot].map(Width::into_inner);
-        let tangent = |at: f64| {
-            curve
-                .subsegment(at..at + 1.0)
-                .path_segments(accuracy)
-                .next()
-                .map(|segment| {
-                    let cubic = segment.to_cubic();
-                    (cubic.p1 - cubic.p0).normalize()
-                })
-                .filter(|direction| direction.is_finite())
+        let direction = |at: f64| curve.subsegment(at..at + 1.0).path_segments(accuracy).next().and_then(|segment| tangent(segment, 0.0));
+        let [Some(opening), Some(along), Some(closing)] = [0.0, 0.5, 1.0].map(direction) else {
+            return Err(DraftingError::Geometry(Geometry::Coincident).into());
         };
-        let [Some(opening), Some(along), Some(closing)] = [0.0, 0.5, 1.0].map(tangent) else { return Err(DraftingError::Geometry(Geometry::Coincident).into()) };
         let length = curve.to_path(accuracy).perimeter(accuracy);
         let (start, end) = heads.left_and_right();
         let ends = f64::from(u8::from(start.is_some())) + f64::from(u8::from(end.is_some()));
@@ -328,7 +322,9 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
     };
     let angular = |typesetter: &mut Typesetter, Angular { first, second, radius, sweep, tolerancing }: &Angular| {
         let vertex = first.crossing_point(*second).filter(|vertex| vertex.is_finite()).ok_or(DraftingError::Geometry(Geometry::Parallel))?;
-        let ray = |line: &Line| if line.p0.distance(vertex) < line.p1.distance(vertex) { line.p1 - vertex } else { line.p0 - vertex };
+        let ray = |line: &Line| {
+            if line.p0.distance(vertex) < line.p1.distance(vertex) { line.p1 - vertex } else { line.p0 - vertex }
+        };
         let swept = |from: Vec2, to: Vec2| {
             let interior = from.cross(to).atan2(from.dot(to));
             match sweep {
@@ -387,13 +383,24 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         let center = *placement * arc.center;
         let [start, middle, end] = [arc.start(), arc.eval(0.5), arc.end()].map(|point| *placement * point);
         let radius = center.distance(start) + offset;
+        (radius.is_finite() && radius > 0.0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
         let sweep = arc.sweep_angle * placement.determinant().signum();
         let bisector = (middle - center).normalize();
-        let parallel = sweep.abs() <= FRAC_PI_2;
-        let foot = |point: Point| {
+        bisector.is_finite().ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+        let discriminant = |point: Point| {
             let relative = point - center;
             let projected = relative.dot(bisector);
-            if parallel { point + bisector * (projected.mul_add(projected, radius.mul_add(radius, -relative.hypot2())).sqrt() - projected) } else { center + relative.normalize() * radius }
+            projected.mul_add(projected, radius.mul_add(radius, -relative.hypot2()))
+        };
+        let parallel = sweep.abs() <= FRAC_PI_2 && [start, end].into_iter().all(|point| discriminant(point) >= 0.0);
+        let foot = |point: Point| {
+            let relative = point - center;
+            if parallel {
+                let projected = relative.dot(bisector);
+                point + bisector * (discriminant(point).sqrt() - projected)
+            } else {
+                center + relative.normalize() * radius
+            }
         };
         let [near, far] = [start, end].map(foot);
         let [opening, closing] = [near, far].map(|point| point - center);

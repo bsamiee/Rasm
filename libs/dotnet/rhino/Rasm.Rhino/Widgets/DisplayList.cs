@@ -261,6 +261,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
         WidgetStyleSheet sheet = chain.Combine(over);
         foreach (Part part in widget.Parts) {
             _lowering.Indices.TryAdd(part, (uint)_lowering.Parts.Count);
+            _lowering.Indices.TryAdd(part.Origin, (uint)_lowering.Parts.Count);
             uint style = Requested(sheet[part.Role, part.Series].Combine(part.Style), panel);
             _lowering.Parts.Add(new LaidPart(
                 part,
@@ -544,8 +545,8 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
                 kind = rasm_rhino_constraint_kind.geometry,
                 data = new() { geometry = list.Lowered(held.Geometry) },
                 offset = held.Offset,
-                wire_density = held.WireDensity,
-                face = held.Face,
+                wire_density = Conversions.Unset(held.WireDensity),
+                face = Conversions.Unset(held.Face),
             },
             onConstructionPlane: static (_, _) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.construction_plane },
             onTargetPlane: static (_, _) => new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.target_plane },
@@ -627,7 +628,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
             shape: static (_, held) => new rasm_rhino_primitive {
                 kind = rasm_rhino_primitive_kind.shape,
                 data = new() {
-                    shape = new() {
+                    shape = held.Form.Lowered with {
                         unit = held.Unit,
                         sweep = held.Sweep.Map(static sweep => new rasm_rhino_sweep {
                             horizontal = sweep.Horizontal,
@@ -637,8 +638,6 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
                             latitude_highlight = sweep.LatitudeHighlight.IfNone(0),
                             longitude_highlight = sweep.LongitudeHighlight.IfNone(0),
                         }).IfNone(default(rasm_rhino_sweep)),
-                        kind = held.Form.Kind,
-                        flags = held.Form.Flags,
                     },
                 },
             },

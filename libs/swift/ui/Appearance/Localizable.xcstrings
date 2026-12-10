@@ -1,17 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "Adjust theme seed colors or contrast mode to satisfy contrast minimums.": {
-      "comment": "Recovery suggestion when perceptual contrast solving cannot satisfy minimum WCAG/APCA targets.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adjust theme seed colors or contrast mode to satisfy contrast minimums."
-          }
-        }
-      }
-    },
     "Assign a unique identifier or remove the duplicate theme file.": {
       "comment": "Recovery suggestion when two theme files share the same UUID.",
       "localizations": {

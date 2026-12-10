@@ -1,9 +1,9 @@
-import { posix } from 'node:path';
-import type { NxJsonConfiguration, ProjectGraph, TargetConfiguration } from '@nx/devkit';
+import type { NxJsonConfiguration } from '@nx/devkit';
+import { Probe } from '@rasm/nx/benchmark/probe';
+import { ProbeFixture } from '@rasm/testing/nx/probe';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Predicate, Record, Struct } from 'effect';
+import { Effect, Predicate, Struct } from 'effect';
 import { expect } from 'vitest';
-import { Probe } from '#/probe';
 
 const { it } = Workspace;
 
@@ -22,21 +22,10 @@ const POLYGLOT = {
     'swift-leaf': { root: 'libs/swift-leaf', technology: 'swift', files: ['Lib.swift'], targets: { build: { inputs: ['default'] } } },
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fixture = (projects: Record.ReadonlyRecord<string, { readonly root: string; readonly technology: string; readonly files: readonly string[]; readonly targets: Record.ReadonlyRecord<string, Pick<TargetConfiguration, 'inputs' | 'dependsOn' | 'outputs'>>; readonly uses?: readonly string[] }>) => {
-    const held = Record.map(projects, ({ root, files }) => files.map((file) => ({ file: posix.join(root, file), hash: file })));
-    const graph: ProjectGraph = {
-        nodes: Record.map(projects, ({ root, technology, targets }, name) => ({ name, type: 'lib', data: { root, metadata: { technologies: [technology] }, targets: Record.map(targets, (target) => ({ executor: 'nx:noop', cache: true, ...target })) } })),
-        dependencies: Record.map(projects, ({ uses = [] }, source) => uses.map((target) => ({ source, target, type: 'static' }))),
-    };
-    return { graph, files: held, written: { 'package.json': '{"name":"repo","private":true}', ...Record.fromIterableWith(Record.values(held).flat(), ({ file }) => [file, '']) } };
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it('selects leaf, test-file, shared-lib, TS suite/color, and readme probes per ecosystem with exact reverse-dependency closures', () => {
-    const { graph, files } = fixture({
+    const { graph, files } = ProbeFixture.graph({
         ...POLYGLOT,
         'ts-leaf-bench': { root: 'tests/ts-bench', technology: 'vitest', files: ['leaf.bench.ts'], uses: ['ts-leaf'], targets: { bench: { inputs: ['default'] } } },
         '@rasm/color': { root: 'libs/typescript/graphics/color', technology: 'typescript', files: ['color.ts'], targets: { build: { inputs: ['production'] } } },
@@ -60,7 +49,7 @@ it('selects leaf, test-file, shared-lib, TS suite/color, and readme probes per e
 });
 
 it('classifies a TypeScript project holding Python fixtures as TypeScript, ignores excluded leaf paths, and excludes tests from SharedLib', () => {
-    const { graph, files } = fixture({
+    const { graph, files } = ProbeFixture.graph({
         'ts-plugin': { root: 'libs/ts-plugin', technology: 'typescript', files: ['src/index.ts', 'fixtures/sample.py', 'src/index.fuzz.ts', 'vite.config.ts', 'docs/README.md'], targets: { check: {} } },
         'tests-support': { root: 'tests/support/shared', technology: 'typescript', files: ['helper.ts'], targets: { check: {} } },
         'tests-consumer': { root: 'tests/app', technology: 'vitest', files: ['app.test.ts'], uses: ['tests-support'], targets: { test: {} } },
@@ -74,7 +63,7 @@ it('classifies a TypeScript project holding Python fixtures as TypeScript, ignor
 });
 
 it('reports no false invalidation and no readme impact on a clean polyglot workspace', async ({ workspace }) => {
-    const { graph, files, written } = fixture(POLYGLOT);
+    const { graph, files, written } = ProbeFixture.graph(POLYGLOT);
     workspace.write(written);
 
     const summary = await Effect.runPromise(Probe.evaluate(graph, NX_JSON, Probe.select(graph, files)));
@@ -83,7 +72,7 @@ it('reports no false invalidation and no readme impact on a clean polyglot works
 });
 
 it('flags readme invalidations once default inputs drop the README exclusion', async ({ workspace }) => {
-    const { graph, files, written } = fixture(POLYGLOT);
+    const { graph, files, written } = ProbeFixture.graph(POLYGLOT);
     workspace.write(written);
 
     const summary = await Effect.runPromise(Probe.evaluate(graph, { namedInputs: { ...NX_JSON.namedInputs, default: ['{projectRoot}/**/*'] } }, Probe.select(graph, files).filter(Predicate.isTagged('Readme'))));
@@ -92,7 +81,7 @@ it('flags readme invalidations once default inputs drop the README exclusion', a
 });
 
 it('accounts for explicit target project inputs and their dependency closure while flagging raw cross-project globs', async ({ workspace }) => {
-    const { graph, written } = fixture({
+    const { graph, written } = ProbeFixture.graph({
         'py-records': { root: 'libs/py-records', technology: 'python', files: ['records.py'], targets: { check: { inputs: ['default'] } } },
         'py-refurb': { root: 'libs/py-refurb', technology: 'python', files: ['plugin.py'], uses: ['py-records'], targets: { check: { inputs: ['default', '^production'] } } },
         'py-stubs': { root: 'libs/py-stubs', technology: 'python', files: ['stubs.py'], targets: { check: { inputs: ['default'] } } },
@@ -112,7 +101,7 @@ it('accounts for explicit target project inputs and their dependency closure whi
 });
 
 it('accounts for exact glob-free filesets and recursive upstream producers while flagging wildcard filesets', async ({ workspace }) => {
-    const { graph, written } = fixture({
+    const { graph, written } = ProbeFixture.graph({
         'ts-shared': { root: 'libs/ts-shared', technology: 'typescript', files: ['shared.ts'], targets: { build: { inputs: ['production'] } } },
         'swift-app': {
             root: 'apps/swift-app',
@@ -134,7 +123,7 @@ it('accounts for exact glob-free filesets and recursive upstream producers while
 });
 
 it('evaluates split targets dynamically and exempts root check--* only for non-Readme probes', async ({ workspace }) => {
-    const { graph, written } = fixture({
+    const { graph, written } = ProbeFixture.graph({
         rasm: { root: '.', technology: 'typescript', files: ['package.json', 'README.md'], targets: { 'check--typescript': { inputs: ['{workspaceRoot}/**/*.ts', '{workspaceRoot}/**/*.md'] } } },
         'ts-lib': { root: 'libs/ts-lib', technology: 'typescript', files: ['index.ts', 'README.md'], targets: { 'build--typescript': { inputs: ['production'] }, 'check--typescript': { inputs: ['default'] } } },
         'ts-unrelated': { root: 'libs/ts-unrelated', technology: 'typescript', files: ['other.ts'], targets: { 'check--publint': { inputs: ['default', '{workspaceRoot}/libs/ts-lib/**/*.ts'] } } },
@@ -152,7 +141,7 @@ it('evaluates split targets dynamically and exempts root check--* only for non-R
 });
 
 it('enforces BenchOnlyEdit, TestOnlyEdit, and SharedColorProbe invalidation rules', async ({ workspace }) => {
-    const { graph, written } = fixture({
+    const { graph, written } = ProbeFixture.graph({
         rasm: { root: '.', technology: 'typescript', files: ['package.json'], targets: { 'check--typescript': { inputs: ['{workspaceRoot}/**/*.ts'] } } },
         '@rasm/color': { root: 'libs/typescript/graphics/color', technology: 'typescript', files: ['color.ts'], targets: { 'build--typescript': { inputs: ['production'] } } },
         '@rasm/consumer': { root: 'libs/consumer', technology: 'typescript', files: ['index.ts'], uses: ['@rasm/color'], targets: { 'check--typescript': { inputs: ['default', '^production'] } } },
@@ -213,7 +202,7 @@ it.for([
         want: [['TestFile', []]],
     },
 ])('reports false invalidations from $title exactly', async ({ project, projects, nxJson = NX_JSON, want }, { workspace }) => {
-    const { graph, files, written } = fixture(projects);
+    const { graph, files, written } = ProbeFixture.graph(projects);
     workspace.write(written);
 
     const summary = await Effect.runPromise(

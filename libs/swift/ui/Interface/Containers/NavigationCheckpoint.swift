@@ -2,6 +2,14 @@ public import Foundation
 internal import Observation
 public import SwiftUI
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum NavigationReturnResult: Equatable, Hashable, Sendable {
+    case returned
+    case blockedByLock
+    case checkpointNotFound
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
@@ -14,12 +22,6 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
     public init(_ type: Value.Type = Value.self, name: String? = nil) {
         self.name = name ?? String(reflecting: type)
     }
-}
-
-public enum NavigationReturnResult: Equatable, Hashable, Sendable {
-    case returned
-    case blockedByLock
-    case checkpointNotFound
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -39,7 +41,14 @@ public final class NavigationCheckpointRegistry {
 
     private struct Registration {
         let token: UUID
-        var handler: @MainActor (any Sendable) -> Void
+        let handler: @MainActor (any Sendable) -> Void
+
+        init<Value: Sendable>(token: UUID = UUID(), handler: @escaping @MainActor (Value) -> Void) {
+            self.token = token
+            self.handler = { payload in
+                if let typed = payload as? Value { handler(typed) }
+            }
+        }
     }
 
     @ObservationIgnored private var handlers: [CheckpointKey: [Registration]] = [:]
@@ -55,15 +64,9 @@ public final class NavigationCheckpointRegistry {
         _ checkpoint: NavigationCheckpoint<Value>,
         handler: @escaping @MainActor (Value) -> Void,
     ) -> UUID {
-        let key = CheckpointKey(checkpoint)
-        let token = UUID()
-        let entry = Registration(token: token) { payload in
-            if let typed = payload as? Value {
-                handler(typed)
-            }
-        }
-        handlers[key, default: []].append(entry)
-        return token
+        let entry = Registration(handler: handler)
+        handlers[CheckpointKey(checkpoint), default: []].append(entry)
+        return entry.token
     }
 
     public func updateHandler<Value: Sendable>(
@@ -75,11 +78,7 @@ public final class NavigationCheckpointRegistry {
         guard var entries = handlers[key],
             let index = entries.firstIndex(where: { entry in entry.token == token })
         else { return }
-        entries[index].handler = { payload in
-            if let typed = payload as? Value {
-                handler(typed)
-            }
-        }
+        entries[index] = Registration(token: token, handler: handler)
         handlers[key] = entries
     }
 
@@ -154,28 +153,50 @@ extension View {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct NavigationCheckpointModifier<Value: Sendable>: ViewModifier {
+    private struct Registration {
+        let registry: NavigationCheckpointRegistry
+        let checkpoint: NavigationCheckpoint<Value>
+        let token: UUID
+    }
+
     let checkpoint: NavigationCheckpoint<Value>
     let action: @MainActor (Value) -> Void
+    private let actionRevision = UUID()
 
     @Environment(\.navigationCheckpoints) private var registry
-    @State private var token: UUID?
+    @State private var isVisible = false
+    @State private var registration: Registration?
 
     func body(content: Content) -> some View {
-        if let registry, let token {
-            registry.updateHandler(checkpoint, token: token, handler: action)
-        }
-        return
-            content
+        content
             .onAppear {
-                guard let registry else { return }
-                token = registry.register(checkpoint, handler: action)
+                isVisible = true
+                synchronizeRegistration()
+            }
+            .onChange(of: actionRevision) {
+                synchronizeRegistration()
+            }
+            .onChange(of: registry.map(ObjectIdentifier.init)) {
+                synchronizeRegistration()
             }
             .onDisappear {
-                if let registry, let token {
-                    registry.unregister(checkpoint, token: token)
-                }
-                token = nil
+                isVisible = false
+                synchronizeRegistration()
             }
+    }
+
+    private func synchronizeRegistration() {
+        let activeRegistry = isVisible ? registry : nil
+        if let registration, registration.registry === activeRegistry, registration.checkpoint == checkpoint {
+            registration.registry.updateHandler(checkpoint, token: registration.token, handler: action)
+            return
+        }
+        if let registration {
+            registration.registry.unregister(registration.checkpoint, token: registration.token)
+        }
+        registration = activeRegistry.map { registry in
+            Registration(registry: registry, checkpoint: checkpoint, token: registry.register(checkpoint, handler: action))
+        }
     }
 }
 
@@ -184,14 +205,29 @@ private struct NavigationLockModifier: ViewModifier {
 
     @Environment(\.navigationCheckpoints) private var registry
     @State private var lockID = UUID()
+    @State private var isVisible = false
+    @State private var appliedRegistry: NavigationCheckpointRegistry?
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: isLocked, initial: true) { _, locked in
-                registry?.setLock(locked, token: lockID)
+            .onAppear {
+                isVisible = true
+                synchronizeLock()
+            }
+            .onChange(of: isLocked ? registry.map(ObjectIdentifier.init) : nil) {
+                synchronizeLock()
             }
             .onDisappear {
-                registry?.setLock(false, token: lockID)
+                isVisible = false
+                synchronizeLock()
             }
+    }
+
+    private func synchronizeLock() {
+        let target = isVisible && isLocked ? registry : nil
+        guard appliedRegistry !== target else { return }
+        appliedRegistry?.setLock(false, token: lockID)
+        target?.setLock(true, token: lockID)
+        appliedRegistry = target
     }
 }

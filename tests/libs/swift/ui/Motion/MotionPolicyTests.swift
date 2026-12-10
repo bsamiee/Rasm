@@ -1,8 +1,8 @@
-import Foundation
-import Motion
-import QuartzCore
-import SwiftUI
-import Testing
+internal import Foundation
+internal import Motion
+internal import QuartzCore
+internal import SwiftUI
+internal import Testing
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,15 +15,6 @@ private let resolveCases: [(policy: MotionPolicy, fallback: MotionFallback, isTr
     (.disabled, .fade, false, nil),
     (.disabled, .cut, true, nil),
 ]
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-private struct NonSendableTrigger: Equatable {
-    let step: Int
-}
-
-@available(*, unavailable)
-extension NonSendableTrigger: Sendable {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -76,25 +67,44 @@ struct MotionPolicyTests {
     func applyRespectsDisablesAnimationsAndDisabledPolicy() {
         var locked = Transaction(animation: .smooth)
         locked.disablesAnimations = true
+        locked.tracksVelocity = true
         MotionPolicy.system.apply(to: &locked, animation: .bouncy)
+        MotionPolicy.disabled.apply(to: &locked)
         let keptDisabled = locked.disablesAnimations
         let keptSmooth = locked.animation == .smooth
+        let keptTracking = locked.tracksVelocity
         #expect(keptDisabled)
         #expect(keptSmooth)
+        #expect(keptTracking)
 
         var reduced = Transaction(animation: .bouncy)
-        MotionPolicy.reduced.apply(to: &reduced, fallback: .fade)
+        reduced.tracksVelocity = true
+        let scale = MotionScale(reducedDuration: 0.25)
+        MotionPolicy.reduced.apply(to: &reduced, reducedAnimation: scale.reducedCrossfadeAnimation)
         let reducedStillAnimates = !reduced.disablesAnimations
-        let reducedUsesCrossfade = reduced.animation == MotionScale.reducedCrossfade
+        let reducedUsesCrossfade = reduced.animation == .timingCurve(.easeOut, duration: 0.25)
+        let reducedTracksVelocity = reduced.tracksVelocity
         #expect(reducedStillAnimates)
         #expect(reducedUsesCrossfade)
+        #expect(reducedTracksVelocity)
+
+        var immediate = Transaction(animation: nil)
+        immediate.tracksVelocity = true
+        MotionPolicy.reduced.apply(to: &immediate, reducedAnimation: scale.reducedCrossfadeAnimation)
+        let remainsImmediate = immediate.animation == nil && !immediate.disablesAnimations
+        let immediateTracksVelocity = immediate.tracksVelocity
+        #expect(remainsImmediate)
+        #expect(immediateTracksVelocity)
 
         var disabled = Transaction(animation: .bouncy)
+        disabled.tracksVelocity = true
         MotionPolicy.disabled.apply(to: &disabled, animation: .smooth)
         let disabledMarked = disabled.disablesAnimations
         let disabledCleared = disabled.animation == nil
+        let disabledTracksVelocity = disabled.tracksVelocity
         #expect(disabledMarked)
         #expect(disabledCleared)
+        #expect(disabledTracksVelocity)
     }
 
     @Test
@@ -189,26 +199,23 @@ struct MotionPolicyTests {
     func motionEffectScheduleSuppressesWithinCooldown() {
         var schedule = MotionEffectSchedule()
         let t0 = ContinuousClock.now
-        let admittedFirst = schedule.admitTrigger(at: t0, cooldown: .milliseconds(50))
-        let suppressedMidCooldown = !schedule.admitTrigger(at: t0.advanced(by: .milliseconds(25)), cooldown: .milliseconds(50))
-        let admittedAfterCooldown = schedule.admitTrigger(at: t0.advanced(by: .milliseconds(50)), cooldown: .milliseconds(50))
-        #expect(admittedFirst)
+        let acceptedFirst = schedule.acceptTrigger(at: t0, cooldown: .milliseconds(50))
+        let suppressedMidCooldown = !schedule.acceptTrigger(at: t0.advanced(by: .milliseconds(25)), cooldown: .milliseconds(50))
+        let acceptedAfterCooldown = schedule.acceptTrigger(at: t0.advanced(by: .milliseconds(50)), cooldown: .milliseconds(50))
+        #expect(acceptedFirst)
         #expect(suppressedMidCooldown)
-        #expect(admittedAfterCooldown)
+        #expect(acceptedAfterCooldown)
     }
 
     @MainActor
     @Test
-    func transitionAndCoreAnimationHelpersClampInvalidInputs() {
+    func transitionAndCoreAnimationClampInvalidInputs() {
         let scaleFade = ScaleFadeTransition(scale: -1, blur: -4)
         let slideFade = SlideFadeTransition(edge: .leading, offset: .nan)
-        let glass = GlassMaterializeTransition(scale: .infinity)
         let scaleClamped = scaleFade.scale == 0.92 && scaleFade.blur == 0
         let slideClamped = slideFade.offset == 16
-        let glassClamped = glass.scale == 0.96
         #expect(scaleClamped)
         #expect(slideClamped)
-        #expect(glassClamped)
 
         let layer = CALayer()
         layer.scrub(progress: 1.5, duration: 2.0)
@@ -232,11 +239,6 @@ struct MotionPolicyTests {
 
         let builtInTransition = OpacityTransition().respectingPolicy(.reduced, fallback: .fade)
         let preservesPolicy = builtInTransition.policy == .reduced && builtInTransition.fallback == .fade
-        let wrappedView = Text("Motion").motionTransition(.move(edge: .top), isPresented: true)
-        let wrappedFeedback = wrappedView.motionSensoryFeedback(.selection, trigger: NonSendableTrigger(step: 1))
-        let wrappedEffect = wrappedFeedback.motionEffect(.pulse(), trigger: NonSendableTrigger(step: 1))
-        let hasRenderedView = String(describing: type(of: wrappedEffect)).isEmpty == false
         #expect(preservesPolicy)
-        #expect(hasRenderedView)
     }
 }

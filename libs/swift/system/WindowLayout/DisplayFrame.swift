@@ -60,6 +60,31 @@ public enum LayoutEdge: String, Hashable, Codable, Sendable, CaseIterable {
             case .maxY: .maxYEdge
         }
     }
+
+    public var opposite: Self {
+        switch self {
+            case .minX: .maxX
+            case .maxX: .minX
+            case .minY: .maxY
+            case .maxY: .minY
+        }
+    }
+
+    public var axis: LayoutAxis {
+        switch self {
+            case .minX, .maxX: .horizontal
+            case .minY, .maxY: .vertical
+        }
+    }
+
+    public var direction: DisplayDirection {
+        switch self {
+            case .minX: .left
+            case .maxX: .right
+            case .minY: .up
+            case .maxY: .down
+        }
+    }
 }
 
 public enum DisplayOverlap: Equatable, Sendable {
@@ -121,6 +146,15 @@ public struct PaddingInsets: Hashable, Codable, Sendable {
     public static func uniform(_ inset: Double) -> Self {
         Self(top: inset, bottom: inset, left: inset, right: inset)
     }
+
+    func insetting(_ rect: CGRect, minimumSize: CGSize = .zero) -> CGRect {
+        CGRect(
+            x: rect.minX + left,
+            y: rect.minY + top,
+            width: max(minimumSize.width, rect.width - left - right),
+            height: max(minimumSize.height, rect.height - top - bottom),
+        )
+    }
 }
 
 public struct PaddingPolicy: Hashable, Codable, Sendable {
@@ -136,15 +170,7 @@ public struct PaddingPolicy: Hashable, Codable, Sendable {
 
     // --- [CONSTANTS]
 
-    public static let standard = Self(
-        outer: .zero,
-        externalBar: 0,
-        windowGap: 0,
-        ignoreNotch: false,
-        minimumDiagonalInches: 0,
-        stageManagerStrip: 50...250,
-        skipInnerGapForCentering: true,
-    )
+    public static let standard = Self()
 
     // --- [INITIALIZATION]
 
@@ -216,7 +242,7 @@ public struct DisplayFrame: Hashable, Codable, Sendable {
     // --- [QUERIES]
 
     public var isUsable: Bool {
-        !isAsleep && isOnline && bounds.width > 0 && bounds.height > 0
+        !isAsleep && isOnline && Self.isUsableRect(bounds)
     }
 
     public var center: CGPoint {
@@ -231,16 +257,12 @@ public struct DisplayFrame: Hashable, Codable, Sendable {
         let base = policy.ignoreNotch ? bounds : usableBounds
         guard diagonalInches >= policy.minimumDiagonalInches else { return base }
         let stripInset = stageManagerStripWidth.map { width in min(max(width, policy.stageManagerStrip.lowerBound), policy.stageManagerStrip.upperBound) } ?? 0
-        let leftInset = policy.outer.left + (stageManagerEdge == .minX ? stripInset : 0)
-        let rightInset = policy.outer.right + (stageManagerEdge == .maxX ? stripInset : 0)
-        let topInset = policy.outer.top + policy.externalBar + (stageManagerEdge == .minY ? stripInset : 0)
-        let bottomInset = policy.outer.bottom + (stageManagerEdge == .maxY ? stripInset : 0)
-        return CGRect(
-            x: base.minX + leftInset,
-            y: base.minY + topInset,
-            width: max(0, base.width - leftInset - rightInset),
-            height: max(0, base.height - topInset - bottomInset),
-        )
+        return PaddingInsets(
+            top: policy.outer.top + policy.externalBar + (stageManagerEdge == .minY ? stripInset : 0),
+            bottom: policy.outer.bottom + (stageManagerEdge == .maxY ? stripInset : 0),
+            left: policy.outer.left + (stageManagerEdge == .minX ? stripInset : 0),
+            right: policy.outer.right + (stageManagerEdge == .maxX ? stripInset : 0),
+        ).insetting(base)
     }
 }
 
@@ -265,15 +287,35 @@ extension DisplayFrame {
         bounds: (Item) -> CGRect,
     ) -> [Item] {
         let entries = items.map { item in DisplayPerimeter(item: item, id: item[keyPath: id], bounds: bounds(item)) }
-        return peelPerimeter(entries).map(\.item)
+        let shells = sequence(state: entries) { remaining -> [DisplayPerimeter<Item, ID>]? in
+            guard !remaining.isEmpty else { return nil }
+            let shell = perimeter(remaining)
+            let consumed = Set(shell.map(\.id))
+            remaining.removeAll { entry in consumed.contains(entry.id) }
+            return shell
+        }
+        return shells.flatMap { shell in shell.map(\.item) }
     }
 
-    public static func zOrdered(_ displays: [Self], rowTolerance: Double = 40) -> [Self] {
-        displays.sorted { lhs, rhs in
-            abs(lhs.bounds.minY - rhs.bounds.minY) <= rowTolerance
-                ? lhs.bounds.minX < rhs.bounds.minX
-                : lhs.bounds.minY < rhs.bounds.minY
+    public static func zOrdered(_ displays: [Self]) -> [Self] {
+        let fromTop = displays.sorted { lhs, rhs in
+            (lhs.bounds.minY, lhs.bounds.minX, lhs.id) < (rhs.bounds.minY, rhs.bounds.minX, rhs.id)
         }
+        let rows = sequence(state: fromTop[...]) { pending -> [Self]? in
+            guard let leader = pending.first else { return nil }
+            let row = sequence(state: (pending: pending.dropFirst(), bottom: leader.bounds.maxY)) { state -> Self? in
+                guard let next = state.pending.first, next.bounds.minY < state.bottom else { return nil }
+                state.pending = state.pending.dropFirst()
+                state.bottom = min(state.bottom, next.bounds.maxY)
+                return next
+            }
+            let ordered = ([leader] + Array(row)).sorted { lhs, rhs in
+                (lhs.bounds.minX, lhs.bounds.minY, lhs.id) < (rhs.bounds.minX, rhs.bounds.minY, rhs.id)
+            }
+            pending = pending.dropFirst(ordered.count)
+            return ordered
+        }
+        return Array(rows.joined())
     }
 
     public static func directionalTarget(
@@ -294,13 +336,11 @@ extension DisplayFrame {
             to: origin.bounds,
             in: directional.isEmpty ? centerCandidates(others, of: origin.bounds, direction: direction) : directional,
         )
-        if let forward { return forward }
-        guard wrap else { return nil }
-        return farthestOpposite(in: others, direction: direction)
+        return forward ?? (wrap ? farthestOpposite(in: others, direction: direction) : nil)
     }
 
     public static func stackTarget(for frame: CGRect, in displays: [Self], minimumOverlapFraction: Double = 0.5) -> Self? {
-        let usable = displays.filter(\.isUsable)
+        let usable = zOrdered(displays.filter(\.isUsable))
         let frameArea = Double(frame.width * frame.height)
         guard frameArea > 0 else { return greatestOverlap(for: frame, in: usable) }
         let scored = usable.compactMap { display -> (display: Self, area: Double)? in
@@ -308,7 +348,9 @@ extension DisplayFrame {
             let area = overlap.isNull ? 0 : Double(overlap.width * overlap.height)
             return area / frameArea > minimumOverlapFraction ? (display, area) : nil
         }
-        return scored.max { lhs, rhs in lhs.area < rhs.area }?.display ?? usable.max { lhs, rhs in lhs.id < rhs.id }
+        return scored.max { lhs, rhs in
+            (lhs.area, lhs.display.isMain ? 1 : 0) < (rhs.area, rhs.display.isMain ? 1 : 0)
+        }?.display ?? usable.first(where: \.isMain) ?? usable.first
     }
 
     public static func greatestOverlap(for frame: CGRect, in displays: [Self]) -> Self? {
@@ -322,11 +364,13 @@ extension DisplayFrame {
     }
 
     public static func classifyOverlap(frame: CGRect, with bounds: CGRect) -> DisplayOverlap {
-        if bounds.contains(frame) { return .inside }
-        if frame.contains(bounds) { return .contains }
         let intersection = frame.intersection(bounds)
-        if intersection.isNull || intersection.isEmpty { return .disjoint }
-        return .partial(area: Double(intersection.width * intersection.height))
+        return switch (bounds.contains(frame), frame.contains(bounds), intersection.isNull || intersection.isEmpty) {
+            case (true, _, _): .inside
+            case (false, true, _): .contains
+            case (false, false, true): .disjoint
+            case (false, false, false): .partial(area: Double(intersection.width * intersection.height))
+        }
     }
 
     public static func outerEdgeDisplay(
@@ -334,25 +378,35 @@ extension DisplayFrame {
         in displays: [Self],
         overlapThreshold: Double = 100,
     ) -> Self? {
+        outerEdgeDisplay(for: edge, from: nil, in: displays, overlapThreshold: overlapThreshold)
+    }
+
+    public static func outerEdgeDisplay(
+        for edge: CGRectEdge,
+        from originID: DisplayID?,
+        in displays: [Self],
+        overlapThreshold: Double = 100,
+    ) -> Self? {
         let usable = displays.filter(\.isUsable)
-        return usable.first { candidate in
-            usable.allSatisfy { other in
-                guard other.id != candidate.id else { return true }
-                return switch edge {
-                    case .minXEdge:
-                        !(other.bounds.maxX <= candidate.bounds.minX + 1
-                            && orthogonalOverlap(candidate.bounds.minY...candidate.bounds.maxY, other.bounds.minY...other.bounds.maxY) >= overlapThreshold)
-                    case .maxXEdge:
-                        !(other.bounds.minX >= candidate.bounds.maxX - 1
-                            && orthogonalOverlap(candidate.bounds.minY...candidate.bounds.maxY, other.bounds.minY...other.bounds.maxY) >= overlapThreshold)
-                    case .minYEdge:
-                        !(other.bounds.maxY <= candidate.bounds.minY + 1
-                            && orthogonalOverlap(candidate.bounds.minX...candidate.bounds.maxX, other.bounds.minX...other.bounds.maxX) >= overlapThreshold)
-                    case .maxYEdge:
-                        !(other.bounds.minY >= candidate.bounds.maxY - 1
-                            && orthogonalOverlap(candidate.bounds.minX...candidate.bounds.maxX, other.bounds.minX...other.bounds.maxX) >= overlapThreshold)
-                }
+        let direction = LayoutEdge(edge).direction
+        func outward(from candidate: Self) -> Self? {
+            let aligned = usable.filter { other in
+                let overlap =
+                    switch direction {
+                        case .left, .right: orthogonalOverlap(candidate.bounds.minY...candidate.bounds.maxY, other.bounds.minY...other.bounds.maxY)
+                        case .up, .down: orthogonalOverlap(candidate.bounds.minX...candidate.bounds.maxX, other.bounds.minX...other.bounds.maxX)
+                    }
+                return other.id != candidate.id && overlap >= overlapThreshold
+                    && isInDirection(other.bounds, of: candidate.bounds, direction: direction, spanOverlapRatio: 0)
             }
+            return nearest(to: candidate.bounds, in: aligned)
+        }
+        switch originID {
+            case let id?:
+                guard let origin = usable.first(where: { display in display.id == id }) else { return nil }
+                return sequence(first: origin, next: outward).reduce(origin) { _, display in display }
+            case nil:
+                return zOrdered(usable).first { outward(from: $0) == nil }
         }
     }
 
@@ -402,10 +456,9 @@ extension DisplayFrame {
         )
     }
 
-    private static func peelPerimeter<Item: Sendable, ID: Comparable & Hashable & Sendable>(
+    private static func perimeter<Item: Sendable, ID: Comparable & Hashable & Sendable>(
         _ remaining: [DisplayPerimeter<Item, ID>]
     ) -> [DisplayPerimeter<Item, ID>] {
-        guard !remaining.isEmpty else { return [] }
         let top =
             remaining
             .filter { entry in
@@ -438,10 +491,7 @@ extension DisplayFrame {
                 }
             }
             .sorted { lhs, rhs in (-lhs.bounds.maxY, lhs.bounds.minX, lhs.id) < (-rhs.bounds.maxY, rhs.bounds.minX, rhs.id) }
-        let shell = (top + right + bottom + left).uniqued(by: \.id)
-        let consumed = Set(shell.map(\.id))
-        let inner = remaining.filter { entry in !consumed.contains(entry.id) }
-        return shell + peelPerimeter(inner)
+        return (top + right + bottom + left).uniqued(by: \.id)
     }
 
     private static func intervalsOverlap(_ aMin: Double, _ aMax: Double, _ bMin: Double, _ bMax: Double) -> Bool {
