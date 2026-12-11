@@ -158,6 +158,7 @@
         { "binName": "clangd", "extensionId": "llvm-vs-code-extensions.vscode-clangd", "toolSources": ["conda:clang-tools", "github:llvm/llvm-project"], "vscodeSetting": { "key": "clangd.path" } }
     ],
     "mise.enableCodeLens": false,
+    "mise.enableConfigDiagnostics": false,
 
     // --- [OXC] -------------------------------------------------------------------------
 

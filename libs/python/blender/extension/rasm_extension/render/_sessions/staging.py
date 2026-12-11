@@ -691,7 +691,7 @@ def capture_passes(identity: Identity, scene: bpy.types.Scene, frame: int, path:
     with ExitStack() as scope, bpy.context.temp_override(scene=scene):
         scope.enter_context(intermediate(identity, scene))
         scope.callback(restore_frame, scene, scene.frame_current, scene.frame_subframe, scene.camera)
-        for member, value in (
+        for member, applied in (
             ("use_compositing", False),
             ("use_sequencer", False),
             ("use_render_cache", False),
@@ -701,7 +701,7 @@ def capture_passes(identity: Identity, scene: bpy.types.Scene, frame: int, path:
             ("filepath", os.fsdecode(bpy.path.template_escape(os.fspath(path)))),
         ):
             scope.callback(setattr, settings, member, getattr(settings, member))
-            setattr(settings, member, value)
+            setattr(settings, member, applied)
         scene.frame_set(frame)
         return scope.enter_context(_capture_format(config, layered=True).held(settings.image_settings)).bind(lambda _: native(identity, scene, RenderCall(write_still=True))).map(lambda _: None)
 

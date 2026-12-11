@@ -598,10 +598,10 @@ ignore                    = [
     # --- [COUNTS]
 
     "complex-structure",                                                                                                                                                                         # Complexity scores push one-caller helper extraction, ast-grep `no-fourth-nesting-level-python` bounds nesting
-    "too-many-arguments",                                                                                                                                                                        # Argument counts push one-caller parameter records and wrappers
     "too-many-branches",                                                                                                                                                                         # Branch counts push one-caller helper extraction, ast-grep `no-fourth-nesting-level-python` bounds nesting
     "too-many-locals",                                                                                                                                                                           # Local counts push one-caller helper extraction
-    "too-many-positional-arguments",                                                                                                                                                             # Positional counts do not establish a domain record or keyword contract
+    "too-many-parameters",                                                                                                                                                                       # Parameter counts push one-caller parameter records and wrappers
+    "too-many-positional-parameters",                                                                                                                                                            # Positional counts do not establish a domain record or keyword contract
     "too-many-public-methods",                                                                                                                                                                   # Member counts push one-caller helper extraction
     "too-many-return-statements",                                                                                                                                                                # Return counts push one-caller helper extraction, `match` arms return per case
     "too-many-statements",                                                                                                                                                                       # Statement counts push one-caller helper extraction
@@ -612,8 +612,8 @@ ignore                    = [
     "f-string-in-exception",                                                                                                                                                                     # Moves message into a local only the raise reads
     "lambda-assignment",                                                                                                                                                                         # Pushes a `def` statement for a callback each `match` arm binds
     "magic-value-comparison",                                                                                                                                                                    # Moves a compared literal into a constant only that comparison reads
-    "raise-vanilla-args",                                                                                                                                                                        # Pushes an exception class per message, raises stay for defects
-    "raw-string-in-exception",                                                                                                                                                                   # Moves message into a local only the raise reads
+    "raise-exception-with-message",                                                                                                                                                              # Pushes an exception class per message, raises stay for defects
+    "string-literal-in-exception",                                                                                                                                                               # Moves message into a local only the raise reads
 
     # --- [IMPORTS]
 
@@ -684,13 +684,13 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 [tool.ruff.lint.per-file-ignores]
 # --- [TESTS]
 
-"**/tests/**"                                            = ["assert", "implicit-namespace-package"]  # pytest imports each test file by rootdir path, a test root holds no package
-"tests/libs/python/runtime/telemetry/test_records.py"    = ["banned-api"]                            # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/products/cli/foundry/test_checks.py"              = ["import-private-name"]                   # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
-"tests/tools/refurb/test_defaults.py"                    = ["exec-builtin", "suspicious-eval-usage"] # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
-"tests/tools/refurb/test_python_versions.py"             = ["suspicious-eval-usage"]                 # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
-"tests/libs/python/runtime/telemetry/test_process.py"    = ["banned-api"]                            # Cases log through third-party stdlib loggers and read the logger class the scope restores
-"tests/support/python/testing/rasm/testing/telemetry.py" = ["banned-api"]                            # The fixture restores third-party process logging and structlog configuration
+"**/tests/**"                                            = ["assert", "implicit-namespace-package"] # pytest imports each test file by rootdir path, a test root holds no package
+"tests/libs/python/runtime/telemetry/test_records.py"    = ["banned-api"]                           # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
+"tests/products/cli/foundry/test_checks.py"              = ["import-private-name"]                  # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
+"tests/tools/refurb/test_defaults.py"                    = ["eval", "exec"]                         # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
+"tests/tools/refurb/test_python_versions.py"             = ["eval"]                                 # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
+"tests/libs/python/runtime/telemetry/test_process.py"    = ["banned-api"]                           # Cases log through third-party stdlib loggers and read the logger class the scope restores
+"tests/support/python/testing/rasm/testing/telemetry.py" = ["banned-api"]                           # The fixture restores third-party process logging and structlog configuration
 
 # --- [LIBRARIES]
 

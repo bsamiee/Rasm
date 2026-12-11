@@ -699,6 +699,7 @@ testcontainers         = { version = ">=0.27.3, <0.28", default-features = false
 testcontainers-modules = { version = "0.15.0", default-features = false, features = ["aws-lc-rs", "clickhouse", "kafka", "localstack", "minio", "mosquitto", "hashicorp_vault", "postgres", "redis", "rustfs", "valkey"] } # Prebuilt service definitions that integration tests start, default `ring` adds ring beside aws-lc-rs
 tokio-test             = "0.4.6"                                                                                                                                                                                           # Scripted async byte peers and future polling utilities in tests
 tracing-test           = "0.2.6"                                                                                                                                                                                           # Captured spans and events asserted in tests
+vt100                  = "0.18.1"                                                                                                                                                                                          # Terminal emulator parsing pty output into the screen grid that interactive tests assert
 wiremock               = "0.6.5"                                                                                                                                                                                           # HTTP doubles on loopback server
 
 # --- [MEMBERS]

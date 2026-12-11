@@ -88,7 +88,7 @@ class CompositorRecord(Case, frozen=True, kw_only=True):
 
     prepared_when: ClassVar[Socket | None] = None
 
-    def graph(self, shell: GraphInputs) -> Outcome[Expr | ResultOverBase]:  # ruff: ignore[no-self-use]
+    def graph(self, shell: GraphInputs) -> Outcome[Expr | ResultOverBase]:  # ruff: ignore[unused-self]
         """Passes the entering image through a CPU-only effect."""
         return Ok(shell.color)
 

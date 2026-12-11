@@ -35,7 +35,7 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
         fea.statements = [*starmap(ast.LanguageSystemStatement, systems), *_statements(self.source, (Single, Ligatures, Contextual), systems, {})]
         return str(fea)
 
-    def write(self, font: Font, feaFile: ast.FeatureFile, compiler: FeatureCompiler | None = None) -> bool:  # ruff: ignore[invalid-argument-name]
+    def write(self, font: Font, feaFile: ast.FeatureFile, compiler: FeatureCompiler | None = None) -> bool:  # ruff: ignore[non-lowercase-parameter-name]
         """Constructs native attachments before custom positioning under the file's language systems, then stores complete executable feature text on its UFO."""
         before = frozenset(feaFile.statements)
         CursFeatureWriter(mode=self.mode).write(font, feaFile, compiler=compiler)

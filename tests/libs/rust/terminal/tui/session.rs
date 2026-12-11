@@ -1,3 +1,4 @@
+use core::num::NonZero;
 use core::time::Duration;
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
@@ -16,6 +17,7 @@ use vt100::{Parser, Screen};
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LIMIT: Duration = Duration::from_secs(8);
+const ROWS: NonZero<u16> = NonZero::new(48).unwrap();
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -30,12 +32,19 @@ struct Pty {
 
 impl Pty {
     fn started(columns: u16, args: &[&str]) -> io::Result<Self> {
-        let terminal = openpty(&Winsize { ws_row: 48, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 }, None)?;
+        let terminal = openpty(&Winsize { ws_row: ROWS.get(), ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 }, None)?;
         let mut cooked = tcgetattr(&terminal.slave)?;
         cooked.local_flags.insert(LocalFlags::ECHO | LocalFlags::ICANON);
         tcsetattr(&terminal.slave, SetArg::TCSANOW, &cooked)?;
         let child = fixture().args(args).stdin(Stdio::from(terminal.slave.try_clone()?)).stdout(Stdio::from(terminal.slave.try_clone()?)).stderr(Stdio::piped()).spawn()?;
-        Ok(Self { child, master: File::from(terminal.master), slave: terminal.slave, cooked, parser: Parser::new(48, columns, 0), transcript: Vec::new() })
+        Ok(Self {
+            child,
+            master: File::from(terminal.master),
+            slave: terminal.slave,
+            cooked,
+            parser: Parser::new(ROWS, NonZero::try_from(columns).map_err(io::Error::other)?, 0),
+            transcript: Vec::new(),
+        })
     }
 
     fn screen(&self) -> String { self.parser.screen().contents() }
