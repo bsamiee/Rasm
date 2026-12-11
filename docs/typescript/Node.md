@@ -18,7 +18,7 @@ V8 runtime globals available in Node versus stage-3 declarations `lib: ["esnext"
 | [INDEX] | [STATUS] | [PRIMITIVES]                                                                                     |
 | :-----: | :------- | :----------------------------------------------------------------------------------------------- |
 |  [01]   | Live     | `Temporal` (`Temporal.Instant`, `PlainDate`, `ZonedDateTime`, `Duration`)                        |
-|  [02]   | Live     | `Iterator.zip`, `Iterator.zipKeyed`, `Iterator.concat`, iterator helpers (`map`, `toArray`)      |
+|  [02]   | Live     | `Iterator.{zip,zipKeyed,concat}`, `Iterator.prototype.{map,toArray,join,includes}`               |
 |  [03]   | Live     | `Map.prototype.getOrInsert`, `getOrInsertComputed`, `WeakMap.prototype.getOrInsert*`             |
 |  [04]   | Live     | `Math.sumPrecise`, `Float16Array`, `Error.isError`, `RegExp.escape`, `Promise.try`               |
 |  [05]   | Live     | `Uint8Array.fromBase64`, `Uint8Array.fromHex`, `toBase64`, `toHex`                               |
@@ -49,7 +49,7 @@ Node built-in modules and archive standardization across hosts:
 
 | [INDEX] | [MODULE]      | [STABILITY]  | [CAPABILITIES]                                                                        |
 | :-----: | :------------ | :----------- | :------------------------------------------------------------------------------------ |
-|  [01]   | `node:sqlite` | Stable       | `Database` (async), `DatabaseSync`, `Statement`, `StatementSync`, `Session`, `backup` |
+|  [01]   | `node:sqlite` | Stable       | `Database` (`DatabaseSync` alias), `Statement`, `StatementSync`, `Session`, `backup`  |
 |  [02]   | `node:ffi`    | Experimental | `DynamicLibrary`, `dlopen`, `dlsym`, `dlclose`, typed reads (`--allow-ffi`)           |
 |  [03]   | `node:vfs`    | Experimental | `VirtualFileSystem`, `MemoryProvider`, `RealFSProvider`, `ZipProvider`, `--vfs-load`  |
 |  [04]   | `node:bench`  | Experimental | `bench`, `suite`, `describe`, `doNotOptimize`, `createRunner`, `--experimental-bench` |
@@ -58,7 +58,7 @@ Node built-in modules and archive standardization across hosts:
 
 Built-in usage rules:
 - `effect/encoding` `Zip` handles ZIP archives across hosts (`Zip.encode()` / `Zip.decode()`), replacing `zip` subprocesses and third-party packages
-- `node:sqlite` emits no `ExperimentalWarning`, backs `@effect/sql-sqlite-node`, and provides async `Database`
+- `node:sqlite` emits no `ExperimentalWarning`, backs `@effect/sql-sqlite-node`, and aliases sync `Database` and `Statement` (`backup` async)
 - `node:ffi` replaces spawned macOS shell tools (`defaults`, `sw_vers`, Cocoa queries) via one service over a `DynamicLibrary` symbol image
 - `node:fs` `mkdtempDisposableSync` integrates with `using` and `Effect.acquireDisposable` to delete temporary test directories automatically
 - `node:module` `findPackageJSON` and `node:crypto` `hash` replace custom manifest walks and third-party hashing packages on Node
@@ -70,7 +70,7 @@ Process timeout, configuration, inspector probe mode, and Vitest worker executio
 
 | [INDEX] | [FLAG_OR_COMMAND]                                       | [BEHAVIOR]                                                               |
 | :-----: | :------------------------------------------------------ | :----------------------------------------------------------------------- |
-|  [01]   | `--process-timeout=<ms>`                                | Prints active handles explaining why process stayed alive on timeout     |
+|  [01]   | `--process-timeout=<duration>`                          | Prints active handles after duration (`30s`, `60000ms`), exits `124`     |
 |  [02]   | `--process-timeout-worker-stacks`                       | Includes Worker thread JS stacks when `--process-timeout` triggers       |
 |  [03]   | `--report-on-process-timeout`                           | Writes diagnostic report when `--process-timeout` expires                |
 |  [04]   | `--config-file=<path>`                                  | Loads CLI flags from JSON; rejected inside `NODE_OPTIONS`                |

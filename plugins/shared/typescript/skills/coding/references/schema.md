@@ -122,6 +122,7 @@ const Release = Schema.TemplateLiteralParser([
 - `Schema.fromJsonString(S)` decodes JSON text, and `Schema.toCodecJson(S)` encodes any schema to JSON values
 - One schema derives `toEquivalence`, `toFormatter`, `toJsonSchemaDocument`, `toStandardSchemaV1`, and `toStandardJSONSchemaV1`
 - Input typed as `Encoded` takes `decodeEffect`, `decodeResult`, or `decodeSync`, `unknown` input the `decodeUnknown*` form
+- Bind `Schema.is` and `Schema.decode*` once at module or init scope, and use `ReadonlySet` over `Schema.Literals` for plain membership checks
 - Foreign instances validate through `Schema.instanceOf(HostClass)`, or `Schema.declare(isHostValue)` without a shared constructor
 
 ## [06]-[SCHEMA_COMPILATION]

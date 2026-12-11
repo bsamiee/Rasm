@@ -42,26 +42,28 @@ Code compiles under `erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptional
 |  [07]   | `switch` or `if` chain on a literal               | Table read by key, or `Match.tagsExhaustive` on a tagged union        |
 |  [08]   | Flag parameter                                    | Case of the input union, or one named operation per mode              |
 |  [09]   | `Option.isSome(x)` before `x.value`               | `Option.match`, `Option.map`, `Option.gen`, or `Option.all` of both   |
-|  [10]   | `for` and `while` loops, `.push`                  | Member naming the loop shape                                          |
-|  [11]   | `Readonly<{ … }>`                                 | `readonly` on each property                                           |
-|  [12]   | `Effect.acquireUseRelease`                        | `Effect.acquireRelease` or `acquireDisposable` under `Effect.scoped`  |
-|  [13]   | `Effect.runSync` inside a library                 | Returned `Effect`, run at the entry point                             |
-|  [14]   | Utility module with many exports, `X as Y` rename | One export per concept with its operations as members, imported as is |
+|  [10]   | `Option` match with `Function.constVoid` callback | Pure fold reported once at boundary, or predicate on shared adapter   |
+|  [11]   | `Match.type`, `Schema.is`, `RegExp` per call      | Bind at module or init scope, outside loops, recursion, and callbacks |
+|  [12]   | `for` and `while` loops, `.push`                  | Member naming the loop shape                                          |
+|  [13]   | `Readonly<{ … }>`                                 | `readonly` on each property                                           |
+|  [14]   | `Effect.acquireUseRelease`                        | `Effect.acquireRelease` or `acquireDisposable` under `Effect.scoped`  |
+|  [15]   | `Effect.runSync` inside a library                 | Returned `Effect`, run at the entry point                             |
+|  [16]   | Utility module with many exports, `X as Y` rename | One export per concept with its operations as members, imported as is |
 
 ## [03]-[CONTROL_FLOW]
 
 Conditionals fitting a row take its member, and other two-arm choices stay one ternary:
 
-| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                     |
-| :-----: | :----------------------------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`           |
-|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                  |
-|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `UndefinedOr.map`, `Option.fromNullishOr` at the boundary   |
-|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | `Array.fromNullishOr(x)` spread, `Struct.pick(owner, ['x'])` without absent keys |
-|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate`, `Result.liftPredicate`                                   |
-|  [06]   | `if (test) yield* effect`                  | `Effect.when(effect, condition)`, the condition an effect                        |
-|  [07]   | `Option.match` with `onNone` doing nothing | `Effect.transposeOption(Option.map(found, run))`                                 |
-|  [08]   | Guard clause and early return              | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail` |
+| [INDEX] | [NATIVE]                                     | [EXPRESSION]                                                                     |
+| :-----: | :------------------------------------------- | :------------------------------------------------------------------------------- |
+|  [01]   | `a > b ? a : b`, range clamps                | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`           |
+|  [02]   | `xs.length === 0 ? z : f(xs)`                | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                  |
+|  [03]   | `x === undefined ? z : f(x)`                 | `UndefinedOr.match`, `UndefinedOr.map`, `Option.fromNullishOr` at the boundary   |
+|  [04]   | `x === undefined ? [] : [x]` or `{ x }`      | `Array.fromNullishOr(x)` spread, `Struct.pick(owner, ['x'])` without absent keys |
+|  [05]   | `test(x) ? Option.some(x) : Option.none()`   | `Option.liftPredicate`, `Result.liftPredicate`                                   |
+|  [06]   | `if (test) yield* effect`                    | `Effect.when(effect, condition)`, the condition an effect                        |
+|  [07]   | `Option.match` running an `Effect` on `Some` | `Effect.transposeOption(Option.map(found, run))`                                 |
+|  [08]   | Guard clause and early return                | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail` |
 
 ## [04]-[OUTCOMES]
 

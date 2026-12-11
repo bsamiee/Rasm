@@ -22,7 +22,7 @@ const commission = flow(Number.sumAll, share(0.15));
 
 ## [02]-[PATTERN_MATCHING]
 
-Matchers close over a type once at module scope, taking conditions past the tag before the cases that exhaust it:
+Matchers bind once at module or init scope, outside loops, recursion, and callbacks, taking conditions past the tag before exhaustive cases:
 
 ```ts
 import { Match, Number, Schema, Struct } from 'effect';
@@ -63,6 +63,7 @@ const labels = (entries: ReadonlyArray<Entry>) => Array.filterMap(entries, urgen
 ```
 
 - `Array.partition` and `Effect.catchFilter` take the same filter
+- `Filter.fromPredicateOption` lifts an `Option` mapper, and `Result.fromNullishOr(Function.constVoid)` drops nullish items in `Array.filterMap`
 - `Filter.compose` keeps each step's failure, `composePassthrough` fails with the original input
 - `Filter.zip`, `andLeft`, and `andRight` join filters over one input, and `Filter.or` tries the next once one fails
 - `Filter.makeEffect` tests by an effect, and `toOption`, `toResult`, and `toPredicate` convert a filter for other callers

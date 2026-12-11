@@ -95,7 +95,7 @@ Each loop shape has one member naming it, threading state or stopping early with
 |  [04]   | Buckets, counts, splits       | `Array.groupBy`, `Array.countBy`, one `Array.partition` to a `Result` per item, passes first          |
 |  [05]   | Stop at first hit or miss     | `Array.findFirst` with an `Option` mapper over thunks or `Iterable.makeBy`, `Iterable.filterMapWhile` |
 |  [06]   | Lazy or lockstep pull         | `Iterator.zipKeyed`, `Iterator.concat`, then `.filter`, `.flatMap`, `.take`, `.toArray`               |
-|  [07]   | Filter, map, and flatten      | One `flatMap` returning `[]` for a dropped item, `Array.filterMap` over a `Filter`                    |
+|  [07]   | Filter, map, and flatten      | `Array.filterMap` over a `Filter` (`fromPredicateOption`, `Result.fromNullishOr`), `flatMap` to `[]`  |
 |  [08]   | One append per event          | `Chunk.append`, read once by `Chunk.toReadonlyArray`, as an array append copies the list              |
 |  [09]   | Tokens of delimited text      | `text.replaceAll(Item, rewrite)` or `matchAll`, one pattern matching an item with its escapes         |
 
@@ -196,4 +196,6 @@ Each smell beside its rebuild:
 |  [06]   | Getter returning a fresh value on a data class                 | Method, or `Schema.extendTo` field, as `Equal` and `Hash` read getters  |
 |  [07]   | `Option.isSome(o) ? f(o.value) : b`, nested `Option.match`     | One `Option.match` over `Option.all({ a, b })`, or `Option.gen`         |
 |  [08]   | Readiness flag or `Deferred` tested in every handler           | Opening step run to its result before the loop starts                   |
-|  [09]   | `find`, `includes`, or a matcher built inside a loop           | `Map` or `Set` built once, `Array.difference`, `Function.memoize`       |
+|  [09]   | `find` or `includes` in a loop, `Schema.Literals` membership   | `ReadonlyMap` or `ReadonlySet`, `Array.difference`, `Function.memoize`  |
+|  [10]   | `Match.type`, `Schema.is`, `decode*`, or `RegExp` per call     | Bind at module or init scope, outside loops, recursion, and callbacks   |
+|  [11]   | `Option` match with `Function.constVoid` in `void` callbacks   | Pure fold reported once at boundary, or predicate on shared adapter     |
