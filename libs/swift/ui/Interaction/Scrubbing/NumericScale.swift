@@ -25,9 +25,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         let step: Double
         let lastIndex: Int?
 
-        var indices: Range<Int>? {
-            lastIndex.map { last in 0..<(last + 1) }
-        }
+        var indices: Range<Int>? { lastIndex.map { last in 0..<(last + 1) } }
     }
 
     // --- [STATE]
@@ -41,59 +39,41 @@ public struct NumericScale: Equatable, Hashable, Sendable {
 
     public var boundedRange: ClosedRange<Double>? {
         switch bounds {
-            case .bounded(let range): range
-            case .unbounded: nil
+        case .bounded(let range): range
+        case .unbounded: nil
         }
     }
 
-    public var span: Double? {
-        boundedRange.map { range in range.upperBound - range.lowerBound }
-    }
+    public var span: Double? { boundedRange.map { range in range.upperBound - range.lowerBound } }
 
-    private var origin: Double {
-        boundedRange?.lowerBound ?? 0
-    }
+    private var origin: Double { boundedRange?.lowerBound ?? 0 }
 
     private var defaultIncrement: Double {
         switch (step, span) {
-            case (let explicit?, _): explicit
-            case (nil, let rangeSpan?): max(rangeSpan / 100, Double.leastNonzeroMagnitude)
-            case (nil, nil): 1.0
+        case (let explicit?, _): explicit
+        case (nil, let rangeSpan?): max(rangeSpan / 100, Double.leastNonzeroMagnitude)
+        case (nil, nil): 1.0
         }
     }
 
-    public init?(
-        bounds: Bounds = .unbounded,
-        step: Double? = nil,
-        snaps: Bool = true,
-        neutralDetent: NeutralDetent? = nil,
-    ) {
+    public init?(bounds: Bounds = .unbounded, step: Double? = nil, snaps: Bool = true, neutralDetent: NeutralDetent? = nil) {
         guard step.map({ value in value.isFinite && value > 0 }) ?? true else { return nil }
 
         switch bounds {
-            case .bounded(let range):
-                let rangeSpan = range.upperBound - range.lowerBound
-                guard range.lowerBound.isFinite,
-                    range.upperBound.isFinite,
-                    rangeSpan.isFinite,
-                    rangeSpan > 0,
-                    neutralDetent.map({ detent in range.contains(detent.value) }) ?? true
-                else { return nil }
-                guard let step else {
-                    grid = nil
-                    break
-                }
-                let intervals = rangeSpan / step
-                guard step >= max(range.lowerBound.nextUp - range.lowerBound, range.upperBound - range.upperBound.nextDown),
-                    intervals < 1 / Double.ulpOfOne,
-                    let estimated = Int(exactly: intervals.rounded(.up))
-                else { return nil }
-                let lastIndex = (0..<(estimated + 1)).partitioningIndex { index in
-                    range.lowerBound.addingProduct(Double(index), step) >= range.upperBound
-                }
-                grid = Grid(step: step, lastIndex: lastIndex)
-            case .unbounded:
-                grid = step.map { Grid(step: $0, lastIndex: nil) }
+        case .bounded(let range):
+            let rangeSpan = range.upperBound - range.lowerBound
+            guard range.lowerBound.isFinite, range.upperBound.isFinite, rangeSpan.isFinite, rangeSpan > 0, neutralDetent.map({ detent in range.contains(detent.value) }) ?? true else { return nil }
+            guard let step else {
+                grid = nil
+                break
+            }
+            let intervals = rangeSpan / step
+            guard step >= max(range.lowerBound.nextUp - range.lowerBound, range.upperBound - range.upperBound.nextDown), intervals < 1 / Double.ulpOfOne,
+                let estimated = Int(exactly: intervals.rounded(.up))
+            else { return nil }
+            let lastIndex = (0..<(estimated + 1)).partitioningIndex { index in range.lowerBound.addingProduct(Double(index), step) >= range.upperBound }
+            grid = Grid(step: step, lastIndex: lastIndex)
+        case .unbounded: grid = step.map { Grid(step: $0, lastIndex: nil) }
         }
 
         self.bounds = bounds
@@ -101,12 +81,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         self.neutralDetent = neutralDetent
     }
 
-    public init?(
-        in range: ClosedRange<Double>,
-        step: Double? = nil,
-        snaps: Bool = true,
-        neutralDetent: NeutralDetent? = nil,
-    ) {
+    public init?(in range: ClosedRange<Double>, step: Double? = nil, snaps: Bool = true, neutralDetent: NeutralDetent? = nil) {
         self.init(bounds: .bounded(range), step: step, snaps: snaps, neutralDetent: neutralDetent)
     }
 
@@ -114,10 +89,8 @@ public struct NumericScale: Equatable, Hashable, Sendable {
 
     public func clamp(_ value: Double) -> Double {
         switch bounds {
-            case .bounded(let range):
-                value.isNaN ? range.lowerBound : min(max(value, range.lowerBound), range.upperBound)
-            case .unbounded:
-                value.isNaN ? 0 : min(max(value, -.greatestFiniteMagnitude), .greatestFiniteMagnitude)
+        case .bounded(let range): value.isNaN ? range.lowerBound : min(max(value, range.lowerBound), range.upperBound)
+        case .unbounded: value.isNaN ? 0 : min(max(value, -.greatestFiniteMagnitude), .greatestFiniteMagnitude)
         }
     }
 
@@ -131,14 +104,12 @@ public struct NumericScale: Equatable, Hashable, Sendable {
     public func tick(at index: Double) -> Double? {
         guard let grid else { return nil }
         switch bounds {
-            case .bounded:
-                guard let integer = Int(exactly: index), let indices = grid.indices, indices.contains(integer) else {
-                    return nil
-                }
-                return stop(at: index, in: grid)
-            case .unbounded:
-                let value = index * grid.step
-                return coordinate(of: value)?.rounded() == index ? value : nil
+        case .bounded:
+            guard let integer = Int(exactly: index), let indices = grid.indices, indices.contains(integer) else { return nil }
+            return stop(at: index, in: grid)
+        case .unbounded:
+            let value = index * grid.step
+            return coordinate(of: value)?.rounded() == index ? value : nil
         }
     }
 
@@ -146,16 +117,16 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         let clamped = clamp(value)
         guard let grid else { return clamped }
         switch bounds {
-            case .bounded:
-                let (lower, upper) = neighbors(around: clamped, in: grid)
-                return Self.nearestStop(to: clamped, lower: lower, upper: upper, moving: sign)
-            case .unbounded:
-                guard let coord = coordinate(of: clamped) else { return nil }
-                let index = coord.rounded(.down)
-                let lower = tick(at: index)
-                let upper = tick(at: index + 1)
-                guard let lower, let upper else { return lower ?? upper }
-                return Self.nearestStop(to: clamped, lower: lower, upper: upper, moving: sign)
+        case .bounded:
+            let (lower, upper) = neighbors(around: clamped, in: grid)
+            return Self.nearestStop(to: clamped, lower: lower, upper: upper, moving: sign)
+        case .unbounded:
+            guard let coord = coordinate(of: clamped) else { return nil }
+            let index = coord.rounded(.down)
+            let lower = tick(at: index)
+            let upper = tick(at: index + 1)
+            guard let lower, let upper else { return lower ?? upper }
+            return Self.nearestStop(to: clamped, lower: lower, upper: upper, moving: sign)
         }
     }
 
@@ -168,9 +139,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
 
     public func snap(_ value: Double, moving sign: FloatingPointSign = .plus) -> Double {
         let clamped = clamp(value)
-        if let neutralDetent, abs(clamped - neutralDetent.value) <= neutralDetent.snapTolerance {
-            return neutralDetent.value
-        }
+        if let neutralDetent, abs(clamped - neutralDetent.value) <= neutralDetent.snapTolerance { return neutralDetent.value }
         guard snaps else { return clamped }
         return nearestTick(to: clamped, moving: sign) ?? clamped
     }
@@ -186,19 +155,19 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         }
 
         switch bounds {
-            case .bounded:
-                let increasing = scaledSteps > 0
-                let index = firstStop(after: clamped, in: grid, strict: increasing)
-                return stop(at: Double(increasing ? index - 1 : index) + scaledSteps, in: grid)
-            case .unbounded:
-                guard let coord = coordinate(of: clamped)?.rounded() else { return clamped }
-                let anchor: Double =
-                    switch tick(at: coord) {
-                        case let mark? where scaledSteps > 0 && mark > clamped: coord - 1
-                        case let mark? where scaledSteps < 0 && mark < clamped: coord + 1
-                        default: coord
-                    }
-                return tick(at: anchor + scaledSteps) ?? clamped
+        case .bounded:
+            let increasing = scaledSteps > 0
+            let index = firstStop(after: clamped, in: grid, strict: increasing)
+            return stop(at: Double(increasing ? index - 1 : index) + scaledSteps, in: grid)
+        case .unbounded:
+            guard let coord = coordinate(of: clamped)?.rounded() else { return clamped }
+            let anchor: Double =
+                switch tick(at: coord) {
+                case let mark? where scaledSteps > 0 && mark > clamped: coord - 1
+                case let mark? where scaledSteps < 0 && mark < clamped: coord + 1
+                default: coord
+                }
+            return tick(at: anchor + scaledSteps) ?? clamped
         }
     }
 
@@ -207,19 +176,9 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         return cursor == start || precision == .fine ? cursor : selection(at: cursor, from: start, moving: steps.sign)
     }
 
-    public func scrolled(
-        value: Double,
-        cursor: Double,
-        by steps: Double,
-        isPrecise: Bool,
-        precision: ScrubPrecision = .standard,
-    ) -> (value: Double, cursor: Double)? {
+    public func scrolled(value: Double, cursor: Double, by steps: Double, isPrecise: Bool, precision: ScrubPrecision = .standard) -> (value: Double, cursor: Double)? {
         let current = clamp(value)
-        if let range = boundedRange,
-            (steps > 0 && current == range.upperBound) || (steps < 0 && current == range.lowerBound)
-        {
-            return nil
-        }
+        if let range = boundedRange, (steps > 0 && current == range.upperBound) || (steps < 0 && current == range.lowerBound) { return nil }
         if precision == .fine {
             guard let next = shifted(from: current, by: steps), next != current else { return nil }
             return (next, next)
@@ -229,10 +188,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
             guard next != current else { return nil }
             return (next, next)
         }
-        guard let nextCursor = shifted(from: cursor, by: steps),
-            nextCursor != cursor,
-            let next = selection(at: nextCursor, from: current, moving: steps.sign)
-        else { return nil }
+        guard let nextCursor = shifted(from: cursor, by: steps), nextCursor != cursor, let next = selection(at: nextCursor, from: current, moving: steps.sign) else { return nil }
         return (next == current ? value : next, nextCursor)
     }
 
@@ -255,10 +211,8 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         guard steps.isFinite else { return nil }
         let candidate = start.addingProduct(steps, defaultIncrement)
         return switch bounds {
-            case .bounded:
-                clamp(candidate)
-            case .unbounded:
-                candidate.isFinite ? candidate : nil
+        case .bounded: clamp(candidate)
+        case .unbounded: candidate.isFinite ? candidate : nil
         }
     }
 
@@ -266,9 +220,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
         guard snaps, grid != nil else { return snap(cursor, moving: sign) }
         guard coordinate(of: start) != nil, let mark = nearestTick(to: cursor, moving: sign) else { return nil }
         let directed = sign == .plus ? max(start, mark) : min(start, mark)
-        if let neutralDetent, abs(directed - neutralDetent.value) <= neutralDetent.snapTolerance {
-            return neutralDetent.value
-        }
+        if let neutralDetent, abs(directed - neutralDetent.value) <= neutralDetent.snapTolerance { return neutralDetent.value }
         return directed
     }
 
@@ -294,11 +246,7 @@ public struct NumericScale: Equatable, Hashable, Sendable {
     }
 
     private func stop(at index: Double, in grid: Grid) -> Double {
-        guard let range = boundedRange, let lastIndex = grid.lastIndex else {
-            return origin.addingProduct(index, grid.step)
-        }
-        return index >= Double(lastIndex)
-            ? range.upperBound
-            : clamp(range.lowerBound.addingProduct(index, grid.step))
+        guard let range = boundedRange, let lastIndex = grid.lastIndex else { return origin.addingProduct(index, grid.step) }
+        return index >= Double(lastIndex) ? range.upperBound : clamp(range.lowerBound.addingProduct(index, grid.step))
     }
 }

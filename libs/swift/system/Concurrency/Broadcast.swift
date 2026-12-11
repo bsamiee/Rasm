@@ -14,10 +14,7 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
     deinit { finish() }
 
-    public func stream(
-        initial: Element? = nil,
-        bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded,
-    ) -> AsyncStream<Element> {
+    public func stream(initial: Element? = nil, bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Element> {
         let (stream, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
         _ = initial.map { value in continuation.yield(value) }
         let id = state.withLock { held -> UInt64? in
@@ -29,12 +26,8 @@ public final class Broadcast<Element: Sendable>: Sendable {
             return id
         }
         switch id {
-            case .some(let id):
-                continuation.onTermination = { [weak self] _ in
-                    self?.state.withLock { held in _ = held?.continuations.removeValue(forKey: id) }
-                }
-            case nil:
-                continuation.finish()
+        case .some(let id): continuation.onTermination = { [weak self] _ in self?.state.withLock { held in _ = held?.continuations.removeValue(forKey: id) } }
+        case nil: continuation.finish()
         }
         return stream
     }

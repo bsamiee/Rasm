@@ -24,9 +24,7 @@ private struct ActionsData: Decodable {
     let actions: [String: Action]
 }
 
-private struct PackageData: Decodable {
-    let includes: [String]
-}
+private struct PackageData: Decodable { let includes: [String] }
 
 extension Installation {
     package struct AppIntent: Encodable, Hashable, Sendable {
@@ -72,17 +70,11 @@ extension Installation.AppIntent {
                 let intents: [Self] = sortedActions.map { action in
                     let opensApp = action.openAppWhenRun ?? (action.supportedModes?.contains { mode in mode.hasPrefix("foreground") } ?? false)
                     return Self(
-                        identifier: action.identifier,
-                        title: action.title.map { title in owner.localizedString(forKey: title.key, value: title.defaultValue, table: title.table) },
-                        openAppWhenRun: opensApp,
-                        supportedModes: action.supportedModes,
-                        parameters: action.parameters,
-                    )
+                        identifier: action.identifier, title: action.title.map { title in owner.localizedString(forKey: title.key, value: title.defaultValue, table: title.table) },
+                        openAppWhenRun: opensApp, supportedModes: action.supportedModes, parameters: action.parameters)
                 }
                 return .success(intents)
-            } catch {
-                return .failure(error)
-            }
+            } catch { return .failure(error) }
         }
         return OrderedSet(try batches.map { batch throws(DomainError<ApplicationReason>) in try batch.get() }.flatMap(\.self)).elements
     }
@@ -92,23 +84,15 @@ extension Installation.AppIntent {
             let entries: [URL] = try folders.flatMap { folder throws -> [URL] in
                 try folder.ifPresent { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentTypeKey]) } ?? []
             }
-            return try entries.filter { entry throws -> Bool in
-                try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .applicationExtension) == true
-            }
-        } catch {
-            throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError))
-        }
+            return try entries.filter { entry throws -> Bool in try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .applicationExtension) == true }
+        } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
     }
 
     private static func readMetadata(at metadata: URL) throws(DomainError<ApplicationReason>) -> (ActionsData?, PackageData?) {
         do {
-            let actions = try metadata.ifPresent { try Data(contentsOf: metadata.appending(component: "extract.actionsdata")) }
-                .map { data in try JSONDecoder().decode(ActionsData.self, from: data) }
-            let package = try metadata.ifPresent { try Data(contentsOf: metadata.appending(component: "extract.packagedata")) }
-                .map { data in try JSONDecoder().decode(PackageData.self, from: data) }
+            let actions = try metadata.ifPresent { try Data(contentsOf: metadata.appending(component: "extract.actionsdata")) }.map { data in try JSONDecoder().decode(ActionsData.self, from: data) }
+            let package = try metadata.ifPresent { try Data(contentsOf: metadata.appending(component: "extract.packagedata")) }.map { data in try JSONDecoder().decode(PackageData.self, from: data) }
             return (actions, package)
-        } catch {
-            throw DomainError<ApplicationReason>(subject: metadata.path(percentEncoded: false), reason: .foundation(error as NSError))
-        }
+        } catch { throw DomainError<ApplicationReason>(subject: metadata.path(percentEncoded: false), reason: .foundation(error as NSError)) }
     }
 }

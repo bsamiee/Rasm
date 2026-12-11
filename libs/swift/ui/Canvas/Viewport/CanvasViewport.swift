@@ -34,10 +34,7 @@ public struct CanvasViewport: Equatable, Sendable {
     public let nearestSamplingMinimumZoom: CGFloat
     public let pixelGridMinimumZoom: CGFloat
 
-    public init(
-        nearestSamplingMinimumZoom: CGFloat = Self.defaultNearestSamplingMinimumZoom,
-        pixelGridMinimumZoom: CGFloat = Self.defaultPixelGridMinimumZoom,
-    ) {
+    public init(nearestSamplingMinimumZoom: CGFloat = Self.defaultNearestSamplingMinimumZoom, pixelGridMinimumZoom: CGFloat = Self.defaultPixelGridMinimumZoom) {
         offset = .zero
         scale = 1
         rotation = .zero
@@ -45,32 +42,18 @@ public struct CanvasViewport: Equatable, Sendable {
         followsFit = false
         viewportSize = .zero
         scaleRange = Self.defaultScaleRange
-        self.nearestSamplingMinimumZoom =
-            nearestSamplingMinimumZoom.isFinite && nearestSamplingMinimumZoom > 0
-            ? nearestSamplingMinimumZoom : Self.defaultNearestSamplingMinimumZoom
-        self.pixelGridMinimumZoom =
-            pixelGridMinimumZoom.isFinite && pixelGridMinimumZoom > 0
-            ? pixelGridMinimumZoom : Self.defaultPixelGridMinimumZoom
+        self.nearestSamplingMinimumZoom = nearestSamplingMinimumZoom.isFinite && nearestSamplingMinimumZoom > 0 ? nearestSamplingMinimumZoom : Self.defaultNearestSamplingMinimumZoom
+        self.pixelGridMinimumZoom = pixelGridMinimumZoom.isFinite && pixelGridMinimumZoom > 0 ? pixelGridMinimumZoom : Self.defaultPixelGridMinimumZoom
     }
 
     public init?(
-        offset: CGPoint = .zero,
-        scale: CGFloat = 1,
-        rotation: Angle = .zero,
-        backingScale: CGFloat = 1,
-        followsFit: Bool = false,
-        viewportSize: CGSize = .zero,
-        scaleRange: ClosedRange<CGFloat> = Self.defaultScaleRange,
-        nearestSamplingMinimumZoom: CGFloat = Self.defaultNearestSamplingMinimumZoom,
-        pixelGridMinimumZoom: CGFloat = Self.defaultPixelGridMinimumZoom,
+        offset: CGPoint = .zero, scale: CGFloat = 1, rotation: Angle = .zero, backingScale: CGFloat = 1, followsFit: Bool = false, viewportSize: CGSize = .zero,
+        scaleRange: ClosedRange<CGFloat> = Self.defaultScaleRange, nearestSamplingMinimumZoom: CGFloat = Self.defaultNearestSamplingMinimumZoom,
+        pixelGridMinimumZoom: CGFloat = Self.defaultPixelGridMinimumZoom
     ) {
-        guard scale.isFinite,
-            rotation.radians.isFinite,
-            backingScale.isFinite, backingScale > 0, (1 / backingScale).isFinite,
-            viewportSize.width.isFinite, viewportSize.height.isFinite, viewportSize.width >= 0, viewportSize.height >= 0,
-            scaleRange.lowerBound > 0, (1 / scaleRange.lowerBound).isFinite, scaleRange.upperBound.isFinite,
-            nearestSamplingMinimumZoom.isFinite, nearestSamplingMinimumZoom > 0,
-            pixelGridMinimumZoom.isFinite, pixelGridMinimumZoom > 0
+        guard scale.isFinite, rotation.radians.isFinite, backingScale.isFinite, backingScale > 0, (1 / backingScale).isFinite, viewportSize.width.isFinite, viewportSize.height.isFinite,
+            viewportSize.width >= 0, viewportSize.height >= 0, scaleRange.lowerBound > 0, (1 / scaleRange.lowerBound).isFinite, scaleRange.upperBound.isFinite, nearestSamplingMinimumZoom.isFinite,
+            nearestSamplingMinimumZoom > 0, pixelGridMinimumZoom.isFinite, pixelGridMinimumZoom > 0
         else { return nil }
         let clamped = min(scaleRange.upperBound, max(scale, scaleRange.lowerBound))
         guard (offset.x / clamped).isFinite, (offset.y / clamped).isFinite else { return nil }
@@ -85,39 +68,24 @@ public struct CanvasViewport: Equatable, Sendable {
         self.pixelGridMinimumZoom = pixelGridMinimumZoom
     }
 
-    public var effectiveBackingScale: CGFloat {
-        scale * backingScale
-    }
+    public var effectiveBackingScale: CGFloat { scale * backingScale }
 
-    public var pixelAlignedOffset: CGPoint {
-        CGPoint(
-            x: (offset.x * backingScale).rounded() / backingScale,
-            y: (offset.y * backingScale).rounded() / backingScale,
-        )
-    }
+    public var pixelAlignedOffset: CGPoint { CGPoint(x: (offset.x * backingScale).rounded() / backingScale, y: (offset.y * backingScale).rounded() / backingScale) }
 
-    public var usesNearestSampling: Bool {
-        scale >= nearestSamplingMinimumZoom
-    }
+    public var usesNearestSampling: Bool { scale >= nearestSamplingMinimumZoom }
 
-    public var showsPixelGrid: Bool {
-        scale >= pixelGridMinimumZoom
-    }
+    public var showsPixelGrid: Bool { scale >= pixelGridMinimumZoom }
 
     public var worldToViewport: CGAffineTransform {
         var transform = CGAffineTransform(translationX: offset.x, y: offset.y)
-        if rotation.radians != 0 {
-            transform = transform.rotated(by: rotation.radians)
-        }
+        if rotation.radians != 0 { transform = transform.rotated(by: rotation.radians) }
         return transform.scaledBy(x: scale, y: scale)
     }
 
     public var viewportToWorld: CGAffineTransform {
         let inverseScale = 1 / scale
         var transform = CGAffineTransform(scaleX: inverseScale, y: inverseScale)
-        if rotation.radians != 0 {
-            transform = transform.rotated(by: -rotation.radians)
-        }
+        if rotation.radians != 0 { transform = transform.rotated(by: -rotation.radians) }
         return transform.translatedBy(x: -offset.x, y: -offset.y)
     }
 
@@ -136,24 +104,15 @@ public struct CanvasViewport: Equatable, Sendable {
         let projected = contentBounds.applying(worldToViewport)
         let centerX = (viewportSize.width - projected.width) / 2 - (projected.minX - offset.x)
         let centerY = (viewportSize.height - projected.height) / 2 - (projected.minY - offset.y)
-        let (minX, maxX): (CGFloat, CGFloat) =
-            projected.width <= viewportSize.width
-            ? (centerX, centerX)
-            : (viewportSize.width - projected.maxX + offset.x, -projected.minX + offset.x)
-        let (minY, maxY): (CGFloat, CGFloat) =
-            projected.height <= viewportSize.height
-            ? (centerY, centerY)
-            : (viewportSize.height - projected.maxY + offset.y, -projected.minY + offset.y)
+        let (minX, maxX): (CGFloat, CGFloat) = projected.width <= viewportSize.width ? (centerX, centerX) : (viewportSize.width - projected.maxX + offset.x, -projected.minX + offset.x)
+        let (minY, maxY): (CGFloat, CGFloat) = projected.height <= viewportSize.height ? (centerY, centerY) : (viewportSize.height - projected.maxY + offset.y, -projected.minY + offset.y)
         let limits = CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
         offset =
             if let rubberBand {
                 CGPoint(
                     x: Self.bandAxis(offset.x, min: limits.minX, max: limits.maxX, dimension: viewportSize.width, band: rubberBand),
-                    y: Self.bandAxis(offset.y, min: limits.minY, max: limits.maxY, dimension: viewportSize.height, band: rubberBand),
-                )
-            } else {
-                CGPoint(x: min(max(offset.x, limits.minX), limits.maxX), y: min(max(offset.y, limits.minY), limits.maxY))
-            }
+                    y: Self.bandAxis(offset.y, min: limits.minY, max: limits.maxY, dimension: viewportSize.height, band: rubberBand))
+            } else { CGPoint(x: min(max(offset.x, limits.minX), limits.maxX), y: min(max(offset.y, limits.minY), limits.maxY)) }
     }
 
     public mutating func zoom(by multiplier: CGFloat, anchoredAt anchor: CGPoint) {
@@ -182,13 +141,7 @@ public struct CanvasViewport: Equatable, Sendable {
         place(worldPoint, at: anchor, scale: scale, rotation: normalized, followsFit: false)
     }
 
-    public mutating func fit(
-        _ content: CGRect,
-        in bounds: CGRect,
-        margin: CGFloat = 0,
-        maximumScale: CGFloat = 1,
-        follow: Bool = true,
-    ) {
+    public mutating func fit(_ content: CGRect, in bounds: CGRect, margin: CGFloat = 0, maximumScale: CGFloat = 1, follow: Bool = true) {
         let inset = max(0, margin)
         let available = bounds.insetBy(dx: inset, dy: inset)
         guard !available.isEmpty, !available.isInfinite, !content.isEmpty, !content.isInfinite, maximumScale > 0 else { return }
@@ -200,16 +153,8 @@ public struct CanvasViewport: Equatable, Sendable {
         viewportSize = bounds.size
     }
 
-    public mutating func resize(
-        to newSize: CGSize,
-        backingScale newBackingScale: CGFloat,
-        contentBounds: CGRect? = nil,
-        margin: CGFloat = 0,
-        maximumFitScale: CGFloat = 1,
-    ) {
-        guard newSize.width.isFinite, newSize.height.isFinite, newSize.width >= 0, newSize.height >= 0,
-            newBackingScale.isFinite, newBackingScale > 0, (1 / newBackingScale).isFinite
-        else { return }
+    public mutating func resize(to newSize: CGSize, backingScale newBackingScale: CGFloat, contentBounds: CGRect? = nil, margin: CGFloat = 0, maximumFitScale: CGFloat = 1) {
+        guard newSize.width.isFinite, newSize.height.isFinite, newSize.width >= 0, newSize.height >= 0, newBackingScale.isFinite, newBackingScale > 0, (1 / newBackingScale).isFinite else { return }
         let previousSize = viewportSize
         backingScale = newBackingScale
         viewportSize = newSize
@@ -227,18 +172,9 @@ public struct CanvasViewport: Equatable, Sendable {
         offset = CGPoint(x: nextX, y: nextY)
     }
 
-    public func isVisible(_ content: CGRect, in bounds: CGRect, margin: CGFloat = 0) -> Bool {
-        bounds.insetBy(dx: -margin, dy: -margin).intersects(content.applying(worldToViewport))
-    }
+    public func isVisible(_ content: CGRect, in bounds: CGRect, margin: CGFloat = 0) -> Bool { bounds.insetBy(dx: -margin, dy: -margin).intersects(content.applying(worldToViewport)) }
 
-    @discardableResult
-    private mutating func place(
-        _ worldPoint: CGPoint,
-        at anchor: CGPoint,
-        scale targetScale: CGFloat,
-        rotation targetRotation: Angle,
-        followsFit: Bool,
-    ) -> Bool {
+    @discardableResult private mutating func place(_ worldPoint: CGPoint, at anchor: CGPoint, scale targetScale: CGFloat, rotation targetRotation: Angle, followsFit: Bool) -> Bool {
         let linear = CGAffineTransform(rotationAngle: targetRotation.radians).scaledBy(x: targetScale, y: targetScale)
         let rotatedWorld = worldPoint.applying(linear)
         let x = anchor.x - rotatedWorld.x
@@ -253,9 +189,9 @@ public struct CanvasViewport: Equatable, Sendable {
 
     private static func bandAxis(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat, dimension: CGFloat, band: RubberBand) -> CGFloat {
         switch value {
-            case ..<lower: lower + band.offset(for: value - lower, dimension: dimension)
-            case ...upper: value
-            default: upper + band.offset(for: value - upper, dimension: dimension)
+        case ..<lower: lower + band.offset(for: value - lower, dimension: dimension)
+        case ...upper: value
+        default: upper + band.offset(for: value - upper, dimension: dimension)
         }
     }
 
@@ -270,10 +206,7 @@ public struct CanvasViewport: Equatable, Sendable {
     private static func boundingSize(of size: CGSize, rotatedBy angle: Angle) -> CGSize {
         let cosAngle = abs(cos(angle.radians))
         let sinAngle = abs(sin(angle.radians))
-        return CGSize(
-            width: size.width * cosAngle + size.height * sinAngle,
-            height: size.width * sinAngle + size.height * cosAngle,
-        )
+        return CGSize(width: size.width * cosAngle + size.height * sinAngle, height: size.width * sinAngle + size.height * cosAngle)
     }
 }
 
@@ -287,15 +220,8 @@ public struct DecelerationCurve: Equatable, Sendable {
     private let decayConstant: Double
     public let duration: TimeInterval
 
-    public init(
-        initialVelocity: CGVector,
-        decelerationRate: Double = Self.defaultRate,
-        stopThreshold: Double = Self.defaultStopThreshold,
-    ) {
-        let velocity = CGVector(
-            dx: initialVelocity.dx.isFinite ? initialVelocity.dx : 0,
-            dy: initialVelocity.dy.isFinite ? initialVelocity.dy : 0,
-        )
+    public init(initialVelocity: CGVector, decelerationRate: Double = Self.defaultRate, stopThreshold: Double = Self.defaultStopThreshold) {
+        let velocity = CGVector(dx: initialVelocity.dx.isFinite ? initialVelocity.dx : 0, dy: initialVelocity.dy.isFinite ? initialVelocity.dy : 0)
         let rate = decelerationRate.isFinite && decelerationRate > 0 && decelerationRate < 1 ? decelerationRate : Self.defaultRate
         let stop = stopThreshold.isFinite && stopThreshold > 0 ? stopThreshold : Self.defaultStopThreshold
         let lambda = -1000.0 * log(rate)
@@ -335,18 +261,8 @@ public struct LogZoomSpring: Equatable, Sendable {
     public let settlingDuration: TimeInterval
     private let logDelta: Double
 
-    public init?(
-        startScale: CGFloat,
-        targetScale: CGFloat,
-        anchor: CGPoint,
-        initialLogVelocity: Double = 0,
-        spring: Spring = .snappy,
-    ) {
-        guard startScale.isFinite, startScale > 0,
-            targetScale.isFinite, targetScale > 0,
-            anchor.x.isFinite, anchor.y.isFinite,
-            initialLogVelocity.isFinite
-        else { return nil }
+    public init?(startScale: CGFloat, targetScale: CGFloat, anchor: CGPoint, initialLogVelocity: Double = 0, spring: Spring = .snappy) {
+        guard startScale.isFinite, startScale > 0, targetScale.isFinite, targetScale > 0, anchor.x.isFinite, anchor.y.isFinite, initialLogVelocity.isFinite else { return nil }
         let delta = log(targetScale / startScale)
         self.startScale = startScale
         self.targetScale = targetScale
@@ -354,10 +270,7 @@ public struct LogZoomSpring: Equatable, Sendable {
         self.initialLogVelocity = initialLogVelocity
         self.spring = spring
         self.logDelta = delta
-        self.settlingDuration =
-            abs(delta) < 1e-6 && abs(initialLogVelocity) < 1e-4
-            ? 0
-            : spring.settlingDuration(target: delta, initialVelocity: initialLogVelocity, epsilon: 1e-4)
+        self.settlingDuration = abs(delta) < 1e-6 && abs(initialLogVelocity) < 1e-4 ? 0 : spring.settlingDuration(target: delta, initialVelocity: initialLogVelocity, epsilon: 1e-4)
     }
 
     public func scale(at elapsed: TimeInterval) -> CGFloat {
@@ -367,9 +280,7 @@ public struct LogZoomSpring: Equatable, Sendable {
         return startScale * exp(offset)
     }
 
-    public func isSettled(at elapsed: TimeInterval) -> Bool {
-        !elapsed.isFinite || elapsed >= settlingDuration
-    }
+    public func isSettled(at elapsed: TimeInterval) -> Bool { !elapsed.isFinite || elapsed >= settlingDuration }
 }
 
 public enum CanvasWheelSequence: Equatable, Sendable {
@@ -382,46 +293,28 @@ public enum CanvasWheelSequence: Equatable, Sendable {
     case direct(Mode)
     case released(Mode)
 
-    public mutating func route(
-        _ directPhase: NSEvent.Phase,
-        momentumPhase: NSEvent.Phase,
-        modifiers: NSEvent.ModifierFlags,
-    ) -> Mode? {
-        route(
-            directPhase: WheelPhase(appKitPhase: directPhase),
-            momentumPhase: WheelPhase(appKitPhase: momentumPhase),
-            isZoomModifierPressed: !modifiers.isDisjoint(with: [.command, .control]),
-        )
+    public mutating func route(_ directPhase: NSEvent.Phase, momentumPhase: NSEvent.Phase, modifiers: NSEvent.ModifierFlags) -> Mode? {
+        route(directPhase: WheelPhase(appKitPhase: directPhase), momentumPhase: WheelPhase(appKitPhase: momentumPhase), isZoomModifierPressed: !modifiers.isDisjoint(with: [.command, .control]))
     }
 
-    mutating func route(
-        directPhase: WheelPhase,
-        momentumPhase: WheelPhase,
-        isZoomModifierPressed: Bool,
-    ) -> Mode? {
+    mutating func route(directPhase: WheelPhase, momentumPhase: WheelPhase, isZoomModifierPressed: Bool) -> Mode? {
         let isMomentum = !momentumPhase.isEmpty
         let phase = isMomentum ? momentumPhase : directPhase
         let ends = !phase.isDisjoint(with: [.ended, .cancelled])
         let intent: Mode = isZoomModifierPressed ? .zoom : .pan
         switch (isMomentum, self) {
-            case (false, _) where phase.isEmpty:
-                return intent
-            case (_, _) where phase.contains(.mayBegin), (true, _) where ends:
-                self = .idle
-            case (false, .direct(let mode)) where ends:
-                self = .released(mode)
-            case (_, _) where ends || phase.isDisjoint(with: [.began, .changed]):
-                break
-            case (true, .direct(let mode)), (true, .released(let mode)):
-                self = .released(mode)
-                return mode == .pan ? .pan : nil
-            case (true, .idle):
-                return .pan
-            case (false, .direct(let mode)) where !phase.contains(.began):
-                return mode
-            case (false, _):
-                self = .direct(intent)
-                return intent
+        case (false, _) where phase.isEmpty: return intent
+        case (_, _) where phase.contains(.mayBegin), (true, _) where ends: self = .idle
+        case (false, .direct(let mode)) where ends: self = .released(mode)
+        case (_, _) where ends || phase.isDisjoint(with: [.began, .changed]): break
+        case (true, .direct(let mode)), (true, .released(let mode)):
+            self = .released(mode)
+            return mode == .pan ? .pan : nil
+        case (true, .idle): return .pan
+        case (false, .direct(let mode)) where !phase.contains(.began): return mode
+        case (false, _):
+            self = .direct(intent)
+            return intent
         }
         return nil
     }

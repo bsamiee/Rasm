@@ -18,14 +18,7 @@ public actor DictionaryCache {
         public let scriptingDefinitionFile: String?
         public let isDynamic: Bool
 
-        public init(
-            url: URL,
-            identifier: String,
-            build: String? = nil,
-            executableName: String? = nil,
-            scriptingDefinitionFile: String? = nil,
-            isDynamic: Bool = false,
-        ) {
+        public init(url: URL, identifier: String, build: String? = nil, executableName: String? = nil, scriptingDefinitionFile: String? = nil, isDynamic: Bool = false) {
             self.url = url
             self.identifier = identifier
             self.build = build
@@ -67,22 +60,19 @@ public actor DictionaryCache {
         return parsed
     }
 
-    package func dictionary(
-        for descriptor: Descriptor,
-        running processes: Set<ProcessInstance> = [],
-        fallbackDefinition: URL? = nil,
-    ) async throws(DomainError<AppleEventReason>) -> ScriptingDictionary {
+    package func dictionary(for descriptor: Descriptor, running processes: Set<ProcessInstance> = [], fallbackDefinition: URL? = nil) async throws(DomainError<AppleEventReason>) -> ScriptingDictionary
+    {
         let key = descriptor.url.standardizedFileURL
         let reading =
             switch bundles[key] {
-                case .some(let hit) where hit.build == descriptor.build && hit.processes == processes: hit.reading
-                case .some, .none:
-                    Task {
-                        await Result { () async throws(DomainError<AppleEventReason>) in
-                            let live = processes.filter { process in !process.hasExited }.max { first, second in (first.started, first.pid) < (second.started, second.pid) }?.pid
-                            return try await Self.load(descriptor, running: live, fallbackDefinition: fallbackDefinition)
-                        }
+            case .some(let hit) where hit.build == descriptor.build && hit.processes == processes: hit.reading
+            case .some, .none:
+                Task {
+                    await Result { () async throws(DomainError<AppleEventReason>) in
+                        let live = processes.filter { process in !process.hasExited }.max { first, second in (first.started, first.pid) < (second.started, second.pid) }?.pid
+                        return try await Self.load(descriptor, running: live, fallbackDefinition: fallbackDefinition)
                     }
+                }
             }
         touch(&bundles, key: key, value: (descriptor.build, processes, reading))
         let read = await reading.value
@@ -97,84 +87,60 @@ public actor DictionaryCache {
     }
 
     private static func modificationDate(of url: URL) throws(DomainError<AppleEventReason>) -> Date? {
-        do {
-            return try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        } catch {
+        do { return try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } catch {
             throw DomainError<AppleEventReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))
         }
     }
 
     private static func readData(at url: URL) throws(DomainError<AppleEventReason>) -> Data {
-        do {
-            return try Data(contentsOf: url)
-        } catch {
-            throw DomainError<AppleEventReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))
-        }
+        do { return try Data(contentsOf: url) } catch { throw DomainError<AppleEventReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError)) }
     }
 
     private static func readOptionalData(at url: URL) throws(DomainError<AppleEventReason>) -> Data? {
-        do {
-            return try url.ifPresent { try Data(contentsOf: url) }
-        } catch {
-            throw DomainError<AppleEventReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))
-        }
+        do { return try url.ifPresent { try Data(contentsOf: url) } } catch { throw DomainError<AppleEventReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError)) }
     }
 
     private static func load(_ descriptor: Descriptor, running pid: pid_t?, fallbackDefinition: URL?) async throws(DomainError<AppleEventReason>) -> ScriptingDictionary {
         let bundle = Bundle(url: descriptor.url)
-        let cache = Bundle.main.bundleIdentifier.flatMap { server in
-            descriptor.build.map { build in URL.cachesDirectory.appending(components: server, descriptor.identifier, "\(build).sdef") }
-        }
+        let cache = Bundle.main.bundleIdentifier.flatMap { server in descriptor.build.map { build in URL.cachesDirectory.appending(components: server, descriptor.identifier, "\(build).sdef") } }
         let statics: [Source?] = [
             descriptor.scriptingDefinitionFile.flatMap { name in bundle?.url(forResource: name, withExtension: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil) }.map(Source.sdef),
-            descriptor.executableName.flatMap { name in bundle?.url(forResource: name, withExtension: "sdef") }.map(Source.sdef),
-            bundle.map { installed in Source.bundle(installed.bundleURL) },
+            descriptor.executableName.flatMap { name in bundle?.url(forResource: name, withExtension: "sdef") }.map(Source.sdef), bundle.map { installed in Source.bundle(installed.bundleURL) }
         ]
         let live: [Source?] = [pid.map(Source.running), cache.map(Source.sdef), fallbackDefinition.map(Source.sdef)]
         let sources = (descriptor.isDynamic ? live + statics : statics + live).compactMap(\.self)
         return try await readFirst(from: sources, fallback: DomainError<AppleEventReason>(subject: descriptor.url.path(percentEncoded: false), reason: .undeclared), cache: cache)
     }
 
-    private static func readFirst(
-        from sources: [Source],
-        fallback: DomainError<AppleEventReason>,
-        cache: URL?,
-    ) async throws(DomainError<AppleEventReason>) -> ScriptingDictionary {
+    private static func readFirst(from sources: [Source], fallback: DomainError<AppleEventReason>, cache: URL?) async throws(DomainError<AppleEventReason>) -> ScriptingDictionary {
         var priorFailure: DomainError<AppleEventReason>?
         for source in sources {
             let read: Result<(dictionary: ScriptingDictionary, raw: Data?)?, DomainError<AppleEventReason>> = await Result {
                 () async throws(DomainError<AppleEventReason>) -> (dictionary: ScriptingDictionary, raw: Data?)? in
                 switch source {
-                    case .running(let process):
-                        let data = try await ScriptingDictionary.definition(of: NSAppleEventDescriptor(processIdentifier: process))
-                        return (try ScriptingDictionary(definition: data), data)
-                    case .sdef(let file):
-                        let data = try readOptionalData(at: file)
-                        return try data.map { data throws(DomainError<AppleEventReason>) in (try ScriptingDictionary(definition: data), nil) }
-                    case .bundle(let bundle):
-                        let data = try await ScriptingDictionary.definition(terminology: bundle)
-                        return (try ScriptingDictionary(definition: data), nil)
+                case .running(let process):
+                    let data = try await ScriptingDictionary.definition(of: NSAppleEventDescriptor(processIdentifier: process))
+                    return (try ScriptingDictionary(definition: data), data)
+                case .sdef(let file):
+                    let data = try readOptionalData(at: file)
+                    return try data.map { data throws(DomainError<AppleEventReason>) in (try ScriptingDictionary(definition: data), nil) }
+                case .bundle(let bundle):
+                    let data = try await ScriptingDictionary.definition(terminology: bundle)
+                    return (try ScriptingDictionary(definition: data), nil)
                 }
             }
             switch (read, cache) {
-                case (.success(nil), _):
-                    continue
-                case (.success(.some((let dictionary, let raw?))), .some(let cache)):
-                    do {
-                        try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try raw.write(to: cache, options: .atomic)
-                    } catch {
-                        logger.error("cache write failed", error: DomainError<AppleEventReason>(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError)))
-                    }
-                    return dictionary
-                case (.success(.some((let dictionary, _))), _):
-                    return dictionary
-                case (.failure(let failure), _) where failure.reason.is(\.cancelled):
-                    throw failure
-                case (.failure(let failure), _) where failure.reason == .osa(AppleEventStatus(OSStatus(resNotFound))):
-                    continue
-                case (.failure(let failure), _):
-                    priorFailure = priorFailure ?? failure
+            case (.success(nil), _): continue
+            case (.success(.some((let dictionary, let raw?))), .some(let cache)):
+                do {
+                    try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try raw.write(to: cache, options: .atomic)
+                } catch { logger.error("cache write failed", error: DomainError<AppleEventReason>(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError))) }
+                return dictionary
+            case (.success(.some((let dictionary, _))), _): return dictionary
+            case (.failure(let failure), _) where failure.reason.is(\.cancelled): throw failure
+            case (.failure(let failure), _) where failure.reason == .osa(AppleEventStatus(OSStatus(resNotFound))): continue
+            case (.failure(let failure), _): priorFailure = priorFailure ?? failure
             }
         }
         throw priorFailure ?? fallback

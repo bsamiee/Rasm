@@ -9,16 +9,14 @@ internal import UniformTypeIdentifiers
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite("Windowing Symbols")
-struct SymbolsTests {
-    @Test("FileIconCache resolves UTType hierarchy deterministically, caches directories, and evicts LRU entries")
-    func fileIconCacheHierarchyAndLRU() async throws {
+@Suite("Windowing Symbols") struct SymbolsTests {
+    @Test("FileIconCache resolves UTType hierarchy deterministically, caches directories, and evicts LRU entries") func fileIconCacheHierarchyAndLRU() async throws {
         let resolvedTypes = Mutex<[UTType]>([])
         let cache = FileIconCache(capacity: 2) { request in
             switch request {
-                case .contentType(let type, _), .file(_, let type, _):
-                    resolvedTypes.withLock { list in list.append(type) }
-                    return .drawing(SymbolDrawing(bounds: CGRect(x: 0, y: 0, width: Double(type.identifier.count), height: 10), layers: []))
+            case .contentType(let type, _), .file(_, let type, _):
+                resolvedTypes.withLock { list in list.append(type) }
+                return .drawing(SymbolDrawing(bounds: CGRect(x: 0, y: 0, width: Double(type.identifier.count), height: 10), layers: []))
             }
         }
 

@@ -23,86 +23,36 @@ private final class RecordedLockState: Sendable {
             associateCursor: { connected in
                 self.associations.withLock { values in values.append(connected) }
                 return self.associationResult.withLock { status in status }
-            },
-            hideCursor: {
-                self.hideCount.withLock { count in count += 1 }
-            },
-            unhideCursor: {
-                self.unhideCount.withLock { count in count += 1 }
-            },
-            readDelta: {
-                self.delta.withLock { value in value }
-            },
-            isSessionAvailable: {
-                self.sessionAvailable.withLock { available in available }
-            },
-            sessionAvailabilityChanges: {
-                AsyncStream { continuation in continuation.finish() }
-            },
-        )
+            }, hideCursor: { self.hideCount.withLock { count in count += 1 } }, unhideCursor: { self.unhideCount.withLock { count in count += 1 } },
+            readDelta: { self.delta.withLock { value in value } }, isSessionAvailable: { self.sessionAvailable.withLock { available in available } },
+            sessionAvailabilityChanges: { AsyncStream { continuation in continuation.finish() } })
     }
 }
 
 private func makeKeyDownEvent(keyCode: UInt16) -> NSEvent? {
     NSEvent.keyEvent(
-        with: .keyDown,
-        location: .zero,
-        modifierFlags: [],
-        timestamp: 1.0,
-        windowNumber: 0,
-        context: nil,
-        characters: "",
-        charactersIgnoringModifiers: "",
-        isARepeat: false,
-        keyCode: keyCode,
-    )
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1.0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: keyCode)
 }
 
 private func makeFlagsChangedEvent(modifiers: NSEvent.ModifierFlags) -> NSEvent? {
     NSEvent.keyEvent(
-        with: .flagsChanged,
-        location: .zero,
-        modifierFlags: modifiers,
-        timestamp: 1.0,
-        windowNumber: 0,
-        context: nil,
-        characters: "",
-        charactersIgnoringModifiers: "",
-        isARepeat: false,
-        keyCode: 0,
-    )
+        with: .flagsChanged, location: .zero, modifierFlags: modifiers, timestamp: 1.0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0)
 }
 
 private func makeRightMouseDownEvent() -> NSEvent? {
-    NSEvent.mouseEvent(
-        with: .rightMouseDown,
-        location: .zero,
-        modifierFlags: [],
-        timestamp: 1.0,
-        windowNumber: 0,
-        context: nil,
-        eventNumber: 1,
-        clickCount: 1,
-        pressure: 1,
-    )
+    NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 1.0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-@MainActor
-struct LockTests {
-    @Test
-    func lockBalancesCursorHideAndAssociationAcrossUnlockAndDeinit() {
+@Suite @MainActor struct LockTests {
+    @Test func lockBalancesCursorHideAndAssociationAcrossUnlockAndDeinit() {
         let recorded = RecordedLockState()
         var reasons: [LockReleaseReason] = []
 
         do {
             let lock = Lock(driver: recorded.driver)
-            let acquired = lock.lock(
-                onDelta: { _ in },
-                onRelease: { reason in reasons.append(reason) },
-            )
+            let acquired = lock.lock(onDelta: { _ in }, onRelease: { reason in reasons.append(reason) })
             #expect(acquired)
             #expect(lock.isLocked)
             expectNoDifference(recorded.associations.withLock { values in values }, [false])
@@ -117,10 +67,7 @@ struct LockTests {
             expectNoDifference(recorded.associations.withLock { values in values }, [false, true])
             expectNoDifference(recorded.unhideCount.withLock { count in count }, 1)
 
-            let reacquired = lock.lock(
-                onDelta: { _ in },
-                onRelease: { reason in reasons.append(reason) },
-            )
+            let reacquired = lock.lock(onDelta: { _ in }, onRelease: { reason in reasons.append(reason) })
             #expect(reacquired)
         }
 
@@ -129,8 +76,7 @@ struct LockTests {
         expectNoDifference(recorded.unhideCount.withLock { count in count }, 2)
     }
 
-    @Test
-    func lockReleasesOnEscapeCommandModifierAndRightClick() throws {
+    @Test func lockReleasesOnEscapeCommandModifierAndRightClick() throws {
         let recorded = RecordedLockState()
         let lock = Lock(driver: recorded.driver)
 
@@ -155,17 +101,13 @@ struct LockTests {
         expectNoDifference(lock.lastReleaseReason, .rightClick)
     }
 
-    @Test
-    func lockRejectsUnavailableSessionAssociationFailureAndPausedActivity() {
+    @Test func lockRejectsUnavailableSessionAssociationFailureAndPausedActivity() {
         let recorded = RecordedLockState()
         recorded.sessionAvailable.withLock { available in available = false }
         let lock = Lock(driver: recorded.driver)
 
         var released: LockReleaseReason?
-        let blockedBySession = lock.lock(
-            onDelta: { _ in },
-            onRelease: { reason in released = reason },
-        )
+        let blockedBySession = lock.lock(onDelta: { _ in }, onRelease: { reason in released = reason })
         #expect(!blockedBySession)
         expectNoDifference(recorded.hideCount.withLock { count in count }, 0)
         expectNoDifference(recorded.associations.withLock { values in values }, [])
@@ -173,10 +115,7 @@ struct LockTests {
 
         recorded.sessionAvailable.withLock { available in available = true }
         recorded.associationResult.withLock { status in status = .failure }
-        let blockedByCG = lock.lock(
-            onDelta: { _ in },
-            onRelease: { reason in released = reason },
-        )
+        let blockedByCG = lock.lock(onDelta: { _ in }, onRelease: { reason in released = reason })
         #expect(!blockedByCG)
         expectNoDifference(recorded.hideCount.withLock { count in count }, 0)
         expectNoDifference(released, .associationFailed(.failure))
@@ -198,26 +137,16 @@ struct LockTests {
         expectNoDifference(released, .activityPaused)
     }
 
-    @Test
-    func lockReleasesAutomaticallyWhenSessionStreamDrops() async {
+    @Test func lockReleasesAutomaticallyWhenSessionStreamDrops() async {
         let (stream, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let unhideCount = Mutex(0)
         let lock = Lock(
             driver: LockDriver(
-                associateCursor: { _ in .success },
-                hideCursor: {},
-                unhideCursor: { unhideCount.withLock { count in count += 1 } },
-                readDelta: { (0, 0) },
-                isSessionAvailable: { true },
-                sessionAvailabilityChanges: { stream },
-            )
-        )
+                associateCursor: { _ in .success }, hideCursor: {}, unhideCursor: { unhideCount.withLock { count in count += 1 } }, readDelta: { (0, 0) }, isSessionAvailable: { true },
+                sessionAvailabilityChanges: { stream }))
 
         let releaseReason = await withCheckedContinuation { releasedContinuation in
-            let locked = lock.lock(
-                onDelta: { _ in },
-                onRelease: { reason in releasedContinuation.resume(returning: reason) },
-            )
+            let locked = lock.lock(onDelta: { _ in }, onRelease: { reason in releasedContinuation.resume(returning: reason) })
             #expect(locked)
             continuation.yield(false)
             continuation.finish()

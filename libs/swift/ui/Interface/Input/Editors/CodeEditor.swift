@@ -18,9 +18,9 @@ public enum CodeDiffMarker: Hashable, CaseIterable, Sendable {
 
     public var highlight: SyntaxHighlight {
         switch self {
-            case .addition: .addition
-            case .removal: .removal
-            case .modification: .modification
+        case .addition: .addition
+        case .removal: .removal
+        case .modification: .modification
         }
     }
 }
@@ -35,14 +35,7 @@ public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
     public var tabWidth: Int
     public var fontSize: CGFloat
 
-    public init(
-        showsLineNumbers: Bool = true,
-        wrapsLines: Bool = false,
-        highlightsCurrentLine: Bool = true,
-        isEditable: Bool = true,
-        tabWidth: Int = 4,
-        fontSize: CGFloat = 13,
-    ) {
+    public init(showsLineNumbers: Bool = true, wrapsLines: Bool = false, highlightsCurrentLine: Bool = true, isEditable: Bool = true, tabWidth: Int = 4, fontSize: CGFloat = 13) {
         self.showsLineNumbers = showsLineNumbers
         self.wrapsLines = wrapsLines
         self.highlightsCurrentLine = highlightsCurrentLine
@@ -81,8 +74,7 @@ public struct EditorParkingState: Equatable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-private final class CodeLineGutterView: NSView {
+@MainActor private final class CodeLineGutterView: NSView {
     // --- [STATE]
 
     weak var textView: NSTextView?
@@ -106,8 +98,7 @@ private final class CodeLineGutterView: NSView {
         wantsLayer = true
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) { nil }
+    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
     // --- [DRAWING]
 
@@ -122,10 +113,7 @@ private final class CodeLineGutterView: NSView {
             NSRect(x: bounds.maxX - 1, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
         }
 
-        guard let textView,
-            let layoutManager = textView.textLayoutManager,
-            let contentManager = layoutManager.textContentManager
-        else { return }
+        guard let textView, let layoutManager = textView.textLayoutManager, let contentManager = layoutManager.textContentManager else { return }
 
         let scrollOffsetY = textView.enclosingScrollView?.contentView.bounds.minY ?? 0
         let insetTop = textView.textContainerOrigin.y
@@ -139,8 +127,7 @@ private final class CodeLineGutterView: NSView {
         paragraph.alignment = .right
 
         let startLocation =
-            layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, visibleMinY - insetTop)))?.rangeInElement.location
-            ?? layoutManager.textViewportLayoutController.viewportRange?.location
+            layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, visibleMinY - insetTop)))?.rangeInElement.location ?? layoutManager.textViewportLayoutController.viewportRange?.location
         guard let startLocation else { return }
         layoutManager.enumerateTextLayoutFragments(from: startLocation, options: [.ensuresExtraLineFragment]) { fragment in
             let frame = fragment.layoutFragmentFrame
@@ -164,11 +151,7 @@ private final class CodeLineGutterView: NSView {
             }
 
             let label = "\(line + 1)" as NSString
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: line == activeLineIndex ? activeNumberColor : numberColor,
-                .paragraphStyle: paragraph,
-            ]
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: line == activeLineIndex ? activeNumberColor : numberColor, .paragraphStyle: paragraph]
             let drawRect = NSRect(x: 4, y: yInGutter, width: bounds.width - 12, height: frame.height)
             label.draw(in: drawRect, withAttributes: attributes)
             return true
@@ -176,8 +159,7 @@ private final class CodeLineGutterView: NSView {
     }
 }
 
-@MainActor
-private final class CodeTextView: NSTextView {
+@MainActor private final class CodeTextView: NSTextView {
     // --- [STATE]
 
     var onFragmentLayout: (@MainActor (NSTextRange) -> Void)?
@@ -188,12 +170,8 @@ private final class CodeTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard let currentLineColor,
-            selectedRange().location != NSNotFound,
-            let layoutManager = textLayoutManager,
-            let content = layoutManager.textContentManager,
-            let location = content.location(content.documentRange.location, offsetBy: selectedRange().location),
-            let frame = layoutManager.textLayoutFragment(for: location)?.layoutFragmentFrame
+        guard let currentLineColor, selectedRange().location != NSNotFound, let layoutManager = textLayoutManager, let content = layoutManager.textContentManager,
+            let location = content.location(content.documentRange.location, offsetBy: selectedRange().location), let frame = layoutManager.textLayoutFragment(for: location)?.layoutFragmentFrame
         else { return }
         currentLineColor.setFill()
         NSRect(x: rect.minX, y: frame.minY + textContainerOrigin.y, width: rect.width, height: frame.height).intersection(rect).fill()
@@ -201,10 +179,7 @@ private final class CodeTextView: NSTextView {
 
     // --- [VIEWPORT]
 
-    override func textViewportLayoutController(
-        _ controller: NSTextViewportLayoutController,
-        configureRenderingSurfaceFor fragment: NSTextLayoutFragment,
-    ) {
+    override func textViewportLayoutController(_ controller: NSTextViewportLayoutController, configureRenderingSurfaceFor fragment: NSTextLayoutFragment) {
         onFragmentLayout?(fragment.rangeInElement)
         super.textViewportLayoutController(controller, configureRenderingSurfaceFor: fragment)
     }
@@ -215,8 +190,7 @@ private final class CodeTextView: NSTextView {
     }
 }
 
-@MainActor
-private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
+@MainActor private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
     // --- [STATE]
 
     let scrollView: NativeScrollView
@@ -254,13 +228,7 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
         layoutManager.textContainer = textContainer
         textView = CodeTextView(frame: .zero, textContainer: textContainer)
         gutterView = CodeLineGutterView(frame: .zero)
-        scrollView = NativeScrollView(
-            style: ScrollViewportStyle(
-                scrollerChrome: .overlayNoSlot,
-                axes: [.vertical, .horizontal],
-                floatingAccessories: [.leadingGutter],
-            )
-        )
+        scrollView = NativeScrollView(style: ScrollViewportStyle(scrollerChrome: .overlayNoSlot, axes: [.vertical, .horizontal], floatingAccessories: [.leadingGutter]))
         super.init()
         configureTextKit2()
     }
@@ -296,58 +264,37 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
         scrollView.leadingAccessoryView = gutterView
         scrollView.insetClipView.postsBoundsChangedNotifications = true
 
-        fallbackObserver = NotificationCenter.default.addObserver(
-            forName: NSTextView.willSwitchToNSLayoutManagerNotification,
-            object: textView,
-            queue: nil,
-        ) { _ in
+        fallbackObserver = NotificationCenter.default.addObserver(forName: NSTextView.willSwitchToNSLayoutManagerNotification, object: textView, queue: nil) { _ in
             Logger(subsystem: "Interface", category: "CodeEditor").error("NSTextView switched to TextKit 1")
         }
 
-        clipBoundsObserver = NotificationCenter.default.addObserver(
-            forName: NSView.boundsDidChangeNotification,
-            object: scrollView.insetClipView,
-            queue: .main,
-        ) { [weak self] _ in
+        clipBoundsObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.insetClipView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.syncContainerWidth()
-                if self.parking.requestGutterRefresh() {
-                    self.gutterView.needsDisplay = true
-                }
+                if self.parking.requestGutterRefresh() { self.gutterView.needsDisplay = true }
             }
         }
 
-        textView.onFragmentLayout = { [weak self] range in
-            self?.invalidatePendingRendering(in: range)
-        }
+        textView.onFragmentLayout = { [weak self] range in self?.invalidatePendingRendering(in: range) }
         textView.onViewportLayout = { [weak self] in self?.refreshGutter() }
 
-        layoutManager.renderingAttributesValidator = { [weak self] _, layoutFragment in
-            MainActor.assumeIsolated {
-                self?.validateRenderingAttributes(layoutFragment)
-            }
-        }
+        layoutManager.renderingAttributesValidator = { [weak self] _, layoutFragment in MainActor.assumeIsolated { self?.validateRenderingAttributes(layoutFragment) } }
     }
 
     // --- [WRITING_TOOLS_GUARD]
 
-    private var isWritingToolsActive: Bool {
-        textView.writingToolsCoordinator.map { coordinator in coordinator.state != .inactive } ?? false
-    }
+    private var isWritingToolsActive: Bool { textView.writingToolsCoordinator.map { coordinator in coordinator.state != .inactive } ?? false }
 
     private var activeLine: Int? {
         let selection = textView.selectedRange()
-        return configuration.highlightsCurrentLine && selection.location != NSNotFound
-            ? gutterView.lineIndex.lineIndex(atUTF16Offset: selection.location) : nil
+        return configuration.highlightsCurrentLine && selection.location != NSNotFound ? gutterView.lineIndex.lineIndex(atUTF16Offset: selection.location) : nil
     }
 
     // --- [SYNC]
 
     func sync(_ editor: CodeEditorRepresentable) {
-        onTextChange = { updated in
-            if !editor.text.utf16.elementsEqual(updated.utf16) { editor.text = updated }
-        }
+        onTextChange = { updated in if !editor.text.utf16.elementsEqual(updated.utf16) { editor.text = updated } }
         onSelectionChange = editor.onSelectionChange
         var configuration = editor.configuration
         configuration.isEditable = configuration.isEditable && editor.isEnabled
@@ -372,9 +319,9 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
         }
         if matchesChanged {
             findMatches = editor.findMatches
-            let sorted = findMatches.enumerated().filter { _, match in
-                match.range.location >= 0 && match.range.length > 0 && match.range.location <= Int.max - match.range.length
-            }.sorted { lhs, rhs in lhs.element.range.location < rhs.element.range.location }
+            let sorted = findMatches.enumerated().filter { _, match in match.range.location >= 0 && match.range.length > 0 && match.range.location <= Int.max - match.range.length }.sorted {
+                lhs, rhs in lhs.element.range.location < rhs.element.range.location
+            }
             let ends = sorted.map(\.element.range.upperBound).reductions(0, max).dropFirst()
             indexedMatches = zip(sorted, ends).map { entry, end in (entry.element.range, entry.offset, end) }
         }
@@ -384,25 +331,17 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
 
         scrollView.attachToken(editor.scrollToken)
         let textChanged = !isWritingToolsActive && !editor.text.utf16.elementsEqual(lastText.utf16)
-        if configChanged || themeChanged {
-            applyConfigurationAndTheme(fontChanged: typographyChanged || initial)
-        }
+        if configChanged || themeChanged { applyConfigurationAndTheme(fontChanged: typographyChanged || initial) }
 
-        if textChanged {
-            replaceText(editor.text, registerUndo: !initial && configuration.isEditable)
-        }
+        if textChanged { replaceText(editor.text, registerUndo: !initial && configuration.isEditable) }
         if snapshotChanged || textChanged {
             snapshotMatchesText = currentSnapshot.map { snapshot in snapshot.utf16Length == gutterView.lineIndex.utf16Length && snapshot.source.utf16.elementsEqual(lastText.utf16) } ?? false
         }
         gutterView.activeLineIndex = activeLine
 
-        if snapshotChanged || themeChanged || findChanged || configChanged || textChanged || parkingFlush.flushRestyle {
-            invalidateSyntax()
-        }
+        if snapshotChanged || themeChanged || findChanged || configChanged || textChanged || parkingFlush.flushRestyle { invalidateSyntax() }
         if parkingFlush.flushGutter { textView.needsDisplay = true }
-        if parkingFlush.flushGutter || themeChanged || configChanged || markersChanged || textChanged {
-            refreshGutter()
-        }
+        if parkingFlush.flushGutter || themeChanged || configChanged || markersChanged || textChanged { refreshGutter() }
     }
 
     private func applyConfigurationAndTheme(fontChanged: Bool) {
@@ -423,9 +362,7 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
         let typingAttributes: [NSAttributedString.Key: Any] = [.font: codeFont, .foregroundColor: foreground, .paragraphStyle: paragraph]
         if fontChanged || textView.typingAttributes[.font] == nil {
             if let storage = contentStorage.textStorage, storage.length > 0 {
-                contentStorage.performEditingTransaction {
-                    storage.addAttributes([.font: codeFont, .paragraphStyle: paragraph], range: NSRange(location: 0, length: storage.length))
-                }
+                contentStorage.performEditingTransaction { storage.addAttributes([.font: codeFont, .paragraphStyle: paragraph], range: NSRange(location: 0, length: storage.length)) }
             }
             textView.defaultParagraphStyle = paragraph
         }
@@ -440,9 +377,7 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
         style.axes = wraps ? [.vertical] : [.vertical, .horizontal]
         style.floatingAccessories = configuration.showsLineNumbers ? [.leadingGutter] : []
         if scrollView.style != style { scrollView.style = style }
-        if configuration.showsLineNumbers != (scrollView.leadingAccessoryView != nil) {
-            scrollView.leadingAccessoryView = configuration.showsLineNumbers ? gutterView : nil
-        }
+        if configuration.showsLineNumbers != (scrollView.leadingAccessoryView != nil) { scrollView.leadingAccessoryView = configuration.showsLineNumbers ? gutterView : nil }
         refreshGutterWidth()
         syncContainerWidth()
     }
@@ -453,13 +388,8 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
         let viewportWidth = scrollView.insetClipView.bounds.width
         let usableWidth = viewportWidth - 2 * textView.textContainerInset.width
         guard !configuration.wrapsLines || usableWidth > 0 else { return }
-        let width =
-            configuration.wrapsLines
-            ? usableWidth
-            : CGFloat.greatestFiniteMagnitude
-        if configuration.wrapsLines, viewportWidth > 0, textView.frame.width != viewportWidth {
-            textView.setFrameSize(NSSize(width: viewportWidth, height: textView.frame.height))
-        }
+        let width = configuration.wrapsLines ? usableWidth : CGFloat.greatestFiniteMagnitude
+        if configuration.wrapsLines, viewportWidth > 0, textView.frame.width != viewportWidth { textView.setFrameSize(NSSize(width: viewportWidth, height: textView.frame.height)) }
         guard textContainer.containerSize.width != width else { return }
         textContainer.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
     }
@@ -479,15 +409,11 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
             if textView.textLayoutManager == nil {
                 storage.replaceCharacters(in: range, with: replacement)
             } else {
-                contentStorage.performEditingTransaction {
-                    storage.replaceCharacters(in: range, with: replacement)
-                }
+                contentStorage.performEditingTransaction { storage.replaceCharacters(in: range, with: replacement) }
             }
         }
         lastText = textView.string
-        if textView.textLayoutManager == nil {
-            gutterView.lineIndex = CodeLineIndex(text: lastText)
-        }
+        if textView.textLayoutManager == nil { gutterView.lineIndex = CodeLineIndex(text: lastText) }
         let clampedLoc = min(previousSelection.location, storage.length)
         let clampedLen = min(previousSelection.length, storage.length - clampedLoc)
         let selection = NSRange(location: clampedLoc, length: clampedLen)
@@ -500,9 +426,7 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
     private func invalidateSyntax() {
         pendingRendering = RangeSet(0..<gutterView.lineIndex.utf16Length)
         guard !isWritingToolsActive, parking.requestRestyle(), textView.textLayoutManager != nil else { return }
-        if let viewport = layoutManager.textViewportLayoutController.viewportRange {
-            invalidatePendingRendering(in: viewport)
-        }
+        if let viewport = layoutManager.textViewportLayoutController.viewportRange { invalidatePendingRendering(in: viewport) }
         textView.needsDisplay = true
     }
 
@@ -544,20 +468,12 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
         }
     }
 
-    private func applyRenderingColor(
-        _ color: PerceptualColor,
-        key: NSAttributedString.Key,
-        range: NSRange,
-        within fragment: Range<Int>,
-    ) {
+    private func applyRenderingColor(_ color: PerceptualColor, key: NSAttributedString.Key, range: NSRange, within fragment: Range<Int>) {
         let lower = max(range.location, fragment.lowerBound)
         let upper = min(range.upperBound, fragment.upperBound)
         let docStart = contentStorage.documentRange.location
-        guard upper > lower,
-            let start = contentStorage.location(docStart, offsetBy: lower),
-            let end = contentStorage.location(docStart, offsetBy: upper),
-            let textRange = NSTextRange(location: start, end: end),
-            let value = NSColor(cgColor: color.cgColor)
+        guard upper > lower, let start = contentStorage.location(docStart, offsetBy: lower), let end = contentStorage.location(docStart, offsetBy: upper),
+            let textRange = NSTextRange(location: start, end: end), let value = NSColor(cgColor: color.cgColor)
         else { return }
         layoutManager.addRenderingAttribute(key, value: value, for: textRange)
     }
@@ -588,9 +504,7 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
     func textDidChange(_: Notification) {
         guard !isProgrammaticUpdate else { return }
         lastText = textView.string
-        if textView.textLayoutManager == nil {
-            gutterView.lineIndex = CodeLineIndex(text: lastText)
-        }
+        if textView.textLayoutManager == nil { gutterView.lineIndex = CodeLineIndex(text: lastText) }
         snapshotMatchesText = currentSnapshot.map { snapshot in snapshot.utf16Length == gutterView.lineIndex.utf16Length && snapshot.source.utf16.elementsEqual(lastText.utf16) } ?? false
         gutterView.activeLineIndex = activeLine
         refreshGutterWidth()
@@ -622,32 +536,17 @@ public struct CodeEditor: View {
     private let editor: CodeEditorRepresentable
 
     public init(
-        _ title: LocalizedStringResource,
-        text: Binding<String>,
-        syntaxSnapshot: CodeSyntaxSnapshot? = nil,
-        configuration: CodeEditorConfiguration = CodeEditorConfiguration(),
-        diffMarkers: [Int: CodeDiffMarker] = [:],
-        findMatches: [FindMatch] = [],
-        activeFindMatchIndex: Int? = nil,
-        scrollToken: ScrollToken? = nil,
-        onSelectionChange: (@MainActor (NSRange, CodeLinePosition) -> Void)? = nil,
+        _ title: LocalizedStringResource, text: Binding<String>, syntaxSnapshot: CodeSyntaxSnapshot? = nil, configuration: CodeEditorConfiguration = CodeEditorConfiguration(),
+        diffMarkers: [Int: CodeDiffMarker] = [:], findMatches: [FindMatch] = [], activeFindMatchIndex: Int? = nil, scrollToken: ScrollToken? = nil,
+        onSelectionChange: (@MainActor (NSRange, CodeLinePosition) -> Void)? = nil
     ) {
         self.title = title
         editor = CodeEditorRepresentable(
-            text: text,
-            syntaxSnapshot: syntaxSnapshot,
-            configuration: configuration,
-            diffMarkers: diffMarkers,
-            findMatches: findMatches,
-            activeFindMatchIndex: activeFindMatchIndex,
-            scrollToken: scrollToken,
-            onSelectionChange: onSelectionChange,
-        )
+            text: text, syntaxSnapshot: syntaxSnapshot, configuration: configuration, diffMarkers: diffMarkers, findMatches: findMatches, activeFindMatchIndex: activeFindMatchIndex,
+            scrollToken: scrollToken, onSelectionChange: onSelectionChange)
     }
 
-    public var body: some View {
-        editor.accessibilityLabel(Text(title)).trackFocusModality()
-    }
+    public var body: some View { editor.accessibilityLabel(Text(title)).trackFocusModality() }
 }
 
 private struct CodeEditorRepresentable: NSViewRepresentable {
@@ -669,18 +568,14 @@ private struct CodeEditorRepresentable: NSViewRepresentable {
     @Environment(\.windowState) var windowState
     @Environment(\.isEnabled) var isEnabled
 
-    func makeCoordinator() -> CodeTextKit2Controller {
-        CodeTextKit2Controller()
-    }
+    func makeCoordinator() -> CodeTextKit2Controller { CodeTextKit2Controller() }
 
     func makeNSView(context: Context) -> NativeScrollView {
         context.coordinator.sync(self)
         return context.coordinator.scrollView
     }
 
-    func updateNSView(_: NativeScrollView, context: Context) {
-        context.coordinator.sync(self)
-    }
+    func updateNSView(_: NativeScrollView, context: Context) { context.coordinator.sync(self) }
 
     static func dismantleNSView(_: NativeScrollView, coordinator: CodeTextKit2Controller) {
         coordinator.scrollView.attachToken(nil)

@@ -14,58 +14,40 @@ private let dictionary = Result {
     try ScriptingDictionary(
         definition: Data(
             #"<dictionary title="Fixture"><suite name="Fixture" code="Fixt"><enumeration name="script language" code="Fsla"><enumerator name="javascript" code="Fjvs"/></enumeration></suite></dictionary>"#
-                .utf8
-        )
-    )
+                .utf8))
 }
 
 private let scalar = Gen<AppleEventValue>.oneOf(
-    Gen.always(AppleEventValue.null),
-    Gen.bool.map(AppleEventValue.bool),
-    Gen.double(in: -1e15...1e15).map(AppleEventValue.number),
-    Gen.letterOrNumber.string(of: 0...12).map(AppleEventValue.text),
-)
+    Gen.always(AppleEventValue.null), Gen.bool.map(AppleEventValue.bool), Gen.double(in: -1e15...1e15).map(AppleEventValue.number), Gen.letterOrNumber.string(of: 0...12).map(AppleEventValue.text))
 
 private let wire: [(AppleEventValue, String)] = [
-    (.list([.null, .bool(true), .number(2.5), .text("A4")]), #"[null,true,2.5,"A4"]"#),
-    (.record(type: DescType(typeAERecord), fields: ["name": .text("A4")]), #"{"name":"A4"}"#),
-    (.record(type: 0x4664_6F63, fields: ["name": .text("A4")]), #"{"_tag":"record","fields":{"name":"A4"},"type":"Fdoc"}"#),
-    (.type("page"), #"{"_tag":"type","name":"page"}"#),
-    (.enumerator("javascript"), #"{"_tag":"enumerator","name":"javascript"}"#),
-    (.file(URL(filePath: "/tmp/proof.pdf")), #"{"_tag":"file","url":"file:///tmp/proof.pdf"}"#),
+    (.list([.null, .bool(true), .number(2.5), .text("A4")]), #"[null,true,2.5,"A4"]"#), (.record(type: DescType(typeAERecord), fields: ["name": .text("A4")]), #"{"name":"A4"}"#),
+    (.record(type: 0x4664_6F63, fields: ["name": .text("A4")]), #"{"_tag":"record","fields":{"name":"A4"},"type":"Fdoc"}"#), (.type("page"), #"{"_tag":"type","name":"page"}"#),
+    (.enumerator("javascript"), #"{"_tag":"enumerator","name":"javascript"}"#), (.file(URL(filePath: "/tmp/proof.pdf")), #"{"_tag":"file","url":"file:///tmp/proof.pdf"}"#),
     (.opaque(type: 0x0000_0001, data: Data("A4".utf8), value: nil), #"{"_tag":"opaque","data":"QTQ=","type":"0x00000001"}"#),
-    (.specifier(class: "page", form: .index, key: .number(2), container: .null), #"{"_tag":"specifier","class":"page","container":null,"form":"index","key":2}"#),
+    (.specifier(class: "page", form: .index, key: .number(2), container: .null), #"{"_tag":"specifier","class":"page","container":null,"form":"index","key":2}"#)
 ]
 
 private let ordinals: [(AppleEventValue.KeyForm, String, DescType, FourCharCode)] = [
-    (.index, "first", DescType(typeAbsoluteOrdinal), FourCharCode(kAEFirst)),
-    (.index, "every", DescType(typeAbsoluteOrdinal), FourCharCode(kAEAll)),
-    (.relative, "next", DescType(typeEnumerated), FourCharCode(kAENext)),
-    (.relative, "previous", DescType(typeEnumerated), FourCharCode(kAEPrevious)),
+    (.index, "first", DescType(typeAbsoluteOrdinal), FourCharCode(kAEFirst)), (.index, "every", DescType(typeAbsoluteOrdinal), FourCharCode(kAEAll)),
+    (.relative, "next", DescType(typeEnumerated), FourCharCode(kAENext)), (.relative, "previous", DescType(typeEnumerated), FourCharCode(kAEPrevious))
 ]
 
 private let texts: [(String, DescType)] = [("javascript", DescType(typeEnumerated)), ("Fjvs", DescType(typeEnumerated)), ("Fred", DescType(typeUnicodeText))]
 
 private let integers: [(DescType, [UInt8], Double?)] = [
-    (DescType(typeSInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], 0x1p53),
-    (DescType(typeSInt64), [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], nil),
-    (DescType(typeSInt64), [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], 0x1p53 + 2),
-    (DescType(typeSInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], -0x1p63),
-    (DescType(typeSInt64), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F], nil),
-    (DescType(typeSInt64), [0x01, 0x00, 0x00, 0x00], nil),
-    (DescType(typeUInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], 0x1p63),
-    (DescType(typeUInt64), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], nil),
+    (DescType(typeSInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], 0x1p53), (DescType(typeSInt64), [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], nil),
+    (DescType(typeSInt64), [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00], 0x1p53 + 2), (DescType(typeSInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], -0x1p63),
+    (DescType(typeSInt64), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F], nil), (DescType(typeSInt64), [0x01, 0x00, 0x00, 0x00], nil),
+    (DescType(typeUInt64), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], 0x1p63), (DescType(typeUInt64), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], nil)
 ]
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func json(_ value: AppleEventValue) throws -> String? {
-    String(bytes: try JSONLines.encoder(sortedKeys: true).encode(value), encoding: .utf8)
-}
+private func json(_ value: AppleEventValue) throws -> String? { String(bytes: try JSONLines.encoder(sortedKeys: true).encode(value), encoding: .utf8) }
 
 private func withTemporaryFile(_ body: (URL) throws -> Void) throws {
-    let directory = FileManager.default.temporaryDirectory
-        .appending(component: UUID().uuidString, directoryHint: .isDirectory)
+    let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { do { try FileManager.default.removeItem(at: directory) } catch { Issue.record(error) } }
     let created = directory.appending(component: "proof.pdf")
@@ -74,10 +56,8 @@ private func withTemporaryFile(_ body: (URL) throws -> Void) throws {
     try body(URL(filePath: canonical))
 }
 
-@Suite
-struct AppleEventValueTests {
-    @Test
-    func readsBackEveryScalarAndListItEncodesAsADescriptor() async throws {
+@Suite struct AppleEventValueTests {
+    @Test func readsBackEveryScalarAndListItEncodesAsADescriptor() async throws {
         let dictionary = try dictionary.get()
         await propertyCheck(input: Gen.oneOf(scalar, scalar.array(of: 0...6).map(AppleEventValue.list))) { value in
             let read = AppleEventValue(try value.descriptor(as: [], in: dictionary), in: dictionary)
@@ -85,20 +65,17 @@ struct AppleEventValueTests {
         }
     }
 
-    @Test(arguments: wire)
-    func encodesAndDecodesTheWireFormOfTheClientContract(value: AppleEventValue, form: String) throws {
+    @Test(arguments: wire) func encodesAndDecodesTheWireFormOfTheClientContract(value: AppleEventValue, form: String) throws {
         expectNoDifference(try json(value), form)
         expectNoDifference(try json(JSONDecoder().decode(AppleEventValue.self, from: Data(form.utf8))), form)
     }
 
-    @Test
-    func decodesASpecifierWithoutAContainerAsOneOnTheApplication() throws {
+    @Test func decodesASpecifierWithoutAContainerAsOneOnTheApplication() throws {
         let read = try JSONDecoder().decode(AppleEventValue.self, from: Data(#"{"_tag":"specifier","class":"page","form":"index","key":2}"#.utf8))
         expectNoDifference(try json(read), #"{"_tag":"specifier","class":"page","container":null,"form":"index","key":2}"#)
     }
 
-    @Test
-    func encodesADateInItsWireFormWhateverTheEncodersDateStrategy() throws {
+    @Test func encodesADateInItsWireFormWhateverTheEncodersDateStrategy() throws {
         let date = AppleEventValue.date(Date(timeIntervalSince1970: 86_400))
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -107,8 +84,7 @@ struct AppleEventValueTests {
         expectNoDifference(try json(JSONDecoder().decode(AppleEventValue.self, from: encoded)), try json(date))
     }
 
-    @Test(arguments: ordinals)
-    func sendsAnOrdinalAsTheKeyDataItsFormDeclaresAndReadsItBackAsItsName(form: AppleEventValue.KeyForm, text: String, type: DescType, code: FourCharCode) throws {
+    @Test(arguments: ordinals) func sendsAnOrdinalAsTheKeyDataItsFormDeclaresAndReadsItBackAsItsName(form: AppleEventValue.KeyForm, text: String, type: DescType, code: FourCharCode) throws {
         let value = AppleEventValue.specifier(class: "cpar", form: form, key: .text(text), container: .null)
         let specifier = try value.descriptor(as: [], in: dictionary.get())
         let data = try #require(specifier.forKeyword(AEKeyword(keyAEKeyData)))
@@ -117,30 +93,26 @@ struct AppleEventValueTests {
         expectNoDifference(try json(AppleEventValue(specifier, in: dictionary.get())), try json(value))
     }
 
-    @Test
-    func sendsAPropertySpecifierWithThePropertyClassWhateverTheWantedName() throws {
+    @Test func sendsAPropertySpecifierWithThePropertyClassWhateverTheWantedName() throws {
         let specifier = try AppleEventValue.specifier(class: "name", form: .property, key: .type("pnam"), container: .null).descriptor(as: [], in: dictionary.get())
         expectNoDifference(specifier.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue, FourCharCode(cProperty))
     }
 
-    @Test(arguments: integers)
-    func readsA64BitIntegerAsANumberOnlyWhenADoubleHoldsItExactly(type: DescType, bytes: [UInt8], number: Double?) throws {
+    @Test(arguments: integers) func readsA64BitIntegerAsANumberOnlyWhenADoubleHoldsItExactly(type: DescType, bytes: [UInt8], number: Double?) throws {
         let data = Data(bytes)
         let read = AppleEventValue(try #require(NSAppleEventDescriptor(descriptorType: type, data: data)), in: try dictionary.get())
         switch read {
-            case .number(let value): expectNoDifference(value, number)
-            case .opaque(type, data, _): expectNoDifference(nil, number)
-            default: Issue.record("Read \(String(customDumping: read))")
+        case .number(let value): expectNoDifference(value, number)
+        case .opaque(type, data, _): expectNoDifference(nil, number)
+        default: Issue.record("Read \(String(customDumping: read))")
         }
     }
 
-    @Test(arguments: texts)
-    func sendsTextAsAnEnumeratorOnlyWhenItsParameterTypeDeclaresIt(text: String, type: DescType) throws {
+    @Test(arguments: texts) func sendsTextAsAnEnumeratorOnlyWhenItsParameterTypeDeclaresIt(text: String, type: DescType) throws {
         expectNoDifference(try AppleEventValue.text(text).descriptor(as: ["script language", "text"], in: dictionary.get()).descriptorType, type)
     }
 
-    @Test
-    func sendsAFileToAnAliasParameterAsAnAliasReadBackAsThatFile() throws {
+    @Test func sendsAFileToAnAliasParameterAsAnAliasReadBackAsThatFile() throws {
         try withTemporaryFile { file in
             let sent = try AppleEventValue.file(file).descriptor(as: ["alias"], in: dictionary.get())
             expectNoDifference(sent.descriptorType, DescType(typeAlias))
@@ -148,21 +120,16 @@ struct AppleEventValueTests {
         }
     }
 
-    @Test
-    func readsTheMissingValueAsNull() throws {
-        expectNoDifference(try json(AppleEventValue(NSAppleEventDescriptor(typeCode: FourCharCode(cMissingValue)), in: dictionary.get())), "null")
-    }
+    @Test func readsTheMissingValueAsNull() throws { expectNoDifference(try json(AppleEventValue(NSAppleEventDescriptor(typeCode: FourCharCode(cMissingValue)), in: dictionary.get())), "null") }
 
-    @Test
-    func keepsTheUserFieldsOfARecordBesideItsKeyedFields() throws {
+    @Test func keepsTheUserFieldsOfARecordBesideItsKeyedFields() throws {
         let record = AppleEventValue.record(type: DescType(typeAERecord), fields: ["pnam": .text("A4"), "proof copy": .bool(true)])
         let sent = try record.descriptor(as: [], in: dictionary.get())
         expectNoDifference(sent.forKeyword(AEKeyword(keyASUserRecordFields))?.numberOfItems, 2)
         expectNoDifference(try json(AppleEventValue(sent, in: dictionary.get())), try json(record))
     }
 
-    @Test
-    func readsKeywordAndBookmarkDescriptorsAsTheTypeAndFileTheyHold() throws {
+    @Test func readsKeywordAndBookmarkDescriptorsAsTheTypeAndFileTheyHold() throws {
         try withTemporaryFile { file in
             let keyword = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeKeyword), data: NSAppleEventDescriptor(typeCode: AEKeyword(pName)).data))
             let bookmark = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: file.bookmarkData()))

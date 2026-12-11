@@ -21,12 +21,7 @@ public struct Carousel<Items: RandomAccessCollection, ItemContent: View>: View w
     @FocusState private var isFocused: Bool
 
     public init(
-        _ items: Items,
-        selection: Binding<Int>,
-        axis: Axis = .horizontal,
-        spacing: CGFloat = 12,
-        showsIndicator: Bool = true,
-        @ContentBuilder content: @escaping (Items.Element) -> ItemContent,
+        _ items: Items, selection: Binding<Int>, axis: Axis = .horizontal, spacing: CGFloat = 12, showsIndicator: Bool = true, @ContentBuilder content: @escaping (Items.Element) -> ItemContent
     ) {
         self.items = Array(items)
         _selection = selection
@@ -44,67 +39,34 @@ public struct Carousel<Items: RandomAccessCollection, ItemContent: View>: View w
         let count = items.count
         let axes: Axis.Set = axis == .horizontal ? .horizontal : .vertical
         let position = Binding<Items.Element.ID?>(
-            get: { items.indices.contains(currentIndex) ? items[currentIndex].id : nil },
-            set: { id in
-                if let index = items.firstIndex(where: { item in item.id == id }) { selection = index }
-            },
-        )
+            get: { items.indices.contains(currentIndex) ? items[currentIndex].id : nil }, set: { id in if let index = items.firstIndex(where: { item in item.id == id }) { selection = index } })
         let page = Binding(
-            get: { currentIndex + 1 },
-            set: { nextPage in
-                withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) {
-                    selection = min(max(0, nextPage - 1), max(0, count - 1))
-                }
-            },
-        )
+            get: { currentIndex + 1 }, set: { nextPage in withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) { selection = min(max(0, nextPage - 1), max(0, count - 1)) } })
         let layout =
             switch axis {
-                case .horizontal: AnyLayout(VStackLayout(spacing: theme.spacing.sm))
-                case .vertical: AnyLayout(HStackLayout(spacing: theme.spacing.sm))
+            case .horizontal: AnyLayout(VStackLayout(spacing: theme.spacing.sm))
+            case .vertical: AnyLayout(HStackLayout(spacing: theme.spacing.sm))
             }
 
         layout {
             ScrollView(axes) {
                 switch axis {
-                    case .horizontal:
-                        LazyHStack(spacing: spacing) { pages(axes) }
-                            .scrollTargetLayout()
-                    case .vertical:
-                        LazyVStack(spacing: spacing) { pages(axes) }
-                            .scrollTargetLayout()
+                case .horizontal: LazyHStack(spacing: spacing) { pages(axes) }.scrollTargetLayout()
+                case .vertical: LazyVStack(spacing: spacing) { pages(axes) }.scrollTargetLayout()
                 }
-            }
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
-            .scrollPosition(id: position)
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize, axes: axes)
-            .focusable(isEnabled && count > 1)
-            .focused($isFocused)
-            .focusEffectDisabled()
-            .focusVisibleRing(isFocused: isFocused)
-            .onRovingMoveCommand(axes: axes) { delta in
+            }.scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne)).scrollPosition(id: position).scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: axes).focusable(
+                isEnabled && count > 1
+            ).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused).onRovingMoveCommand(axes: axes) { delta in
                 guard let next = nextIndex(delta), next != currentIndex else { return false }
                 withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) { selection = next }
                 return true
             }
 
-            if showsIndicator, count > 1 {
-                PageIndicator(page: page, pageCount: count, axis: axis)
-            }
-        }
-        .onChange(of: [selection, count], initial: true) {
-            if selection != currentIndex { selection = currentIndex }
-        }
-        .trackFocusModality()
+            if showsIndicator, count > 1 { PageIndicator(page: page, pageCount: count, axis: axis) }
+        }.onChange(of: [selection, count], initial: true) { if selection != currentIndex { selection = currentIndex } }.trackFocusModality()
     }
 
-    @ContentBuilder
-    private func pages(_ axes: Axis.Set) -> some View {
-        ForEach(items) { item in
-            itemContent(item)
-                .containerRelativeFrame(axes)
-        }
-    }
+    @ContentBuilder private func pages(_ axes: Axis.Set) -> some View { ForEach(items) { item in itemContent(item).containerRelativeFrame(axes) } }
 
     // --- [INTERACTION]
 
@@ -112,13 +74,11 @@ public struct Carousel<Items: RandomAccessCollection, ItemContent: View>: View w
         guard !items.isEmpty else { return nil }
         let target: Int? =
             switch (axis, delta) {
-                case (.horizontal, .left), (.vertical, .up):
-                    currentIndex - 1
-                case (.horizontal, .right), (.vertical, .down):
-                    currentIndex + 1
-                case (_, .home): items.startIndex
-                case (_, .end): items.count - 1
-                default: nil
+            case (.horizontal, .left), (.vertical, .up): currentIndex - 1
+            case (.horizontal, .right), (.vertical, .down): currentIndex + 1
+            case (_, .home): items.startIndex
+            case (_, .end): items.count - 1
+            default: nil
             }
         return target.map { min(max(0, $0), items.count - 1) }
     }

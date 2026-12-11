@@ -18,54 +18,44 @@ public enum SimulatedWarpEffect: InlineSurfaceEffect {
 
     public var requiresClock: Bool {
         switch self {
-            case .waveEquation(_, let speed, _, _): speed != 0
-            case .liquify, .meshDeform: false
+        case .waveEquation(_, let speed, _, _): speed != 0
+        case .liquify, .meshDeform: false
         }
     }
 
     internal func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let scale = Float(budget.sampleScale)
         return switch self {
-            case .liquify(let center, let radius, let strength, let mode):
-                {
-                    let activeCenter = context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: center.x, y: center.y)
-                    let vel = context.interaction.velocity
-                    let scaledVel = SIMD2(Float(vel.dx) * 0.03, Float(vel.dy) * 0.03)
-                    let clampedRadius = max(1, radius)
-                    let effStrength = Float(strength) * scale
-                    let uniforms = rasm_effect_uniforms.make(
-                        params0: SIMD4(Float(activeCenter.x), Float(activeCenter.y), scaledVel.x, scaledVel.y),
-                        params1: SIMD4(Float(clampedRadius), effStrength, 0, 0),
-                        mode: mode.rawValue,
-                    )
-                    let pad = min(max(abs(CGFloat(effStrength)) * 24, clampedRadius), max(size.width, size.height) * 0.5)
-                    return .distortion(EffectShaderID.interactiveLiquify.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
-                }()
-            case .waveEquation(let frequency, let speed, let amplitude, let damping):
-                {
-                    let effAmp = Float(amplitude) * scale
-                    let uniforms = rasm_effect_uniforms.make(
-                        params0: SIMD4(Float(max(1, frequency)), Float(speed), effAmp, Float(max(0, damping))),
-                        time: Float(context.time),
-                    )
-                    let pad = abs(CGFloat(effAmp))
-                    return .distortion(EffectShaderID.waveEquationWarp.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
-                }()
-            case .meshDeform(let offset, let bulge, let twist):
-                {
-                    let uniforms = rasm_effect_uniforms.make(
-                        params0: SIMD4(Float(offset.width), Float(offset.height), Float(bulge) * scale, Float(twist.radians) * scale)
-                    )
-                    let padX = abs(offset.width) * size.width + size.width * 0.25
-                    let padY = abs(offset.height) * size.height + size.height * 0.25
-                    return .distortion(EffectShaderID.meshDeformWarp.shader(uniforms), maxSampleOffset: CGSize(width: padX, height: padY))
-                }()
+        case .liquify(let center, let radius, let strength, let mode):
+            {
+                let activeCenter = context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: center.x, y: center.y)
+                let vel = context.interaction.velocity
+                let scaledVel = SIMD2(Float(vel.dx) * 0.03, Float(vel.dy) * 0.03)
+                let clampedRadius = max(1, radius)
+                let effStrength = Float(strength) * scale
+                let uniforms = rasm_effect_uniforms.make(
+                    params0: SIMD4(Float(activeCenter.x), Float(activeCenter.y), scaledVel.x, scaledVel.y), params1: SIMD4(Float(clampedRadius), effStrength, 0, 0), mode: mode.rawValue)
+                let pad = min(max(abs(CGFloat(effStrength)) * 24, clampedRadius), max(size.width, size.height) * 0.5)
+                return .distortion(EffectShaderID.interactiveLiquify.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
+            }()
+        case .waveEquation(let frequency, let speed, let amplitude, let damping):
+            {
+                let effAmp = Float(amplitude) * scale
+                let uniforms = rasm_effect_uniforms.make(params0: SIMD4(Float(max(1, frequency)), Float(speed), effAmp, Float(max(0, damping))), time: Float(context.time))
+                let pad = abs(CGFloat(effAmp))
+                return .distortion(EffectShaderID.waveEquationWarp.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
+            }()
+        case .meshDeform(let offset, let bulge, let twist):
+            {
+                let uniforms = rasm_effect_uniforms.make(params0: SIMD4(Float(offset.width), Float(offset.height), Float(bulge) * scale, Float(twist.radians) * scale))
+                let padX = abs(offset.width) * size.width + size.width * 0.25
+                let padY = abs(offset.height) * size.height + size.height * 0.25
+                return .distortion(EffectShaderID.meshDeformWarp.shader(uniforms), maxSampleOffset: CGSize(width: padX, height: padY))
+            }()
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == SimulatedWarpEffect {
-    public static func simulatedWarp(_ effect: SimulatedWarpEffect) -> SimulatedWarpEffect { effect }
-}
+extension SurfaceEffect where Self == SimulatedWarpEffect { public static func simulatedWarp(_ effect: SimulatedWarpEffect) -> SimulatedWarpEffect { effect } }

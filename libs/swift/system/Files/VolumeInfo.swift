@@ -19,9 +19,7 @@ package struct VolumeInfo: Equatable, Sendable {
         var info = statfs()
         let status: Int32 = unsafe path.withPlatformString { target in unsafe statfs(target, &info) }
         guard status == 0 else { throw Errno(rawValue: errno) }
-        func fixedString<T>(_ tuple: T) -> String {
-            withUnsafeBytes(of: tuple) { bytes in unsafe String(decoding: bytes.prefix { byte in byte != 0 }, as: UTF8.self) }
-        }
+        func fixedString<T>(_ tuple: T) -> String { withUnsafeBytes(of: tuple) { bytes in unsafe String(decoding: bytes.prefix { byte in byte != 0 }, as: UTF8.self) } }
         let size = UInt64(info.f_bsize)
         fileSystemType = fixedString(info.f_fstypename)
         mountPoint = FilePath(fixedString(info.f_mntonname))

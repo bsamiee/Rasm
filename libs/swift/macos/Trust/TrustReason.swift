@@ -9,9 +9,7 @@ package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable
-@ErrorReason
-package enum TrustReason {
+@CasePathable @ErrorReason package enum TrustReason {
     case absent
     case itemNotFound
     case duplicateItem
@@ -30,12 +28,12 @@ extension DomainError where Reason == TrustReason {
     package init(subject: String, status: OSStatus, error: CFError? = nil) {
         let reason: TrustReason =
             switch status {
-                case errSecItemNotFound: .itemNotFound
-                case errSecDuplicateItem: .duplicateItem
-                case errSecAuthFailed: .authenticationFailed
-                case errSecUserCanceled: .userCanceled
-                case errSecInteractionNotAllowed: .interactionNotAllowed
-                default: .security(SecurityStatus(status), error.map { failure in failure as NSError })
+            case errSecItemNotFound: .itemNotFound
+            case errSecDuplicateItem: .duplicateItem
+            case errSecAuthFailed: .authenticationFailed
+            case errSecUserCanceled: .userCanceled
+            case errSecInteractionNotAllowed: .interactionNotAllowed
+            default: .security(SecurityStatus(status), error.map { failure in failure as NSError })
             }
         self.init(subject: subject, reason: reason)
     }
@@ -45,9 +43,9 @@ extension DomainError where Reason == TrustReason {
         let code: CFIndex = CFErrorGetCode(error)
         let reason: TrustReason =
             switch domain {
-                case kCFErrorDomainPOSIX: .system(Errno(rawValue: Int32(truncatingIfNeeded: code)))
-                case kCFErrorDomainOSStatus: .security(SecurityStatus(OSStatus(truncatingIfNeeded: code)), error as NSError)
-                default: .foundation(error as NSError)
+            case kCFErrorDomainPOSIX: .system(Errno(rawValue: Int32(truncatingIfNeeded: code)))
+            case kCFErrorDomainOSStatus: .security(SecurityStatus(OSStatus(truncatingIfNeeded: code)), error as NSError)
+            default: .foundation(error as NSError)
             }
         self.init(subject: subject, reason: reason)
     }
@@ -55,11 +53,11 @@ extension DomainError where Reason == TrustReason {
     package init(subject: String, _ error: any Error) {
         self =
             switch error {
-                case let error as Self: error
-                case let error as DomainError<ProcessReason>: Self(subject: subject, reason: .process(error))
-                case let error as ConstraintError: Self(subject: subject, reason: .constraint(error))
-                case let error as Errno: Self(subject: subject, reason: .system(error))
-                default: Self(subject: subject, reason: .foundation(error as NSError))
+            case let error as Self: error
+            case let error as DomainError<ProcessReason>: Self(subject: subject, reason: .process(error))
+            case let error as ConstraintError: Self(subject: subject, reason: .constraint(error))
+            case let error as Errno: Self(subject: subject, reason: .system(error))
+            default: Self(subject: subject, reason: .foundation(error as NSError))
             }
     }
 }

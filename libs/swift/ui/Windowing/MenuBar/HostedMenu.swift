@@ -6,23 +6,14 @@ public import SwiftUI
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public enum HostedMenu {
+@MainActor public enum HostedMenu {
     public static let defaultCardWidth: CGFloat = 280
     private static let fallbackCardHeight: CGFloat = 36
-    public static func makeMenu<Content: View>(@ContentBuilder rootView: () -> Content) -> NSHostingMenu<Content> {
-        NSHostingMenu(rootView: rootView())
-    }
+    public static func makeMenu<Content: View>(@ContentBuilder rootView: () -> Content) -> NSHostingMenu<Content> { NSHostingMenu(rootView: rootView()) }
 
     public static func makeMenuItem(
-        title: String,
-        image: NSImage? = nil,
-        preferredImageVisibility: NSMenuItem.ImageVisibility = .visible,
-        badge: NSMenuItemBadge? = nil,
-        keyEquivalent: String = "",
-        modifierMask: NSEvent.ModifierFlags = [.command],
-        action: Selector? = nil,
-        target: AnyObject? = nil,
+        title: String, image: NSImage? = nil, preferredImageVisibility: NSMenuItem.ImageVisibility = .visible, badge: NSMenuItemBadge? = nil, keyEquivalent: String = "",
+        modifierMask: NSEvent.ModifierFlags = [.command], action: Selector? = nil, target: AnyObject? = nil
     ) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
         item.keyEquivalentModifierMask = modifierMask
@@ -34,11 +25,7 @@ public enum HostedMenu {
     }
 
     public static func installCardRow<Content: View>(
-        _ rowView: HostedMenuCardRow<Content>,
-        into item: NSMenuItem,
-        width: CGFloat = defaultCardWidth,
-        typographyKey: String = "regular",
-        heightCache: MenuRowHeightCache? = nil,
+        _ rowView: HostedMenuCardRow<Content>, into item: NSMenuItem, width: CGFloat = defaultCardWidth, typographyKey: String = "regular", heightCache: MenuRowHeightCache? = nil
     ) {
         item.title = ""
         rowView.replant(into: item)
@@ -51,8 +38,7 @@ public enum HostedMenu {
     }
 }
 
-@MainActor
-public final class MenuRowHeightCache {
+@MainActor public final class MenuRowHeightCache {
     public static let maximumEntries = 128
 
     private struct CacheKey: Hashable {
@@ -67,9 +53,7 @@ public final class MenuRowHeightCache {
 
     private var storage: OrderedDictionary<CacheKey, CGFloat> = [:]
 
-    public var count: Int {
-        storage.count
-    }
+    public var count: Int { storage.count }
 
     public init() {}
 
@@ -83,28 +67,21 @@ public final class MenuRowHeightCache {
     public func storeHeight(_ height: CGFloat, forKey typographyKey: String, width: CGFloat) {
         let key = CacheKey(typographyKey: typographyKey, width: width)
         _ = storage.removeValue(forKey: key)
-        if storage.count >= Self.maximumEntries {
-            storage.removeFirst()
-        }
+        if storage.count >= Self.maximumEntries { storage.removeFirst() }
         storage[key] = height
     }
 
     public func resolveHeight(forKey typographyKey: String, width: CGFloat, measure: () -> CGFloat) -> CGFloat {
-        if let existing = cachedHeight(forKey: typographyKey, width: width) {
-            return existing
-        }
+        if let existing = cachedHeight(forKey: typographyKey, width: width) { return existing }
         let measured = measure()
         storeHeight(measured, forKey: typographyKey, width: width)
         return measured
     }
 
-    public func invalidateAll() {
-        storage.removeAll()
-    }
+    public func invalidateAll() { storage.removeAll() }
 }
 
-@MainActor
-public final class HostedMenuCardRow<Content: View>: NSHostingView<Content> {
+@MainActor public final class HostedMenuCardRow<Content: View>: NSHostingView<Content> {
     private static var highlightLuminanceGain: CGFloat { 1.08 }
 
     public private(set) var isRowHighlighted = false
@@ -115,10 +92,7 @@ public final class HostedMenuCardRow<Content: View>: NSHostingView<Content> {
         wantsLayer = true
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        nil
-    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
     public func replant(into item: NSMenuItem) {
         item.title = ""
@@ -154,21 +128,14 @@ public final class HostedMenuCardRow<Content: View>: NSHostingView<Content> {
     }
 }
 
-@available(*, unavailable)
-extension HostedMenuCardRow: Sendable {}
+@available(*, unavailable) extension HostedMenuCardRow: Sendable {}
 
 private final class StatusMenuCoordinator: NSObject, NSMenuDelegate {
     @MainActor var onKeyEquivalent: (@MainActor (NSEvent) -> Bool)?
 
-    @objc
-    private func consumeHandledKeyEquivalent() {}
+    @objc private func consumeHandledKeyEquivalent() {}
 
-    func menuHasKeyEquivalent(
-        _: NSMenu,
-        for event: NSEvent,
-        target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
-        action: UnsafeMutablePointer<Selector?>,
-    ) -> Bool {
+    func menuHasKeyEquivalent(_: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>) -> Bool {
         guard onKeyEquivalent?(event) == true else { return false }
         unsafe target.pointee = self
         unsafe action.pointee = #selector(consumeHandledKeyEquivalent)
@@ -176,14 +143,11 @@ private final class StatusMenuCoordinator: NSObject, NSMenuDelegate {
     }
 }
 
-@MainActor
-public final class InteractiveStatusMenu: NSMenu {
+@MainActor public final class InteractiveStatusMenu: NSMenu {
     public var onKeyEquivalent: (@MainActor (NSEvent) -> Bool)? {
         didSet {
             coordinator.onKeyEquivalent = onKeyEquivalent
-            if delegate !== coordinator {
-                delegate = coordinator
-            }
+            if delegate !== coordinator { delegate = coordinator }
         }
     }
 
@@ -192,24 +156,17 @@ public final class InteractiveStatusMenu: NSMenu {
     public func repostEvent(_ event: NSEvent, into window: NSWindow? = nil) {
         cancelTracking()
         guard let window else { return }
-        Task { @MainActor in
-            window.sendEvent(event)
-        }
+        Task { @MainActor in window.sendEvent(event) }
     }
 }
 
-@MainActor
-public final class HostedScenes<Content: Scene> {
+@MainActor public final class HostedScenes<Content: Scene> {
     public let representation: NSHostingSceneRepresentation<Content>
     public private(set) var isInstalled = false
 
-    public var environment: EnvironmentValues {
-        representation.environment
-    }
+    public var environment: EnvironmentValues { representation.environment }
 
-    public init(@SceneBuilder rootScene: () -> Content) {
-        self.representation = NSHostingSceneRepresentation(rootScene: rootScene)
-    }
+    public init(@SceneBuilder rootScene: () -> Content) { self.representation = NSHostingSceneRepresentation(rootScene: rootScene) }
 
     public func install(into application: NSApplication = .shared) {
         guard !isInstalled else { return }

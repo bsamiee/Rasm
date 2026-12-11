@@ -12,9 +12,7 @@ import Testing
 private struct SeededGenerator: RandomNumberGenerator {
     private var state: UInt64
 
-    init(seed: UInt64) {
-        state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed
-    }
+    init(seed: UInt64) { state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed }
 
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15
@@ -27,22 +25,12 @@ private struct SeededGenerator: RandomNumberGenerator {
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite("In-Progress Ink Stroke")
-struct InProgressInkStrokeTests {
+@Suite("In-Progress Ink Stroke") struct InProgressInkStrokeTests {
     private func sample(_ x: CGFloat, _ y: CGFloat, at time: TimeInterval) -> PKStrokePoint {
-        PKStrokePoint(
-            location: CGPoint(x: x, y: y),
-            timeOffset: time,
-            size: CGSize(width: 1, height: 1),
-            opacity: 1,
-            force: 1,
-            azimuth: 0,
-            altitude: .pi / 2,
-        )
+        PKStrokePoint(location: CGPoint(x: x, y: y), timeOffset: time, size: CGSize(width: 1, height: 1), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
     }
 
-    @Test("FinitePoint and UnitInterval enforce domain invariants at construction")
-    func valueGuardsRejectInvalidInputs() {
+    @Test("FinitePoint and UnitInterval enforce domain invariants at construction") func valueGuardsRejectInvalidInputs() {
         let hasFinitePoint = FinitePoint(x: 12.5, y: -4) != nil
         let rejectsNaNX = FinitePoint(x: .nan, y: 0) == nil
         let rejectsInfY = FinitePoint(x: 0, y: .infinity) == nil
@@ -60,23 +48,14 @@ struct InProgressInkStrokeTests {
         #expect(rejectsAboveOne)
         #expect(rejectsNaNUnit)
 
-        let badTimePoint = PKStrokePoint(
-            location: .zero,
-            timeOffset: -0.1,
-            size: CGSize(width: 2, height: 2),
-            opacity: 1,
-            force: 1,
-            azimuth: 0,
-            altitude: .pi / 2,
-        )
+        let badTimePoint = PKStrokePoint(location: .zero, timeOffset: -0.1, size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
         let rejectsBadTime = ValidatedStrokePoint(badTimePoint) == nil
         let acceptsValidPoint = ValidatedStrokePoint(sample(4, 5, at: 0.25)) != nil
         #expect(rejectsBadTime)
         #expect(acceptsValidPoint)
     }
 
-    @Test("Empty input update removes predicted stroke tail and finish commits confirmed points")
-    func emptyInputUpdateRemovesPredictedStrokeTail() {
+    @Test("Empty input update removes predicted stroke tail and finish commits confirmed points") func emptyInputUpdateRemovesPredictedStrokeTail() {
         var rng = SeededGenerator(seed: 42)
         guard var stroke = InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, using: &rng) else {
             Issue.record("Expected valid InProgressInkStroke")
@@ -107,8 +86,7 @@ struct InProgressInkStrokeTests {
         expectNoDifference(retracted.id, committed.id)
     }
 
-    @Test("Injectable RNG produces deterministic stroke randomSeed")
-    func injectableRNGDeterminism() {
+    @Test("Injectable RNG produces deterministic stroke randomSeed") func injectableRNGDeterminism() {
         var firstRNG = SeededGenerator(seed: 1_234_567)
         var secondRNG = SeededGenerator(seed: 1_234_567)
         var thirdRNG = SeededGenerator(seed: 7_654_321)
@@ -125,10 +103,7 @@ struct InProgressInkStrokeTests {
         _ = second.append(actual: CollectionOfOne(sample(10, 10, at: 0)))
         _ = third.append(actual: CollectionOfOne(sample(10, 10, at: 0)))
 
-        guard let committedFirst = first.finish(),
-            let committedSecond = second.finish(),
-            let committedThird = third.finish()
-        else {
+        guard let committedFirst = first.finish(), let committedSecond = second.finish(), let committedThird = third.finish() else {
             Issue.record("Expected finished strokes")
             return
         }
@@ -137,8 +112,7 @@ struct InProgressInkStrokeTests {
         #expect(committedFirst.randomSeed != committedThird.randomSeed)
     }
 
-    @Test("Non-finite or decreasing-time batch is rejected atomically without mutating stroke")
-    func invalidBatchRejectedAtomically() {
+    @Test("Non-finite or decreasing-time batch is rejected atomically without mutating stroke") func invalidBatchRejectedAtomically() {
         guard var stroke = InProgressInkStroke(ink: PKInk(.pen), creationDate: .testEpoch, randomSeed: 99) else {
             Issue.record("Expected valid InProgressInkStroke")
             return

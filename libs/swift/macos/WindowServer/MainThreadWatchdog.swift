@@ -14,12 +14,7 @@ public struct WatchdogPolicy: Hashable, Codable, Sendable {
 
     public static let standard = Self()
 
-    public init(
-        checkInterval: Duration = .milliseconds(250),
-        stallThreshold: Duration = .milliseconds(500),
-        sampleCapacity: Int = 8,
-        maxFrames: Int = 64,
-    ) {
+    public init(checkInterval: Duration = .milliseconds(250), stallThreshold: Duration = .milliseconds(500), sampleCapacity: Int = 8, maxFrames: Int = 64) {
         self.checkInterval = max(.nanoseconds(1), checkInterval)
         self.stallThreshold = max(.zero, stallThreshold)
         self.sampleCapacity = max(1, sampleCapacity)
@@ -33,9 +28,7 @@ public struct StackFrame: Equatable, Hashable, Sendable {
     public let image: String?
     public let offset: UInt64
 
-    public init(address: UInt64, symbol: String? = nil, image: String? = nil, offset: UInt64 = 0) {
-        (self.address, self.symbol, self.image, self.offset) = (address, symbol, image, offset)
-    }
+    public init(address: UInt64, symbol: String? = nil, image: String? = nil, offset: UInt64 = 0) { (self.address, self.symbol, self.image, self.offset) = (address, symbol, image, offset) }
 }
 
 public struct MainThreadStallSample: Equatable, Sendable {
@@ -43,9 +36,7 @@ public struct MainThreadStallSample: Equatable, Sendable {
     public let threshold: Duration
     public let frames: [StackFrame]
 
-    public init(observedLatency: Duration, threshold: Duration, frames: [StackFrame] = []) {
-        (self.observedLatency, self.threshold, self.frames) = (observedLatency, threshold, frames)
-    }
+    public init(observedLatency: Duration, threshold: Duration, frames: [StackFrame] = []) { (self.observedLatency, self.threshold, self.frames) = (observedLatency, threshold, frames) }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -86,25 +77,17 @@ public final class MainThreadWatchdog: Sendable {
     private let sampler: @Sendable (UInt32) -> [StackFrame]
     private let monitor = Mutex<Monitor?>(nil)
 
-    public init(
-        policy: WatchdogPolicy = .standard,
-        probe: (@Sendable () async -> Bool)? = nil,
-        sampler: (@Sendable (UInt32) -> [StackFrame])? = nil,
-    ) {
+    public init(policy: WatchdogPolicy = .standard, probe: (@Sendable () async -> Bool)? = nil, sampler: (@Sendable (UInt32) -> [StackFrame])? = nil) {
         self.policy = policy
         self.probe = probe
         self.sampler = sampler ?? { port in Self.sampleThread(port, maxFrames: policy.maxFrames) }
     }
 
-    deinit {
-        stop()
-    }
+    deinit { stop() }
 
     // --- [OPERATIONS]
 
-    public static func stripPointerAuthentication(_ address: UInt64) -> UInt64 {
-        address & pointerAuthenticationAddressMask
-    }
+    public static func stripPointerAuthentication(_ address: UInt64) -> UInt64 { address & pointerAuthenticationAddressMask }
 
     public static func sampleThread(_ threadPort: UInt32, maxFrames: Int = WatchdogPolicy.standard.maxFrames) -> [StackFrame] {
         #if arch(arm64)
@@ -121,9 +104,7 @@ public final class MainThreadWatchdog: Sendable {
             var threadState = arm_thread_state64_t()
             var stateCount = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<UInt32>.size)
             let stateResult = withUnsafeMutablePointer(to: &threadState) { pointer in
-                unsafe pointer.withMemoryRebound(to: natural_t.self, capacity: Int(stateCount)) { rebound in
-                    unsafe thread_get_state(threadPort, ARM_THREAD_STATE64, rebound, &stateCount)
-                }
+                unsafe pointer.withMemoryRebound(to: natural_t.self, capacity: Int(stateCount)) { rebound in unsafe thread_get_state(threadPort, ARM_THREAD_STATE64, rebound, &stateCount) }
             }
 
             if stateResult == KERN_SUCCESS {
@@ -140,12 +121,7 @@ public final class MainThreadWatchdog: Sendable {
                 while count < limit, fp != 0, fp & 0x7 == 0 {
                     let status = withUnsafeMutablePointer(to: &pair) { pairPtr in
                         unsafe mach_vm_read_overwrite(
-                            mach_task_self_,
-                            mach_vm_address_t(fp),
-                            mach_vm_size_t(MemoryLayout<(UInt64, UInt64)>.size),
-                            mach_vm_address_t(UInt(bitPattern: pairPtr)),
-                            &readSize,
-                        )
+                            mach_task_self_, mach_vm_address_t(fp), mach_vm_size_t(MemoryLayout<(UInt64, UInt64)>.size), mach_vm_address_t(UInt(bitPattern: pairPtr)), &readSize)
                     }
                     guard status == KERN_SUCCESS, readSize == mach_vm_size_t(MemoryLayout<(UInt64, UInt64)>.size) else { break }
                     let nextFP = stripPointerAuthentication(pair.0)
@@ -169,9 +145,7 @@ public final class MainThreadWatchdog: Sendable {
                 }
             }
 
-            return (0..<count).map { index in
-                symbolicate(addresses[index])
-            }
+            return (0..<count).map { index in symbolicate(addresses[index]) }
         #else
             return []
         #endif
@@ -179,10 +153,7 @@ public final class MainThreadWatchdog: Sendable {
 
     private static func symbolicate(_ address: UInt64) -> StackFrame {
         var info = unsafe Dl_info()
-        let resolved =
-            unsafe UnsafeRawPointer(bitPattern: UInt(truncatingIfNeeded: address)).map { ptr in
-                unsafe dladdr(ptr, &info) != 0
-            } ?? false
+        let resolved = unsafe UnsafeRawPointer(bitPattern: UInt(truncatingIfNeeded: address)).map { ptr in unsafe dladdr(ptr, &info) != 0 } ?? false
         guard resolved else { return StackFrame(address: address) }
         let symbol = unsafe info.dli_sname.map { unsafe String(cString: $0) }
         let image = unsafe info.dli_fname.map { unsafe String(cString: $0) }
@@ -196,51 +167,49 @@ public final class MainThreadWatchdog: Sendable {
         let id = UUID()
         let active: Monitor
         switch probe {
-            case let probe?:
-                let task = Task { [policy, sampler] in
-                    for await _ in AsyncTimerSequence(interval: policy.checkInterval, clock: clock) {
-                        guard !Task.isCancelled else { break }
-                        let start = clock.now
-                        let responsive = await probe()
-                        let elapsed = start.duration(to: clock.now)
-                        guard responsive, !Task.isCancelled, elapsed >= policy.stallThreshold else { continue }
-                        continuation.yield(MainThreadStallSample(observedLatency: elapsed, threshold: policy.stallThreshold, frames: sampler(0)))
+        case let probe?:
+            let task = Task { [policy, sampler] in
+                for await _ in AsyncTimerSequence(interval: policy.checkInterval, clock: clock) {
+                    guard !Task.isCancelled else { break }
+                    let start = clock.now
+                    let responsive = await probe()
+                    let elapsed = start.duration(to: clock.now)
+                    guard responsive, !Task.isCancelled, elapsed >= policy.stallThreshold else { continue }
+                    continuation.yield(MainThreadStallSample(observedLatency: elapsed, threshold: policy.stallThreshold, frames: sampler(0)))
+                }
+                continuation.finish()
+            }
+            active = Monitor(id: id, cancel: { task.cancel() })
+        case nil:
+            let heartbeat = Heartbeat()
+            if Thread.isMainThread { heartbeat.mainThreadPort.store(unsafe pthread_mach_thread_np(pthread_self()), ordering: .relaxed) }
+            let worker = Thread { [policy, sampler] in
+                let interval = policy.checkInterval.components
+                let seconds = Double(interval.seconds) + Double(interval.attoseconds) * 1e-18
+                var sent = DispatchTime.now().uptimeNanoseconds
+                heartbeat.ping()
+                while !heartbeat.stopped.load(ordering: .acquiring) {
+                    Thread.sleep(forTimeInterval: seconds)
+                    guard !heartbeat.stopped.load(ordering: .acquiring) else { break }
+                    let completed = heartbeat.completed.load(ordering: .acquiring)
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    let elapsed = Duration.nanoseconds((completed >= sent ? completed : now) - sent)
+                    if elapsed >= policy.stallThreshold {
+                        let port = heartbeat.mainThreadPort.load(ordering: .relaxed)
+                        let frames = port == 0 ? [] : sampler(port)
+                        continuation.yield(MainThreadStallSample(observedLatency: elapsed, threshold: policy.stallThreshold, frames: frames))
                     }
-                    continuation.finish()
-                }
-                active = Monitor(id: id, cancel: { task.cancel() })
-            case nil:
-                let heartbeat = Heartbeat()
-                if Thread.isMainThread {
-                    heartbeat.mainThreadPort.store(unsafe pthread_mach_thread_np(pthread_self()), ordering: .relaxed)
-                }
-                let worker = Thread { [policy, sampler] in
-                    let interval = policy.checkInterval.components
-                    let seconds = Double(interval.seconds) + Double(interval.attoseconds) * 1e-18
-                    var sent = DispatchTime.now().uptimeNanoseconds
-                    heartbeat.ping()
-                    while !heartbeat.stopped.load(ordering: .acquiring) {
-                        Thread.sleep(forTimeInterval: seconds)
-                        guard !heartbeat.stopped.load(ordering: .acquiring) else { break }
-                        let completed = heartbeat.completed.load(ordering: .acquiring)
-                        let now = DispatchTime.now().uptimeNanoseconds
-                        let elapsed = Duration.nanoseconds((completed >= sent ? completed : now) - sent)
-                        if elapsed >= policy.stallThreshold {
-                            let port = heartbeat.mainThreadPort.load(ordering: .relaxed)
-                            let frames = port == 0 ? [] : sampler(port)
-                            continuation.yield(MainThreadStallSample(observedLatency: elapsed, threshold: policy.stallThreshold, frames: frames))
-                        }
-                        if completed >= sent {
-                            sent = now
-                            heartbeat.ping()
-                        }
+                    if completed >= sent {
+                        sent = now
+                        heartbeat.ping()
                     }
-                    continuation.finish()
                 }
-                worker.name = "rasm.windowserver.watchdog"
-                worker.qualityOfService = .userInitiated
-                active = Monitor(id: id, cancel: { heartbeat.stopped.store(true, ordering: .releasing) })
-                worker.start()
+                continuation.finish()
+            }
+            worker.name = "rasm.windowserver.watchdog"
+            worker.qualityOfService = .userInitiated
+            active = Monitor(id: id, cancel: { heartbeat.stopped.store(true, ordering: .releasing) })
+            worker.start()
         }
         let previous = monitor.withLock { exchange(&$0, with: active) }
         previous?.cancel()

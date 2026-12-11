@@ -5,31 +5,19 @@ import System
 
 func document(_ path: FilePath) throws(AnalyzerError) -> XMLDocument {
     let data = try read(path)
-    do {
-        return try XMLDocument(data: data)
-    } catch {
-        throw AnalyzerError(subject: path.string, reason: .undecodable(error as NSError))
-    }
+    do { return try XMLDocument(data: data) } catch { throw AnalyzerError(subject: path.string, reason: .undecodable(error as NSError)) }
 }
 
 private func nodes(_ xpath: String, in document: XMLDocument, at path: FilePath) throws(AnalyzerError) -> [XMLNode] {
-    do {
-        return try document.nodes(forXPath: xpath)
-    } catch {
-        throw AnalyzerError(subject: path.string, reason: .undecodable(error as NSError))
-    }
+    do { return try document.nodes(forXPath: xpath) } catch { throw AnalyzerError(subject: path.string, reason: .undecodable(error as NSError)) }
 }
 
-private func values(_ xpath: String, in document: XMLDocument, at path: FilePath) throws(AnalyzerError) -> [String] {
-    try nodes(xpath, in: document, at: path).compactMap(\.stringValue)
-}
+private func values(_ xpath: String, in document: XMLDocument, at path: FilePath) throws(AnalyzerError) -> [String] { try nodes(xpath, in: document, at: path).compactMap(\.stringValue) }
 
 func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerError) -> [(scheme: Scheme, references: [Reference])] {
     let shared = container.appending("xcshareddata/xcschemes")
     let entries: [String]
-    do {
-        entries = exists(shared) ? try FileManager.default.contentsOfDirectory(atPath: shared.string) : []
-    } catch {
+    do { entries = exists(shared) ? try FileManager.default.contentsOfDirectory(atPath: shared.string) : [] } catch {
         throw AnalyzerError(subject: shared.string, reason: .unreadable(error as NSError))
     }
     return try entries.filter { entry in FilePath(entry).extension == "xcscheme" }.sorted().map { (entry: String) throws(AnalyzerError) in
@@ -40,9 +28,8 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
             guard let element = node as? XMLElement, let owner = element.attribute(forName: "ReferencedContainer")?.stringValue else { return nil }
             let entry = element.parent as? XMLElement
             return (
-                id: element.attribute(forName: "BlueprintIdentifier")?.stringValue,
-                owner: place(owner).string,
-                archiving: entry?.name == "BuildActionEntry" && entry?.attribute(forName: "buildForArchiving")?.stringValue == enabled,
+                id: element.attribute(forName: "BlueprintIdentifier")?.stringValue, owner: place(owner).string,
+                archiving: entry?.name == "BuildActionEntry" && entry?.attribute(forName: "buildForArchiving")?.stringValue == enabled
             )
         }
         let plans = try values("//TestAction/TestPlans/TestPlanReference/@reference", in: parsed, at: file).map(place)
@@ -65,14 +52,9 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
         }
         return (
             Scheme(
-                name: name,
-                containers: buildables.map(\.owner),
-                plans: plans.compactMap { plan in plan.stem.map { stem in TestPlan(name: stem, default: primary.contains(plan)) } },
-                tests: !plans.isEmpty || !testables.isEmpty,
-                launch: launch,
-                archive: archive,
-            ),
-            plans.map { plan in Reference(owner: "scheme \(name)", setting: "TestPlanReference", path: plan) } + missing,
+                name: name, containers: buildables.map(\.owner), plans: plans.compactMap { plan in plan.stem.map { stem in TestPlan(name: stem, default: primary.contains(plan)) } },
+                tests: !plans.isEmpty || !testables.isEmpty, launch: launch, archive: archive),
+            plans.map { plan in Reference(owner: "scheme \(name)", setting: "TestPlanReference", path: plan) } + missing
         )
     }
 }
@@ -80,19 +62,20 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
 func members(of element: XMLElement, group: FilePath, root: FilePath) -> [FilePath] {
     (element.children ?? []).compactMap { node in node as? XMLElement }.flatMap { (child: XMLElement) -> [FilePath] in
         let (location, path) =
-            child.attribute(forName: "location")?.stringValue.map { text in text.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false) }
-            .map { parts in (WorkspaceLocation(rawValue: String(parts[0])), parts.dropFirst().joined()) } ?? (.group, "")
+            child.attribute(forName: "location")?.stringValue.map { text in text.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false) }.map { parts in
+                (WorkspaceLocation(rawValue: String(parts[0])), parts.dropFirst().joined())
+            } ?? (.group, "")
         let place: FilePath? =
             switch location {
-                case .group: joined(group, path)
-                case .container: joined(root, path)
-                case .absolute: FilePath(path)
-                case nil: nil
+            case .group: joined(group, path)
+            case .container: joined(root, path)
+            case .absolute: FilePath(path)
+            case nil: nil
             }
         return switch (child.name.flatMap(WorkspaceElement.init(rawValue:)), place) {
-            case (.group, let folder?): members(of: child, group: folder, root: root)
-            case (.fileReference, let file?): [file]
-            default: []
+        case (.group, let folder?): members(of: child, group: folder, root: root)
+        case (.fileReference, let file?): [file]
+        default: []
         }
     }
 }
@@ -104,14 +87,7 @@ func workspace(_ container: FilePath, built: [String: Built]) throws(AnalyzerErr
     let references = declared.flatMap(\.references)
     return try checked(
         Container(
-            path: container.string,
-            schemes: declared.map(\.scheme),
-            configurations: [],
-            inputs: Set(references.compactMap(\.path).map(\.string)).sorted(),
-            projects: Set(listed.map(\.string)).sorted(),
-            products: [:],
-            buildFiles: [],
-        ),
-        references + listed.map { member in Reference(owner: "workspace", setting: WorkspaceElement.fileReference.rawValue, path: member) },
-    )
+            path: container.string, schemes: declared.map(\.scheme), configurations: [], inputs: Set(references.compactMap(\.path).map(\.string)).sorted(),
+            projects: Set(listed.map(\.string)).sorted(), products: [:], buildFiles: []),
+        references + listed.map { member in Reference(owner: "workspace", setting: WorkspaceElement.fileReference.rawValue, path: member) })
 }

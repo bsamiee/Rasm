@@ -38,37 +38,17 @@ public struct TapEventSample: Equatable, Hashable, Sendable {
     public var modifiers: Set<Modifier> { modifierMask.modifiers }
 
     public init(
-        kind: TapEventKind,
-        location: CGPoint = .zero,
-        delta: CGVector = .zero,
-        keyCode: CGKeyCode? = nil,
-        isAutoRepeat: Bool = false,
-        buttonNumber: Int64 = 0,
-        modifiers: Set<Modifier> = [],
-        timestamp: Duration = .zero,
+        kind: TapEventKind, location: CGPoint = .zero, delta: CGVector = .zero, keyCode: CGKeyCode? = nil, isAutoRepeat: Bool = false, buttonNumber: Int64 = 0, modifiers: Set<Modifier> = [],
+        timestamp: Duration = .zero
     ) {
         self.init(
-            kind: kind,
-            modifierMask: ModifierMask(modifiers: modifiers),
-            location: location,
-            delta: delta,
-            keyCode: keyCode,
-            isAutoRepeat: isAutoRepeat,
-            buttonNumber: buttonNumber,
-            timestamp: timestamp,
-        )
+            kind: kind, modifierMask: ModifierMask(modifiers: modifiers), location: location, delta: delta, keyCode: keyCode, isAutoRepeat: isAutoRepeat, buttonNumber: buttonNumber,
+            timestamp: timestamp)
     }
 
     public init(
-        kind: TapEventKind,
-        modifierMask: ModifierMask,
-        location: CGPoint = .zero,
-        delta: CGVector = .zero,
-        keyCode: CGKeyCode? = nil,
-        isAutoRepeat: Bool = false,
-        buttonNumber: Int64 = 0,
-        sidedModifierMask: SidedModifierMask = [],
-        timestamp: Duration = .zero,
+        kind: TapEventKind, modifierMask: ModifierMask, location: CGPoint = .zero, delta: CGVector = .zero, keyCode: CGKeyCode? = nil, isAutoRepeat: Bool = false, buttonNumber: Int64 = 0,
+        sidedModifierMask: SidedModifierMask = [], timestamp: Duration = .zero
     ) {
         self.kind = kind
         self.location = location
@@ -93,9 +73,7 @@ public struct SystemGestureFilterPolicy: Equatable, Sendable {
     public static let `default` = Self()
     public var isEnabled: Bool { holdDuration > .zero }
 
-    public init(holdDuration: Duration = .milliseconds(40)) {
-        self.holdDuration = max(.zero, holdDuration)
-    }
+    public init(holdDuration: Duration = .milliseconds(40)) { self.holdDuration = max(.zero, holdDuration) }
 }
 
 public struct EventTapPolicy: Equatable, Sendable {
@@ -119,21 +97,10 @@ public struct EventTapPolicy: Equatable, Sendable {
     public static let maxDoubleTapInterval: Duration = .milliseconds(400)
 
     public init(
-        tapLocation: CGEventTapLocation = .cgSessionEventTap,
-        triggerModifier: Modifier? = .function,
-        middleClickButtonNumber: Int64 = 2,
-        enableMiddleClickTrigger: Bool = true,
-        doubleTapInterval: Duration = .milliseconds(250),
-        triggerDelay: Duration = .zero,
-        triggerKeyTimeout: Duration? = nil,
-        bypassTriggerKey: Bool = true,
-        dragThreshold: Double = 6.0,
-        interceptKeyChordsWhileTriggered: Bool = true,
-        escapeCancelsTrigger: Bool = true,
-        trackPointerMovement: Bool = true,
-        cascadeDisableLimit: Int = 5,
-        cascadeDisableWindow: Duration = .seconds(2),
-        systemGestures: SystemGestureFilterPolicy = .default,
+        tapLocation: CGEventTapLocation = .cgSessionEventTap, triggerModifier: Modifier? = .function, middleClickButtonNumber: Int64 = 2, enableMiddleClickTrigger: Bool = true,
+        doubleTapInterval: Duration = .milliseconds(250), triggerDelay: Duration = .zero, triggerKeyTimeout: Duration? = nil, bypassTriggerKey: Bool = true, dragThreshold: Double = 6.0,
+        interceptKeyChordsWhileTriggered: Bool = true, escapeCancelsTrigger: Bool = true, trackPointerMovement: Bool = true, cascadeDisableLimit: Int = 5, cascadeDisableWindow: Duration = .seconds(2),
+        systemGestures: SystemGestureFilterPolicy = .default
     ) {
         self.tapLocation = tapLocation
         self.triggerModifier = triggerModifier
@@ -159,10 +126,9 @@ private let escapeKeyCode: CGKeyCode = Key.Special.escape.codes.key
 private let globeKeyCode: CGKeyCode = Key.Special.globe.codes.key
 private let synthesizedFnKeyCodes: Set<CGKeyCode> = Set(
     [
-        Key.Special.f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20,
-        .home, .pageUp, .forwardDelete, .end, .pageDown, .left, .right, .down, .up,
-    ].map(\.codes.key) + [0xA0, 0xB0, 0xB1, 0xB2]
-)
+        Key.Special.f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20, .home, .pageUp, .forwardDelete, .end, .pageDown, .left, .right, .down,
+        .up
+    ].map(\.codes.key) + [0xA0, 0xB0, 0xB1, 0xB2])
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -203,47 +169,24 @@ public struct TapRouterState: Equatable, Sendable {
 
     public var isTriggered: Bool { modifier.isHeld || mouse != .released }
     public var isCascadeTripped: Bool { cascade == .tripped }
-    fileprivate var allowsSystemGestures: Bool {
-        !secureInputPaused && !modalLayerActive && !isCascadeTripped
-    }
-    fileprivate var allowsDrag: Bool {
-        allowsSystemGestures && !isTriggered
-    }
+    fileprivate var allowsSystemGestures: Bool { !secureInputPaused && !modalLayerActive && !isCascadeTripped }
+    fileprivate var allowsDrag: Bool { allowsSystemGestures && !isTriggered }
 
-    public init(systemGestures: SystemGestureFilterPolicy = .default) {
-        self.systemGestureFilter = SystemGestureFilter(holdDuration: systemGestures.holdDuration)
-    }
+    public init(systemGestures: SystemGestureFilterPolicy = .default) { self.systemGestureFilter = SystemGestureFilter(holdDuration: systemGestures.holdDuration) }
 
     // --- [TRANSITIONS]
 
-    public mutating func recordAppGesture(at timestamp: Duration) {
-        systemGestureFilter.recordAppGesture(at: timestamp)
-    }
+    public mutating func recordAppGesture(at timestamp: Duration) { systemGestureFilter.recordAppGesture(at: timestamp) }
 
-    public mutating func rearm() {
-        cascade = .armed([])
-    }
+    public mutating func rearm() { cascade = .armed([]) }
 
-    public mutating func step(
-        sample: TapEventSample,
-        policy: EventTapPolicy,
-        secureInputActive: Bool,
-    ) -> (events: [InputEvent], swallow: Bool) {
+    public mutating func step(sample: TapEventSample, policy: EventTapPolicy, secureInputActive: Bool) -> (events: [InputEvent], swallow: Bool) {
         let transition = advance(sample: sample, policy: policy, secureInputActive: secureInputActive)
         return (transition.events, transition.swallow)
     }
 
-    public mutating func advance(
-        sample: TapEventSample,
-        policy: EventTapPolicy,
-        secureInputActive: Bool,
-    ) -> (events: [InputEvent], swallow: Bool, action: TapCascadeAction?) {
-        let secureChange: [InputEvent] =
-            if secureInputActive != secureInputPaused {
-                [.secureInputChanged(enabled: secureInputActive)]
-            } else {
-                []
-            }
+    public mutating func advance(sample: TapEventSample, policy: EventTapPolicy, secureInputActive: Bool) -> (events: [InputEvent], swallow: Bool, action: TapCascadeAction?) {
+        let secureChange: [InputEvent] = if secureInputActive != secureInputPaused { [.secureInputChanged(enabled: secureInputActive)] } else { [] }
         secureInputPaused = secureInputActive
         guard !secureInputActive else {
             interceptedKeys.removeAll()
@@ -252,89 +195,62 @@ public struct TapRouterState: Equatable, Sendable {
         }
 
         switch (sample.kind, leftClickCaptured) {
-            case (.tapDisabledByTimeout, _), (.tapDisabledByUserInput, _):
-                let cancelled = cancelActiveTriggers(at: sample.location, policy: policy)
-                interceptedKeys.removeAll()
-                leftClickCaptured = false
-                guard case .armed(let timestamps) = cascade else { return (secureChange + cancelled, false, nil) }
-                let cutoff = sample.timestamp - policy.cascadeDisableWindow
-                let recent = timestamps.filter { $0 >= cutoff } + [sample.timestamp]
-                cascade = recent.count >= policy.cascadeDisableLimit ? .tripped : .armed(recent)
-                return (secureChange + cancelled, false, isCascadeTripped ? .cascadeBreakerTripped : .reenableTap)
-            case (.keyUp, _) where sample.keyCode.map({ interceptedKeys.remove($0) != nil }) == true:
-                return (secureChange, true, nil)
-            case (.leftMouseUp, true):
-                leftClickCaptured = false
-                return (secureChange, true, nil)
-            case (.leftMouseDragged, true):
-                return (secureChange, true, nil)
-            case (_, _):
-                break
+        case (.tapDisabledByTimeout, _), (.tapDisabledByUserInput, _):
+            let cancelled = cancelActiveTriggers(at: sample.location, policy: policy)
+            interceptedKeys.removeAll()
+            leftClickCaptured = false
+            guard case .armed(let timestamps) = cascade else { return (secureChange + cancelled, false, nil) }
+            let cutoff = sample.timestamp - policy.cascadeDisableWindow
+            let recent = timestamps.filter { $0 >= cutoff } + [sample.timestamp]
+            cascade = recent.count >= policy.cascadeDisableLimit ? .tripped : .armed(recent)
+            return (secureChange + cancelled, false, isCascadeTripped ? .cascadeBreakerTripped : .reenableTap)
+        case (.keyUp, _) where sample.keyCode.map({ interceptedKeys.remove($0) != nil }) == true: return (secureChange, true, nil)
+        case (.leftMouseUp, true):
+            leftClickCaptured = false
+            return (secureChange, true, nil)
+        case (.leftMouseDragged, true): return (secureChange, true, nil)
+        case (_, _): break
         }
-        guard !modalLayerActive, !isCascadeTripped else {
-            return (secureChange + cancelActiveTriggers(at: sample.location, policy: policy), false, nil)
-        }
+        guard !modalLayerActive, !isCascadeTripped else { return (secureChange + cancelActiveTriggers(at: sample.location, policy: policy), false, nil) }
 
         let timed = advanceTime(at: sample.timestamp, pointer: sample.location, policy: policy)
         let result: (events: [InputEvent], swallow: Bool) =
             switch sample.kind {
-                case .flagsChanged:
-                    (handleFlagsChanged(sample, policy: policy), false)
-                case .mouseMoved where policy.trackPointerMovement:
-                    ([.pointerMoved(location: sample.location, timestamp: sample.timestamp)], false)
-                case .leftMouseDown where isTriggered:
-                    captureRadialClick(sample)
-                case .otherMouseDown where policy.enableMiddleClickTrigger && sample.buttonNumber == policy.middleClickButtonNumber:
-                    (handleMiddleMouse(sample, policy: policy), true)
-                case .otherMouseDragged where mouse != .released && sample.buttonNumber == policy.middleClickButtonNumber,
-                    .otherMouseUp where mouse != .released && sample.buttonNumber == policy.middleClickButtonNumber:
-                    (handleMiddleMouse(sample, policy: policy), true)
-                case .systemGesture(let rawType, let subtype):
-                    (
-                        [],
-                        policy.systemGestures.isEnabled
-                            && systemGestureFilter.shouldSuppressSystemEvent(rawType: rawType, subtype: subtype, at: sample.timestamp),
-                    )
-                case .keyDown where policy.bypassTriggerKey && isPending:
-                    (bypassPendingTrigger(), false)
-                case .keyDown where policy.escapeCancelsTrigger && isTriggered && sample.keyCode == escapeKeyCode:
-                    cancelChord(sample, policy: policy)
-                case .keyDown where policy.interceptKeyChordsWhileTriggered && isTriggered:
-                    handleChord(sample)
-                default:
-                    ([], false)
+            case .flagsChanged: (handleFlagsChanged(sample, policy: policy), false)
+            case .mouseMoved where policy.trackPointerMovement: ([.pointerMoved(location: sample.location, timestamp: sample.timestamp)], false)
+            case .leftMouseDown where isTriggered: captureRadialClick(sample)
+            case .otherMouseDown where policy.enableMiddleClickTrigger && sample.buttonNumber == policy.middleClickButtonNumber: (handleMiddleMouse(sample, policy: policy), true)
+            case .otherMouseDragged where mouse != .released && sample.buttonNumber == policy.middleClickButtonNumber,
+                .otherMouseUp where mouse != .released && sample.buttonNumber == policy.middleClickButtonNumber:
+                (handleMiddleMouse(sample, policy: policy), true)
+            case .systemGesture(let rawType, let subtype):
+                ([], policy.systemGestures.isEnabled && systemGestureFilter.shouldSuppressSystemEvent(rawType: rawType, subtype: subtype, at: sample.timestamp))
+            case .keyDown where policy.bypassTriggerKey && isPending: (bypassPendingTrigger(), false)
+            case .keyDown where policy.escapeCancelsTrigger && isTriggered && sample.keyCode == escapeKeyCode: cancelChord(sample, policy: policy)
+            case .keyDown where policy.interceptKeyChordsWhileTriggered && isTriggered: handleChord(sample)
+            default: ([], false)
             }
         return (secureChange + timed + result.events, result.swallow, nil)
     }
 
     fileprivate func timerDeadline(policy: EventTapPolicy) -> Duration? {
         switch modifier {
-            case .pending(_, let pressedAt): pressedAt + policy.triggerDelay
-            case .held(let start): policy.triggerKeyTimeout.map { start + $0 }
-            case .released, .blockedUntilRelease: nil
+        case .pending(_, let pressedAt): pressedAt + policy.triggerDelay
+        case .held(let start): policy.triggerKeyTimeout.map { start + $0 }
+        case .released, .blockedUntilRelease: nil
         }
     }
 
     fileprivate mutating func advanceTime(at timestamp: Duration, pointer: CGPoint, policy: EventTapPolicy) -> [InputEvent] {
         guard let deadline = timerDeadline(policy: policy), timestamp >= deadline else { return [] }
         switch modifier {
-            case .pending(let trigger, _):
-                modifier = .held(startedAt: deadline)
-                return [
-                    .modifierTrigger(
-                        ModifierTriggerEvent(
-                            modifier: trigger.modifier,
-                            phase: .began,
-                            isDoubleTap: trigger.isDoubleTap,
-                            cursorLocation: pointer,
-                            activeModifiers: trigger.activeModifiers,
-                        )
-                    )
-                ]
-            case .held:
-                return cancelActiveTriggers(at: pointer, policy: policy)
-            case .released, .blockedUntilRelease:
-                return []
+        case .pending(let trigger, _):
+            modifier = .held(startedAt: deadline)
+            return [
+                .modifierTrigger(ModifierTriggerEvent(modifier: trigger.modifier, phase: .began, isDoubleTap: trigger.isDoubleTap, cursorLocation: pointer, activeModifiers: trigger.activeModifiers))
+            ]
+        case .held: return cancelActiveTriggers(at: pointer, policy: policy)
+        case .released, .blockedUntilRelease: return []
         }
     }
 
@@ -350,122 +266,63 @@ public struct TapRouterState: Equatable, Sendable {
 
     private mutating func captureRadialClick(_ sample: TapEventSample) -> (events: [InputEvent], swallow: Bool) {
         leftClickCaptured = true
-        return (
-            [
-                .mouseTrigger(MouseTriggerEvent(buttonNumber: sample.buttonNumber, phase: .began, location: sample.location, modifiers: sample.modifiers))
-            ], true,
-        )
+        return ([.mouseTrigger(MouseTriggerEvent(buttonNumber: sample.buttonNumber, phase: .began, location: sample.location, modifiers: sample.modifiers))], true)
     }
 
     private mutating func handleChord(_ sample: TapEventSample) -> (events: [InputEvent], swallow: Bool) {
         guard let keyCode = sample.keyCode else { return ([], false) }
         let firstPress = interceptedKeys.insert(keyCode).inserted
-        return (
-            firstPress && !sample.isAutoRepeat
-                ? [.keyChord(SystemShortcut(keyCode: keyCode, modifierMask: sample.modifierMask))]
-                : [],
-            true,
-        )
+        return (firstPress && !sample.isAutoRepeat ? [.keyChord(SystemShortcut(keyCode: keyCode, modifierMask: sample.modifierMask))] : [], true)
     }
 
-    private mutating func cancelChord(
-        _ sample: TapEventSample,
-        policy: EventTapPolicy,
-    ) -> (events: [InputEvent], swallow: Bool) {
+    private mutating func cancelChord(_ sample: TapEventSample, policy: EventTapPolicy) -> (events: [InputEvent], swallow: Bool) {
         if let keyCode = sample.keyCode { interceptedKeys.insert(keyCode) }
         return (cancelActiveTriggers(at: sample.location, policy: policy), true)
     }
 
     private mutating func handleFlagsChanged(_ sample: TapEventSample, policy: EventTapPolicy) -> [InputEvent] {
         guard let trigger = policy.triggerModifier else { return [] }
-        if trigger == .function, let code = sample.keyCode,
-            code != globeKeyCode, synthesizedFnKeyCodes.contains(code)
-        {
-            return []
-        }
+        if trigger == .function, let code = sample.keyCode, code != globeKeyCode, synthesizedFnKeyCodes.contains(code) { return [] }
         let pressed = sample.modifierMask.contains(ModifierMask(modifiers: CollectionOfOne(trigger)))
         switch (modifier, pressed) {
-            case (.released(let release), true):
-                let event = ModifierTriggerEvent(
-                    modifier: trigger,
-                    phase: .began,
-                    isDoubleTap: release.map { sample.timestamp >= $0 && sample.timestamp - $0 <= policy.doubleTapInterval } ?? false,
-                    cursorLocation: sample.location,
-                    activeModifiers: sample.modifiers,
-                )
-                modifier =
-                    policy.triggerDelay > .zero
-                    ? .pending(event, pressedAt: sample.timestamp)
-                    : .held(startedAt: sample.timestamp)
-                return policy.triggerDelay > .zero ? [] : [.modifierTrigger(event)]
-            case (.held, false):
-                modifier = .released(lastAt: sample.timestamp)
-                return [
-                    .modifierTrigger(
-                        ModifierTriggerEvent(
-                            modifier: trigger,
-                            phase: .ended,
-                            cursorLocation: sample.location,
-                            activeModifiers: sample.modifiers,
-                        )
-                    )
-                ]
-            case (.pending, false):
-                modifier = .released(lastAt: sample.timestamp)
-                return []
-            case (.blockedUntilRelease, false):
-                modifier = .released(lastAt: nil)
-                return []
-            case (.released, false), (.held, true), (.pending, true), (.blockedUntilRelease, true):
-                return []
+        case (.released(let release), true):
+            let event = ModifierTriggerEvent(
+                modifier: trigger, phase: .began, isDoubleTap: release.map { sample.timestamp >= $0 && sample.timestamp - $0 <= policy.doubleTapInterval } ?? false, cursorLocation: sample.location,
+                activeModifiers: sample.modifiers)
+            modifier = policy.triggerDelay > .zero ? .pending(event, pressedAt: sample.timestamp) : .held(startedAt: sample.timestamp)
+            return policy.triggerDelay > .zero ? [] : [.modifierTrigger(event)]
+        case (.held, false):
+            modifier = .released(lastAt: sample.timestamp)
+            return [.modifierTrigger(ModifierTriggerEvent(modifier: trigger, phase: .ended, cursorLocation: sample.location, activeModifiers: sample.modifiers))]
+        case (.pending, false):
+            modifier = .released(lastAt: sample.timestamp)
+            return []
+        case (.blockedUntilRelease, false):
+            modifier = .released(lastAt: nil)
+            return []
+        case (.released, false), (.held, true), (.pending, true), (.blockedUntilRelease, true): return []
         }
     }
 
     private mutating func handleMiddleMouse(_ sample: TapEventSample, policy: EventTapPolicy) -> [InputEvent] {
         let transition: (MouseTrigger, InputTriggerPhase)? =
             switch (mouse, sample.kind) {
-                case (.released, .otherMouseDown):
-                    (.pressed(origin: sample.location), .began)
-                case (.pressed(let origin), .otherMouseDragged)
-                where hypot(sample.location.x - origin.x, sample.location.y - origin.y) >= policy.dragThreshold:
-                    (.dragging, .changed)
-                case (.dragging, .otherMouseDragged):
-                    (.dragging, .changed)
-                case (.pressed, .otherMouseUp):
-                    (.released, .cancelled)
-                case (.dragging, .otherMouseUp):
-                    (.released, .ended)
-                default:
-                    nil
+            case (.released, .otherMouseDown): (.pressed(origin: sample.location), .began)
+            case (.pressed(let origin), .otherMouseDragged) where hypot(sample.location.x - origin.x, sample.location.y - origin.y) >= policy.dragThreshold: (.dragging, .changed)
+            case (.dragging, .otherMouseDragged): (.dragging, .changed)
+            case (.pressed, .otherMouseUp): (.released, .cancelled)
+            case (.dragging, .otherMouseUp): (.released, .ended)
+            default: nil
             }
         guard let transition else { return [] }
         mouse = transition.0
-        return [
-            .mouseTrigger(
-                MouseTriggerEvent(
-                    buttonNumber: sample.buttonNumber,
-                    phase: transition.1,
-                    location: sample.location,
-                    delta: sample.delta,
-                    modifiers: sample.modifiers,
-                )
-            )
-        ]
+        return [.mouseTrigger(MouseTriggerEvent(buttonNumber: sample.buttonNumber, phase: transition.1, location: sample.location, delta: sample.delta, modifiers: sample.modifiers))]
     }
 
     private mutating func cancelActiveTriggers(at location: CGPoint, policy: EventTapPolicy) -> [InputEvent] {
         let modifierEvent: [InputEvent] =
-            if modifier.isHeld, let trigger = policy.triggerModifier {
-                [.modifierTrigger(ModifierTriggerEvent(modifier: trigger, phase: .cancelled, cursorLocation: location))]
-            } else {
-                []
-            }
-        let mouseEvent: [InputEvent] =
-            if mouse != .released {
-                [.mouseTrigger(MouseTriggerEvent(buttonNumber: policy.middleClickButtonNumber, phase: .cancelled, location: location))]
-            } else {
-                []
-            }
+            if modifier.isHeld, let trigger = policy.triggerModifier { [.modifierTrigger(ModifierTriggerEvent(modifier: trigger, phase: .cancelled, cursorLocation: location))] } else { [] }
+        let mouseEvent: [InputEvent] = if mouse != .released { [.mouseTrigger(MouseTriggerEvent(buttonNumber: policy.middleClickButtonNumber, phase: .cancelled, location: location))] } else { [] }
         if modifier.isHeld || isPending { modifier = .blockedUntilRelease }
         mouse = .released
         return modifierEvent + mouseEvent
@@ -486,26 +343,15 @@ package enum TapRouting: Equatable, Sendable {
 }
 
 package struct EventTapClient: Sendable {
-    package var start:
-        @Sendable (
-            CGEventTapLocation,
-            CGEventMask,
-            @escaping @Sendable (TapEventSample) -> TapRouting,
-        ) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void
+    package var start: @Sendable (CGEventTapLocation, CGEventMask, @escaping @Sendable (TapEventSample) -> TapRouting) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void
     package var isSecureInputActive: @Sendable () -> Bool
     package var reenable: @Sendable () -> Void
     package var recordAppGesture: @Sendable (Duration) -> Void
 
     package init(
-        start:
-            @escaping @Sendable (
-                CGEventTapLocation,
-                CGEventMask,
-                @escaping @Sendable (TapEventSample) -> TapRouting,
-            ) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void = { _, _, _ in {} },
-        isSecureInputActive: @escaping @Sendable () -> Bool = { false },
-        reenable: @escaping @Sendable () -> Void = {},
-        recordAppGesture: @escaping @Sendable (Duration) -> Void = { _ in },
+        start: @escaping @Sendable (CGEventTapLocation, CGEventMask, @escaping @Sendable (TapEventSample) -> TapRouting) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void = { _, _, _ in
+            {}
+        }, isSecureInputActive: @escaping @Sendable () -> Bool = { false }, reenable: @escaping @Sendable () -> Void = {}, recordAppGesture: @escaping @Sendable (Duration) -> Void = { _ in }
     ) {
         self.start = start
         self.isSecureInputActive = isSecureInputActive
@@ -519,71 +365,48 @@ private final class LiveEventTapClient: Sendable {
     private let blocker: MultitouchGestureBlocker
     private let deferredClick = Mutex<Data?>(nil)
 
-    init(policy: SystemGestureFilterPolicy) {
-        blocker = MultitouchGestureBlocker(policy: policy)
-    }
+    init(policy: SystemGestureFilterPolicy) { blocker = MultitouchGestureBlocker(policy: policy) }
 
-    func recordAppGesture(at timestamp: Duration) {
-        blocker.recordAppGesture(at: timestamp)
-    }
+    func recordAppGesture(at timestamp: Duration) { blocker.recordAppGesture(at: timestamp) }
 
-    func reenable() {
-        tap.withLock { $0 }?.setEnabled(true)
-    }
+    func reenable() { tap.withLock { $0 }?.setEnabled(true) }
 
-    func start(
-        location: CGEventTapLocation,
-        mask: CGEventMask,
-        handler: @escaping @Sendable (TapEventSample) -> TapRouting,
-    ) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void {
+    func start(location: CGEventTapLocation, mask: CGEventMask, handler: @escaping @Sendable (TapEventSample) -> TapRouting) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void {
         do throws(DomainError<WindowServerReason>) {
-            let created = try EventTap(
-                location: location,
-                eventsOfInterest: mask,
-                threadName: "rasm.desktopinput.eventtap",
-            ) { [self] type, event in
-                guard !blocker.isReplay(event), let sample = sampleFromCGEvent(type: type, event: event) else {
-                    return .passThrough
-                }
+            let created = try EventTap(location: location, eventsOfInterest: mask, threadName: "rasm.desktopinput.eventtap") { [self] type, event in
+                guard !blocker.isReplay(event), let sample = sampleFromCGEvent(type: type, event: event) else { return .passThrough }
                 let result = handler(sample)
                 if isSecureInputEnabled() {
                     deferredClick.withLock { $0 = nil }
                     return .passThrough
                 }
                 switch result {
-                    case .passThrough:
-                        return .passThrough
-                    case .holdGesture:
-                        return blocker.hold(event, sample: sample, at: location) ? .swallow : .passThrough
-                    case .swallow:
-                        return .swallow
-                    case .deferClick:
-                        deferredClick.withLock { $0 = event.data.map { data in data as Data } }
-                        return .swallow
-                    case .consumeClick:
-                        deferredClick.withLock { $0 = nil }
-                        return .swallow
-                    case .replayClick:
-                        let down = deferredClick.withLock { current in current.take() }
-                        if let down, let up = event.data {
-                            blocker.replay(down, at: location)
-                            blocker.replay(up as Data, at: location)
-                        }
-                        return .swallow
+                case .passThrough: return .passThrough
+                case .holdGesture: return blocker.hold(event, sample: sample, at: location) ? .swallow : .passThrough
+                case .swallow: return .swallow
+                case .deferClick:
+                    deferredClick.withLock { $0 = event.data.map { data in data as Data } }
+                    return .swallow
+                case .consumeClick:
+                    deferredClick.withLock { $0 = nil }
+                    return .swallow
+                case .replayClick:
+                    let down = deferredClick.withLock { current in current.take() }
+                    if let down, let up = event.data {
+                        blocker.replay(down, at: location)
+                        blocker.replay(up as Data, at: location)
+                    }
+                    return .swallow
                 }
             }
             tap.withLock { $0 = created }
             return { [self] in
-                tap.withLock { current in
-                    if current === created { current = nil }
-                }
+                tap.withLock { current in if current === created { current = nil } }
                 deferredClick.withLock { $0 = nil }
                 blocker.stop()
                 created.invalidate()
             }
-        } catch {
-            throw DomainError<DesktopInputReason>(subject: error.subject, reason: .eventTapCreationFailed(error))
-        }
+        } catch { throw DomainError<DesktopInputReason>(subject: error.subject, reason: .eventTapCreationFailed(error)) }
     }
 }
 
@@ -605,35 +428,31 @@ public final class EventTapRouter: Sendable {
         case live(LiveEventTapClient)
         case injected(EventTapClient)
 
-        func start(
-            location: CGEventTapLocation,
-            mask: CGEventMask,
-            handler: @escaping @Sendable (TapEventSample) -> TapRouting,
-        ) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void {
+        func start(location: CGEventTapLocation, mask: CGEventMask, handler: @escaping @Sendable (TapEventSample) -> TapRouting) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void {
             switch self {
-                case .live(let live): try live.start(location: location, mask: mask, handler: handler)
-                case .injected(let client): try client.start(location, mask, handler)
+            case .live(let live): try live.start(location: location, mask: mask, handler: handler)
+            case .injected(let client): try client.start(location, mask, handler)
             }
         }
 
         var isSecureInputActive: Bool {
             switch self {
-                case .live: isSecureInputEnabled()
-                case .injected(let client): client.isSecureInputActive()
+            case .live: isSecureInputEnabled()
+            case .injected(let client): client.isSecureInputActive()
             }
         }
 
         func reenable() {
             switch self {
-                case .live(let live): live.reenable()
-                case .injected(let client): client.reenable()
+            case .live(let live): live.reenable()
+            case .injected(let client): client.reenable()
             }
         }
 
         func recordAppGesture(at timestamp: Duration) {
             switch self {
-                case .live(let live): live.recordAppGesture(at: timestamp)
-                case .injected(let client): client.recordAppGesture(timestamp)
+            case .live(let live): live.recordAppGesture(at: timestamp)
+            case .injected(let client): client.recordAppGesture(timestamp)
             }
         }
     }
@@ -666,9 +485,7 @@ public final class EventTapRouter: Sendable {
         self.state = Mutex(RouterState(machine: TapRouterState(systemGestures: policy.systemGestures)))
     }
 
-    deinit {
-        stop()
-    }
+    deinit { stop() }
 
     // --- [LIFECYCLE]
 
@@ -676,12 +493,8 @@ public final class EventTapRouter: Sendable {
         let alreadyRunning = state.withLock { current in current.stopTap != nil }
         guard !alreadyRunning else { return }
         let mask = Self.eventMask(for: policy, tracksDrags: dragMonitor != nil)
-        let stop = try driver.start(location: policy.tapLocation, mask: mask) { [weak self] sample in
-            self?.route(sample) ?? .passThrough
-        }
-        state.withLock { current in
-            current.stopTap = stop
-        }
+        let stop = try driver.start(location: policy.tapLocation, mask: mask) { [weak self] sample in self?.route(sample) ?? .passThrough }
+        state.withLock { current in current.stopTap = stop }
     }
 
     public func stop() {
@@ -695,27 +508,17 @@ public final class EventTapRouter: Sendable {
         dragMonitor?.cancel()
     }
 
-    public var isRunning: Bool {
-        state.withLock { current in current.stopTap != nil }
-    }
+    public var isRunning: Bool { state.withLock { current in current.stopTap != nil } }
 
-    public var isCascadeTripped: Bool {
-        state.withLock { current in current.machine.isCascadeTripped }
-    }
+    public var isCascadeTripped: Bool { state.withLock { current in current.machine.isCascadeTripped } }
 
     public func rearm() {
-        state.withLock { current in
-            current.machine.rearm()
-        }
-        if !driver.isSecureInputActive {
-            driver.reenable()
-        }
+        state.withLock { current in current.machine.rearm() }
+        if !driver.isSecureInputActive { driver.reenable() }
     }
 
     public func recordAppGesture(at timestamp: Duration) {
-        state.withLock { current in
-            current.machine.recordAppGesture(at: timestamp)
-        }
+        state.withLock { current in current.machine.recordAppGesture(at: timestamp) }
         driver.recordAppGesture(at: timestamp)
     }
 
@@ -725,11 +528,7 @@ public final class EventTapRouter: Sendable {
             guard active else { return [] }
             current.timer?.task.cancel()
             current.timer = nil
-            return current.machine.advance(
-                sample: TapEventSample(kind: .flagsChanged),
-                policy: policy,
-                secureInputActive: driver.isSecureInputActive,
-            ).events
+            return current.machine.advance(sample: TapEventSample(kind: .flagsChanged), policy: policy, secureInputActive: driver.isSecureInputActive).events
         }
         if active { dragMonitor?.cancel() }
         cancelled.forEach(broadcaster.yield)
@@ -737,31 +536,22 @@ public final class EventTapRouter: Sendable {
 
     // --- [PROCESSING]
 
-    @discardableResult
-    public func process(_ sample: TapEventSample) -> Bool {
-        route(sample).swallows
-    }
+    @discardableResult public func process(_ sample: TapEventSample) -> Bool { route(sample).swallows }
 
     private func route(_ sample: TapEventSample) -> TapRouting {
         let secureActive = driver.isSecureInputActive
         if !secureActive { latestSamples.post(sample) }
         let policy = policy
         let capturesSpan = !secureActive && (dragMonitor?.capturesSpanButton(sample) ?? false)
-        let cancelsDrag =
-            !secureActive && policy.escapeCancelsTrigger && sample.kind == .keyDown
-            && sample.keyCode == escapeKeyCode && (dragMonitor?.isDragging ?? false)
+        let cancelsDrag = !secureActive && policy.escapeCancelsTrigger && sample.kind == .keyDown && sample.keyCode == escapeKeyCode && (dragMonitor?.isDragging ?? false)
         let (events, swallow, action, allowsDrag, allowsSystemGestures) = state.withLock { current in
-            if capturesSpan, current.machine.allowsDrag {
-                return ([InputEvent](), false, nil as TapCascadeAction?, true, current.machine.allowsSystemGestures)
-            }
+            if capturesSpan, current.machine.allowsDrag { return ([InputEvent](), false, nil as TapCascadeAction?, true, current.machine.allowsSystemGestures) }
             let result = current.machine.advance(sample: sample, policy: policy, secureInputActive: secureActive)
             scheduleTimer(&current, at: sample.timestamp)
             let usable = current.machine.allowsDrag && sample.kind != .tapDisabledByTimeout && sample.kind != .tapDisabledByUserInput
             return (result.events, result.swallow, result.action, usable, current.machine.allowsSystemGestures)
         }
-        if action == .reenableTap, !secureActive {
-            driver.reenable()
-        }
+        if action == .reenableTap, !secureActive { driver.reenable() }
         events.forEach(broadcaster.yield)
         if cancelsDrag {
             dragMonitor?.cancel()
@@ -773,15 +563,13 @@ public final class EventTapRouter: Sendable {
         }.first
         let routing: TapRouting =
             switch (sample.kind, clickPhase, swallow) {
-                case (.otherMouseDown, .began, true): .deferClick
-                case (.otherMouseDragged, .changed, true), (.otherMouseUp, .ended, true): .consumeClick
-                case (.otherMouseUp, .cancelled, true): .replayClick
-                case (_, _, true): .swallow
-                case (.systemGesture(let type, let subtype), _, false)
-                where allowsSystemGestures && policy.systemGestures.isEnabled
-                    && type == SystemGestureFilter.gestureEventRawValue && SystemGestureFilter.dockControlSubtypes.contains(subtype):
-                    .holdGesture
-                case (_, _, false): .passThrough
+            case (.otherMouseDown, .began, true): .deferClick
+            case (.otherMouseDragged, .changed, true), (.otherMouseUp, .ended, true): .consumeClick
+            case (.otherMouseUp, .cancelled, true): .replayClick
+            case (_, _, true): .swallow
+            case (.systemGesture(let type, let subtype), _, false)
+            where allowsSystemGestures && policy.systemGestures.isEnabled && type == SystemGestureFilter.gestureEventRawValue && SystemGestureFilter.dockControlSubtypes.contains(subtype): .holdGesture
+            case (_, _, false): .passThrough
             }
         if allowsDrag {
             let routed = dragMonitor?.routeTapSample(sample)
@@ -801,11 +589,7 @@ public final class EventTapRouter: Sendable {
             let delay = max(.zero, deadline - timestamp)
             let activeClock = clock
             let task = Task { [weak self] in
-                do {
-                    try await activeClock.sleep(for: delay)
-                } catch {
-                    return
-                }
+                do { try await activeClock.sleep(for: delay) } catch { return }
                 guard !Task.isCancelled else { return }
                 self?.fireTimer(deadline)
             }
@@ -821,11 +605,7 @@ public final class EventTapRouter: Sendable {
             current.timer = nil
             let events =
                 secure
-                ? current.machine.advance(
-                    sample: TapEventSample(kind: .flagsChanged, location: pointer, timestamp: deadline),
-                    policy: policy,
-                    secureInputActive: true,
-                ).events
+                ? current.machine.advance(sample: TapEventSample(kind: .flagsChanged, location: pointer, timestamp: deadline), policy: policy, secureInputActive: true).events
                 : current.machine.advanceTime(at: deadline, pointer: pointer, policy: policy)
             scheduleTimer(&current, at: deadline)
             return events
@@ -833,28 +613,19 @@ public final class EventTapRouter: Sendable {
         events.forEach(broadcaster.yield)
     }
 
-    public func events() -> AsyncStream<InputEvent> {
-        broadcaster.stream()
-    }
+    public func events() -> AsyncStream<InputEvent> { broadcaster.stream() }
 
     // --- [MASK]
 
     public static func eventMask(for policy: EventTapPolicy, tracksDrags: Bool = false) -> CGEventMask {
         let modifierEvents: [CGEventType] = policy.triggerModifier != nil || tracksDrags ? [.flagsChanged] : []
-        let mouseTriggerEvents: [CGEventType] =
-            policy.enableMiddleClickTrigger || tracksDrags ? [.otherMouseDown, .otherMouseDragged, .otherMouseUp] : []
-        let pointerEvents: [CGEventType] =
-            tracksDrags || policy.triggerModifier != nil || policy.enableMiddleClickTrigger
-            ? [.leftMouseDown, .leftMouseDragged, .leftMouseUp] : []
-        let keyEvents: [CGEventType] =
-            policy.triggerModifier != nil || policy.enableMiddleClickTrigger || (tracksDrags && policy.escapeCancelsTrigger) ? [.keyDown, .keyUp] : []
+        let mouseTriggerEvents: [CGEventType] = policy.enableMiddleClickTrigger || tracksDrags ? [.otherMouseDown, .otherMouseDragged, .otherMouseUp] : []
+        let pointerEvents: [CGEventType] = tracksDrags || policy.triggerModifier != nil || policy.enableMiddleClickTrigger ? [.leftMouseDown, .leftMouseDragged, .leftMouseUp] : []
+        let keyEvents: [CGEventType] = policy.triggerModifier != nil || policy.enableMiddleClickTrigger || (tracksDrags && policy.escapeCancelsTrigger) ? [.keyDown, .keyUp] : []
         let movementEvents: [CGEventType] = policy.trackPointerMovement ? [.mouseMoved] : []
         let types = keyEvents + pointerEvents + modifierEvents + mouseTriggerEvents + movementEvents
-        let baseMask = types.reduce(CGEventMask(0)) { combined, eventType in
-            combined | (CGEventMask(1) << eventType.rawValue)
-        }
-        let gestureMask: CGEventMask =
-            policy.systemGestures.isEnabled ? (CGEventMask(1) << SystemGestureFilter.gestureEventRawValue) : 0
+        let baseMask = types.reduce(CGEventMask(0)) { combined, eventType in combined | (CGEventMask(1) << eventType.rawValue) }
+        let gestureMask: CGEventMask = policy.systemGestures.isEnabled ? (CGEventMask(1) << SystemGestureFilter.gestureEventRawValue) : 0
         return baseMask | gestureMask
     }
 }
@@ -864,25 +635,22 @@ public final class EventTapRouter: Sendable {
 private func sampleFromCGEvent(type: CGEventType, event: CGEvent) -> TapEventSample? {
     let kind: TapEventKind? =
         if type.rawValue == SystemGestureFilter.gestureEventRawValue {
-            .systemGesture(
-                rawType: type.rawValue,
-                subtype: WindowServerEventConstants.compoundSubtypeField.map(event.getIntegerValueField) ?? 0,
-            )
+            .systemGesture(rawType: type.rawValue, subtype: WindowServerEventConstants.compoundSubtypeField.map(event.getIntegerValueField) ?? 0)
         } else {
             switch type {
-                case .flagsChanged: .flagsChanged
-                case .keyDown: .keyDown
-                case .keyUp: .keyUp
-                case .mouseMoved: .mouseMoved
-                case .leftMouseDown: .leftMouseDown
-                case .leftMouseDragged: .leftMouseDragged
-                case .leftMouseUp: .leftMouseUp
-                case .otherMouseDown: .otherMouseDown
-                case .otherMouseDragged: .otherMouseDragged
-                case .otherMouseUp: .otherMouseUp
-                case .tapDisabledByTimeout: .tapDisabledByTimeout
-                case .tapDisabledByUserInput: .tapDisabledByUserInput
-                default: nil
+            case .flagsChanged: .flagsChanged
+            case .keyDown: .keyDown
+            case .keyUp: .keyUp
+            case .mouseMoved: .mouseMoved
+            case .leftMouseDown: .leftMouseDown
+            case .leftMouseDragged: .leftMouseDragged
+            case .leftMouseUp: .leftMouseUp
+            case .otherMouseDown: .otherMouseDown
+            case .otherMouseDragged: .otherMouseDragged
+            case .otherMouseUp: .otherMouseUp
+            case .tapDisabledByTimeout: .tapDisabledByTimeout
+            case .tapDisabledByUserInput: .tapDisabledByUserInput
+            default: nil
             }
         }
     guard let kind else { return nil }
@@ -892,24 +660,11 @@ private func sampleFromCGEvent(type: CGEventType, event: CGEvent) -> TapEventSam
     let rawCode = event.getIntegerValueField(.keyboardEventKeycode)
     let keyCode: CGKeyCode? =
         switch kind {
-            case .keyDown, .keyUp, .flagsChanged: CGKeyCode(exactly: rawCode)
-            case .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp,
-                .systemGesture, .tapDisabledByTimeout, .tapDisabledByUserInput:
-                nil
+        case .keyDown, .keyUp, .flagsChanged: CGKeyCode(exactly: rawCode)
+        case .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp, .systemGesture, .tapDisabledByTimeout, .tapDisabledByUserInput: nil
         }
-    let delta = CGVector(
-        dx: event.getDoubleValueField(.mouseEventDeltaX),
-        dy: event.getDoubleValueField(.mouseEventDeltaY),
-    )
+    let delta = CGVector(dx: event.getDoubleValueField(.mouseEventDeltaX), dy: event.getDoubleValueField(.mouseEventDeltaY))
     return TapEventSample(
-        kind: kind,
-        modifierMask: modifierMask,
-        location: event.location,
-        delta: delta,
-        keyCode: keyCode,
-        isAutoRepeat: kind == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-        buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber),
-        sidedModifierMask: sidedModifierMask,
-        timestamp: .nanoseconds(Int64(bitPattern: UInt64(event.timestamp))),
-    )
+        kind: kind, modifierMask: modifierMask, location: event.location, delta: delta, keyCode: keyCode, isAutoRepeat: kind == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+        buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber), sidedModifierMask: sidedModifierMask, timestamp: .nanoseconds(Int64(bitPattern: UInt64(event.timestamp))))
 }

@@ -6,10 +6,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct ScrollMotionTests {
-    @Test
-    func rubberBandSatisfiesSymmetryBoundsAndRoundTrip() {
+@Suite struct ScrollMotionTests {
+    @Test func rubberBandSatisfiesSymmetryBoundsAndRoundTrip() {
         let band = RubberBand.standard
         let defaultResistance = band.resistance == 0.075
         let zeroOffset = band.offset(for: 0, dimension: 400) == 0
@@ -39,9 +37,7 @@ struct ScrollMotionTests {
         let canvasBand = RubberBand(resistance: 0.55)
         let distance = 80.0
         let epsilon = 1e-6
-        let numericalDerivative =
-            (canvasBand.offset(for: distance + epsilon, dimension: 200)
-                - canvasBand.offset(for: distance - epsilon, dimension: 200)) / (2 * epsilon)
+        let numericalDerivative = (canvasBand.offset(for: distance + epsilon, dimension: 200) - canvasBand.offset(for: distance - epsilon, dimension: 200)) / (2 * epsilon)
         let derivativeMatches = abs(canvasBand.derivative(at: distance, dimension: 200) - numericalDerivative) < 1e-5
         let derivativeEven = canvasBand.derivative(at: -distance, dimension: 200) == canvasBand.derivative(at: distance, dimension: 200)
         let derivativeAtOrigin = canvasBand.derivative(at: 0, dimension: 200) == 0.55
@@ -50,8 +46,7 @@ struct ScrollMotionTests {
         #expect(derivativeAtOrigin)
     }
 
-    @Test
-    func rubberBandClampsEachAxisUsingItsOwnExtent() {
+    @Test func rubberBandClampsEachAxisUsingItsOwnExtent() {
         let band = RubberBand(resistance: 1)
         let limits = CGRect(x: 10, y: 20, width: 200, height: 80)
         let interior = band.clampedPoint(CGPoint(x: 110, y: 60), within: limits) == CGPoint(x: 110, y: 60)
@@ -62,8 +57,7 @@ struct ScrollMotionTests {
         #expect(bottomLeft)
     }
 
-    @Test
-    func quarticMomentumReachesExactStopWithinMaxDuration() {
+    @Test func quarticMomentumReachesExactStopWithinMaxDuration() {
         let moderate = QuarticMomentum(initialVelocity: 800)
         let durationCorrect = abs(moderate.duration - 0.8) < 1e-12
         let offsetCorrect = abs(moderate.totalOffset - 160.0) < 1e-12
@@ -92,9 +86,7 @@ struct ScrollMotionTests {
         #expect(cappedFast)
     }
 
-    @MainActor
-    @Test
-    func pixelStepAccumulatorAndActionPreserveRemaindersAndResetOnReversal() throws {
+    @MainActor @Test func pixelStepAccumulatorAndActionPreserveRemaindersAndResetOnReversal() throws {
         let rejectsZeroStep = PixelStepAccumulator(stepSize: 0) == nil
         let rejectsNaNStep = PixelStepAccumulator(stepSize: .nan) == nil
         #expect(rejectsZeroStep)
@@ -128,8 +120,7 @@ struct ScrollMotionTests {
         #expect(emittedStep)
     }
 
-    @Test
-    func framePacerUsesPolicyCadenceAndPreferredRangeOverride() throws {
+    @Test func framePacerUsesPolicyCadenceAndPreferredRangeOverride() throws {
         var state = FramePacerState()
         let active = try #require(state.frameRateRange)
         let activeMatches = active.minimum == 60 && active.maximum == 120 && active.preferred == 120
@@ -168,13 +159,11 @@ struct ScrollMotionTests {
         #expect(restoredRange)
     }
 
-    @Test
-    func framePacerTracksSkippedFramesAndExcludesPausedTime() throws {
+    @Test func framePacerTracksSkippedFramesAndExcludesPausedTime() throws {
         var state = FramePacerState()
         let firstFrame = state.recordFrame(timestamp: 16, targetTimestamp: 16.015625)
         let first = try #require(firstFrame)
-        let firstMatches =
-            first.timestamp == 16 && first.elapsed == 0.015625 && first.duration == 0.015625 && first.targetTimestamp == 16.015625 && first.targetHz == 120
+        let firstMatches = first.timestamp == 16 && first.elapsed == 0.015625 && first.duration == 0.015625 && first.targetTimestamp == 16.015625 && first.targetHz == 120
         #expect(firstMatches)
 
         let skippedFrame = state.recordFrame(timestamp: 16.03125, targetTimestamp: 16.046875)
@@ -212,9 +201,7 @@ struct ScrollMotionTests {
         #expect(restartedMatches)
     }
 
-    @MainActor
-    @Test
-    func residualScrollCurveStartsAtDeltaAndReturnsToZero() throws {
+    @MainActor @Test func residualScrollCurveStartsAtDeltaAndReturnsToZero() throws {
         let curve = ResidualScrollCurve(delta: 48, spring: .snappy)
         let startsAtDelta = curve.residual(at: 0) == 48
         let mid = curve.residual(at: curve.restDuration * 0.25)

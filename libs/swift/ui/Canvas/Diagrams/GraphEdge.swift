@@ -22,13 +22,7 @@ public struct GraphEdgeGeometry: Equatable, Sendable {
     public let endEdge: GraphPortEdge
     public let style: GraphEdgeStyle
 
-    public init(
-        start: CGPoint,
-        end: CGPoint,
-        startEdge: GraphPortEdge = .trailing,
-        endEdge: GraphPortEdge = .leading,
-        style: GraphEdgeStyle = .bezier(),
-    ) {
+    public init(start: CGPoint, end: CGPoint, startEdge: GraphPortEdge = .trailing, endEdge: GraphPortEdge = .leading, style: GraphEdgeStyle = .bezier()) {
         self.start = start
         self.end = end
         self.startEdge = startEdge
@@ -36,39 +30,31 @@ public struct GraphEdgeGeometry: Equatable, Sendable {
         self.style = style
     }
 
-    public var isValid: Bool {
-        start.x.isFinite && start.y.isFinite && end.x.isFinite && end.y.isFinite
-    }
+    public var isValid: Bool { start.x.isFinite && start.y.isFinite && end.x.isFinite && end.y.isFinite }
 
     public var controlPoints: (c1: CGPoint, c2: CGPoint) {
         let distance = hypot(end.x - start.x, end.y - start.y)
         let curvature: CGFloat =
             switch style {
-                case .bezier(let factor): factor.isFinite ? max(0.05, factor) : 0.45
-                case .orthogonal, .straight: 0
+            case .bezier(let factor): factor.isFinite ? max(0.05, factor) : 0.45
+            case .orthogonal, .straight: 0
             }
         let handle = max(24, distance * curvature)
         let n1 = startEdge.outwardNormal
         let n2 = endEdge.outwardNormal
-        return (
-            CGPoint(x: start.x + n1.dx * handle, y: start.y + n1.dy * handle),
-            CGPoint(x: end.x + n2.dx * handle, y: end.y + n2.dy * handle),
-        )
+        return (CGPoint(x: start.x + n1.dx * handle, y: start.y + n1.dy * handle), CGPoint(x: end.x + n2.dx * handle, y: end.y + n2.dy * handle))
     }
 
     public var midpoint: CGPoint {
         guard isValid else { return .zero }
         switch style {
-            case .straight:
-                return CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-            case .bezier:
-                let (c1, c2) = controlPoints
-                let x = 0.125 * start.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * end.x
-                let y = 0.125 * start.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * end.y
-                return CGPoint(x: x, y: y)
-            case .orthogonal:
-                return Self.polylineMidpoint(orthogonalVertices())
-                    ?? CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        case .straight: return CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        case .bezier:
+            let (c1, c2) = controlPoints
+            let x = 0.125 * start.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * end.x
+            let y = 0.125 * start.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * end.y
+            return CGPoint(x: x, y: y)
+        case .orthogonal: return Self.polylineMidpoint(orthogonalVertices()) ?? CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
         }
     }
 
@@ -77,15 +63,14 @@ public struct GraphEdgeGeometry: Equatable, Sendable {
         return Path { path in
             path.move(to: start)
             switch style {
-                case .straight:
-                    path.addLine(to: end)
-                case .bezier:
-                    let (c1, c2) = controlPoints
-                    path.addCurve(to: end, control1: c1, control2: c2)
-                case .orthogonal(let cornerRadius):
-                    let vertices = orthogonalVertices()
-                    let radius = cornerRadius.isFinite ? max(0, cornerRadius) : 0
-                    Self.appendOrthogonal(vertices, cornerRadius: radius, to: &path)
+            case .straight: path.addLine(to: end)
+            case .bezier:
+                let (c1, c2) = controlPoints
+                path.addCurve(to: end, control1: c1, control2: c2)
+            case .orthogonal(let cornerRadius):
+                let vertices = orthogonalVertices()
+                let radius = cornerRadius.isFinite ? max(0, cornerRadius) : 0
+                Self.appendOrthogonal(vertices, cornerRadius: radius, to: &path)
             }
         }
     }
@@ -95,44 +80,33 @@ public struct GraphEdgeGeometry: Equatable, Sendable {
         let exitPoint = CGPoint(x: start.x + startEdge.outwardNormal.dx * lead, y: start.y + startEdge.outwardNormal.dy * lead)
         let entryPoint = CGPoint(x: end.x + endEdge.outwardNormal.dx * lead, y: end.y + endEdge.outwardNormal.dy * lead)
         switch (startEdge.isHorizontal, endEdge.isHorizontal) {
-            case (true, true):
-                let midX = (exitPoint.x + entryPoint.x) / 2
-                return [start, exitPoint, CGPoint(x: midX, y: exitPoint.y), CGPoint(x: midX, y: entryPoint.y), entryPoint, end]
-            case (false, false):
-                let midY = (exitPoint.y + entryPoint.y) / 2
-                return [start, exitPoint, CGPoint(x: exitPoint.x, y: midY), CGPoint(x: entryPoint.x, y: midY), entryPoint, end]
-            case (true, false):
-                return [start, exitPoint, CGPoint(x: entryPoint.x, y: exitPoint.y), entryPoint, end]
-            case (false, true):
-                return [start, exitPoint, CGPoint(x: exitPoint.x, y: entryPoint.y), entryPoint, end]
+        case (true, true):
+            let midX = (exitPoint.x + entryPoint.x) / 2
+            return [start, exitPoint, CGPoint(x: midX, y: exitPoint.y), CGPoint(x: midX, y: entryPoint.y), entryPoint, end]
+        case (false, false):
+            let midY = (exitPoint.y + entryPoint.y) / 2
+            return [start, exitPoint, CGPoint(x: exitPoint.x, y: midY), CGPoint(x: entryPoint.x, y: midY), entryPoint, end]
+        case (true, false): return [start, exitPoint, CGPoint(x: entryPoint.x, y: exitPoint.y), entryPoint, end]
+        case (false, true): return [start, exitPoint, CGPoint(x: exitPoint.x, y: entryPoint.y), entryPoint, end]
         }
     }
 
     private static func polylineMidpoint(_ vertices: [CGPoint]) -> CGPoint? {
         guard vertices.count >= 2 else { return nil }
-        let segments: [(start: CGPoint, end: CGPoint, length: CGFloat)] = vertices.adjacentPairs().map { a, b in
-            (a, b, hypot(b.x - a.x, b.y - a.y))
-        }
+        let segments: [(start: CGPoint, end: CGPoint, length: CGFloat)] = vertices.adjacentPairs().map { a, b in (a, b, hypot(b.x - a.x, b.y - a.y)) }
         let totalLength = segments.reduce(CGFloat.zero) { sum, segment in sum + segment.length }
         guard totalLength > 0 else { return vertices.first }
         let half = totalLength * 0.5
         let cumulative = segments.reductions(CGFloat.zero) { sum, segment in sum + segment.length }
-        guard let (index, segment) = segments.enumerated().first(where: { idx, seg in cumulative[idx] + seg.length >= half }) else {
-            return vertices.last
-        }
+        guard let (index, segment) = segments.enumerated().first(where: { idx, seg in cumulative[idx] + seg.length >= half }) else { return vertices.last }
         let fraction = segment.length > 0 ? (half - cumulative[index]) / segment.length : 0
-        return CGPoint(
-            x: segment.start.x + (segment.end.x - segment.start.x) * fraction,
-            y: segment.start.y + (segment.end.y - segment.start.y) * fraction,
-        )
+        return CGPoint(x: segment.start.x + (segment.end.x - segment.start.x) * fraction, y: segment.start.y + (segment.end.y - segment.start.y) * fraction)
     }
 
     private static func appendOrthogonal(_ vertices: [CGPoint], cornerRadius: CGFloat, to path: inout Path) {
         guard vertices.count >= 2 else { return }
         guard cornerRadius > 0, vertices.count >= 3 else {
-            for point in vertices.dropFirst() {
-                path.addLine(to: point)
-            }
+            for point in vertices.dropFirst() { path.addLine(to: point) }
             return
         }
         for window in vertices.windows(ofCount: 3) {
@@ -153,9 +127,7 @@ public struct GraphEdgeGeometry: Equatable, Sendable {
             path.addLine(to: p1)
             path.addQuadCurve(to: p2, control: corner)
         }
-        if let last = vertices.last {
-            path.addLine(to: last)
-        }
+        if let last = vertices.last { path.addLine(to: last) }
     }
 }
 
@@ -176,16 +148,8 @@ public struct GraphEdge<Label: View>: View {
     private let hasLabel: Bool
 
     public init(
-        from start: CGPoint,
-        to end: CGPoint,
-        startEdge: GraphPortEdge = .trailing,
-        endEdge: GraphPortEdge = .leading,
-        style: GraphEdgeStyle = .bezier(),
-        isSelected: Bool = false,
-        lineWidth: CGFloat = 1.5,
-        color: Color? = nil,
-        action: (() -> Void)? = nil,
-        @ContentBuilder label: () -> Label = { EmptyView() },
+        from start: CGPoint, to end: CGPoint, startEdge: GraphPortEdge = .trailing, endEdge: GraphPortEdge = .leading, style: GraphEdgeStyle = .bezier(), isSelected: Bool = false,
+        lineWidth: CGFloat = 1.5, color: Color? = nil, action: (() -> Void)? = nil, @ContentBuilder label: () -> Label = { EmptyView() }
     ) {
         self.geometry = GraphEdgeGeometry(start: start, end: end, startEdge: startEdge, endEdge: endEdge, style: style)
         self.isSelected = isSelected
@@ -202,25 +166,13 @@ public struct GraphEdge<Label: View>: View {
         let resolvedColor = color ?? adaptiveStroke.color(for: colorScheme, contrast: contrast).swiftUIColor
         let strokeWidth = isSelected ? max(2, lineWidth + 0.5) : lineWidth
         let hitPath = edgePath.strokedPath(StrokeStyle(lineWidth: max(12, strokeWidth * 4)))
-        let interactivePath =
-            edgePath
-            .stroke(resolvedColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
-            .contentShape(hitPath)
-            .onHoverIntent { admitted in
-                isHovered = admitted
-            }
-            .cursorStyle(action != nil ? .link : nil)
+        let interactivePath = edgePath.stroke(resolvedColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)).contentShape(hitPath).onHoverIntent { admitted in
+            isHovered = admitted
+        }.cursorStyle(action != nil ? .link : nil)
 
         ZStack {
-            if let action {
-                Button(action: action) { interactivePath }
-                    .buttonStyle(.plain)
-            } else {
-                interactivePath
-            }
-            if hasLabel {
-                label.position(geometry.midpoint)
-            }
+            if let action { Button(action: action) { interactivePath }.buttonStyle(.plain) } else { interactivePath }
+            if hasLabel { label.position(geometry.midpoint) }
         }
     }
 }

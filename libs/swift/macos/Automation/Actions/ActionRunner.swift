@@ -62,12 +62,8 @@ extension ApplicationSession {
     }
 
     // --- [ACTING]
-    @concurrent
-    private nonisolated func act(
-        _ steps: [ActionStep],
-        policy: ActionPolicy,
-        stepping: @escaping @Sendable (_ index: Int) -> Void = { _ in },
-        clock: some Clock<Duration> & Sendable = ContinuousClock(),
+    @concurrent private nonisolated func act(
+        _ steps: [ActionStep], policy: ActionPolicy, stepping: @escaping @Sendable (_ index: Int) -> Void = { _ in }, clock: some Clock<Duration> & Sendable = ContinuousClock()
     ) async throws(DomainError<AutomationReason>) -> ActionBatchOutcome {
         await setActive()
         return try await step { [self] () async throws(DomainError<AutomationReason>) -> ActionBatchOutcome in
@@ -78,14 +74,7 @@ extension ApplicationSession {
             defer { ProcessInfo.processInfo.endActivity(activity) }
             let environment = try await ActionStep.InputEnvironment(for: steps, keyboardType: source.keyboardType, connection: connection, policy: policy)
             let clipboard = await intern([Pasteboard.locator(of: .general)])[0]
-            let runner = ActionBatch(
-                session: self,
-                environment: environment,
-                clipboard: clipboard,
-                stepping: stepping,
-                clock: clock,
-                catalog: WindowCatalog(connection: connection),
-            )
+            let runner = ActionBatch(session: self, environment: environment, clipboard: clipboard, stepping: stepping, clock: clock, catalog: WindowCatalog(connection: connection))
             let batch = try await runner.run(steps)
             let released = await runner.release()
             let open: Result<Set<CGWindowID>, DomainError<AutomationReason>> =
@@ -112,11 +101,7 @@ extension ApplicationSession {
             load = Result { () throws(DomainError<HostReason>) in try SystemLoad() }
         }
 
-        func diagnosis(
-            for state: InstanceState,
-            outcomes: [Result<ActionStep.StepOutcome, DomainError<AutomationReason>>],
-            on session: ApplicationSession,
-        ) async -> PerformedAction.Diagnosis? {
+        func diagnosis(for state: InstanceState, outcomes: [Result<ActionStep.StepOutcome, DomainError<AutomationReason>>], on session: ApplicationSession) async -> PerformedAction.Diagnosis? {
             let stalled = state[case: \.running].map { activity in activity.status != .responding } == true
             let missed = outcomes.contains { outcome in outcome[case: \.success].map { delivery in delivery.proof == .unanswered } ?? true }
             guard stalled || missed else { return nil }
@@ -124,18 +109,14 @@ extension ApplicationSession {
                 usage: EncodedResult(usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
                 powerAssertions: EncodedResult(Result { () throws(DomainError<HostReason>) in try SystemSleep.assertions(of: process) }),
                 load: EncodedResult(load.flatMap { start in Result { () throws(DomainError<HostReason>) in try SystemLoad.Interval(since: start) } }),
-                faults: EncodedResult(await session.faults(since: started)),
-            )
+                faults: EncodedResult(await session.faults(since: started)))
         }
     }
 
     // --- [PERFORMING]
 
     package nonisolated func arrangeWindow(
-        at ref: Int,
-        _ arrangement: WindowArrangement,
-        motion: ActionStep.WindowMotion = .immediate,
-        policy: ActionPolicy = ActionPolicy(),
+        at ref: Int, _ arrangement: WindowArrangement, motion: ActionStep.WindowMotion = .immediate, policy: ActionPolicy = ActionPolicy()
     ) async throws(DomainError<AutomationReason>) -> CGRect {
         try LoginSession.require("arranging a window")
         let step = ActionStep(arranging: arrangement, at: ref, motion: motion)
@@ -144,21 +125,15 @@ extension ApplicationSession {
         return frame
     }
 
-    package nonisolated func perform(
-        steps: [ActionStep],
-        record: Recording.Options?,
-        policy: ActionPolicy = ActionPolicy(),
-    ) async throws(DomainError<AutomationReason>) -> PerformedAction {
+    package nonisolated func perform(steps: [ActionStep], record: Recording.Options?, policy: ActionPolicy = ActionPolicy()) async throws(DomainError<AutomationReason>) -> PerformedAction {
         try LoginSession.require("acting")
         let pid = instance.process.pid
         let changeCount: Int = NSPasteboard.general.changeCount
         let selectionBefore: String? =
-            switch Result(catching: { () throws(DomainError<AutomationReason>) in
-                try AXUIElement.application(for: pid).elements(.focusedUIElement).first?.value(.selectedText)?.text
-            }) {
-                case .success(let text): text
-                case .failure(let error) where error.reason.is(\.notOpen) || error.reason.is(\.unanswered) || error.reason == .accessibility(AccessibilityStatus(.notImplemented)): nil
-                case .failure(let error): throw error
+            switch Result(catching: { () throws(DomainError<AutomationReason>) in try AXUIElement.application(for: pid).elements(.focusedUIElement).first?.value(.selectedText)?.text }) {
+            case .success(let text): text
+            case .failure(let error) where error.reason.is(\.notOpen) || error.reason.is(\.unanswered) || error.reason == .accessibility(AccessibilityStatus(.notImplemented)): nil
+            case .failure(let error): throw error
             }
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(DomainError<AutomationReason>) in
             try await foregroundGrant.holding(
@@ -167,14 +142,13 @@ extension ApplicationSession {
                     guard let record else {
                         return (
                             await Result { () async throws(DomainError<AutomationReason>) in try await act(steps, policy: policy) }, Result<[Recording.KeyFrame], DomainError<AutomationReason>>?.none,
-                            DomainError<AutomationReason>?.none,
+                            DomainError<AutomationReason>?.none
                         )
                     }
                     return await self.record(record.source, keyFrames: record.keyFrameLimit, longestSide: record.longestSide, runBodyOnStreamFailure: true) {
                         (began: @escaping @Sendable (Int) -> Void) async throws(DomainError<AutomationReason>) in try await self.act(steps, policy: policy, stepping: began)
                     } as (Result<_, DomainError<AutomationReason>>, Result<[Recording.KeyFrame], DomainError<AutomationReason>>?, DomainError<AutomationReason>?)
-                },
-            )
+                })
         }
         let (outcome, frames, unrestored) = hold.value.get()
         let acted = try outcome.get()
@@ -183,17 +157,11 @@ extension ApplicationSession {
             switch await Result(catching: { () async throws(DomainError<AutomationReason>) -> Pasteboard? in
                 try await Pasteboard(.general, since: changeCount, writer: pid, selectionBefore: selectionBefore)
             }) {
-                case .success(let read): read.map { read in .success(read) }
-                case .failure(let failure): .failure(failure)
+            case .success(let read): read.map { read in .success(read) }
+            case .failure(let failure): .failure(failure)
             }
         return PerformedAction(
-            outcomes: acted.outcomes.map(EncodedResult.init),
-            state: acted.state,
-            diagnosis: acted.diagnosis,
-            written: EncodedResult(written),
-            pasteboard: copied.map(EncodedResult.init),
-            frames: frames.map(EncodedResult.init),
-            released: acted.released + [unrestored, hold.released].compactMap(\.self),
-        )
+            outcomes: acted.outcomes.map(EncodedResult.init), state: acted.state, diagnosis: acted.diagnosis, written: EncodedResult(written), pasteboard: copied.map(EncodedResult.init),
+            frames: frames.map(EncodedResult.init), released: acted.released + [unrestored, hold.released].compactMap(\.self))
     }
 }

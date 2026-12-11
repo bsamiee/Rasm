@@ -4,9 +4,7 @@ public import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable
-@ErrorReason
-public enum RPCReason {
+@CasePathable @ErrorReason public enum RPCReason {
     case transport(NSError)
     case closed
     case atCapacity
@@ -19,14 +17,7 @@ public enum RPCReason {
 }
 
 extension DomainError where Reason == RPCReason {
-    init(
-        subject: String,
-        cause: any Error,
-        classifiedBy reason: (NSError) -> RPCReason = RPCReason.transport,
-    ) {
-        self.init(
-            subject: subject,
-            reason: cause is CancellationError ? .cancelled : reason(.preservingCodingContext(cause)),
-        )
+    init(subject: String, cause: any Error, classifiedBy reason: (NSError) -> RPCReason = RPCReason.transport) {
+        self.init(subject: subject, reason: cause is CancellationError ? .cancelled : reason(.preservingCodingContext(cause)))
     }
 }

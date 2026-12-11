@@ -6,9 +6,7 @@ package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable
-@ErrorReason
-package enum ProcessReason {
+@CasePathable @ErrorReason package enum ProcessReason {
     case subprocess(SubprocessError)
     case exit(TerminationStatus, standardError: String)
     case timedOut(Duration)
@@ -23,11 +21,11 @@ extension DomainError where Reason == ProcessReason {
     package init(subject: String, _ error: any Error) {
         self =
             switch error {
-                case is CancellationError: Self(subject: subject, reason: .cancelled)
-                case let error as Self: error
-                case let error as SubprocessError: Self(subject: subject, reason: .subprocess(error))
-                case let error as Errno: Self(subject: subject, reason: .system(error))
-                default: Self(subject: subject, reason: .foundation(error as NSError))
+            case is CancellationError: Self(subject: subject, reason: .cancelled)
+            case let error as Self: error
+            case let error as SubprocessError: Self(subject: subject, reason: .subprocess(error))
+            case let error as Errno: Self(subject: subject, reason: .system(error))
+            default: Self(subject: subject, reason: .foundation(error as NSError))
             }
     }
 }

@@ -10,17 +10,17 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
 
     public var spacingScale: SpacingScale {
         switch self {
-            case .compact: .compact
-            case .regular: .regular
-            case .comfortable: .comfortable
+        case .compact: .compact
+        case .regular: .regular
+        case .comfortable: .comfortable
         }
     }
 
     public var cornerRadii: CornerRadii {
         switch self {
-            case .compact: .compact
-            case .regular: .regular
-            case .comfortable: .comfortable
+        case .compact: .compact
+        case .regular: .regular
+        case .comfortable: .comfortable
         }
     }
 }
@@ -55,18 +55,7 @@ public struct SpacingScale: Codable, Hashable, Sendable {
     public let section: CGFloat
     public let contentPadding: CGFloat
 
-    public init(
-        xxs: CGFloat,
-        xs: CGFloat,
-        sm: CGFloat,
-        md: CGFloat,
-        lg: CGFloat,
-        xl: CGFloat,
-        xxl: CGFloat,
-        item: CGFloat,
-        section: CGFloat,
-        contentPadding: CGFloat,
-    ) {
+    public init(xxs: CGFloat, xs: CGFloat, sm: CGFloat, md: CGFloat, lg: CGFloat, xl: CGFloat, xxl: CGFloat, item: CGFloat, section: CGFloat, contentPadding: CGFloat) {
         self.xxs = sanitizedMetric(xxs, fallback: 2)
         self.xs = sanitizedMetric(xs, fallback: 4)
         self.sm = sanitizedMetric(sm, fallback: 8)
@@ -80,18 +69,7 @@ public struct SpacingScale: Codable, Hashable, Sendable {
     }
 
     public func with(item: CGFloat? = nil, contentPadding: CGFloat? = nil) -> Self {
-        Self(
-            xxs: xxs,
-            xs: xs,
-            sm: sm,
-            md: md,
-            lg: lg,
-            xl: xl,
-            xxl: xxl,
-            item: item ?? self.item,
-            section: section,
-            contentPadding: contentPadding ?? self.contentPadding,
-        )
+        Self(xxs: xxs, xs: xs, sm: sm, md: md, lg: lg, xl: xl, xxl: xxl, item: item ?? self.item, section: section, contentPadding: contentPadding ?? self.contentPadding)
     }
 }
 
@@ -120,17 +98,15 @@ public struct CornerRadii: Codable, Hashable, Sendable {
 
     public func value(for tier: SurfaceRadiusTier) -> CGFloat {
         switch tier {
-            case .control: control
-            case .card: card
-            case .panel: panel
-            case .sheet: sheet
-            case .pill: pill
+        case .control: control
+        case .card: card
+        case .panel: panel
+        case .sheet: sheet
+        case .pill: pill
         }
     }
 
-    public func concentricShape(tier: SurfaceRadiusTier? = nil) -> ConcentricRectangle {
-        ConcentricRectangle(corners: tier.map { selected in .fixed(value(for: selected)) } ?? .concentric)
-    }
+    public func concentricShape(tier: SurfaceRadiusTier? = nil) -> ConcentricRectangle { ConcentricRectangle(corners: tier.map { selected in .fixed(value(for: selected)) } ?? .concentric) }
 
     public func with(fixedRadius: CGFloat?) -> Self {
         guard let fixedRadius, isValidMetric(fixedRadius) else { return self }
@@ -148,11 +124,11 @@ public struct Elevation: Codable, Hashable, Sendable {
 
         public var spec: (radius: CGFloat, yOffset: CGFloat, opacity: Double) {
             switch self {
-                case .flat: (0, 0, 0)
-                case .raised: (4, 1, 0.08)
-                case .floating: (12, 4, 0.14)
-                case .overlay: (20, 8, 0.20)
-                case .modal: (32, 14, 0.28)
+            case .flat: (0, 0, 0)
+            case .raised: (4, 1, 0.08)
+            case .floating: (12, 4, 0.14)
+            case .overlay: (20, 8, 0.20)
+            case .modal: (32, 14, 0.28)
             }
         }
     }
@@ -186,12 +162,7 @@ public struct MetricsOverride: Codable, Hashable, Sendable {
     public let contentPadding: CGFloat?
     public let cornerRadius: CGFloat?
 
-    public init(
-        density: Density? = nil,
-        itemSpacing: CGFloat? = nil,
-        contentPadding: CGFloat? = nil,
-        cornerRadius: CGFloat? = nil,
-    ) {
+    public init(density: Density? = nil, itemSpacing: CGFloat? = nil, contentPadding: CGFloat? = nil, cornerRadius: CGFloat? = nil) {
         self.density = density
         self.itemSpacing = itemSpacing.flatMap { value in isValidMetric(value) ? value : nil }
         self.contentPadding = contentPadding.flatMap { value in isValidMetric(value) ? value : nil }
@@ -204,31 +175,19 @@ public struct MetricsOverride: Codable, Hashable, Sendable {
 
         func decodeMetric(_ key: CodingKeys) throws -> CGFloat? {
             let value = try fields.decodeIfPresent(CGFloat.self, forKey: key)
-            guard value.map(isValidMetric) ?? true else {
-                throw DecodingError.dataCorruptedError(
-                    forKey: key,
-                    in: fields,
-                    debugDescription: "Metric must be finite and nonnegative.",
-                )
-            }
+            guard value.map(isValidMetric) ?? true else { throw DecodingError.dataCorruptedError(forKey: key, in: fields, debugDescription: "Metric must be finite and nonnegative.") }
             return value
         }
 
         self.init(
-            density: try fields.decodeIfPresent(Density.self, forKey: .density),
-            itemSpacing: try decodeMetric(.itemSpacing),
-            contentPadding: try decodeMetric(.contentPadding),
-            cornerRadius: try decodeMetric(.cornerRadius),
-        )
+            density: try fields.decodeIfPresent(Density.self, forKey: .density), itemSpacing: try decodeMetric(.itemSpacing), contentPadding: try decodeMetric(.contentPadding),
+            cornerRadius: try decodeMetric(.cornerRadius))
     }
 
     public func merging(over inherited: Self?) -> Self {
         Self(
-            density: density ?? inherited?.density,
-            itemSpacing: itemSpacing ?? inherited?.itemSpacing,
-            contentPadding: contentPadding ?? inherited?.contentPadding,
-            cornerRadius: cornerRadius ?? inherited?.cornerRadius,
-        )
+            density: density ?? inherited?.density, itemSpacing: itemSpacing ?? inherited?.itemSpacing, contentPadding: contentPadding ?? inherited?.contentPadding,
+            cornerRadius: cornerRadius ?? inherited?.cornerRadius)
     }
 }
 
@@ -240,13 +199,9 @@ public func hairlineStrokeWidth(pixelLength: CGFloat, contrast: ColorSchemeContr
     return base * factor * (multiplier.isFinite && multiplier > 0 ? multiplier : 1.0)
 }
 
-private func isValidMetric(_ value: CGFloat) -> Bool {
-    value.isFinite && value >= 0
-}
+private func isValidMetric(_ value: CGFloat) -> Bool { value.isFinite && value >= 0 }
 
-private func sanitizedMetric(_ value: CGFloat, fallback: CGFloat) -> CGFloat {
-    isValidMetric(value) ? value : fallback
-}
+private func sanitizedMetric(_ value: CGFloat, fallback: CGFloat) -> CGFloat { isValidMetric(value) ? value : fallback }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -259,29 +214,17 @@ private struct HairlineBorderModifier<Border: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlay {
-            if widthMultiplier > 0 {
-                stroke(hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast, multiplier: widthMultiplier))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            if widthMultiplier > 0 { stroke(hairlineStrokeWidth(pixelLength: pixelLength, contrast: contrast, multiplier: widthMultiplier)).allowsHitTesting(false).accessibilityHidden(true) }
         }
     }
 }
 
 extension View {
-    public func hairlineBorder(
-        _ style: some ShapeStyle,
-        in shape: some InsettableShape,
-        widthMultiplier: CGFloat = 1.0,
-    ) -> some View {
+    public func hairlineBorder(_ style: some ShapeStyle, in shape: some InsettableShape, widthMultiplier: CGFloat = 1.0) -> some View {
         modifier(HairlineBorderModifier(widthMultiplier: widthMultiplier) { shape.strokeBorder(style, lineWidth: $0) })
     }
 
-    public func hairlineBorder(
-        _ style: some ShapeStyle,
-        in shape: some Shape = ConcentricRectangle(),
-        widthMultiplier: CGFloat = 1.0,
-    ) -> some View {
+    public func hairlineBorder(_ style: some ShapeStyle, in shape: some Shape = ConcentricRectangle(), widthMultiplier: CGFloat = 1.0) -> some View {
         modifier(HairlineBorderModifier(widthMultiplier: widthMultiplier) { shape.stroke(style, lineWidth: $0) })
     }
 }

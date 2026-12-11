@@ -43,28 +43,16 @@ extension ProcessInstance {
 
     private static let pathInfoMaxSize: Int = 4 * Int(MAXPATHLEN)
 
-    package init(of pid: pid_t) throws(Errno) {
-        try unsafe self.init(Self.entry(of: pid))
-    }
+    package init(of pid: pid_t) throws(Errno) { try unsafe self.init(Self.entry(of: pid)) }
 
     init(_ entry: kinfo_proc) {
         let start: timeval = unsafe entry.kp_proc.p_starttime
         unsafe self.init(pid: entry.kp_proc.p_pid, started: UInt64(start.tv_sec) * USEC_PER_SEC + UInt64(start.tv_usec))
     }
 
-    init(_ process: proc_bsdinfo) {
-        self.init(pid: pid_t(bitPattern: process.pbi_pid), started: process.pbi_start_tvsec * USEC_PER_SEC + process.pbi_start_tvusec)
-    }
+    init(_ process: proc_bsdinfo) { self.init(pid: pid_t(bitPattern: process.pbi_pid), started: process.pbi_start_tvsec * USEC_PER_SEC + process.pbi_start_tvusec) }
 
-    package var hasExited: Bool {
-        do throws(Errno) {
-            return try Self(of: pid) != self
-        } catch  where error == .noSuchProcess {
-            return true
-        } catch {
-            return false
-        }
-    }
+    package var hasExited: Bool { do throws(Errno) { return try Self(of: pid) != self } catch  where error == .noSuchProcess { return true } catch { return false } }
 
     var absence: DomainError<ProcessReason> { DomainError<ProcessReason>(subject: rawValue, reason: .system(.noSuchProcess)) }
 
@@ -98,9 +86,7 @@ extension ProcessInstance {
     }
 
     private static func pids(_ filter: Int32 = PROC_ALL_PIDS, of id: UInt32 = 0) throws(Errno) -> [pid_t] {
-        try unsafe listKernel(of: pid_t.self) { buffer, size in
-            unsafe proc_listpids(UInt32(filter), id, buffer, size)
-        }
+        try unsafe listKernel(of: pid_t.self) { buffer, size in unsafe proc_listpids(UInt32(filter), id, buffer, size) }
     }
 
     static func instances(_ filter: Int32, of id: UInt32, where member: (kinfo_proc) -> Bool) throws(Errno) -> [Self] {
@@ -108,18 +94,13 @@ extension ProcessInstance {
             do throws(Errno) {
                 let row: kinfo_proc = try unsafe entry(of: pid)
                 return unsafe member(row) ? Self(row) : nil
-            } catch  where error == .noSuchProcess {
-                return nil
-            }
-        }
-        .compactMap(\.self)
+            } catch  where error == .noSuchProcess { return nil }
+        }.compactMap(\.self)
     }
 
     package static func currentUser() throws(Errno) -> [Self] {
         let (effective, real): (uid_t, uid_t) = (geteuid(), getuid())
-        return try unsafe instances(PROC_UID_ONLY, of: effective) { (row: kinfo_proc) -> Bool in
-            unsafe row.kp_eproc.e_ucred.cr_uid == effective && row.kp_eproc.e_pcred.p_ruid == real
-        }
+        return try unsafe instances(PROC_UID_ONLY, of: effective) { (row: kinfo_proc) -> Bool in unsafe row.kp_eproc.e_ucred.cr_uid == effective && row.kp_eproc.e_pcred.p_ruid == real }
     }
 
     package static func all(executing matching: (FilePath) -> Bool) throws(Errno) -> [Self] {
@@ -127,17 +108,12 @@ extension ProcessInstance {
             do throws(Errno) {
                 let instance = try Self(of: pid)
                 return matching(try instance.executable()) ? instance : nil
-            } catch  where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) {
-                return nil
-            }
-        }
-        .compactMap(\.self)
+            } catch  where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil }
+        }.compactMap(\.self)
     }
 
     package func executable() throws(Errno) -> FilePath {
-        try read(exited: .noSuchProcess) { () throws(Errno) -> FilePath in
-            try unsafe Self.executable { path, capacity in unsafe proc_pidpath(pid, path, capacity) }
-        }
+        try read(exited: .noSuchProcess) { () throws(Errno) -> FilePath in try unsafe Self.executable { path, capacity in unsafe proc_pidpath(pid, path, capacity) } }
     }
 
     package static func executable(of token: audit_token_t) throws(Errno) -> FilePath {
@@ -178,9 +154,9 @@ extension ProcessInstance {
         let argumentCount = Int(area.span.bytes.load(fromByteOffset: 0, as: Int32.self))
         guard argumentCount >= 0 else { throw .invalidArgument }
         let pathLength: Int = area.dropFirst(MemoryLayout<Int32>.size).prefix { (byte: UInt8) -> Bool in byte != 0 }.count
-        let strings = area.dropFirst(MemoryLayout<Int32>.size + (pathLength / MemoryLayout<user_addr_t>.size + 1) * MemoryLayout<user_addr_t>.size)
-            .split(separator: 0, omittingEmptySubsequences: false)
-            .dropLast()
+        let strings = area.dropFirst(MemoryLayout<Int32>.size + (pathLength / MemoryLayout<user_addr_t>.size + 1) * MemoryLayout<user_addr_t>.size).split(
+            separator: 0, omittingEmptySubsequences: false
+        ).dropLast()
         let variables = strings.dropFirst(argumentCount)
         let environment: [Environment.Key: String]? = variables.firstIndex(where: \.isEmpty).map { (end: Int) -> [Environment.Key: String] in
             Dictionary(
@@ -228,12 +204,10 @@ extension ProcessInstance {
     package func setBackground(_ priority: BackgroundPriority) throws(Errno) {
         let value: Int32 =
             switch priority {
-                case .normal: 0
-                case .background: PRIO_DARWIN_BG
+            case .normal: 0
+            case .background: PRIO_DARWIN_BG
             }
-        try read(exited: .noSuchProcess) { () throws(Errno) -> Void in
-            guard setpriority(PRIO_DARWIN_PROCESS, id_t(pid), value) == 0 else { throw Errno(rawValue: errno) }
-        }
+        try read(exited: .noSuchProcess) { () throws(Errno) -> Void in guard setpriority(PRIO_DARWIN_PROCESS, id_t(pid), value) == 0 else { throw Errno(rawValue: errno) } }
     }
 
     package func securityConfiguration() throws(Errno) -> os_security_config_t {
@@ -274,9 +248,7 @@ extension ProcessInstance {
             var count = mach_msg_type_number_t(words)
             let copied: kern_return_t = port.withBorrowedName { name in
                 withUnsafeMutablePointer(to: &token) { pointer in
-                    unsafe pointer.withMemoryRebound(to: integer_t.self, capacity: words) { buffer in
-                        unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), buffer, &count)
-                    }
+                    unsafe pointer.withMemoryRebound(to: integer_t.self, capacity: words) { buffer in unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), buffer, &count) }
                 }
             }
             guard copied == KERN_SUCCESS else { throw DomainError<ProcessReason>(subject: rawValue, reason: .mach(MachStatus(copied))) }
@@ -307,18 +279,14 @@ extension ProcessInstance {
     static func parseListeningPorts(from sockets: [socket_fdinfo]) -> [in_port_t] {
         let ports: [in_port_t] = sockets.compactMap { socket in
             let tcp = unsafe socket.psi.soi_proto.pri_tcp
-            return socket.psi.soi_kind == SOCKINFO_TCP && tcp.tcpsi_state == TSI_S_LISTEN
-                ? in_port_t(bigEndian: in_port_t(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport))
-                : nil
+            return socket.psi.soi_kind == SOCKINFO_TCP && tcp.tcpsi_state == TSI_S_LISTEN ? in_port_t(bigEndian: in_port_t(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)) : nil
         }
         return Set(ports).sorted()
     }
 
     // --- [EVENTS]
 
-    package func exits() -> AsyncStream<Result<ProcessExit, Errno>> {
-        ProcessExit.watch(self)
-    }
+    package func exits() -> AsyncStream<Result<ProcessExit, Errno>> { ProcessExit.watch(self) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -330,19 +298,15 @@ func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, as _
         errno = 0
         let written = unsafe proc_pidinfo(process, flavor, argument, buffer.baseAddress, size)
         switch (written, errno) {
-            case (size, _): return unsafe buffer.load(as: Info.self)
-            case (0, 0): throw .noSuchProcess
-            case (0, let code), (..<0, let code): throw Errno(rawValue: code)
-            default: throw .ioError
+        case (size, _): return unsafe buffer.load(as: Info.self)
+        case (0, 0): throw .noSuchProcess
+        case (0, let code), (..<0, let code): throw Errno(rawValue: code)
+        default: throw .ioError
         }
     }
 }
 
-func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
-    try unsafe listKernel(of: proc_fdinfo.self) { buffer, size in
-        unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size)
-    }
-}
+func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] { try unsafe listKernel(of: proc_fdinfo.self) { buffer, size in unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size) } }
 
 func listKernel<Element: BitwiseCopyable>(of _: Element.Type, _ query: (UnsafeMutableRawPointer?, Int32) -> Int32) throws(Errno) -> [Element] {
     let stride = MemoryLayout<Element>.stride

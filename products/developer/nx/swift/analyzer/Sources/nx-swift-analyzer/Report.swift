@@ -94,25 +94,23 @@ struct AnalyzerError: CustomNSError, LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch reason {
-            case .unreadable(let error): "\(subject) unreadable \(describe(error))"
-            case .undecodable(let error): "\(subject) undecodable \(describe(error))"
-            case .missing(let items): items.isEmpty ? "\(subject) missing" : "\(subject) missing \(items.joined(separator: ", "))"
-            case .unresolved(let detail): detail.isEmpty ? "\(subject) unresolved" : "\(subject) unresolved \(detail)"
-            case .empty: "\(subject) empty"
-            case .rewritten: "\(subject) rewritten"
+        case .unreadable(let error): "\(subject) unreadable \(describe(error))"
+        case .undecodable(let error): "\(subject) undecodable \(describe(error))"
+        case .missing(let items): items.isEmpty ? "\(subject) missing" : "\(subject) missing \(items.joined(separator: ", "))"
+        case .unresolved(let detail): detail.isEmpty ? "\(subject) unresolved" : "\(subject) unresolved \(detail)"
+        case .empty: "\(subject) empty"
+        case .rewritten: "\(subject) rewritten"
         }
     }
 
     var errorUserInfo: [String: Any] {
         switch reason {
-            case .unreadable(let error), .undecodable(let error): [NSUnderlyingErrorKey: error]
-            case .missing, .unresolved, .empty, .rewritten: [:]
+        case .unreadable(let error), .undecodable(let error): [NSUnderlyingErrorKey: error]
+        case .missing, .unresolved, .empty, .rewritten: [:]
         }
     }
 
-    private func describe(_ error: NSError) -> String {
-        [error.localizedDescription, error.userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).joined(separator: " ")
-    }
+    private func describe(_ error: NSError) -> String { [error.localizedDescription, error.userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).joined(separator: " ") }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -120,11 +118,7 @@ struct AnalyzerError: CustomNSError, LocalizedError, Equatable {
 func exists(_ path: FilePath) -> Bool { FileManager.default.fileExists(atPath: path.string) }
 
 func read(_ path: FilePath) throws(AnalyzerError) -> Data {
-    do {
-        return try Data(contentsOf: URL(filePath: path.string))
-    } catch {
-        throw AnalyzerError(subject: path.string, reason: .unreadable(error as NSError))
-    }
+    do { return try Data(contentsOf: URL(filePath: path.string)) } catch { throw AnalyzerError(subject: path.string, reason: .unreadable(error as NSError)) }
 }
 
 func joined(_ base: FilePath, _ relative: String) -> FilePath {

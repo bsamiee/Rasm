@@ -65,9 +65,7 @@ package actor SessionRegistry {
     // --- [CONSTANTS]
 
     private static let geometryNotifications: Set<WindowNotification> = [.moved, .resized, .addedToSpace, .removedFromSpace]
-    private static let structuralNotifications: Set<WindowNotification> = [
-        .created, .destroyed, .shown, .hidden, .activeSpaceChanged, .appUnresponsive, .appResponsive,
-    ]
+    private static let structuralNotifications: Set<WindowNotification> = [.created, .destroyed, .shown, .hidden, .activeSpaceChanged, .appUnresponsive, .appResponsive]
 
     // --- [STATE]
 
@@ -88,27 +86,18 @@ package actor SessionRegistry {
         self.policy = policy
         serverConnection = Result { () throws(DomainError<AutomationReason>) in
             let timed: AXError = AXUIElementCreateSystemWide().setMessagingTimeout(Float(policy.messagingTimeout / .seconds(1)))
-            guard timed == .success else {
-                throw DomainError<AutomationReason>(timed, subject: "system-wide AX messaging timeout", process: nil)
-            }
+            guard timed == .success else { throw DomainError<AutomationReason>(timed, subject: "system-wide AX messaging timeout", process: nil) }
             return try DomainError<AutomationReason>.mapping(ServerConnection())
         }
         let tables = stateDirectory.appending(component: "locators", directoryHint: .isDirectory)
         self.tables = tables
         staleTableRemoval =
             switch Result(catching: { () throws -> Void in
-                let entries: [URL] =
-                    try tables.ifPresent { () throws -> [URL] in
-                        try FileManager.default.contentsOfDirectory(at: tables, includingPropertiesForKeys: nil)
-                    } ?? []
-                for table in entries where ProcessInstance(rawValue: table.lastPathComponent)?.hasExited != false {
-                    try FileManager.default.removeItem(at: table)
-                }
+                let entries: [URL] = try tables.ifPresent { () throws -> [URL] in try FileManager.default.contentsOfDirectory(at: tables, includingPropertiesForKeys: nil) } ?? []
+                for table in entries where ProcessInstance(rawValue: table.lastPathComponent)?.hasExited != false { try FileManager.default.removeItem(at: table) }
             }) {
-                case .success:
-                    nil
-                case .failure(let error):
-                    DomainError<AutomationReason>(subject: tables.path(percentEncoded: false), cause: error)
+            case .success: nil
+            case .failure(let error): DomainError<AutomationReason>(subject: tables.path(percentEncoded: false), cause: error)
             }
     }
 
@@ -117,12 +106,12 @@ package actor SessionRegistry {
     nonisolated func notices(of notifications: Set<WindowNotification>, from owner: pid_t? = nil) -> AsyncStream<Result<Notice, DomainError<AutomationReason>>> {
         let connection: ServerConnection
         switch serverConnection {
-            case .success(let active): connection = active
-            case .failure(let failure):
-                return AsyncStream { continuation in
-                    continuation.yield(.failure(failure))
-                    continuation.finish()
-                }
+        case .success(let active): connection = active
+        case .failure(let failure):
+            return AsyncStream { continuation in
+                continuation.yield(.failure(failure))
+                continuation.finish()
+            }
         }
         let slsKinds = Set(notifications.compactMap(\.serverNotification))
         let isWindowed = !notifications.isDisjoint(with: WindowNotification.windowed)
@@ -138,38 +127,26 @@ package actor SessionRegistry {
                 for try await event in events {
                     guard let parsed = WindowNotification.parse(event), notifications.contains(parsed.notification) else { continue }
                     switch (parsed.window, parsed.owner, owner) {
-                        case (let window?, _, let expected):
-                            let windowOwner =
-                                parsed.notification == .created
-                                ? catalog.window(id: window)?.ownerPID
-                                : known[window] ?? catalog.window(id: window)?.ownerPID
-                            guard expected == nil || windowOwner == expected else { continue }
-                            switch parsed.notification {
-                                case .created:
-                                    known[window] = windowOwner
-                                    connection.addObservedWindows([window])
-                                case .destroyed:
-                                    known[window] = nil
-                                    connection.removeObservedWindows([window])
-                                default:
-                                    known[window] = windowOwner
-                            }
-                            continuation.yield(.success(Notice(notification: parsed.notification, window: window, owner: windowOwner)))
-                        case (nil, let eventOwner?, let expected?) where eventOwner == expected:
-                            continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: eventOwner)))
-                        case (nil, let eventOwner?, nil):
-                            continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: eventOwner)))
-                        case (nil, _?, _?):
-                            continue
-                        case (nil, nil, _):
-                            continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: nil)))
+                    case (let window?, _, let expected):
+                        let windowOwner = parsed.notification == .created ? catalog.window(id: window)?.ownerPID : known[window] ?? catalog.window(id: window)?.ownerPID
+                        guard expected == nil || windowOwner == expected else { continue }
+                        switch parsed.notification {
+                        case .created:
+                            known[window] = windowOwner
+                            connection.addObservedWindows([window])
+                        case .destroyed:
+                            known[window] = nil
+                            connection.removeObservedWindows([window])
+                        default: known[window] = windowOwner
+                        }
+                        continuation.yield(.success(Notice(notification: parsed.notification, window: window, owner: windowOwner)))
+                    case (nil, let eventOwner?, let expected?) where eventOwner == expected: continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: eventOwner)))
+                    case (nil, let eventOwner?, nil): continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: eventOwner)))
+                    case (nil, _?, _?): continue
+                    case (nil, nil, _): continuation.yield(.success(Notice(notification: parsed.notification, window: nil, owner: nil)))
                     }
                 }
-            } catch is CancellationError {
-                return
-            } catch {
-                continuation.yield(.failure(DomainError<AutomationReason>(subject: "WindowServer notifications", cause: error)))
-            }
+            } catch is CancellationError { return } catch { continuation.yield(.failure(DomainError<AutomationReason>(subject: "WindowServer notifications", cause: error))) }
         }
         continuation.onTermination = { _ in watcher.cancel() }
         return stream
@@ -179,26 +156,18 @@ package actor SessionRegistry {
 
     func instance(_ process: ProcessInstance, matching: @Sendable () -> NSPredicate) throws(DomainError<AutomationReason>) -> RunningApplication {
         let lookup: Result<RunningApplication?, DomainError<AutomationReason>> =
-            if let session = held[process] {
-                .success(session.session.instance)
-            } else {
-                Result { () throws(DomainError<ApplicationReason>) -> RunningApplication? in
-                    try RunningApplication.all { application in application.processIdentifier == process.pid }.first
-                }
-                .mapError(DomainError<AutomationReason>.init)
+            if let session = held[process] { .success(session.session.instance) } else {
+                Result { () throws(DomainError<ApplicationReason>) -> RunningApplication? in try RunningApplication.all { application in application.processIdentifier == process.pid }.first }
+                    .mapError(DomainError<AutomationReason>.init)
             }
         let running: RunningApplication? =
             switch lookup {
-                case .success(let found): found
-                case .failure(let error) where error.reason == .system(.noSuchProcess): nil
-                case .failure(let error): throw error
+            case .success(let found): found
+            case .failure(let error) where error.reason == .system(.noSuchProcess): nil
+            case .failure(let error): throw error
             }
-        guard let found = running, found.process == process, !found.isTerminated else {
-            throw DomainError<AutomationReason>(subject: "process \(process.pid)", reason: .absent)
-        }
-        guard matching().evaluate(with: found.application) else {
-            throw DomainError<AutomationReason>(subject: found.displayName, reason: .outsideClaim)
-        }
+        guard let found = running, found.process == process, !found.isTerminated else { throw DomainError<AutomationReason>(subject: "process \(process.pid)", reason: .absent) }
+        guard matching().evaluate(with: found.application) else { throw DomainError<AutomationReason>(subject: found.displayName, reason: .outsideClaim) }
         return found
     }
 
@@ -211,14 +180,10 @@ package actor SessionRegistry {
             let started = ApplicationSession(instance, connection: try serverConnection.get(), tables: tables, policy: policy, foregroundGrant: foregroundGrant)
             let windowed = Set(WindowNotification.allCases).subtracting([.secureInputEnabled, .secureInputDisabled])
             let startup = Task { [self] in
-                await started.start(windows: notices(of: windowed, from: instance.process.pid)) { [weak registry = self] in
-                    await registry?.remove(instance.process, started)
-                }
+                await started.start(windows: notices(of: windowed, from: instance.process.pid)) { [weak registry = self] in await registry?.remove(instance.process, started) }
                 if held[instance.process]?.session === started {
                     followers.yield(started)
-                    if reporting == nil {
-                        reporting = Task { await self.report() }
-                    }
+                    if reporting == nil { reporting = Task { await self.report() } }
                 }
             }
             let created = HeldSession(session: started, startup: startup)
@@ -226,9 +191,7 @@ package actor SessionRegistry {
             entry = created
         }
         await entry.startup.value
-        guard !finished, held[instance.process]?.session === entry.session else {
-            throw DomainError<AutomationReason>(subject: instance.displayName, reason: .cancelled)
-        }
+        guard !finished, held[instance.process]?.session === entry.session else { throw DomainError<AutomationReason>(subject: instance.displayName, reason: .cancelled) }
         return entry.session
     }
 
@@ -260,49 +223,38 @@ package actor SessionRegistry {
         await entry.session.finish()
     }
 
-    private func remove(_ process: ProcessInstance, _ session: ApplicationSession) {
-        if held[process]?.session === session { held[process] = nil }
-    }
+    private func remove(_ process: ProcessInstance, _ session: ApplicationSession) { if held[process]?.session === session { held[process] = nil } }
 
     private func sessions() -> some AsyncSequence<ApplicationSession, Never> & Sendable {
         chain(
             Array(held.values).async.map { entry in
                 await entry.startup.value
                 return entry.session
-            },
-            followers.stream(),
-        )
+            }, followers.stream())
     }
 
     // --- [DIAGNOSTICS]
 
     package nonisolated func diagnostics(
-        application: (url: URL, instance: ProcessInstance?)?,
-        folders: [LogLine.Folder],
-        since: Duration?,
-        limit: Int,
-        find: String?,
-        matching: @escaping @Sendable () -> NSPredicate,
+        application: (url: URL, instance: ProcessInstance?)?, folders: [LogLine.Folder], since: Duration?, limit: Int, find: String?, matching: @escaping @Sendable () -> NSPredicate
     ) async throws(DomainError<AutomationReason>) -> DiagnosticsReport {
         let predicate = matching()
         let running: RunningApplication? = if let process = application?.instance { try await instance(process, matching: matching) } else { nil }
         let bundle: Bundle? =
             switch (running, application) {
-                case (nil, let app?):
-                    switch Result(catching: { () throws(DomainError<ApplicationReason>) in try Installation(at: app.url, matching: predicate).url }) {
-                        case .success(let url): Bundle(url: url)
-                        case .failure(let error): throw DomainError<AutomationReason>(error)
-                    }
-                case (nil, nil):
-                    Bundle.main
-                case (.some, _):
-                    nil
+            case (nil, let app?):
+                switch Result(catching: { () throws(DomainError<ApplicationReason>) in try Installation(at: app.url, matching: predicate).url }) {
+                case .success(let url): Bundle(url: url)
+                case .failure(let error): throw DomainError<AutomationReason>(error)
+                }
+            case (nil, nil): Bundle.main
+            case (.some, _): nil
             }
         let owns: (CrashReport) -> Bool =
             switch (running?.process, bundle) {
-                case (.some(let process), _): { report in report.isWritten(by: process) }
-                case (.none, .some(let bundle)): { report in report.isWritten(by: bundle) }
-                case (.none, .none): { _ in false }
+            case (.some(let process), _): { report in report.isWritten(by: process) }
+            case (.none, .some(let bundle)): { report in report.isWritten(by: bundle) }
+            case (.none, .none): { _ in false }
             }
         let earliest = [since.map { since in Date.now.addingTimeInterval(-(since / .seconds(1))) }, running?.launchDate].compactMap(\.self).max()
         let reports = CrashReport.reports(since: earliest ?? .distantPast, limit: limit, where: owns)
@@ -311,47 +263,39 @@ package actor SessionRegistry {
                 guard let running else { return [] }
                 return try ProcessSampler.samples(of: running.process, since: earliest ?? .distantPast)
             }) {
-                case .success(let found): (Array(found.prefix(limit)), [])
-                case .failure(let failure): ([], [failure])
+            case .success(let found): (Array(found.prefix(limit)), [])
+            case .failure(let failure): ([], [failure])
             }
         let logs = LogLine.newest(in: folders, since: earliest, limit: limit) { line in find.map { text in line.text.localizedCaseInsensitiveContains(text) } ?? true }
         let unified = await Result { () async throws(any Error) -> [LogEntry] in
             let source: LogEntry.Source =
                 switch (running?.process, application, bundle?.executableURL) {
-                    case (let process?, _, _): .process(process)
-                    case (nil, nil, _): try .process(ProcessInstance.current())
-                    case (nil, _?, let executable?): .executable(executable)
-                    case (nil, let application?, nil): throw DomainError<AutomationReason>(subject: application.url.path(percentEncoded: false), reason: .absent)
+                case (let process?, _, _): .process(process)
+                case (nil, nil, _): try .process(ProcessInstance.current())
+                case (nil, _?, let executable?): .executable(executable)
+                case (nil, let application?, nil): throw DomainError<AutomationReason>(subject: application.url.path(percentEncoded: false), reason: .absent)
                 }
             return try await LogEntry.history(of: source, since: earliest ?? .distantPast, limit: limit, containing: find)
         }
         let unreadable: [[any ModuleError]] = [reports.failures, logs.failures, unsampled]
         return DiagnosticsReport(
-            reports: reports.reports,
-            samples: samples,
-            logs: logs.lines,
-            unified: EncodedResult(unified),
-            unreadable: unreadable.flatMap(\.self).map { error in EncodedError(error: error, search: .nest) },
-        )
+            reports: reports.reports, samples: samples, logs: logs.lines, unified: EncodedResult(unified),
+            unreadable: unreadable.flatMap(\.self).map { error in EncodedError(error: error, search: .nest) })
     }
 
     private func report() async {
         let began: Date = .now
-        for await found in CrashReport.written(since: began) {
-            await deliver(found)
-        }
+        for await found in CrashReport.written(since: began) { await deliver(found) }
     }
 
     private func deliver(_ found: Result<CrashReport, DomainError<DiagnosticReason>>) async {
         let reached: [ApplicationSession] = held.filter { process, _ in
             switch found {
-                case .success(let report): report.isWritten(by: process)
-                case .failure: true
+            case .success(let report): report.isWritten(by: process)
+            case .failure: true
             }
         }.values.map(\.session)
-        for session in reached {
-            await session.report(found)
-        }
+        for session in reached { await session.report(found) }
     }
 
     // --- [STREAMS]
@@ -378,9 +322,7 @@ package actor SessionRegistry {
                             guard followed.withLock({ active in active[process] == identity }) else { break }
                             delivery.yield(Update(instance: session.instance, message: message, language: language))
                         }
-                        followed.withLock { active in
-                            if active[process] == identity { active[process] = nil }
-                        }
+                        followed.withLock { active in if active[process] == identity { active[process] = nil } }
                     }
                 }
             }
@@ -391,8 +333,7 @@ package actor SessionRegistry {
     }
 
     package nonisolated func states(
-        of matching: @escaping @Sendable (NSRunningApplication) -> Bool,
-        following updates: some AsyncSequence<Update, Never> & Sendable,
+        of matching: @escaping @Sendable (NSRunningApplication) -> Bool, following updates: some AsyncSequence<Update, Never> & Sendable
     ) -> some AsyncSequence<Result<OrderedDictionary<RunningApplication, TrackedState>, DomainError<AutomationReason>>, Never> & Sendable {
         let (output, delivery) = AsyncStream<Result<OrderedDictionary<RunningApplication, TrackedState>, DomainError<AutomationReason>>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -406,40 +347,31 @@ package actor SessionRegistry {
             workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidLaunchApplicationMessage.self) { _ in recount.yield() },
             workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidTerminateApplicationMessage.self) { _ in recount.yield() },
             workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidActivateApplicationMessage.self) { _ in relist.yield() },
-            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidDeactivateApplicationMessage.self) { _ in relist.yield() },
+            workspaceCenter.addObserver(of: workspace, for: NSWorkspace.DidDeactivateApplicationMessage.self) { _ in relist.yield() }
         ]
         recount.yield()
         let windowed = notices(of: Self.structuralNotifications.union(Self.geometryNotifications))
         let relisting = Task {
             for await delivered in windowed {
                 switch delivered {
-                    case .success(let notice) where Self.geometryNotifications.contains(notice.notification):
-                        geometryEvent.yield()
-                    case .success:
-                        relist.yield()
-                    case .failure(let failure):
-                        noticeFailure.yield(failure)
+                case .success(let notice) where Self.geometryNotifications.contains(notice.notification): geometryEvent.yield()
+                case .success: relist.yield()
+                case .failure(let failure): noticeFailure.yield(failure)
                 }
             }
         }
-        let debouncedGeometry = Task {
-            for await _ in geometryEvents.debounce(for: policy.geometryDebounce) {
-                relist.yield()
-            }
-        }
+        let debouncedGeometry = Task { for await _ in geometryEvents.debounce(for: policy.geometryDebounce) { relist.yield() } }
         let catalogResult = serverConnection.map(WindowCatalog.init(connection:))
         let bars = catalogResult.flatMap { catalog in
-            Result { () throws(DomainError<AutomationReason>) in
-                try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll, catalog: catalog))
-            }
+            Result { () throws(DomainError<AutomationReason>) in try InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll, catalog: catalog)) }
         }
         let hosts: [Result<AXObserverSession, DomainError<AutomationReason>>] = Set((bars[case: \.success] ?? []).map(\.owner)).map { host in
             Result { () throws(DomainError<AutomationReason>) in
                 let observer = try DomainError<AutomationReason>.mapping(AXObserverSession(pid: host) { _, _, _ in recount.yield() })
                 let application = AXUIElement.application(for: host)
-                let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed]
-                    .map { name in observer.addNotification(name, for: application) }
-                    .first { answer in answer != .success }
+                let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed].map { name in observer.addNotification(name, for: application) }.first { answer in
+                    answer != .success
+                }
                 if let refused {
                     let hostName = ServerConnection.processDisplayName(of: host) ?? "menu bar"
                     throw DomainError<AutomationReason>(refused, subject: "status item notifications of \(hostName)", process: host)
@@ -452,34 +384,24 @@ package actor SessionRegistry {
         let refusals = refused.map(Result<InventoryTrigger, DomainError<AutomationReason>>.failure).async
         let recounted = chain(refusals, recounts.map { () -> Result<InventoryTrigger, DomainError<AutomationReason>> in .success(.recount) })
         let triggers = merge(
-            recounted,
-            relists.map { () -> Result<InventoryTrigger, DomainError<AutomationReason>> in .success(.relist) },
-            noticeFailures.map(Result<InventoryTrigger, DomainError<AutomationReason>>.failure),
-        )
+            recounted, relists.map { () -> Result<InventoryTrigger, DomainError<AutomationReason>> in .success(.relist) },
+            noticeFailures.map(Result<InventoryTrigger, DomainError<AutomationReason>>.failure))
         let counted: (counts: Result<[pid_t: Int], DomainError<AutomationReason>>, change: Change) = (.success([:]), .listed(.success([:])))
         let listed = triggers.reductions(into: counted) { held, trigger in
             guard case .success(let event) = trigger else {
                 held.change = .listed(trigger.map { _ in [:] })
                 return
             }
-            let listing = catalogResult.flatMap { catalog in
-                Result { () throws(DomainError<AutomationReason>) in
-                    try InstanceState.Window.all(.optionAll, catalog: catalog)
-                }
-            }
-            if case .recount = event {
-                held.counts = Result { () throws(DomainError<AutomationReason>) in
-                    try InstanceState.Activity.statusItems(hostedIn: listing.get())
-                }
-            }
+            let listing = catalogResult.flatMap { catalog in Result { () throws(DomainError<AutomationReason>) in try InstanceState.Window.all(.optionAll, catalog: catalog) } }
+            if case .recount = event { held.counts = Result { () throws(DomainError<AutomationReason>) in try InstanceState.Activity.statusItems(hostedIn: listing.get()) } }
             let counts: Result<[pid_t: Int], DomainError<AutomationReason>> = held.counts
             let running: Result<(instances: [RunningApplication], windows: [pid_t: [InstanceState.Window]]), DomainError<AutomationReason>> = Result { () throws(DomainError<AutomationReason>) in
                 let instances: [RunningApplication] =
                     switch Result(catching: { () throws(DomainError<ApplicationReason>) in
                         try RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) }
                     }) {
-                        case .success(let apps): apps
-                        case .failure(let error): throw DomainError<AutomationReason>(error)
+                    case .success(let apps): apps
+                    case .failure(let error): throw DomainError<AutomationReason>(error)
                     }
                 let windows: [InstanceState.Window] = try listing.get()
                 return (instances, Dictionary(grouping: windows, by: \.owner))
@@ -495,74 +417,56 @@ package actor SessionRegistry {
                                     switch Result(catching: { () throws(Errno) -> MainThread.Status? in
                                         try pending.map { _ throws(Errno) -> MainThread.Status in try MainThread(of: instance.process).state }
                                     }) {
-                                        case .success(let status): status
-                                        case .failure(let error): throw DomainError<AutomationReason>(subject: instance.displayName, reason: .system(error))
+                                    case .success(let status): status
+                                    case .failure(let error): throw DomainError<AutomationReason>(subject: instance.displayName, reason: .system(error))
                                     }
                                 let status: InstanceState.Activity.Status =
                                     switch (thread, instance.isFinishedLaunching) {
-                                        case (let thread?, _): .unresponsive(thread: thread)
-                                        case (nil, true): .responding
-                                        case (nil, false): .launching
+                                    case (let thread?, _): .unresponsive(thread: thread)
+                                    case (nil, true): .responding
+                                    case (nil, false): .launching
                                     }
                                 return InstanceState.Activity(
-                                    status: status,
-                                    active: instance.isActive,
-                                    windows: listed.windows[instance.process.pid] ?? [],
-                                    usage: nil,
-                                    statusItems: counts.map { counts in counts[instance.process.pid, default: 0] },
-                                )
+                                    status: status, active: instance.isActive, windows: listed.windows[instance.process.pid] ?? [], usage: nil,
+                                    statusItems: counts.map { counts in counts[instance.process.pid, default: 0] })
                             }
                             let state: InstanceState =
                                 switch read {
-                                    case .success(let activity): .running(activity)
-                                    case .failure(let failure): .failed(failure: failure)
+                                case .success(let activity): .running(activity)
+                                case .failure(let failure): .failed(failure: failure)
                                 }
                             return (instance, state)
-                        }
-                    )
-                }
-            )
-        }
-        .map(\.change)
+                        })
+                })
+        }.map(\.change)
         let activeUpdates = updates.compactMap { update -> Change? in
             guard let message = update.message else { return .released(update.instance) }
             return message[case: \.state].map { state in .watched(instance: update.instance, state: TrackedState(state: state, language: update.language)) }
         }
         let seed: (listed: Result<OrderedDictionary<RunningApplication, InstanceState>, DomainError<AutomationReason>>, watched: OrderedDictionary<RunningApplication, TrackedState>) = (
-            .success([:]), [:],
+            .success([:]), [:]
         )
         let held = merge(listed, activeUpdates).reductions(into: seed) { held, change in
             switch change {
-                case .listed(let listing):
-                    held.listed = listing
-                    if case .success(let items) = listing {
-                        held.watched.removeAll { instance, watched in watched.state.is(\.exited) && items[instance] == nil }
-                    }
-                case .watched(let instance, let state):
-                    held.watched[instance] = state
-                case .released(let instance) where held.watched[instance]?.state.is(\.exited) == false:
-                    held.watched[instance] = nil
-                case .released:
-                    break
+            case .listed(let listing):
+                held.listed = listing
+                if case .success(let items) = listing { held.watched.removeAll { instance, watched in watched.state.is(\.exited) && items[instance] == nil } }
+            case .watched(let instance, let state): held.watched[instance] = state
+            case .released(let instance) where held.watched[instance]?.state.is(\.exited) == false: held.watched[instance] = nil
+            case .released: break
             }
         }
         let projected = held.map { held in
             held.listed.map { listing in
-                listing.mapValues { state in TrackedState(state: state, language: nil) }
-                    .merging(held.watched) { listed, watched in
-                        guard case .running(var activity) = watched.state else { return watched }
-                        if case .running(let listedActivity) = listed.state {
-                            activity.statusItems = listedActivity.statusItems
-                        }
-                        return TrackedState(state: .running(activity), language: watched.language)
-                    }
+                listing.mapValues { state in TrackedState(state: state, language: nil) }.merging(held.watched) { listed, watched in
+                    guard case .running(var activity) = watched.state else { return watched }
+                    if case .running(let listedActivity) = listed.state { activity.statusItems = listedActivity.statusItems }
+                    return TrackedState(state: .running(activity), language: watched.language)
+                }
             }
-        }
-        .removeDuplicates()
+        }.removeDuplicates()
         let runner = Task {
-            for await state in projected {
-                delivery.yield(state)
-            }
+            for await state in projected { delivery.yield(state) }
             delivery.finish()
         }
         delivery.onTermination = { _ in
@@ -603,9 +507,9 @@ package actor SessionRegistry {
         return pulls.map { _ in held.withLock { held in exchange(&held, with: []) } }.filter { batch in !batch.isEmpty }.map { batch in
             let events: [Result<InstanceEvent, DomainError<AutomationReason>>] = batch.compactMap { message in
                 switch message {
-                    case .event(let event): .success(event)
-                    case .failure(let failure): .failure(failure)
-                    case .state, .observation: nil
+                case .event(let event): .success(event)
+                case .failure(let failure): .failure(failure)
+                case .state, .observation: nil
                 }
             }
             return (events: events, observations: batch.compactMap { message in message[case: \.observation] })
@@ -625,13 +529,11 @@ extension LoginSession {
     package static func require(_ subject: String) throws(DomainError<AutomationReason>) {
         let reason: AutomationReason? =
             switch Self.current().availability {
-                case .notOnConsole: .notOnConsole
-                case .screenLocked: .screenLocked
-                case .displayAsleep: .displayAsleep
-                case .available: nil
+            case .notOnConsole: .notOnConsole
+            case .screenLocked: .screenLocked
+            case .displayAsleep: .displayAsleep
+            case .available: nil
             }
-        if let reason {
-            throw DomainError<AutomationReason>(subject: subject, reason: reason)
-        }
+        if let reason { throw DomainError<AutomationReason>(subject: subject, reason: reason) }
     }
 }

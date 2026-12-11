@@ -4,17 +4,12 @@ internal import SwiftUI
 internal import Testing
 @testable import Windowing
 
-@MainActor
-private final class BoundSpaceRecorder {
-    var count = 0
-}
+@MainActor private final class BoundSpaceRecorder { var count = 0 }
 
-@Suite("Windowing Panels")
-struct PanelsTests {
+@Suite("Windowing Panels") struct PanelsTests {
     // --- [OPERATIONS] ------------------------------------------------------------------
 
-    @Test
-    func panelArchetypesEncodeDistinctInvariants() {
+    @Test func panelArchetypesEncodeDistinctInvariants() {
         let notch = PanelArchetype.notch.profile
         #expect(!notch.constrainToVisibleFrame)
         let notchLevelIsPopUp = notch.level == .popUpMenu
@@ -37,14 +32,9 @@ struct PanelsTests {
         #expect(popover.allowsInactiveToolTips)
     }
 
-    @MainActor
-    @Test
-    func surfaceChromeMapsCornerPoliciesAndSkipsGlassWhenDisabled() {
+    @MainActor @Test func surfaceChromeMapsCornerPoliciesAndSkipsGlassWhenDisabled() {
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
-        let noGlass = SurfaceChrome.makeGlassHost(
-            chrome: PanelChromeConfiguration(glassStyle: nil),
-            contentView: content,
-        )
+        let noGlass = SurfaceChrome.makeGlassHost(chrome: PanelChromeConfiguration(glassStyle: nil), contentView: content)
         let isSameView = noGlass === content
         #expect(isSameView)
 
@@ -56,28 +46,19 @@ struct PanelsTests {
         concentric.perCornerRadii = SurfaceCornerRadii(topLeft: 4, topRight: 4, bottomLeft: 16, bottomRight: 16)
         _ = concentric.resolvedCornerConfiguration()
 
-        let clearInteractive = SurfaceGlassView(
-            chrome: PanelChromeConfiguration(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: 20), isInteractiveGlass: true),
-            tintColor: .systemBlue,
-        )
+        let clearInteractive = SurfaceGlassView(chrome: PanelChromeConfiguration(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: 20), isInteractiveGlass: true), tintColor: .systemBlue)
         let isClear = clearInteractive.style == .clear
         #expect(isClear)
         #expect(clearInteractive.effectIsInteractive)
         let isBlueTint = clearInteractive.tintColor == .systemBlue
         #expect(isBlueTint)
 
-        let tintedHost =
-            SurfaceChrome.makeGlassHost(
-                chrome: PanelChromeConfiguration(glassStyle: .regular),
-                contentView: content,
-                tintColor: .systemGreen,
-            ) as? SurfaceGlassView
+        let tintedHost = SurfaceChrome.makeGlassHost(chrome: PanelChromeConfiguration(glassStyle: .regular), contentView: content, tintColor: .systemGreen) as? SurfaceGlassView
         let isGreenTint = tintedHost?.tintColor == .systemGreen
         #expect(isGreenTint)
     }
 
-    @Test
-    func surfaceTransitionAndPixelAlignmentAreDeterministic() {
+    @Test func surfaceTransitionAndPixelAlignmentAreDeterministic() {
         let reduced = SurfaceTransitionConfiguration.resolved(for: .reduced)
         let disabled = SurfaceTransitionConfiguration.resolved(for: .disabled)
         let standard = SurfaceTransitionConfiguration.resolved(for: .system)
@@ -111,9 +92,7 @@ struct PanelsTests {
         #expect(alignedMaxY)
     }
 
-    @MainActor
-    @Test
-    func surfaceSleepGatePausesForLockSleepOcclusionAndFreezesTimeline() {
+    @MainActor @Test func surfaceSleepGatePausesForLockSleepOcclusionAndFreezesTimeline() {
         let gate = SurfaceSleepGate(initialState: .awake)
         let initialActive = gate.activity == .active
         let noFailure = gate.lastPowerAllowanceDiagnostic == nil
@@ -150,29 +129,15 @@ struct PanelsTests {
         gate.performTeardown()
     }
 
-    @MainActor
-    @Test
-    func panelPlacementFlipsOverflowingAnchorsAndHonorsNotchBleed() {
+    @MainActor @Test func panelPlacementFlipsOverflowingAnchorsAndHonorsNotchBleed() {
         let visible = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let bottomEdgeAnchor = CGRect(x: 450, y: 10, width: 100, height: 30)
         let flipped = PanelPlacementResolver.resolveAnchored(
-            anchorRect: bottomEdgeAnchor,
-            size: CGSize(width: 200, height: 120),
-            edge: .bottom,
-            margin: 6,
-            flipIfOverflow: true,
-            visibleBounds: visible,
-        )
+            anchorRect: bottomEdgeAnchor, size: CGSize(width: 200, height: 120), edge: .bottom, margin: 6, flipIfOverflow: true, visibleBounds: visible)
         let flippedAboveAnchor = flipped.minY >= bottomEdgeAnchor.maxY
         #expect(flippedAboveAnchor)
 
-        let notch = NotchGeometry(
-            screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
-            notchWidth: 180,
-            notchHeight: 38,
-            menuBarHeight: 38,
-            expandedSize: CGSize(width: 420, height: 180),
-        )
+        let notch = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 38, menuBarHeight: 38, expandedSize: CGSize(width: 420, height: 180))
         #expect(notch.hasHardwareNotch)
         let expanded = notch.expandedFrame(bleed: 4, backingScaleFactor: 2)
         let expandedMaxYMatches = expanded.maxY == 982
@@ -182,13 +147,7 @@ struct PanelsTests {
         #expect(expandedHeightMatches)
         #expect(expandedMidXMatches)
 
-        let notchless = NotchGeometry(
-            screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
-            notchWidth: 0,
-            notchHeight: 0,
-            menuBarHeight: 24,
-            expandedSize: CGSize(width: 360, height: 140),
-        )
+        let notchless = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080), notchWidth: 0, notchHeight: 0, menuBarHeight: 24, expandedSize: CGSize(width: 360, height: 140))
         #expect(!notchless.hasHardwareNotch)
         let notchlessMenuBar = notchless.menuBarHeight == 24
         #expect(notchlessMenuBar)
@@ -201,16 +160,8 @@ struct PanelsTests {
         #expect(preservedUnconstrained)
     }
 
-    @MainActor
-    @Test
-    func notchBehaviorInclusiveMaxYHitTestAndPinRefCounting() {
-        let geometry = NotchGeometry(
-            screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
-            notchWidth: 180,
-            notchHeight: 38,
-            menuBarHeight: 38,
-            expandedSize: CGSize(width: 400, height: 160),
-        )
+    @MainActor @Test func notchBehaviorInclusiveMaxYHitTestAndPinRefCounting() {
+        let geometry = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 180, notchHeight: 38, menuBarHeight: 38, expandedSize: CGSize(width: 400, height: 160))
         let behavior = NotchBehavior(expandedSize: CGSize(width: 400, height: 160))
         let collapsed = geometry.collapsedFrame()
         #expect(NotchBehavior.containsInclusiveMaxY(CGPoint(x: collapsed.midX, y: collapsed.maxY), in: collapsed))
@@ -241,8 +192,7 @@ struct PanelsTests {
         #expect(genTwo)
     }
 
-    @Test
-    func notchIslandShapeInterpolatesBetweenConcaveAndConvexSmoothly() {
+    @Test func notchIslandShapeInterpolatesBetweenConcaveAndConvexSmoothly() {
         let bounds = CGRect(x: 0, y: 0, width: 320, height: 140)
         let concave = NotchIslandShape(topCornerRadius: -14, bottomCornerRadius: 20)
         let square = NotchIslandShape(topCornerRadius: 0, bottomCornerRadius: 20)
@@ -260,9 +210,7 @@ struct PanelsTests {
         #expect(bottomRadiusUpdated)
     }
 
-    @MainActor
-    @Test
-    func surfacePanelLifecycleSpaceBinderAndRegionHitTest() {
+    @MainActor @Test func surfacePanelLifecycleSpaceBinderAndRegionHitTest() {
         let recorder = BoundSpaceRecorder()
         var dismissedReasons: [PanelDismissReason] = []
         var presentedProfiles: [PanelProfile] = []
@@ -272,26 +220,12 @@ struct PanelsTests {
             activateApplication: {
                 activationCount += 1
                 return nil
-            },
-            present: { _, profile in
-                presentedProfiles.append(profile)
-            },
-            dismiss: { _ in
-                dismissedPanelCount += 1
-            },
-        )
-        let panel = SurfacePanel(
-            archetype: .popover,
-            transitionConfiguration: .instant,
-            spaceBinder: { _ in recorder.count += 1 },
-            presenter: presenter,
-        ) {
+            }, present: { _, profile in presentedProfiles.append(profile) }, dismiss: { _ in dismissedPanelCount += 1 })
+        let panel = SurfacePanel(archetype: .popover, transitionConfiguration: .instant, spaceBinder: { _ in recorder.count += 1 }, presenter: presenter) {
             Color.black.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         panel.onDismiss = { reason in dismissedReasons.append(reason) }
-        panel.setHitRegion { point, bounds in
-            point.x >= 0 && point.x <= bounds.width * 0.5
-        }
+        panel.setHitRegion { point, bounds in point.x >= 0 && point.x <= bounds.width * 0.5 }
         panel.show(at: .frame(CGRect(x: 100, y: 100, width: 200, height: 120)), size: CGSize(width: 200, height: 120))
         #expect(panel.isPresented)
         let boundOnce = recorder.count == 1
@@ -341,19 +275,11 @@ struct PanelsTests {
         #expect(dismissedPanelTwice)
 
         var launcherActivatedCount = 0
-        let launcherPresenter = SurfacePanelPresenter(
-            activateApplication: {
-                launcherActivatedCount += 1
-                return nil
-            }
-        )
-        let launcherPanel = SurfacePanel(
-            archetype: .launcher,
-            transitionConfiguration: .instant,
-            presenter: launcherPresenter,
-        ) {
-            Color.black.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        let launcherPresenter = SurfacePanelPresenter(activateApplication: {
+            launcherActivatedCount += 1
+            return nil
+        })
+        let launcherPanel = SurfacePanel(archetype: .launcher, transitionConfiguration: .instant, presenter: launcherPresenter) { Color.black.frame(maxWidth: .infinity, maxHeight: .infinity) }
         launcherPanel.show(at: .frame(CGRect(x: 40, y: 40, width: 240, height: 140)), size: CGSize(width: 240, height: 140))
         let launcherActivatedOnce = launcherActivatedCount == 1
         let launcherStaysOffScreen = launcherPanel.panelWindow?.isVisible == false
@@ -362,17 +288,10 @@ struct PanelsTests {
         launcherPanel.dismiss(reason: .programmatic, animated: false)
     }
 
-    @MainActor
-    @Test
-    func immediateDismissalCompletesAnInFlightPanelDismissalOnce() {
+    @MainActor @Test func immediateDismissalCompletesAnInFlightPanelDismissalOnce() {
         var dismissals = 0
         var reasons: [PanelDismissReason] = []
-        let panel = SurfacePanel(
-            archetype: .popover,
-            presenter: SurfacePanelPresenter(dismiss: { _ in dismissals += 1 }),
-        ) {
-            Color.black.frame(width: 100, height: 100)
-        }
+        let panel = SurfacePanel(archetype: .popover, presenter: SurfacePanelPresenter(dismiss: { _ in dismissals += 1 })) { Color.black.frame(width: 100, height: 100) }
         panel.onDismiss = { reason in reasons.append(reason) }
         panel.show(at: .center(), size: CGSize(width: 100, height: 100))
         panel.dismiss(reason: .outsideClick)

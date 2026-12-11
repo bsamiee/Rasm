@@ -24,23 +24,19 @@ private struct FramePacerFixture: Sendable {
 private func makeDynamicsMotionFixture(for regime: Regime) -> DynamicsMotionFixture {
     let frames: Int =
         switch regime {
-            case .easy: 60
-            case .hard: 1_440
+        case .easy: 60
+        case .hard: 1_440
         }
     var prng = DeterministicPRNG(seed: 0x1010_0001)
-    let targets: [Double] = (0..<frames).map { index in
-        index.isMultiple(of: 30) ? prng.nextDouble(in: -320...320) : 120.0
-    }
-    let deltas: [CGFloat] = (0..<frames).map { _ in
-        CGFloat(prng.nextDouble(in: -14...14))
-    }
+    let targets: [Double] = (0..<frames).map { index in index.isMultiple(of: 30) ? prng.nextDouble(in: -320...320) : 120.0 }
+    let deltas: [CGFloat] = (0..<frames).map { _ in CGFloat(prng.nextDouble(in: -14...14)) }
     return DynamicsMotionFixture(frameCount: frames, targets: targets, deltas: deltas)
 }
 
 private func makeFramePacerFixture(for regime: Regime) -> FramePacerFixture {
     switch regime {
-        case .easy: FramePacerFixture(activeFrames: 120, idleFrames: 120)
-        case .hard: FramePacerFixture(activeFrames: 2_400, idleFrames: 2_400)
+    case .easy: FramePacerFixture(activeFrames: 120, idleFrames: 120)
+    case .hard: FramePacerFixture(activeFrames: 2_400, idleFrames: 2_400)
     }
 }
 
@@ -48,11 +44,7 @@ private func makeFramePacerFixture(for regime: Regime) -> FramePacerFixture {
 
 private func measureSecondOrderAndBallistic(_ fixture: DynamicsMotionFixture) -> Digest {
     let dt = 1.0 / 120.0
-    let systems: [SecondOrderDynamicsSystem<Double>] = [
-        SecondOrderDynamicsSystem(parameters: .snappy),
-        SecondOrderDynamicsSystem(parameters: .smooth),
-        SecondOrderDynamicsSystem(parameters: .bouncy),
-    ]
+    let systems: [SecondOrderDynamicsSystem<Double>] = [SecondOrderDynamicsSystem(parameters: .snappy), SecondOrderDynamicsSystem(parameters: .smooth), SecondOrderDynamicsSystem(parameters: .bouncy)]
     let spring = BallisticSpringAnimation(spring: .snappy, initialVelocity: 4.5)
     let rubber = RubberBand.standard
     let momentum = QuarticMomentum(initialVelocity: 1_800)
@@ -113,18 +105,6 @@ private func measureFramePacerAndIdleZeroHz(_ fixture: FramePacerFixture) -> Dig
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    registerRegimes(
-        "Motion/SecondOrderAndBallistic",
-        profile: .cpu,
-        maxIterations: 500,
-        build: makeDynamicsMotionFixture,
-        measure: measureSecondOrderAndBallistic,
-    )
-    registerRegimes(
-        "Motion/FramePacerAndIdle0Hz",
-        profile: .alloc,
-        maxIterations: 500,
-        build: makeFramePacerFixture,
-        measure: measureFramePacerAndIdleZeroHz,
-    )
+    registerRegimes("Motion/SecondOrderAndBallistic", profile: .cpu, maxIterations: 500, build: makeDynamicsMotionFixture, measure: measureSecondOrderAndBallistic)
+    registerRegimes("Motion/FramePacerAndIdle0Hz", profile: .alloc, maxIterations: 500, build: makeFramePacerFixture, measure: measureFramePacerAndIdleZeroHz)
 }

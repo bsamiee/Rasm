@@ -20,31 +20,18 @@ private final class TestEventTapState: Sendable {
         EventTapClient(
             start: { [self] _, _, _ in
                 startedCount.withLock { count in count += 1 }
-                return { @Sendable [self] in
-                    stoppedCount.withLock { count in count += 1 }
-                }
-            },
-            isSecureInputActive: { [self] in
-                secureInput.withLock { value in value }
-            },
-            reenable: { [self] in
-                reenabledCount.withLock { count in count += 1 }
-            },
-        )
+                return { @Sendable [self] in stoppedCount.withLock { count in count += 1 } }
+            }, isSecureInputActive: { [self] in secureInput.withLock { value in value } }, reenable: { [self] in reenabledCount.withLock { count in count += 1 } })
     }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite
-struct EventTapAndDragTests {
-    @Test
-    func tracksModifierHoldDoubleTapMiddleClickAndKeyChordSwallowing() async throws {
+@Suite struct EventTapAndDragTests {
+    @Test func tracksModifierHoldDoubleTapMiddleClickAndKeyChordSwallowing() async throws {
         let double = TestEventTapState()
         let router = EventTapRouter(
-            client: double.makeClient(),
-            policy: EventTapPolicy(triggerModifier: .function, middleClickButtonNumber: 2, doubleTapInterval: .milliseconds(250), dragThreshold: 5),
-        )
+            client: double.makeClient(), policy: EventTapPolicy(triggerModifier: .function, middleClickButtonNumber: 2, doubleTapInterval: .milliseconds(250), dragThreshold: 5))
         try router.start()
         expectNoDifference(router.isRunning, true)
 
@@ -53,9 +40,7 @@ struct EventTapAndDragTests {
         let reader = Task {
             for await event in stream {
                 events.withLock { items in items.append(event) }
-                if events.withLock({ items in items.count }) == 7 {
-                    break
-                }
+                if events.withLock({ items in items.count }) == 7 { break }
             }
         }
         await Task.yield()
@@ -79,39 +64,20 @@ struct EventTapAndDragTests {
         expectNoDifference(
             recorded.map { event -> String in
                 switch event {
-                    case .modifierTrigger(let m): "mod:\(m.phase):\(m.isDoubleTap)"
-                    case .keyChord(let s): "chord:\(s.keyCode)"
-                    case .secureInputChanged(let e): "secure:\(e)"
-                    case .mouseTrigger(let m): "mouse:\(m.phase)"
-                    default: "other"
+                case .modifierTrigger(let m): "mod:\(m.phase):\(m.isDoubleTap)"
+                case .keyChord(let s): "chord:\(s.keyCode)"
+                case .secureInputChanged(let e): "secure:\(e)"
+                case .mouseTrigger(let m): "mouse:\(m.phase)"
+                default: "other"
                 }
-            },
-            [
-                "mod:began:false",
-                "chord:123",
-                "mod:ended:false",
-                "mod:began:true",
-                "secure:true",
-                "mod:cancelled:false",
-                "secure:false",
-            ],
-        )
+            }, ["mod:began:false", "chord:123", "mod:ended:false", "mod:began:true", "secure:true", "mod:cancelled:false", "secure:false"])
         router.stop()
         expectNoDifference(double.stoppedCount.withLock { $0 }, 1)
     }
 
-    @Test
-    func dragMonitorDetectsEdgeSnapZoneHoverAndSeamCrossingGuard() {
-        let primary = EdgeSnapState<UInt32>.DisplayTarget(
-            displayID: 1,
-            bounds: CGRect(x: 0, y: 0, width: 1440, height: 900),
-            usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876),
-        )
-        let secondary = EdgeSnapState<UInt32>.DisplayTarget(
-            displayID: 2,
-            bounds: CGRect(x: 1440, y: 0, width: 1920, height: 1080),
-            usableBounds: CGRect(x: 1440, y: 24, width: 1920, height: 1056),
-        )
+    @Test func dragMonitorDetectsEdgeSnapZoneHoverAndSeamCrossingGuard() {
+        let primary = EdgeSnapState<UInt32>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876))
+        let secondary = EdgeSnapState<UInt32>.DisplayTarget(displayID: 2, bounds: CGRect(x: 1440, y: 0, width: 1920, height: 1080), usableBounds: CGRect(x: 1440, y: 24, width: 1920, height: 1056))
         let zones = ZoneLayout(name: "Columns", kind: .columns(count: 2, spacing: 10), showSpacing: true, spacing: 10)
         let snapshot = DragEnvironmentSnapshot(displays: [primary, secondary], zonesByDisplay: [1: zones], draggingWindowID: 77)
         let monitor = DragMonitor(snapshotProvider: { _ in snapshot })
@@ -136,11 +102,7 @@ struct EventTapAndDragTests {
             reads.withLock { $0 += 1 }
             return DragEnvironmentSnapshot(displays: [primary], draggingWindowID: 77, draggingWindowFrame: frame)
         })
-        let router = EventTapRouter(
-            client: TestEventTapState().makeClient(),
-            policy: EventTapPolicy(triggerModifier: nil),
-            dragMonitor: routedMonitor,
-        )
+        let router = EventTapRouter(client: TestEventTapState().makeClient(), policy: EventTapPolicy(triggerModifier: nil), dragMonitor: routedMonitor)
         expectNoDifference(router.process(TapEventSample(kind: .leftMouseDown, location: CGPoint(x: 101, y: 101), timestamp: .seconds(4))), false)
         expectNoDifference(routedMonitor.latestSamples.peek(), nil)
         expectNoDifference(router.process(TapEventSample(kind: .leftMouseDragged, location: CGPoint(x: 110, y: 112), modifiers: [.shift], timestamp: .milliseconds(4100))), false)
@@ -165,18 +127,10 @@ struct EventTapAndDragTests {
         #expect(!routedMonitor.isDragging)
     }
 
-    @Test
-    func tapRouterEnforcesDisableCascadeBreakerRearmEscapeCancelAndSynthesizedFnFilter() throws {
+    @Test func tapRouterEnforcesDisableCascadeBreakerRearmEscapeCancelAndSynthesizedFnFilter() throws {
         let double = TestEventTapState()
         let router = EventTapRouter(
-            client: double.makeClient(),
-            policy: EventTapPolicy(
-                triggerModifier: .function,
-                escapeCancelsTrigger: true,
-                cascadeDisableLimit: 3,
-                cascadeDisableWindow: .seconds(2),
-            ),
-        )
+            client: double.makeClient(), policy: EventTapPolicy(triggerModifier: .function, escapeCancelsTrigger: true, cascadeDisableLimit: 3, cascadeDisableWindow: .seconds(2)))
         try router.start()
 
         expectNoDifference(router.process(TapEventSample(kind: .flagsChanged, keyCode: 123, modifiers: [.function], timestamp: .milliseconds(10))), false)
@@ -202,69 +156,28 @@ struct EventTapAndDragTests {
         let fn = EventTapPolicy(triggerModifier: .function)
         let syntheticCodes = [Key.Special.f4, .f17, .f18, .f19, .f20].map(\.codes.key) + [0xA0, 0xB0, 0xB1, 0xB2]
         for code in syntheticCodes {
-            let change = state.step(
-                sample: TapEventSample(kind: .flagsChanged, modifierMask: [.function], keyCode: code),
-                policy: fn,
-                secureInputActive: false,
-            )
+            let change = state.step(sample: TapEventSample(kind: .flagsChanged, modifierMask: [.function], keyCode: code), policy: fn, secureInputActive: false)
             #expect(change.events.isEmpty)
             #expect(!state.isTriggered)
         }
-        _ = state.step(
-            sample: TapEventSample(kind: .flagsChanged, modifierMask: [.function], keyCode: Key.Special.globe.codes.key),
-            policy: fn,
-            secureInputActive: false,
-        )
+        _ = state.step(sample: TapEventSample(kind: .flagsChanged, modifierMask: [.function], keyCode: Key.Special.globe.codes.key), policy: fn, secureInputActive: false)
         #expect(state.isTriggered)
-        #expect(
-            state.step(
-                sample: TapEventSample(kind: .flagsChanged, keyCode: Key.Special.f20.codes.key),
-                policy: fn,
-                secureInputActive: false,
-            ).events.isEmpty
-        )
+        #expect(state.step(sample: TapEventSample(kind: .flagsChanged, keyCode: Key.Special.f20.codes.key), policy: fn, secureInputActive: false).events.isEmpty)
         #expect(state.isTriggered)
-        let keyDown = state.step(
-            sample: TapEventSample(kind: .keyDown, modifierMask: [.function], keyCode: Key.Special.left.codes.key),
-            policy: fn,
-            secureInputActive: false,
-        )
+        let keyDown = state.step(sample: TapEventSample(kind: .keyDown, modifierMask: [.function], keyCode: Key.Special.left.codes.key), policy: fn, secureInputActive: false)
         expectNoDifference(keyDown.events.count, 1)
-        let repeated = state.step(
-            sample: TapEventSample(kind: .keyDown, modifierMask: [.function], keyCode: Key.Special.left.codes.key, isAutoRepeat: true),
-            policy: fn,
-            secureInputActive: false,
-        )
+        let repeated = state.step(sample: TapEventSample(kind: .keyDown, modifierMask: [.function], keyCode: Key.Special.left.codes.key, isAutoRepeat: true), policy: fn, secureInputActive: false)
         #expect(repeated.events.isEmpty)
         #expect(repeated.swallow)
-        #expect(
-            state.step(
-                sample: TapEventSample(kind: .keyUp, keyCode: Key.Special.left.codes.key),
-                policy: fn,
-                secureInputActive: false,
-            ).swallow
-        )
+        #expect(state.step(sample: TapEventSample(kind: .keyUp, keyCode: Key.Special.left.codes.key), policy: fn, secureInputActive: false).swallow)
     }
 
-    @Test
-    func dragMonitorSpansMultipleZonesAndComputesDropZonePreview() {
-        let display = EdgeSnapState<UInt32>.DisplayTarget(
-            displayID: 1,
-            bounds: CGRect(x: 0, y: 0, width: 1000, height: 800),
-            usableBounds: CGRect(x: 0, y: 0, width: 1000, height: 800),
-        )
+    @Test func dragMonitorSpansMultipleZonesAndComputesDropZonePreview() {
+        let display = EdgeSnapState<UInt32>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800), usableBounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
         let zones = ZoneLayout(name: "Columns", kind: .columns(count: 2, spacing: 0), showSpacing: false, spacing: 0)
-        let snapshot = DragEnvironmentSnapshot(
-            displays: [display],
-            zonesByDisplay: [1: zones],
-            draggingWindowID: 99,
-            activeWindowFrame: CGRect(x: 0, y: 0, width: 1000, height: 800),
-        )
+        let snapshot = DragEnvironmentSnapshot(displays: [display], zonesByDisplay: [1: zones], draggingWindowID: 99, activeWindowFrame: CGRect(x: 0, y: 0, width: 1000, height: 800))
 
-        let monitor = DragMonitor(
-            snapshotProvider: { _ in snapshot },
-            policy: DragMonitorPolicy(enableEdgeSnap: false, enableZoneSnap: true, enableMultiZoneSpanning: true),
-        )
+        let monitor = DragMonitor(snapshotProvider: { _ in snapshot }, policy: DragMonitorPolicy(enableEdgeSnap: false, enableZoneSnap: true, enableMultiZoneSpanning: true))
         let began = monitor.process(DragSample(phase: .began, cursor: CGPoint(x: 200, y: 400), timestampSeconds: 1.0, environment: snapshot, preferDropZones: true))
         expectNoDifference(began?.zonePreview?.zoneIndices, [0])
         expectNoDifference(began?.dropZone, .split(edge: .minX))

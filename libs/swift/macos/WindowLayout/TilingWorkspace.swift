@@ -30,9 +30,7 @@ public struct ContainerStyle: RawRepresentable, Hashable, Codable, Sendable, Cas
 
     public let kind: Kind
     public let axis: LayoutAxis
-    public var rawValue: String {
-        axis == .horizontal ? kind.rawValue : "v_" + kind.rawValue
-    }
+    public var rawValue: String { axis == .horizontal ? kind.rawValue : "v_" + kind.rawValue }
 
     // --- [INITIALIZATION]
 
@@ -40,19 +38,13 @@ public struct ContainerStyle: RawRepresentable, Hashable, Codable, Sendable, Cas
     public static let accordion = Self(kind: .accordion)
     public static let tabbed = Self(kind: .tabbed)
     public static let stacked = Self(kind: .stacked)
-    public static let allCases = Kind.allCases.flatMap { kind in
-        [Self(kind: kind), Self(kind: kind, axis: .vertical)]
-    }
+    public static let allCases = Kind.allCases.flatMap { kind in [Self(kind: kind), Self(kind: kind, axis: .vertical)] }
 
-    public init(kind: Kind, axis: LayoutAxis = .horizontal) {
-        (self.kind, self.axis) = (kind, axis)
-    }
+    public init(kind: Kind, axis: LayoutAxis = .horizontal) { (self.kind, self.axis) = (kind, axis) }
 
     public init?(rawValue: String) {
         let axis: LayoutAxis = rawValue.hasPrefix("v_") ? .vertical : .horizontal
-        let name =
-            rawValue.hasPrefix("v_") || rawValue.hasPrefix("h_")
-            ? String(rawValue.dropFirst(2)) : rawValue
+        let name = rawValue.hasPrefix("v_") || rawValue.hasPrefix("h_") ? String(rawValue.dropFirst(2)) : rawValue
         guard let kind = Kind(rawValue: name) else { return nil }
         self.init(kind: kind, axis: axis)
     }
@@ -61,9 +53,7 @@ public struct ContainerStyle: RawRepresentable, Hashable, Codable, Sendable, Cas
 public struct TilingPolicy: Hashable, Codable, Sendable {
     public let maxLeafMembers: Int
 
-    public init(maxLeafMembers: Int = 32) {
-        self.maxLeafMembers = max(1, maxLeafMembers)
-    }
+    public init(maxLeafMembers: Int = 32) { self.maxLeafMembers = max(1, maxLeafMembers) }
 
     private enum CodingKeys: String, CodingKey { case maxLeafMembers }
 
@@ -82,19 +72,8 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
     case container(style: ContainerStyle, weights: [Double], children: [Self], activeIndex: Int)
     case leaf(members: [WindowID], mruOrder: [WindowID], activeIndex: Int)
 
-    public static func container(
-        axis: LayoutAxis,
-        style: ContainerStyle,
-        weights: [Double],
-        children: [Self],
-        activeIndex: Int,
-    ) -> Self {
-        .container(
-            style: ContainerStyle(kind: style.kind, axis: axis),
-            weights: weights,
-            children: children,
-            activeIndex: activeIndex,
-        )
+    public static func container(axis: LayoutAxis, style: ContainerStyle, weights: [Double], children: [Self], activeIndex: Int) -> Self {
+        .container(style: ContainerStyle(kind: style.kind, axis: axis), weights: weights, children: children, activeIndex: activeIndex)
     }
 
     // --- [QUERIES]
@@ -102,8 +81,8 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
     public var windowIDs: [WindowID] {
         nodes().flatMap { node -> [WindowID] in
             switch node {
-                case .leaf(let members, _, _): members
-                case .split, .container: []
+            case .leaf(let members, _, _): members
+            case .split, .container: []
             }
         }
     }
@@ -111,8 +90,8 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
     public func contains(_ id: WindowID) -> Bool {
         nodes().contains { node in
             switch node {
-                case .leaf(let members, _, _): members.contains(id)
-                case .split, .container: false
+            case .leaf(let members, _, _): members.contains(id)
+            case .split, .container: false
             }
         }
     }
@@ -124,41 +103,27 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
 
     // --- [NORMALIZATION]
 
-    public func normalized(policy: TilingPolicy = .init()) -> Self? {
-        removing(nil, policy: policy)
-    }
+    public func normalized(policy: TilingPolicy = .init()) -> Self? { removing(nil, policy: policy) }
 
-    public func removing(_ id: WindowID, policy: TilingPolicy = .init()) -> Self? {
-        removing(Optional(id), policy: policy)
-    }
+    public func removing(_ id: WindowID, policy: TilingPolicy = .init()) -> Self? { removing(Optional(id), policy: policy) }
 
     private func removing(_ id: WindowID?, policy: TilingPolicy) -> Self? {
         let normalized: NormalizedNode? = fold { node, children in
             switch node {
-                case .leaf(let members, let mruOrder, let activeIndex):
-                    let retained = Array(members.filter { $0 != id }.uniqued { $0 }.prefix(policy.maxLeafMembers))
-                    let allowed = Set(retained)
-                    let mru = (mruOrder + retained).filter(allowed.contains).uniqued { $0 }
-                    let active = members.isEmpty ? nil : members[min(max(0, activeIndex), members.count - 1)]
-                    let selected = active.flatMap { allowed.contains($0) ? $0 : nil } ?? mru.first
-                    return selected.map { member in
-                        .node(
-                            .leaf(
-                                members: retained,
-                                mruOrder: [member] + mru.filter { $0 != member },
-                                activeIndex: retained.firstIndex(of: member) ?? 0,
-                            )
-                        )
-                    }
-                case .split(let axis, let ratio, _, _):
-                    return switch (children[0], children[1]) {
-                        case (let first?, let second?):
-                            .node(.split(axis: axis, ratio: Self.validRatio(ratio), first: first.materialized(), second: second.materialized()))
-                        case (let only?, nil), (nil, let only?): only
-                        case (nil, nil): nil
-                    }
-                case .container(let style, let weights, _, let activeIndex):
-                    return Self.normalizingContainer(style: style, weights: weights, children: children, activeIndex: activeIndex)
+            case .leaf(let members, let mruOrder, let activeIndex):
+                let retained = Array(members.filter { $0 != id }.uniqued { $0 }.prefix(policy.maxLeafMembers))
+                let allowed = Set(retained)
+                let mru = (mruOrder + retained).filter(allowed.contains).uniqued { $0 }
+                let active = members.isEmpty ? nil : members[min(max(0, activeIndex), members.count - 1)]
+                let selected = active.flatMap { allowed.contains($0) ? $0 : nil } ?? mru.first
+                return selected.map { member in .node(.leaf(members: retained, mruOrder: [member] + mru.filter { $0 != member }, activeIndex: retained.firstIndex(of: member) ?? 0)) }
+            case .split(let axis, let ratio, _, _):
+                return switch (children[0], children[1]) {
+                case (let first?, let second?): .node(.split(axis: axis, ratio: Self.validRatio(ratio), first: first.materialized(), second: second.materialized()))
+                case (let only?, nil), (nil, let only?): only
+                case (nil, nil): nil
+                }
+            case .container(let style, let weights, _, let activeIndex): return Self.normalizingContainer(style: style, weights: weights, children: children, activeIndex: activeIndex)
             }
         }
         return normalized?.materialized()
@@ -173,68 +138,49 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
             let children: [(node: Self, weight: Double)]
             let activeIndex: Int
             switch self {
-                case .node(let node): return node
-                case .tiles(let kind, let members, let active):
-                    (style, children, activeIndex) = (kind, members, active)
+            case .node(let node): return node
+            case .tiles(let kind, let members, let active): (style, children, activeIndex) = (kind, members, active)
             }
-            let initial = children.enumerated().map { index, child in
-                (node: child.node, weight: child.weight, selected: index == activeIndex)
-            }
+            let initial = children.enumerated().map { index, child in (node: child.node, weight: child.weight, selected: index == activeIndex) }
             let members = sequence(state: Array(initial.reversed())) { pending -> (node: TilingNode?, weight: Double, selected: Bool)? in
                 guard let item = pending.popLast() else { return nil }
                 switch item.node {
-                    case .node(let node): return (node, item.weight, item.selected)
-                    case .tiles(_, let nested, let active):
-                        let fractions = TilingNode<WindowID>.fractions(nested.map(\.weight))
-                        pending.append(
-                            contentsOf: zip(nested, fractions).enumerated().reversed().map { index, pair in
-                                (pair.0.node, max(Double.leastNonzeroMagnitude, item.weight * pair.1), item.selected && index == active)
-                            }
-                        )
-                        return (nil, item.weight, false)
+                case .node(let node): return (node, item.weight, item.selected)
+                case .tiles(_, let nested, let active):
+                    let fractions = TilingNode<WindowID>.fractions(nested.map(\.weight))
+                    pending.append(
+                        contentsOf: zip(nested, fractions).enumerated().reversed().map { index, pair in
+                            (pair.0.node, max(Double.leastNonzeroMagnitude, item.weight * pair.1), item.selected && index == active)
+                        })
+                    return (nil, item.weight, false)
                 }
             }.compactMap { item in item.node.map { node in (node: node, weight: item.weight, selected: item.selected) } }
-            return .container(
-                style: style,
-                weights: members.map(\.weight),
-                children: members.map(\.node),
-                activeIndex: members.firstIndex { member in member.selected } ?? 0,
-            )
+            return .container(style: style, weights: members.map(\.weight), children: members.map(\.node), activeIndex: members.firstIndex { member in member.selected } ?? 0)
         }
     }
 
-    private static func normalizingContainer(
-        style: ContainerStyle,
-        weights: [Double],
-        children: [NormalizedNode?],
-        activeIndex: Int,
-    ) -> NormalizedNode? {
+    private static func normalizingContainer(style: ContainerStyle, weights: [Double], children: [NormalizedNode?], activeIndex: Int) -> NormalizedNode? {
         let safeWeights = validWeights(weights, count: children.count)
         let originalActive = min(max(0, activeIndex), max(0, children.count - 1))
-        let groups = children.enumerated().compactMap { index, child -> (index: Int, node: NormalizedNode, weight: Double)? in
-            child.map { (index, $0, safeWeights[index]) }
-        }
+        let groups = children.enumerated().compactMap { index, child -> (index: Int, node: NormalizedNode, weight: Double)? in child.map { (index, $0, safeWeights[index]) } }
         guard let active = groups.indices.min(by: { lhs, rhs in abs(groups[lhs].index - originalActive) < abs(groups[rhs].index - originalActive) }) else { return nil }
         let nodes = groups.map(\.node)
         return switch (style.kind, nodes.count, nodes.first) {
-            case (.tiles, 1, .node(let node)): .node(node)
-            case (.tiles, 1, .tiles(let inner, let nested, let selected)) where inner != style:
-                .tiles(style: inner, children: nested, activeIndex: selected)
-            case (.tiles, _, _):
-                .tiles(
-                    style: style,
-                    children: groups.map { group in
-                        let node: NormalizedNode =
-                            switch group.node {
-                                case .tiles(let inner, _, _) where inner == style: group.node
-                                case .node, .tiles: .node(group.node.materialized())
-                            }
-                        return (node, group.weight)
-                    },
-                    activeIndex: active,
-                )
-            case (.accordion, _, _), (.tabbed, _, _), (.stacked, _, _):
-                .node(.container(style: style, weights: groups.map(\.weight), children: nodes.map { node in node.materialized() }, activeIndex: active))
+        case (.tiles, 1, .node(let node)): .node(node)
+        case (.tiles, 1, .tiles(let inner, let nested, let selected)) where inner != style: .tiles(style: inner, children: nested, activeIndex: selected)
+        case (.tiles, _, _):
+            .tiles(
+                style: style,
+                children: groups.map { group in
+                    let node: NormalizedNode =
+                        switch group.node {
+                        case .tiles(let inner, _, _) where inner == style: group.node
+                        case .node, .tiles: .node(group.node.materialized())
+                        }
+                    return (node, group.weight)
+                }, activeIndex: active)
+        case (.accordion, _, _), (.tabbed, _, _), (.stacked, _, _):
+            .node(.container(style: style, weights: groups.map(\.weight), children: nodes.map { node in node.materialized() }, activeIndex: active))
         }
     }
 
@@ -243,21 +189,12 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
             let weights = children.map(\.weight)
             let next: Self =
                 switch node {
-                    case .leaf: node
-                    case .split(let axis, _, _, _):
-                        .split(
-                            axis: axis,
-                            ratio: Self.fractions(weights.map { weight in axis == .horizontal ? weight.horizontal : weight.vertical })[0],
-                            first: children[0].node,
-                            second: children[1].node,
-                        )
-                    case .container(let style, _, _, let activeIndex):
-                        .container(
-                            style: style,
-                            weights: weights.map { weight in style.axis == .horizontal ? weight.horizontal : weight.vertical },
-                            children: children.map(\.node),
-                            activeIndex: activeIndex,
-                        )
+                case .leaf: node
+                case .split(let axis, _, _, _):
+                    .split(axis: axis, ratio: Self.fractions(weights.map { weight in axis == .horizontal ? weight.horizontal : weight.vertical })[0], first: children[0].node, second: children[1].node)
+                case .container(let style, _, _, let activeIndex):
+                    .container(
+                        style: style, weights: weights.map { weight in style.axis == .horizontal ? weight.horizontal : weight.vertical }, children: children.map(\.node), activeIndex: activeIndex)
                 }
             return (next, node.axisWeights(weights))
         }
@@ -267,15 +204,15 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
     private func axisWeights(_ weights: [(horizontal: Double, vertical: Double)]) -> (horizontal: Double, vertical: Double) {
         let axis: LayoutAxis
         switch self {
-            case .leaf(let members, _, _): return members.isEmpty ? (0, 0) : (1, 1)
-            case .split(let direction, _, _, _): axis = direction
-            case .container(let style, _, _, _) where style.kind == .tiles: axis = style.axis
-            case .container: return weights.isEmpty ? (0, 0) : (1, 1)
+        case .leaf(let members, _, _): return members.isEmpty ? (0, 0) : (1, 1)
+        case .split(let direction, _, _, _): axis = direction
+        case .container(let style, _, _, _) where style.kind == .tiles: axis = style.axis
+        case .container: return weights.isEmpty ? (0, 0) : (1, 1)
         }
         return weights.reduce((horizontal: 0.0, vertical: 0.0)) { total, next in
             switch axis {
-                case .horizontal: (total.horizontal + next.horizontal, max(total.vertical, next.vertical))
-                case .vertical: (max(total.horizontal, next.horizontal), total.vertical + next.vertical)
+            case .horizontal: (total.horizontal + next.horizontal, max(total.vertical, next.vertical))
+            case .vertical: (max(total.horizontal, next.horizontal), total.vertical + next.vertical)
             }
         }
     }
@@ -292,19 +229,14 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         }
         let pairs = placements.lazy.filter { item in item.rect.width > 0 && item.rect.height > 0 }.flatMap { item -> [(WindowID, CGRect)] in
             switch item.node {
-                case .leaf(let members, _, _): members.map { ($0, item.rect) }
-                case .split, .container: []
+            case .leaf(let members, _, _): members.map { ($0, item.rect) }
+            case .split, .container: []
             }
         }
         return Dictionary(pairs) { _, rhs in rhs }
     }
 
-    public func splitBoundaryHit(
-        at point: CGPoint,
-        in bounds: CGRect,
-        gap: Double = 0,
-        path: [Int] = [],
-    ) -> (path: [Int], axis: LayoutAxis, position: Double)? {
+    public func splitBoundaryHit(at point: CGPoint, in bounds: CGRect, gap: Double = 0, path: [Int] = []) -> (path: [Int], axis: LayoutAxis, position: Double)? {
         let visits = sequence(state: [(node: self, rect: bounds, path: path)]) { pending in
             pending.popLast().map { item in
                 let areas = item.node.childBounds(in: item.rect, gap: gap, accordionOffset: 24)
@@ -320,21 +252,16 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
             let axis: LayoutAxis
             let paths: [[Int]]
             switch item.node {
-                case .split(let splitAxis, _, _, _):
-                    (axis, paths) = (splitAxis, [item.path])
-                case .container(let style, _, _, _) where style.kind == .tiles:
-                    (axis, paths) = (style.axis, areas.dropLast().indices.map { item.path + [~$0] })
-                case .leaf, .container: return nil
+            case .split(let splitAxis, _, _, _): (axis, paths) = (splitAxis, [item.path])
+            case .container(let style, _, _, _) where style.kind == .tiles: (axis, paths) = (style.axis, areas.dropLast().indices.map { item.path + [~$0] })
+            case .leaf, .container: return nil
             }
             let tolerance = min(12, min(item.rect.width, item.rect.height) / 10)
             let coordinate = axis == .horizontal ? point.x : point.y
-            let positions = zip(areas, areas.dropFirst()).map { first, second in
-                axis == .horizontal ? (first.maxX + second.minX) / 2 : (first.maxY + second.minY) / 2
+            let positions = zip(areas, areas.dropFirst()).map { first, second in axis == .horizontal ? (first.maxX + second.minX) / 2 : (first.maxY + second.minY) / 2 }
+            return zip(paths, positions).filter { entry in abs(coordinate - entry.1) <= tolerance }.min { lhs, rhs in abs(coordinate - lhs.1) < abs(coordinate - rhs.1) }.map { path, position in
+                (path, axis, position)
             }
-            return zip(paths, positions)
-                .filter { entry in abs(coordinate - entry.1) <= tolerance }
-                .min { lhs, rhs in abs(coordinate - lhs.1) < abs(coordinate - rhs.1) }
-                .map { path, position in (path, axis, position) }
         }.first { _ in true }
     }
 
@@ -343,13 +270,13 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         let weights: [Double]
         let active: Int
         switch self {
-            case .leaf: return []
-            case .split(let axis, let ratio, _, _):
-                let ratio = Self.validRatio(ratio)
-                (style, weights, active) = (ContainerStyle(kind: .tiles, axis: axis), [ratio, 1 - ratio], 0)
-            case .container(let kind, let values, let children, let activeIndex):
-                guard !children.isEmpty else { return [] }
-                (style, weights, active) = (kind, Self.validWeights(values, count: children.count), min(max(0, activeIndex), children.count - 1))
+        case .leaf: return []
+        case .split(let axis, let ratio, _, _):
+            let ratio = Self.validRatio(ratio)
+            (style, weights, active) = (ContainerStyle(kind: .tiles, axis: axis), [ratio, 1 - ratio], 0)
+        case .container(let kind, let values, let children, let activeIndex):
+            guard !children.isEmpty else { return [] }
+            (style, weights, active) = (kind, Self.validWeights(values, count: children.count), min(max(0, activeIndex), children.count - 1))
         }
         let length = style.axis == .horizontal ? bounds.width : bounds.height
         let origin = style.axis == .horizontal ? bounds.minX : bounds.minY
@@ -357,25 +284,20 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         let spacing = style.kind == .tiles ? min(max(0, gap), length / Double(max(1, count - 1))) : 0
         let spans: [Double] =
             switch style.kind {
-                case .tiles:
-                    {
-                        let available = max(0, length - spacing * Double(count - 1))
-                        let leading = Self.fractions(weights).dropLast().map { $0 * available }
-                        return leading + [max(0, available - leading.reduce(0, +))]
-                    }()
-                case .accordion:
-                    Self.accordionSpans(length: length, count: count, active: active, offset: accordionOffset)
-                case .tabbed, .stacked:
-                    Array(repeating: length, count: count)
+            case .tiles:
+                {
+                    let available = max(0, length - spacing * Double(count - 1))
+                    let leading = Self.fractions(weights).dropLast().map { $0 * available }
+                    return leading + [max(0, available - leading.reduce(0, +))]
+                }()
+            case .accordion: Self.accordionSpans(length: length, count: count, active: active, offset: accordionOffset)
+            case .tabbed, .stacked: Array(repeating: length, count: count)
             }
-        let origins =
-            style.kind == .tabbed || style.kind == .stacked
-            ? Array(repeating: origin, count: count)
-            : DisplayFrame.cumulativeOffsets(for: spans, start: origin, gap: spacing)
+        let origins = style.kind == .tabbed || style.kind == .stacked ? Array(repeating: origin, count: count) : DisplayFrame.cumulativeOffsets(for: spans, start: origin, gap: spacing)
         return zip(origins, spans).map { start, span in
             switch style.axis {
-                case .horizontal: CGRect(x: start, y: bounds.minY, width: span, height: bounds.height)
-                case .vertical: CGRect(x: bounds.minX, y: start, width: bounds.width, height: span)
+            case .horizontal: CGRect(x: start, y: bounds.minY, width: span, height: bounds.height)
+            case .vertical: CGRect(x: bounds.minX, y: start, width: bounds.width, height: span)
             }
         }
     }
@@ -387,27 +309,22 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
 
     // --- [EDITS]
 
-    public func inserting(
-        _ id: WindowID,
-        beside target: WindowID? = nil,
-        axis: LayoutAxis = .horizontal,
-        ratio: Double = 0.5,
-    ) -> Self {
+    public func inserting(_ id: WindowID, beside target: WindowID? = nil, axis: LayoutAxis = .horizontal, ratio: Double = 0.5) -> Self {
         guard !contains(id) else { return self }
         let incoming = Self.single(id)
         let clamped = min(max(0.05, Self.validRatio(ratio)), 0.95)
         let divide: (Self) -> Self? = { leaf in .split(axis: axis, ratio: clamped, first: leaf, second: incoming) }
         return switch (target.flatMap { editingMember($0, divide) }, self) {
-            case (let edited?, _): edited
-            case (nil, .container(let style, let weights, let children, _)):
-                .container(style: style, weights: Self.validWeights(weights, count: children.count) + [1], children: children + [incoming], activeIndex: children.count)
-            case (nil, .split), (nil, .leaf):
-                nodes().lazy.compactMap { node -> WindowID? in
-                    switch node {
-                        case .leaf(let members, _, _): members.first
-                        case .split, .container: nil
-                    }
-                }.first { _ in true }.flatMap { editingMember($0, divide) } ?? incoming
+        case (let edited?, _): edited
+        case (nil, .container(let style, let weights, let children, _)):
+            .container(style: style, weights: Self.validWeights(weights, count: children.count) + [1], children: children + [incoming], activeIndex: children.count)
+        case (nil, .split), (nil, .leaf):
+            nodes().lazy.compactMap { node -> WindowID? in
+                switch node {
+                case .leaf(let members, _, _): members.first
+                case .split, .container: nil
+                }
+            }.first { _ in true }.flatMap { editingMember($0, divide) } ?? incoming
         }
     }
 
@@ -415,17 +332,15 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         guard first != second, contains(first), contains(second) else { return self }
         func replace(_ id: WindowID) -> WindowID {
             switch id {
-                case first: second
-                case second: first
-                default: id
+            case first: second
+            case second: first
+            default: id
             }
         }
         return fold { node, children in
             switch node {
-                case .leaf(let members, let order, let index):
-                    .leaf(members: members.map(replace), mruOrder: order.map(replace), activeIndex: index)
-                case .split, .container:
-                    node.replacingChildren(children)
+            case .leaf(let members, let order, let index): .leaf(members: members.map(replace), mruOrder: order.map(replace), activeIndex: index)
+            case .split, .container: node.replacingChildren(children)
             }
         }
     }
@@ -442,17 +357,12 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         let node = steps.last?.node ?? self
         let updated: Self =
             switch (node, containerBoundary ? path.last : nil) {
-                case (.split(let axis, _, let first, let second), nil):
-                    .split(axis: axis, ratio: clamped, first: first, second: second)
-                case (.container(let style, let weights, let children, let active), let boundary?)
-                where
-                    style.kind == .tiles && children.indices.dropLast().contains(~boundary):
-                    Self.resizingContainer(style: style, weights: weights, children: children, active: active, boundary: ~boundary, ratio: clamped)
-                case (.split, _), (.container, _), (.leaf, _): node
+            case (.split(let axis, _, let first, let second), nil): .split(axis: axis, ratio: clamped, first: first, second: second)
+            case (.container(let style, let weights, let children, let active), let boundary?) where style.kind == .tiles && children.indices.dropLast().contains(~boundary):
+                Self.resizingContainer(style: style, weights: weights, children: children, active: active, boundary: ~boundary, ratio: clamped)
+            case (.split, _), (.container, _), (.leaf, _): node
             }
-        return zip([self] + steps.dropLast().map(\.node), steps).reversed().reduce(updated) { child, entry in
-            entry.0.replacingChild(at: entry.1.index, with: child)
-        }
+        return zip([self] + steps.dropLast().map(\.node), steps).reversed().reduce(updated) { child, entry in entry.0.replacingChild(at: entry.1.index, with: child) }
     }
 
     private static func resizingContainer(style: ContainerStyle, weights: [Double], children: [Self], active: Int, boundary: Int, ratio: Double) -> Self {
@@ -460,9 +370,9 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         let combined = safe[boundary] + safe[boundary + 1]
         let next = safe.enumerated().map { index, weight in
             switch index {
-                case boundary: combined * ratio
-                case boundary + 1: combined * (1 - ratio)
-                default: weight
+            case boundary: combined * ratio
+            case boundary + 1: combined * (1 - ratio)
+            default: weight
             }
         }
         return .container(style: style, weights: next, children: children, activeIndex: active)
@@ -470,15 +380,13 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
 
     // --- [TRAVERSAL]
 
-    fileprivate static func single(_ id: WindowID) -> Self {
-        .leaf(members: [id], mruOrder: [id], activeIndex: 0)
-    }
+    fileprivate static func single(_ id: WindowID) -> Self { .leaf(members: [id], mruOrder: [id], activeIndex: 0) }
 
     fileprivate func leaf(containing id: WindowID) -> Self? {
         nodes().first { node in
             switch node {
-                case .leaf(let members, _, _): members.contains(id)
-                case .split, .container: false
+            case .leaf(let members, _, _): members.contains(id)
+            case .split, .container: false
             }
         }
     }
@@ -486,44 +394,36 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
     fileprivate func editingMember(_ id: WindowID, _ edit: (Self) -> Self?) -> Self? {
         fold { node, edited -> Self? in
             switch node {
-                case .leaf(let members, _, _) where members.contains(id): edit(node)
-                case .leaf: nil
-                case .split, .container:
-                    edited.firstIndex { $0 != nil }.flatMap { index in
-                        edited[index].map { node.activatingChild(at: index, replacingWith: $0, containing: id) }
-                    }
+            case .leaf(let members, _, _) where members.contains(id): edit(node)
+            case .leaf: nil
+            case .split, .container: edited.firstIndex { $0 != nil }.flatMap { index in edited[index].map { node.activatingChild(at: index, replacingWith: $0, containing: id) } }
             }
         }
     }
 
     private var children: [Self] {
         switch self {
-            case .split(_, _, let first, let second): [first, second]
-            case .container(_, _, let children, _): children
-            case .leaf: []
+        case .split(_, _, let first, let second): [first, second]
+        case .container(_, _, let children, _): children
+        case .leaf: []
         }
     }
 
     private func replacingChildren(_ children: [Self]) -> Self {
         switch self {
-            case .split(let axis, let ratio, _, _):
-                .split(axis: axis, ratio: ratio, first: children[0], second: children[1])
-            case .container(let style, let weights, _, let activeIndex):
-                .container(style: style, weights: weights, children: children, activeIndex: activeIndex)
-            case .leaf: self
+        case .split(let axis, let ratio, _, _): .split(axis: axis, ratio: ratio, first: children[0], second: children[1])
+        case .container(let style, let weights, _, let activeIndex): .container(style: style, weights: weights, children: children, activeIndex: activeIndex)
+        case .leaf: self
         }
     }
 
     private func activatingChild(at index: Int, replacingWith replacement: Self, containing target: WindowID) -> Self {
-        guard case .container(let style, let weights, let children, _) = self else {
-            return replacingChild(at: index, with: replacement)
-        }
+        guard case .container(let style, let weights, let children, _) = self else { return replacingChild(at: index, with: replacement) }
         let updated = children.enumerated().map { entry in entry.offset == index ? replacement : entry.element }
         let safe = Self.validWeights(weights, count: children.count)
-        guard style.kind == .tiles, case .leaf = children[index],
-            case .split(let axis, let ratio, let first, let second) = replacement,
-            axis == style.axis
-        else { return .container(style: style, weights: safe, children: updated, activeIndex: index) }
+        guard style.kind == .tiles, case .leaf = children[index], case .split(let axis, let ratio, let first, let second) = replacement, axis == style.axis else {
+            return .container(style: style, weights: safe, children: updated, activeIndex: index)
+        }
 
         let weight = safe[index]
         let apportioned = [max(Double.leastNonzeroMagnitude, weight * ratio), max(Double.leastNonzeroMagnitude, weight * (1 - ratio))]
@@ -533,9 +433,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         return .container(style: style, weights: nextWeights, children: nextChildren, activeIndex: active)
     }
 
-    private func replacingChild(at index: Int, with replacement: Self) -> Self {
-        replacingChildren(children.enumerated().map { entry in entry.offset == index ? replacement : entry.element })
-    }
+    private func replacingChild(at index: Int, with replacement: Self) -> Self { replacingChildren(children.enumerated().map { entry in entry.offset == index ? replacement : entry.element }) }
 
     private func nodes() -> some Sequence<Self> {
         sequence(state: [self]) { pending in
@@ -564,9 +462,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
         }[0]
     }
 
-    private static func validRatio(_ ratio: Double) -> Double {
-        ratio.isFinite ? (ratio > 0 && ratio < 1 ? ratio : min(max(0.05, ratio), 0.95)) : 0.5
-    }
+    private static func validRatio(_ ratio: Double) -> Double { ratio.isFinite ? (ratio > 0 && ratio < 1 ? ratio : min(max(0.05, ratio), 0.95)) : 0.5 }
 
     private static func validWeights(_ weights: [Double], count: Int) -> [Double] {
         weights.count == count ? weights.map { weight in weight.isFinite && weight > 0 ? weight : 1 } : Array(repeating: 1, count: count)
@@ -598,33 +494,17 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     // --- [INITIALIZATION]
 
     public init(
-        root: TilingNode<WindowID>? = nil,
-        floating: Set<WindowID> = [],
-        fullscreen: Set<WindowID> = [],
-        minimized: Set<WindowID> = [],
-        hidden: Set<WindowID> = [],
-        frozenFocus: WindowID? = nil,
-        policy: TilingPolicy = .init(),
+        root: TilingNode<WindowID>? = nil, floating: Set<WindowID> = [], fullscreen: Set<WindowID> = [], minimized: Set<WindowID> = [], hidden: Set<WindowID> = [], frozenFocus: WindowID? = nil,
+        policy: TilingPolicy = .init()
     ) {
         let overrides: [(Set<WindowID>, WindowTreeState)] = [(floating, .floating), (hidden, .hidden), (minimized, .minimized), (fullscreen, .fullscreen)]
-        self.init(
-            root: root,
-            states: Dictionary(overrides.flatMap { ids, state in ids.map { ($0, state) } }) { _, next in next },
-            frozenFocus: frozenFocus,
-            policy: policy,
-        )
+        self.init(root: root, states: Dictionary(overrides.flatMap { ids, state in ids.map { ($0, state) } }) { _, next in next }, frozenFocus: frozenFocus, policy: policy)
     }
 
-    public init(
-        root: TilingNode<WindowID>?,
-        states: [WindowID: WindowTreeState],
-        frozenFocus: WindowID? = nil,
-        policy: TilingPolicy = .init(),
-    ) {
+    public init(root: TilingNode<WindowID>?, states: [WindowID: WindowTreeState], frozenFocus: WindowID? = nil, policy: TilingPolicy = .init()) {
         let normalized = root?.normalized(policy: policy)
         self.root = normalized
-        self.states = Dictionary((normalized?.windowIDs ?? []).map { ($0, WindowTreeState.tiled) }) { _, next in next }
-            .merging(states.filter { entry in entry.value != .tiled }) { _, next in next }
+        self.states = Dictionary((normalized?.windowIDs ?? []).map { ($0, WindowTreeState.tiled) }) { _, next in next }.merging(states.filter { entry in entry.value != .tiled }) { _, next in next }
         self.frozenFocus = frozenFocus
         self.policy = policy
     }
@@ -632,9 +512,7 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     // --- [GEOMETRY]
 
     public static func smartSplitAxis(for rect: CGRect, cursor: CGPoint? = nil) -> LayoutAxis {
-        guard let cursor, rect.contains(cursor) else {
-            return rect.width >= rect.height ? .horizontal : .vertical
-        }
+        guard let cursor, rect.contains(cursor) else { return rect.width >= rect.height ? .horizontal : .vertical }
         let dx = abs(cursor.x - rect.midX) / max(1, rect.width)
         let dy = abs(cursor.y - rect.midY) / max(1, rect.height)
         return dx >= dy ? .horizontal : .vertical
@@ -645,11 +523,11 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         let nx = (point.x - rect.minX) / rect.width
         let ny = (point.y - rect.minY) / rect.height
         return switch ((0.25...0.75).contains(nx) && (0.25...0.75).contains(ny), ny < nx, ny < (1 - nx)) {
-            case (true, _, _): prefersStackCenter ? .centerStack : .centerSwap
-            case (false, true, true): .split(edge: .minY)
-            case (false, true, false): .split(edge: .maxX)
-            case (false, false, false): .split(edge: .maxY)
-            case (false, false, true): .split(edge: .minX)
+        case (true, _, _): prefersStackCenter ? .centerStack : .centerSwap
+        case (false, true, true): .split(edge: .minY)
+        case (false, true, false): .split(edge: .maxX)
+        case (false, false, false): .split(edge: .maxY)
+        case (false, false, true): .split(edge: .minX)
         }
     }
 
@@ -661,17 +539,14 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
             guard candidateID != id, let rect = frames[candidateID] else { return nil }
             let inDirection =
                 switch direction {
-                    case .left: rect.midX < origin.midX - 0.5
-                    case .right: rect.midX > origin.midX + 0.5
-                    case .up: rect.midY < origin.midY - 0.5
-                    case .down: rect.midY > origin.midY + 0.5
+                case .left: rect.midX < origin.midX - 0.5
+                case .right: rect.midX > origin.midX + 0.5
+                case .up: rect.midY < origin.midY - 0.5
+                case .down: rect.midY > origin.midY + 0.5
                 }
             return inDirection ? (candidateID, rect) : nil
         }
-        return candidates.min { lhs, rhs in
-            hypot(lhs.rect.midX - origin.midX, lhs.rect.midY - origin.midY) + 1e-6
-                < hypot(rhs.rect.midX - origin.midX, rhs.rect.midY - origin.midY)
-        }?.id
+        return candidates.min { lhs, rhs in hypot(lhs.rect.midX - origin.midX, lhs.rect.midY - origin.midY) + 1e-6 < hypot(rhs.rect.midX - origin.midX, rhs.rect.midY - origin.midY) }?.id
     }
 
     // --- [TRANSITIONS]
@@ -691,17 +566,10 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     }
 
     public func removing(_ id: WindowID) -> Self {
-        Self(
-            root: root?.removing(id, policy: policy),
-            states: states.filter { entry in entry.key != id },
-            frozenFocus: frozenFocus == id ? nil : frozenFocus,
-            policy: policy,
-        )
+        Self(root: root?.removing(id, policy: policy), states: states.filter { entry in entry.key != id }, frozenFocus: frozenFocus == id ? nil : frozenFocus, policy: policy)
     }
 
-    public func swapping(_ first: WindowID, with second: WindowID) -> Self {
-        replacingRoot(root?.swapping(first, with: second))
-    }
+    public func swapping(_ first: WindowID, with second: WindowID) -> Self { replacingRoot(root?.swapping(first, with: second)) }
 
     public func moving(_ id: WindowID, direction: DisplayDirection, in bounds: CGRect, gap: Double = 0) -> Self {
         neighbor(of: id, direction: direction, in: bounds, gap: gap).map { swapping(id, with: $0) } ?? self
@@ -710,11 +578,7 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     public func promoting(_ id: WindowID) -> Self {
         guard let root, root.contains(id) else { return self }
         let leaf = TilingNode<WindowID>.single(id)
-        return replacingRoot(
-            root.removing(id, policy: policy).map { remaining in
-                .split(axis: .horizontal, ratio: 0.5, first: leaf, second: remaining)
-            } ?? leaf
-        )
+        return replacingRoot(root.removing(id, policy: policy).map { remaining in .split(axis: .horizontal, ratio: 0.5, first: leaf, second: remaining) } ?? leaf)
     }
 
     public func flattening(style: ContainerStyle = .tiles) -> Self {
@@ -723,16 +587,13 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
         return replacingRoot(.container(style: style, weights: children.map { _ in 1 }, children: children, activeIndex: 0))
     }
 
-    public func updatingSplitRatio(at path: [Int], ratio: Double) -> Self {
-        replacingRoot(root?.updatingSplitRatio(at: path, ratio: ratio))
-    }
+    public func updatingSplitRatio(at path: [Int], ratio: Double) -> Self { replacingRoot(root?.updatingSplitRatio(at: path, ratio: ratio)) }
 
     public func settingContainerStyle(_ style: ContainerStyle) -> Self {
         guard let root else { return self }
         return switch root {
-            case .container(_, let weights, let children, let activeIndex):
-                replacingRoot(.container(style: style, weights: weights, children: children, activeIndex: activeIndex))
-            case .split, .leaf: flattening(style: style)
+        case .container(_, let weights, let children, let activeIndex): replacingRoot(.container(style: style, weights: weights, children: children, activeIndex: activeIndex))
+        case .split, .leaf: flattening(style: style)
         }
     }
 
@@ -745,8 +606,7 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
                 { leaf in
                     guard case .leaf(let members, let order, _) = leaf, let index = members.firstIndex(of: id) else { return nil }
                     return .leaf(members: members, mruOrder: [id] + order.filter { $0 != id }, activeIndex: index)
-                },
-            )
+                })
         else { return self }
         return replacingRoot(edited)
     }
@@ -758,48 +618,36 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
     }
 
     public func stacking(_ id: WindowID, onto target: WindowID) -> Self {
-        guard id != target, let root,
-            case .leaf(let members, _, _)? = root.leaf(containing: target),
-            !members.contains(id), members.count < policy.maxLeafMembers,
+        guard id != target, let root, case .leaf(let members, _, _)? = root.leaf(containing: target), !members.contains(id), members.count < policy.maxLeafMembers,
             let remainder = root.removing(id, policy: policy),
             let edited = remainder.editingMember(
                 target,
                 { leaf in
                     guard case .leaf(let members, let order, _) = leaf else { return nil }
                     return .leaf(members: members + [id], mruOrder: [id] + order, activeIndex: members.count)
-                },
-            )
+                })
         else { return self }
         return replacingRoot(edited, tiling: id)
     }
 
     public func unstacking(_ id: WindowID, axis: LayoutAxis = .horizontal) -> Self {
-        guard case .leaf(let members, _, _)? = root?.leaf(containing: id),
-            let target = members.first(where: { $0 != id })
-        else { return self }
+        guard case .leaf(let members, _, _)? = root?.leaf(containing: id), let target = members.first(where: { $0 != id }) else { return self }
         return insertingSplit(id, beside: target, axis: axis)
     }
 
     public func insertingSplit(_ id: WindowID, beside target: WindowID, axis: LayoutAxis, beforeTarget: Bool = false) -> Self {
         guard id != target, let remainder = root?.removing(id, policy: policy),
             let edited = remainder.editingMember(
-                target,
-                { leaf in
-                    beforeTarget
-                        ? .split(axis: axis, ratio: 0.5, first: .single(id), second: leaf)
-                        : .split(axis: axis, ratio: 0.5, first: leaf, second: .single(id))
-                },
-            )
+                target, { leaf in beforeTarget ? .split(axis: axis, ratio: 0.5, first: .single(id), second: leaf) : .split(axis: axis, ratio: 0.5, first: leaf, second: .single(id)) })
         else { return self }
         return replacingRoot(edited, tiling: id)
     }
 
     public func applyingDrop(_ drop: DropZone, dragged id: WindowID, onto target: WindowID) -> Self {
         switch drop {
-            case .centerSwap: swapping(id, with: target)
-            case .centerStack: stacking(id, onto: target)
-            case .split(let edge):
-                insertingSplit(id, beside: target, axis: edge.axis, beforeTarget: edge == .minX || edge == .minY)
+        case .centerSwap: swapping(id, with: target)
+        case .centerStack: stacking(id, onto: target)
+        case .split(let edge): insertingSplit(id, beside: target, axis: edge.axis, beforeTarget: edge == .minX || edge == .minY)
         }
     }
 
@@ -814,10 +662,7 @@ extension TilingWorkspace: Codable where WindowID: Codable {
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
-            root: try fields.decodeIfPresent(TilingNode<WindowID>.self, forKey: .root),
-            states: try fields.decode([WindowID: WindowTreeState].self, forKey: .states),
-            frozenFocus: try fields.decodeIfPresent(WindowID.self, forKey: .frozenFocus),
-            policy: try fields.decode(TilingPolicy.self, forKey: .policy),
-        )
+            root: try fields.decodeIfPresent(TilingNode<WindowID>.self, forKey: .root), states: try fields.decode([WindowID: WindowTreeState].self, forKey: .states),
+            frozenFocus: try fields.decodeIfPresent(WindowID.self, forKey: .frozenFocus), policy: try fields.decode(TilingPolicy.self, forKey: .policy))
     }
 }

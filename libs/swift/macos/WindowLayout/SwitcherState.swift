@@ -58,16 +58,8 @@ public struct SwitcherFilter: Hashable, Codable, Sendable {
     // --- [INITIALIZATION]
 
     public init(
-        activeAppOnly: Bool = false,
-        activeSpaceOnly: Bool = false,
-        activeDisplayOnly: Bool = false,
-        includeMinimized: Bool = true,
-        includeHidden: Bool = true,
-        includeFullscreen: Bool = true,
-        includeWindowlessApps: Bool = false,
-        groupByApp: Bool = false,
-        groupTabs: Bool = false,
-        excludedBundleIDs: Set<String> = [],
+        activeAppOnly: Bool = false, activeSpaceOnly: Bool = false, activeDisplayOnly: Bool = false, includeMinimized: Bool = true, includeHidden: Bool = true, includeFullscreen: Bool = true,
+        includeWindowlessApps: Bool = false, groupByApp: Bool = false, groupTabs: Bool = false, excludedBundleIDs: Set<String> = []
     ) {
         self.activeAppOnly = activeAppOnly
         self.activeSpaceOnly = activeSpaceOnly
@@ -112,19 +104,8 @@ public struct SwitcherCandidate<WindowID: Hashable & Sendable>: Hashable, Sendab
     public let isWindowless: Bool
 
     public init(
-        id: WindowID,
-        appBundleID: String,
-        appName: String,
-        title: String,
-        tabGroupID: String? = nil,
-        spaceID: UInt64 = 0,
-        displayID: UInt32 = 0,
-        mruRank: Int = 0,
-        creationRank: Int = 0,
-        isMinimized: Bool = false,
-        isHidden: Bool = false,
-        isFullscreen: Bool = false,
-        isWindowless: Bool = false,
+        id: WindowID, appBundleID: String, appName: String, title: String, tabGroupID: String? = nil, spaceID: UInt64 = 0, displayID: UInt32 = 0, mruRank: Int = 0, creationRank: Int = 0,
+        isMinimized: Bool = false, isHidden: Bool = false, isFullscreen: Bool = false, isWindowless: Bool = false
     ) {
         self.id = id
         self.appBundleID = appBundleID
@@ -155,48 +136,31 @@ public struct SwitcherState<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     // --- [QUERIES]
 
-    public var selectedCandidate: SwitcherCandidate<WindowID>? {
-        items.indices.contains(selectedIndex) ? items[selectedIndex] : nil
-    }
+    public var selectedCandidate: SwitcherCandidate<WindowID>? { items.indices.contains(selectedIndex) ? items[selectedIndex] : nil }
 
     // --- [OPERATIONS]
 
     public static func resolve(
-        profile: SwitcherProfile,
-        candidates: [SwitcherCandidate<WindowID>],
-        activeAppBundleID: String? = nil,
-        activeSpaceID: UInt64? = nil,
-        activeDisplayID: UInt32? = nil,
-        query: String = "",
-        selectedID: WindowID? = nil,
+        profile: SwitcherProfile, candidates: [SwitcherCandidate<WindowID>], activeAppBundleID: String? = nil, activeSpaceID: UInt64? = nil, activeDisplayID: UInt32? = nil, query: String = "",
+        selectedID: WindowID? = nil
     ) -> Self {
-        let rule: Rule<SwitcherCandidate<WindowID>> = profile.filter.rule(
-            activeAppBundleID: activeAppBundleID,
-            activeSpaceID: activeSpaceID,
-            activeDisplayID: activeDisplayID,
-        )
+        let rule: Rule<SwitcherCandidate<WindowID>> = profile.filter.rule(activeAppBundleID: activeAppBundleID, activeSpaceID: activeSpaceID, activeDisplayID: activeDisplayID)
         let filtered = candidates.filter(rule.test)
 
         let ordered: [SwitcherCandidate<WindowID>] =
             switch profile.order {
-                case .recentlyUsed:
-                    filtered.sorted { lhs, rhs in lhs.mruRank < rhs.mruRank }
-                case .spaceOrder:
-                    filtered.sorted { lhs, rhs in (lhs.spaceID, lhs.mruRank) < (rhs.spaceID, rhs.mruRank) }
-                case .alphabetical:
-                    filtered.sorted { lhs, rhs in
-                        let appOrder = lhs.appName.localizedCaseInsensitiveCompare(rhs.appName)
-                        return appOrder == .orderedSame ? lhs.title < rhs.title : appOrder == .orderedAscending
-                    }
-                case .creationOrder:
-                    filtered.sorted { lhs, rhs in lhs.creationRank < rhs.creationRank }
+            case .recentlyUsed: filtered.sorted { lhs, rhs in lhs.mruRank < rhs.mruRank }
+            case .spaceOrder: filtered.sorted { lhs, rhs in (lhs.spaceID, lhs.mruRank) < (rhs.spaceID, rhs.mruRank) }
+            case .alphabetical:
+                filtered.sorted { lhs, rhs in
+                    let appOrder = lhs.appName.localizedCaseInsensitiveCompare(rhs.appName)
+                    return appOrder == .orderedSame ? lhs.title < rhs.title : appOrder == .orderedAscending
+                }
+            case .creationOrder: filtered.sorted { lhs, rhs in lhs.creationRank < rhs.creationRank }
             }
 
         let matcher = SearchMatcher(query)
-        let ranked =
-            matcher.isEmpty
-            ? ordered
-            : matcher.ranked(ordered) { item in (title: item.title, keywords: [item.appName, item.appBundleID], subtitle: item.appName) }
+        let ranked = matcher.isEmpty ? ordered : matcher.ranked(ordered) { item in (title: item.title, keywords: [item.appName, item.appBundleID], subtitle: item.appName) }
 
         let key: (SwitcherCandidate<WindowID>) -> TabGroupKey<WindowID> = { profile.filter.groupKey(for: $0) }
         let groupSizes = Dictionary(grouping: filtered, by: key).mapValues(\.count)
@@ -213,44 +177,36 @@ public struct SwitcherState<WindowID: Hashable & Sendable>: Hashable, Sendable {
         let cols = min(count, max(1, columns))
         let nextIndex: Int =
             switch step {
-                case .next, .right: (selectedIndex + 1) % count
-                case .previous, .left: (selectedIndex - 1 + count) % count
-                case .down: min(count - 1, selectedIndex + cols)
-                case .up: max(0, selectedIndex - cols)
-                case .first: 0
-                case .last: count - 1
+            case .next, .right: (selectedIndex + 1) % count
+            case .previous, .left: (selectedIndex - 1 + count) % count
+            case .down: min(count - 1, selectedIndex + cols)
+            case .up: max(0, selectedIndex - cols)
+            case .first: 0
+            case .last: count - 1
             }
         return Self(profile: profile, query: query, items: items, selectedIndex: nextIndex, groupCounts: groupCounts)
     }
 }
 
 extension SwitcherFilter {
-    fileprivate func rule<WindowID: Hashable & Sendable>(
-        activeAppBundleID: String?,
-        activeSpaceID: UInt64?,
-        activeDisplayID: UInt32?,
-    ) -> Rule<SwitcherCandidate<WindowID>> {
+    fileprivate func rule<WindowID: Hashable & Sendable>(activeAppBundleID: String?, activeSpaceID: UInt64?, activeDisplayID: UInt32?) -> Rule<SwitcherCandidate<WindowID>> {
         let appConstraint = activeAppOnly ? activeAppBundleID : nil
         let spaceConstraint = activeSpaceOnly ? activeSpaceID : nil
         let displayConstraint = activeDisplayOnly ? activeDisplayID : nil
         let rules: [Rule<SwitcherCandidate<WindowID>>] = [
-            Rule { item in !excludedBundleIDs.contains(item.appBundleID) },
-            Rule { item in appConstraint.map { $0 == item.appBundleID } ?? true },
-            Rule { item in spaceConstraint.map { $0 == item.spaceID } ?? true },
-            Rule { item in displayConstraint.map { $0 == item.displayID } ?? true },
-            Rule { item in includeMinimized || !item.isMinimized },
-            Rule { item in includeHidden || !item.isHidden },
-            Rule { item in includeFullscreen || !item.isFullscreen },
-            Rule { item in includeWindowlessApps || !item.isWindowless },
+            Rule { item in !excludedBundleIDs.contains(item.appBundleID) }, Rule { item in appConstraint.map { $0 == item.appBundleID } ?? true },
+            Rule { item in spaceConstraint.map { $0 == item.spaceID } ?? true }, Rule { item in displayConstraint.map { $0 == item.displayID } ?? true },
+            Rule { item in includeMinimized || !item.isMinimized }, Rule { item in includeHidden || !item.isHidden }, Rule { item in includeFullscreen || !item.isFullscreen },
+            Rule { item in includeWindowlessApps || !item.isWindowless }
         ]
         return rules.reduce(Rule { _ in true }, &&)
     }
 
     fileprivate func groupKey<WindowID: Hashable & Sendable>(for item: SwitcherCandidate<WindowID>) -> TabGroupKey<WindowID> {
         switch (groupByApp, groupTabs, item.tabGroupID) {
-            case (true, _, _): .app(bundleID: item.appBundleID)
-            case (false, true, let tab?): .tab(bundleID: item.appBundleID, id: tab)
-            case (false, true, nil), (false, false, _): .window(item.id)
+        case (true, _, _): .app(bundleID: item.appBundleID)
+        case (false, true, let tab?): .tab(bundleID: item.appBundleID, id: tab)
+        case (false, true, nil), (false, false, _): .window(item.id)
         }
     }
 }
@@ -260,7 +216,5 @@ extension SwitcherFilter {
 private struct Rule<Subject>: Sendable {
     let test: @Sendable (Subject) -> Bool
 
-    static func && (lhs: Self, rhs: Self) -> Self {
-        Self { lhs.test($0) && rhs.test($0) }
-    }
+    static func && (lhs: Self, rhs: Self) -> Self { Self { lhs.test($0) && rhs.test($0) } }
 }

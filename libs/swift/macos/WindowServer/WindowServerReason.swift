@@ -12,9 +12,7 @@ public import System
 public struct AccessibilityStatus: Error, Equatable, Hashable, Sendable, StatusCode, CustomNSError, LocalizedError {
     public let code: AXError
 
-    public init(_ code: AXError) {
-        self.code = code
-    }
+    public init(_ code: AXError) { self.code = code }
 
     public static var errorDomain: String { String(reflecting: AXError.self) }
 
@@ -22,32 +20,30 @@ public struct AccessibilityStatus: Error, Equatable, Hashable, Sendable, StatusC
 
     public var name: String {
         switch code {
-            case .success: "kAXErrorSuccess"
-            case .failure: "kAXErrorFailure"
-            case .illegalArgument: "kAXErrorIllegalArgument"
-            case .invalidUIElement: "kAXErrorInvalidUIElement"
-            case .invalidUIElementObserver: "kAXErrorInvalidUIElementObserver"
-            case .cannotComplete: "kAXErrorCannotComplete"
-            case .attributeUnsupported: "kAXErrorAttributeUnsupported"
-            case .actionUnsupported: "kAXErrorActionUnsupported"
-            case .notificationUnsupported: "kAXErrorNotificationUnsupported"
-            case .notImplemented: "kAXErrorNotImplemented"
-            case .notificationAlreadyRegistered: "kAXErrorNotificationAlreadyRegistered"
-            case .notificationNotRegistered: "kAXErrorNotificationNotRegistered"
-            case .apiDisabled: "kAXErrorAPIDisabled"
-            case .noValue: "kAXErrorNoValue"
-            case .parameterizedAttributeUnsupported: "kAXErrorParameterizedAttributeUnsupported"
-            case .notEnoughPrecision: "kAXErrorNotEnoughPrecision"
-            @unknown default: String(code.rawValue)
+        case .success: "kAXErrorSuccess"
+        case .failure: "kAXErrorFailure"
+        case .illegalArgument: "kAXErrorIllegalArgument"
+        case .invalidUIElement: "kAXErrorInvalidUIElement"
+        case .invalidUIElementObserver: "kAXErrorInvalidUIElementObserver"
+        case .cannotComplete: "kAXErrorCannotComplete"
+        case .attributeUnsupported: "kAXErrorAttributeUnsupported"
+        case .actionUnsupported: "kAXErrorActionUnsupported"
+        case .notificationUnsupported: "kAXErrorNotificationUnsupported"
+        case .notImplemented: "kAXErrorNotImplemented"
+        case .notificationAlreadyRegistered: "kAXErrorNotificationAlreadyRegistered"
+        case .notificationNotRegistered: "kAXErrorNotificationNotRegistered"
+        case .apiDisabled: "kAXErrorAPIDisabled"
+        case .noValue: "kAXErrorNoValue"
+        case .parameterizedAttributeUnsupported: "kAXErrorParameterizedAttributeUnsupported"
+        case .notEnoughPrecision: "kAXErrorNotEnoughPrecision"
+        @unknown default: String(code.rawValue)
         }
     }
 
     public var errorDescription: String? { name }
 }
 
-@CasePathable
-@ErrorReason
-public enum WindowServerReason {
+@CasePathable @ErrorReason public enum WindowServerReason {
     case privacy(DomainError<PrivacyReason>)
     case accessibility(AccessibilityStatus)
     case windowServer(GraphicsStatus)
@@ -71,37 +67,20 @@ public enum WindowServerReason {
 }
 
 extension DomainError where Reason == WindowServerReason {
-    public init(_ status: GraphicsStatus, subject: String) {
-        self.init(subject: subject, reason: .windowServer(status))
-    }
+    public init(_ status: GraphicsStatus, subject: String) { self.init(subject: subject, reason: .windowServer(status)) }
 
-    public init(_ code: CGError, subject: String) {
-        self.init(GraphicsStatus(code), subject: subject)
-    }
+    public init(_ code: CGError, subject: String) { self.init(GraphicsStatus(code), subject: subject) }
 
-    public init(
-        _ error: AXError,
-        subject: String,
-        processExited: Bool = false,
-        isAction: Bool = false,
-        missingAccessibility: DomainError<PrivacyReason>? = nil,
-        otherwise: (() -> Self)? = nil,
-    ) {
+    public init(_ error: AXError, subject: String, processExited: Bool = false, isAction: Bool = false, missingAccessibility: DomainError<PrivacyReason>? = nil, otherwise: (() -> Self)? = nil) {
         let fallback: () -> Self = otherwise ?? { Self(subject: subject, reason: .accessibility(AccessibilityStatus(error))) }
         self =
             switch (error, processExited, isAction) {
-                case (.apiDisabled, _, _):
-                    missingAccessibility.map { missing in Self(subject: subject, reason: .privacy(missing)) } ?? fallback()
-                case (.cannotComplete, true, _), (.invalidUIElement, true, _):
-                    Self(subject: subject, reason: .noSuchProcess)
-                case (.cannotComplete, false, true):
-                    Self(subject: subject, reason: .unansweredMayHaveRun)
-                case (.cannotComplete, false, false):
-                    Self(subject: subject, reason: .unanswered)
-                case (.invalidUIElement, false, _):
-                    Self(subject: subject, reason: .notOpen)
-                default:
-                    fallback()
+            case (.apiDisabled, _, _): missingAccessibility.map { missing in Self(subject: subject, reason: .privacy(missing)) } ?? fallback()
+            case (.cannotComplete, true, _), (.invalidUIElement, true, _): Self(subject: subject, reason: .noSuchProcess)
+            case (.cannotComplete, false, true): Self(subject: subject, reason: .unansweredMayHaveRun)
+            case (.cannotComplete, false, false): Self(subject: subject, reason: .unanswered)
+            case (.invalidUIElement, false, _): Self(subject: subject, reason: .notOpen)
+            default: fallback()
             }
     }
 }

@@ -10,8 +10,8 @@ public enum Lenient<Known: RawRepresentable & Sendable>: RawRepresentable, Codab
 
     public var rawValue: Known.RawValue {
         switch self {
-            case .known(let value): value.rawValue
-            case .unknown(let value): value
+        case .known(let value): value.rawValue
+        case .unknown(let value): value
         }
     }
 

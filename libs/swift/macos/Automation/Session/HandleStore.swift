@@ -38,12 +38,12 @@ extension ApplicationSession {
                 return (seed, TableDescriptor(descriptor))
             }
             switch loaded {
-                case .success(let pair):
-                    locators = pair.0
-                    tableFile = (file, .success(pair.1))
-                case .failure(let error):
-                    locators = []
-                    tableFile = (file, .failure(DomainError<AutomationReason>(subject: file.path(percentEncoded: false), cause: error)))
+            case .success(let pair):
+                locators = pair.0
+                tableFile = (file, .success(pair.1))
+            case .failure(let error):
+                locators = []
+                tableFile = (file, .failure(DomainError<AutomationReason>(subject: file.path(percentEncoded: false), cause: error)))
             }
         }
 
@@ -68,16 +68,8 @@ extension ApplicationSession {
     final class TableDescriptor {
         let raw: FileDescriptor
 
-        init(_ descriptor: FileDescriptor) {
-            raw = descriptor
-        }
+        init(_ descriptor: FileDescriptor) { raw = descriptor }
 
-        deinit {
-            do throws(Errno) {
-                try raw.closeTyped()
-            } catch {
-                Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error)
-            }
-        }
+        deinit { do throws(Errno) { try raw.closeTyped() } catch { Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error) } }
     }
 }

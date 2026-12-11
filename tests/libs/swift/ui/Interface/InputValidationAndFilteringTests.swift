@@ -37,10 +37,8 @@ private struct SampleRecord: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct InputValidationAndFilteringTests {
-    @Test
-    func fieldValidationMergingAndRuleCombinatorsFollowPrecedence() {
+@Suite struct InputValidationAndFilteringTests {
+    @Test func fieldValidationMergingAndRuleCombinatorsFollowPrecedence() {
         let warn = FieldValidation.warning(Text(verbatim: "Weak"))
         let fail = FieldValidation.invalid(Text(verbatim: "Required"))
 
@@ -65,11 +63,8 @@ struct InputValidationAndFilteringTests {
         expectNoDifference(pulled.evaluate(String(repeating: "a", count: 20)), .valid)
     }
 
-    @MainActor
-    @Test
-    func formControllerTracksTriggersDirtyTouchSubmitAndEditableFieldCommits() async {
-        @MainActor
-        final class Draft {
+    @MainActor @Test func formControllerTracksTriggersDirtyTouchSubmitAndEditableFieldCommits() async {
+        @MainActor final class Draft {
             var name = ""
             var age = 12
         }
@@ -89,23 +84,18 @@ struct InputValidationAndFilteringTests {
         #expect(controller.visibleValidation(for: .name).isInvalid)
 
         var submitCalls = 0
-        let rejectedSubmit = await controller.submit {
-            submitCalls += 1
-        }
+        let rejectedSubmit = await controller.submit { submitCalls += 1 }
         #expect(!rejectedSubmit)
         expectNoDifference(submitCalls, 0)
         #expect(controller.hasSubmitted)
         #expect(controller.visibleValidation(for: .age).isInvalid)
 
         let editable = controller.editableField(
-            id: .age,
-            read: { _ in draft.age },
-            rule: FieldRule<Int>.range(18...120),
+            id: .age, read: { _ in draft.age }, rule: FieldRule<Int>.range(18...120),
             commit: { _, _, proposed, _ in
                 draft.age = proposed
                 return proposed
-            },
-        )
+            })
         draft.age = 20
         _ = controller.validate(.age)
         let rejectedCommit = editable.commit(10, replacing: 20)
@@ -123,9 +113,7 @@ struct InputValidationAndFilteringTests {
             submitCalls += 1
             controller.reset()
             #expect(controller.isSubmitting)
-            let overlappingSubmit = await controller.submit {
-                submitCalls += 1
-            }
+            let overlappingSubmit = await controller.submit { submitCalls += 1 }
             #expect(!overlappingSubmit)
         }
         #expect(acceptedSubmit)
@@ -136,8 +124,7 @@ struct InputValidationAndFilteringTests {
         #expect(!controller.isDirty)
     }
 
-    @Test
-    func oneTimeCodeFormatNormalizesFiltersAndTruncates() {
+    @Test func oneTimeCodeFormatNormalizesFiltersAndTruncates() {
         let digits = OneTimeCodeFormat()
         expectNoDifference(digits.normalized("12-34 5678"), "123456")
         expectNoDifference(digits.normalized("abc42xyz"), "42")
@@ -147,9 +134,7 @@ struct InputValidationAndFilteringTests {
         expectNoDifference(OneTimeCodeFormat(length: 0).length, 1)
     }
 
-    @MainActor
-    @Test
-    func secretClipboardWritesConcealedTypesAndExpiresWithTestClock() async {
+    @MainActor @Test func secretClipboardWritesConcealedTypesAndExpiresWithTestClock() async {
         let pasteboard = NSPasteboard.withUniqueName()
         let clock = makeTestClock()
         let clipboard = SecretClipboard(clock: clock, pasteboard: pasteboard)
@@ -172,9 +157,7 @@ struct InputValidationAndFilteringTests {
         expectNoDifference(pasteboard.string(forType: .string), "user-replacement")
     }
 
-    @MainActor
-    @Test
-    func filterQueryEvaluatesAllOperatorsConjunctionsCodableAndRendersFilterBar() throws {
+    @MainActor @Test func filterQueryEvaluatesAllOperatorsConjunctionsCodableAndRendersFilterBar() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .testGMT
         calendar.locale = .testPOSIX
@@ -184,62 +167,39 @@ struct InputValidationAndFilteringTests {
 
         let records = [
             SampleRecord(title: "Café Launch", score: 85, created: epoch, status: "open", tags: ["swift", "ui"], archived: false),
-            SampleRecord(title: "Legacy Audit", score: 40, created: twoDaysLater, status: "closed", tags: ["docs"], archived: true),
+            SampleRecord(title: "Legacy Audit", score: 40, created: twoDaysLater, status: "closed", tags: ["docs"], archived: true)
         ]
 
         func readField(_ record: SampleRecord, _ field: RecordField) -> FilterValue? {
             switch field {
-                case .title: .text(record.title)
-                case .score: .number(record.score)
-                case .created: .date(record.created)
-                case .status: .choice(record.status)
-                case .tags: .choices(record.tags)
-                case .archived: .flag(record.archived)
+            case .title: .text(record.title)
+            case .score: .number(record.score)
+            case .created: .date(record.created)
+            case .status: .choice(record.status)
+            case .tags: .choices(record.tags)
+            case .archived: .flag(record.archived)
             }
         }
 
         let query = FilterQuery<RecordField>(
-            searchText: "cafe",
-            conjunction: .all,
+            searchText: "cafe", conjunction: .all,
             criteria: [
-                FilterCriterion(fieldID: .title, condition: .text(.startsWith, "CAFE")),
-                FilterCriterion(fieldID: .score, condition: .numberRange(50...100)),
-                FilterCriterion(fieldID: .created, condition: .dateRange(epoch...nextDay)),
-                FilterCriterion(fieldID: .status, condition: .choice(.isAnyOf, ["open", "pending"])),
-                FilterCriterion(fieldID: .tags, condition: .choice(.isNoneOf, ["deprecated"])),
-                FilterCriterion(fieldID: .archived, condition: .flag(false)),
-                FilterCriterion(fieldID: .score, condition: .number(.lessThan, 1), isEnabled: false),
-            ],
-        )
+                FilterCriterion(fieldID: .title, condition: .text(.startsWith, "CAFE")), FilterCriterion(fieldID: .score, condition: .numberRange(50...100)),
+                FilterCriterion(fieldID: .created, condition: .dateRange(epoch...nextDay)), FilterCriterion(fieldID: .status, condition: .choice(.isAnyOf, ["open", "pending"])),
+                FilterCriterion(fieldID: .tags, condition: .choice(.isNoneOf, ["deprecated"])), FilterCriterion(fieldID: .archived, condition: .flag(false)),
+                FilterCriterion(fieldID: .score, condition: .number(.lessThan, 1), isEnabled: false)
+            ])
 
-        let matched = records.filter { record in
-            FilterEvaluator.matches(
-                record,
-                query: query,
-                valueForField: readField,
-                searchableText: \.title,
-                calendar: calendar,
-                locale: .testPOSIX,
-            )
-        }
+        let matched = records.filter { record in FilterEvaluator.matches(record, query: query, valueForField: readField, searchableText: \.title, calendar: calendar, locale: .testPOSIX) }
         expectNoDifference(matched.count, 1)
         expectNoDifference(matched.first?.title, "Café Launch")
 
         var anyQuery = FilterQuery<RecordField>(
-            conjunction: .any,
-            criteria: [
-                FilterCriterion(fieldID: .archived, condition: .flag(true)),
-                FilterCriterion(fieldID: .score, condition: .number(.greaterThan, 80)),
-            ],
-        )
-        let anyCount = records.count { record in
-            FilterEvaluator.matches(record, query: anyQuery, valueForField: readField, calendar: calendar, locale: .testPOSIX)
-        }
+            conjunction: .any, criteria: [FilterCriterion(fieldID: .archived, condition: .flag(true)), FilterCriterion(fieldID: .score, condition: .number(.greaterThan, 80))])
+        let anyCount = records.count { record in FilterEvaluator.matches(record, query: anyQuery, valueForField: readField, calendar: calendar, locale: .testPOSIX) }
         expectNoDifference(anyCount, 2)
 
-        let disabledOnly = FilterQuery<RecordField>(
-            criteria: [FilterCriterion(fieldID: .archived, condition: .flag(true), isEnabled: false)]
-        )
+        let disabledOnly = FilterQuery<RecordField>(criteria: [FilterCriterion(fieldID: .archived, condition: .flag(true), isEnabled: false)])
         #expect(!disabledOnly.isEmpty)
         #expect(disabledOnly.activeCriteria.isEmpty)
         let fuzzy = FilterQuery<RecordField>(searchText: "cflnch")
@@ -257,7 +217,7 @@ struct InputValidationAndFilteringTests {
 
         let descriptors = [
             FilterFieldDescriptor<RecordField>(id: .title, title: "Title", kind: .text, systemImage: "textformat"),
-            FilterFieldDescriptor<RecordField>(id: .archived, title: "Archived", kind: .flag, systemImage: "archivebox"),
+            FilterFieldDescriptor<RecordField>(id: .archived, title: "Archived", kind: .flag, systemImage: "archivebox")
         ]
         let binding = Binding(get: { anyQuery }, set: { updated in anyQuery = updated })
         let barView = FilterBar(query: binding, fields: descriptors)
@@ -265,8 +225,7 @@ struct InputValidationAndFilteringTests {
         expectNoDifference(rendered.size, CGSize(width: 480, height: 84))
     }
 
-    @Test
-    func shortcutDisplayFormatterFormatsSwiftUIAndModifierFlags() {
+    @Test func shortcutDisplayFormatterFormatsSwiftUIAndModifierFlags() {
         let shortcut = KeyboardShortcut("k", modifiers: [.command, .shift])
         let flags: NSEvent.ModifierFlags = [.control, .option, .command]
         let modifiers: EventModifiers = [.control, .option, .command]

@@ -36,27 +36,21 @@ nonisolated struct KeychainItem: Sendable {
         guard result != nil else { throw AccountError(subject: service, reason: .missing) }
     }
 
-    func delete() async throws(AccountError) {
-        _ = try await Self.security(["delete-generic-password", "-a", account, "-s", service])
-    }
+    func delete() async throws(AccountError) { _ = try await Self.security(["delete-generic-password", "-a", account, "-s", service]) }
 
     private static func security(_ arguments: Arguments, input: some InputProtocol = .none) async throws(AccountError) -> String? {
         func code(_ status: OSStatus) -> Int32 { status & 0x00FF_FFFF }
         let invocation = Configuration(
-            executable: .path("/usr/bin/security"),
-            arguments: arguments,
-            environment: .custom([:]),
-            workingDirectory: URL.homeDirectory.filePath,
-            platformOptions: .session(shutDownWithin: .seconds(2)),
-        )
+            executable: .path("/usr/bin/security"), arguments: arguments, environment: .custom([:]), workingDirectory: URL.homeDirectory.filePath,
+            platformOptions: .session(shutDownWithin: .seconds(2)))
         do throws(DomainError<ProcessReason>) {
             return try await invocation.run(input: input, output: .string(limit: 1 << 20), error: .string(limit: 1 << 20), within: .seconds(15)) { _ in }.standardOutput
         } catch {
             return switch error.reason {
-                case .exit(.exited(code(errSecItemNotFound)), _): nil
-                case .exit(.exited(code(errSecInteractionNotAllowed)), _): throw AccountError(subject: "Keychain", reason: .interactionNotAllowed)
-                case .cancelled: throw AccountError(subject: "Keychain", reason: .cancelled)
-                default: throw AccountError(subject: "Keychain", reason: .process(DomainError<ProcessReason>(subject: invocation.executable.description, reason: error.reason)))
+            case .exit(.exited(code(errSecItemNotFound)), _): nil
+            case .exit(.exited(code(errSecInteractionNotAllowed)), _): throw AccountError(subject: "Keychain", reason: .interactionNotAllowed)
+            case .cancelled: throw AccountError(subject: "Keychain", reason: .cancelled)
+            default: throw AccountError(subject: "Keychain", reason: .process(DomainError<ProcessReason>(subject: invocation.executable.description, reason: error.reason)))
             }
         }
     }

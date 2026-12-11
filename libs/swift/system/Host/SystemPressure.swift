@@ -13,16 +13,10 @@ package enum SystemPressure: Sendable {
 
         package let rawValue: UInt
 
-        package init(rawValue: UInt) {
-            self.rawValue = rawValue
-        }
+        package init(rawValue: UInt) { self.rawValue = rawValue }
 
         package init(event: DispatchSource.MemoryPressureEvent) {
-            let mapping: [(DispatchSource.MemoryPressureEvent, Self)] = [
-                (.normal, .normal),
-                (.warning, .warning),
-                (.critical, .critical),
-            ]
+            let mapping: [(DispatchSource.MemoryPressureEvent, Self)] = [(.normal, .normal), (.warning, .warning), (.critical, .critical)]
             self.init(rawValue: mapping.reduce(0) { mask, entry in event.contains(entry.0) ? mask | entry.1.rawValue : mask })
         }
     }
@@ -41,9 +35,7 @@ package enum SystemPressure: Sendable {
         return levels
     }
 
-    package static func levels(
-        from rawLevels: some AsyncSequence<MemoryLevel, Never> & Sendable
-    ) -> some AsyncSequence<MemoryLevel, Never> & Sendable {
+    package static func levels(from rawLevels: some AsyncSequence<MemoryLevel, Never> & Sendable) -> some AsyncSequence<MemoryLevel, Never> & Sendable {
         rawLevels.filter { level in !level.isEmpty }.removeDuplicates()
     }
 }

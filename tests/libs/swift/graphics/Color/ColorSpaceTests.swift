@@ -5,37 +5,20 @@ internal import Testing
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let roundTripSeeds: [SIMD3<Double>] = [
-    SIMD3(0.0, 0.0, 0.0),
-    SIMD3(1.0, 1.0, 1.0),
-    SIMD3(0.85, 0.25, 0.15),
-    SIMD3(0.12, 0.68, 0.44),
-    SIMD3(0.18, 0.36, 0.92),
-]
+private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 1.0, 1.0), SIMD3(0.85, 0.25, 0.15), SIMD3(0.12, 0.68, 0.44), SIMD3(0.18, 0.36, 0.92)]
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct ColorSpaceTests {
-    @Test(arguments: ColorGamut.d65Gamuts)
-    func gamutRoundTripsPreserveLinearRGBAndXYZ(gamut: ColorGamut) {
+@Suite struct ColorSpaceTests {
+    @Test(arguments: ColorGamut.d65Gamuts) func gamutRoundTripsPreserveLinearRGBAndXYZ(gamut: ColorGamut) {
         for sample in roundTripSeeds {
             let color = PerceptualColor(gamut: gamut, linear: sample, alpha: 0.75)
             let recovered = color.linear(gamut)
             let rebuiltFromLab = PerceptualColor(oklab: color.oklab, alpha: 0.75)
             let rebuiltFromLCH = PerceptualColor(oklch: color.oklch)
-            let rgbMatches =
-                abs(recovered.x - sample.x) < 1e-6
-                && abs(recovered.y - sample.y) < 1e-6
-                && abs(recovered.z - sample.z) < 1e-6
-            let labMatches =
-                abs(rebuiltFromLab.xyz.x - color.xyz.x) < 1e-5
-                && abs(rebuiltFromLab.xyz.y - color.xyz.y) < 1e-5
-                && abs(rebuiltFromLab.xyz.z - color.xyz.z) < 1e-5
-            let lchMatches =
-                abs(rebuiltFromLCH.xyz.x - color.xyz.x) < 1e-5
-                && abs(rebuiltFromLCH.xyz.y - color.xyz.y) < 1e-5
-                && abs(rebuiltFromLCH.xyz.z - color.xyz.z) < 1e-5
+            let rgbMatches = abs(recovered.x - sample.x) < 1e-6 && abs(recovered.y - sample.y) < 1e-6 && abs(recovered.z - sample.z) < 1e-6
+            let labMatches = abs(rebuiltFromLab.xyz.x - color.xyz.x) < 1e-5 && abs(rebuiltFromLab.xyz.y - color.xyz.y) < 1e-5 && abs(rebuiltFromLab.xyz.z - color.xyz.z) < 1e-5
+            let lchMatches = abs(rebuiltFromLCH.xyz.x - color.xyz.x) < 1e-5 && abs(rebuiltFromLCH.xyz.y - color.xyz.y) < 1e-5 && abs(rebuiltFromLCH.xyz.z - color.xyz.z) < 1e-5
 
             #expect(rgbMatches)
             #expect(labMatches)
@@ -43,8 +26,7 @@ struct ColorSpaceTests {
         }
     }
 
-    @Test
-    func achromaticColorsHavePowerlessHueAndHexRoundTrip() {
+    @Test func achromaticColorsHavePowerlessHueAndHexRoundTrip() {
         let gray = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.5, 0.5, 0.5))
         let isNeutral = gray.oklch.hue == nil && gray.oklch.chroma == 0
         let blackHex = PerceptualColor.black.hexString == "#000000"
@@ -61,8 +43,7 @@ struct ColorSpaceTests {
         #expect(rejectsInvalid)
     }
 
-    @Test
-    func neutralColorCanAcquireHueAndChroma() throws {
+    @Test func neutralColorCanAcquireHueAndChroma() throws {
         let neutral = PerceptualColor(oklchLightness: 0.6, chroma: 0, hue: nil, alpha: 0.75)
         let colored = neutral.withOKLCH(chroma: { _ in 0.08 }, hue: { _ in 120 }, in: .sRGB)
         let hue = try #require(colored.oklch.hue)
@@ -76,15 +57,13 @@ struct ColorSpaceTests {
         expectNoDifference(colored.withOKLCH(hue: { _ in nil }).oklch.hue, nil)
     }
 
-    @Test
-    func unconstrainedHueInterpolationPreservesExplicitTurns() throws {
+    @Test func unconstrainedHueInterpolationPreservesExplicitTurns() throws {
         let hue = try #require(interpolateHue(-30, 690, ratio: 0.25, mode: .unconstrained))
         let matchesTurn = abs(hue - 150) < 1e-8
         #expect(matchesTurn)
     }
 
-    @Test
-    func linearSRGBRelativeLuminanceUsesWCAGWeights() {
+    @Test func linearSRGBRelativeLuminanceUsesWCAGWeights() {
         let redWeight = abs(PerceptualColor.relativeLuminance(linearSRGB: SIMD3(1, 0, 0)) - 0.2126) < 1e-9
         let greenWeight = abs(PerceptualColor.relativeLuminance(linearSRGB: SIMD3(0, 1, 0)) - 0.7152) < 1e-9
         let blueWeight = abs(PerceptualColor.relativeLuminance(linearSRGB: SIMD3(0, 0, 1)) - 0.0722) < 1e-9
@@ -97,8 +76,7 @@ struct ColorSpaceTests {
         #expect(!prefersLightAboveThreshold)
     }
 
-    @Test(arguments: ColorGamut.allCases, [0.0, 29.2, 60.0, 109.8, 142.5, 195.0, 264.0, 328.0, 359.9])
-    func analyticalCuspStaysOnGamutBoundary(gamut: ColorGamut, hue: Double) {
+    @Test(arguments: ColorGamut.allCases, [0.0, 29.2, 60.0, 109.8, 142.5, 195.0, 264.0, 328.0, 359.9]) func analyticalCuspStaysOnGamutBoundary(gamut: ColorGamut, hue: Double) {
         let cusp = gamut.findCuspOKLCH(hueDegrees: hue)
         let boundary = PerceptualColor(oklchLightness: cusp.lightness, chroma: cusp.chroma, hue: hue)
         let outside = PerceptualColor(oklchLightness: cusp.lightness, chroma: cusp.chroma + 0.01, hue: hue)
@@ -114,8 +92,7 @@ struct ColorSpaceTests {
         #expect(maxMatchesCusp)
     }
 
-    @Test
-    func gamutMappingClampsWideP3PrimaryIntoSRGBAndTranslucentSightRoundTrips() {
+    @Test func gamutMappingClampsWideP3PrimaryIntoSRGBAndTranslucentSightRoundTrips() {
         let p3Red = PerceptualColor(gamut: .displayP3, linear: SIMD3(1.0, 0.0, 0.0), alpha: 0.8)
         let mapped = p3Red.gamutMapped(to: .sRGB)
         let translucent = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.2, 0.5, 0.8), alpha: 0.5)
@@ -124,9 +101,7 @@ struct ColorSpaceTests {
         let mappedInSRGB = mapped.inGamut(.sRGB, epsilon: 1e-6)
         let alphaPreserved = abs(mapped.alpha - 0.8) < 1e-6
         let sightRoundTripsTranslucent =
-            abs(recovered.xyz.x - translucent.xyz.x) < 1e-4
-            && abs(recovered.xyz.y - translucent.xyz.y) < 1e-4
-            && abs(recovered.xyz.z - translucent.xyz.z) < 1e-4
+            abs(recovered.xyz.x - translucent.xyz.x) < 1e-4 && abs(recovered.xyz.y - translucent.xyz.y) < 1e-4 && abs(recovered.xyz.z - translucent.xyz.z) < 1e-4
             && abs(recovered.alpha - translucent.alpha) < 1e-4
 
         #expect(mappedInSRGB)
@@ -134,8 +109,7 @@ struct ColorSpaceTests {
         #expect(sightRoundTripsTranslucent)
     }
 
-    @Test
-    func wcag21AndApcaMatchSpecificationOraclesAndSolverPromotesContrast() {
+    @Test func wcag21AndApcaMatchSpecificationOraclesAndSolverPromotesContrast() {
         let wcagMax = PerceptualColor.white.contrast(against: .black, algorithm: .wcag21)
         let wcagMin = PerceptualColor.black.contrast(against: .black, algorithm: .wcag21)
         let apcaDarkOnLight = PerceptualColor.black.contrast(against: .white, algorithm: .apca)
@@ -159,8 +133,7 @@ struct ColorSpaceTests {
         #expect(meetsBody)
     }
 
-    @Test(arguments: ColorDifferenceMethod.allCases)
-    func colorDifferencesAreSymmetricAndZeroOnIdentity(method: ColorDifferenceMethod) {
+    @Test(arguments: ColorDifferenceMethod.allCases) func colorDifferencesAreSymmetricAndZeroOnIdentity(method: ColorDifferenceMethod) {
         let cobalt = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.15, 0.35, 0.90))
         let amber = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.92, 0.58, 0.10))
         let selfDelta = cobalt.deltaE(to: cobalt, method: method)
@@ -175,8 +148,7 @@ struct ColorSpaceTests {
         #expect(positive)
     }
 
-    @Test(arguments: CAMModel.allCases)
-    func camModelsRoundTripColorsAndVeilingSightReducesContrast(model: CAMModel) {
+    @Test(arguments: CAMModel.allCases) func camModelsRoundTripColorsAndVeilingSightReducesContrast(model: CAMModel) {
         let clearConditions = ViewingConditions(white: .white, adapting: 40.0, background: 0.2, surround: 0.69, glare: 0.01)
         let veiledConditions = ViewingConditions(white: .white, adapting: 40.0, background: 0.2, surround: 0.69, glare: 0.25)
         let color = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.24, 0.56, 0.88))
@@ -194,16 +166,8 @@ struct ColorSpaceTests {
         #expect(glareReducesContrast)
     }
 
-    @Test(arguments: CAMModel.allCases)
-    func viewingConditionsPreserveSerializedShapeAndCorrelates(model: CAMModel) throws {
-        let original = ViewingConditions(
-            white: PerceptualColor(xyz: SIMD3(0.95, 1.0, 1.09)),
-            adapting: 40,
-            background: 0.2,
-            surround: 0.69,
-            glare: 0.025,
-            adaptation: .discounted,
-        )
+    @Test(arguments: CAMModel.allCases) func viewingConditionsPreserveSerializedShapeAndCorrelates(model: CAMModel) throws {
+        let original = ViewingConditions(white: PerceptualColor(xyz: SIMD3(0.95, 1.0, 1.09)), adapting: 40, background: 0.2, surround: 0.69, glare: 0.025, adaptation: .discounted)
         let legacyJSON = Data(#"{"white":{"xyz":[0.95,1,1.09],"alpha":1},"adapting":40,"background":0.2,"surround":0.69,"glare":0.025,"adaptation":"discounted"}"#.utf8)
         let legacy = try JSONDecoder().decode(ViewingConditions.self, from: legacyJSON)
         let restored = try JSONDecoder().decode(ViewingConditions.self, from: JSONEncoder().encode(original))
@@ -214,8 +178,7 @@ struct ColorSpaceTests {
         expectNoDifference(legacy.correlates(of: color, model: model), original.correlates(of: color, model: model))
     }
 
-    @Test
-    func deficiencyDetectsRedGreenConfusionCoversAllModesAndSeparatesBlueAmberPairs() {
+    @Test func deficiencyDetectsRedGreenConfusionCoversAllModesAndSeparatesBlueAmberPairs() {
         let red = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.80, 0.14, 0.14))
         let green = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.18, 0.62, 0.16))
         let blue = PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.08, 0.35, 0.85))
@@ -241,21 +204,14 @@ struct ColorSpaceTests {
         expectNoDifference(protan.daltonize(translucent).alpha, translucent.alpha)
     }
 
-    @Test
-    func gradientSortsStopsInterpolatesMutatesByIDAndEncodesCleanly() throws {
+    @Test func gradientSortsStopsInterpolatesMutatesByIDAndEncodesCleanly() throws {
         let blue = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.1, 0.3, 0.9))
         let coral = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.95, 0.35, 0.25))
         let mint = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.2, 0.85, 0.6))
         let firstID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
         let secondID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2))
         var gradient = ColorGradient(
-            stops: [
-                .init(color: coral, location: 1.0, id: secondID),
-                .init(color: blue, location: 0.0, id: firstID),
-            ],
-            geometry: .linear(angleDegrees: 45),
-            interpolation: .oklab,
-        )
+            stops: [.init(color: coral, location: 1.0, id: secondID), .init(color: blue, location: 0.0, id: firstID)], geometry: .linear(angleDegrees: 45), interpolation: .oklab)
         let encoded = try JSONEncoder().encode(gradient)
         let decoded = try JSONDecoder().decode(ColorGradient.self, from: encoded)
         let cg = gradient.cgGradient(subdivisionsPerSegment: 4)
@@ -280,8 +236,7 @@ struct ColorSpaceTests {
         let removedStop = gradient[id: firstID] == nil && gradient.stops.count == 1
         expectNoDifference(
             decoded,
-            ColorGradient(stops: [.init(color: blue, location: 0.0, id: firstID), .init(color: coral, location: 1.0, id: secondID)], geometry: .linear(angleDegrees: 45), interpolation: .oklab),
-        )
+            ColorGradient(stops: [.init(color: blue, location: 0.0, id: firstID), .init(color: coral, location: 1.0, id: secondID)], geometry: .linear(angleDegrees: 45), interpolation: .oklab))
         #expect(firstAtZero)
         #expect(lastAtOne)
         #expect(startMatches)
@@ -291,15 +246,9 @@ struct ColorSpaceTests {
         #expect(removedStop)
     }
 
-    @Test
-    func meshGridValidatesDimensionsPointCountAndDecoding() throws {
+    @Test func meshGridValidatesDimensionsPointCountAndDecoding() throws {
         let grid = try #require(MeshGrid.uniform(rows: 3, columns: 2, color: .white))
-        expectNoDifference(
-            grid.points.map(\.position),
-            [
-                SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 0.5), SIMD2(1, 0.5), SIMD2(0, 1), SIMD2(1, 1),
-            ],
-        )
+        expectNoDifference(grid.points.map(\.position), [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 0.5), SIMD2(1, 0.5), SIMD2(0, 1), SIMD2(1, 1)])
         #expect(grid.points.allSatisfy { point in point.color == .white })
         expectNoDifference(MeshGrid(rows: 1, columns: 6, points: grid.points), nil)
         expectNoDifference(MeshGrid(rows: 3, columns: 2, points: Array(grid.points.dropLast())), nil)
@@ -308,9 +257,7 @@ struct ColorSpaceTests {
         let decoded = try JSONDecoder().decode(MeshGrid.self, from: JSONEncoder().encode(grid))
         expectNoDifference(decoded, grid)
 
-        let error = #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(MeshGrid.self, from: Data(#"{"rows":2,"columns":2,"points":[]}"#.utf8))
-        }
+        let error = #expect(throws: DecodingError.self) { try JSONDecoder().decode(MeshGrid.self, from: Data(#"{"rows":2,"columns":2,"points":[]}"#.utf8)) }
         guard case .dataCorrupted(let context)? = error else {
             Issue.record("Expected corrupt mesh geometry")
             return

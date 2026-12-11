@@ -10,15 +10,14 @@ extension Recording {
     // --- [KEY_FRAME]
 
     package struct KeyFrame: Encodable, Sendable {
-        @TaggedEncodable
-        enum Marker: Sendable {
+        @TaggedEncodable enum Marker: Sendable {
             case step(index: Int, at: Date)
             case event(InstanceEvent)
 
             var at: Date {
                 switch self {
-                    case .event(let event): event.at
-                    case .step(_, let at): at
+                case .event(let event): event.at
+                case .step(_, let at): at
                 }
             }
         }
@@ -28,9 +27,7 @@ extension Recording {
             case marked(Marker)
         }
 
-        private enum CodingKeys: CodingKey {
-            case at, changed, markers
-        }
+        private enum CodingKeys: CodingKey { case at, changed, markers }
 
         private struct SelectionState: Sendable {
             var kept: [KeyFrame]
@@ -50,14 +47,7 @@ extension Recording {
                 let retained = Array(kept[last].markers[..<split])
                 let following = Array(kept[last].markers[split...])
                 let screenshot = Capture(
-                    image: completed.image,
-                    frame: screenshotBase.frame,
-                    windows: screenshotBase.windows,
-                    backingStore: false,
-                    document: screenshotBase.document,
-                    activation: nil,
-                    recognized: nil,
-                )
+                    image: completed.image, frame: screenshotBase.frame, windows: screenshotBase.windows, backingStore: false, document: screenshotBase.document, activation: nil, recognized: nil)
                 kept[last].markers = retained
                 kept.append(KeyFrame(at: completed.at, changed: completed.changed, screenshot: screenshot, markers: following))
                 pending = nil
@@ -68,9 +58,7 @@ extension Recording {
                     return self
                 }
                 let areas = kept.map { frame in frame.changed.map { rect in rect.width * rect.height } ?? 0 }
-                guard let dropped = kept.indices.dropFirst().dropLast().min(by: { first, second in areas[first] < areas[second] }) else {
-                    return self
-                }
+                guard let dropped = kept.indices.dropFirst().dropLast().min(by: { first, second in areas[first] < areas[second] }) else { return self }
                 let merged = kept.remove(at: dropped)
                 kept[dropped - 1].markers += merged.markers
                 kept[dropped].changed = [merged.changed, kept[dropped].changed].compactMap(\.self).reduce(CGRect.null) { joint, region in joint.union(region) }
@@ -79,17 +67,11 @@ extension Recording {
 
             consuming func applying(_ arrival: Arrival, screenshotBase: Capture, limit: KeyFrameLimit) -> Self {
                 switch arrival {
-                    case .marked(let marker):
-                        return appendingMarker(marker)
-                    case .drawn(let frame):
-                        let changed = frame.dirty.reduce(pending?.changed ?? CGRect.null) { joint, region in joint.union(region) }
-                        pending =
-                            if frame.status == .complete, let image = frame.image {
-                                (image, frame.at, changed)
-                            } else {
-                                pending.map { held in (held.image, held.at, changed) }
-                            }
-                        return frame.status == .idle ? flushing(screenshotBase: screenshotBase, limit: limit) : self
+                case .marked(let marker): return appendingMarker(marker)
+                case .drawn(let frame):
+                    let changed = frame.dirty.reduce(pending?.changed ?? CGRect.null) { joint, region in joint.union(region) }
+                    pending = if frame.status == .complete, let image = frame.image { (image, frame.at, changed) } else { pending.map { held in (held.image, held.at, changed) } }
+                    return frame.status == .idle ? flushing(screenshotBase: screenshotBase, limit: limit) : self
                 }
             }
         }
@@ -114,16 +96,9 @@ extension Recording {
             try fields.encode(markers, forKey: .markers)
         }
 
-        static func select(
-            from start: Self,
-            frames: AsyncStream<CaptureStreamDelegate.Frame>,
-            markers: some AsyncSequence<Marker, Never> & Sendable,
-            limit: KeyFrameLimit,
-        ) async -> [Self] {
+        static func select(from start: Self, frames: AsyncStream<CaptureStreamDelegate.Frame>, markers: some AsyncSequence<Marker, Never> & Sendable, limit: KeyFrameLimit) async -> [Self] {
             let arrivals = merge(frames.map(Arrival.drawn), markers.map(Arrival.marked))
-            let state = await arrivals.reduce(SelectionState(kept: [start], pending: nil)) { state, arrival in
-                state.applying(arrival, screenshotBase: start.screenshot, limit: limit)
-            }
+            let state = await arrivals.reduce(SelectionState(kept: [start], pending: nil)) { state, arrival in state.applying(arrival, screenshotBase: start.screenshot, limit: limit) }
             let shown = state.flushing(screenshotBase: start.screenshot, limit: limit).kept.suffix(limit.rawValue)
             return shown.indices.map { index in
                 let frame = shown[index]

@@ -15,23 +15,13 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct LifetimeTests {
-    @Test
-    func emitsWithheldExitAndStopsWhenNoCrashReportArrives() async {
+@Suite struct LifetimeTests {
+    @Test func emitsWithheldExitAndStopsWhenNoCrashReportArrives() async {
         let clock = TestClock()
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(
-            exits: exits,
-            terminated: terminated,
-            subject: "worker",
-            reportLookup: { nil },
-            clock: clock,
-        )
-        let collected = Task {
-            await Array(lifetime)
-        }
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, subject: "worker", reportLookup: { nil }, clock: clock)
+        let collected = Task { await Array(lifetime) }
         exitSink.yield(.success(.statusWithheld(detail: [.memory])))
         exitSink.finish()
         await clock.advance(by: .seconds(5))
@@ -40,8 +30,7 @@ struct LifetimeTests {
         expectNoDifference(ends, [.statusWithheld(detail: [.memory]), .statusWithheld(detail: [.memory])])
     }
 
-    @Test
-    func attachesCrashReportWhenReportAppearsAfterInitialBackoff() async throws {
+    @Test func attachesCrashReportWhenReportAppearsAfterInitialBackoff() async throws {
         let clock = TestClock()
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
@@ -53,21 +42,15 @@ struct LifetimeTests {
             try Data(written.utf8).write(to: reportURL)
             let report: CrashReport = try #require(try CrashReport(reportURL))
             let lifetime = InstanceState.lifetime(
-                exits: exits,
-                terminated: terminated,
-                subject: "worker",
+                exits: exits, terminated: terminated, subject: "worker",
                 reportLookup: {
                     let attempt = polls.withLock { count -> Int in
                         count += 1
                         return count
                     }
                     return attempt >= 2 ? .success(report) : nil
-                },
-                clock: clock,
-            )
-            let collected = Task {
-                await Array(lifetime)
-            }
+                }, clock: clock)
+            let collected = Task { await Array(lifetime) }
             exitSink.yield(.success(.statusWithheld(detail: [])))
             exitSink.finish()
             await clock.advance(by: .milliseconds(300))
@@ -78,42 +61,24 @@ struct LifetimeTests {
         }
     }
 
-    @Test
-    func emitsFailedStateWhenExitWaitFails() async {
+    @Test func emitsFailedStateWhenExitWaitFails() async {
         let clock = TestClock()
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(
-            exits: exits,
-            terminated: terminated,
-            subject: "worker",
-            reportLookup: { nil },
-            clock: clock,
-        )
-        let collected = Task {
-            await Array(lifetime)
-        }
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, subject: "worker", reportLookup: { nil }, clock: clock)
+        let collected = Task { await Array(lifetime) }
         exitSink.yield(.failure(.noSuchProcess))
         exitSink.finish()
         let states = await collected.value
         expectNoDifference(states, [.failed(failure: DomainError<AutomationReason>(subject: "worker", reason: .system(.noSuchProcess)))])
     }
 
-    @Test
-    func fallsBackToUnobservedExitWhenTerminationArrivesBeforeExitCode() async {
+    @Test func fallsBackToUnobservedExitWhenTerminationArrivesBeforeExitCode() async {
         let clock = TestClock()
         let (exits, _) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, termSink) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(
-            exits: exits,
-            terminated: terminated,
-            subject: "worker",
-            reportLookup: { nil },
-            clock: clock,
-        )
-        let collected = Task {
-            await Array(lifetime)
-        }
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, subject: "worker", reportLookup: { nil }, clock: clock)
+        let collected = Task { await Array(lifetime) }
         termSink.yield(true)
         termSink.finish()
         await clock.advance(by: .seconds(5))

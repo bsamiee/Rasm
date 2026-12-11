@@ -1,11 +1,10 @@
 {
-    "indentSwitchCaseLabels": true,
     "indentation": { "spaces": 4 },
-    "lineBreakBeforeEachArgument": true,
     "lineBreakBeforeEachGenericRequirement": true,
     "lineLength": 200,
-    "multilineTrailingCommaBehavior": "alwaysUsed",
+    "multilineTrailingCommaBehavior": "neverUsed",
     "prioritizeKeepingFunctionOutputTogether": true,
+    "respectsExistingLineBreaks": false,
     "rules": {
         "AlwaysUseLiteralForEmptyCollectionInit": true,
         "NoEmptyLinesOpeningClosingBraces": true,

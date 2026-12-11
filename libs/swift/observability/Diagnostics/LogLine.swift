@@ -21,12 +21,7 @@ package struct LogLine: Encodable, Sendable {
         func match(_ files: [URL]) throws(DomainError<DiagnosticReason>) -> [URL] {
             guard let glob else { return files }
             let folded: Bool
-            do {
-                folded =
-                    try url.ifPresent {
-                        try url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == false
-                    } == true
-            } catch {
+            do { folded = try url.ifPresent { try url.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames == false } == true } catch {
                 throw DomainError<DiagnosticReason>(subject: url.path(percentEncoded: false), error)
             }
             return files.filter { file in unsafe fnmatch(glob, file.lastPathComponent, folded ? FNM_CASEFOLD : 0) == 0 }
@@ -36,15 +31,11 @@ package struct LogLine: Encodable, Sendable {
             do {
                 let paths = try url.ifPresent { try FileManager.default.subpathsOfDirectory(atPath: url.path(percentEncoded: false)).map { path in url.appending(path: path) } } ?? []
                 return try match(paths)
-            } catch {
-                throw DomainError<DiagnosticReason>(subject: url.path(percentEncoded: false), error)
-            }
+            } catch { throw DomainError<DiagnosticReason>(subject: url.path(percentEncoded: false), error) }
         }
     }
 
-    private struct Record: Decodable {
-        let timestamp: Date
-    }
+    private struct Record: Decodable { let timestamp: Date }
 
     private final class SharedDescriptor: Sendable {
         private let state: Mutex<OwnedFileDescriptor?>
@@ -89,9 +80,7 @@ extension LogLine {
         let listed: [Result<[URL], DomainError<DiagnosticReason>>] = folders.map { folder in Result { () throws(DomainError<DiagnosticReason>) in try folder.files() } }
         let files: [URL] = listed.flatMap { listing in listing[case: \.success] ?? [] }
         let read: [Result<[(line: Self, at: Date)], DomainError<DiagnosticReason>>] = files.map { file in
-            do {
-                return .success(try readNewest(in: file, keys: keys, floor: floor, limit: limit, where: matching))
-            } catch {
+            do { return .success(try readNewest(in: file, keys: keys, floor: floor, limit: limit, where: matching)) } catch {
                 return .failure(DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), error))
             }
         }
@@ -101,11 +90,7 @@ extension LogLine {
     }
 
     private static func readNewest(in file: URL, keys: Set<URLResourceKey>, floor: Date, limit: Int, where matching: (Self) -> Bool) throws -> [(line: Self, at: Date)] {
-        guard limit > 0,
-            let values = try file.ifPresent({ try file.resourceValues(forKeys: keys) }),
-            values.isRegularFile == true,
-            let modified = values.contentModificationDate,
-            modified >= floor,
+        guard limit > 0, let values = try file.ifPresent({ try file.resourceValues(forKeys: keys) }), values.isRegularFile == true, let modified = values.contentModificationDate, modified >= floor,
             let descriptor = try file.ifPresent({ try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec) })
         else { return [] }
         return try descriptor.closing {
@@ -162,28 +147,22 @@ extension LogLine {
         let keys: Set<URLResourceKey> = [.fileIdentifierKey, .fileSizeKey]
         let baseline = Result { () throws(DomainError<DiagnosticReason>) in
             try folder.files().map { file throws(DomainError<DiagnosticReason>) in
-                do {
-                    return try file.ifPresent { try file.resourceValues(forKeys: keys) }
-                } catch {
-                    throw DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), error)
-                }
+                do { return try file.ifPresent { try file.resourceValues(forKeys: keys) } } catch { throw DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), error) }
             }
         }
         let sizes = Dictionary(
             (baseline[case: \.success] ?? []).compactMap { values -> (Inode, Int64)? in
                 guard let inode = values?.fileIdentifier, let size = values?.fileSize else { return nil }
                 return (Inode(inode), Int64(size))
-            },
-            uniquingKeysWith: max,
-        )
+            }, uniquingKeysWith: max)
         let (batches, delivery) = AsyncStream<(lines: [Self], failures: [DomainError<DiagnosticReason>])>.makeStream()
         let initial: (followed: Set<Inode>, found: [(file: URL, descriptor: SharedDescriptor, from: Int64)]) = ([], [])
         let found = FileEvent.events(of: [folder.url]).reductions(into: initial) { held, batch in
             let listed = Result { () throws(DomainError<DiagnosticReason>) -> [URL] in
                 let delivery =
                     switch batch {
-                        case .success(let events): events
-                        case .failure(let error): throw DomainError<DiagnosticReason>(subject: error.subject, reason: .file(error))
+                    case .success(let events): events
+                    case .failure(let error): throw DomainError<DiagnosticReason>(subject: error.subject, reason: .file(error))
                     }
                 guard case .events(let events, _) = delivery, !events.contains(where: \.mustScanSubDirs) else { return try folder.files() }
                 do {
@@ -193,47 +172,38 @@ extension LogLine {
                             let path = event.url.filePath
                             return path.starts(with: root) && event.inode.map { inode in held.followed.contains(inode) } != true
                                 ? FilePath(root: nil, path.components.dropFirst(root.components.count)) : nil
-                        }
-                    )
+                        })
                     return try folder.match(paths.map { path in folder.url.appending(path: path.string) })
-                } catch {
-                    throw DomainError<DiagnosticReason>(subject: folder.url.path(percentEncoded: false), error)
-                }
+                } catch { throw DomainError<DiagnosticReason>(subject: folder.url.path(percentEncoded: false), error) }
             }
             switch listed {
-                case .failure(let failure):
-                    held.found = []
-                    delivery.yield(([], [failure]))
-                case .success(let files):
-                    let results: [Result<(file: URL, descriptor: SharedDescriptor, inode: Inode)?, DomainError<DiagnosticReason>>] = files.map { file in
-                        do {
-                            return .success(try openFollowable(file, followed: &held.followed))
-                        } catch {
-                            return .failure(DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), error))
-                        }
+            case .failure(let failure):
+                held.found = []
+                delivery.yield(([], [failure]))
+            case .success(let files):
+                let results: [Result<(file: URL, descriptor: SharedDescriptor, inode: Inode)?, DomainError<DiagnosticReason>>] = files.map { file in
+                    do { return .success(try openFollowable(file, followed: &held.followed)) } catch {
+                        return .failure(DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), error))
                     }
-                    held.found = results.compactMap { result in
-                        switch result {
-                            case .success(let entry?): (entry.file, entry.descriptor, sizes[entry.inode] ?? 0)
-                            case .success(nil), .failure: nil
-                        }
+                }
+                held.found = results.compactMap { result in
+                    switch result {
+                    case .success(let entry?): (entry.file, entry.descriptor, sizes[entry.inode] ?? 0)
+                    case .success(nil), .failure: nil
                     }
-                    let failures = results.compactMap { result in
-                        switch result {
-                            case .failure(let error): error
-                            case .success: nil
-                        }
+                }
+                let failures = results.compactMap { result in
+                    switch result {
+                    case .failure(let error): error
+                    case .success: nil
                     }
-                    if !failures.isEmpty { delivery.yield(([], failures)) }
+                }
+                if !failures.isEmpty { delivery.yield(([], failures)) }
             }
         }
         delivery.yield(([], [baseline[case: \.failure]].compactMap(\.self)))
         let following = Task {
-            await withDiscardingTaskGroup { group in
-                for await (file, box, from) in found.flatMap(\.found.async) {
-                    group.addTask { await follow(file, through: box, from: from, into: delivery) }
-                }
-            }
+            await withDiscardingTaskGroup { group in for await (file, box, from) in found.flatMap(\.found.async) { group.addTask { await follow(file, through: box, from: from, into: delivery) } } }
             delivery.finish()
         }
         delivery.onTermination = { _ in following.cancel() }
@@ -250,50 +220,34 @@ extension LogLine {
                 return nil
             }
             return (file, box, stat.inode)
-        } catch {
-            return try AggregateError<any Error>.withCleanup({ throw error }, cleanup: box.close)
-        }
+        } catch { return try AggregateError<any Error>.withCleanup({ throw error }, cleanup: box.close) }
     }
 
     private static func follow(
-        _ file: URL,
-        through box: SharedDescriptor,
-        from offset: Int64,
-        into delivery: AsyncStream<(lines: [Self], failures: [DomainError<DiagnosticReason>])>.Continuation,
+        _ file: URL, through box: SharedDescriptor, from offset: Int64, into delivery: AsyncStream<(lines: [Self], failures: [DomainError<DiagnosticReason>])>.Continuation
     ) async {
         do throws(Errno) {
-            let stream = try box.withDescriptor { descriptor throws(Errno) in
-                try FileEvent.events(of: descriptor, eventMask: [.write, .extend, .rename, .delete])
-            }
+            let stream = try box.withDescriptor { descriptor throws(Errno) in try FileEvent.events(of: descriptor, eventMask: [.write, .extend, .rename, .delete]) }
             let events = stream.map { flags in flags.map(DispatchSource.FileSystemEvent.init(rawValue:)) }.prefix { event in event?.contains(.delete) != true }
             let deleted: [DispatchSource.FileSystemEvent?] = [.delete]
             let initial: (file: URL, offset: Int64, lines: [Self], failures: [DomainError<DiagnosticReason>]) = (file, offset, [], [])
-            let reads = chain(events, deleted.async)
-                .reductions(into: initial) { held, event in
-                    do {
-                        let step: (file: URL, offset: Int64, lines: [Self]) = try box.withDescriptor { descriptor throws(Errno) in
-                            let current = event?.contains(.rename) == true ? URL(filePath: try descriptor.path().string) : held.file
-                            let stat = try descriptor.stat()
-                            let start = held.offset <= stat.size ? held.offset : 0
-                            let fresh = try descriptor.readData(fromAbsoluteOffset: start, length: Int(max(stat.size - start, 0)))
-                            let cutoff = fresh.lastIndex(of: UInt8(ascii: "\n")).map { end in end + 1 } ?? 0
-                            let whole = fresh.prefix(cutoff)
-                            let lines = whole.split(separator: UInt8(ascii: "\n")).map { line in Self(file: current, bytes: line) }
-                            return (current, start + Int64(cutoff), lines)
-                        }
-                        (held.file, held.offset, held.lines, held.failures) = (step.file, step.offset, step.lines, [])
-                    } catch {
-                        (held.lines, held.failures) = ([], [DomainError<DiagnosticReason>(subject: held.file.path(percentEncoded: false), error)])
+            let reads = chain(events, deleted.async).reductions(into: initial) { held, event in
+                do {
+                    let step: (file: URL, offset: Int64, lines: [Self]) = try box.withDescriptor { descriptor throws(Errno) in
+                        let current = event?.contains(.rename) == true ? URL(filePath: try descriptor.path().string) : held.file
+                        let stat = try descriptor.stat()
+                        let start = held.offset <= stat.size ? held.offset : 0
+                        let fresh = try descriptor.readData(fromAbsoluteOffset: start, length: Int(max(stat.size - start, 0)))
+                        let cutoff = fresh.lastIndex(of: UInt8(ascii: "\n")).map { end in end + 1 } ?? 0
+                        let whole = fresh.prefix(cutoff)
+                        let lines = whole.split(separator: UInt8(ascii: "\n")).map { line in Self(file: current, bytes: line) }
+                        return (current, start + Int64(cutoff), lines)
                     }
-                }
+                    (held.file, held.offset, held.lines, held.failures) = (step.file, step.offset, step.lines, [])
+                } catch { (held.lines, held.failures) = ([], [DomainError<DiagnosticReason>(subject: held.file.path(percentEncoded: false), error)]) }
+            }
             for await held in reads where !held.lines.isEmpty || !held.failures.isEmpty { delivery.yield((held.lines, held.failures)) }
-        } catch {
-            delivery.yield(([], [DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), error)]))
-        }
-        do throws(Errno) {
-            try box.close()
-        } catch {
-            delivery.yield(([], [DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), reason: .system(error))]))
-        }
+        } catch { delivery.yield(([], [DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), error)])) }
+        do throws(Errno) { try box.close() } catch { delivery.yield(([], [DomainError<DiagnosticReason>(subject: file.path(percentEncoded: false), reason: .system(error))])) }
     }
 }

@@ -31,8 +31,8 @@ public enum JSONLines: Sendable {
                     line.append(pending)
                     pending = Data()
                     switch try await chunks.next(isolation: actor) {
-                        case let chunk?: pending = chunk
-                        case nil: ended = true
+                    case let chunk?: pending = chunk
+                    case nil: ended = true
                     }
                 }
                 return line.isEmpty ? nil : line
@@ -53,16 +53,14 @@ public enum JSONLines: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting =
             switch keyOrder {
-                case .unspecified: [.withoutEscapingSlashes]
-                case .sorted: [.sortedKeys, .withoutEscapingSlashes]
+            case .unspecified: [.withoutEscapingSlashes]
+            case .sorted: [.sortedKeys, .withoutEscapingSlashes]
             }
         encoder.dateEncodingStrategy = .custom { date, target in try date.formatted(iso8601Format).encode(to: target) }
         return encoder
     }
 
-    public static func encoder(sortedKeys: Bool) -> JSONEncoder {
-        encoder(keyOrder: sortedKeys ? .sorted : .unspecified)
-    }
+    public static func encoder(sortedKeys: Bool) -> JSONEncoder { encoder(keyOrder: sortedKeys ? .sorted : .unspecified) }
 
     public static func encode(_ value: some Encodable, using encoder: JSONEncoder = Self.encoder()) throws -> Data {
         guard !encoder.outputFormatting.contains(.prettyPrinted) else {
@@ -78,17 +76,11 @@ public enum JSONLines: Sendable {
         guard !body.contains(where: { byte in byte == 0 || byte == newline }) else {
             throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Expected one JSON line"))
         }
-        do {
-            _ = try UTF8Span(validating: body.span)
-        } catch {
-            throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Invalid UTF-8", underlyingError: error))
-        }
+        do { _ = try UTF8Span(validating: body.span) } catch { throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Invalid UTF-8", underlyingError: error)) }
         return try decoder.decode(type, from: body)
     }
 
-    public static func chunks<S: AsyncSequence<Data, Failure>, Failure>(_ source: S, maxBytes: Int = .max) -> Chunks<S, Failure> {
-        Chunks(source: source, maxBytes: max(0, maxBytes))
-    }
+    public static func chunks<S: AsyncSequence<Data, Failure>, Failure>(_ source: S, maxBytes: Int = .max) -> Chunks<S, Failure> { Chunks(source: source, maxBytes: max(0, maxBytes)) }
 }
 
 extension JSONLines.Chunks: Sendable where Source: Sendable {}
@@ -107,12 +99,4 @@ public struct LineOverflowError: Error, Equatable, Sendable, LocalizedError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Date {
-    public init(iso8601 text: String) throws {
-        do {
-            self = try Date(text, strategy: JSONLines.iso8601Format)
-        } catch {
-            self = try Date(text, strategy: .iso8601)
-        }
-    }
-}
+extension Date { public init(iso8601 text: String) throws { do { self = try Date(text, strategy: JSONLines.iso8601Format) } catch { self = try Date(text, strategy: .iso8601) } } }

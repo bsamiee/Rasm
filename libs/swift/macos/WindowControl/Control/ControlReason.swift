@@ -8,9 +8,7 @@ public import WindowServer
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable
-@ErrorReason
-public enum ControlReason {
+@CasePathable @ErrorReason public enum ControlReason {
     case windowServer(DomainError<WindowServerReason>)
     case desktopInput(DomainError<DesktopInputReason>)
     case desktop(DomainError<DesktopReason>)
@@ -31,20 +29,16 @@ public enum ControlReason {
 }
 
 extension DomainError where Reason == ControlReason {
-    public init(_ error: DomainError<WindowServerReason>, subject: String? = nil) {
-        self.init(subject: subject ?? error.subject, reason: .windowServer(error))
-    }
+    public init(_ error: DomainError<WindowServerReason>, subject: String? = nil) { self.init(subject: subject ?? error.subject, reason: .windowServer(error)) }
 
     init(eventSource error: any Error) {
         self =
             switch error {
-                case let server as DomainError<WindowServerReason>: Self(server)
-                case let desktop as DomainError<DesktopReason>: Self(subject: desktop.subject, reason: .desktop(desktop))
-                default: Self(subject: "desktop event stream", reason: .eventSource(error as NSError))
+            case let server as DomainError<WindowServerReason>: Self(server)
+            case let desktop as DomainError<DesktopReason>: Self(subject: desktop.subject, reason: .desktop(desktop))
+            default: Self(subject: "desktop event stream", reason: .eventSource(error as NSError))
             }
     }
 
-    init(_ error: DomainError<RPCReason>) {
-        self.init(subject: error.subject, reason: .rpc(error))
-    }
+    init(_ error: DomainError<RPCReason>) { self.init(subject: error.subject, reason: .rpc(error)) }
 }

@@ -6,10 +6,8 @@ internal import WindowLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct RadialAndSwitcherRegressionTests {
-    @Test
-    func clampedRadialOriginTracksDisplacementFromPhysicalTriggerAndContinuesAtEdge() {
+@Suite struct RadialAndSwitcherRegressionTests {
+    @Test func clampedRadialOriginTracksDisplacementFromPhysicalTriggerAndContinuesAtEdge() {
         let origin = CGPoint(x: 110, y: 110)
         let initial = RadialState(origin: origin, slotCount: 8, pointer: CGPoint(x: 10, y: 10))
         let small = RadialGeometry.step(initial, pointer: CGPoint(x: 20, y: 10))
@@ -22,8 +20,7 @@ struct RadialAndSwitcherRegressionTests {
         expectNoDifference(edgeMovement.state.accumulatedDelta, CGVector(dx: 70, dy: 0))
     }
 
-    @Test
-    func radialOddSlotReversalsUseAnglesRatherThanSlotIndexDistance() {
+    @Test func radialOddSlotReversalsUseAnglesRatherThanSlotIndexDistance() {
         let start = RadialState(origin: .zero, slotCount: 5)
         let outer = RadialGeometry.step(start, pointer: CGPoint(x: 0, y: -120))
 
@@ -36,8 +33,7 @@ struct RadialAndSwitcherRegressionTests {
         expectNoDifference(throughOrigin.outcome, .slot(index: 3, ring: 0))
     }
 
-    @Test
-    func radialCommitAndCancelThresholdsAreIndependent() {
+    @Test func radialCommitAndCancelThresholdsAreIndependent() {
         let metrics = RadialMetrics(commitRadius: 40, cancelRadius: 10)
         let start = RadialState(origin: .zero)
         let center = RadialGeometry.step(start, pointer: CGPoint(x: 25, y: 0), metrics: metrics)
@@ -51,8 +47,7 @@ struct RadialAndSwitcherRegressionTests {
         expectNoDifference(RadialGeometry.step(cancelled.state, pointer: .zero, metrics: metrics).outcome, .cancelled)
     }
 
-    @Test
-    func oppositeCommandsReflectRegionsAndReverseDirectionalCommands() {
+    @Test func oppositeCommandsReflectRegionsAndReverseDirectionalCommands() {
         let topLeft = WindowCommand.place(action: .region(rect: CGRect(x: 0, y: 0, width: 0.5, height: 0.25)))
         expectNoDifference(topLeft.opposite, .place(action: .region(rect: CGRect(x: 0.5, y: 0.75, width: 0.5, height: 0.25))))
         expectNoDifference(WindowPlacement.PlacementPreset.leftThird.command.opposite, WindowPlacement.PlacementPreset.rightThird.command)
@@ -63,8 +58,7 @@ struct RadialAndSwitcherRegressionTests {
         expectNoDifference(WindowCommand.system(command: .close).opposite, nil)
     }
 
-    @Test
-    func targetRequirementUsesSelectedPairBranchAndWindowScopedCycleProgress() {
+    @Test func targetRequirementUsesSelectedPairBranchAndWindowScopedCycleProgress() {
         let paired = WindowCommand.paired(primary: .space(selector: .next), opposite: .undo)
         #expect(!paired.requiresTargetWindow)
         #expect(paired.requiresTargetWindow(shiftHeld: true))
@@ -74,8 +68,7 @@ struct RadialAndSwitcherRegressionTests {
         #expect(!WindowCommand.paired(primary: command, opposite: .stripCenter).requiresTargetWindow(shiftHeld: true))
     }
 
-    @Test
-    func ruleCompilationKeepsMissingPatternsDistinctFromInvalidPatternsAndRoundTrips() throws {
+    @Test func ruleCompilationKeepsMissingPatternsDistinctFromInvalidPatternsAndRoundTrips() throws {
         let valid = WindowRule(outcome: WindowRuleOutcome(zoneIndex: 1), titlePattern: "^Report \\d+$", rolePattern: "^AXWindow$")
         let invalid = WindowRule(outcome: WindowRuleOutcome(zoneIndex: 2), titlePattern: "[")
         let unconstrained = WindowRule(outcome: WindowRuleOutcome(zoneIndex: 3))
@@ -89,8 +82,7 @@ struct RadialAndSwitcherRegressionTests {
         #expect(roundTrip.matchingOutcomes(for: RuleTarget(appBundleID: "ignore", title: "Report 82", role: "AXWindow")).isEmpty)
     }
 
-    @Test
-    func legacyRuleAndRadialMetricsJSONRetainTheirFieldContracts() throws {
+    @Test func legacyRuleAndRadialMetricsJSONRetainTheirFieldContracts() throws {
         let ruleJSON = """
             {"id":"CAFECAFE-0000-4000-8000-000000000001","titlePattern":"^Document$","outcome":{"zoneIndex":7,"isOneShot":false}}
             """
@@ -112,13 +104,12 @@ struct RadialAndSwitcherRegressionTests {
         expectNoDifference(metrics, .standard)
     }
 
-    @Test
-    func tabGroupIdentityCannotCollideWithStandaloneWindowIDsOrOtherApps() {
+    @Test func tabGroupIdentityCannotCollideWithStandaloneWindowIDsOrOtherApps() {
         let candidates = [
             SwitcherCandidate(id: "1", appBundleID: "a", appName: "A", title: "Tab", tabGroupID: "3", mruRank: 3),
             SwitcherCandidate(id: "2", appBundleID: "a", appName: "A", title: "Recent Tab", tabGroupID: "3", mruRank: 1),
             SwitcherCandidate(id: "3", appBundleID: "a", appName: "A", title: "Standalone", mruRank: 2),
-            SwitcherCandidate(id: "4", appBundleID: "b", appName: "B", title: "Other App Tab", tabGroupID: "3", mruRank: 4),
+            SwitcherCandidate(id: "4", appBundleID: "b", appName: "B", title: "Other App Tab", tabGroupID: "3", mruRank: 4)
         ]
         let state = SwitcherState.resolve(profile: SwitcherProfile(slot: 1, title: "Tabs", filter: SwitcherFilter(groupTabs: true)), candidates: candidates, selectedID: "1")
         expectNoDifference(state.items.map(\.id), ["2", "3", "4"])
@@ -126,13 +117,11 @@ struct RadialAndSwitcherRegressionTests {
         expectNoDifference(state.selectedCandidate?.id, "2")
     }
 
-    @Test
-    func groupedSwitcherSearchFindsMatchingNonrepresentativeWindowAfterFiltering() {
+    @Test func groupedSwitcherSearchFindsMatchingNonrepresentativeWindowAfterFiltering() {
         let candidates = [
-            SwitcherCandidate(id: 1, appBundleID: "a", appName: "A", title: "Notes", mruRank: 1),
-            SwitcherCandidate(id: 2, appBundleID: "a", appName: "A", title: "Budget", mruRank: 2),
+            SwitcherCandidate(id: 1, appBundleID: "a", appName: "A", title: "Notes", mruRank: 1), SwitcherCandidate(id: 2, appBundleID: "a", appName: "A", title: "Budget", mruRank: 2),
             SwitcherCandidate(id: 3, appBundleID: "a", appName: "A", title: "Budget Hidden", mruRank: 0, isHidden: true),
-            SwitcherCandidate(id: 4, appBundleID: "b", appName: "B", title: "Budget", mruRank: 0),
+            SwitcherCandidate(id: 4, appBundleID: "b", appName: "B", title: "Budget", mruRank: 0)
         ]
         let filter = SwitcherFilter(activeAppOnly: true, includeHidden: false, groupByApp: true)
         let state = SwitcherState.resolve(profile: SwitcherProfile(slot: 2, title: "Apps", filter: filter), candidates: candidates, activeAppBundleID: "a", query: "Budget")

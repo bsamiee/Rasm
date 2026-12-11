@@ -8,10 +8,8 @@ import Testing
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite("Canvas Viewport & Navigation")
-struct CanvasViewportTests {
-    @Test("CanvasViewport enforces scale bounds, configurable thresholds, and anchor-preserving zoom/rotation")
-    func viewportThresholdsAndTransforms() {
+@Suite("Canvas Viewport & Navigation") struct CanvasViewportTests {
+    @Test("CanvasViewport enforces scale bounds, configurable thresholds, and anchor-preserving zoom/rotation") func viewportThresholdsAndTransforms() {
         var viewport = CanvasViewport(nearestSamplingMinimumZoom: 3.0, pixelGridMinimumZoom: 10.0)
         expectNoDifference(viewport.scaleRange, 0.001...32)
         #expect(!viewport.usesNearestSampling)
@@ -55,8 +53,7 @@ struct CanvasViewportTests {
         #expect(normalizedOK)
     }
 
-    @Test("CanvasViewport fit, resize, and pixelAlignedOffset preserve followsFit and backing scale")
-    func viewportFitAndResize() {
+    @Test("CanvasViewport fit, resize, and pixelAlignedOffset preserve followsFit and backing scale") func viewportFitAndResize() {
         var viewport = CanvasViewport()
         let content = CGRect(x: 0, y: 0, width: 200, height: 100)
         viewport.fit(content, in: CGRect(x: 0, y: 0, width: 400, height: 400), margin: 0, maximumScale: 2)
@@ -77,8 +74,7 @@ struct CanvasViewportTests {
         expectNoDifference((aligned.y * 2).rounded(), aligned.y * 2)
     }
 
-    @Test("DecelerationCurve closed-form displacement matches terminal integral")
-    func decelerationCurveClosedForm() {
+    @Test("DecelerationCurve closed-form displacement matches terminal integral") func decelerationCurveClosedForm() {
         let curve = DecelerationCurve(initialVelocity: CGVector(dx: 1200, dy: -600))
         let hasPositiveDuration = curve.duration > 0
         #expect(hasPositiveDuration)
@@ -89,16 +85,8 @@ struct CanvasViewportTests {
         expectNoDifference(curve.velocity(at: curve.duration), .zero)
     }
 
-    @Test("LogZoomSpring interpolates monotonically in log space with precomputed settling")
-    func logZoomSpringInterpolation() throws {
-        let spring = try #require(
-            LogZoomSpring(
-                startScale: 1.0,
-                targetScale: 4.0,
-                anchor: CGPoint(x: 50, y: 50),
-                spring: .snappy(duration: 0.3, extraBounce: 0),
-            )
-        )
+    @Test("LogZoomSpring interpolates monotonically in log space with precomputed settling") func logZoomSpringInterpolation() throws {
+        let spring = try #require(LogZoomSpring(startScale: 1.0, targetScale: 4.0, anchor: CGPoint(x: 50, y: 50), spring: .snappy(duration: 0.3, extraBounce: 0)))
         let positiveSettling = spring.settlingDuration > 0
         #expect(positiveSettling)
         expectNoDifference(spring.scale(at: 0), 1.0)
@@ -109,8 +97,7 @@ struct CanvasViewportTests {
         #expect(spring.isSettled(at: spring.settlingDuration))
     }
 
-    @Test("CanvasWheelSequence routes direct pan, modifier zoom, and momentum")
-    func wheelSequenceRouting() {
+    @Test("CanvasWheelSequence routes direct pan, modifier zoom, and momentum") func wheelSequenceRouting() {
         var sequence = CanvasWheelSequence.idle
         expectNoDifference(sequence.route(.began, momentumPhase: [], modifiers: []), .pan)
         expectNoDifference(sequence.route(.changed, momentumPhase: [], modifiers: [.command]), .pan)
@@ -124,22 +111,11 @@ struct CanvasViewportTests {
         expectNoDifference(zoomSequence.route([], momentumPhase: .changed, modifiers: [.command]), nil)
     }
 
-    @Test("CanvasPointSnapping enforces capture radius, hysteresis, and exclusion")
-    func pointSnappingHysteresis() throws {
+    @Test("CanvasPointSnapping enforces capture radius, hysteresis, and exclusion") func pointSnappingHysteresis() throws {
         let movingID = UUID()
         let firstID = UUID()
         let secondID = UUID()
-        let snapping = try #require(
-            CanvasPointSnapping(
-                targets: [
-                    movingID: .zero,
-                    firstID: CGPoint(x: 100, y: 100),
-                    secondID: CGPoint(x: 117, y: 100),
-                ],
-                excluding: movingID,
-                viewportRadii: 8...12,
-            )
-        )
+        let snapping = try #require(CanvasPointSnapping(targets: [movingID: .zero, firstID: CGPoint(x: 100, y: 100), secondID: CGPoint(x: 117, y: 100)], excluding: movingID, viewportRadii: 8...12))
 
         let noSnap = snapping.target(near: .zero, in: .identity, retaining: nil) == nil
         #expect(noSnap)

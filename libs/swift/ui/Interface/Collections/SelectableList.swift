@@ -25,20 +25,16 @@ extension SelectionModel {
     func moveListFocus(_ delta: RovingDelta, in eligibleIDs: [ID], current: ID?, modifiers: EventModifiers = []) -> ID? {
         let target: ID? =
             switch delta {
-                case .up: RovingFocus.step(in: eligibleIDs, current: current, offset: -1)
-                case .down: RovingFocus.step(in: eligibleIDs, current: current, offset: 1)
-                case .home: eligibleIDs.first
-                case .end: eligibleIDs.last
-                case .pageUp(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: -max(1, count))
-                case .pageDown(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: max(1, count))
-                case .left, .right: nil
+            case .up: RovingFocus.step(in: eligibleIDs, current: current, offset: -1)
+            case .down: RovingFocus.step(in: eligibleIDs, current: current, offset: 1)
+            case .home: eligibleIDs.first
+            case .end: eligibleIDs.last
+            case .pageUp(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: -max(1, count))
+            case .pageDown(let count): RovingFocus.step(in: eligibleIDs, current: current, offset: max(1, count))
+            case .left, .right: nil
             }
         guard let target else { return nil }
-        if modifiers.contains(.shift), allowsMultipleSelection {
-            extendSelection(to: target, in: eligibleIDs)
-        } else {
-            handleClick(on: target, in: eligibleIDs)
-        }
+        if modifiers.contains(.shift), allowsMultipleSelection { extendSelection(to: target, in: eligibleIDs) } else { handleClick(on: target, in: eligibleIDs) }
         return target
     }
 }
@@ -58,13 +54,8 @@ public struct CollectionRow<Leading: View, Trailing: View>: View {
     @Environment(\.appearsActive) private var appearsActive
 
     public init(
-        _ title: Text,
-        subtitle: Text? = nil,
-        isSelected: Bool = false,
-        isHighlighted: Bool = false,
-        isEnabled: Bool = true,
-        @ContentBuilder leading: () -> Leading = { EmptyView() },
-        @ContentBuilder trailing: () -> Trailing = { EmptyView() },
+        _ title: Text, subtitle: Text? = nil, isSelected: Bool = false, isHighlighted: Bool = false, isEnabled: Bool = true, @ContentBuilder leading: () -> Leading = { EmptyView() },
+        @ContentBuilder trailing: () -> Trailing = { EmptyView() }
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -79,46 +70,26 @@ public struct CollectionRow<Leading: View, Trailing: View>: View {
         let shape = theme.radii.concentricShape(tier: .control)
         let washRole: Palette.InteractionWash? =
             switch (isSelected, isHighlighted) {
-                case (true, _): .selected
-                case (false, true): .hover
-                case (false, false): nil
+            case (true, _): .selected
+            case (false, true): .hover
+            case (false, false): nil
             }
 
         HStack(spacing: theme.spacing.item) {
             leading
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                title
-                    .font(theme.typography.body)
-                    .foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
-                    .lineLimit(1)
-                if let subtitle {
-                    subtitle
-                        .font(theme.typography.caption)
-                        .foregroundStyle(isEnabled ? theme.colors.secondary : theme.colors.disabled)
-                        .lineLimit(1)
-                }
+                title.font(theme.typography.body).foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled).lineLimit(1)
+                if let subtitle { subtitle.font(theme.typography.caption).foregroundStyle(isEnabled ? theme.colors.secondary : theme.colors.disabled).lineLimit(1) }
             }
             Spacer(minLength: theme.spacing.sm)
             trailing
-        }
-        .padding(.horizontal, theme.spacing.sm)
-        .padding(.vertical, theme.spacing.xs)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if let washRole {
-                shape.fill(theme.colors[washRole])
-                    .opacity(appearsActive ? 1.0 : 0.65)
-            }
-        }
-        .selectionCue(isSelected, in: shape)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }.padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).frame(maxWidth: .infinity, alignment: .leading).background {
+            if let washRole { shape.fill(theme.colors[washRole]).opacity(appearsActive ? 1.0 : 0.65) }
+        }.selectionCue(isSelected, in: shape).contentShape(.rect).accessibilityElement(children: .combine).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-public struct SelectableList<Item: Identifiable & Sendable, RowContent: View, EmptyContent: View>: View
-where Item.ID: Hashable & Sendable {
+public struct SelectableList<Item: Identifiable & Sendable, RowContent: View, EmptyContent: View>: View where Item.ID: Hashable & Sendable {
     // --- [TYPES]
 
     private enum Visibility {
@@ -155,28 +126,18 @@ where Item.ID: Hashable & Sendable {
     @State private var activeModifiers: EventModifiers = []
 
     public init(
-        _ items: [Item],
-        selectionModel: SelectionModel<Item.ID>,
-        visibleItems: [Item]? = nil,
-        query: String = "",
-        candidate: ((Item) -> SearchableCandidate?)? = nil,
-        isSelectable: @escaping (Item) -> Bool = { _ in true },
-        scrollIndicators: ScrollIndicatorVisibility = .automatic,
-        maxFittedHeight: CGFloat? = nil,
-        highlightedID: Binding<Item.ID?>? = nil,
-        sectionsByItem: [Item.ID: SectionConfiguration] = [:],
-        onActivate: (@MainActor (Item) -> Void)? = nil,
-        onSelectionChange: (@MainActor (Set<Item.ID>) -> Void)? = nil,
-        @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent,
-        @ContentBuilder empty: () -> EmptyContent = { ContentUnavailableView.search },
+        _ items: [Item], selectionModel: SelectionModel<Item.ID>, visibleItems: [Item]? = nil, query: String = "", candidate: ((Item) -> SearchableCandidate?)? = nil,
+        isSelectable: @escaping (Item) -> Bool = { _ in true }, scrollIndicators: ScrollIndicatorVisibility = .automatic, maxFittedHeight: CGFloat? = nil, highlightedID: Binding<Item.ID?>? = nil,
+        sectionsByItem: [Item.ID: SectionConfiguration] = [:], onActivate: (@MainActor (Item) -> Void)? = nil, onSelectionChange: (@MainActor (Set<Item.ID>) -> Void)? = nil,
+        @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent, @ContentBuilder empty: () -> EmptyContent = { ContentUnavailableView.search }
     ) {
         self.items = items
         self.selectionModel = selectionModel
         visibility =
             switch (visibleItems, candidate) {
-                case (let visible?, _): .filtered(visible)
-                case (nil, let candidate?): .ranked(query: query, candidate: candidate)
-                case (nil, nil): .all
+            case (let visible?, _): .filtered(visible)
+            case (nil, let candidate?): .ranked(query: query, candidate: candidate)
+            case (nil, nil): .all
             }
         self.isSelectable = isSelectable
         self.scrollIndicators = scrollIndicators
@@ -196,9 +157,7 @@ where Item.ID: Hashable & Sendable {
     public var body: some View {
         let allIDs = items.map(\.id)
         let sections = OrderedDictionary(grouping: filteredItems) { item in sectionsByItem[item.id]?.id }
-        let eligibleItems = sections.values.flatMap { group in
-            group.filter { item in isSelectable(item) && selectionModel.canSelect(item.id) }
-        }
+        let eligibleItems = sections.values.flatMap { group in group.filter { item in isSelectable(item) && selectionModel.canSelect(item.id) } }
         let eligibleIDs = eligibleItems.map(\.id)
         let eligibleIDSet = Set(eligibleIDs)
         let activeID = highlight.wrappedValue
@@ -206,55 +165,35 @@ where Item.ID: Hashable & Sendable {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: theme.spacing.xxs, pinnedViews: .sectionHeaders) {
                 if sections.isEmpty {
-                    emptyContent
-                        .frame(maxWidth: .infinity)
-                        .padding(theme.spacing.contentPadding)
+                    emptyContent.frame(maxWidth: .infinity).padding(theme.spacing.contentPadding)
                 } else {
                     ForEach(sections.elements, id: \.key) { section in
                         Section {
-                            ForEach(section.value) { item in
-                                row(item, eligibleIDs: eligibleIDs, enabled: eligibleIDSet.contains(item.id))
-                            }
+                            ForEach(section.value) { item in row(item, eligibleIDs: eligibleIDs, enabled: eligibleIDSet.contains(item.id)) }
                         } header: {
                             if let item = section.value.first, let configuration = sectionsByItem[item.id], !configuration.header.isEmpty {
-                                configuration.header
-                                    .font(theme.typography.caption)
-                                    .foregroundStyle(theme.colors.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(theme.spacing.xs)
-                                    .background(theme.colors.surface)
-                                    .accessibilityAddTraits(.isHeader)
+                                configuration.header.font(theme.typography.caption).foregroundStyle(theme.colors.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.xs)
+                                    .background(theme.colors.surface).accessibilityAddTraits(.isHeader)
                             }
                         }
                     }
                 }
-            }
-            .scrollTargetLayout()
-            .padding(theme.spacing.xs)
-            .onGeometryChange(for: CGFloat?.self) { [maxFittedHeight] proxy in
+            }.scrollTargetLayout().padding(theme.spacing.xs).onGeometryChange(for: CGFloat?.self) { [maxFittedHeight] proxy in
                 maxFittedHeight.map { min($0, proxy.size.height) }
             } action: { height in
                 contentHeight = height
             }
-        }
-        .scrollIndicators(scrollIndicators)
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollPosition($scrollPosition)
-        .frame(maxHeight: maxFittedHeight.map { min($0, contentHeight ?? $0) })
-        .focusable(isEnabled && !eligibleItems.isEmpty)
-        .focused($isFocused)
-        .focusEffectDisabled()
-        .focusVisibleRing(isFocused: isFocused)
-        .onModifierKeysChanged { _, updated in activeModifiers = updated }
-        .onRovingMoveCommand(axes: .vertical) { delta in
+        }.scrollIndicators(scrollIndicators).scrollBounceBehavior(.basedOnSize).scrollPosition($scrollPosition).frame(maxHeight: maxFittedHeight.map { min($0, contentHeight ?? $0) }).focusable(
+            isEnabled && !eligibleItems.isEmpty
+        ).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused).onModifierKeysChanged { _, updated in activeModifiers = updated }.onRovingMoveCommand(axes: .vertical) {
+            delta in
             let before = selectionModel.selectedIDs
             guard let next = selectionModel.moveListFocus(delta, in: eligibleIDs, current: activeID, modifiers: activeModifiers) else { return false }
             hoveredID = nil
             highlight.wrappedValue = next
             if before != selectionModel.selectedIDs { onSelectionChange?(selectionModel.selectedIDs) }
             return true
-        }
-        .onKeyPress(.return, phases: .down) { _ in
+        }.onKeyPress(.return, phases: .down) { _ in
             guard isEnabled, let targetID = activeID, let item = eligibleItems.first(where: { entry in entry.id == targetID }) else { return .ignored }
             if let onActivate {
                 onActivate(item)
@@ -264,25 +203,16 @@ where Item.ID: Hashable & Sendable {
                 if before != selectionModel.selectedIDs { onSelectionChange?(selectionModel.selectedIDs) }
             }
             return .handled
-        }
-        .onChange(of: allIDs, initial: true) { _, ids in
+        }.onChange(of: allIDs, initial: true) { _, ids in
             let previous = selectionModel.selectedIDs
             selectionModel.reconcile(validIDs: Set(ids))
-            if selectionModel.selectedIDs != previous {
-                onSelectionChange?(selectionModel.selectedIDs)
-            }
-        }
-        .onChange(of: eligibleIDs, initial: true) { _, eligible in
-            if activeID.map(eligible.contains) != true {
-                highlight.wrappedValue = eligible.first(where: selectionModel.isSelected) ?? eligible.first
-            }
-        }
-        .onChange(of: activeID, initial: true) { _, nextID in
+            if selectionModel.selectedIDs != previous { onSelectionChange?(selectionModel.selectedIDs) }
+        }.onChange(of: eligibleIDs, initial: true) { _, eligible in
+            if activeID.map(eligible.contains) != true { highlight.wrappedValue = eligible.first(where: selectionModel.isSelected) ?? eligible.first }
+        }.onChange(of: activeID, initial: true) { _, nextID in
             hoveredID = nil
             if let nextID { scrollPosition.scrollTo(id: nextID) }
-        }
-        .accessibilityElement(children: .contain)
-        .trackFocusModality()
+        }.accessibilityElement(children: .contain).trackFocusModality()
     }
 
     private func row(_ item: Item, eligibleIDs: [Item.ID], enabled: Bool) -> some View {
@@ -291,9 +221,7 @@ where Item.ID: Hashable & Sendable {
 
         return Button {
             let event = NSApplication.shared.currentEvent
-            let pointerEvent = event.flatMap { current in
-                [.leftMouseDown, .leftMouseUp].contains(current.type) ? current : nil
-            }
+            let pointerEvent = event.flatMap { current in [.leftMouseDown, .leftMouseUp].contains(current.type) ? current : nil }
             let clickCount = pointerEvent?.clickCount ?? 1
             let modifiers = pointerEvent.map { current in EventModifiers(appKitFlags: current.modifierFlags) } ?? activeModifiers
             let before = selectionModel.selectedIDs
@@ -302,25 +230,15 @@ where Item.ID: Hashable & Sendable {
             guard disposition != .ignore else { return }
             highlight.wrappedValue = item.id
             if before != selectionModel.selectedIDs { onSelectionChange?(selectionModel.selectedIDs) }
-            if modifiers.isDisjoint(with: [.shift, .command, .control, .option]),
-                selectionModel.allowsMultipleSelection ? clickCount == 2 && disposition == .activate : clickCount == 1
-            {
+            if modifiers.isDisjoint(with: [.shift, .command, .control, .option]), selectionModel.allowsMultipleSelection ? clickCount == 2 && disposition == .activate : clickCount == 1 {
                 onActivate?(item)
             }
         } label: {
-            rowContent(item, selected, highlighted)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .disabled(!enabled)
-        .id(item.id)
-        .onRestFilteredHover { phase in
+            rowContent(item, selected, highlighted).contentShape(.rect)
+        }.buttonStyle(.plain).focusable(false).disabled(!enabled).id(item.id).onRestFilteredHover { phase in
             switch phase {
-                case .active:
-                    if enabled { hoveredID = item.id }
-                case .ended:
-                    if hoveredID == item.id { hoveredID = nil }
+            case .active: if enabled { hoveredID = item.id }
+            case .ended: if hoveredID == item.id { hoveredID = nil }
             }
         }
     }
@@ -329,15 +247,11 @@ where Item.ID: Hashable & Sendable {
 
     private var filteredItems: [Item] {
         switch visibility {
-            case .all: return items
-            case .filtered(let visible): return visible
-            case .ranked(let query, let candidate):
-                let matcher = SearchMatcher(query, locale: locale)
-                return matcher.isEmpty
-                    ? items
-                    : matcher.ranked(items) { item in
-                        candidate(item).map { entry in (entry.title, entry.keywords, entry.subtitle) }
-                    }
+        case .all: return items
+        case .filtered(let visible): return visible
+        case .ranked(let query, let candidate):
+            let matcher = SearchMatcher(query, locale: locale)
+            return matcher.isEmpty ? items : matcher.ranked(items) { item in candidate(item).map { entry in (entry.title, entry.keywords, entry.subtitle) } }
         }
     }
 }

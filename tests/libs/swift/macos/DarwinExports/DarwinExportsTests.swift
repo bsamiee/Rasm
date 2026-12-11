@@ -13,9 +13,7 @@ import Vision
 private struct WireErrorEnvelope: Decodable {
     let error: WireError
 
-    private enum CodingKeys: String, CodingKey {
-        case error = "$error"
-    }
+    private enum CodingKeys: String, CodingKey { case error = "$error" }
 }
 
 private struct WireError: Decodable {
@@ -36,21 +34,13 @@ private func renderTextImage(_ text: String) throws -> CGImage {
     let height = 160
     let space = CGColorSpaceCreateDeviceRGB()
     let maybeContext = unsafe CGContext(
-        data: nil,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: width * 4,
-        space: space,
-        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-    )
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue))
     let context = try #require(maybeContext)
     context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     let font = CTFontCreateWithName("Helvetica" as CFString, 48, nil)
     let attributes: [NSAttributedString.Key: Any] = [
-        kCTFontAttributeName as NSAttributedString.Key: font,
-        kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 0, green: 0, blue: 0, alpha: 1),
+        kCTFontAttributeName as NSAttributedString.Key: font, kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 0, green: 0, blue: 0, alpha: 1)
     ]
     let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
     context.textPosition = CGPoint(x: 32, y: 60)
@@ -69,10 +59,8 @@ private func recognizeJSON(_ image: CGImage, options: String, invoke: (UnsafeRaw
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@Suite("DarwinExports")
-struct DarwinExportsTests {
-    @Test("CFNumber UInt64 export preserves full unsigned 64-bit bounds")
-    func cfNumberUInt64PreservesBounds() {
+@Suite("DarwinExports") struct DarwinExportsTests {
+    @Test("CFNumber UInt64 export preserves full unsigned 64-bit bounds") func cfNumberUInt64PreservesBounds() {
         for expected: UInt64 in [0, 42, UInt64(Int64.max) + 1, UInt64.max] {
             let raw = unsafe createCFNumberUInt64(expected)
             let number = unsafe Unmanaged<CFNumber>.fromOpaque(raw).takeRetainedValue()
@@ -88,28 +76,20 @@ struct DarwinExportsTests {
         }
     }
 
-    @Test("Host low power mode export returns a binary byte")
-    func lowPowerModeReturnsBinaryByte() {
+    @Test("Host low power mode export returns a binary byte") func lowPowerModeReturnsBinaryByte() {
         let value = readHostLowPowerMode()
         let isBinary = value == 0 || value == 1
         #expect(isBinary)
     }
 
-    @Test("Unified log exports open, check severity, write, and close cleanly")
-    func unifiedLogLifecycle() {
+    @Test("Unified log exports open, check severity, write, and close cleanly") func unifiedLogLifecycle() {
         let invalidUTF8: [CChar] = [-1, -2, 0]
         let rejectedNil: Bool = invalidUTF8.withUnsafeBufferPointer { subsystem in
-            "suite".withCString { category in
-                unsafe subsystem.baseAddress.map { base in unsafe openLog(base, category) == nil } ?? false
-            }
+            "suite".withCString { category in unsafe subsystem.baseAddress.map { base in unsafe openLog(base, category) == nil } ?? false }
         }
         #expect(rejectedNil)
 
-        let maybeLog: OpaquePointer? = "com.rasm.darwin-exports.tests".withCString { subsystem in
-            "suite".withCString { category in
-                unsafe openLog(subsystem, category)
-            }
-        }
+        let maybeLog: OpaquePointer? = "com.rasm.darwin-exports.tests".withCString { subsystem in "suite".withCString { category in unsafe openLog(subsystem, category) } }
         guard let log = unsafe maybeLog else {
             Issue.record("Expected non-null rasm_log handle")
             return
@@ -121,15 +101,12 @@ struct DarwinExportsTests {
         }
         let invalidEnabled = unsafe isLogEnabled(log, 255)
         expectNoDifference(invalidEnabled, 0)
-        "darwin exports smoke log".withCString { message in
-            unsafe writeLog(log, 1, message)
-        }
+        "darwin exports smoke log".withCString { message in unsafe writeLog(log, 1, message) }
         unsafe closeLog(log)
         closeLog(nil)
     }
 
-    @Test("Document recognition ABI encodes blocks and DarwinExportsError envelopes")
-    func documentRecognitionABI() throws {
+    @Test("Document recognition ABI encodes blocks and DarwinExportsError envelopes") func documentRecognitionABI() throws {
         let image = try renderTextImage("RASM 2026")
 
         let malformedJSON = try unsafe recognizeJSON(image, options: "{", invoke: recognizeDocument)
@@ -152,8 +129,7 @@ struct DarwinExportsTests {
         #expect(hasExpectedText)
     }
 
-    @Test("Text recognition ABI recognizes rendered text and validates options")
-    func textRecognitionRecognizesRenderedText() throws {
+    @Test("Text recognition ABI recognizes rendered text and validates options") func textRecognitionRecognizesRenderedText() throws {
         let image = try renderTextImage("RASM 2026")
         for level in ["Accurate", "Fast"] {
             let answerJSON = try unsafe recognizeJSON(image, options: #"{"languages":["en-US"],"words":["RASM"],"level":"\#(level)"}"#, invoke: recognizeText)
@@ -182,13 +158,9 @@ struct DarwinExportsTests {
         expectNoDifference(badLevel.error.reason, "malformed")
     }
 
-    @Test("RecognizeDocumentsRequest language matcher separates supported and unsupported locales")
-    func languageMatcherSeparatesLocales() {
+    @Test("RecognizeDocumentsRequest language matcher separates supported and unsupported locales") func languageMatcherSeparatesLocales() {
         let unsupported = Locale.Language(identifier: "tlh")
-        let result = RecognizeDocumentsRequest.recognitionLanguages(for: [
-            Locale.Language(identifier: "en-US"),
-            unsupported,
-        ])
+        let result = RecognizeDocumentsRequest.recognitionLanguages(for: [Locale.Language(identifier: "en-US"), unsupported])
         expectNoDifference(result.matched.count, 1)
         expectNoDifference(result.unmatched, [unsupported])
     }

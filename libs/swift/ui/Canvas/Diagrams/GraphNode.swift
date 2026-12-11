@@ -16,16 +16,14 @@ public enum GraphNodeState: Equatable, Hashable, CaseIterable, Sendable {
 
     fileprivate var label: Text? {
         switch self {
-            case .normal: nil
-            case .current: Text("Current", bundle: .module)
-            case .selected: Text("Selected", bundle: .module)
-            case .inSelection: Text("In Selection", bundle: .module)
+        case .normal: nil
+        case .current: Text("Current", bundle: .module)
+        case .selected: Text("Selected", bundle: .module)
+        case .inSelection: Text("In Selection", bundle: .module)
         }
     }
 
-    fileprivate var isSelectedState: Bool {
-        self == .selected || self == .inSelection
-    }
+    fileprivate var isSelectedState: Bool { self == .selected || self == .inSelection }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -51,16 +49,9 @@ public struct GraphNode<ContextMenuContent: View>: View {
     private let hasContextMenu: Bool
 
     public init(
-        _ title: Text,
-        detail: Text? = nil,
-        badge: Text? = nil,
-        symbol: SymbolSource? = nil,
-        state: GraphNodeState = .normal,
-        tag: (color: SwiftUI.Color, label: Text)? = nil,
-        dragConfiguration: Drag.Configuration? = nil,
-        onDrag: (@MainActor (Drag.Transition) -> Void)? = nil,
-        action: (() -> Void)? = nil,
-        @ContentBuilder contextMenu: () -> ContextMenuContent = { EmptyView() },
+        _ title: Text, detail: Text? = nil, badge: Text? = nil, symbol: SymbolSource? = nil, state: GraphNodeState = .normal, tag: (color: SwiftUI.Color, label: Text)? = nil,
+        dragConfiguration: Drag.Configuration? = nil, onDrag: (@MainActor (Drag.Transition) -> Void)? = nil, action: (() -> Void)? = nil,
+        @ContentBuilder contextMenu: () -> ContextMenuContent = { EmptyView() }
     ) {
         self.title = title
         self.detail = detail
@@ -77,42 +68,19 @@ public struct GraphNode<ContextMenuContent: View>: View {
 
     public var body: some View {
         let label = state.label
-        interactiveCard
-            .accessibilityAddTraits(state.isSelectedState ? .isSelected : [])
-            .accessibilityValue(label ?? Text(verbatim: ""), isEnabled: label != nil)
+        interactiveCard.accessibilityAddTraits(state.isSelectedState ? .isSelected : []).accessibilityValue(label ?? Text(verbatim: ""), isEnabled: label != nil)
     }
 
-    @ViewBuilder
-    private var interactiveCard: some View {
-        let interactive =
-            card
-            .onHoverIntent { admitted in
-                isHovered = admitted
+    @ViewBuilder private var interactiveCard: some View {
+        let interactive = card.onHoverIntent { admitted in isHovered = admitted }.cursorStyle(onDrag != nil ? (isDragging ? .grabActive : .grabIdle) : (action != nil ? .link : nil)).pointerDrag(
+            dragConfiguration ?? Drag.Configuration(minimumDistance: 3), isEnabled: isEnabled && onDrag != nil,
+            onTransition: { transition in
+                isDragging = transition.phase == .active
+                onDrag?(transition)
             }
-            .cursorStyle(onDrag != nil ? (isDragging ? .grabActive : .grabIdle) : (action != nil ? .link : nil))
-            .pointerDrag(
-                dragConfiguration ?? Drag.Configuration(minimumDistance: 3),
-                isEnabled: isEnabled && onDrag != nil,
-                onTransition: { transition in
-                    isDragging = transition.phase == .active
-                    onDrag?(transition)
-                },
-            )
-            .contextMenu {
-                if hasContextMenu {
-                    contextMenuContent
-                }
-            }
+        ).contextMenu { if hasContextMenu { contextMenuContent } }
 
-        if let action {
-            Button(action: action) { interactive }
-                .buttonStyle(.plain)
-                .focused($isFocused)
-        } else {
-            interactive
-                .focusable(isEnabled && onDrag != nil)
-                .focused($isFocused)
-        }
+        if let action { Button(action: action) { interactive }.buttonStyle(.plain).focused($isFocused) } else { interactive.focusable(isEnabled && onDrag != nil).focused($isFocused) }
     }
 
     private var card: some View {
@@ -120,10 +88,10 @@ public struct GraphNode<ContextMenuContent: View>: View {
         let surface = theme.colors.surface
         let (borderColor, stroke): (AdaptiveColor, StrokeStyle) =
             switch state {
-                case .normal: (isHovered ? theme.colors.accent : theme.colors.border, StrokeStyle(lineWidth: 1))
-                case .current: (theme.colors.accent, StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 3]))
-                case .selected: (theme.colors.accent, StrokeStyle(lineWidth: 2))
-                case .inSelection: (theme.colors.accent, StrokeStyle(lineWidth: 2, dash: [4, 3]))
+            case .normal: (isHovered ? theme.colors.accent : theme.colors.border, StrokeStyle(lineWidth: 1))
+            case .current: (theme.colors.accent, StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 3]))
+            case .selected: (theme.colors.accent, StrokeStyle(lineWidth: 2))
+            case .inSelection: (theme.colors.accent, StrokeStyle(lineWidth: 2, dash: [4, 3]))
             }
         let outline = theme.colors.foreground(borderColor, on: surface, requirement: .ui)
         let primaryInk = theme.colors.foreground(theme.colors.primary, on: surface, requirement: .text)
@@ -140,36 +108,12 @@ public struct GraphNode<ContextMenuContent: View>: View {
                     badge.font(.caption2.monospacedDigit()).foregroundStyle(secondaryInk)
                 }
             }
-            if let detail {
-                detail.font(.caption.monospaced()).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle)
-            }
-            if let tag, differentiateWithoutColor {
-                tag.label.font(.caption2).foregroundStyle(secondaryInk).lineLimit(1)
-            }
-        }
-        .foregroundStyle(primaryInk)
-        .padding(theme.spacing.sm)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(surface, in: shape)
-        .overlay(alignment: .leading) {
-            if let tag {
-                Rectangle()
-                    .fill(tag.color)
-                    .frame(width: accentBarWidth)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(tag.label)
-                    .accessibilityHidden(differentiateWithoutColor)
-            }
-        }
-        .clipShape(shape)
-        .overlay {
-            shape.strokeBorder(outline, style: stroke)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .selectionCue(state.isSelectedState, in: shape)
-        .focusVisibleRing(isFocused: isFocused, in: shape)
-        .contentShape(shape)
-        .accessibilityElement(children: .combine)
+            if let detail { detail.font(.caption.monospaced()).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle) }
+            if let tag, differentiateWithoutColor { tag.label.font(.caption2).foregroundStyle(secondaryInk).lineLimit(1) }
+        }.foregroundStyle(primaryInk).padding(theme.spacing.sm).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).background(surface, in: shape).overlay(alignment: .leading) {
+            if let tag { Rectangle().fill(tag.color).frame(width: accentBarWidth).accessibilityElement(children: .ignore).accessibilityLabel(tag.label).accessibilityHidden(differentiateWithoutColor) }
+        }.clipShape(shape).overlay { shape.strokeBorder(outline, style: stroke).allowsHitTesting(false).accessibilityHidden(true) }.selectionCue(state.isSelectedState, in: shape).focusVisibleRing(
+            isFocused: isFocused, in: shape
+        ).contentShape(shape).accessibilityElement(children: .combine)
     }
 }

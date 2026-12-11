@@ -18,13 +18,9 @@ private enum FailureOrigin: Sendable {
 private final class PendingEvent: Sendable {
     private let slot: Mutex<NSAppleEventDescriptor?>
 
-    init(_ event: sending NSAppleEventDescriptor) {
-        slot = Mutex(event)
-    }
+    init(_ event: sending NSAppleEventDescriptor) { slot = Mutex(event) }
 
-    func take() -> sending NSAppleEventDescriptor? {
-        slot.withLock { held in held.take() }
-    }
+    func take() -> sending NSAppleEventDescriptor? { slot.withLock { held in held.take() } }
 }
 
 private struct SendGate<Value: Sendable>: ~Copyable {
@@ -50,13 +46,7 @@ extension NSAppleEventDescriptor {
     }()
 
     public static func event(class eventClass: AEEventClass, id eventID: AEEventID, target: NSAppleEventDescriptor?) -> NSAppleEventDescriptor {
-        NSAppleEventDescriptor(
-            eventClass: eventClass,
-            eventID: eventID,
-            targetDescriptor: target,
-            returnID: AEReturnID(kAutoGenerateReturnID),
-            transactionID: AETransactionID(kAnyTransactionID),
-        )
+        NSAppleEventDescriptor(eventClass: eventClass, eventID: eventID, targetDescriptor: target, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
     }
 
     static func makeList(_ items: [NSAppleEventDescriptor]) -> NSAppleEventDescriptor {
@@ -71,12 +61,7 @@ extension NSAppleEventDescriptor {
         return record
     }
 
-    static func makeEvent(
-        class eventClass: AEEventClass,
-        id eventID: AEEventID,
-        target: NSAppleEventDescriptor,
-        parameters: [(AEKeyword, NSAppleEventDescriptor)],
-    ) -> NSAppleEventDescriptor {
+    static func makeEvent(class eventClass: AEEventClass, id eventID: AEEventID, target: NSAppleEventDescriptor, parameters: [(AEKeyword, NSAppleEventDescriptor)]) -> NSAppleEventDescriptor {
         let descriptor = event(class: eventClass, id: eventID, target: target)
         for (keyword, value) in parameters { descriptor.setDescriptor(value, forKeyword: keyword) }
         return descriptor
@@ -84,10 +69,8 @@ extension NSAppleEventDescriptor {
 
     static func specifier(_ desired: DescType, form: AppleEventValue.KeyForm, key: NSAppleEventDescriptor, in container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
         let entries: [(AEKeyword, NSAppleEventDescriptor)] = [
-            (AEKeyword(keyAEDesiredClass), NSAppleEventDescriptor(typeCode: desired)),
-            (AEKeyword(keyAEContainer), container),
-            (AEKeyword(keyAEKeyForm), NSAppleEventDescriptor(enumCode: form.code)),
-            (AEKeyword(keyAEKeyData), key),
+            (AEKeyword(keyAEDesiredClass), NSAppleEventDescriptor(typeCode: desired)), (AEKeyword(keyAEContainer), container), (AEKeyword(keyAEKeyForm), NSAppleEventDescriptor(enumCode: form.code)),
+            (AEKeyword(keyAEKeyData), key)
         ]
         return makeRecord(entries).coerce(toDescriptorType: DescType(typeObjectSpecifier))
     }
@@ -102,48 +85,32 @@ extension NSAppleEventDescriptor {
     }
 
     private func classifyError(
-        subject: String,
-        status: OSStatus,
-        origin: FailureOrigin,
-        reply: NSAppleEventDescriptor?,
-        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)?,
+        subject: String, status: OSStatus, origin: FailureOrigin, reply: NSAppleEventDescriptor?, formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)?
     ) -> DomainError<AppleEventReason> {
         let reason: AppleEventReason =
             switch (status, origin) {
-                case (OSStatus(errAEEventNotPermitted), _), (OSStatus(errAEEventWouldRequireUserConsent), _):
-                    .notPermitted(
-                        AppleEventStatus(
-                            attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
-                                .map { address in unsafe AEDeterminePermissionToAutomateTarget(address.aeDesc, eventClass, eventID, false) }
-                                .flatMap { decided in decided == OSStatus(errAEEventWouldRequireUserConsent) ? decided : nil } ?? status
-                        ),
-                        settings: Self.automationSettings,
-                    )
-                case (OSStatus(procNotFound), _), (OSStatus(errAETargetAddressNotPermitted), _):
-                    .undelivered(AppleEventStatus(status))
-                case (OSStatus(errAEWaitCanceled), .transport), (OSStatus(errAETimeout), .transport), (OSStatus(connectionInvalid), .transport):
-                    .unanswered(AppleEventStatus(status))
-                default:
-                    .replied(
-                        AppleEventStatus(status),
-                        message: (reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue,
-                        offending: formatOffending.flatMap { format in reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorOffendingObject)).flatMap(format) },
-                    )
+            case (OSStatus(errAEEventNotPermitted), _), (OSStatus(errAEEventWouldRequireUserConsent), _):
+                .notPermitted(
+                    AppleEventStatus(
+                        attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr)).map { address in unsafe AEDeterminePermissionToAutomateTarget(address.aeDesc, eventClass, eventID, false) }.flatMap {
+                            decided in decided == OSStatus(errAEEventWouldRequireUserConsent) ? decided : nil
+                        } ?? status), settings: Self.automationSettings)
+            case (OSStatus(procNotFound), _), (OSStatus(errAETargetAddressNotPermitted), _): .undelivered(AppleEventStatus(status))
+            case (OSStatus(errAEWaitCanceled), .transport), (OSStatus(errAETimeout), .transport), (OSStatus(connectionInvalid), .transport): .unanswered(AppleEventStatus(status))
+            default:
+                .replied(
+                    AppleEventStatus(status),
+                    message: (reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue,
+                    offending: formatOffending.flatMap { format in reply?.paramDescriptor(forKeyword: AEKeyword(kOSAErrorOffendingObject)).flatMap(format) })
             }
         return DomainError<AppleEventReason>(subject: subject, reason: reason)
     }
 
     private static func executeSend<Value: Sendable>(
-        _ pending: PendingEvent,
-        subject: String,
-        timeout: TimeInterval,
-        options: SendOptions,
-        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)?,
-        reading: @Sendable (NSAppleEventDescriptor) -> Value,
+        _ pending: PendingEvent, subject: String, timeout: TimeInterval, options: SendOptions, formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)?,
+        reading: @Sendable (NSAppleEventDescriptor) -> Value
     ) -> Result<Value, DomainError<AppleEventReason>> {
-        guard !Task.isCancelled, let event = pending.take() else {
-            return .failure(DomainError<AppleEventReason>(subject: subject, reason: .cancelled))
-        }
+        guard !Task.isCancelled, let event = pending.take() else { return .failure(DomainError<AppleEventReason>(subject: subject, reason: .cancelled)) }
         do {
             let reply = try event.sendEvent(options: options, timeout: timeout)
             let status = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr
@@ -157,11 +124,8 @@ extension NSAppleEventDescriptor {
     }
 
     public static func send<Value: Sendable>(
-        _ event: sending NSAppleEventDescriptor,
-        within deadline: Duration? = nil,
-        options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))],
-        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil,
-        reading: @escaping @Sendable (NSAppleEventDescriptor) -> Value,
+        _ event: sending NSAppleEventDescriptor, within deadline: Duration? = nil, options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))],
+        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil, reading: @escaping @Sendable (NSAppleEventDescriptor) -> Value
     ) async throws(DomainError<AppleEventReason>) -> Value {
         let subject = event.failureSubject()
         guard !Task.isCancelled else { throw DomainError<AppleEventReason>(subject: subject, reason: .cancelled) }
@@ -175,14 +139,7 @@ extension NSAppleEventDescriptor {
                     if state.cancelled { return slot.take() }
                     state.continuation = slot.take()
                     state.worker = Task(executorPreference: appleEventQueue) {
-                        let outcome = executeSend(
-                            pending,
-                            subject: subject,
-                            timeout: timeout,
-                            options: options,
-                            formatOffending: formatOffending,
-                            reading: reading,
-                        )
+                        let outcome = executeSend(pending, subject: subject, timeout: timeout, options: options, formatOffending: formatOffending, reading: reading)
                         let waiter = gate.withLock { state in state.continuation.take() }
                         waiter?.resume(with: outcome)
                     }
@@ -200,8 +157,7 @@ extension NSAppleEventDescriptor {
         }
     }
 
-    @concurrent
-    public func consent(to eventClass: AEEventClass, _ eventID: AEEventID, asking: Bool) async -> OSStatus {
+    @concurrent public func consent(to eventClass: AEEventClass, _ eventID: AEEventID, asking: Bool) async -> OSStatus {
         await withTaskExecutorPreference(appleEventQueue) { unsafe AEDeterminePermissionToAutomateTarget(aeDesc, eventClass, eventID, asking) }
     }
 }

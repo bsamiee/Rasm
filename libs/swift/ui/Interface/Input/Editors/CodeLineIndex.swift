@@ -25,24 +25,14 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
         let totalLength = source.utf16.count
         utf16Length = totalLength
         let filtered = spans.filter { span in
-            guard
-                span.range.location >= 0,
-                span.range.location < totalLength,
-                span.range.length > 0,
-                span.range.length <= totalLength - span.range.location
-            else { return false }
+            guard span.range.location >= 0, span.range.location < totalLength, span.range.length > 0, span.range.length <= totalLength - span.range.location else { return false }
             let lower = String.Index(utf16Offset: span.range.location, in: source)
             let upper = String.Index(utf16Offset: span.range.upperBound, in: source)
-            return lower.samePosition(in: source.unicodeScalars) != nil
-                && upper.samePosition(in: source.unicodeScalars) != nil
+            return lower.samePosition(in: source.unicodeScalars) != nil && upper.samePosition(in: source.unicodeScalars) != nil
         }
         let valid = filtered.sorted { lhs, rhs in lhs.range.location < rhs.range.location }
 
-        let initial = (
-            active: Heap<Int>(),
-            next: valid.startIndex,
-            lower: valid.first?.range.location ?? totalLength,
-        )
+        let initial = (active: Heap<Int>(), next: valid.startIndex, lower: valid.first?.range.location ?? totalLength)
         let segments = Array(
             sequence(state: initial) { state -> CodeSyntaxSpan? in
                 while state.lower < totalLength {
@@ -50,9 +40,7 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
                         state.active.insert(state.next)
                         state.next += 1
                     }
-                    while let top = state.active.max, valid[top].range.upperBound <= state.lower {
-                        _ = state.active.removeMax()
-                    }
+                    while let top = state.active.max, valid[top].range.upperBound <= state.lower { _ = state.active.removeMax() }
                     let nextStart = state.next < valid.endIndex ? valid[state.next].range.location : totalLength
                     guard let top = state.active.max else {
                         state.lower = nextStart
@@ -64,24 +52,18 @@ public struct CodeSyntaxSnapshot: Equatable, Sendable {
                     return span
                 }
                 return nil
-            }
-        )
+            })
 
         renderingSpans = segments.reduce(into: []) { merged, span in
             if let last = merged.last, last.role == span.role, last.range.upperBound == span.range.location {
-                merged[merged.count - 1] = CodeSyntaxSpan(
-                    range: NSRange(location: last.range.location, length: span.range.upperBound - last.range.location),
-                    role: last.role,
-                )
+                merged[merged.count - 1] = CodeSyntaxSpan(range: NSRange(location: last.range.location, length: span.range.upperBound - last.range.location), role: last.role)
             } else {
                 merged.append(span)
             }
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.generation == rhs.generation
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.generation == rhs.generation }
 }
 
 public struct CodeLinePosition: Equatable, Hashable, Sendable {
@@ -108,9 +90,7 @@ public struct CodeLineIndex: Equatable, Hashable, Sendable {
 
     // --- [QUERIES]
 
-    public var lineCount: Int {
-        lineStarts.count
-    }
+    public var lineCount: Int { lineStarts.count }
 
     public func lineIndex(atUTF16Offset offset: Int) -> Int {
         let clamped = min(max(offset, 0), utf16Length)
@@ -138,16 +118,8 @@ public struct CodeLineIndex: Equatable, Hashable, Sendable {
 
     // --- [UPDATES]
 
-    public mutating func update(
-        text: NSString,
-        editedRange: NSRange,
-        changeInLength delta: Int,
-    ) {
-        guard editedRange.location >= 0,
-            editedRange.location <= text.length,
-            editedRange.length >= 0,
-            editedRange.length <= text.length - editedRange.location,
-            text.length - utf16Length == delta,
+    public mutating func update(text: NSString, editedRange: NSRange, changeInLength delta: Int) {
+        guard editedRange.location >= 0, editedRange.location <= text.length, editedRange.length >= 0, editedRange.length <= text.length - editedRange.location, text.length - utf16Length == delta,
             editedRange.length >= delta
         else {
             lineStarts = [0] + Self.lineBreaks(in: text, range: 0..<text.length)
@@ -162,11 +134,7 @@ public struct CodeLineIndex: Equatable, Hashable, Sendable {
         let scanStart = lineStarts[first]
         let updated = Self.lineBreaks(in: text, range: scanStart..<scanEnd)
         let tail = min(suffix + 1, lineStarts.count)
-        if delta != 0 {
-            for index in tail..<lineStarts.count {
-                lineStarts[index] += delta
-            }
-        }
+        if delta != 0 { for index in tail..<lineStarts.count { lineStarts[index] += delta } }
         lineStarts.replaceSubrange((first + 1)..<tail, with: updated)
         utf16Length = text.length
     }
@@ -175,9 +143,7 @@ public struct CodeLineIndex: Equatable, Hashable, Sendable {
         guard range.lowerBound < range.upperBound else { return [] }
         var breaks: [Int] = []
         unsafe text.enumerateSubstrings(in: NSRange(range), options: [.byLines, .substringNotRequired]) { _, lineRange, enclosingRange, _ in
-            if lineRange.upperBound < enclosingRange.upperBound {
-                breaks.append(enclosingRange.upperBound)
-            }
+            if lineRange.upperBound < enclosingRange.upperBound { breaks.append(enclosingRange.upperBound) }
         }
         return breaks
     }

@@ -17,10 +17,10 @@ public struct Notice: Sendable {
 
         var traits: (symbol: String, role: Palette.Role, priority: Int, label: LocalizedStringResource) {
             switch self {
-                case .information: ("info.circle.fill", .info, 0, .information)
-                case .success: ("checkmark.circle.fill", .success, 0, .success)
-                case .warning: ("exclamationmark.triangle.fill", .warning, 1, .warning)
-                case .failure: ("xmark.octagon.fill", .destructive, 2, .error)
+            case .information: ("info.circle.fill", .info, 0, .information)
+            case .success: ("checkmark.circle.fill", .success, 0, .success)
+            case .warning: ("exclamationmark.triangle.fill", .warning, 1, .warning)
+            case .failure: ("xmark.octagon.fill", .destructive, 2, .error)
             }
         }
     }
@@ -55,12 +55,8 @@ public struct Notice: Sendable {
     public let action: Action?
 
     public init(
-        _ title: LocalizedStringResource,
-        message: LocalizedStringResource? = nil,
-        severity: Severity = .information,
-        details: LocalizedStringResource? = nil,
-        progress: Double? = nil,
-        action: Action? = nil,
+        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, severity: Severity = .information, details: LocalizedStringResource? = nil, progress: Double? = nil,
+        action: Action? = nil
     ) {
         self.title = title
         self.message = message
@@ -72,8 +68,8 @@ public struct Notice: Sendable {
 
     var automaticTimeout: Duration? {
         switch (severity, progress, action, details) {
-            case (.information, nil, nil, nil), (.success, nil, nil, nil): .seconds(4)
-            default: nil
+        case (.information, nil, nil, nil), (.success, nil, nil, nil): .seconds(4)
+        default: nil
         }
     }
 
@@ -81,17 +77,13 @@ public struct Notice: Sendable {
         let level = String(localized: severity.traits.label)
         let titleText = String(localized: title)
         let summary =
-            if let message {
-                String(localized: "\(level): \(titleText). \(String(localized: message))", bundle: .module)
-            } else {
-                String(localized: "\(level): \(titleText)", bundle: .module)
-            }
+            if let message { String(localized: "\(level): \(titleText). \(String(localized: message))", bundle: .module) } else { String(localized: "\(level): \(titleText)", bundle: .module) }
         var attributed = AttributedString(summary)
         attributed.accessibilitySpeechAnnouncementPriority =
             switch severity {
-                case .information, .success: .low
-                case .warning: .default
-                case .failure: .high
+            case .information, .success: .low
+            case .warning: .default
+            case .failure: .high
             }
         return attributed
     }
@@ -100,33 +92,19 @@ public struct Notice: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension OverlayController {
-    @discardableResult
-    public func presentNotice(
-        _ notice: Notice,
-        replacing previous: OverlayHandle<Void>? = nil,
-        lane: OverlayLane = .toast,
-        lifetime: Notice.Lifetime = .automatic,
-        announces: Bool = true,
+    @discardableResult public func presentNotice(
+        _ notice: Notice, replacing previous: OverlayHandle<Void>? = nil, lane: OverlayLane = .toast, lifetime: Notice.Lifetime = .automatic, announces: Bool = true
     ) -> OverlayHandle<Void> {
         let traits = notice.severity.traits
         let timeout: Duration? =
             switch lifetime {
-                case .automatic: notice.automaticTimeout
-                case .persistent: nil
-                case .after(let duration): duration
+            case .automatic: notice.automaticTimeout
+            case .persistent: nil
+            case .after(let duration): duration
             }
         let descriptor = OverlayDescriptor<Void>(
-            lane: lane,
-            priority: traits.priority,
-            timeout: timeout,
-            transition: .slide(edge: .bottom, offset: 12),
-            announcement: announces ? notice.announcement : nil,
-        )
-        return present(descriptor, replacing: previous) {
-            NoticeBanner(overlay: notice)
-                .frame(maxWidth: 360)
-                .padding()
-        }
+            lane: lane, priority: traits.priority, timeout: timeout, transition: .slide(edge: .bottom, offset: 12), announcement: announces ? notice.announcement : nil)
+        return present(descriptor, replacing: previous) { NoticeBanner(overlay: notice).frame(maxWidth: 360).padding() }
     }
 }
 
@@ -139,8 +117,8 @@ public struct NoticeBanner: View {
 
         var surfaceTier: SurfaceTier {
             switch self {
-                case .inline: .opaque(.raisedSurface)
-                case .overlay: .panel
+            case .inline: .opaque(.raisedSurface)
+            case .overlay: .panel
             }
         }
     }
@@ -181,46 +159,26 @@ public struct NoticeBanner: View {
         let readingHeld = isEnabled && (keyboardFocus != nil || accessibilityFocus != nil || isExpanded)
         let shape = theme.radii.concentricShape(tier: .card)
 
-        contentLayout
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(theme.spacing.contentPadding)
-            .surface(presentation.surfaceTier, in: shape)
-            .onChange(of: readingHeld, initial: true) { _, held in
-                overlayContext?.setReadingHeld(held)
-            }
-            .onDisappear {
-                overlayContext?.setReadingHeld(false)
-            }
-            .accessibilityElement(children: .contain)
+        contentLayout.frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(presentation.surfaceTier, in: shape).onChange(of: readingHeld, initial: true) {
+            _, held in overlayContext?.setReadingHeld(held)
+        }.onDisappear { overlayContext?.setReadingHeld(false) }.accessibilityElement(children: .contain)
     }
 
     private var contentLayout: some View {
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             headerRow
             if let message = notice.message {
-                Text(message)
-                    .font(theme.typography.callout)
-                    .foregroundStyle(theme.colors.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityFocused($accessibilityFocus, equals: .message)
+                Text(message).font(theme.typography.callout).foregroundStyle(theme.colors.secondary).fixedSize(horizontal: false, vertical: true).accessibilityFocused(
+                    $accessibilityFocus, equals: .message)
             }
             if let progress = notice.progress {
-                ProgressView(value: progress)
-                    .progressViewStyle(.meter(tone: notice.severity.traits.role))
-                    .accessibilityFocused($accessibilityFocus, equals: .progress)
+                ProgressView(value: progress).progressViewStyle(.meter(tone: notice.severity.traits.role)).accessibilityFocused($accessibilityFocus, equals: .progress)
             }
             if let details = notice.details {
                 DisclosureGroup(.details, isExpanded: $isExpanded) {
-                    Text(details)
-                        .font(theme.typography.footnote)
-                        .foregroundStyle(theme.colors.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityFocused($accessibilityFocus, equals: .details)
-                }
-                .foregroundStyle(theme.colors.primary)
-                .focused($keyboardFocus, equals: .disclosure)
-                .accessibilityFocused($accessibilityFocus, equals: .disclosure)
+                    Text(details).font(theme.typography.footnote).foregroundStyle(theme.colors.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).accessibilityFocused(
+                        $accessibilityFocus, equals: .details)
+                }.foregroundStyle(theme.colors.primary).focused($keyboardFocus, equals: .disclosure).accessibilityFocused($accessibilityFocus, equals: .disclosure)
             }
             actionButton
         }
@@ -228,16 +186,10 @@ public struct NoticeBanner: View {
 
     private var headerRow: some View {
         let traits = notice.severity.traits
-        let icon = Image(systemName: traits.symbol)
-            .foregroundStyle(theme.colors[traits.role])
-            .accessibilityHidden(true)
-        let titleView = Text(notice.title)
-            .font(theme.typography.heading)
-            .foregroundStyle(theme.colors.primary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module))
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityFocused($accessibilityFocus, equals: .heading)
+        let icon = Image(systemName: traits.symbol).foregroundStyle(theme.colors[traits.role]).accessibilityHidden(true)
+        let titleView = Text(notice.title).font(theme.typography.heading).foregroundStyle(theme.colors.primary).fixedSize(horizontal: false, vertical: true).accessibilityLabel(
+            Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module)
+        ).accessibilityAddTraits(.isHeader).accessibilityFocused($accessibilityFocus, equals: .heading)
         let stacked = VStack(alignment: .leading, spacing: theme.spacing.item) {
             HStack(spacing: theme.spacing.item) {
                 icon
@@ -254,9 +206,7 @@ public struct NoticeBanner: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: theme.spacing.item) {
                         icon
-                        titleView
-                            .fixedSize(horizontal: true, vertical: false)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        titleView.fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity, alignment: .leading)
                         dismissButton
                     }
                     stacked
@@ -265,38 +215,27 @@ public struct NoticeBanner: View {
         }
     }
 
-    @ContentBuilder
-    private var actionButton: some View {
+    @ContentBuilder private var actionButton: some View {
         if let action = notice.action {
             Button {
                 action.perform()
-                if case .overlay = presentation {
-                    overlayContext?.dismissUnlessBeingReplaced()
-                }
+                if case .overlay = presentation { overlayContext?.dismissUnlessBeingReplaced() }
             } label: {
-                Text(action.title)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .focused($keyboardFocus, equals: .action)
-            .accessibilityFocused($accessibilityFocus, equals: .action)
+                Text(action.title).fixedSize(horizontal: false, vertical: true)
+            }.focused($keyboardFocus, equals: .action).accessibilityFocused($accessibilityFocus, equals: .action)
         }
     }
 
     private var dismissAction: (@MainActor () -> Void)? {
         switch presentation {
-            case .inline(let onDismiss): onDismiss
-            case .overlay: overlayContext.map { context in { @MainActor in context.dismiss() } }
+        case .inline(let onDismiss): onDismiss
+        case .overlay: overlayContext.map { context in { @MainActor in context.dismiss() } }
         }
     }
 
-    @ContentBuilder
-    private var dismissButton: some View {
+    @ContentBuilder private var dismissButton: some View {
         if let dismissAction {
-            Button(.dismiss, systemImage: "xmark", action: dismissAction)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help(Text(.dismiss))
-                .focused($keyboardFocus, equals: .dismiss)
+            Button(.dismiss, systemImage: "xmark", action: dismissAction).labelStyle(.iconOnly).buttonStyle(.borderless).help(Text(.dismiss)).focused($keyboardFocus, equals: .dismiss)
                 .accessibilityFocused($accessibilityFocus, equals: .dismiss)
         }
     }

@@ -19,9 +19,7 @@ private struct FramingFixture: Sendable {
     let expectedLines: Int
 }
 
-private struct RPCFaultFixture: Sendable {
-    let errors: [DomainError<RPCReason>]
-}
+private struct RPCFaultFixture: Sendable { let errors: [DomainError<RPCReason>] }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,8 +28,8 @@ private struct RPCFaultFixture: Sendable {
 private func makeBroadcastFixture(for regime: Regime) -> BroadcastFixture {
     let (subscribers, messages): (Int, Int) =
         switch regime {
-            case .easy: (2, 128)
-            case .hard: (16, 1_024)
+        case .easy: (2, 128)
+        case .hard: (16, 1_024)
         }
     var prng = DeterministicPRNG(seed: 0xC00C_0001)
     let payloads: [UInt64] = (0..<messages).map { _ in prng.nextUInt64() }
@@ -41,32 +39,19 @@ private func makeBroadcastFixture(for regime: Regime) -> BroadcastFixture {
 private func makeFramingFixture(for regime: Regime) throws -> FramingFixture {
     let (frameCount, chunkSize): (Int, Int) =
         switch regime {
-            case .easy: (64, 1_024)
-            case .hard: (1_024, 64)
+        case .easy: (64, 1_024)
+        case .hard: (1_024, 64)
         }
     let encoder = JSONLines.encoder(keyOrder: .sorted)
     let streamBytes: Data = try (0..<frameCount).reduce(into: Data(capacity: frameCount * 128)) { buffer, index in
         let envelope: JSONValue =
             switch index % 3 {
-                case 0:
-                    .object([
-                        "jsonrpc": .string("2.0"),
-                        "id": .integer(Int64(index)),
-                        "method": .string("window.focus"),
-                        "params": .object(["windowId": .integer(Int64(index * 17)), "raise": .bool(true)]),
-                    ])
-                case 1:
-                    .object([
-                        "jsonrpc": .string("2.0"),
-                        "id": .integer(Int64(index)),
-                        "result": .object(["ok": .bool(true), "frame": .array([.integer(0), .integer(0), .integer(1_280), .integer(800)])]),
-                    ])
-                default:
-                    .object([
-                        "jsonrpc": .string("2.0"),
-                        "id": .integer(Int64(index)),
-                        "error": .object(["code": .integer(-32_602), "message": .string("invalid params #\(index)")]),
-                    ])
+            case 0:
+                .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(index)), "method": .string("window.focus"), "params": .object(["windowId": .integer(Int64(index * 17)), "raise": .bool(true)])]
+                )
+            case 1:
+                .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(index)), "result": .object(["ok": .bool(true), "frame": .array([.integer(0), .integer(0), .integer(1_280), .integer(800)])])])
+            default: .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(index)), "error": .object(["code": .integer(-32_602), "message": .string("invalid params #\(index)")])])
             }
         buffer.append(try JSONLines.encode(envelope, using: encoder))
     }
@@ -81,17 +66,17 @@ private func makeFramingFixture(for regime: Regime) throws -> FramingFixture {
 private func makeRPCFaultFixture(for regime: Regime) -> RPCFaultFixture {
     let count: Int =
         switch regime {
-            case .easy: 64
-            case .hard: 1_024
+        case .easy: 64
+        case .hard: 1_024
         }
     let errors: [DomainError<RPCReason>] = (0..<count).map { index in
         let reason: RPCReason =
             switch index % 5 {
-                case 0: .refused(JSONRPCError(code: -32_000 - (index % 100), message: "refused-\(index)", data: .integer(Int64(index))))
-                case 1: .timedOut(.milliseconds(100 + index))
-                case 2: .atCapacity
-                case 3: .closed
-                default: .cancelled
+            case 0: .refused(JSONRPCError(code: -32_000 - (index % 100), message: "refused-\(index)", data: .integer(Int64(index))))
+            case 1: .timedOut(.milliseconds(100 + index))
+            case 2: .atCapacity
+            case 3: .closed
+            default: .cancelled
             }
         return DomainError<RPCReason>(subject: "rpc.method.\(index % 12)", reason: reason)
     }
@@ -100,51 +85,33 @@ private func makeRPCFaultFixture(for regime: Regime) -> RPCFaultFixture {
 
 // --- [WORKLOADS]
 
-private func measureBroadcastFanOut(
-    _ fixture: BroadcastFixture,
-    record _: (BenchmarkMetric, Int) -> Void,
-) async -> Digest {
+private func measureBroadcastFanOut(_ fixture: BroadcastFixture, record _: (BenchmarkMetric, Int) -> Void) async -> Digest {
     let broadcast = Broadcast<UInt64>()
-    let streams: [AsyncStream<UInt64>] = (0..<fixture.subscriberCount).map { _ in
-        broadcast.stream(bufferingPolicy: .unbounded)
-    }
+    let streams: [AsyncStream<UInt64>] = (0..<fixture.subscriberCount).map { _ in broadcast.stream(bufferingPolicy: .unbounded) }
     let perSubscriberDigests: [UInt64] = await withTaskGroup(of: UInt64.self) { group in
         for stream in streams {
             group.addTask {
                 var digest = Digest()
-                for await value in stream {
-                    digest.combine(value)
-                }
+                for await value in stream { digest.combine(value) }
                 return digest.rawValue
             }
         }
-        for value in fixture.payloads {
-            broadcast.yield(value)
-        }
+        for value in fixture.payloads { broadcast.yield(value) }
         broadcast.finish()
-        return await group.reduce(into: []) { collected, value in
-            collected.append(value)
-        }
+        return await group.reduce(into: []) { collected, value in collected.append(value) }
     }
     let firstDigest = perSubscriberDigests.first ?? 0
     verifyCondition(
-        perSubscriberDigests.count == fixture.subscriberCount && perSubscriberDigests.allSatisfy { value in value == firstDigest },
-        label: "Broadcast fan-out digest parity across all subscribers",
-    )
+        perSubscriberDigests.count == fixture.subscriberCount && perSubscriberDigests.allSatisfy { value in value == firstDigest }, label: "Broadcast fan-out digest parity across all subscribers")
     return Digest.compute { digest in
         digest.combine(fixture.subscriberCount)
         digest.combine(firstDigest)
     }
 }
 
-private func measureJSONLinesFraming(
-    _ fixture: FramingFixture,
-    record _: (BenchmarkMetric, Int) -> Void,
-) async throws -> Digest {
+private func measureJSONLinesFraming(_ fixture: FramingFixture, record _: (BenchmarkMetric, Int) -> Void) async throws -> Digest {
     let (rawStream, continuation) = AsyncStream<Data>.makeStream()
-    for chunk in fixture.chunks {
-        continuation.yield(chunk)
-    }
+    for chunk in fixture.chunks { continuation.yield(chunk) }
     continuation.finish()
 
     let decoder = JSONDecoder()
@@ -170,13 +137,11 @@ private func measureRPCFaultClassification(_ fixture: RPCFaultFixture) throws ->
         let counts: (refused: Int, timedOut: Int) = try fixture.errors.reduce(into: (refused: 0, timedOut: 0)) { tally, fault in
             let line = try JSONLines.encode(EncodedError(error: fault, search: .nest), using: encoder)
             switch fault.reason {
-                case .refused(let rpcError):
-                    tally.refused += 1
-                    digest.combine(rpcError.code)
-                case .timedOut:
-                    tally.timedOut += 1
-                case .transport, .closed, .atCapacity, .decodingFailed, .malformed, .encodingFailed, .cancelled:
-                    break
+            case .refused(let rpcError):
+                tally.refused += 1
+                digest.combine(rpcError.code)
+            case .timedOut: tally.timedOut += 1
+            case .transport, .closed, .atCapacity, .decodingFailed, .malformed, .encodingFailed, .cancelled: break
             }
             digest.combine(line.count)
         }
@@ -188,25 +153,7 @@ private func measureRPCFaultClassification(_ fixture: RPCFaultFixture) throws ->
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    registerAsyncRegimes(
-        "Concurrency/BroadcastFanOut",
-        profile: .async,
-        maxIterations: 200,
-        build: makeBroadcastFixture,
-        measure: measureBroadcastFanOut,
-    )
-    registerAsyncRegimes(
-        "RPC/JSONLinesFraming",
-        profile: .async,
-        maxIterations: 150,
-        build: makeFramingFixture,
-        measure: measureJSONLinesFraming,
-    )
-    registerRegimes(
-        "RPC/FaultClassificationAndEncoding",
-        profile: .alloc,
-        maxIterations: 300,
-        build: makeRPCFaultFixture,
-        measure: measureRPCFaultClassification,
-    )
+    registerAsyncRegimes("Concurrency/BroadcastFanOut", profile: .async, maxIterations: 200, build: makeBroadcastFixture, measure: measureBroadcastFanOut)
+    registerAsyncRegimes("RPC/JSONLinesFraming", profile: .async, maxIterations: 150, build: makeFramingFixture, measure: measureJSONLinesFraming)
+    registerRegimes("RPC/FaultClassificationAndEncoding", profile: .alloc, maxIterations: 300, build: makeRPCFaultFixture, measure: measureRPCFaultClassification)
 }

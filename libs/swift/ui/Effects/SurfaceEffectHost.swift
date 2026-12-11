@@ -7,54 +7,30 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    public func surfaceEffect(
-        _ effect: some SurfaceEffect,
-        drivers: EffectDriver = [],
-        isEnabled: Bool = true,
-    ) -> some View {
+    public func surfaceEffect(_ effect: some SurfaceEffect, drivers: EffectDriver = [], isEnabled: Bool = true) -> some View {
         modifier(SurfaceEffectHostModifier(effect: effect, drivers: drivers, isEnabled: isEnabled))
     }
 
-    public func surfaceEffects(
-        drivers: EffectDriver = [],
-        isEnabled: Bool = true,
-        @SurfaceEffectBuilder _ effects: () -> some SurfaceEffect,
-    ) -> some View {
+    public func surfaceEffects(drivers: EffectDriver = [], isEnabled: Bool = true, @SurfaceEffectBuilder _ effects: () -> some SurfaceEffect) -> some View {
         modifier(SurfaceEffectHostModifier(effect: effects(), drivers: drivers, isEnabled: isEnabled))
     }
 }
 
 extension VisualEffect {
-    public func surfaceEffect(
-        _ effect: some ColorSurfaceEffect,
-        in proxy: GeometryProxy,
-        context: EffectContext = .idle,
-        budget: EffectBudget = .full,
-        isEnabled: Bool = true,
-    ) -> some VisualEffect {
+    public func surfaceEffect(_ effect: some ColorSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
         let active = isEnabled && budget.permitsShaders && !(effect.degradesOnReduceTransparency && context.reduceTransparency)
         return self.colorEffect(effect.colorShader(in: proxy.size, context: context, budget: budget), isEnabled: active)
     }
 
     public func surfaceEffect(
-        _ effect: some DistortionSurfaceEffect,
-        in proxy: GeometryProxy,
-        context: EffectContext = .idle,
-        budget: EffectBudget = .full,
-        isEnabled: Bool = true,
+        _ effect: some DistortionSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true
     ) -> some VisualEffect {
         let active = isEnabled && budget.permitsShaders && !(effect.degradesOnReduceTransparency && context.reduceTransparency)
         let resolved = effect.distortionShader(in: proxy.size, context: context, budget: budget)
         return self.distortionEffect(resolved.shader, maxSampleOffset: resolved.maxSampleOffset, isEnabled: active)
     }
 
-    public func surfaceEffect(
-        _ effect: some LayerSurfaceEffect,
-        in proxy: GeometryProxy,
-        context: EffectContext = .idle,
-        budget: EffectBudget = .full,
-        isEnabled: Bool = true,
-    ) -> some VisualEffect {
+    public func surfaceEffect(_ effect: some LayerSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
         let active = isEnabled && budget.permitsShaders && !(effect.degradesOnReduceTransparency && context.reduceTransparency)
         let resolved = effect.layerShader(in: proxy.size, context: context, budget: budget)
         return self.layerEffect(resolved.shader, maxSampleOffset: resolved.maxSampleOffset, isEnabled: active)
@@ -91,65 +67,47 @@ private struct SurfaceEffectHostModifier<Effect: SurfaceEffect>: ViewModifier {
         let active = isEnabled && budget.permitsShaders && !(effect.degradesOnReduceTransparency && reduceTransparency)
         let frameInterval: TimeInterval? =
             switch (budget.frameInterval, renderActivity.frameInterval) {
-                case (let lhs?, let rhs?): max(lhs, rhs)
-                case (let value?, nil), (nil, let value?): value
-                case (nil, nil): nil
+            case (let lhs?, let rhs?): max(lhs, rhs)
+            case (let value?, nil), (nil, let value?): value
+            case (nil, nil): nil
             }
 
-        rendered(content: content, active: active, budget: budget, needsClock: needsClock, clockRunning: clockRunning, frameInterval: frameInterval)
-            .onGeometryChange(for: CGSize.self) { proxy in
-                proxy.size
-            } action: { newSize in
-                surfaceSize = newSize
+        rendered(content: content, active: active, budget: budget, needsClock: needsClock, clockRunning: clockRunning, frameInterval: frameInterval).onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            surfaceSize = newSize
+        }.onContinuousHover(coordinateSpace: .local) { phase in
+            guard needsLocalChannel, drivers.contains(.hover), surfaceSize.width > 0, surfaceSize.height > 0 else { return }
+            let channel = ensureLocalChannel()
+            switch phase {
+            case .active(let location):
+                let normalized = CGPoint(x: location.x / surfaceSize.width, y: location.y / surfaceSize.height)
+                channel.update(SurfaceInteraction(phase: .hovered, normalizedLocation: normalized, velocity: .zero))
+            case .ended: channel.reset()
             }
-            .onContinuousHover(coordinateSpace: .local) { phase in
-                guard needsLocalChannel, drivers.contains(.hover), surfaceSize.width > 0, surfaceSize.height > 0 else { return }
+        }.simultaneousGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged { value in
+                guard needsLocalChannel, drivers.contains(.drag), surfaceSize.width > 0, surfaceSize.height > 0 else { return }
                 let channel = ensureLocalChannel()
-                switch phase {
-                    case .active(let location):
-                        let normalized = CGPoint(x: location.x / surfaceSize.width, y: location.y / surfaceSize.height)
-                        channel.update(SurfaceInteraction(phase: .hovered, normalizedLocation: normalized, velocity: .zero))
-                    case .ended:
-                        channel.reset()
-                }
+                let normalized = CGPoint(x: value.location.x / surfaceSize.width, y: value.location.y / surfaceSize.height)
+                let velocity = CGVector(dx: value.velocity.width, dy: value.velocity.height)
+                channel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: normalized, velocity: velocity))
+            }.onEnded { _ in
+                guard needsLocalChannel, drivers.contains(.drag) else { return }
+                localChannel?.reset()
+            }, isEnabled: needsLocalChannel && drivers.contains(.drag)
+        ).onChange(of: clockRunning, initial: true) { _, running in
+            switch (running, resumeDate) {
+            case (true, nil): resumeDate = Date()
+            case (false, let started?):
+                accumulatedTime += max(0, Date().timeIntervalSince(started))
+                resumeDate = nil
+            case (true, .some), (false, nil): break
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { value in
-                        guard needsLocalChannel, drivers.contains(.drag), surfaceSize.width > 0, surfaceSize.height > 0 else { return }
-                        let channel = ensureLocalChannel()
-                        let normalized = CGPoint(x: value.location.x / surfaceSize.width, y: value.location.y / surfaceSize.height)
-                        let velocity = CGVector(dx: value.velocity.width, dy: value.velocity.height)
-                        channel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: normalized, velocity: velocity))
-                    }
-                    .onEnded { _ in
-                        guard needsLocalChannel, drivers.contains(.drag) else { return }
-                        localChannel?.reset()
-                    },
-                isEnabled: needsLocalChannel && drivers.contains(.drag),
-            )
-            .onChange(of: clockRunning, initial: true) { _, running in
-                switch (running, resumeDate) {
-                    case (true, nil):
-                        resumeDate = Date()
-                    case (false, let started?):
-                        accumulatedTime += max(0, Date().timeIntervalSince(started))
-                        resumeDate = nil
-                    case (true, .some), (false, nil):
-                        break
-                }
-            }
+        }
     }
 
-    @ViewBuilder
-    private func rendered(
-        content: Content,
-        active: Bool,
-        budget: EffectBudget,
-        needsClock: Bool,
-        clockRunning: Bool,
-        frameInterval: TimeInterval?,
-    ) -> some View {
+    @ViewBuilder private func rendered(content: Content, active: Bool, budget: EffectBudget, needsClock: Bool, clockRunning: Bool, frameInterval: TimeInterval?) -> some View {
         if needsClock {
             TimelineView(.animation(minimumInterval: frameInterval, paused: !clockRunning)) { timeline in
                 let delta = clockRunning ? resumeDate.map { started in max(0, timeline.date.timeIntervalSince(started)) } ?? 0 : 0
@@ -160,20 +118,12 @@ private struct SurfaceEffectHostModifier<Effect: SurfaceEffect>: ViewModifier {
         }
     }
 
-    @ViewBuilder
-    private func applied(content: Content, active: Bool, budget: EffectBudget, time: Double) -> some View {
+    @ViewBuilder private func applied(content: Content, active: Bool, budget: EffectBudget, time: Double) -> some View {
         if active {
             let resolvedTheme = theme.uniforms(colorScheme: colorScheme, contrast: colorSchemeContrast, pixelLength: pixelLength)
             let context = EffectContext(
-                interaction: (inheritedChannel ?? localChannel)?.current ?? .idle,
-                time: time,
-                theme: resolvedTheme,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast,
-                pixelLength: pixelLength,
-                reduceTransparency: reduceTransparency,
-                isRTL: layoutDirection == .rightToLeft,
-            )
+                interaction: (inheritedChannel ?? localChannel)?.current ?? .idle, time: time, theme: resolvedTheme, colorScheme: colorScheme, contrast: colorSchemeContrast, pixelLength: pixelLength,
+                reduceTransparency: reduceTransparency, isRTL: layoutDirection == .rightToLeft)
             content.modifier(effect.makeModifier(size: surfaceSize, context: context, budget: budget))
         } else {
             content

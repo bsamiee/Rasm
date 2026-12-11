@@ -25,26 +25,15 @@ extension ApplicationSession {
     // --- [MENUS]
 
     func level(of ref: Int) throws(DomainError<AutomationReason>) -> InterfaceTree {
-        guard let opens = handleStore.controls[ref]?.control.opens,
-            let id = handleStore.located[ref],
-            let item = handleStore.handles[id]
-        else { throw stale(ref) }
+        guard let opens = handleStore.controls[ref]?.control.opens, let id = handleStore.located[ref], let item = handleStore.handles[id] else { throw stale(ref) }
         let (answer, itemElement) = try read(item)
         guard answer == .success else { throw item.failure(answer, reading: "menu item") }
         let children: [Int] = itemElement.values[.children]?.elements ?? []
         guard let menuID = children.first(where: { child in handleStore.handles[child]?.role == .menu }) else { throw stale(ref) }
         let (elements, truncated) = try walk([(id: menuID, reach: .menu, depth: 2)], page: nil)
         let snap = AccessibilitySnapshot(
-            elements: Array(elements.values),
-            roots: [menuID],
-            windows: self.windows(blocking: false),
-            documents: Array(openCommandDocuments),
-            regular: instance.activationPolicy == .regular,
-            focused: nil,
-            truncated: truncated,
-            extras: nil,
-            full: [menuID],
-        )
+            elements: Array(elements.values), roots: [menuID], windows: self.windows(blocking: false), documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular,
+            focused: nil, truncated: truncated, extras: nil, full: [menuID])
         let tree = InterfaceTree(snap, sequence: sequence, under: [menuID: handleStore.locators[opens]], ref: intern)
         locate(tree)
         for container in tree.containers {
@@ -61,8 +50,9 @@ extension ApplicationSession {
         if head.answer == .apiDisabled || head.answer == .cannotComplete { throw menu.failure(head.answer, reading: "menu") }
         guard head.answer == .success, head.element.role == .menu else { return }
         let id = head.element.id
-        let row: InstanceState.Window? = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog, of: instance.process.pid, remote: true)
-            .first { row in row.number == menu.drawingWindow(using: windowRecords) }
+        let row: InstanceState.Window? = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog, of: instance.process.pid, remote: true).first { row in
+            row.number == menu.drawingWindow(using: windowRecords)
+        }
         let listing: Int? = handleStore.owners[id].flatMap { ref in handleStore.locators.firstIndex(of: Locator(steps: Array(handleStore.locators[ref].steps.dropLast()))) }
         let parent: Int? = head.element.values[.parent]?.element.flatMap { parentID in handleStore.owners[parentID] }
         let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].compactMap { ref in ref.flatMap { ref in handleStore.controls[ref] } }.first
@@ -70,32 +60,13 @@ extension ApplicationSession {
         let shown: [AccessibilityElement] = elements.values.map { element in
             guard element.id == id, let row else { return element }
             return AccessibilityElement(
-                id: element.id,
-                values: element.values.merging([
-                    .position: .point(value: row.frame.origin),
-                    .size: .size(value: row.frame.size),
-                ]) { _, pos in pos },
-                actions: element.actions,
-                window: row.number,
-                descriptions: element.descriptions,
-                settable: element.settable,
-                rows: element.rows,
-            )
+                id: element.id, values: element.values.merging([.position: .point(value: row.frame.origin), .size: .size(value: row.frame.size)]) { _, pos in pos }, actions: element.actions,
+                window: row.number, descriptions: element.descriptions, settable: element.settable, rows: element.rows)
         }
         let snap = AccessibilitySnapshot(
-            elements: shown,
-            roots: [id],
-            windows: self.windows(blocking: false),
-            documents: Array(openCommandDocuments),
-            regular: instance.activationPolicy == .regular,
-            focused: nil,
-            truncated: truncated,
-            extras: nil,
-            full: [id],
-        )
-        let address: Locator? = opener.map { entry in
-            entry.control.opens.map { ref in handleStore.locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole))
-        }
+            elements: shown, roots: [id], windows: self.windows(blocking: false), documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: nil,
+            truncated: truncated, extras: nil, full: [id])
+        let address: Locator? = opener.map { entry in entry.control.opens.map { ref in handleStore.locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole)) }
         let tree = InterfaceTree(snap, sequence: sequence, under: address.map { locator in [id: locator] } ?? [:], ref: intern)
         locate(tree)
         for container in tree.containers {
@@ -108,11 +79,8 @@ extension ApplicationSession {
     }
 
     nonisolated func presenting<References: Collection<Int>, Value>(
-        _ refs: References,
-        by opening: NSAccessibility.Action? = nil,
-        keeping: Bool = false,
-        clock: some Clock<Duration> = SuspendingClock(),
-        _ body: ([Container]) async throws(DomainError<AutomationReason>) -> Value,
+        _ refs: References, by opening: NSAccessibility.Action? = nil, keeping: Bool = false, clock: some Clock<Duration> = SuspendingClock(),
+        _ body: ([Container]) async throws(DomainError<AutomationReason>) -> Value
     ) async throws(DomainError<AutomationReason>) -> (value: Value, activation: ActivationState?, restored: DomainError<AutomationReason>?) {
         let process: pid_t = instance.process.pid
         let frontPID: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
@@ -121,14 +89,12 @@ extension ApplicationSession {
                 guard let frontPID else { return nil }
                 return try RunningApplication.all { app in app.processIdentifier == frontPID }.first
             }) {
-                case .success(let app): app
-                case .failure(let error): throw DomainError<AutomationReason>(error)
+            case .success(let app): app
+            case .failure(let error): throw DomainError<AutomationReason>(error)
             }
         var levels: [(container: Container?, activation: ActivationState?, keeping: Bool)] = []
         let value = await Result { () async throws(DomainError<AutomationReason>) -> Value in
-            for ref in refs {
-                levels.append(try await popUp(ref, opening: opening, keeping: keeping, clock: clock))
-            }
+            for ref in refs { levels.append(try await popUp(ref, opening: opening, keeping: keeping, clock: clock)) }
             return try await body(levels.compactMap(\.container))
         }
         let kept: Bool = value.is(\.success) && levels.contains(where: \.keeping)
@@ -151,26 +117,25 @@ extension ApplicationSession {
         }
         let (back, unrestored): (Bool?, DomainError<AutomationReason>?) =
             switch restoring {
-                case .success(let restored): (restored, nil)
-                case .failure(let error): (nil, error)
+            case .success(let restored): (restored, nil)
+            case .failure(let error): (nil, error)
             }
         let unclosed: DomainError<AutomationReason>? =
             switch closed {
-                case .success: nil
-                case .failure(let error): error
+            case .success: nil
+            case .failure(let error): error
             }
         let restoration: DomainError<AutomationReason>? =
             switch (unrestored, unclosed) {
-                case (let first?, let second?): DomainError<AutomationReason>(subject: instance.displayName, reason: .attempts([first, second]))
-                case (let single?, nil), (nil, let single?): single
-                case (nil, nil): nil
+            case (let first?, let second?): DomainError<AutomationReason>(subject: instance.displayName, reason: .attempts([first, second]))
+            case (let single?, nil), (nil, let single?): single
+            case (nil, nil): nil
             }
         let presented: Value =
             switch (value, restoration) {
-                case (.success(let presented), _): presented
-                case (.failure(let error), nil): throw error
-                case (.failure(let error), let restoration?):
-                    throw DomainError<AutomationReason>(subject: instance.displayName, reason: .attempts([error, restoration]))
+            case (.success(let presented), _): presented
+            case (.failure(let error), nil): throw error
+            case (.failure(let error), let restoration?): throw DomainError<AutomationReason>(subject: instance.displayName, reason: .attempts([error, restoration]))
             }
         let shown: [ActivationState] = levels.compactMap(\.activation)
         let fronted: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
@@ -181,34 +146,22 @@ extension ApplicationSession {
     }
 
     nonisolated func presenting<Value>(
-        _ ref: Int?,
-        by opening: NSAccessibility.Action? = nil,
-        keeping: Bool = false,
-        clock: some Clock<Duration> = SuspendingClock(),
-        _ body: ([Container]) async throws(DomainError<AutomationReason>) -> Value,
+        _ ref: Int?, by opening: NSAccessibility.Action? = nil, keeping: Bool = false, clock: some Clock<Duration> = SuspendingClock(),
+        _ body: ([Container]) async throws(DomainError<AutomationReason>) -> Value
     ) async throws(DomainError<AutomationReason>) -> (value: Value, activation: ActivationState?, restored: DomainError<AutomationReason>?) {
         try await presenting(ref.map { ref in [ref] } ?? [], by: opening, keeping: keeping, clock: clock, body)
     }
 
     nonisolated func presenting<Value>(
-        _ ref: Int?,
-        by opening: NSAccessibility.Action? = nil,
-        keeping: Bool = false,
-        clock: some Clock<Duration> = SuspendingClock(),
-        _ body: () async throws(DomainError<AutomationReason>) -> Value,
+        _ ref: Int?, by opening: NSAccessibility.Action? = nil, keeping: Bool = false, clock: some Clock<Duration> = SuspendingClock(), _ body: () async throws(DomainError<AutomationReason>) -> Value
     ) async throws(DomainError<AutomationReason>) -> (value: Value, activation: ActivationState?, restored: DomainError<AutomationReason>?) {
         try await presenting(ref, by: opening, keeping: keeping, clock: clock) { _ async throws(DomainError<AutomationReason>) in try await body() }
     }
 
     private func popUp(
-        _ ref: Int,
-        opening: NSAccessibility.Action? = nil,
-        keeping: Bool = false,
-        clock: some Clock<Duration> = SuspendingClock(),
+        _ ref: Int, opening: NSAccessibility.Action? = nil, keeping: Bool = false, clock: some Clock<Duration> = SuspendingClock()
     ) async throws(DomainError<AutomationReason>) -> (container: Container?, activation: ActivationState?, keeping: Bool) {
-        if let held = open[ref], try usable(held) {
-            return (held, nil, true)
-        }
+        if let held = open[ref], try usable(held) { return (held, nil, true) }
         guard handleStore.locators.indices.contains(ref) else { throw stale(ref) }
         let openers = openers(along: handleStore.locators[ref].steps, by: opening)
         guard !openers.isEmpty else { throw stale(ref) }
@@ -216,26 +169,17 @@ extension ApplicationSession {
     }
 
     private func step(
-        openers: [(control: Control, action: NSAccessibility.Action)],
-        index: Int,
-        targetRef: Int,
-        opening: NSAccessibility.Action?,
-        keeping: Bool,
-        clock: some Clock<Duration>,
+        openers: [(control: Control, action: NSAccessibility.Action)], index: Int, targetRef: Int, opening: NSAccessibility.Action?, keeping: Bool, clock: some Clock<Duration>
     ) async throws(DomainError<AutomationReason>) -> (container: Container?, activation: ActivationState?, keeping: Bool) {
         let (opener, requested) = openers[index]
         let terminal: Bool = opener.ref == targetRef && opening != nil
         let kept: Bool = keeping && terminal
         let extra: Bool = bars.contains { bar in bar.kind == .statusItem && opener.locator.steps.starts(with: bar.locator.steps) }
         let native: Bool = bars.contains { bar in bar.kind == .menuBar && opener.locator.steps.starts(with: bar.locator.steps) }
-        let anchored: [Container] = open.values.filter { held in
-            held.kind == .menu && held.locator.steps.dropLast().elementsEqual(opener.locator.steps)
-        }
+        let anchored: [Container] = open.values.filter { held in held.kind == .menu && held.locator.steps.dropLast().elementsEqual(opener.locator.steps) }
         if !terminal {
             for standing in anchored where try usable(standing) {
-                if index + 1 < openers.count {
-                    return try await step(openers: openers, index: index + 1, targetRef: targetRef, opening: opening, keeping: keeping, clock: clock)
-                }
+                if index + 1 < openers.count { return try await step(openers: openers, index: index + 1, targetRef: targetRef, opening: opening, keeping: keeping, clock: clock) }
                 return (standing, nil, kept)
             }
         }
@@ -267,43 +211,33 @@ extension ApplicationSession {
                 let readback: Opening? = try await Task.withTimeout(self.policy.messagingTimeout, clock: clock) { () async throws(DomainError<AutomationReason>) -> Opening in
                     let states = events.filter { message in message.is(\.state) }.map { _ in Result<AXError, DomainError<AutomationReason>>?.none }
                     for await wake in chain([Result<AXError, DomainError<AutomationReason>>?.none].async, merge(states, replies.map(Optional.some))) {
-                        if let resolved = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) {
-                            return resolved
-                        }
+                        if let resolved = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return resolved }
                         if case .some(.failure(let error)) = wake { throw error }
-                        if case .some(.success(let code)) = wake, code != .success {
-                            throw DomainError<AutomationReason>(code, subject: subject, process: process, call: .action)
-                        }
+                        if case .some(.success(let code)) = wake, code != .success { throw DomainError<AutomationReason>(code, subject: subject, process: process, call: .action) }
                     }
                     throw DomainError<AutomationReason>(subject: subject, reason: .unanswered)
                 }
                 return (readback, pressed)
-            },
-        )
+            })
         if let released = hold.released { throw released }
         let (readback, pressedTask) = try hold.value.get()
         let activation: ActivationState = instance.isActive ? .foreground : .background
         let container: Container? = try await resolveOpenedContainer(readback, opener: opener, pressedTask: pressedTask)
-        if index + 1 < openers.count {
-            return try await step(openers: openers, index: index + 1, targetRef: targetRef, opening: opening, keeping: keeping, clock: clock)
-        }
+        if index + 1 < openers.count { return try await step(openers: openers, index: index + 1, targetRef: targetRef, opening: opening, keeping: keeping, clock: clock) }
         return (container, activation, kept)
     }
 
     private func resolveOpenedContainer(
-        _ readback: Opening?,
-        opener: Control,
-        pressedTask: Task<Result<AXError, DomainError<AutomationReason>>, Never>,
+        _ readback: Opening?, opener: Control, pressedTask: Task<Result<AXError, DomainError<AutomationReason>>, Never>
     ) async throws(DomainError<AutomationReason>) -> Container? {
         switch readback {
-            case .container(let opened):
-                return opened
-            case .menu(let menu):
-                try track(menu, openedBy: opener)
-                return open.values.first { held in handleStore.located[held.ref].flatMap { id in handleStore.handles[id] } == menu }
-            case .window, nil:
-                _ = try await pressedTask.value.get()
-                return nil
+        case .container(let opened): return opened
+        case .menu(let menu):
+            try track(menu, openedBy: opener)
+            return open.values.first { held in handleStore.located[held.ref].flatMap { id in handleStore.handles[id] } == menu }
+        case .window, nil:
+            _ = try await pressedTask.value.get()
+            return nil
         }
     }
 
@@ -317,44 +251,28 @@ extension ApplicationSession {
         let trackResults: [Result<Void, DomainError<AutomationReason>>] = children.compactMap { childID in handleStore.handles[childID] }.map { child in
             Result { () throws(DomainError<AutomationReason>) in try track(child, openedBy: opener) }
         }
-        let trackFailures: [DomainError<AutomationReason>] = trackResults.compactMap { result in
-            if case .failure(let error) = result { error } else { nil }
-        }
-        if let nonTimeoutError = trackFailures.first(where: { error in error.reason != .unanswered }) {
-            throw nonTimeoutError
-        }
+        let trackFailures: [DomainError<AutomationReason>] = trackResults.compactMap { result in if case .failure(let error) = result { error } else { nil } }
+        if let nonTimeoutError = trackFailures.first(where: { error in error.reason != .unanswered }) { throw nonTimeoutError }
         let fresh = open.values.filter { held in !existing.contains(held.ref) }
         let attached: [Container] = fresh.filter { held in
             guard let id = handleStore.located[held.ref] else { return false }
             let addressed: Bool = held.kind == .menu && held.locator.steps.dropLast().elementsEqual(opener.locator.steps)
             return addressed || children.contains(id) || linked.contains(id)
         }
-        for scope in attached where try usable(scope) {
-            return .container(scope)
-        }
-        for held in fresh where try usable(held) {
-            return .container(held)
-        }
+        for scope in attached where try usable(scope) { return .container(scope) }
+        for held in fresh where try usable(held) { return .container(held) }
         let expanded: Bool? = shown.flag(.expanded)
-        if collapsed, expanded == true, let menuID = children.first(where: { child in handleStore.handles[child]?.role == .menu }), let menu = handleStore.handles[menuID] {
-            return .menu(menu)
-        }
+        if collapsed, expanded == true, let menuID = children.first(where: { child in handleStore.handles[child]?.role == .menu }), let menu = handleStore.handles[menuID] { return .menu(menu) }
         let catalog = WindowCatalog(connection: connection)
         let currentWindows = try InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], catalog: catalog, of: instance.process.pid)
-        if let opened = currentWindows.first(where: { row in !windows.contains(row.number) }) {
-            return .window(opened.number)
-        }
-        if let timeoutError = trackFailures.first(where: { error in error.reason == .unanswered }) {
-            throw timeoutError
-        }
+        if let opened = currentWindows.first(where: { row in !windows.contains(row.number) }) { return .window(opened.number) }
+        if let timeoutError = trackFailures.first(where: { error in error.reason == .unanswered }) { throw timeoutError }
         return nil
     }
 
     private func usable(_ container: Container) throws(DomainError<AutomationReason>) -> Bool {
         if container.kind == .menu {
-            guard let element = handleStore.located[container.ref].flatMap({ id in handleStore.handles[id] }),
-                element.frame != nil
-            else { return false }
+            guard let element = handleStore.located[container.ref].flatMap({ id in handleStore.handles[id] }), element.frame != nil else { return false }
             return true
         }
         guard let number = container.window else { return true }
@@ -367,10 +285,7 @@ extension ApplicationSession {
         steps.indices.compactMap { index in
             let prefix = Locator(steps: Array(steps[...index]))
             guard let ref = handleStore.locators.firstIndex(of: prefix), let control = handleStore.controls[ref]?.control else { return nil }
-            let action: NSAccessibility.Action =
-                control.opens != nil || control.opensPopup == true || control.role == .comboBox
-                ? (opening ?? .press)
-                : .press
+            let action: NSAccessibility.Action = control.opens != nil || control.opensPopup == true || control.role == .comboBox ? (opening ?? .press) : .press
             return (control, action)
         }
     }
@@ -383,13 +298,7 @@ extension ApplicationSession {
             let subject = "\(NSAccessibility.Action.cancel.rawValue) on \(element.diagnosticName)"
             throw DomainError<AutomationReason>(answer, subject: subject, process: instance.process.pid, call: .action)
         }
-        _ = try await next(
-            { change in
-                if case .closed(let container, _, _, _) = change, container == level { () } else { nil }
-            },
-            in: events,
-            clock: clock,
-        )
+        _ = try await next({ change in if case .closed(let container, _, _, _) = change, container == level { () } else { nil } }, in: events, clock: clock)
     }
 
     func resolve(_ ref: Int) async throws(DomainError<AutomationReason>) -> AXUIElement {
@@ -402,11 +311,7 @@ extension ApplicationSession {
         if let scope { _ = try await interface(scope) }
         if let element = live() { return element }
         for (opener, _) in openers(along: handleStore.locators[ref].steps, by: nil) {
-            do throws(DomainError<AutomationReason>) {
-                _ = try await popUp(opener.ref)
-            } catch  where error.reason.is(\.notOpen) {
-                continue
-            }
+            do throws(DomainError<AutomationReason>) { _ = try await popUp(opener.ref) } catch  where error.reason.is(\.notOpen) { continue }
             if let element = live() { return element }
         }
         let rowRef: Int? = handleStore.controls[ref].flatMap { held in held.control.kind == .row ? ref : held.control.parent }

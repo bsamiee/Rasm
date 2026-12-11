@@ -13,9 +13,7 @@ public struct SecondOrderDynamicsParameters: Hashable, Sendable {
     public let response: Double
 
     public init?(frequency: Double, damping: Double, response: Double = 0.0) {
-        guard frequency.isFinite, frequency > 0, damping.isFinite, damping >= 0, response.isFinite else {
-            return nil
-        }
+        guard frequency.isFinite, frequency > 0, damping.isFinite, damping >= 0, response.isFinite else { return nil }
         self.frequency = frequency
         self.damping = damping
         self.response = response
@@ -27,18 +25,14 @@ public struct SecondOrderDynamicsParameters: Hashable, Sendable {
         self.response = response
     }
 
-    public var k1: Double {
-        damping / (.pi * frequency)
-    }
+    public var k1: Double { damping / (.pi * frequency) }
 
     public var k2: Double {
         let omega = 2 * .pi * frequency
         return 1 / (omega * omega)
     }
 
-    public var k3: Double {
-        response * damping / (2 * .pi * frequency)
-    }
+    public var k3: Double { response * damping / (2 * .pi * frequency) }
 
     public func k2Stable(for deltaTime: TimeInterval) -> Double {
         let dt = deltaTime.isFinite && deltaTime > 0 ? deltaTime : 0
@@ -59,13 +53,7 @@ public struct SecondOrderDynamicsSystem<Value: VectorArithmetic> {
         public var previousTarget: Value
         public var isAtRest: Bool
 
-        public init(
-            position: Value = .zero,
-            velocity: Value = .zero,
-            lastTime: TimeInterval = 0,
-            previousTarget: Value = .zero,
-            isAtRest: Bool = false,
-        ) {
+        public init(position: Value = .zero, velocity: Value = .zero, lastTime: TimeInterval = 0, previousTarget: Value = .zero, isAtRest: Bool = false) {
             self.position = position
             self.velocity = velocity
             self.lastTime = lastTime
@@ -76,9 +64,7 @@ public struct SecondOrderDynamicsSystem<Value: VectorArithmetic> {
 
     public let parameters: SecondOrderDynamicsParameters
 
-    public init(parameters: SecondOrderDynamicsParameters) {
-        self.parameters = parameters
-    }
+    public init(parameters: SecondOrderDynamicsParameters) { self.parameters = parameters }
 
     public func step(state: inout State, target: Value, deltaTime: TimeInterval) {
         guard deltaTime.isFinite, deltaTime > 0 else { return }
@@ -99,9 +85,7 @@ public struct SecondOrderDynamicsSystem<Value: VectorArithmetic> {
         state.lastTime += deltaTime
         let scaledDisplacement = (target - state.position).scaled(by: Self.unitScale)
         let scaledVelocity = state.velocity.scaled(by: Self.unitScale)
-        state.isAtRest =
-            scaledDisplacement.magnitudeSquared < Self.restToleranceSquared
-            && scaledVelocity.magnitudeSquared < Self.restToleranceSquared
+        state.isAtRest = scaledDisplacement.magnitudeSquared < Self.restToleranceSquared && scaledVelocity.magnitudeSquared < Self.restToleranceSquared
     }
 
     public func evaluate(value: Value, time: TimeInterval, state: inout State) -> Value? {
@@ -130,40 +114,23 @@ extension SecondOrderDynamicsSystem.State: Sendable where Value: Sendable {}
 public struct SecondOrderDynamicsAnimation: CustomAnimation, Hashable, Sendable {
     public let parameters: SecondOrderDynamicsParameters
 
-    public init(parameters: SecondOrderDynamicsParameters = .smooth) {
-        self.parameters = parameters
-    }
+    public init(parameters: SecondOrderDynamicsParameters = .smooth) { self.parameters = parameters }
 
-    public nonisolated func animate<V: VectorArithmetic>(
-        value: V,
-        time: TimeInterval,
-        context: inout AnimationContext<V>,
-    ) -> V? {
+    public nonisolated func animate<V: VectorArithmetic>(value: V, time: TimeInterval, context: inout AnimationContext<V>) -> V? {
         var state = context.state[DynamicsStateKey<V>.self] ?? SecondOrderDynamicsSystem<V>.State()
         let result = SecondOrderDynamicsSystem<V>(parameters: parameters).evaluate(value: value, time: time, state: &state)
         context.state[DynamicsStateKey<V>.self] = state
         return result
     }
 
-    public nonisolated func velocity<V: VectorArithmetic>(
-        value: V,
-        time: TimeInterval,
-        context: AnimationContext<V>,
-    ) -> V? {
+    public nonisolated func velocity<V: VectorArithmetic>(value: V, time: TimeInterval, context: AnimationContext<V>) -> V? {
         var state = context.state[DynamicsStateKey<V>.self] ?? SecondOrderDynamicsSystem<V>.State()
         _ = SecondOrderDynamicsSystem<V>(parameters: parameters).evaluate(value: value, time: time, state: &state)
         return state.isAtRest ? nil : state.velocity
     }
 
-    public nonisolated func shouldMerge<V: VectorArithmetic>(
-        previous _: Animation,
-        value _: V,
-        time _: TimeInterval,
-        context: inout AnimationContext<V>,
-    ) -> Bool {
-        guard var state = context.state[DynamicsStateKey<V>.self],
-            SecondOrderDynamicsSystem<V>(parameters: parameters).merge(state: &state)
-        else { return false }
+    public nonisolated func shouldMerge<V: VectorArithmetic>(previous _: Animation, value _: V, time _: TimeInterval, context: inout AnimationContext<V>) -> Bool {
+        guard var state = context.state[DynamicsStateKey<V>.self], SecondOrderDynamicsSystem<V>(parameters: parameters).merge(state: &state) else { return false }
         context.state[DynamicsStateKey<V>.self] = state
         return true
     }
@@ -189,23 +156,14 @@ public struct BallisticSpringAnimation: CustomAnimation, Hashable, Sendable {
     public let initialVelocityScale: Double
     public let restEpsilon: Double
 
-    public init(
-        spring: Spring = .snappy,
-        initialVelocity: Double = 0,
-        initialVelocityScale: Double = 1.0,
-        restEpsilon: Double = defaultRestEpsilon,
-    ) {
+    public init(spring: Spring = .snappy, initialVelocity: Double = 0, initialVelocityScale: Double = 1.0, restEpsilon: Double = defaultRestEpsilon) {
         self.spring = spring
         self.initialVelocity = initialVelocity.isFinite ? initialVelocity : 0
         self.initialVelocityScale = initialVelocityScale.isFinite ? initialVelocityScale : 1.0
         self.restEpsilon = restEpsilon.isFinite && restEpsilon > 0 ? restEpsilon : Self.defaultRestEpsilon
     }
 
-    public nonisolated func evaluate<V: VectorArithmetic>(
-        value: V,
-        time: TimeInterval,
-        state: inout State<V>,
-    ) -> V? {
+    public nonisolated func evaluate<V: VectorArithmetic>(value: V, time: TimeInterval, state: inout State<V>) -> V? {
         state.initialVelocity = resolvedInitialVelocity(for: value, state: state)
         let duration = spring.settlingDuration(target: value, initialVelocity: state.initialVelocity, epsilon: restEpsilon)
         guard time.isFinite, time < duration else {
@@ -220,49 +178,27 @@ public struct BallisticSpringAnimation: CustomAnimation, Hashable, Sendable {
         return position
     }
 
-    public nonisolated func handoff<V: VectorArithmetic>(
-        previousVelocity: V?,
-        state: inout State<V>,
-    ) -> Bool {
-        guard let velocity = previousVelocity ?? (state.isActive ? state.lastVelocity : nil) else {
-            return false
-        }
-        state = State(
-            initialVelocity: velocity.scaled(by: initialVelocityScale),
-            lastVelocity: velocity,
-            isActive: true,
-        )
+    public nonisolated func handoff<V: VectorArithmetic>(previousVelocity: V?, state: inout State<V>) -> Bool {
+        guard let velocity = previousVelocity ?? (state.isActive ? state.lastVelocity : nil) else { return false }
+        state = State(initialVelocity: velocity.scaled(by: initialVelocityScale), lastVelocity: velocity, isActive: true)
         return true
     }
 
-    public nonisolated func animate<V: VectorArithmetic>(
-        value: V,
-        time: TimeInterval,
-        context: inout AnimationContext<V>,
-    ) -> V? {
+    public nonisolated func animate<V: VectorArithmetic>(value: V, time: TimeInterval, context: inout AnimationContext<V>) -> V? {
         var state = context.state[BallisticStateKey<V>.self]
         let position = evaluate(value: value, time: time, state: &state)
         context.state[BallisticStateKey<V>.self] = state
         return position
     }
 
-    public nonisolated func velocity<V: VectorArithmetic>(
-        value: V,
-        time: TimeInterval,
-        context: AnimationContext<V>,
-    ) -> V? {
+    public nonisolated func velocity<V: VectorArithmetic>(value: V, time: TimeInterval, context: AnimationContext<V>) -> V? {
         let initialVelocity = resolvedInitialVelocity(for: value, state: context.state[BallisticStateKey<V>.self])
         let duration = spring.settlingDuration(target: value, initialVelocity: initialVelocity, epsilon: restEpsilon)
         guard time.isFinite, time < duration else { return nil }
         return spring.velocity(target: value, initialVelocity: initialVelocity, time: time)
     }
 
-    public nonisolated func shouldMerge<V: VectorArithmetic>(
-        previous: Animation,
-        value: V,
-        time: TimeInterval,
-        context: inout AnimationContext<V>,
-    ) -> Bool {
+    public nonisolated func shouldMerge<V: VectorArithmetic>(previous: Animation, value: V, time: TimeInterval, context: inout AnimationContext<V>) -> Bool {
         var state = context.state[BallisticStateKey<V>.self]
         let previousVelocity = previous.velocity(value: value, time: time, context: context)
         guard handoff(previousVelocity: previousVelocity, state: &state) else { return false }
@@ -275,42 +211,24 @@ public struct BallisticSpringAnimation: CustomAnimation, Hashable, Sendable {
     }
 }
 
-private struct DynamicsStateKey<V: VectorArithmetic>: AnimationStateKey {
-    static var defaultValue: SecondOrderDynamicsSystem<V>.State? { nil }
-}
+private struct DynamicsStateKey<V: VectorArithmetic>: AnimationStateKey { static var defaultValue: SecondOrderDynamicsSystem<V>.State? { nil } }
 
 extension BallisticSpringAnimation.State: Equatable where V: Equatable {}
 extension BallisticSpringAnimation.State: Sendable where V: Sendable {}
 
-private struct BallisticStateKey<V: VectorArithmetic>: AnimationStateKey {
-    static var defaultValue: BallisticSpringAnimation.State<V> {
-        BallisticSpringAnimation.State()
-    }
-}
+private struct BallisticStateKey<V: VectorArithmetic>: AnimationStateKey { static var defaultValue: BallisticSpringAnimation.State<V> { BallisticSpringAnimation.State() } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Animation {
-    public static func secondOrderDynamics(
-        _ parameters: SecondOrderDynamicsParameters = .smooth
-    ) -> Animation {
-        Animation(SecondOrderDynamicsAnimation(parameters: parameters))
-    }
+    public static func secondOrderDynamics(_ parameters: SecondOrderDynamicsParameters = .smooth) -> Animation { Animation(SecondOrderDynamicsAnimation(parameters: parameters)) }
 
-    public static func secondOrderDynamics(
-        frequency: Double,
-        damping: Double,
-        response: Double = 0.0,
-    ) -> Animation {
+    public static func secondOrderDynamics(frequency: Double, damping: Double, response: Double = 0.0) -> Animation {
         let resolved = SecondOrderDynamicsParameters(frequency: frequency, damping: damping, response: response) ?? .smooth
         return Animation(SecondOrderDynamicsAnimation(parameters: resolved))
     }
 
-    public static func ballisticSpring(
-        _ spring: Spring = .snappy,
-        initialVelocity: Double = 0,
-        initialVelocityScale: Double = 1.0,
-    ) -> Animation {
+    public static func ballisticSpring(_ spring: Spring = .snappy, initialVelocity: Double = 0, initialVelocityScale: Double = 1.0) -> Animation {
         Animation(BallisticSpringAnimation(spring: spring, initialVelocity: initialVelocity, initialVelocityScale: initialVelocityScale))
     }
 }

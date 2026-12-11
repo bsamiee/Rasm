@@ -5,9 +5,7 @@ package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable
-@ErrorReason
-package enum HostReason {
+@CasePathable @ErrorReason package enum HostReason {
     case absent
     case size(expected: Int, read: Int)
     case malformed(String)

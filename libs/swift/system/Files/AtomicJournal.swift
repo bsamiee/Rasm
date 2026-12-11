@@ -13,15 +13,15 @@ package struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
 
         fileprivate var decoding: JSONDecoder.DateDecodingStrategy {
             switch self {
-                case .iso8601: .iso8601
-                case .deferredToDate: .deferredToDate
+            case .iso8601: .iso8601
+            case .deferredToDate: .deferredToDate
             }
         }
 
         fileprivate var encoding: JSONEncoder.DateEncodingStrategy {
             switch self {
-                case .iso8601: .iso8601
-                case .deferredToDate: .deferredToDate
+            case .iso8601: .iso8601
+            case .deferredToDate: .deferredToDate
             }
         }
     }
@@ -40,9 +40,7 @@ package struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
         self.dateCoding = dateCoding
     }
 
-    package init(url: URL, permissions: FilePermissions = .ownerReadWrite, dateCoding: DateCoding = .iso8601) {
-        self.init(path: url.filePath, permissions: permissions, dateCoding: dateCoding)
-    }
+    package init(url: URL, permissions: FilePermissions = .ownerReadWrite, dateCoding: DateCoding = .iso8601) { self.init(path: url.filePath, permissions: permissions, dateCoding: dateCoding) }
 
     // --- [OPERATIONS]
 
@@ -51,11 +49,7 @@ package struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
         guard let data = try DomainError<FileReason>.ifPresent(target, { try Data(contentsOf: target) }) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = dateCoding.decoding
-        do {
-            return try decoder.decode([Entry].self, from: data)
-        } catch {
-            throw DomainError<FileReason>(file: target, error)
-        }
+        do { return try decoder.decode([Entry].self, from: data) } catch { throw DomainError<FileReason>(file: target, error) }
     }
 
     package func save(_ entries: [Entry]) throws(DomainError<FileReason>) {
@@ -63,17 +57,11 @@ package struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = dateCoding.encoding
-        do {
-            try target.writeAtomically(try encoder.encode(entries), permissions: permissions)
-        } catch {
-            throw DomainError<FileReason>(file: target, error)
-        }
+        do { try target.writeAtomically(try encoder.encode(entries), permissions: permissions) } catch { throw DomainError<FileReason>(file: target, error) }
     }
 
     package func remove() throws(DomainError<FileReason>) {
         let target = url
-        _ = try DomainError<FileReason>.ifPresent(target) {
-            try FileManager.default.removeItem(at: target)
-        }
+        _ = try DomainError<FileReason>.ifPresent(target) { try FileManager.default.removeItem(at: target) }
     }
 }

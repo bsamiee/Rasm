@@ -6,25 +6,19 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct DarwinCTests {
-    @Test
-    func ioSystemPowerMessageCasesAreDistinctAndRoundTrip() {
+@Suite struct DarwinCTests {
+    @Test func ioSystemPowerMessageCasesAreDistinctAndRoundTrip() {
         let messages: [IOSystemPowerMessage] = [.canSleep, .willNotSleep, .willSleep, .willPowerOn, .hasPoweredOn]
         expectNoDifference(Set(messages.map(\.rawValue)).count, messages.count)
-        for message in messages {
-            expectNoDifference(IOSystemPowerMessage(rawValue: message.rawValue), message)
-        }
+        for message in messages { expectNoDifference(IOSystemPowerMessage(rawValue: message.rawValue), message) }
     }
 
-    @Test
-    func quarantineExtendedAttributeNameMatchesAppleQuarantine() throws {
+    @Test func quarantineExtendedAttributeNameMatchesAppleQuarantine() throws {
         let name = try unsafe String(cString: #require(quarantineExtendedAttributeName()))
         expectNoDifference(name, "com.apple.quarantine")
     }
 
-    @Test
-    func quarantineExtendedAttributeWorksWithPOSIXExtendedAttributeSyscalls() throws {
+    @Test func quarantineExtendedAttributeWorksWithPOSIXExtendedAttributeSyscalls() throws {
         let xattrName = try unsafe String(cString: #require(quarantineExtendedAttributeName()))
         let payload = Array("0081;65000000;Safari;".utf8)
         let folder = FileManager.default.temporaryDirectory.appending(component: "DarwinCTests-\(UUID().uuidString)")
@@ -35,15 +29,11 @@ struct DarwinCTests {
         try #require(created)
         let path = fileURL.path(percentEncoded: false)
 
-        let setStatus = payload.withUnsafeBytes { bytes in
-            unsafe setxattr(path, xattrName, bytes.baseAddress, bytes.count, 0, 0)
-        }
+        let setStatus = payload.withUnsafeBytes { bytes in unsafe setxattr(path, xattrName, bytes.baseAddress, bytes.count, 0, 0) }
         expectNoDifference(setStatus, 0)
 
         var readBuffer = [UInt8](repeating: 0, count: 64)
-        let readSize = readBuffer.withUnsafeMutableBytes { bytes in
-            unsafe getxattr(path, xattrName, bytes.baseAddress, bytes.count, 0, 0)
-        }
+        let readSize = readBuffer.withUnsafeMutableBytes { bytes in unsafe getxattr(path, xattrName, bytes.baseAddress, bytes.count, 0, 0) }
         expectNoDifference(readSize, payload.count)
         expectNoDifference(Array(readBuffer.prefix(readSize)), payload)
 
@@ -51,8 +41,7 @@ struct DarwinCTests {
         expectNoDifference(removeStatus, 0)
     }
 
-    @Test
-    func responsibilityPIDResolvesCurrentProcessAndRejectsInvalidPID() {
+    @Test func responsibilityPIDResolvesCurrentProcessAndRejectsInvalidPID() {
         let responsible = responsiblePID(for: getpid())
         #expect(responsible > 0)
 
@@ -63,8 +52,7 @@ struct DarwinCTests {
         #expect(failureErrno > 0)
     }
 
-    @Test
-    func spawnAttributesDisclaimUpdatesPosixSpawnAttributesAndPreservesFlags() throws {
+    @Test func spawnAttributesDisclaimUpdatesPosixSpawnAttributesAndPreservesFlags() throws {
         var attributes: posix_spawnattr_t?
         let initialized = unsafe posix_spawnattr_init(&attributes) == 0
         try #require(initialized)

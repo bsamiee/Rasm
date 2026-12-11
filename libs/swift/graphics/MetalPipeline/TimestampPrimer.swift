@@ -8,9 +8,7 @@ public struct TimestampSample: Equatable, Sendable {
     public let startTicks: UInt64
     public let endTicks: UInt64
 
-    public var elapsedTicks: UInt64 {
-        endTicks >= startTicks ? endTicks - startTicks : 0
-    }
+    public var elapsedTicks: UInt64 { endTicks >= startTicks ? endTicks - startTicks : 0 }
 
     public init(startTicks: UInt64, endTicks: UInt64) {
         self.startTicks = startTicks
@@ -38,9 +36,7 @@ public struct TimestampPrimer: Sendable {
 
     public let pipeline: any MTLComputePipelineState
 
-    public init(pipeline: any MTLComputePipelineState) {
-        self.pipeline = pipeline
-    }
+    public init(pipeline: any MTLComputePipelineState) { self.pipeline = pipeline }
 
     // --- [OPERATIONS]
 
@@ -87,9 +83,7 @@ public final class CounterHeapPool: Sendable {
 
     // --- [POOLING]
 
-    public var liveCount: Int {
-        state.withLock { held in held.liveHeapCount }
-    }
+    public var liveCount: Int { state.withLock { held in held.liveHeapCount } }
 
     public func acquire() throws(MetalPipelineError) -> any MTL4CounterHeap {
         let recycled: (any MTL4CounterHeap)? = try state.withLock { held throws(MetalPipelineError) in
@@ -103,9 +97,7 @@ public final class CounterHeapPool: Sendable {
             held.liveHeapCount += 1
             return nil
         }
-        if let recycled {
-            return recycled
-        }
+        if let recycled { return recycled }
         let descriptor = MTL4CounterHeapDescriptor()
         descriptor.type = .timestamp
         descriptor.count = slotsPerHeap
@@ -114,10 +106,8 @@ public final class CounterHeapPool: Sendable {
             { error in
                 state.withLock { held in held.liveHeapCount -= 1 }
                 return .resourceCreationFailed("MTL4CounterHeap: \(error.localizedDescription)")
-            },
-        ) {
-            try device.makeCounterHeap(descriptor: descriptor)
-        }
+            }
+        ) { try device.makeCounterHeap(descriptor: descriptor) }
         state.withLock { held in _ = held.checkedOut.insert(ObjectIdentifier(heap)) }
         return heap
     }

@@ -16,79 +16,32 @@ private enum DomainFixtures {
     static let secondaryUUID = UUID(uuidString: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb") ?? UUID()
 
     static let primaryDisplay = DisplayFrame(
-        id: 1,
-        bounds: CGRect(x: 0, y: 0, width: 1_920, height: 1_080),
-        uuid: primaryUUID,
-        usableBounds: CGRect(x: 0, y: 40, width: 1_920, height: 1_040),
-        diagonalInches: 27,
-        scale: 2,
-        isMain: true,
-    )
+        id: 1, bounds: CGRect(x: 0, y: 0, width: 1_920, height: 1_080), uuid: primaryUUID, usableBounds: CGRect(x: 0, y: 40, width: 1_920, height: 1_040), diagonalInches: 27, scale: 2, isMain: true)
 
     static let secondaryDisplay = DisplayFrame(
-        id: 2,
-        bounds: CGRect(x: 1_920, y: 0, width: 1_600, height: 900),
-        uuid: secondaryUUID,
-        usableBounds: CGRect(x: 1_920, y: 40, width: 1_600, height: 860),
-        diagonalInches: 24,
-        scale: 2,
-        isMain: false,
-    )
+        id: 2, bounds: CGRect(x: 1_920, y: 0, width: 1_600, height: 900), uuid: secondaryUUID, usableBounds: CGRect(x: 1_920, y: 40, width: 1_600, height: 860), diagonalInches: 24, scale: 2,
+        isMain: false)
 
     static func makeWindow(
-        id: CGWindowID,
-        pid: pid_t = 200,
-        bundleID: String = "com.example.App",
-        appName: String = "App",
-        title: String = "Window",
-        frame: CGRect = CGRect(x: 100, y: 100, width: 600, height: 500),
-        displayID: UInt32 = 1,
-        spaceID: UInt64 = 10,
-        isSticky: Bool = false,
-    ) -> WindowSnapshot {
-        WindowSnapshot(
-            id: id,
-            pid: pid,
-            bundleID: bundleID,
-            appName: appName,
-            title: title,
-            frame: frame,
-            displayID: displayID,
-            spaceID: spaceID,
-            isSticky: isSticky,
-        )
-    }
+        id: CGWindowID, pid: pid_t = 200, bundleID: String = "com.example.App", appName: String = "App", title: String = "Window", frame: CGRect = CGRect(x: 100, y: 100, width: 600, height: 500),
+        displayID: UInt32 = 1, spaceID: UInt64 = 10, isSticky: Bool = false
+    ) -> WindowSnapshot { WindowSnapshot(id: id, pid: pid, bundleID: bundleID, appName: appName, title: title, frame: frame, displayID: displayID, spaceID: spaceID, isSticky: isSticky) }
 
-    static func makeState(
-        windows: [WindowSnapshot] = [],
-        policy: DesktopPolicy = .standard,
-    ) -> DesktopState {
+    static func makeState(windows: [WindowSnapshot] = [], policy: DesktopPolicy = .standard) -> DesktopState {
         DesktopState(
-            displays: [primaryDisplay, secondaryDisplay],
-            activeDisplayID: primaryDisplay.id,
-            activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
-            windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }),
-            focusedWindowID: windows.first?.id,
-            policy: policy,
-        )
+            displays: [primaryDisplay, secondaryDisplay], activeDisplayID: primaryDisplay.id, activeSpaceByDisplay: [primaryUUID: 10, secondaryUUID: 20],
+            windows: Dictionary(uniqueKeysWithValues: windows.map { window in (window.id, window) }), focusedWindowID: windows.first?.id, policy: policy)
     }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite("TilingZoneStashWorkspace")
-struct TilingZoneStashWorkspaceTests {
+@Suite("TilingZoneStashWorkspace") struct TilingZoneStashWorkspaceTests {
     // --- [TILING_AND_STRIP]
 
     @Test func bspTilingBalancesFocusesAndWarpsCursorWhenEnabled() {
         let policy = DesktopPolicy(cursorFollowFocus: true)
-        var state = DomainFixtures.makeState(
-            windows: [
-                DomainFixtures.makeWindow(id: 1),
-                DomainFixtures.makeWindow(id: 2),
-            ],
-            policy: policy,
-        )
+        var state = DomainFixtures.makeState(windows: [DomainFixtures.makeWindow(id: 1), DomainFixtures.makeWindow(id: 2)], policy: policy)
 
         let modeEffects = WindowControlReducer.reduce(state: &state, event: .setSpaceLayoutMode(spaceID: 10, mode: .bsp))
         #expect(modeEffects.contains { effect in effect.is(\.writeFrames) })
@@ -102,13 +55,7 @@ struct TilingZoneStashWorkspaceTests {
     }
 
     @Test func stripModeReconcilesEmitsEdgePeeksAndCyclesVerticalMembers() {
-        var state = DomainFixtures.makeState(
-            windows: [
-                DomainFixtures.makeWindow(id: 1),
-                DomainFixtures.makeWindow(id: 2),
-                DomainFixtures.makeWindow(id: 3),
-            ]
-        )
+        var state = DomainFixtures.makeState(windows: [DomainFixtures.makeWindow(id: 1), DomainFixtures.makeWindow(id: 2), DomainFixtures.makeWindow(id: 3)])
 
         let stripEffects = WindowControlReducer.reduce(state: &state, event: .setSpaceLayoutMode(spaceID: 10, mode: .strip))
         #expect(stripEffects.contains { effect in effect.is(\.presentStripEdgePeeks) })
@@ -125,12 +72,7 @@ struct TilingZoneStashWorkspaceTests {
     }
 
     @Test func yabaiDropZoneStacksAndSplitsDirectionally() {
-        var state = DomainFixtures.makeState(
-            windows: [
-                DomainFixtures.makeWindow(id: 1),
-                DomainFixtures.makeWindow(id: 2),
-            ]
-        )
+        var state = DomainFixtures.makeState(windows: [DomainFixtures.makeWindow(id: 1), DomainFixtures.makeWindow(id: 2)])
         _ = WindowControlReducer.reduce(state: &state, event: .setSpaceLayoutMode(spaceID: 10, mode: .bsp))
 
         _ = TilingTransitions.applyDropZone(.split(edge: .minX), draggedWindowID: 2, cursor: CGPoint(x: 100, y: 200), state: &state)
@@ -139,44 +81,26 @@ struct TilingZoneStashWorkspaceTests {
 
         _ = TilingTransitions.applyDropZone(.centerStack, draggedWindowID: 2, cursor: CGPoint(x: 1_200, y: 200), state: &state)
         switch state.tilingWorkspaces[10]?.root {
-            case .leaf(let members, _, _):
-                expectNoDifference(members, [1, 2])
-            case .split, .container, nil:
-                Issue.record("Expected stacked leaf node")
+        case .leaf(let members, _, _): expectNoDifference(members, [1, 2])
+        case .split, .container, nil: Issue.record("Expected stacked leaf node")
         }
     }
 
     @Test func ruleMatcherAppliesOpacityOneShotSpaceAndScratchpadRules() {
         let opacityRuleID = UUID()
-        let opacityRule = WindowRule(
-            outcome: WindowRuleOutcome(opacity: 0.85, isOneShot: true),
-            id: opacityRuleID,
-            appBundlePattern: "^com\\.example\\.HUD$",
-        )
-        let scratchRule = WindowRule(
-            outcome: WindowRuleOutcome(spaceIndex: 2, scratchpadName: "term"),
-            appBundlePattern: "^com\\.example\\.Term$",
-        )
+        let opacityRule = WindowRule(outcome: WindowRuleOutcome(opacity: 0.85, isOneShot: true), id: opacityRuleID, appBundlePattern: "^com\\.example\\.HUD$")
+        let scratchRule = WindowRule(outcome: WindowRuleOutcome(spaceIndex: 2, scratchpadName: "term"), appBundlePattern: "^com\\.example\\.Term$")
         var state = DomainFixtures.makeState()
         state.rules = RuleMatcher(rules: [opacityRule, scratchRule])
 
-        let firstEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .windowObserved(DomainFixtures.makeWindow(id: 10, bundleID: "com.example.HUD")),
-        )
+        let firstEffects = WindowControlReducer.reduce(state: &state, event: .windowObserved(DomainFixtures.makeWindow(id: 10, bundleID: "com.example.HUD")))
         #expect(firstEffects.contains(.setWindowAlpha(windowID: 10, alpha: 0.85)))
         #expect(state.consumedOneShotRuleIDs.contains(opacityRuleID))
 
-        let secondEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .windowObserved(DomainFixtures.makeWindow(id: 11, bundleID: "com.example.HUD")),
-        )
+        let secondEffects = WindowControlReducer.reduce(state: &state, event: .windowObserved(DomainFixtures.makeWindow(id: 11, bundleID: "com.example.HUD")))
         #expect(!secondEffects.contains(.setWindowAlpha(windowID: 11, alpha: 0.85)))
 
-        let termEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .windowObserved(DomainFixtures.makeWindow(id: 12, bundleID: "com.example.Term")),
-        )
+        let termEffects = WindowControlReducer.reduce(state: &state, event: .windowObserved(DomainFixtures.makeWindow(id: 12, bundleID: "com.example.Term")))
         expectNoDifference(state.scratchpads["term"], 12)
         #expect(termEffects.contains { effect in effect.is(\.parkWindow) })
 
@@ -213,28 +137,8 @@ struct TilingZoneStashWorkspaceTests {
 
         let effects = WindowControlReducer.reduce(state: &state, event: .virtualWorkspaceSwitch(slot: 2))
         expectNoDifference(state.activeVirtualWorkspace, 2)
-        #expect(
-            effects.contains(
-                .parkWindow(
-                    windowID: 1,
-                    pid: 201,
-                    originalFrame: regular.frame,
-                    displayBounds: DomainFixtures.primaryDisplay.bounds,
-                    currentSpaceID: 10,
-                )
-            )
-        )
-        #expect(
-            !effects.contains(
-                .parkWindow(
-                    windowID: 2,
-                    pid: 202,
-                    originalFrame: sticky.frame,
-                    displayBounds: DomainFixtures.primaryDisplay.bounds,
-                    currentSpaceID: 10,
-                )
-            )
-        )
+        #expect(effects.contains(.parkWindow(windowID: 1, pid: 201, originalFrame: regular.frame, displayBounds: DomainFixtures.primaryDisplay.bounds, currentSpaceID: 10)))
+        #expect(!effects.contains(.parkWindow(windowID: 2, pid: 202, originalFrame: sticky.frame, displayBounds: DomainFixtures.primaryDisplay.bounds, currentSpaceID: 10)))
         #expect(effects.contains(.unparkWindow(windowID: 3, pid: 203, targetSpaceID: 10)))
     }
 
@@ -242,39 +146,21 @@ struct TilingZoneStashWorkspaceTests {
 
     @Test func fancyZonesQuickHotkeyAppMemoryDisplayChangeOpenOnActiveMonitorAndInZoneTabbing() {
         let surface = ZoneSurfaceKey(displayUUID: DomainFixtures.primaryUUID, spaceID: 10)
-        let columnsLayout = ZoneLayout(
-            name: "Three Columns",
-            kind: .columns(count: 3, spacing: 10),
-            quickHotkey: 3,
-        )
+        let columnsLayout = ZoneLayout(name: "Three Columns", kind: .columns(count: 3, spacing: 10), quickHotkey: 3)
         let policy = DesktopPolicy(openWindowOnActiveMonitor: true)
         var state = DomainFixtures.makeState(
-            windows: [
-                DomainFixtures.makeWindow(id: 1, bundleID: "com.example.Browser"),
-                DomainFixtures.makeWindow(id: 2, bundleID: "com.example.Docs"),
-            ],
-            policy: policy,
-        )
+            windows: [DomainFixtures.makeWindow(id: 1, bundleID: "com.example.Browser"), DomainFixtures.makeWindow(id: 2, bundleID: "com.example.Docs")], policy: policy)
 
-        let assignEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .zoneAssignLayout(layout: columnsLayout, surface: surface),
-        )
+        let assignEffects = WindowControlReducer.reduce(state: &state, event: .zoneAssignLayout(layout: columnsLayout, surface: surface))
         #expect(assignEffects.contains { effect in effect.is(\.flashToast) })
 
-        let quickEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .zoneQuickSwitch(hotkey: 3, displayID: 1),
-        )
+        let quickEffects = WindowControlReducer.reduce(state: &state, event: .zoneQuickSwitch(hotkey: 3, displayID: 1))
         #expect(quickEffects.contains { effect in effect.is(\.flashToast) })
 
         _ = WindowControlReducer.reduce(state: &state, event: .execute(command: .zone(index: 0), target: .window(id: 1)))
         _ = WindowControlReducer.reduce(state: &state, event: .execute(command: .zone(index: 0), target: .window(id: 2)))
 
-        let tabEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .zoneCycleTab(surface: surface, zoneIndex: 0, forward: true),
-        )
+        let tabEffects = WindowControlReducer.reduce(state: &state, event: .zoneCycleTab(surface: surface, zoneIndex: 0, forward: true))
         expectNoDifference(state.focusedWindowID, 1)
         #expect(tabEffects.contains { effect in effect.is(\.focusWindow) })
 
@@ -282,13 +168,7 @@ struct TilingZoneStashWorkspaceTests {
         expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 0)]?.windowIDs, [1])
         expectNoDifference(state.zoneTabs[ZoneSlotKey(surface: surface, zoneIndex: 1)]?.windowIDs, [2])
 
-        let offMonitorNewWindow = DomainFixtures.makeWindow(
-            id: 4,
-            bundleID: "com.example.Fresh",
-            frame: CGRect(x: 2_000, y: 100, width: 400, height: 300),
-            displayID: 2,
-            spaceID: 20,
-        )
+        let offMonitorNewWindow = DomainFixtures.makeWindow(id: 4, bundleID: "com.example.Fresh", frame: CGRect(x: 2_000, y: 100, width: 400, height: 300), displayID: 2, spaceID: 20)
         _ = WindowControlReducer.reduce(state: &state, event: .windowObserved(offMonitorNewWindow))
         expectNoDifference(state.windows[4]?.displayID, 1)
         expectNoDifference(state.windows[4]?.spaceID, 10)
@@ -298,20 +178,8 @@ struct TilingZoneStashWorkspaceTests {
         expectNoDifference(state.windows[3]?.frame, state.windows[1]?.frame)
 
         let shrunkDisplay = DisplayFrame(
-            id: 1,
-            bounds: CGRect(x: 0, y: 0, width: 1_280, height: 800),
-            uuid: DomainFixtures.primaryUUID,
-            usableBounds: CGRect(x: 0, y: 40, width: 1_280, height: 760),
-            isMain: true,
-        )
-        let repositionEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .displaysChanged(
-                displays: [shrunkDisplay],
-                activeDisplayID: 1,
-                spacesByDisplay: [DomainFixtures.primaryUUID: 10],
-            ),
-        )
+            id: 1, bounds: CGRect(x: 0, y: 0, width: 1_280, height: 800), uuid: DomainFixtures.primaryUUID, usableBounds: CGRect(x: 0, y: 40, width: 1_280, height: 760), isMain: true)
+        let repositionEffects = WindowControlReducer.reduce(state: &state, event: .displaysChanged(displays: [shrunkDisplay], activeDisplayID: 1, spacesByDisplay: [DomainFixtures.primaryUUID: 10]))
         #expect(repositionEffects.contains { effect in effect.is(\.writeFrames) })
         let expectedZone = columnsLayout.combinedZonesRect([0], in: shrunkDisplay.usableBounds)
         expectNoDifference(state.windows[1]?.frame, expectedZone)
@@ -338,12 +206,7 @@ struct TilingZoneStashWorkspaceTests {
     @Test func stashDebouncedHoverCancelRevealDragDropCrossSpaceDeferredAndShutdownRestore() {
         let initialFrame = CGRect(x: 300, y: 200, width: 500, height: 400)
         let dragged = DomainFixtures.makeWindow(id: 41, pid: 401, bundleID: "com.example.Finder", frame: CGRect(x: 600, y: 200, width: 400, height: 300))
-        var state = DomainFixtures.makeState(
-            windows: [
-                DomainFixtures.makeWindow(id: 40, pid: 400, bundleID: "com.example.Notes", frame: initialFrame, spaceID: 10),
-                dragged,
-            ]
-        )
+        var state = DomainFixtures.makeState(windows: [DomainFixtures.makeWindow(id: 40, pid: 400, bundleID: "com.example.Notes", frame: initialFrame, spaceID: 10), dragged])
 
         let stashEffects = WindowControlReducer.reduce(state: &state, event: .execute(command: .stash(edge: .minX)))
         let isStashed = state.stash.entries[40] != nil
@@ -351,63 +214,33 @@ struct TilingZoneStashWorkspaceTests {
         let stashWrites = stashEffects.compactMap { effect in effect[case: \.writeFrames] }.flatMap(\.self)
         expectNoDifference(stashWrites.first?.lane, .park)
 
-        let hoverSchedule = WindowControlReducer.reduce(
-            state: &state,
-            event: .stashHover(cursor: CGPoint(x: 4, y: 250), at: .milliseconds(100)),
-        )
+        let hoverSchedule = WindowControlReducer.reduce(state: &state, event: .stashHover(cursor: CGPoint(x: 4, y: 250), at: .milliseconds(100)))
         expectNoDifference(state.stash.entries[40]?.isRevealed, false)
         expectNoDifference(hoverSchedule, [.scheduleStashReveal(windowID: 40, delay: .milliseconds(80))])
 
-        let throttledEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .stashHover(cursor: CGPoint(x: 900, y: 250), at: .milliseconds(105)),
-        )
+        let throttledEffects = WindowControlReducer.reduce(state: &state, event: .stashHover(cursor: CGPoint(x: 900, y: 250), at: .milliseconds(105)))
         #expect(throttledEffects.isEmpty)
 
-        let cancelSchedule = WindowControlReducer.reduce(
-            state: &state,
-            event: .stashHover(cursor: CGPoint(x: 900, y: 250), at: .milliseconds(200)),
-        )
+        let cancelSchedule = WindowControlReducer.reduce(state: &state, event: .stashHover(cursor: CGPoint(x: 900, y: 250), at: .milliseconds(200)))
         expectNoDifference(cancelSchedule, [.cancelStashReveal(windowID: 40)])
 
-        _ = WindowControlReducer.reduce(
-            state: &state,
-            event: .stashHover(cursor: CGPoint(x: 4, y: 250), at: .milliseconds(300)),
-        )
+        _ = WindowControlReducer.reduce(state: &state, event: .stashHover(cursor: CGPoint(x: 4, y: 250), at: .milliseconds(300)))
         let revealEffects = WindowControlReducer.reduce(state: &state, event: .stashRevealDue(windowID: 40))
         expectNoDifference(state.stash.entries[40]?.isRevealed, true)
         #expect(revealEffects.contains { effect in effect.is(\.writeFrames) })
 
-        _ = WindowControlReducer.reduce(
-            state: &state,
-            event: .stashHover(cursor: CGPoint(x: 900, y: 250), at: .milliseconds(400)),
-        )
+        _ = WindowControlReducer.reduce(state: &state, event: .stashHover(cursor: CGPoint(x: 900, y: 250), at: .milliseconds(400)))
         expectNoDifference(state.stash.entries[40]?.isRevealed, false)
 
-        _ = WindowControlReducer.reduce(
-            state: &state,
-            event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 600, y: 250), phase: .began), modifiers: []),
-        )
-        _ = WindowControlReducer.reduce(
-            state: &state,
-            event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .changed), modifiers: []),
-        )
+        _ = WindowControlReducer.reduce(state: &state, event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 600, y: 250), phase: .began), modifiers: []))
+        _ = WindowControlReducer.reduce(state: &state, event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .changed), modifiers: []))
         expectNoDifference(state.stash.entries[40]?.isRevealed, true)
 
-        _ = WindowControlReducer.reduce(
-            state: &state,
-            event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 800, y: 250), phase: .changed), modifiers: []),
-        )
+        _ = WindowControlReducer.reduce(state: &state, event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 800, y: 250), phase: .changed), modifiers: []))
         expectNoDifference(state.stash.entries[40]?.isRevealed, false)
 
-        _ = WindowControlReducer.reduce(
-            state: &state,
-            event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .changed), modifiers: []),
-        )
-        let dropEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .ended), modifiers: []),
-        )
+        _ = WindowControlReducer.reduce(state: &state, event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .changed), modifiers: []))
+        let dropEffects = WindowControlReducer.reduce(state: &state, event: .dragUpdated(event: DragHoverEvent(windowID: 41, cursor: CGPoint(x: 4, y: 250), phase: .ended), modifiers: []))
         expectNoDifference(state.focusedWindowID, 40)
         #expect(dropEffects.contains { effect in effect.is(\.focusWindow) })
 
@@ -435,22 +268,14 @@ struct TilingZoneStashWorkspaceTests {
     // --- [WORKSPACE_LAYOUTS]
 
     @Test func workspaceLayoutCapturesArrangesAndLaunchesMissingApps() {
-        let runningEditor = DomainFixtures.makeWindow(
-            id: 50,
-            pid: 500,
-            bundleID: "com.example.Editor",
-            frame: CGRect(x: 0, y: 40, width: 960, height: 1_040),
-        )
+        let runningEditor = DomainFixtures.makeWindow(id: 50, pid: 500, bundleID: "com.example.Editor", frame: CGRect(x: 0, y: 40, width: 960, height: 1_040))
         var state = DomainFixtures.makeState(windows: [runningEditor])
         let layoutID = UUID()
         let surface = ZoneSurfaceKey(displayUUID: DomainFixtures.primaryUUID, spaceID: 10)
         let layout = ZoneLayout(name: "Four Columns", kind: .columns(count: 4, spacing: 0))
         _ = WindowControlReducer.reduce(state: &state, event: .zoneAssignLayout(layout: layout, surface: surface))
 
-        let captureEffects = WindowControlReducer.reduce(
-            state: &state,
-            event: .workspaceLayoutCapture(name: "Coding", id: layoutID),
-        )
+        let captureEffects = WindowControlReducer.reduce(state: &state, event: .workspaceLayoutCapture(name: "Coding", id: layoutID))
         expectNoDifference(state.workspaceLayouts[layoutID]?.apps.count, 1)
         expectNoDifference(state.workspaceLayouts[layoutID]?.apps.first?.zoneIndices, [0, 1])
         #expect(captureEffects.contains { effect in effect.is(\.persistWorkspaceLayout) })
@@ -459,22 +284,12 @@ struct TilingZoneStashWorkspaceTests {
             name: "Coding",
             apps: [
                 WorkspaceAppSnapshot(
-                    bundleID: "com.example.Editor",
-                    displayUUID: DomainFixtures.primaryUUID,
-                    normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1),
-                    zoneIndices: [2, 3],
-                    launchTarget: .appBundle(bundleID: "com.example.Editor"),
-                ),
+                    bundleID: "com.example.Editor", displayUUID: DomainFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1), zoneIndices: [2, 3],
+                    launchTarget: .appBundle(bundleID: "com.example.Editor")),
                 WorkspaceAppSnapshot(
-                    bundleID: "com.example.Docs",
-                    displayUUID: DomainFixtures.secondaryUUID,
-                    normalizedFrame: CGRect(x: 0, y: 0, width: 1, height: 1),
-                    launchTarget: .url(urlString: "https://example.com/docs"),
-                ),
-            ],
-            id: layoutID,
-            displays: state.displays,
-        )
+                    bundleID: "com.example.Docs", displayUUID: DomainFixtures.secondaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 1, height: 1),
+                    launchTarget: .url(urlString: "https://example.com/docs"))
+            ], id: layoutID, displays: state.displays)
         _ = WindowControlReducer.reduce(state: &state, event: .workspaceLayoutSave(expanded))
 
         let applyEffects = WindowControlReducer.reduce(state: &state, event: .workspaceLayoutApply(id: layoutID))
@@ -485,24 +300,10 @@ struct TilingZoneStashWorkspaceTests {
     @Test func fileLayoutPersistencePersistsLoadsAndDeletesAtomically() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(component: "wc-layouts-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer {
-            do {
-                try FileManager.default.removeItem(at: tempDir)
-            } catch {
-                Issue.record(error)
-            }
-        }
+        defer { do { try FileManager.default.removeItem(at: tempDir) } catch { Issue.record(error) } }
         let store = LayoutPersistence.file(directory: FilePath(tempDir.path(percentEncoded: false)))
         let layout = WorkspaceLayoutSnapshot(
-            name: "Studio",
-            apps: [
-                WorkspaceAppSnapshot(
-                    bundleID: "com.example.Studio",
-                    displayUUID: DomainFixtures.primaryUUID,
-                    normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1),
-                )
-            ],
-        )
+            name: "Studio", apps: [WorkspaceAppSnapshot(bundleID: "com.example.Studio", displayUUID: DomainFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1))])
 
         try await store.save(layout)
         let loaded = try await store.loadAll()

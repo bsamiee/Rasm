@@ -19,9 +19,7 @@ public enum OverlayBand: Int, Comparable, CaseIterable, Hashable, Sendable {
     case tooltip = 7
     case notch = 8
 
-    public static func < (lhs: Self, rhs: Self) -> Bool {
-        lhs.rawValue < rhs.rawValue
-    }
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
 public enum OverlayLane: String, CaseIterable, Codable, Hashable, Sendable {
@@ -37,38 +35,19 @@ public enum OverlayLane: String, CaseIterable, Codable, Hashable, Sendable {
     case floatingPanel
     case notch
 
-    public var defaults:
-        (
-            band: OverlayBand,
-            backend: OverlayBackend,
-            queue: OverlayQueue,
-            placement: OverlayPlacement,
-            interaction: OverlayInteraction,
-        )
-    {
+    public var defaults: (band: OverlayBand, backend: OverlayBackend, queue: OverlayQueue, placement: OverlayPlacement, interaction: OverlayInteraction) {
         switch self {
-            case .drawer:
-                (.modal, .inWindow, .oneByOneWaitFinish, .bottom, .modal())
-            case .sheet:
-                (.modal, .inWindow, .oneByOneWaitFinish, .center, .modal())
-            case .dialog:
-                (.modal, .inWindow, .oneByOneWaitFinish, .center, .modal())
-            case .popover:
-                (.popover, .inWindow, .oneByOne, .top, .nonmodal)
-            case .tooltip:
-                (.tooltip, .panel(.tooltip), .oneByOne, .top, .passive)
-            case .toast:
-                (.toast, .inWindow, .multiple(capacity: 3, order: .fifo), .bottomTrailing, .nonmodal)
-            case .banner:
-                (.toast, .inWindow, .multiple(capacity: 3, order: .fifo), .top, .nonmodal)
-            case .commandPalette:
-                (.modal, .inWindow, .oneByOneWaitFinish, .center, .modal())
-            case .hud:
-                (.hud, .panel(.hud), .priorityClaims(capacity: 1), .top, .nonmodal)
-            case .floatingPanel:
-                (.floating, .panel(.launcher), .multiple(capacity: 2, order: .lifo), .center, .nonmodal)
-            case .notch:
-                (.notch, .notch(NotchGeometry()), .priorityClaims(capacity: 1), .top, .nonmodal)
+        case .drawer: (.modal, .inWindow, .oneByOneWaitFinish, .bottom, .modal())
+        case .sheet: (.modal, .inWindow, .oneByOneWaitFinish, .center, .modal())
+        case .dialog: (.modal, .inWindow, .oneByOneWaitFinish, .center, .modal())
+        case .popover: (.popover, .inWindow, .oneByOne, .top, .nonmodal)
+        case .tooltip: (.tooltip, .panel(.tooltip), .oneByOne, .top, .passive)
+        case .toast: (.toast, .inWindow, .multiple(capacity: 3, order: .fifo), .bottomTrailing, .nonmodal)
+        case .banner: (.toast, .inWindow, .multiple(capacity: 3, order: .fifo), .top, .nonmodal)
+        case .commandPalette: (.modal, .inWindow, .oneByOneWaitFinish, .center, .modal())
+        case .hud: (.hud, .panel(.hud), .priorityClaims(capacity: 1), .top, .nonmodal)
+        case .floatingPanel: (.floating, .panel(.launcher), .multiple(capacity: 2, order: .lifo), .center, .nonmodal)
+        case .notch: (.notch, .notch(NotchGeometry()), .priorityClaims(capacity: 1), .top, .nonmodal)
         }
     }
 
@@ -87,10 +66,7 @@ public enum OverlayBackend: Equatable, Sendable {
 
 public enum OverlayPanelHost: Sendable {
     case live
-    case headless(
-        onPresent: (@MainActor @Sendable (UUID, PanelArchetype, PanelPlacement) -> Void)? = nil,
-        onDismiss: (@MainActor @Sendable (UUID, Bool) -> Void)? = nil,
-    )
+    case headless(onPresent: (@MainActor @Sendable (UUID, PanelArchetype, PanelPlacement) -> Void)? = nil, onDismiss: (@MainActor @Sendable (UUID, Bool) -> Void)? = nil)
 }
 
 public enum OverlayPlacement: Equatable, Hashable, CaseIterable, Sendable {
@@ -106,38 +82,38 @@ public enum OverlayPlacement: Equatable, Hashable, CaseIterable, Sendable {
 
     public var alignment: Alignment {
         switch self {
-            case .topLeading: .topLeading
-            case .top: .top
-            case .topTrailing: .topTrailing
-            case .leading: .leading
-            case .center: .center
-            case .trailing: .trailing
-            case .bottomLeading: .bottomLeading
-            case .bottom: .bottom
-            case .bottomTrailing: .bottomTrailing
+        case .topLeading: .topLeading
+        case .top: .top
+        case .topTrailing: .topTrailing
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        case .bottomLeading: .bottomLeading
+        case .bottom: .bottom
+        case .bottomTrailing: .bottomTrailing
         }
     }
 
     public var panelAnchorEdge: PanelAnchorEdge {
         switch self {
-            case .topLeading, .top, .topTrailing: .top
-            case .bottomLeading, .bottom, .bottomTrailing, .center: .bottom
-            case .leading: .leading
-            case .trailing: .trailing
+        case .topLeading, .top, .topTrailing: .top
+        case .bottomLeading, .bottom, .bottomTrailing, .center: .bottom
+        case .leading: .leading
+        case .trailing: .trailing
         }
     }
 
     public var defaultPanelPlacement: PanelPlacement {
         switch self {
-            case .center: .center()
-            case .top: .screenEdge(edge: .top)
-            case .bottom: .screenEdge(edge: .bottom)
-            case .leading: .screenEdge(edge: .leading)
-            case .trailing: .screenEdge(edge: .trailing)
-            case .topLeading: .corner(horizontal: .leading, vertical: .top)
-            case .topTrailing: .corner(horizontal: .trailing, vertical: .top)
-            case .bottomLeading: .corner(horizontal: .leading, vertical: .bottom)
-            case .bottomTrailing: .corner(horizontal: .trailing, vertical: .bottom)
+        case .center: .center()
+        case .top: .screenEdge(edge: .top)
+        case .bottom: .screenEdge(edge: .bottom)
+        case .leading: .screenEdge(edge: .leading)
+        case .trailing: .screenEdge(edge: .trailing)
+        case .topLeading: .corner(horizontal: .leading, vertical: .top)
+        case .topTrailing: .corner(horizontal: .trailing, vertical: .top)
+        case .bottomLeading: .corner(horizontal: .leading, vertical: .bottom)
+        case .bottomTrailing: .corner(horizontal: .trailing, vertical: .bottom)
         }
     }
 }
@@ -154,23 +130,12 @@ public enum OverlayQueue: Equatable, Hashable, Sendable {
     case multiple(capacity: Int, order: OverlayDisplayOrder = .fifo)
     case priorityClaims(capacity: Int = 1)
 
-    private var traits:
-        (
-            capacity: Int,
-            waitsForDepartureFinish: Bool,
-            preemptsLowerPriority: Bool,
-            displayOrder: OverlayDisplayOrder,
-        )
-    {
+    private var traits: (capacity: Int, waitsForDepartureFinish: Bool, preemptsLowerPriority: Bool, displayOrder: OverlayDisplayOrder) {
         switch self {
-            case .oneByOne:
-                (1, false, false, .priority)
-            case .oneByOneWaitFinish:
-                (1, true, false, .priority)
-            case .multiple(let capacity, let order):
-                (max(1, capacity), false, false, order)
-            case .priorityClaims(let capacity):
-                (max(1, capacity), false, true, .priority)
+        case .oneByOne: (1, false, false, .priority)
+        case .oneByOneWaitFinish: (1, true, false, .priority)
+        case .multiple(let capacity, let order): (max(1, capacity), false, false, order)
+        case .priorityClaims(let capacity): (max(1, capacity), false, true, .priority)
         }
     }
 
@@ -187,9 +152,9 @@ public enum OverlayMaterialPreset: Equatable, Hashable, Sendable {
 
     public var surfaceTier: SurfaceTier {
         switch self {
-            case .regular: .panel
-            case .clear: .clearPanel
-            case .opaque(let role): .opaque(role)
+        case .regular: .panel
+        case .clear: .clearPanel
+        case .opaque(let role): .opaque(role)
         }
     }
 }
@@ -201,9 +166,7 @@ public enum OverlayReplacementTransition: Equatable, Hashable, Sendable {
     case materialize
     case instant
 
-    public func policyTransition(policy: MotionPolicy, fallback: MotionFallback = .fade) -> some Transition {
-        OverlayTransitionBody(kind: self, policy: policy, fallback: fallback)
-    }
+    public func policyTransition(policy: MotionPolicy, fallback: MotionFallback = .fade) -> some Transition { OverlayTransitionBody(kind: self, policy: policy, fallback: fallback) }
 }
 
 public enum OverlayCloseReason: Equatable, Hashable, Sendable {
@@ -220,18 +183,12 @@ public enum OverlayCloseReason: Equatable, Hashable, Sendable {
 
     private var traits: (endReason: OverlayEndReason, allowsVeto: Bool, isInteractive: Bool) {
         switch self {
-            case .programmatic, .resignedKey:
-                (.dismissed, true, false)
-            case .escape, .backdropTap, .gesture, .outsideClick:
-                (.dismissed, true, true)
-            case .timeout:
-                (.timedOut, false, false)
-            case .replaced:
-                (.replaced, false, false)
-            case .invalidated:
-                (.invalidated, false, false)
-            case .ownerReleased:
-                (.ownerReleased, false, false)
+        case .programmatic, .resignedKey: (.dismissed, true, false)
+        case .escape, .backdropTap, .gesture, .outsideClick: (.dismissed, true, true)
+        case .timeout: (.timedOut, false, false)
+        case .replaced: (.replaced, false, false)
+        case .invalidated: (.invalidated, false, false)
+        case .ownerReleased: (.ownerReleased, false, false)
         }
     }
 
@@ -254,8 +211,7 @@ public enum OverlayEndReason: Equatable, Hashable, Sendable {
     case ownerReleased
 }
 
-@CasePathable
-public enum OverlayLifecyclePhase: Equatable, Sendable {
+@CasePathable public enum OverlayLifecyclePhase: Equatable, Sendable {
     case queued
     case presenting
     case presented
@@ -265,21 +221,20 @@ public enum OverlayLifecyclePhase: Equatable, Sendable {
 
     public var isLive: Bool {
         switch self {
-            case .presenting, .presented, .awaitingCloseVeto: true
-            case .queued, .dismissing, .finished: false
+        case .presenting, .presented, .awaitingCloseVeto: true
+        case .queued, .dismissing, .finished: false
         }
     }
 
     public var isActiveOrDeparting: Bool {
         switch self {
-            case .presenting, .presented, .awaitingCloseVeto, .dismissing: true
-            case .queued, .finished: false
+        case .presenting, .presented, .awaitingCloseVeto, .dismissing: true
+        case .queued, .finished: false
         }
     }
 }
 
-@CasePathable
-public enum OverlayOutcome<Output: Sendable>: Sendable {
+@CasePathable public enum OverlayOutcome<Output: Sendable>: Sendable {
     case completed(Output)
     case ended(OverlayEndReason)
 
@@ -295,14 +250,14 @@ public enum OverlayReplacementMode: Equatable, Hashable, Sendable {
 
     public var targetID: UUID {
         switch self {
-            case .required(let id), .preferred(let id): id
+        case .required(let id), .preferred(let id): id
         }
     }
 
     public func retargeted(to id: UUID) -> Self {
         switch self {
-            case .required: .required(id)
-            case .preferred: .preferred(id)
+        case .required: .required(id)
+        case .preferred: .preferred(id)
         }
     }
 }
@@ -314,15 +269,15 @@ public enum OverlayInteraction: Equatable, Sendable {
 
     public var isModal: Bool {
         switch self {
-            case .modal: true
-            case .nonmodal, .passive: false
+        case .modal: true
+        case .nonmodal, .passive: false
         }
     }
 
     public var acceptsInput: Bool {
         switch self {
-            case .passive: false
-            case .nonmodal, .modal: true
+        case .passive: false
+        case .nonmodal, .modal: true
         }
     }
 }
@@ -339,10 +294,10 @@ public enum OverlayGesture: Equatable, Sendable {
         public func shouldDismiss(for translation: CGSize) -> Bool {
             let distance: CGFloat =
                 switch edge {
-                    case .bottom: translation.height
-                    case .top: -translation.height
-                    case .trailing: translation.width
-                    case .leading: -translation.width
+                case .bottom: translation.height
+                case .top: -translation.height
+                case .trailing: translation.width
+                case .leading: -translation.width
                 }
             return distance.isFinite && distance >= threshold
         }
@@ -353,19 +308,10 @@ public enum OverlayGesture: Equatable, Sendable {
         public let threshold: CGFloat
 
         public func evaluating(
-            sample: WheelSample,
-            sequence: WheelSequence<CGFloat>,
-            accumulated: CGFloat,
+            sample: WheelSample, sequence: WheelSequence<CGFloat>, accumulated: CGFloat
         ) -> (sequence: WheelSequence<CGFloat>, accumulated: CGFloat, consumed: Bool, shouldDismiss: Bool)? {
-            sequence.receiving(
-                sample,
-                position: accumulated,
-                advance: { current in (sample.startsSequence ? 0 : current) + sample.delta },
-                finalize: { _ in 0 },
-            ).map { step in
-                abs(step.position) >= threshold
-                    ? (.idle, 0, true, true)
-                    : (step.sequence, step.position, step.consumed, false)
+            sequence.receiving(sample, position: accumulated, advance: { current in (sample.startsSequence ? 0 : current) + sample.delta }, finalize: { _ in 0 }).map { step in
+                abs(step.position) >= threshold ? (.idle, 0, true, true) : (step.sequence, step.position, step.consumed, false)
             }
         }
     }
@@ -373,35 +319,20 @@ public enum OverlayGesture: Equatable, Sendable {
     case dragDismiss(DragDismiss)
     case wheelDismiss(WheelDismiss)
 
-    public static func dragDismiss(
-        edge: Edge,
-        threshold: CGFloat = Self.defaultDismissThreshold,
-        minimumDistance: CGFloat = Self.defaultMinimumDistance,
-    ) -> Self {
+    public static func dragDismiss(edge: Edge, threshold: CGFloat = Self.defaultDismissThreshold, minimumDistance: CGFloat = Self.defaultMinimumDistance) -> Self {
         let axisLock: Drag.AxisLock =
             switch edge {
-                case .top, .bottom: .vertical
-                case .leading, .trailing: .horizontal
+            case .top, .bottom: .vertical
+            case .leading, .trailing: .horizontal
             }
         return .dragDismiss(
             DragDismiss(
-                edge: edge,
-                threshold: threshold.isFinite && threshold > 0 ? threshold : Self.defaultDismissThreshold,
-                configuration: Drag.Configuration(minimumDistance: minimumDistance, axisLock: axisLock),
-            )
-        )
+                edge: edge, threshold: threshold.isFinite && threshold > 0 ? threshold : Self.defaultDismissThreshold,
+                configuration: Drag.Configuration(minimumDistance: minimumDistance, axisLock: axisLock)))
     }
 
-    public static func wheelDismiss(
-        axis: Axis = .vertical,
-        threshold: CGFloat = Self.defaultDismissThreshold,
-    ) -> Self {
-        .wheelDismiss(
-            WheelDismiss(
-                axis: axis,
-                threshold: threshold.isFinite && threshold > 0 ? threshold : Self.defaultDismissThreshold,
-            )
-        )
+    public static func wheelDismiss(axis: Axis = .vertical, threshold: CGFloat = Self.defaultDismissThreshold) -> Self {
+        .wheelDismiss(WheelDismiss(axis: axis, threshold: threshold.isFinite && threshold > 0 ? threshold : Self.defaultDismissThreshold))
     }
 }
 
@@ -413,18 +344,11 @@ public struct OverlayLayout: Equatable, Hashable, Sendable {
     public var maxHeight: CGFloat?
     public var panelSize: CGSize?
 
-    public init(
-        placement: OverlayPlacement = .center,
-        maxWidth: CGFloat? = nil,
-        maxHeight: CGFloat? = nil,
-        panelSize: CGSize? = nil,
-    ) {
+    public init(placement: OverlayPlacement = .center, maxWidth: CGFloat? = nil, maxHeight: CGFloat? = nil, panelSize: CGSize? = nil) {
         self.placement = placement
         self.maxWidth = maxWidth.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.maxHeight = maxHeight.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        self.panelSize = panelSize.flatMap { size in
-            size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0 ? size : nil
-        }
+        self.panelSize = panelSize.flatMap { size in size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0 ? size : nil }
     }
 }
 
@@ -436,9 +360,9 @@ public struct OverlayBackdrop: Equatable, Sendable {
 
         func resolve(using motion: MotionScale) -> Animation? {
             switch self {
-                case .theme: motion.animation(for: .snappy)
-                case .custom(let animation): animation
-                case .disabled: nil
+            case .theme: motion.animation(for: .snappy)
+            case .custom(let animation): animation
+            case .disabled: nil
             }
         }
     }
@@ -451,13 +375,7 @@ public struct OverlayBackdrop: Equatable, Sendable {
     public let animation: AnimationPolicy
     public let motionFallback: MotionFallback
 
-    public init(
-        elevation: Elevation.Level = .modal,
-        role: Palette.Role = .scrim,
-        material: OverlayMaterialPreset? = nil,
-        animation: AnimationPolicy = .theme,
-        motionFallback: MotionFallback = .fade,
-    ) {
+    public init(elevation: Elevation.Level = .modal, role: Palette.Role = .scrim, material: OverlayMaterialPreset? = nil, animation: AnimationPolicy = .theme, motionFallback: MotionFallback = .fade) {
         self.elevation = elevation
         self.role = role
         self.material = material
@@ -488,37 +406,17 @@ public struct OverlayDescriptor<Output: Sendable>: Sendable {
     public var panelProfileOverride: PanelProfile?
 
     public init(
-        lane: OverlayLane = .toast,
-        band: OverlayBand? = nil,
-        backend: OverlayBackend? = nil,
-        layout: OverlayLayout? = nil,
-        placement: OverlayPlacement? = nil,
-        priority: Int = 0,
-        delay: Duration = .zero,
-        debounce: Duration = .zero,
-        debounceKey: String? = nil,
-        refillDelay: Duration = .zero,
-        queue: OverlayQueue? = nil,
-        timeout: Duration? = nil,
-        interaction: OverlayInteraction? = nil,
-        allowsInteractiveDismissal: Bool = true,
-        requiresTwoStageEscape: Bool = false,
-        transition: OverlayReplacementTransition = .crossfade,
-        gesture: OverlayGesture? = nil,
-        announcement: AttributedString? = nil,
-        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil,
-        panelProfileOverride: PanelProfile? = nil,
+        lane: OverlayLane = .toast, band: OverlayBand? = nil, backend: OverlayBackend? = nil, layout: OverlayLayout? = nil, placement: OverlayPlacement? = nil, priority: Int = 0,
+        delay: Duration = .zero, debounce: Duration = .zero, debounceKey: String? = nil, refillDelay: Duration = .zero, queue: OverlayQueue? = nil, timeout: Duration? = nil,
+        interaction: OverlayInteraction? = nil, allowsInteractiveDismissal: Bool = true, requiresTwoStageEscape: Bool = false, transition: OverlayReplacementTransition = .crossfade,
+        gesture: OverlayGesture? = nil, announcement: AttributedString? = nil, closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil,
+        panelProfileOverride: PanelProfile? = nil
     ) {
         let defaults = lane.defaults
         self.lane = lane
         self.band = band ?? defaults.band
         self.backend = backend ?? defaults.backend
-        self.layout = OverlayLayout(
-            placement: placement ?? layout?.placement ?? defaults.placement,
-            maxWidth: layout?.maxWidth,
-            maxHeight: layout?.maxHeight,
-            panelSize: layout?.panelSize,
-        )
+        self.layout = OverlayLayout(placement: placement ?? layout?.placement ?? defaults.placement, maxWidth: layout?.maxWidth, maxHeight: layout?.maxHeight, panelSize: layout?.panelSize)
         self.priority = priority
         self.delay = max(.zero, delay)
         self.debounce = max(.zero, debounce)
@@ -540,21 +438,13 @@ public struct OverlayDescriptor<Output: Sendable>: Sendable {
 public struct OverlayInstant: Comparable, Hashable, Sendable {
     public let offset: Duration
 
-    public init(offset: Duration = .zero) {
-        self.offset = offset
-    }
+    public init(offset: Duration = .zero) { self.offset = offset }
 
-    public func advanced(by duration: Duration) -> Self {
-        Self(offset: offset + duration)
-    }
+    public func advanced(by duration: Duration) -> Self { Self(offset: offset + duration) }
 
-    public func duration(to other: Self) -> Duration {
-        other.offset - offset
-    }
+    public func duration(to other: Self) -> Duration { other.offset - offset }
 
-    public static func < (lhs: Self, rhs: Self) -> Bool {
-        lhs.offset < rhs.offset
-    }
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.offset < rhs.offset }
 }
 
 public struct OverlayClock: Sendable {
@@ -567,27 +457,15 @@ public struct OverlayClock: Sendable {
         let epoch = clock.now
         self.readElapsed = { epoch.duration(to: clock.now) }
         self.suspendUntilElapsed = { target async throws(CancellationError) in
-            do {
-                try await clock.sleep(until: epoch.advanced(by: target), tolerance: nil)
-            } catch let cancellation as CancellationError {
-                throw cancellation
-            } catch {
-                throw CancellationError()
-            }
+            do { try await clock.sleep(until: epoch.advanced(by: target), tolerance: nil) } catch let cancellation as CancellationError { throw cancellation } catch { throw CancellationError() }
         }
     }
 
-    public var now: OverlayInstant {
-        OverlayInstant(offset: readElapsed())
-    }
+    public var now: OverlayInstant { OverlayInstant(offset: readElapsed()) }
 
-    public func sleep(for duration: Duration) async throws(CancellationError) {
-        try await sleep(until: now.advanced(by: max(.zero, duration)))
-    }
+    public func sleep(for duration: Duration) async throws(CancellationError) { try await sleep(until: now.advanced(by: max(.zero, duration))) }
 
-    public func sleep(until deadline: OverlayInstant) async throws(CancellationError) {
-        try await suspendUntilElapsed(deadline.offset)
-    }
+    public func sleep(until deadline: OverlayInstant) async throws(CancellationError) { try await suspendUntilElapsed(deadline.offset) }
 }
 
 public struct OverlayConfirmConfiguration: Sendable {
@@ -601,14 +479,8 @@ public struct OverlayConfirmConfiguration: Sendable {
     public let closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?
 
     public init(
-        _ title: LocalizedStringResource,
-        message: LocalizedStringResource? = nil,
-        confirmLabel: LocalizedStringResource? = nil,
-        cancelLabel: LocalizedStringResource? = nil,
-        isDestructive: Bool = false,
-        lane: OverlayLane = .dialog,
-        requiresTwoStageEscape: Bool = false,
-        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil,
+        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, confirmLabel: LocalizedStringResource? = nil, cancelLabel: LocalizedStringResource? = nil,
+        isDestructive: Bool = false, lane: OverlayLane = .dialog, requiresTwoStageEscape: Bool = false, closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil
     ) {
         self.title = title
         self.message = message
@@ -633,15 +505,9 @@ public struct OverlayPromptConfiguration: Sendable {
     public let closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?
 
     public init(
-        _ title: LocalizedStringResource,
-        message: LocalizedStringResource? = nil,
-        placeholder: LocalizedStringResource? = nil,
-        initialText: String = "",
-        submitLabel: LocalizedStringResource? = nil,
-        cancelLabel: LocalizedStringResource? = nil,
-        lane: OverlayLane = .dialog,
-        requiresTwoStageEscape: Bool = false,
-        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil,
+        _ title: LocalizedStringResource, message: LocalizedStringResource? = nil, placeholder: LocalizedStringResource? = nil, initialText: String = "", submitLabel: LocalizedStringResource? = nil,
+        cancelLabel: LocalizedStringResource? = nil, lane: OverlayLane = .dialog, requiresTwoStageEscape: Bool = false,
+        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil
     ) {
         self.title = title
         self.message = message
@@ -660,11 +526,7 @@ public struct OverlayChoiceConfiguration<Item: Identifiable & Sendable>: Sendabl
     public let items: [Item]
     public let lane: OverlayLane
 
-    public init(
-        _ title: LocalizedStringResource,
-        items: [Item],
-        lane: OverlayLane = .commandPalette,
-    ) {
+    public init(_ title: LocalizedStringResource, items: [Item], lane: OverlayLane = .commandPalette) {
         self.title = title
         self.items = items
         self.lane = lane
@@ -679,14 +541,8 @@ public struct OverlayHUDConfiguration: Sendable {
     public let priority: Int
     public let lane: OverlayLane
 
-    public init(
-        _ title: LocalizedStringResource,
-        subtitle: LocalizedStringResource? = nil,
-        systemImage: String? = nil,
-        duration: Duration = .seconds(1.5),
-        priority: Int = 0,
-        lane: OverlayLane = .hud,
-    ) {
+    public init(_ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, duration: Duration = .seconds(1.5), priority: Int = 0, lane: OverlayLane = .hud)
+    {
         self.title = title
         self.subtitle = subtitle
         self.systemImage = systemImage
@@ -705,24 +561,12 @@ private struct OverlayTransitionBody: Transition, Sendable {
 
     func body(content: Content, phase: TransitionPhase) -> some View {
         switch kind {
-            case .crossfade:
-                OpacityTransition()
-                    .respectingPolicy(policy, fallback: fallback)
-                    .apply(content: content, phase: phase)
-            case .slide(let edge, let offset):
-                SlideFadeTransition(edge: edge, offset: offset)
-                    .respectingPolicy(policy, fallback: fallback)
-                    .apply(content: content, phase: phase)
-            case .scaleFade(let scale, let anchor, let blur):
-                ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur)
-                    .respectingPolicy(policy, fallback: fallback)
-                    .apply(content: content, phase: phase)
-            case .materialize:
-                ScaleFadeTransition(scale: 0.96)
-                    .respectingPolicy(policy, fallback: fallback)
-                    .apply(content: content, phase: phase)
-            case .instant:
-                content
+        case .crossfade: OpacityTransition().respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
+        case .slide(let edge, let offset): SlideFadeTransition(edge: edge, offset: offset).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
+        case .scaleFade(let scale, let anchor, let blur):
+            ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
+        case .materialize: ScaleFadeTransition(scale: 0.96).respectingPolicy(policy, fallback: fallback).apply(content: content, phase: phase)
+        case .instant: content
         }
     }
 }

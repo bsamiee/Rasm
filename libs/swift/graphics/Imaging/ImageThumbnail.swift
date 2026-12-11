@@ -28,17 +28,12 @@ public enum ImageThumbnail: Sendable {
         }
         let auxiliary = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kCGImageAuxiliaryDataTypeHDRGainMap)
         return ImageProperties(
-            pixelWidth: properties[kCGImagePropertyPixelWidth] as? Int ?? 0,
-            pixelHeight: properties[kCGImagePropertyPixelHeight] as? Int ?? 0,
-            orientation: properties[kCGImagePropertyOrientation] as? Int ?? 1,
-            hasAlpha: properties[kCGImagePropertyHasAlpha] as? Bool ?? false,
-            colorProfileName: properties[kCGImagePropertyProfileName] as? String,
-            hasHDRGainMap: auxiliary != nil,
-        )
+            pixelWidth: properties[kCGImagePropertyPixelWidth] as? Int ?? 0, pixelHeight: properties[kCGImagePropertyPixelHeight] as? Int ?? 0,
+            orientation: properties[kCGImagePropertyOrientation] as? Int ?? 1, hasAlpha: properties[kCGImagePropertyHasAlpha] as? Bool ?? false,
+            colorProfileName: properties[kCGImagePropertyProfileName] as? String, hasHDRGainMap: auxiliary != nil)
     }
 
-    @concurrent
-    public func decode(maximumPixelDimension: Int) async throws(DomainError<ImagingReason>) -> CGImage {
+    @concurrent public func decode(maximumPixelDimension: Int) async throws(DomainError<ImagingReason>) -> CGImage {
         guard maximumPixelDimension > 0 else {
             throw DomainError<ImagingReason>(subject: subjectDescription, reason: .invalidInput("maximum pixel dimension \(maximumPixelDimension) must be positive"))
         }
@@ -46,10 +41,8 @@ public enum ImageThumbnail: Sendable {
         let source = try openSource()
         try checkImagingCancellation(subject: subjectDescription)
         let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maximumPixelDimension,
-            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maximumPixelDimension,
+            kCGImageSourceShouldCacheImmediately: true
         ]
         guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), options as CFDictionary) else {
             throw DomainError<ImagingReason>(subject: subjectDescription, reason: .unreadableImage)
@@ -62,8 +55,8 @@ public enum ImageThumbnail: Sendable {
 
     private var subjectDescription: String {
         switch self {
-            case .file(let url): url.lastPathComponent
-            case .data(let data): "Data(\(data.count) bytes)"
+        case .file(let url): url.lastPathComponent
+        case .data(let data): "Data(\(data.count) bytes)"
         }
     }
 
@@ -71,12 +64,10 @@ public enum ImageThumbnail: Sendable {
         let reading = [kCGImageSourceShouldCache: false] as CFDictionary
         let source: CGImageSource? =
             switch self {
-                case .file(let url): url.isFileURL ? CGImageSourceCreateWithURL(url as CFURL, reading) : nil
-                case .data(let data): CGImageSourceCreateWithData(data as CFData, reading)
+            case .file(let url): url.isFileURL ? CGImageSourceCreateWithURL(url as CFURL, reading) : nil
+            case .data(let data): CGImageSourceCreateWithData(data as CFData, reading)
             }
-        guard let source else {
-            throw DomainError<ImagingReason>(subject: subjectDescription, reason: .unreadableImage)
-        }
+        guard let source else { throw DomainError<ImagingReason>(subject: subjectDescription, reason: .unreadableImage) }
         return source
     }
 }

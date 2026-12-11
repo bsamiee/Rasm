@@ -34,21 +34,21 @@ extension MainThread {
         let starved: Bool = process.pbi_flags & UInt32(PROC_FLAG_PA_THROTTLE | PROC_FLAG_PA_SUSP) != 0
         let state: Status =
             switch (Int32(process.pbi_status), traced, starved, thread.pth_run_state) {
-                case (SSTOP, true, _, _), (_, true, false, TH_STATE_STOPPED): .traced
-                case (SSTOP, false, _, _), (_, false, false, TH_STATE_STOPPED): .stopped
-                case (_, _, true, _): .throttled
-                case (_, _, false, TH_STATE_UNINTERRUPTIBLE): .uninterruptible
-                case (_, _, false, TH_STATE_RUNNING): .running
-                case (_, _, false, _): .sleeping
+            case (SSTOP, true, _, _), (_, true, false, TH_STATE_STOPPED): .traced
+            case (SSTOP, false, _, _), (_, false, false, TH_STATE_STOPPED): .stopped
+            case (_, _, true, _): .throttled
+            case (_, _, false, TH_STATE_UNINTERRUPTIBLE): .uninterruptible
+            case (_, _, false, TH_STATE_RUNNING): .running
+            case (_, _, false, _): .sleeping
             }
         self.init(state: state, time: .nanoseconds(thread.pth_user_time + thread.pth_system_time), at: instant)
     }
 
     package func status(since earlier: Self) -> Status {
         switch (state, time - earlier.time) {
-            case (.running, let ran) where ran * 2 < earlier.at.duration(to: at): .runnable
-            case (.sleeping, let ran) where ran > .zero: .running
-            case (let state, _): state
+        case (.running, let ran) where ran * 2 < earlier.at.duration(to: at): .runnable
+        case (.sleeping, let ran) where ran > .zero: .running
+        case (let state, _): state
         }
     }
 }

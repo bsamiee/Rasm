@@ -40,13 +40,9 @@ func matchRecognitionLanguages(_ requested: [Locale.Language], against supported
     let identifiers: [String] = supported.map(\.minimalIdentifier)
     let byIdentifier: [String: Locale.Language] = Dictionary(zip(identifiers, supported), uniquingKeysWith: { first, _ in first })
     let resolved: [(requested: Locale.Language, matched: Locale.Language?)] = requested.map { language in
-        let matched: Locale.Language? = Bundle.preferredLocalizations(from: identifiers, forPreferences: [language.minimalIdentifier]).first
-            .flatMap { identifier in byIdentifier[identifier] }
-            .flatMap { found in found.languageCode == language.languageCode ? found : nil }
+        let matched: Locale.Language? = Bundle.preferredLocalizations(from: identifiers, forPreferences: [language.minimalIdentifier]).first.flatMap { identifier in byIdentifier[identifier] }.flatMap
+        { found in found.languageCode == language.languageCode ? found : nil }
         return (requested: language, matched: matched)
     }
-    return (
-        matched: resolved.compactMap(\.matched),
-        unmatched: resolved.compactMap { item in item.matched == nil ? item.requested : nil },
-    )
+    return (matched: resolved.compactMap(\.matched), unmatched: resolved.compactMap { item in item.matched == nil ? item.requested : nil })
 }

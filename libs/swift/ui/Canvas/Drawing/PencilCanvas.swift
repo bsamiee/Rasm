@@ -25,26 +25,14 @@ private struct DrawingContact<ID: Hashable>: ~Copyable {
     private let baseAzimuth: CGFloat
     private var stroke: InProgressInkStroke
 
-    init?(
-        source: TabletPointerSource,
-        drawing: EditableField<ID, PKDrawing>,
-        original: PKDrawing,
-        undoManager: UndoManager?,
-        tool: PKInkingTool,
-        first: TabletSample,
-        creationDate: Date,
-    ) {
+    init?(source: TabletPointerSource, drawing: EditableField<ID, PKDrawing>, original: PKDrawing, undoManager: UndoManager?, tool: PKInkingTool, first: TabletSample, creationDate: Date) {
         let diameter = tool.width
         let allowed = tool.inkType.validWidthRange
         let toolAzimuth = tool.azimuth
-        guard diameter.isFinite, allowed.contains(diameter), toolAzimuth.isFinite,
-            var stroke = InProgressInkStroke(ink: tool.ink, creationDate: creationDate)
-        else { return nil }
+        guard diameter.isFinite, allowed.contains(diameter), toolAzimuth.isFinite, var stroke = InProgressInkStroke(ink: tool.ink, creationDate: creationDate) else { return nil }
         let widthRange = allowed.lowerBound...diameter
         let baseAzimuth = toolAzimuth.truncatingRemainder(dividingBy: 2 * .pi)
-        guard let point = Self.makeStrokePoint(from: first, since: first.timestamp, width: widthRange, baseAzimuth: baseAzimuth),
-            stroke.append(actual: CollectionOfOne(point))
-        else { return nil }
+        guard let point = Self.makeStrokePoint(from: first, since: first.timestamp, width: widthRange, baseAzimuth: baseAzimuth), stroke.append(actual: CollectionOfOne(point)) else { return nil }
         self.source = source
         self.drawing = drawing
         self.original = original
@@ -57,9 +45,7 @@ private struct DrawingContact<ID: Hashable>: ~Copyable {
     }
 
     mutating func append(_ sample: TabletSample) -> Bool {
-        guard sample.timestamp >= lastTimestamp,
-            let point = Self.makeStrokePoint(from: sample, since: startedAt, width: widthRange, baseAzimuth: baseAzimuth)
-        else { return false }
+        guard sample.timestamp >= lastTimestamp, let point = Self.makeStrokePoint(from: sample, since: startedAt, width: widthRange, baseAzimuth: baseAzimuth) else { return false }
         let changed = stroke.append(actual: CollectionOfOne(point))
         if changed { lastTimestamp = sample.timestamp }
         return changed
@@ -69,33 +55,19 @@ private struct DrawingContact<ID: Hashable>: ~Copyable {
 
     consuming func finish() -> PKStroke? { stroke.finish() }
 
-    private static func makeStrokePoint(
-        from sample: TabletSample,
-        since start: TimeInterval,
-        width: ClosedRange<CGFloat>,
-        baseAzimuth: CGFloat,
-    ) -> ValidatedStrokePoint? {
-        guard let location = FinitePoint(sample.location),
-            let force = UnitInterval(rawValue: sample.pressure)
-        else { return nil }
+    private static func makeStrokePoint(from sample: TabletSample, since start: TimeInterval, width: ClosedRange<CGFloat>, baseAzimuth: CGFloat) -> ValidatedStrokePoint? {
+        guard let location = FinitePoint(sample.location), let force = UnitInterval(rawValue: sample.pressure) else { return nil }
         let diameter = width.lowerBound.addingProduct(width.upperBound - width.lowerBound, sample.pressure)
         let angle = sample.azimuth ?? baseAzimuth
         return ValidatedStrokePoint(
-            location: location,
-            timeOffset: max(0, sample.timestamp - start),
-            size: CGSize(width: diameter, height: diameter),
-            opacity: .one,
-            force: force,
-            azimuth: angle < 0 ? angle + 2 * .pi : angle,
-            altitude: sample.altitude,
-        )
+            location: location, timeOffset: max(0, sample.timestamp - start), size: CGSize(width: diameter, height: diameter), opacity: .one, force: force,
+            azimuth: angle < 0 ? angle + 2 * .pi : angle, altitude: sample.altitude)
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-private final class PencilCanvasHostView<ID: Hashable>: NSView {
+@MainActor private final class PencilCanvasHostView<ID: Hashable>: NSView {
     // --- [STATE]
 
     private let tabletInputView = TabletInputView()
@@ -126,12 +98,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
     // --- [LIFECYCLE]
 
     init() {
-        let surfaceConfig = MetalSurfaceConfiguration(
-            pixelFormat: .bgra8Unorm,
-            colorSpace: .sRGB,
-            wantsExtendedDynamicRangeContent: false,
-            presentsWithTransaction: true,
-        )
+        let surfaceConfig = MetalSurfaceConfiguration(pixelFormat: .bgra8Unorm, colorSpace: .sRGB, wantsExtendedDynamicRangeContent: false, presentsWithTransaction: true)
         weak var weakSelf: PencilCanvasHostView<ID>?
         self.metalSurface = MetalSurfaceView(
             scheduling: .onDemand { graph, drawable, _, _, _, _ throws(MetalPipelineError) in
@@ -139,12 +106,8 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
                 guard texture.width == drawable.texture.width, texture.height == drawable.texture.height else { return }
                 graph.residency.retain(texture)
                 graph.residency.retain(drawable.texture)
-                try graph.computePass(label: "Graphics.PencilCanvas.Blit") { scope in
-                    scope.copy(from: texture, to: drawable.texture)
-                }
-            },
-            configuration: surfaceConfig,
-        )
+                try graph.computePass(label: "Graphics.PencilCanvas.Blit") { scope in scope.copy(from: texture, to: drawable.texture) }
+            }, configuration: surfaceConfig)
         super.init(frame: .zero)
         weakSelf = self
         wantsLayer = true
@@ -152,10 +115,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         configureSubviews()
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        nil
-    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
     isolated deinit {
         bakeTask?.cancel()
@@ -172,14 +132,8 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
 
         tabletInputView.isTransparentToHitTesting = false
         addSubview(tabletInputView)
-        tabletInputView.onSample = { [weak self] phase, sample in
-            self?.handleTabletSample(phase: phase, sample: sample)
-        }
-        tabletInputView.onProximity = { [weak self] proximity in
-            if !proximity.isInkingDevice, self?.contact?.source == .tablet(deviceID: proximity.deviceID) {
-                self?.discardContact()
-            }
-        }
+        tabletInputView.onSample = { [weak self] phase, sample in self?.handleTabletSample(phase: phase, sample: sample) }
+        tabletInputView.onProximity = { [weak self] proximity in if !proximity.isInkingDevice, self?.contact?.source == .tablet(deviceID: proximity.deviceID) { self?.discardContact() } }
     }
 
     override func layout() {
@@ -203,14 +157,10 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         let dark = environment.colorScheme == .dark
         let appearanceChanged = dark != isDarkAppearance
         isDarkAppearance = dark
-        if source == nil || (contact != nil && (contact?.drawing.id != drawing.id || contact?.undoManager !== editingUndo)) {
-            discardContact()
-        }
+        if source == nil || (contact != nil && (contact?.drawing.id != drawing.id || contact?.undoManager !== editingUndo)) { discardContact() }
         previewPacer?.updateActivity(renderActivity)
         let resolvedDrawing = current ?? PKDrawing()
-        if resolvedDrawing != committed || appearanceChanged {
-            synchronize(resolvedDrawing)
-        }
+        if resolvedDrawing != committed || appearanceChanged { synchronize(resolvedDrawing) }
     }
 
     func detach() {
@@ -256,13 +206,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         updateContentsScale()
     }
 
-    override func cancelOperation(_ sender: Any?) {
-        if contact != nil {
-            discardContact()
-        } else {
-            super.cancelOperation(sender)
-        }
-    }
+    override func cancelOperation(_ sender: Any?) { if contact != nil { discardContact() } else { super.cancelOperation(sender) } }
 
     // --- [WINDOW_OBSERVER]
 
@@ -273,27 +217,20 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         let observer = WindowObserver.for(window)
         windowObserverToken = observer.addHandler { [weak self] event, state in
             switch event {
-                case .changedBackingProperties, .changedScreen:
-                    self?.applyBackingScale(state.backingScaleFactor)
-                case .willClose, .miniaturized, .applicationDeactivated:
-                    self?.discardContact()
-                default:
-                    break
+            case .changedBackingProperties, .changedScreen: self?.applyBackingScale(state.backingScaleFactor)
+            case .willClose, .miniaturized, .applicationDeactivated: self?.discardContact()
+            default: break
             }
         }
     }
 
     private func detachWindowObserver() {
-        if let observedWindow, let windowObserverToken, let observer = WindowObserver.existing(for: observedWindow) {
-            observer.removeHandler(windowObserverToken)
-        }
+        if let observedWindow, let windowObserverToken, let observer = WindowObserver.existing(for: observedWindow) { observer.removeHandler(windowObserverToken) }
         windowObserverToken = nil
         observedWindow = nil
     }
 
-    private func updateContentsScale() {
-        applyBackingScale(unsafe window?.backingScaleFactor ?? 2.0)
-    }
+    private func updateContentsScale() { applyBackingScale(unsafe window?.backingScaleFactor ?? 2.0) }
 
     private func applyBackingScale(_ scale: CGFloat) {
         guard scale.isFinite, scale > 0 else { return }
@@ -310,33 +247,19 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
 
     private func handleTabletSample(phase: TabletSample.Phase, sample: TabletSample?) {
         switch (phase, sample) {
-            case (.began, let sample?): beginStroke(with: sample)
-            case (.changed, let sample?): appendSample(sample)
-            case (.ended, let sample): finishStroke(at: sample)
-            case (.cancelled, _): discardContact()
-            case (.began, nil), (.changed, nil): break
+        case (.began, let sample?): beginStroke(with: sample)
+        case (.changed, let sample?): appendSample(sample)
+        case (.ended, let sample): finishStroke(at: sample)
+        case (.cancelled, _): discardContact()
+        case (.began, nil), (.changed, nil): break
         }
     }
 
     private func beginStroke(with sample: TabletSample) {
-        guard let window = unsafe self.window,
-            bounds.contains(sample.location),
-            window.makeFirstResponder(self),
-            unsafe self.window === window,
-            let source,
-            let drawing = source.value
-        else { return }
+        guard let window = unsafe self.window, bounds.contains(sample.location), window.makeFirstResponder(self), unsafe self.window === window, let source, let drawing = source.value else { return }
         if drawing != committed { synchronize(drawing) }
         discardContact()
-        contact = DrawingContact(
-            source: sample.source,
-            drawing: source,
-            original: drawing,
-            undoManager: editingUndo,
-            tool: tool,
-            first: sample,
-            creationDate: Date(),
-        )
+        contact = DrawingContact(source: sample.source, drawing: source, original: drawing, undoManager: editingUndo, tool: tool, first: sample, creationDate: Date())
         if contact != nil { schedulePreview() }
     }
 
@@ -389,14 +312,10 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         } else {
             let preferredRange: CAFrameRateRange =
                 switch renderActivity {
-                    case .throttled(let hz):
-                        CAFrameRateRange(minimum: Float(max(1, min(hz, 60))), maximum: Float(max(1, hz)), preferred: Float(max(1, hz)))
-                    case .active, .paused:
-                        CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+                case .throttled(let hz): CAFrameRateRange(minimum: Float(max(1, min(hz, 60))), maximum: Float(max(1, hz)), preferred: Float(max(1, hz)))
+                case .active, .paused: CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
                 }
-            let pacer = FramePacer(activity: renderActivity, preferredFrameRateRange: preferredRange) { [weak self] _ in
-                self?.refreshPreview()
-            }
+            let pacer = FramePacer(activity: renderActivity, preferredFrameRateRange: preferredRange) { [weak self] _ in self?.refreshPreview() }
             previewPacer = pacer
             pacer.attach(to: self)
         }
@@ -424,14 +343,8 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         let pixelHeight = max(1, Int((bounds.height * backingScale).rounded()))
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
             let cgContext = unsafe CGContext(
-                data: nil,
-                width: pixelWidth,
-                height: pixelHeight,
-                bitsPerComponent: 8,
-                bytesPerRow: pixelWidth * 4,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue,
-            )
+                data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: pixelWidth * 4, space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { return }
         cgContext.scaleBy(x: backingScale, y: backingScale)
         cgContext.concatenate(stroke.transform)
@@ -470,12 +383,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
             if rebake { scheduleFullBake(drawing: committed) }
             return
         }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm,
-            width: pixelWidth,
-            height: pixelHeight,
-            mipmapped: false,
-        )
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: pixelWidth, height: pixelHeight, mipmapped: false)
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .shared
         backingTexture = device.makeTexture(descriptor: descriptor)
@@ -506,12 +414,7 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         let regionHeight = maxY - originY
         guard regionWidth > 0, regionHeight > 0 else { return }
 
-        let sourceRect = CGRect(
-            x: CGFloat(originX) / scale,
-            y: CGFloat(originY) / scale,
-            width: CGFloat(regionWidth) / scale,
-            height: CGFloat(regionHeight) / scale,
-        )
+        let sourceRect = CGRect(x: CGFloat(originX) / scale, y: CGFloat(originY) / scale, width: CGFloat(regionWidth) / scale, height: CGFloat(regionHeight) / scale)
         let dark = isDarkAppearance
         bakeGeneration &+= 1
         let targetGeneration = bakeGeneration
@@ -519,42 +422,22 @@ private final class PencilCanvasHostView<ID: Hashable>: NSView {
         bakeTask = Task { @MainActor [weak self] in
             guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
                 let cgContext = unsafe CGContext(
-                    data: nil,
-                    width: regionWidth,
-                    height: regionHeight,
-                    bitsPerComponent: 8,
-                    bytesPerRow: 0,
-                    space: colorSpace,
-                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue,
-                )
+                    data: nil, width: regionWidth, height: regionHeight, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
             else { return }
             let frame = CGRect(x: 0, y: 0, width: regionWidth, height: regionHeight)
             await drawing.draw(in: cgContext, frame: frame, from: sourceRect, darkUserInterfaceStyle: dark)
-            guard !Task.isCancelled, let self, bakeGeneration == targetGeneration, backingTexture === texture,
-                let base = unsafe cgContext.data
-            else { return }
-            unsafe texture.replace(
-                region: MTLRegionMake2D(originX, originY, regionWidth, regionHeight),
-                mipmapLevel: 0,
-                withBytes: base,
-                bytesPerRow: cgContext.bytesPerRow,
-            )
+            guard !Task.isCancelled, let self, bakeGeneration == targetGeneration, backingTexture === texture, let base = unsafe cgContext.data else { return }
+            unsafe texture.replace(region: MTLRegionMake2D(originX, originY, regionWidth, regionHeight), mipmapLevel: 0, withBytes: base, bytesPerRow: cgContext.bytesPerRow)
             metalSurface.requestRedraw()
         }
     }
 
     // --- [HISTORY]
 
-    private static func replaceDrawing(
-        _ next: PKDrawing,
-        replacing previous: PKDrawing,
-        in drawing: EditableField<ID, PKDrawing>,
-        undo: UndoManager?,
-    ) {
+    private static func replaceDrawing(_ next: PKDrawing, replacing previous: PKDrawing, in drawing: EditableField<ID, PKDrawing>, undo: UndoManager?) {
         guard let applied = drawing.commit(next, replacing: previous), applied != previous, let undo else { return }
-        undo.registerUndo(withTarget: undo) { manager in
-            Self.replaceDrawing(previous, replacing: applied, in: drawing, undo: manager)
-        }
+        undo.registerUndo(withTarget: undo) { manager in Self.replaceDrawing(previous, replacing: applied, in: drawing, undo: manager) }
     }
 }
 
@@ -569,10 +452,7 @@ public struct PencilCanvas<ID: Hashable>: View {
         self.tool = tool
     }
 
-    public var body: some View {
-        PencilCanvasSurface(drawing: drawing, current: drawing.value, tool: tool)
-            .id(drawing.id)
-    }
+    public var body: some View { PencilCanvasSurface(drawing: drawing, current: drawing.value, tool: tool).id(drawing.id) }
 }
 
 private struct PencilCanvasSurface<ID: Hashable>: NSViewRepresentable {
@@ -580,15 +460,9 @@ private struct PencilCanvasSurface<ID: Hashable>: NSViewRepresentable {
     let current: PKDrawing?
     let tool: PKInkingTool
 
-    func makeNSView(context _: Context) -> PencilCanvasHostView<ID> {
-        PencilCanvasHostView<ID>()
-    }
+    func makeNSView(context _: Context) -> PencilCanvasHostView<ID> { PencilCanvasHostView<ID>() }
 
-    func updateNSView(_ view: PencilCanvasHostView<ID>, context: Context) {
-        view.update(drawing: drawing, current: current, tool: tool, environment: context.environment)
-    }
+    func updateNSView(_ view: PencilCanvasHostView<ID>, context: Context) { view.update(drawing: drawing, current: current, tool: tool, environment: context.environment) }
 
-    static func dismantleNSView(_ view: PencilCanvasHostView<ID>, coordinator _: Void) {
-        view.detach()
-    }
+    static func dismantleNSView(_ view: PencilCanvasHostView<ID>, coordinator _: Void) { view.detach() }
 }

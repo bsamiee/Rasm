@@ -17,29 +17,23 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite(.enabled(if: hasMetal4Device), .serialized)
-struct ImagingHardwareTests {
+@Suite(.enabled(if: hasMetal4Device), .serialized) struct ImagingHardwareTests {
     // --- [TESTS]
 
-    @Test
-    func executesBidirectionalCoreImageAndMetal4HandoffViaSharedEvents() async throws {
+    @Test func executesBidirectionalCoreImageAndMetal4HandoffViaSharedEvents() async throws {
         let oracle = try MetalOracleHarness()
         let queue = try ImagingQueue(device: oracle.device, depth: .double, colorContract: .sdr)
 
         let privateTarget = try queue.makeTexture(width: 16, height: 16, role: .working, usage: [.shaderRead, .shaderWrite, .renderTarget], storageMode: .private)
         let sharedReadback = try queue.makeTexture(width: 16, height: 16, role: .working, usage: [.shaderRead, .shaderWrite], storageMode: .shared)
 
-        let topBand = CIImage(color: CIColor(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0))
-            .cropped(to: CGRect(x: 0, y: 8, width: 16, height: 8))
-        let bottomBand = CIImage(color: CIColor(red: 0.0, green: 0.0, blue: 1.0, alpha: 1.0))
-            .cropped(to: CGRect(x: 0, y: 0, width: 16, height: 8))
+        let topBand = CIImage(color: CIColor(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 8, width: 16, height: 8))
+        let bottomBand = CIImage(color: CIColor(red: 0.0, green: 0.0, blue: 1.0, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 8))
         let scene = topBand.composited(over: bottomBand)
 
         let handoff = try await queue.render(scene, to: privateTarget, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
         _ = try await queue.submitMetal4(waitingFor: handoff, label: "CopyPrivateToShared") { graph throws(MetalPipelineError) in
-            try graph.computePass(label: "BlitCopy") { pass throws(MetalPipelineError) in
-                pass.copy(from: privateTarget, to: sharedReadback)
-            }
+            try graph.computePass(label: "BlitCopy") { pass throws(MetalPipelineError) in pass.copy(from: privateTarget, to: sharedReadback) }
         }
 
         let readbackPixels = readRGBA16FloatTexels(from: sharedReadback)
@@ -68,21 +62,11 @@ struct ImagingHardwareTests {
         let roundTrip = try queue.makeTexture(width: 16, height: 16, role: .working, usage: [.shaderRead, .shaderWrite], storageMode: .shared)
         let stagingPixels: [UInt8] = Array(repeatElement([0x11, 0x88, 0xEE, 0xFF] as [UInt8], count: 16 * 16).joined())
         let rgba8Target = try oracle.makeTexture(width: 16, height: 16, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
-        let uploadTicket = try await queue.stageTile(
-            bytes: stagingPixels.span.bytes,
-            bytesPerRow: 16 * 4,
-            region: MTLRegionMake2D(0, 0, 16, 16),
-            to: rgba8Target,
-        )
+        let uploadTicket = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(0, 0, 16, 16), to: rgba8Target)
         let resolvedSpace = try queue.colorContract.colorSpace(for: .working)
         let workingSpace = try #require(resolvedSpace)
         let uploaded = try #require(CIImage(mtlTexture: rgba8Target, options: [.colorSpace: workingSpace]))
-        _ = try await queue.render(
-            uploaded,
-            to: roundTrip,
-            role: .working,
-            waitingFor: uploadTicket,
-        )
+        _ = try await queue.render(uploaded, to: roundTrip, role: .working, waitingFor: uploadTicket)
         let roundTripPixels = readRGBA16FloatTexels(from: roundTrip)
         let tolerance: Float = 0.01
         let rMatches = abs(Float(roundTripPixels[0]) - Float(0x11) / 255) < tolerance
@@ -108,26 +92,15 @@ struct ImagingHardwareTests {
         expectNoDifference(readback[3], 0xFF)
 
         await #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try await queue.stageTile(
-                bytes: stagingPixels.span.bytes,
-                bytesPerRow: 16 * 4,
-                region: MTLRegionMake2D(1, 0, 16, 16),
-                to: rgba8Target,
-            )
+            _ = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(1, 0, 16, 16), to: rgba8Target)
         }
         let shortBytes = [UInt8](repeating: 0, count: 8)
         await #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try await queue.stageTile(
-                bytes: shortBytes.span.bytes,
-                bytesPerRow: 16 * 4,
-                region: MTLRegionMake2D(0, 0, 16, 16),
-                to: rgba8Target,
-            )
+            _ = try await queue.stageTile(bytes: shortBytes.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(0, 0, 16, 16), to: rgba8Target)
         }
     }
 
-    @Test
-    func createsCVPixelBufferMetalTexturesAndFlushesUnderMemoryPressure() async throws {
+    @Test func createsCVPixelBufferMetalTexturesAndFlushesUnderMemoryPressure() async throws {
         let oracle = try MetalOracleHarness()
         let queue = try ImagingQueue(device: oracle.device, depth: .double)
 
@@ -149,14 +122,12 @@ struct ImagingHardwareTests {
         queue.stopObservingPressure()
     }
 
-    @Test
-    func buildsLanczosPyramidAndCapsEditBakeAt2560InRasterCache() async throws {
+    @Test func buildsLanczosPyramidAndCapsEditBakeAt2560InRasterCache() async throws {
         let oracle = try MetalOracleHarness()
         let queue = try ImagingQueue(device: oracle.device, depth: .double)
         let cache = RasterCache()
 
-        let source = CIImage(color: CIColor(red: 0.2, green: 0.6, blue: 0.8, alpha: 1.0))
-            .cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
+        let source = CIImage(color: CIColor(red: 0.2, green: 0.6, blue: 0.8, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
         let pyramid = try await cache.buildLanczosPyramid(from: source, identifier: "doc", generation: 1, levels: 70, using: queue)
         expectNoDifference(pyramid.count, 6)
         expectNoDifference(pyramid[0].width, 64)
@@ -164,34 +135,23 @@ struct ImagingHardwareTests {
         expectNoDifference(pyramid[2].width, 16)
         expectNoDifference(cache.count(in: .lanczosPyramid), 6)
 
-        let huge = CIImage(color: CIColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1.0))
-            .cropped(to: CGRect(x: 0, y: 0, width: 3_200, height: 1_600))
+        let huge = CIImage(color: CIColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 3_200, height: 1_600))
         let baked = try await cache.bakeEdit(huge, identifier: "doc", generation: 2, using: queue)
         expectNoDifference(baked.width, RasterCache.maxEditBakeDimension)
         expectNoDifference(baked.height, 1_280)
 
-        await #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try await cache.bakeEdit(CIImage(color: CIColor.red), identifier: "infinite", generation: 1, using: queue)
-        }
+        await #expect(throws: DomainError<ImagingReason>.self) { _ = try await cache.bakeEdit(CIImage(color: CIColor.red), identifier: "infinite", generation: 1, using: queue) }
     }
 
-    @Test
-    func validatesProcessorLibrariesBeforeApplyAndCreatesIOSurfaceTextures() throws {
+    @Test func validatesProcessorLibrariesBeforeApplyAndCreatesIOSurfaceTextures() throws {
         let oracle = try MetalOracleHarness()
         let queue = try ImagingQueue(device: oracle.device, depth: .double)
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
 
         try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["blur_karis_downsample", "clear_glass_effect"])
-        #expect(throws: DomainError<ImagingReason>.self) {
-            try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["missing_ci_kernel"])
-        }
+        #expect(throws: DomainError<ImagingReason>.self) { try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["missing_ci_kernel"]) }
 
-        let properties: [CFString: Int] = [
-            kIOSurfaceWidth: 8,
-            kIOSurfaceHeight: 8,
-            kIOSurfaceBytesPerElement: 8,
-            kIOSurfacePixelFormat: Int(kCVPixelFormatType_64RGBAHalf),
-        ]
+        let properties: [CFString: Int] = [kIOSurfaceWidth: 8, kIOSurfaceHeight: 8, kIOSurfaceBytesPerElement: 8, kIOSurfacePixelFormat: Int(kCVPixelFormatType_64RGBAHalf)]
         let createdSurface = IOSurfaceCreate(properties as CFDictionary)
         let surface = try #require(createdSurface)
         let surfaceTexture = try queue.makeTexture(from: surface, pixelFormat: .rgba16Float)
@@ -203,18 +163,8 @@ struct ImagingHardwareTests {
 
     private func makeTestPixelBuffer() throws -> sending CVPixelBuffer {
         var pixelBuffer: CVPixelBuffer?
-        let attributes: [CFString: Any] = [
-            kCVPixelBufferMetalCompatibilityKey: true,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any],
-        ]
-        let status = unsafe CVPixelBufferCreate(
-            kCFAllocatorDefault,
-            16,
-            16,
-            kCVPixelFormatType_32BGRA,
-            attributes as CFDictionary,
-            &pixelBuffer,
-        )
+        let attributes: [CFString: Any] = [kCVPixelBufferMetalCompatibilityKey: true, kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any]]
+        let status = unsafe CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, kCVPixelFormatType_32BGRA, attributes as CFDictionary, &pixelBuffer)
         expectNoDifference(status, kCVReturnSuccess)
         return try #require(pixelBuffer)
     }
@@ -225,14 +175,7 @@ struct ImagingHardwareTests {
         let bytesPerRow = width * 4 * MemoryLayout<Float16>.stride
         var output = [Float16](repeating: 0, count: width * height * 4)
         output.withUnsafeMutableBytes { destination in
-            if let base = destination.baseAddress {
-                unsafe texture.getBytes(
-                    base,
-                    bytesPerRow: bytesPerRow,
-                    from: MTLRegionMake2D(0, 0, width, height),
-                    mipmapLevel: 0,
-                )
-            }
+            if let base = destination.baseAddress { unsafe texture.getBytes(base, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0) }
         }
         return output
     }

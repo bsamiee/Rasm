@@ -22,20 +22,9 @@ public struct WindowState: Equatable, Sendable {
     public static let detached = Self()
 
     public init(
-        windowNumber: Int = 0,
-        frame: CGRect = .zero,
-        contentLayoutRect: CGRect = .zero,
-        screenFrame: CGRect = .zero,
-        screenVisibleFrame: CGRect = .zero,
-        backingScaleFactor: CGFloat = 1,
-        isKey: Bool = false,
-        isMain: Bool = false,
-        isVisible: Bool = false,
-        isMiniaturized: Bool = false,
-        isFullScreen: Bool = false,
-        isLiveResizing: Bool = false,
-        isOccluded: Bool = true,
-        isActiveApplication: Bool = false,
+        windowNumber: Int = 0, frame: CGRect = .zero, contentLayoutRect: CGRect = .zero, screenFrame: CGRect = .zero, screenVisibleFrame: CGRect = .zero, backingScaleFactor: CGFloat = 1,
+        isKey: Bool = false, isMain: Bool = false, isVisible: Bool = false, isMiniaturized: Bool = false, isFullScreen: Bool = false, isLiveResizing: Bool = false, isOccluded: Bool = true,
+        isActiveApplication: Bool = false
     ) {
         self.windowNumber = windowNumber
         self.frame = frame
@@ -53,8 +42,7 @@ public struct WindowState: Equatable, Sendable {
         self.isActiveApplication = isActiveApplication
     }
 
-    @MainActor
-    public init(window: NSWindow, application: NSApplication = .shared) {
+    @MainActor public init(window: NSWindow, application: NSApplication = .shared) {
         let resolvedScreen = window.screen ?? NSScreen.main
         self.windowNumber = window.windowNumber
         self.frame = window.frame
@@ -72,17 +60,11 @@ public struct WindowState: Equatable, Sendable {
         self.isActiveApplication = application.isActive
     }
 
-    public var chromeHeight: CGFloat {
-        max(0, frame.height - contentLayoutRect.height)
-    }
+    public var chromeHeight: CGFloat { max(0, frame.height - contentLayoutRect.height) }
 
-    public var availableScreenHeight: CGFloat {
-        max(0, screenVisibleFrame.height - chromeHeight)
-    }
+    public var availableScreenHeight: CGFloat { max(0, screenVisibleFrame.height - chromeHeight) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extension EnvironmentValues {
-    @Entry public var windowState: WindowState = .detached
-}
+extension EnvironmentValues { @Entry public var windowState: WindowState = .detached }

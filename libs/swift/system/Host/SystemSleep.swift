@@ -22,11 +22,11 @@ package struct SystemSleep: Equatable, Sendable {
             guard let message = IOSystemPowerMessage(rawValue: rawValue) else { return nil }
             self =
                 switch message {
-                    case .canSleep: .canSleep
-                    case .willNotSleep: .willNotSleep
-                    case .willSleep: .willSleep
-                    case .willPowerOn: .willPowerOn
-                    case .hasPoweredOn: .hasPoweredOn
+                case .canSleep: .canSleep
+                case .willNotSleep: .willNotSleep
+                case .willSleep: .willSleep
+                case .willPowerOn: .willPowerOn
+                case .hasPoweredOn: .hasPoweredOn
                 }
         }
     }
@@ -40,10 +40,10 @@ package struct SystemSleep: Equatable, Sendable {
 
             var rawValue: CFString {
                 switch self {
-                    case .preventUserIdleSystemSleep: kIOPMAssertionTypePreventUserIdleSystemSleep as CFString
-                    case .preventUserIdleDisplaySleep: kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString
-                    case .preventSystemSleep: kIOPMAssertionTypePreventSystemSleep as CFString
-                    case .custom(let type): type as CFString
+                case .preventUserIdleSystemSleep: kIOPMAssertionTypePreventUserIdleSystemSleep as CFString
+                case .preventUserIdleDisplaySleep: kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString
+                case .preventSystemSleep: kIOPMAssertionTypePreventSystemSleep as CFString
+                case .custom(let type): type as CFString
                 }
             }
         }
@@ -57,9 +57,7 @@ package struct SystemSleep: Equatable, Sendable {
             id = created
         }
 
-        deinit {
-            _ = IOPMAssertionRelease(id)
-        }
+        deinit { _ = IOPMAssertionRelease(id) }
     }
 
     package final class PowerChange: Sendable {
@@ -67,15 +65,9 @@ package struct SystemSleep: Equatable, Sendable {
         private let allowAction: (@Sendable () -> IOReturn)?
         private let allowed = Atomic<Bool>(false)
 
-        init(message: PowerMessage, allowAction: (@Sendable () -> IOReturn)?) {
-            (self.message, self.allowAction) = (message, allowAction)
-        }
+        init(message: PowerMessage, allowAction: (@Sendable () -> IOReturn)?) { (self.message, self.allowAction) = (message, allowAction) }
 
-        deinit {
-            if let allowAction, !allowed.exchange(true, ordering: .relaxed) {
-                _ = allowAction()
-            }
-        }
+        deinit { if let allowAction, !allowed.exchange(true, ordering: .relaxed) { _ = allowAction() } }
 
         package func allow() throws(DomainError<HostReason>) {
             guard let allowAction, !allowed.exchange(true, ordering: .relaxed) else { return }
@@ -94,13 +86,9 @@ package struct SystemSleep: Equatable, Sendable {
 private final class RootDomain: Sendable {
     let connection: io_connect_t
 
-    init(connection: io_connect_t) {
-        self.connection = connection
-    }
+    init(connection: io_connect_t) { self.connection = connection }
 
-    deinit {
-        _ = IOServiceClose(connection)
-    }
+    deinit { _ = IOServiceClose(connection) }
 }
 
 @safe private actor Receiver {
@@ -110,17 +98,13 @@ private final class RootDomain: Sendable {
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemSleep.PowerChange.self))
     var registration: Registration?
 
-    init(changes: AsyncStream<Result<SystemSleep.PowerChange, DomainError<HostReason>>>.Continuation) {
-        self.changes = changes
-    }
+    init(changes: AsyncStream<Result<SystemSleep.PowerChange, DomainError<HostReason>>>.Continuation) { self.changes = changes }
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     // --- [LIFECYCLE]
 
-    nonisolated func enqueue(_ work: @escaping @Sendable (isolated Receiver) -> Void) {
-        queue.async { [self] in assumeIsolated(work) }
-    }
+    nonisolated func enqueue(_ work: @escaping @Sendable (isolated Receiver) -> Void) { queue.async { [self] in assumeIsolated(work) } }
 
     func start() {
         registration = Registration(for: self)
@@ -139,15 +123,13 @@ private final class RootDomain: Sendable {
             var port: IONotificationPortRef?
             var notifier: io_object_t = IO_OBJECT_NULL
             let connection: io_connect_t = unsafe IORegisterForSystemPower(
-                Unmanaged.passUnretained(receiver).toOpaque(),
-                &port,
+                Unmanaged.passUnretained(receiver).toOpaque(), &port,
                 { refcon, _, message, argument in
                     let notification = Int(bitPattern: argument)
-                    unsafe refcon.map { refcon in unsafe Unmanaged<Receiver>.fromOpaque(refcon).takeUnretainedValue() }?
-                        .assumeIsolated { receiver in receiver.registration?.receive(message, notification) }
-                },
-                &notifier,
-            )
+                    unsafe refcon.map { refcon in unsafe Unmanaged<Receiver>.fromOpaque(refcon).takeUnretainedValue() }?.assumeIsolated { receiver in
+                        receiver.registration?.receive(message, notification)
+                    }
+                }, &notifier)
             guard connection != IO_OBJECT_NULL, let port = unsafe port else {
                 if notifier != IO_OBJECT_NULL { _ = unsafe IODeregisterForSystemPower(&notifier) }
                 if connection != IO_OBJECT_NULL { _ = IOServiceClose(connection) }
@@ -172,8 +154,8 @@ private final class RootDomain: Sendable {
             let domain = rootDomain
             let allowAction: (@Sendable () -> IOReturn)? =
                 switch message {
-                    case .canSleep, .willSleep: { IOAllowPowerChange(domain.connection, notification) }
-                    case .willNotSleep, .willPowerOn, .hasPoweredOn: nil
+                case .canSleep, .willSleep: { IOAllowPowerChange(domain.connection, notification) }
+                case .willNotSleep, .willPowerOn, .hasPoweredOn: nil
                 }
             changes.yield(.success(SystemSleep.PowerChange(message: message, allowAction: allowAction)))
         }
@@ -183,30 +165,20 @@ private final class RootDomain: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SystemSleep {
-    package init() throws(DomainError<HostReason>) {
-        try self.init(
-            sleepTime: Self.time(of: "kern.sleeptime"),
-            wakeTime: Self.time(of: "kern.waketime"),
-            wakeReason: Self.readWakeReason(),
-        )
-    }
+    package init() throws(DomainError<HostReason>) { try self.init(sleepTime: Self.time(of: "kern.sleeptime"), wakeTime: Self.time(of: "kern.waketime"), wakeReason: Self.readWakeReason()) }
 
     private static func readWakeReason() throws(DomainError<HostReason>) -> String? {
         do throws(DomainError<HostReason>) {
             let text = try Sysctl.string("kern.wakereason")
             return text.isEmpty ? nil : text
-        } catch  where error.reason == .system(.noSuchFileOrDirectory) {
-            return nil
-        }
+        } catch  where error.reason == .system(.noSuchFileOrDirectory) { return nil }
     }
 
     package static func powerChanges() -> some AsyncSequence<Result<PowerChange, DomainError<HostReason>>, Never> & Sendable {
         let (changes, continuation) = AsyncStream<Result<PowerChange, DomainError<HostReason>>>.makeStream()
         let receiver = Receiver(changes: continuation)
         receiver.enqueue { receiver in receiver.start() }
-        continuation.onTermination = { _ in
-            receiver.enqueue { receiver in receiver.registration = nil }
-        }
+        continuation.onTermination = { _ in receiver.enqueue { receiver in receiver.registration = nil } }
         return changes
     }
 
@@ -228,9 +200,7 @@ extension SystemSleep {
     }
 
     package static func parseAssertionsStatus(_ reply: Any) throws(DomainError<HostReason>) -> Set<String> {
-        guard let levels = reply as? [String: Int] else {
-            throw DomainError<HostReason>(subject: "IOPMCopyAssertionsStatus", reason: .malformed(String(describing: reply)))
-        }
+        guard let levels = reply as? [String: Int] else { throw DomainError<HostReason>(subject: "IOPMCopyAssertionsStatus", reason: .malformed(String(describing: reply))) }
         return Set(levels.filter { assertion in assertion.value != kIOPMAssertionLevelOff }.keys)
     }
 
@@ -246,17 +216,14 @@ extension SystemSleep {
     }
 
     package static func parseAssertionsByProcess(_ reply: Any, pid: pid_t) throws(DomainError<HostReason>) -> [String: [String]] {
-        guard let processes = reply as? [NSNumber: [[String: Any]]] else {
-            throw DomainError<HostReason>(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: reply)))
-        }
+        guard let processes = reply as? [NSNumber: [[String: Any]]] else { throw DomainError<HostReason>(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: reply))) }
         let held: [(type: String, name: String, level: Int)] = try (processes[NSNumber(value: pid)] ?? []).map { assertion throws(DomainError<HostReason>) in
             switch (assertion[kIOPMAssertionTypeKey], assertion[kIOPMAssertionNameKey], assertion[kIOPMAssertionLevelKey]) {
-                case (.some(let type as String), .some(let name as String), .some(let level as Int)): (type, name, level)
-                default: throw DomainError<HostReason>(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: assertion)))
+            case (.some(let type as String), .some(let name as String), .some(let level as Int)): (type, name, level)
+            default: throw DomainError<HostReason>(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: assertion)))
             }
         }
-        return Dictionary(grouping: held.filter { assertion in assertion.level == kIOPMAssertionLevelOn }, by: \.type)
-            .mapValues { assertions in Set(assertions.map(\.name)).sorted() }
+        return Dictionary(grouping: held.filter { assertion in assertion.level == kIOPMAssertionLevelOn }, by: \.type).mapValues { assertions in Set(assertions.map(\.name)).sorted() }
     }
 
     private static func time(of name: String) throws(DomainError<HostReason>) -> Date? {

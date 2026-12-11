@@ -12,14 +12,7 @@ public struct PressureSample: Equatable, Sendable {
     public let behavior: NSEvent.PressureBehavior
     public let modifiers: EventModifiers
 
-    public init(
-        location: CGPoint,
-        pressure: Float,
-        stage: Int,
-        stageTransition: CGFloat,
-        behavior: NSEvent.PressureBehavior,
-        modifiers: EventModifiers = [],
-    ) {
+    public init(location: CGPoint, pressure: Float, stage: Int, stageTransition: CGFloat, behavior: NSEvent.PressureBehavior, modifiers: EventModifiers = []) {
         self.location = location
         self.pressure = pressure
         self.stage = stage
@@ -40,54 +33,45 @@ public struct PressureStageMachine: Equatable, Sendable {
 
         fileprivate init(appKitState: NSGestureRecognizer.State) {
             switch appKitState {
-                case .possible: self = .possible
-                case .began: self = .began
-                case .changed: self = .changed
-                case .ended: self = .ended
-                case .cancelled: self = .cancelled
-                case .failed: self = .failed
-                @unknown default: self = .failed
+            case .possible: self = .possible
+            case .began: self = .began
+            case .changed: self = .changed
+            case .ended: self = .ended
+            case .cancelled: self = .cancelled
+            case .failed: self = .failed
+            @unknown default: self = .failed
             }
         }
 
         fileprivate var appKitState: NSGestureRecognizer.State {
             switch self {
-                case .possible: .possible
-                case .began: .began
-                case .changed: .changed
-                case .ended: .ended
-                case .cancelled: .cancelled
-                case .failed: .failed
+            case .possible: .possible
+            case .began: .began
+            case .changed: .changed
+            case .ended: .ended
+            case .cancelled: .cancelled
+            case .failed: .failed
             }
         }
     }
 
-    public static func transition(
-        from state: Phase,
-        isCancelled: Bool,
-        isEnded: Bool,
-        stage: Int?,
-        minimumStage: Int,
-    ) -> Phase? {
+    public static func transition(from state: Phase, isCancelled: Bool, isEnded: Bool, stage: Int?, minimumStage: Int) -> Phase? {
         let clampedMinimum = max(1, minimumStage)
         let isEndedStage = isEnded || stage.map { value in value <= 0 } == true
         return switch (state, isCancelled, isEndedStage, stage) {
-            case (.possible, true, _, _), (.possible, _, true, _): .failed
-            case (.began, true, _, _), (.changed, true, _, _): .cancelled
-            case (.began, false, true, _), (.changed, false, true, _): .ended
-            case (.possible, false, false, let value?) where value >= clampedMinimum: .began
-            case (.began, false, false, .some), (.changed, false, false, .some): .changed
-            case (.possible, false, false, _), (.began, false, false, nil), (.changed, false, false, nil),
-                (.ended, _, _, _), (.cancelled, _, _, _), (.failed, _, _, _):
-                nil
+        case (.possible, true, _, _), (.possible, _, true, _): .failed
+        case (.began, true, _, _), (.changed, true, _, _): .cancelled
+        case (.began, false, true, _), (.changed, false, true, _): .ended
+        case (.possible, false, false, let value?) where value >= clampedMinimum: .began
+        case (.began, false, false, .some), (.changed, false, false, .some): .changed
+        case (.possible, false, false, _), (.began, false, false, nil), (.changed, false, false, nil), (.ended, _, _, _), (.cancelled, _, _, _), (.failed, _, _, _): nil
         }
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-private final class PressureRecognizer: NSGestureRecognizer {
+@MainActor private final class PressureRecognizer: NSGestureRecognizer {
     private(set) var sample: NSEvent?
     var minimumStage = 2
 
@@ -123,12 +107,7 @@ private final class PressureRecognizer: NSGestureRecognizer {
     private func receive(_ phase: NSEvent.Phase, sample: NSEvent? = nil) {
         guard
             let next = PressureStageMachine.transition(
-                from: PressureStageMachine.Phase(appKitState: state),
-                isCancelled: phase.contains(.cancelled),
-                isEnded: phase.contains(.ended),
-                stage: sample?.stage,
-                minimumStage: minimumStage,
-            )
+                from: PressureStageMachine.Phase(appKitState: state), isCancelled: phase.contains(.cancelled), isEnded: phase.contains(.ended), stage: sample?.stage, minimumStage: minimumStage)
         else { return }
         self.sample = next == .began || next == .changed ? sample : nil
         state = next.appKitState
@@ -138,21 +117,15 @@ private final class PressureRecognizer: NSGestureRecognizer {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    @MainActor
-    public func onPressureChange(
-        minimumStage: Int = 2,
-        configuration: NSPressureConfiguration = .init(pressureBehavior: .primaryDefault),
-        perform: @escaping @MainActor (PressureSample?) -> Void,
-    ) -> some View {
-        modifier(PressureTrackingModifier(minimumStage: minimumStage, configuration: configuration, perform: perform))
-    }
+    @MainActor public func onPressureChange(
+        minimumStage: Int = 2, configuration: NSPressureConfiguration = .init(pressureBehavior: .primaryDefault), perform: @escaping @MainActor (PressureSample?) -> Void
+    ) -> some View { modifier(PressureTrackingModifier(minimumStage: minimumStage, configuration: configuration, perform: perform)) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct PressureTrackingModifier: ViewModifier {
-    @MainActor
-    private final class Tracker {
+    @MainActor private final class Tracker {
         var isActive = false
 
         func handle(_ sample: PressureSample?, perform: @MainActor (PressureSample?) -> Void) {
@@ -172,18 +145,8 @@ private struct PressureTrackingModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let acceptsPressure = isEnabled && appearsActive
-        content
-            .gesture(
-                PressureGestureRepresentable(minimumStage: minimumStage, configuration: configuration, isEnabled: acceptsPressure) { sample in
-                    tracker.handle(sample, perform: perform)
-                }
-            )
-            .onChange(of: acceptsPressure) { _, accepts in
-                if !accepts { tracker.handle(nil, perform: perform) }
-            }
-            .onDisappear {
-                tracker.handle(nil, perform: perform)
-            }
+        content.gesture(PressureGestureRepresentable(minimumStage: minimumStage, configuration: configuration, isEnabled: acceptsPressure) { sample in tracker.handle(sample, perform: perform) })
+            .onChange(of: acceptsPressure) { _, accepts in if !accepts { tracker.handle(nil, perform: perform) } }.onDisappear { tracker.handle(nil, perform: perform) }
     }
 }
 
@@ -208,22 +171,14 @@ private struct PressureGestureRepresentable: NSGestureRecognizerRepresentable {
 
     func handleNSGestureRecognizerAction(_ recognizer: PressureRecognizer, context: Context) {
         switch recognizer.state {
-            case .began, .changed:
-                guard let sample = recognizer.sample else { return }
-                perform(
-                    PressureSample(
-                        location: context.converter.localLocation,
-                        pressure: sample.pressure,
-                        stage: sample.stage,
-                        stageTransition: sample.stageTransition,
-                        behavior: sample.pressureBehavior,
-                        modifiers: EventModifiers(appKitFlags: sample.modifierFlags),
-                    )
-                )
-            case .ended, .cancelled:
-                perform(nil)
-            default:
-                break
+        case .began, .changed:
+            guard let sample = recognizer.sample else { return }
+            perform(
+                PressureSample(
+                    location: context.converter.localLocation, pressure: sample.pressure, stage: sample.stage, stageTransition: sample.stageTransition, behavior: sample.pressureBehavior,
+                    modifiers: EventModifiers(appKitFlags: sample.modifierFlags)))
+        case .ended, .cancelled: perform(nil)
+        default: break
         }
     }
 }

@@ -4,10 +4,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1)))
-struct BroadcastTests {
-    @Test
-    func deliversToEachSubscriberAndEndsLateSubscribers() async {
+@Suite(.timeLimit(.minutes(1))) struct BroadcastTests {
+    @Test func deliversToEachSubscriberAndEndsLateSubscribers() async {
         let broadcast = Broadcast<Int>()
         let first = broadcast.stream()
         broadcast.yield(1)
@@ -25,8 +23,7 @@ struct BroadcastTests {
         expectNoDifference(lateValues, [20])
     }
 
-    @Test
-    func appliesEachSubscribersBufferingPolicyIndependently() async {
+    @Test func appliesEachSubscribersBufferingPolicyIndependently() async {
         let broadcast = Broadcast<Int>()
         let newest = broadcast.stream(initial: 0, bufferingPolicy: .bufferingNewest(1))
         let oldest = broadcast.stream(initial: 0, bufferingPolicy: .bufferingOldest(1))

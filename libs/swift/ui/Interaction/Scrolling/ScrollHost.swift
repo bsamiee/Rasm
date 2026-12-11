@@ -21,119 +21,65 @@ public enum ScrollTargetOffset: Equatable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum ScrollHostLayout: Sendable {
-    public static func clampedBoundsRect(
-        _ proposed: CGRect,
-        documentSize: CGSize,
-        elasticity: ScrollElasticity,
-    ) -> CGRect {
+    public static func clampedBoundsRect(_ proposed: CGRect, documentSize: CGSize, elasticity: ScrollElasticity) -> CGRect {
         guard elasticity == .clamped else { return proposed }
         let maxX = max(0, documentSize.width - proposed.width)
         let maxY = max(0, documentSize.height - proposed.height)
-        return CGRect(
-            x: min(max(proposed.origin.x, 0), maxX),
-            y: min(max(proposed.origin.y, 0), maxY),
-            width: proposed.width,
-            height: proposed.height,
-        )
+        return CGRect(x: min(max(proposed.origin.x, 0), maxX), y: min(max(proposed.origin.y, 0), maxY), width: proposed.width, height: proposed.height)
     }
 
-    public static func fittedHeight(
-        contentHeight: CGFloat,
-        maximumHeight: CGFloat?,
-        verticalInsets: CGFloat = 0,
-    ) -> CGFloat {
+    public static func fittedHeight(contentHeight: CGFloat, maximumHeight: CGFloat?, verticalInsets: CGFloat = 0) -> CGFloat {
         let natural = max(0, contentHeight.isFinite ? contentHeight : 0) + max(0, verticalInsets.isFinite ? verticalInsets : 0)
         guard let maximumHeight, maximumHeight.isFinite else { return natural }
         return min(natural, max(0, maximumHeight))
     }
 
-    public static func effectiveVerticalScrollerSide(
-        edge: ScrollerEdge,
-        layoutDirection: NSUserInterfaceLayoutDirection,
-    ) -> HorizontalEdge {
+    public static func effectiveVerticalScrollerSide(edge: ScrollerEdge, layoutDirection: NSUserInterfaceLayoutDirection) -> HorizontalEdge {
         switch (edge, layoutDirection) {
-            case (.automatic, .leftToRight), (.opposite, .rightToLeft): .trailing
-            case (.automatic, .rightToLeft), (.opposite, .leftToRight): .leading
-            @unknown default: .trailing
+        case (.automatic, .leftToRight), (.opposite, .rightToLeft): .trailing
+        case (.automatic, .rightToLeft), (.opposite, .leftToRight): .leading
+        @unknown default: .trailing
         }
     }
 
     public static func clipFrame(
-        in bounds: CGRect,
-        insets: NSEdgeInsets,
-        scrollerWidth: CGFloat,
-        scrollerChrome: ScrollerChrome,
-        scrollerEdge: ScrollerEdge,
-        layoutDirection: NSUserInterfaceLayoutDirection,
-        hasVerticalScroller: Bool,
-        hasHorizontalScroller: Bool,
-        indicatorInsets: NSEdgeInsets,
+        in bounds: CGRect, insets: NSEdgeInsets, scrollerWidth: CGFloat, scrollerChrome: ScrollerChrome, scrollerEdge: ScrollerEdge, layoutDirection: NSUserInterfaceLayoutDirection,
+        hasVerticalScroller: Bool, hasHorizontalScroller: Bool, indicatorInsets: NSEdgeInsets
     ) -> (clipFrame: CGRect, verticalScrollerFrame: CGRect?, horizontalScrollerFrame: CGRect?) {
         let contentBox = CGRect(
-            x: bounds.minX + insets.left,
-            y: bounds.minY + insets.top,
-            width: max(0, bounds.width - insets.left - insets.right),
-            height: max(0, bounds.height - insets.top - insets.bottom),
-        )
+            x: bounds.minX + insets.left, y: bounds.minY + insets.top, width: max(0, bounds.width - insets.left - insets.right), height: max(0, bounds.height - insets.top - insets.bottom))
         let reservedWidth: CGFloat = hasVerticalScroller && scrollerChrome == .system ? scrollerWidth : 0
         let reservedHeight: CGFloat = hasHorizontalScroller && scrollerChrome == .system ? scrollerWidth : 0
         let side = effectiveVerticalScrollerSide(edge: scrollerEdge, layoutDirection: layoutDirection)
 
         let clipOriginX = side == .leading ? contentBox.minX + reservedWidth : contentBox.minX
-        let clipFrame = CGRect(
-            x: clipOriginX,
-            y: contentBox.minY,
-            width: max(0, contentBox.width - reservedWidth),
-            height: max(0, contentBox.height - reservedHeight),
-        )
+        let clipFrame = CGRect(x: clipOriginX, y: contentBox.minY, width: max(0, contentBox.width - reservedWidth), height: max(0, contentBox.height - reservedHeight))
 
         let verticalFrame: CGRect? =
             hasVerticalScroller && scrollerChrome != .hidden && scrollerWidth > 0
             ? CGRect(
-                x: side == .leading ? contentBox.minX + indicatorInsets.left : contentBox.maxX - scrollerWidth - indicatorInsets.right,
-                y: contentBox.minY + indicatorInsets.top,
-                width: scrollerWidth,
-                height: max(0, contentBox.height - reservedHeight - indicatorInsets.top - indicatorInsets.bottom),
-            )
-            : nil
+                x: side == .leading ? contentBox.minX + indicatorInsets.left : contentBox.maxX - scrollerWidth - indicatorInsets.right, y: contentBox.minY + indicatorInsets.top, width: scrollerWidth,
+                height: max(0, contentBox.height - reservedHeight - indicatorInsets.top - indicatorInsets.bottom)) : nil
 
         let horizontalFrame: CGRect? =
             hasHorizontalScroller && scrollerChrome != .hidden && scrollerWidth > 0
             ? CGRect(
-                x: clipFrame.minX + indicatorInsets.left,
-                y: contentBox.maxY - scrollerWidth - indicatorInsets.bottom,
-                width: max(0, clipFrame.width - indicatorInsets.left - indicatorInsets.right),
-                height: scrollerWidth,
-            )
-            : nil
+                x: clipFrame.minX + indicatorInsets.left, y: contentBox.maxY - scrollerWidth - indicatorInsets.bottom, width: max(0, clipFrame.width - indicatorInsets.left - indicatorInsets.right),
+                height: scrollerWidth) : nil
 
         return (clipFrame, verticalFrame, horizontalFrame)
     }
 
-    public static func normalizedAnchor(
-        origin: CGPoint,
-        contentSize: CGSize,
-        viewportSize: CGSize,
-    ) -> CGPoint {
+    public static func normalizedAnchor(origin: CGPoint, contentSize: CGSize, viewportSize: CGSize) -> CGPoint {
         let scrollableX = max(0, contentSize.width - viewportSize.width)
         let scrollableY = max(0, contentSize.height - viewportSize.height)
-        return CGPoint(
-            x: scrollableX > 0 ? min(max(origin.x / scrollableX, 0), 1) : 0,
-            y: scrollableY > 0 ? min(max(origin.y / scrollableY, 0), 1) : 0,
-        )
+        return CGPoint(x: scrollableX > 0 ? min(max(origin.x / scrollableX, 0), 1) : 0, y: scrollableY > 0 ? min(max(origin.y / scrollableY, 0), 1) : 0)
     }
 
-    public static func restoredOrigin(
-        anchor: CGPoint,
-        contentSize: CGSize,
-        viewportSize: CGSize,
-    ) -> CGPoint {
+    public static func restoredOrigin(anchor: CGPoint, contentSize: CGSize, viewportSize: CGSize) -> CGPoint {
         let scrollableX = max(0, contentSize.width - viewportSize.width)
         let scrollableY = max(0, contentSize.height - viewportSize.height)
-        return CGPoint(
-            x: (scrollableX * min(max(anchor.x, 0), 1)).rounded(),
-            y: (scrollableY * min(max(anchor.y, 0), 1)).rounded(),
-        )
+        return CGPoint(x: (scrollableX * min(max(anchor.x, 0), 1)).rounded(), y: (scrollableY * min(max(anchor.y, 0), 1)).rounded())
     }
 }
 
@@ -169,8 +115,8 @@ public struct ScrollPrefetchState<Generation: Equatable & Sendable, Cursor: Hash
     public mutating func setNear(_ near: Bool, edge: Edge, attachment: UInt) {
         guard self.attachment == attachment else { return }
         switch near {
-            case true: nearEdges.insert(edge)
-            case false: nearEdges.remove(edge)
+        case true: nearEdges.insert(edge)
+        case false: nearEdges.remove(edge)
         }
     }
 
@@ -179,19 +125,13 @@ public struct ScrollPrefetchState<Generation: Equatable & Sendable, Cursor: Hash
         nearEdges = edges
     }
 
-    public func currentRequest(generation: Generation, cursor: Cursor?) -> Request? {
-        cursor.map { value in Request(attachment: attachment, generation: generation, cursor: value) }
-    }
+    public func currentRequest(generation: Generation, cursor: Cursor?) -> Request? { cursor.map { value in Request(attachment: attachment, generation: generation, cursor: value) } }
 
     public func candidate(generation: Generation, cursor: Cursor?, isLoading: Bool) -> Request? {
         guard let request = currentRequest(generation: generation, cursor: cursor) else { return nil }
-        if request == activeRequest {
-            return request
-        }
+        if request == activeRequest { return request }
         guard isNear, !isLoading else { return nil }
-        if completedGeneration == generation, completedCursors.contains(request.cursor) {
-            return nil
-        }
+        if completedGeneration == generation, completedCursors.contains(request.cursor) { return nil }
         return request
     }
 
@@ -207,26 +147,19 @@ public struct ScrollPrefetchState<Generation: Equatable & Sendable, Cursor: Hash
     }
 
     public mutating func complete(_ request: Request, current: Request?, succeeded: Bool) -> Bool {
-        if activeRequest == request {
-            activeRequest = nil
-        }
+        if activeRequest == request { activeRequest = nil }
         guard current == request else { return false }
         guard succeeded else { return true }
         switch completedGeneration == request.generation {
-            case true:
-                completedCursors.insert(request.cursor)
-            case false:
-                completedGeneration = request.generation
-                completedCursors = [request.cursor]
+        case true: completedCursors.insert(request.cursor)
+        case false:
+            completedGeneration = request.generation
+            completedCursors = [request.cursor]
         }
         return true
     }
 
-    public mutating func cancel(_ request: Request) {
-        if activeRequest == request {
-            activeRequest = nil
-        }
-    }
+    public mutating func cancel(_ request: Request) { if activeRequest == request { activeRequest = nil } }
 
     public mutating func invalidateOnDisappear() {
         attachment &+= 1
@@ -245,9 +178,7 @@ public final class ScrollToken: Sendable {
 
     public init() {}
 
-    public var currentGeneration: UInt64 {
-        request.withLock { pending in pending.generation }
-    }
+    public var currentGeneration: UInt64 { request.withLock { pending in pending.generation } }
 
     public func scrollTo(_ target: ScrollTargetOffset) {
         request.withLock { pending in
@@ -256,11 +187,7 @@ public final class ScrollToken: Sendable {
         }
         let activeObservers = observers.withLock { entries in Array(entries.values) }
         guard !activeObservers.isEmpty else { return }
-        Task { @MainActor in
-            for observer in activeObservers {
-                observer()
-            }
-        }
+        Task { @MainActor in for observer in activeObservers { observer() } }
     }
 
     public func consume(lastObserved: inout UInt64) -> ScrollTargetOffset? {
@@ -273,21 +200,14 @@ public final class ScrollToken: Sendable {
 
     func addObserver(_ handler: @escaping @MainActor @Sendable () -> Void) -> UUID {
         let id = UUID()
-        observers.withLock { entries in
-            entries[id] = handler
-        }
+        observers.withLock { entries in entries[id] = handler }
         return id
     }
 
-    func removeObserver(_ id: UUID) {
-        observers.withLock { entries in
-            _ = entries.removeValue(forKey: id)
-        }
-    }
+    func removeObserver(_ id: UUID) { observers.withLock { entries in _ = entries.removeValue(forKey: id) } }
 }
 
-@MainActor
-public final class OverlayScroller: NSScroller {
+@MainActor public final class OverlayScroller: NSScroller {
     // --- [STATE]
 
     public var chrome: ScrollerChrome = .system {
@@ -300,17 +220,9 @@ public final class OverlayScroller: NSScroller {
     }
 
     public var flashesOnHover = true
-    public var palette: ScrollerPalette? {
-        didSet {
-            if palette != oldValue { needsDisplay = true }
-        }
-    }
+    public var palette: ScrollerPalette? { didSet { if palette != oldValue { needsDisplay = true } } }
 
-    public private(set) var isLiveScrolling = false {
-        didSet {
-            if isLiveScrolling != oldValue { needsDisplay = true }
-        }
-    }
+    public private(set) var isLiveScrolling = false { didSet { if isLiveScrolling != oldValue { needsDisplay = true } } }
     private var isPointerHovered = false
     private var hoverArea: NSTrackingArea?
 
@@ -318,9 +230,7 @@ public final class OverlayScroller: NSScroller {
 
     // --- [LIFECYCLE]
 
-    isolated deinit {
-        if let hoverArea { removeTrackingArea(hoverArea) }
-    }
+    isolated deinit { if let hoverArea { removeTrackingArea(hoverArea) } }
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -329,12 +239,7 @@ public final class OverlayScroller: NSScroller {
             hoverArea = nil
             return
         }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-            owner: self,
-            userInfo: nil,
-        )
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(area)
         hoverArea = area
     }
@@ -352,9 +257,7 @@ public final class OverlayScroller: NSScroller {
 
     public override func mouseExited(with event: NSEvent) {
         isPointerHovered = false
-        if flashesOnHover, !isLiveScrolling {
-            needsDisplay = true
-        }
+        if flashesOnHover, !isLiveScrolling { needsDisplay = true }
         super.mouseExited(with: event)
     }
 
@@ -390,11 +293,11 @@ public final class OverlayScroller: NSScroller {
         let radius = min(pillRect.width, pillRect.height) * 0.5
         let alpha: CGFloat =
             switch (chrome, isPointerHovered || isLiveScrolling) {
-                case (.overlayNoSlot, false): 0.45
-                case (.overlayNoSlot, true): 0.82
-                case (.system, false): 0.6
-                case (.system, true): 0.9
-                case (.hidden, _): 0.0
+            case (.overlayNoSlot, false): 0.45
+            case (.overlayNoSlot, true): 0.82
+            case (.system, false): 0.6
+            case (.system, true): 0.9
+            case (.hidden, _): 0.0
             }
         let baseColor = isPointerHovered || isLiveScrolling ? palette.knobHover : palette.knob
         guard let color = NSColor(cgColor: baseColor.withAlpha(Double(alpha)).cgColor) else {
@@ -406,18 +309,9 @@ public final class OverlayScroller: NSScroller {
     }
 }
 
-@MainActor
-public final class InsetClipView: NSClipView {
+@MainActor public final class InsetClipView: NSClipView {
     public var frameInsets = NSEdgeInsets() {
-        didSet {
-            if frameInsets.top != oldValue.top
-                || frameInsets.left != oldValue.left
-                || frameInsets.bottom != oldValue.bottom
-                || frameInsets.right != oldValue.right
-            {
-                needsLayout = true
-            }
-        }
+        didSet { if frameInsets.top != oldValue.top || frameInsets.left != oldValue.left || frameInsets.bottom != oldValue.bottom || frameInsets.right != oldValue.right { needsLayout = true } }
     }
 
     public var elasticity: ScrollElasticity = .automatic
@@ -431,15 +325,10 @@ public final class InsetClipView: NSClipView {
     }
 }
 
-@MainActor
-public final class NativeScrollView: NSScrollView {
+@MainActor public final class NativeScrollView: NSScrollView {
     // --- [STATE]
 
-    public var style: ScrollViewportStyle = .default {
-        didSet {
-            if style != oldValue { applyStyle() }
-        }
-    }
+    public var style: ScrollViewportStyle = .default { didSet { if style != oldValue { applyStyle() } } }
 
     public var scrollerPalette: ScrollerPalette? {
         didSet {
@@ -448,21 +337,13 @@ public final class NativeScrollView: NSScrollView {
         }
     }
 
-    public var leadingAccessoryView: NSView? {
-        didSet { replaceAccessory(oldValue, with: leadingAccessoryView) }
-    }
+    public var leadingAccessoryView: NSView? { didSet { replaceAccessory(oldValue, with: leadingAccessoryView) } }
 
-    public var trailingAccessoryView: NSView? {
-        didSet { replaceAccessory(oldValue, with: trailingAccessoryView) }
-    }
+    public var trailingAccessoryView: NSView? { didSet { replaceAccessory(oldValue, with: trailingAccessoryView) } }
 
-    public var topAccessoryView: NSView? {
-        didSet { replaceAccessory(oldValue, with: topAccessoryView) }
-    }
+    public var topAccessoryView: NSView? { didSet { replaceAccessory(oldValue, with: topAccessoryView) } }
 
-    public var bottomAccessoryView: NSView? {
-        didSet { replaceAccessory(oldValue, with: bottomAccessoryView) }
-    }
+    public var bottomAccessoryView: NSView? { didSet { replaceAccessory(oldValue, with: bottomAccessoryView) } }
 
     public var sizesDocumentToViewport = false
     public let insetClipView = InsetClipView()
@@ -482,8 +363,7 @@ public final class NativeScrollView: NSScrollView {
         configure()
     }
 
-    @available(*, unavailable)
-    public required init?(coder _: NSCoder) { nil }
+    @available(*, unavailable) public required init?(coder _: NSCoder) { nil }
 
     isolated deinit {
         detachWindowObserver()
@@ -526,9 +406,7 @@ public final class NativeScrollView: NSScrollView {
     private func replaceAccessory(_ oldView: NSView?, with newView: NSView?) {
         guard oldView !== newView else { return }
         oldView?.removeFromSuperview()
-        if let newView {
-            addSubview(newView)
-        }
+        if let newView { addSubview(newView) }
         insetClipView.frameInsets = accessoryInsets()
         tile()
     }
@@ -544,15 +422,9 @@ public final class NativeScrollView: NSScrollView {
     // --- [LAYOUT]
 
     public override var intrinsicContentSize: NSSize {
-        guard style.sizing.fitsContent, let documentSize = documentView?.fittingSize else {
-            return NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
-        }
+        guard style.sizing.fitsContent, let documentSize = documentView?.fittingSize else { return NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
         let insets = accessoryInsets()
-        let height = ScrollHostLayout.fittedHeight(
-            contentHeight: documentSize.height,
-            maximumHeight: style.sizing.maxHeight,
-            verticalInsets: insets.top + insets.bottom,
-        )
+        let height = ScrollHostLayout.fittedHeight(contentHeight: documentSize.height, maximumHeight: style.sizing.maxHeight, verticalInsets: insets.top + insets.bottom)
         return NSSize(width: NSView.noIntrinsicMetric, height: height)
     }
 
@@ -569,23 +441,10 @@ public final class NativeScrollView: NSScrollView {
         layoutAccessories(in: bounds, insets: insets)
 
         let scrollerWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle)
-        let indicatorInsets = NSEdgeInsets(
-            top: style.indicatorInsets.top,
-            left: style.indicatorInsets.leading,
-            bottom: style.indicatorInsets.bottom,
-            right: style.indicatorInsets.trailing,
-        )
+        let indicatorInsets = NSEdgeInsets(top: style.indicatorInsets.top, left: style.indicatorInsets.leading, bottom: style.indicatorInsets.bottom, right: style.indicatorInsets.trailing)
         let baseLayout = ScrollHostLayout.clipFrame(
-            in: bounds,
-            insets: insets,
-            scrollerWidth: scrollerWidth,
-            scrollerChrome: style.scrollerChrome,
-            scrollerEdge: style.scrollerEdge,
-            layoutDirection: userInterfaceLayoutDirection,
-            hasVerticalScroller: hasVerticalScroller,
-            hasHorizontalScroller: hasHorizontalScroller,
-            indicatorInsets: indicatorInsets,
-        )
+            in: bounds, insets: insets, scrollerWidth: scrollerWidth, scrollerChrome: style.scrollerChrome, scrollerEdge: style.scrollerEdge, layoutDirection: userInterfaceLayoutDirection,
+            hasVerticalScroller: hasVerticalScroller, hasHorizontalScroller: hasHorizontalScroller, indicatorInsets: indicatorInsets)
         syncDocumentFrame(to: baseLayout.clipFrame.size)
         let docSize = documentView?.frame.size ?? .zero
         let needsVertical = hasVerticalScroller && style.scrollerChrome != .hidden && (!autohidesScrollers || docSize.height > baseLayout.clipFrame.height + 0.5)
@@ -594,20 +453,10 @@ public final class NativeScrollView: NSScrollView {
             needsVertical == hasVerticalScroller && needsHorizontal == hasHorizontalScroller
             ? baseLayout
             : ScrollHostLayout.clipFrame(
-                in: bounds,
-                insets: insets,
-                scrollerWidth: scrollerWidth,
-                scrollerChrome: style.scrollerChrome,
-                scrollerEdge: style.scrollerEdge,
-                layoutDirection: userInterfaceLayoutDirection,
-                hasVerticalScroller: needsVertical,
-                hasHorizontalScroller: needsHorizontal,
-                indicatorInsets: indicatorInsets,
-            )
+                in: bounds, insets: insets, scrollerWidth: scrollerWidth, scrollerChrome: style.scrollerChrome, scrollerEdge: style.scrollerEdge, layoutDirection: userInterfaceLayoutDirection,
+                hasVerticalScroller: needsVertical, hasHorizontalScroller: needsHorizontal, indicatorInsets: indicatorInsets)
 
-        if insetClipView.frame != resolved.clipFrame {
-            insetClipView.frame = resolved.clipFrame
-        }
+        if insetClipView.frame != resolved.clipFrame { insetClipView.frame = resolved.clipFrame }
         if hadDocument, liveResizeAnchor == nil, insetClipView.bounds.origin != previousOrigin {
             let restored = insetClipView.constrainBoundsRect(CGRect(origin: previousOrigin, size: resolved.clipFrame.size)).origin
             if insetClipView.bounds.origin != restored {
@@ -615,13 +464,9 @@ public final class NativeScrollView: NSScrollView {
                 reflectScrolledClipView(insetClipView)
             }
         }
-        if let vFrame = resolved.verticalScrollerFrame {
-            overlayVerticalScroller.frame = vFrame
-        }
+        if let vFrame = resolved.verticalScrollerFrame { overlayVerticalScroller.frame = vFrame }
         overlayVerticalScroller.isHidden = resolved.verticalScrollerFrame == nil || !needsVertical
-        if let hFrame = resolved.horizontalScrollerFrame {
-            overlayHorizontalScroller.frame = hFrame
-        }
+        if let hFrame = resolved.horizontalScrollerFrame { overlayHorizontalScroller.frame = hFrame }
         overlayHorizontalScroller.isHidden = resolved.horizontalScrollerFrame == nil || !needsHorizontal
     }
 
@@ -634,33 +479,21 @@ public final class NativeScrollView: NSScrollView {
         let targetWidth = style.axes.contains(.horizontal) ? max(clipSize.width, fitting.width) : clipSize.width
         let targetHeight = style.axes.contains(.vertical) ? max(0, fitting.height) : clipSize.height
         let targetSize = CGSize(width: max(0, targetWidth), height: max(0, targetHeight))
-        if documentView.frame.origin != .zero || documentView.frame.size != targetSize {
-            documentView.frame = CGRect(origin: .zero, size: targetSize)
-        }
+        if documentView.frame.origin != .zero || documentView.frame.size != targetSize { documentView.frame = CGRect(origin: .zero, size: targetSize) }
     }
 
     private func layoutAccessories(in bounds: CGRect, insets: NSEdgeInsets) {
-        if let topAccessoryView, insets.top > 0 {
-            topAccessoryView.frame = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: insets.top)
-        }
-        if let bottomAccessoryView, insets.bottom > 0 {
-            bottomAccessoryView.frame = CGRect(x: bounds.minX, y: bounds.maxY - insets.bottom, width: bounds.width, height: insets.bottom)
-        }
+        if let topAccessoryView, insets.top > 0 { topAccessoryView.frame = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: insets.top) }
+        if let bottomAccessoryView, insets.bottom > 0 { bottomAccessoryView.frame = CGRect(x: bounds.minX, y: bounds.maxY - insets.bottom, width: bounds.width, height: insets.bottom) }
         let midHeight = max(0, bounds.height - insets.top - insets.bottom)
-        if let leadingAccessoryView, insets.left > 0 {
-            leadingAccessoryView.frame = CGRect(x: bounds.minX, y: bounds.minY + insets.top, width: insets.left, height: midHeight)
-        }
-        if let trailingAccessoryView, insets.right > 0 {
-            trailingAccessoryView.frame = CGRect(x: bounds.maxX - insets.right, y: bounds.minY + insets.top, width: insets.right, height: midHeight)
-        }
+        if let leadingAccessoryView, insets.left > 0 { leadingAccessoryView.frame = CGRect(x: bounds.minX, y: bounds.minY + insets.top, width: insets.left, height: midHeight) }
+        if let trailingAccessoryView, insets.right > 0 { trailingAccessoryView.frame = CGRect(x: bounds.maxX - insets.right, y: bounds.minY + insets.top, width: insets.right, height: midHeight) }
     }
 
     // --- [WINDOW_OBSERVER]
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== (unsafe window) {
-            detachWindowObserver()
-        }
+        if newWindow !== (unsafe window) { detachWindowObserver() }
         super.viewWillMove(toWindow: newWindow)
     }
 
@@ -674,40 +507,27 @@ public final class NativeScrollView: NSScrollView {
         guard let window = unsafe self.window else { return }
         observedWindow = window
         let observer = WindowObserver.for(window)
-        windowObserverToken = observer.addHandler { [weak self] event, _ in
-            self?.handleWindowEvent(event)
-        }
+        windowObserverToken = observer.addHandler { [weak self] event, _ in self?.handleWindowEvent(event) }
     }
 
     private func handleWindowEvent(_ event: WindowEvent) {
         guard style.preservesPositionOnLiveResize else { return }
         switch event {
-            case .liveResizeBegan:
-                guard let docSize = documentView?.frame.size else { return }
-                liveResizeAnchor = ScrollHostLayout.normalizedAnchor(
-                    origin: insetClipView.bounds.origin,
-                    contentSize: docSize,
-                    viewportSize: insetClipView.bounds.size,
-                )
-            case .resized, .liveResizeEnded:
-                guard let anchor = liveResizeAnchor, let docSize = documentView?.frame.size else { return }
-                let restored = ScrollHostLayout.restoredOrigin(
-                    anchor: anchor,
-                    contentSize: docSize,
-                    viewportSize: insetClipView.bounds.size,
-                )
-                insetClipView.scroll(to: restored)
-                reflectScrolledClipView(insetClipView)
-                if event == .liveResizeEnded { liveResizeAnchor = nil }
-            default:
-                break
+        case .liveResizeBegan:
+            guard let docSize = documentView?.frame.size else { return }
+            liveResizeAnchor = ScrollHostLayout.normalizedAnchor(origin: insetClipView.bounds.origin, contentSize: docSize, viewportSize: insetClipView.bounds.size)
+        case .resized, .liveResizeEnded:
+            guard let anchor = liveResizeAnchor, let docSize = documentView?.frame.size else { return }
+            let restored = ScrollHostLayout.restoredOrigin(anchor: anchor, contentSize: docSize, viewportSize: insetClipView.bounds.size)
+            insetClipView.scroll(to: restored)
+            reflectScrolledClipView(insetClipView)
+            if event == .liveResizeEnded { liveResizeAnchor = nil }
+        default: break
         }
     }
 
     private func detachWindowObserver() {
-        if let observedWindow, let windowObserverToken, let observer = WindowObserver.existing(for: observedWindow) {
-            observer.removeHandler(windowObserverToken)
-        }
+        if let observedWindow, let windowObserverToken, let observer = WindowObserver.existing(for: observedWindow) { observer.removeHandler(windowObserverToken) }
         windowObserverToken = nil
         observedWindow = nil
         liveResizeAnchor = nil
@@ -730,28 +550,23 @@ public final class NativeScrollView: NSScrollView {
     }
 
     private func detachScrollToken() {
-        if let observedScrollToken {
-            observedScrollToken.token.removeObserver(observedScrollToken.id)
-        }
+        if let observedScrollToken { observedScrollToken.token.removeObserver(observedScrollToken.id) }
         observedScrollToken = nil
         lastObservedTokenGeneration = 0
     }
 
     public func consumeToken(_ token: ScrollToken?) {
-        guard let token, let documentView,
-            let target = token.consume(lastObserved: &lastObservedTokenGeneration)
-        else { return }
+        guard let token, let documentView, let target = token.consume(lastObserved: &lastObservedTokenGeneration) else { return }
         let docBounds = documentView.bounds
         let viewportSize = insetClipView.bounds.size
         let destination: CGPoint =
             switch target {
-                case .top: CGPoint(x: insetClipView.bounds.origin.x, y: 0)
-                case .bottom: CGPoint(x: insetClipView.bounds.origin.x, y: max(0, docBounds.height - viewportSize.height))
-                case .leading: CGPoint(x: 0, y: insetClipView.bounds.origin.y)
-                case .trailing: CGPoint(x: max(0, docBounds.width - viewportSize.width), y: insetClipView.bounds.origin.y)
-                case .point(let point): point
-                case .rect(let rect):
-                    CGPoint(x: min(max(0, rect.minX), max(0, docBounds.width - viewportSize.width)), y: min(max(0, rect.minY), max(0, docBounds.height - viewportSize.height)))
+            case .top: CGPoint(x: insetClipView.bounds.origin.x, y: 0)
+            case .bottom: CGPoint(x: insetClipView.bounds.origin.x, y: max(0, docBounds.height - viewportSize.height))
+            case .leading: CGPoint(x: 0, y: insetClipView.bounds.origin.y)
+            case .trailing: CGPoint(x: max(0, docBounds.width - viewportSize.width), y: insetClipView.bounds.origin.y)
+            case .point(let point): point
+            case .rect(let rect): CGPoint(x: min(max(0, rect.minX), max(0, docBounds.width - viewportSize.width)), y: min(max(0, rect.minY), max(0, docBounds.height - viewportSize.height)))
             }
         insetClipView.scroll(to: ScrollHostLayout.clampedBoundsRect(CGRect(origin: destination, size: viewportSize), documentSize: docBounds.size, elasticity: style.elasticity).origin)
         reflectScrolledClipView(insetClipView)
@@ -795,62 +610,31 @@ extension ScrollGeometry {
         let visible = visibleRect
         let (remaining, axisLength): (CGFloat, CGFloat) =
             switch (edge, layoutDirection) {
-                case (.top, _): (visible.minY, visible.height)
-                case (.bottom, _): (contentSize.height - visible.maxY, visible.height)
-                case (.leading, .leftToRight), (.trailing, .rightToLeft): (visible.minX, visible.width)
-                case (.trailing, .leftToRight), (.leading, .rightToLeft): (contentSize.width - visible.maxX, visible.width)
-                @unknown default: (.infinity, 0)
+            case (.top, _): (visible.minY, visible.height)
+            case (.bottom, _): (contentSize.height - visible.maxY, visible.height)
+            case (.leading, .leftToRight), (.trailing, .rightToLeft): (visible.minX, visible.width)
+            case (.trailing, .leftToRight), (.leading, .rightToLeft): (contentSize.width - visible.maxX, visible.width)
+            @unknown default: (.infinity, 0)
             }
-        return axisLength > 0
-            && axisLength.isFinite
-            && remaining.isFinite
-            && screens.isFinite
-            && remaining / axisLength <= max(0, screens)
+        return axisLength > 0 && axisLength.isFinite && remaining.isFinite && screens.isFinite && remaining / axisLength <= max(0, screens)
     }
 }
 
 extension View {
     public func scrollPrefetch<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>(
-        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?),
-        toward edge: Edge = .bottom,
-        within screens: CGFloat = 2,
-        isLoading: @escaping @MainActor () -> Bool = { false },
-        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page,
-        apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void,
-    ) -> some View {
-        scrollPrefetch(next: next, toward: [edge], within: screens, isLoading: isLoading, load: load, apply: apply)
-    }
+        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?), toward edge: Edge = .bottom, within screens: CGFloat = 2, isLoading: @escaping @MainActor () -> Bool = { false },
+        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page, apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void
+    ) -> some View { scrollPrefetch(next: next, toward: [edge], within: screens, isLoading: isLoading, load: load, apply: apply) }
 
     public func scrollPrefetch<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>(
-        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?),
-        toward edges: Set<Edge>,
-        within screens: CGFloat = 2,
-        isLoading: @escaping @MainActor () -> Bool = { false },
-        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page,
-        apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void,
-    ) -> some View {
-        modifier(
-            ScrollPrefetchModifier(
-                next: next,
-                edges: edges,
-                screens: screens,
-                isLoading: isLoading,
-                load: load,
-                apply: apply,
-            )
-        )
-    }
+        next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?), toward edges: Set<Edge>, within screens: CGFloat = 2, isLoading: @escaping @MainActor () -> Bool = { false },
+        load: @escaping @MainActor (Cursor) async throws(Failure) -> Page, apply: @escaping @MainActor (Cursor, Result<Page, Failure>) -> Void
+    ) -> some View { modifier(ScrollPrefetchModifier(next: next, edges: edges, screens: screens, isLoading: isLoading, load: load, apply: apply)) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct ScrollHost<
-    Content: View,
-    LeadingGutter: View,
-    TrailingAccessory: View,
-    Header: View,
-    Footer: View,
->: View {
+public struct ScrollHost<Content: View, LeadingGutter: View, TrailingAccessory: View, Header: View, Footer: View>: View {
     private let style: ScrollViewportStyle
     private let token: ScrollToken?
     private let content: Content
@@ -864,13 +648,8 @@ public struct ScrollHost<
     @Environment(\.colorSchemeContrast) private var contrast
 
     public init(
-        style: ScrollViewportStyle = .default,
-        token: ScrollToken? = nil,
-        @ContentBuilder content: () -> Content,
-        @ContentBuilder leadingGutter: () -> LeadingGutter = { EmptyView() },
-        @ContentBuilder trailingAccessory: () -> TrailingAccessory = { EmptyView() },
-        @ContentBuilder header: () -> Header = { EmptyView() },
-        @ContentBuilder footer: () -> Footer = { EmptyView() },
+        style: ScrollViewportStyle = .default, token: ScrollToken? = nil, @ContentBuilder content: () -> Content, @ContentBuilder leadingGutter: () -> LeadingGutter = { EmptyView() },
+        @ContentBuilder trailingAccessory: () -> TrailingAccessory = { EmptyView() }, @ContentBuilder header: () -> Header = { EmptyView() }, @ContentBuilder footer: () -> Footer = { EmptyView() }
     ) {
         self.style = style
         self.token = token
@@ -883,27 +662,12 @@ public struct ScrollHost<
 
     public var body: some View {
         let palette = ScrollerPalette(theme: theme, colorScheme: colorScheme, contrast: contrast)
-        ScrollHostRepresentable(
-            style: style,
-            palette: palette,
-            token: token,
-            content: content,
-            leadingGutter: leadingGutter,
-            trailingAccessory: trailingAccessory,
-            header: header,
-            footer: footer,
-        )
-        .scrollEdgeEffectStyle(style.edgeFadeStyle?.swiftUIStyle ?? .automatic, for: style.edgeFadeStyle == nil ? [] : .vertical)
+        ScrollHostRepresentable(style: style, palette: palette, token: token, content: content, leadingGutter: leadingGutter, trailingAccessory: trailingAccessory, header: header, footer: footer)
+            .scrollEdgeEffectStyle(style.edgeFadeStyle?.swiftUIStyle ?? .automatic, for: style.edgeFadeStyle == nil ? [] : .vertical)
     }
 }
 
-private struct ScrollHostRepresentable<
-    Content: View,
-    LeadingGutter: View,
-    TrailingAccessory: View,
-    Header: View,
-    Footer: View,
->: NSViewRepresentable {
+private struct ScrollHostRepresentable<Content: View, LeadingGutter: View, TrailingAccessory: View, Header: View, Footer: View>: NSViewRepresentable {
     let style: ScrollViewportStyle
     let palette: ScrollerPalette
     let token: ScrollToken?
@@ -915,12 +679,10 @@ private struct ScrollHostRepresentable<
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
-            document: NSHostingView(rootView: content),
-            leading: style.floatingAccessories.contains(.leadingGutter) ? NSHostingView(rootView: leadingGutter) : nil,
+            document: NSHostingView(rootView: content), leading: style.floatingAccessories.contains(.leadingGutter) ? NSHostingView(rootView: leadingGutter) : nil,
             trailing: style.floatingAccessories.contains(.trailingMinimap) ? NSHostingView(rootView: trailingAccessory) : nil,
             top: style.floatingAccessories.contains(.topHeader) ? NSHostingView(rootView: header) : nil,
-            bottom: style.floatingAccessories.contains(.bottomFooter) ? NSHostingView(rootView: footer) : nil,
-        )
+            bottom: style.floatingAccessories.contains(.bottomFooter) ? NSHostingView(rootView: footer) : nil)
     }
 
     func makeNSView(context: Context) -> NativeScrollView {
@@ -942,67 +704,38 @@ private struct ScrollHostRepresentable<
         let coordinator = context.coordinator
         coordinator.document.rootView = content
         coordinator.document.sizingOptions = [.intrinsicContentSize]
-        scrollView.leadingAccessoryView = coordinator.sync(
-            &coordinator.leading,
-            enabled: style.floatingAccessories.contains(.leadingGutter),
-            rootView: leadingGutter,
-        )
-        scrollView.trailingAccessoryView = coordinator.sync(
-            &coordinator.trailing,
-            enabled: style.floatingAccessories.contains(.trailingMinimap),
-            rootView: trailingAccessory,
-        )
-        scrollView.topAccessoryView = coordinator.sync(
-            &coordinator.top,
-            enabled: style.floatingAccessories.contains(.topHeader),
-            rootView: header,
-        )
-        scrollView.bottomAccessoryView = coordinator.sync(
-            &coordinator.bottom,
-            enabled: style.floatingAccessories.contains(.bottomFooter),
-            rootView: footer,
-        )
+        scrollView.leadingAccessoryView = coordinator.sync(&coordinator.leading, enabled: style.floatingAccessories.contains(.leadingGutter), rootView: leadingGutter)
+        scrollView.trailingAccessoryView = coordinator.sync(&coordinator.trailing, enabled: style.floatingAccessories.contains(.trailingMinimap), rootView: trailingAccessory)
+        scrollView.topAccessoryView = coordinator.sync(&coordinator.top, enabled: style.floatingAccessories.contains(.topHeader), rootView: header)
+        scrollView.bottomAccessoryView = coordinator.sync(&coordinator.bottom, enabled: style.floatingAccessories.contains(.bottomFooter), rootView: footer)
         scrollView.style = style
         scrollView.scrollerPalette = palette
-        if style.sizing.fitsContent {
-            scrollView.invalidateIntrinsicContentSize()
-        }
+        if style.sizing.fitsContent { scrollView.invalidateIntrinsicContentSize() }
         scrollView.attachToken(token)
     }
 
-    static func dismantleNSView(_ scrollView: NativeScrollView, coordinator _: Void) {
-        scrollView.attachToken(nil)
-    }
+    static func dismantleNSView(_ scrollView: NativeScrollView, coordinator _: Void) { scrollView.attachToken(nil) }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeScrollView, context _: Context) -> CGSize? {
         guard style.sizing.fitsContent else { return nil }
         if let proposedWidth = proposal.width, !style.axes.contains(.horizontal), let document = nsView.documentView {
             let insets = nsView.insetClipView.frameInsets
             let contentWidth = max(0, proposedWidth - insets.left - insets.right)
-            if abs(document.frame.width - contentWidth) > 0.5 {
-                document.frame = CGRect(origin: .zero, size: CGSize(width: contentWidth, height: document.frame.height))
-            }
+            if abs(document.frame.width - contentWidth) > 0.5 { document.frame = CGRect(origin: .zero, size: CGSize(width: contentWidth, height: document.frame.height)) }
         }
         let intrinsic = nsView.intrinsicContentSize
         let width = proposal.width ?? nsView.documentView?.fittingSize.width ?? 0
         return CGSize(width: max(0, width), height: intrinsic.height)
     }
 
-    @MainActor
-    final class Coordinator {
+    @MainActor final class Coordinator {
         let document: NSHostingView<Content>
         var leading: NSHostingView<LeadingGutter>?
         var trailing: NSHostingView<TrailingAccessory>?
         var top: NSHostingView<Header>?
         var bottom: NSHostingView<Footer>?
 
-        init(
-            document: NSHostingView<Content>,
-            leading: NSHostingView<LeadingGutter>?,
-            trailing: NSHostingView<TrailingAccessory>?,
-            top: NSHostingView<Header>?,
-            bottom: NSHostingView<Footer>?,
-        ) {
+        init(document: NSHostingView<Content>, leading: NSHostingView<LeadingGutter>?, trailing: NSHostingView<TrailingAccessory>?, top: NSHostingView<Header>?, bottom: NSHostingView<Footer>?) {
             self.document = document
             self.leading = leading
             self.trailing = trailing
@@ -1010,11 +743,7 @@ private struct ScrollHostRepresentable<
             self.bottom = bottom
         }
 
-        func sync<V: View>(
-            _ slot: inout NSHostingView<V>?,
-            enabled: Bool,
-            rootView: V,
-        ) -> NSHostingView<V>? {
+        func sync<V: View>(_ slot: inout NSHostingView<V>?, enabled: Bool, rootView: V) -> NSHostingView<V>? {
             guard enabled else {
                 slot = nil
                 return nil
@@ -1075,18 +804,14 @@ private struct ScrollPrefetchModifier<Generation: Equatable & Sendable, Cursor: 
         }
 
         let result: Result<Page, Failure>
-        do throws(Failure) {
-            result = .success(try await load(request.cursor))
-        } catch {
-            result = .failure(error)
-        }
+        do throws(Failure) { result = .success(try await load(request.cursor)) } catch { result = .failure(error) }
 
         let finished = next()
         let latestRequest = state.currentRequest(generation: finished.generation, cursor: finished.cursor)
         let succeeded =
             switch result {
-                case .success: true
-                case .failure: false
+            case .success: true
+            case .failure: false
             }
         guard !Task.isCancelled, state.complete(request, current: latestRequest, succeeded: succeeded) else { return }
         apply(request.cursor, result)
@@ -1096,23 +821,20 @@ private struct ScrollPrefetchModifier<Generation: Equatable & Sendable, Cursor: 
         let attachment = state.attachment
         let snapshot = next()
         let candidate = state.candidate(generation: snapshot.generation, cursor: snapshot.cursor, isLoading: isLoading())
-        content
-            .onScrollGeometryChange(for: ProximitySnapshot.self) { geometry in
-                let active = Set(edges.filter { edge in geometry.isNear(edge, within: screens, layoutDirection: direction) })
-                return ProximitySnapshot(attachment: attachment, nearEdges: active)
-            } action: { _, measured in
-                state.setNearEdges(measured.nearEdges, attachment: measured.attachment)
+        content.onScrollGeometryChange(for: ProximitySnapshot.self) { geometry in
+            let active = Set(edges.filter { edge in geometry.isNear(edge, within: screens, layoutDirection: direction) })
+            return ProximitySnapshot(attachment: attachment, nearEdges: active)
+        } action: { _, measured in
+            state.setNearEdges(measured.nearEdges, attachment: measured.attachment)
+        }.task(id: candidate) {
+            guard !Task.isCancelled, let candidate else { return }
+            await prefetch(candidate)
+        }.onDisappear {
+            state.invalidateOnDisappear()
+            if case .loading(let waiting) = flight {
+                flight = .loading(waiting: nil)
+                waiting?.finish()
             }
-            .task(id: candidate) {
-                guard !Task.isCancelled, let candidate else { return }
-                await prefetch(candidate)
-            }
-            .onDisappear {
-                state.invalidateOnDisappear()
-                if case .loading(let waiting) = flight {
-                    flight = .loading(waiting: nil)
-                    waiting?.finish()
-                }
-            }
+        }
     }
 }

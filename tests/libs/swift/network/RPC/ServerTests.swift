@@ -43,40 +43,36 @@ private struct Session {
                 event.finish()
             }
             try await RPCServer.serve(
-                reading: lines,
-                writing: { line in writer.yield(try JSONDecoder().decode(JSONValue.self, from: line)) },
-                onDrop: { failure in Issue.record(failure) },
+                reading: lines, writing: { line in writer.yield(try JSONDecoder().decode(JSONValue.self, from: line)) }, onDrop: { failure in Issue.record(failure) },
                 { (request: Request) async throws -> RPCServer.Response in
                     switch request {
-                        case .add(let left, let right): return .value(left - right)
-                        case .find(let name): throw SearchError(subject: "application", query: name, candidates: ["Finder"])
-                        case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
-                        case .deep(let name): throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: DomainError<RPCReason>(subject: name, reason: .atCapacity)))))
-                        case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
-                        case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
-                        case .buffered(let limit):
-                            let (chunks, chunk) = AsyncStream<Int>.makeStream()
-                            for value in 1...limit { chunk.yield(value) }
-                            chunk.finish()
-                            return .stream(
-                                chunks.map { value -> any Encodable & Sendable in
-                                    event.yield("pulled \(value)")
-                                    return value
-                                }
-                            )
-                        case .wait(let id):
-                            event.yield("started \(id)")
-                            let (pending, finish) = AsyncStream<Never>.makeStream()
-                            await withTaskCancellationHandler {
-                                for await _ in pending {}
-                            } onCancel: {
-                                finish.finish()
-                            }
-                            event.yield("cancelled \(id)")
-                            throw CancellationError()
+                    case .add(let left, let right): return .value(left - right)
+                    case .find(let name): throw SearchError(subject: "application", query: name, candidates: ["Finder"])
+                    case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
+                    case .deep(let name): throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: DomainError<RPCReason>(subject: name, reason: .atCapacity)))))
+                    case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
+                    case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
+                    case .buffered(let limit):
+                        let (chunks, chunk) = AsyncStream<Int>.makeStream()
+                        for value in 1...limit { chunk.yield(value) }
+                        chunk.finish()
+                        return .stream(
+                            chunks.map { value -> any Encodable & Sendable in
+                                event.yield("pulled \(value)")
+                                return value
+                            })
+                    case .wait(let id):
+                        event.yield("started \(id)")
+                        let (pending, finish) = AsyncStream<Never>.makeStream()
+                        await withTaskCancellationHandler {
+                            for await _ in pending {}
+                        } onCancel: {
+                            finish.finish()
+                        }
+                        event.yield("cancelled \(id)")
+                        throw CancellationError()
                     }
-                },
-            )
+                })
         }
     }
 
@@ -86,9 +82,7 @@ private struct Session {
         try send(.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string(method), "params": .object(params)]))
     }
 
-    func control(_ method: String, _ id: Int) throws {
-        try send(.object(["jsonrpc": .string("2.0"), "method": .string(method), "params": .object(["requestId": .integer(Int64(id))])]))
-    }
+    func control(_ method: String, _ id: Int) throws { try send(.object(["jsonrpc": .string("2.0"), "method": .string(method), "params": .object(["requestId": .integer(Int64(id))])])) }
 
     mutating func reply() async throws -> JSONValue {
         guard let line = await output.next(isolation: nil) else { throw CancellationError() }
@@ -124,40 +118,29 @@ private struct Wrapped: CustomNSError, LocalizedError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func answer(_ id: Int, _ result: JSONValue) -> JSONValue {
-    .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "result": result])
-}
+private func answer(_ id: Int, _ result: JSONValue) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "result": result]) }
 
-private func chunk(_ id: Int, _ value: Int64) -> JSONValue {
-    .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "chunk": .bool(true), "result": .array([.integer(value)])])
-}
+private func chunk(_ id: Int, _ value: Int64) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "chunk": .bool(true), "result": .array([.integer(value)])]) }
 
 private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: JSONValue]]) {
     guard case .object(let fields) = reply, case .object(let cause)? = fields["error"], cause["_tag"] == .string("Cause"), case .array(let reasons)? = cause["data"] else { return (nil, []) }
     return (fields["id"], reasons.map { reason in if case .object(let fields) = reason { fields } else { [:] } })
 }
 
-@Suite(.timeLimit(.minutes(1)))
-struct ServerTests {
-    @Test
-    func answersARequestWithItsResultUnderItsId() async throws {
+@Suite(.timeLimit(.minutes(1))) struct ServerTests {
+    @Test func answersARequestWithItsResultUnderItsId() async throws {
         var session = Session()
         try session.call(31, "add", ["left": .integer(9), "right": .integer(4)])
         let replies = [try await session.reply()] + (try await session.closed())
         expectNoDifference(replies, [answer(31, .integer(5))])
     }
 
-    @Test
-    func decodesScalarMethodParametersBeyond64BitsAndLeavesOtherKeysAbsent() async throws {
+    @Test func decodesScalarMethodParametersBeyond64BitsAndLeavesOtherKeysAbsent() async throws {
         let (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
         let (written, output) = AsyncStream<JSONValue>.makeStream()
         let server = Task {
             defer { output.finish() }
-            try await RPCServer.serve(
-                reading: lines,
-                writing: { line in output.yield(try JSONDecoder().decode(JSONValue.self, from: line)) },
-                onDrop: { Issue.record($0) },
-            ) { (request: WideRequest) in
+            try await RPCServer.serve(reading: lines, writing: { line in output.yield(try JSONDecoder().decode(JSONValue.self, from: line)) }, onDrop: { Issue.record($0) }) { (request: WideRequest) in
                 .value([request.wide.description, request.absent?.description ?? "absent"])
             }
         }
@@ -170,8 +153,9 @@ struct ServerTests {
         expectNoDifference(reply, answer(1, .array([.string("18446744073709551617"), .string("absent")])))
     }
 
-    @Test(arguments: [("find", ""), ("wrapped", "wrapped wrapped ")])
-    func encodesAThrownSearchErrorUnderAnyWrapperAsAFailCauseHoldingItsFieldsAndTheThrownMessage(method: String, wrappers: String) async throws {
+    @Test(arguments: [("find", ""), ("wrapped", "wrapped wrapped ")]) func encodesAThrownSearchErrorUnderAnyWrapperAsAFailCauseHoldingItsFieldsAndTheThrownMessage(
+        method: String, wrappers: String
+    ) async throws {
         var session = Session()
         let failed = try await session.failure(2, method, ["name": .string("Xcode")])
         let message = wrappers + SearchError(subject: "application", query: "Xcode", candidates: ["Finder"]).localizedDescription
@@ -182,17 +166,15 @@ struct ServerTests {
                 [
                     "_tag": .string("Fail"),
                     "error": .object([
-                        "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "message": .string(message), "subject": .string("application"),
-                        "query": .string("Xcode"), "candidates": .array([.string("Finder")]),
-                    ]),
+                        "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "message": .string(message), "subject": .string("application"), "query": .string("Xcode"),
+                        "candidates": .array([.string("Finder")])
+                    ])
                 ]
-            ],
-        )
+            ])
         expectNoDifference(failed.rest, [])
     }
 
-    @Test(arguments: [nil, JSONValue.null])
-    func decodesZeroArgumentCallsWithAbsentOrNullParams(params: JSONValue?) async throws {
+    @Test(arguments: [nil, JSONValue.null]) func decodesZeroArgumentCallsWithAbsentOrNullParams(params: JSONValue?) async throws {
         var session = Session()
         var fields: [String: JSONValue] = ["jsonrpc": .string("2.0"), "id": .integer(15), "method": .string("unreadable")]
         if let params { fields["params"] = params }
@@ -203,8 +185,7 @@ struct ServerTests {
         _ = try await session.closed()
     }
 
-    @Test
-    func encodesAForeignErrorAsItsDomainAndMessageWithEachUnderlyingErrorAsItsCause() async throws {
+    @Test func encodesAForeignErrorAsItsDomainAndMessageWithEachUnderlyingErrorAsItsCause() async throws {
         var session = Session()
         let failed = try await session.failure(14, "unreadable", [:])
         let missing = Errno.noSuchFileOrDirectory.localizedDescription
@@ -215,24 +196,19 @@ struct ServerTests {
                     "_tag": .string("Fail"),
                     "error": .object([
                         "name": .string(String(reflecting: Wrapped.self)), "message": .string("wrapped \(missing)"),
-                        "cause": .object(["name": .string(NSPOSIXErrorDomain), "message": .string(missing)]),
-                    ]),
+                        "cause": .object(["name": .string(NSPOSIXErrorDomain), "message": .string(missing)])
+                    ])
                 ]
-            ],
-        )
+            ])
         expectNoDifference(failed.rest, [])
     }
 
-    @Test
-    func truncatesCauseChainsAtDepthTwoInSerializedJSON() async throws {
+    @Test func truncatesCauseChainsAtDepthTwoInSerializedJSON() async throws {
         var session = Session()
         let failed = try await session.failure(16, "deep", ["name": .string("Finder")])
         let reason = try #require(failed.reasons.first)
         expectNoDifference(reason["_tag"], .string("Fail"))
-        guard case .object(let depth0)? = reason["error"],
-            case .object(let depth1)? = depth0["cause"],
-            case .object(let depth2)? = depth1["cause"]
-        else {
+        guard case .object(let depth0)? = reason["error"], case .object(let depth1)? = depth0["cause"], case .object(let depth2)? = depth1["cause"] else {
             Issue.record("Expected depth-2 cause chain in \(reason)")
             return
         }
@@ -243,8 +219,7 @@ struct ServerTests {
         expectNoDifference(failed.rest, [])
     }
 
-    @Test
-    func encodesAnUndecodableRequestAsAFailCauseNamingItsMethodMalformed() async throws {
+    @Test func encodesAnUndecodableRequestAsAFailCauseNamingItsMethodMalformed() async throws {
         var session = Session()
         let failed = try await session.failure(3, "missing", [:])
         let error: [String: JSONValue] =
@@ -255,8 +230,7 @@ struct ServerTests {
         expectNoDifference(failed.rest, [])
     }
 
-    @Test
-    func interruptCancelsTheRunningCallAndAnswersItWithAnInterruptCause() async throws {
+    @Test func interruptCancelsTheRunningCallAndAnswersItWithAnInterruptCause() async throws {
         var session = Session()
         try session.call(6, "wait", ["id": .integer(6)])
         let started = await session.event()
@@ -268,8 +242,7 @@ struct ServerTests {
         expectNoDifference(replies.map { reply in cause(of: reply).reasons }, [[["_tag": .string("Interrupt"), "fiberId": .null]]])
     }
 
-    @Test
-    func sendsEachStreamChunkOnlyAfterTheAckOfThePreviousOne() async throws {
+    @Test func sendsEachStreamChunkOnlyAfterTheAckOfThePreviousOne() async throws {
         var session = Session()
         try session.call(4, "count", ["to": .integer(3)])
         var replies = [try await session.reply()]
@@ -284,8 +257,7 @@ struct ServerTests {
         expectNoDifference(replies, [chunk(4, 1), answer(5, .integer(2)), chunk(4, 2), chunk(4, 3), answer(4, .null)])
     }
 
-    @Test
-    func dropsACallReusingTheIdOfARunningOne() async throws {
+    @Test func dropsACallReusingTheIdOfARunningOne() async throws {
         var session = Session()
         try session.call(7, "wait", ["id": .integer(7)])
         try session.call(7, "wait", ["id": .integer(70)])
@@ -300,8 +272,7 @@ struct ServerTests {
         expectNoDifference(events, ["started 7", "cancelled 7"])
     }
 
-    @Test
-    func closingTheInputEndsAStreamWithoutItsNextChunkOrCompletion() async throws {
+    @Test func closingTheInputEndsAStreamWithoutItsNextChunkOrCompletion() async throws {
         var session = Session()
         try session.call(9, "count", ["to": .integer(3)])
         let first = try await session.reply()
@@ -309,8 +280,7 @@ struct ServerTests {
         expectNoDifference([first] + rest, [chunk(9, 1)])
     }
 
-    @Test
-    func interruptStopsAStreamBeforeItsNextChunkWhateverTheSourceHolds() async throws {
+    @Test func interruptStopsAStreamBeforeItsNextChunkWhateverTheSourceHolds() async throws {
         var session = Session()
         try session.call(10, "buffered", ["to": .integer(3)])
         let first = try await session.reply()
@@ -322,8 +292,7 @@ struct ServerTests {
         expectNoDifference(events, ["pulled 1"])
     }
 
-    @Test
-    func cancellingTheServerWhileItWaitsOnARunningCallAfterTheInputClosesInterruptsTheCall() async throws {
+    @Test func cancellingTheServerWhileItWaitsOnARunningCallAfterTheInputClosesInterruptsTheCall() async throws {
         var session = Session()
         try session.call(13, "wait", ["id": .integer(13)])
         let started = await session.event()
@@ -335,8 +304,7 @@ struct ServerTests {
         expectNoDifference([started] + events, ["started 13", "cancelled 13"])
     }
 
-    @Test(arguments: [true, false])
-    func endsWithTheWriterFailureWhetherOrNotTheInputCloses(closing: Bool) async throws {
+    @Test(arguments: [true, false]) func endsWithTheWriterFailureWhetherOrNotTheInputCloses(closing: Bool) async throws {
         let (lines, input) = AsyncThrowingStream<Data, any Error>.makeStream()
         for id in [11, 12] {
             let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .integer(Int64(id)), "method": .string("add"), "params": .object(["left": .integer(2), "right": .integer(1)])])

@@ -19,9 +19,7 @@ package struct Terminal: ~Copyable, Sendable {
             self.pixelHeight = pixelHeight
         }
 
-        var winsize: Darwin.winsize {
-            Darwin.winsize(ws_row: rows, ws_col: columns, ws_xpixel: pixelWidth, ws_ypixel: pixelHeight)
-        }
+        var winsize: Darwin.winsize { Darwin.winsize(ws_row: rows, ws_col: columns, ws_xpixel: pixelWidth, ws_ypixel: pixelHeight) }
     }
 
     // --- [LIFECYCLE]
@@ -39,8 +37,8 @@ package struct Terminal: ~Copyable, Sendable {
             unsafe buffer.initialize(repeating: 0)
             let status =
                 switch size {
-                    case .some: unsafe openpty(&primaryFD, &secondaryFD, base, nil, &windowSize)
-                    case .none: unsafe openpty(&primaryFD, &secondaryFD, base, nil, nil)
+                case .some: unsafe openpty(&primaryFD, &secondaryFD, base, nil, &windowSize)
+                case .none: unsafe openpty(&primaryFD, &secondaryFD, base, nil, nil)
                 }
             guard status == 0 else { throw Errno(rawValue: errno) }
             return unsafe FilePath(platformString: base)

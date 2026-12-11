@@ -7,9 +7,7 @@ public struct JSONRPCError: Error, Codable, Equatable, Sendable, CustomStringCon
     public let message: String
     public let data: JSONValue?
 
-    public init(code: Int, message: String, data: JSONValue? = nil) {
-        (self.code, self.message, self.data) = (code, message, data)
-    }
+    public init(code: Int, message: String, data: JSONValue? = nil) { (self.code, self.message, self.data) = (code, message, data) }
 
     public var description: String { "\(code) \(message)" }
 }

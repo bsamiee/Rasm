@@ -9,11 +9,7 @@ package struct TopologySnapshot: Equatable, Sendable {
     package let spacesByDisplay: [UUID: UInt64]
     package let activeDisplayID: UInt32?
 
-    package init(
-        workAreas: [Display.WorkArea],
-        spacesByDisplay: [UUID: UInt64],
-        activeDisplayID: UInt32?,
-    ) {
+    package init(workAreas: [Display.WorkArea], spacesByDisplay: [UUID: UInt64], activeDisplayID: UInt32?) {
         self.workAreas = workAreas
         self.spacesByDisplay = spacesByDisplay
         self.activeDisplayID = activeDisplayID
@@ -38,32 +34,24 @@ package struct DisplayTopologyMonitor<SpaceChanges: AsyncSequence & Sendable>: S
             sessionChanges: {
                 let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let task = Task {
-                    for await _ in LoginSession.changes() {
-                        continuation.yield(())
-                    }
+                    for await _ in LoginSession.changes() { continuation.yield(()) }
                     continuation.finish()
                 }
                 continuation.onTermination = { _ in task.cancel() }
                 return stream
-            },
-            spaceChanges: { try connection.notifications(for: [.activeSpaceChanged]) },
+            }, spaceChanges: { try connection.notifications(for: [.activeSpaceChanged]) },
             readSnapshot: {
                 let workAreas = await MainActor.run { Display.workAreas() }
                 let activeDisplays = try Display.active()
                 return TopologySnapshot(
-                    workAreas: workAreas,
-                    spacesByDisplay: catalog.currentSpacesByDisplay(),
-                    activeDisplayID: activeDisplays.first(where: \.isMain)?.id ?? activeDisplays.first?.id ?? workAreas.first?.id,
-                )
-            },
-        )
+                    workAreas: workAreas, spacesByDisplay: catalog.currentSpacesByDisplay(),
+                    activeDisplayID: activeDisplays.first(where: \.isMain)?.id ?? activeDisplays.first?.id ?? workAreas.first?.id)
+            })
     }
 
     package init(
-        displayChanges: @escaping @Sendable () throws -> AsyncStream<Void>,
-        sessionChanges: @escaping @Sendable () -> AsyncStream<Void>,
-        spaceChanges: @escaping @Sendable () throws -> SpaceChanges,
-        readSnapshot: @escaping @Sendable () async throws -> TopologySnapshot,
+        displayChanges: @escaping @Sendable () throws -> AsyncStream<Void>, sessionChanges: @escaping @Sendable () -> AsyncStream<Void>, spaceChanges: @escaping @Sendable () throws -> SpaceChanges,
+        readSnapshot: @escaping @Sendable () async throws -> TopologySnapshot
     ) {
         makeDisplayStream = displayChanges
         makeSessionStream = sessionChanges
@@ -77,23 +65,10 @@ package struct DisplayTopologyMonitor<SpaceChanges: AsyncSequence & Sendable>: S
         let (stream, continuation) = AsyncThrowingStream<TopologySnapshot, any Error>.makeStream()
         let task = Task {
             do {
-                let snapshots = chain(
-                    [()].async,
-                    merge(
-                        try makeDisplayStream(),
-                        makeSessionStream(),
-                        try makeSpaceStream().map { _ in () },
-                    ),
-                )
-                .map { _ in try await readSnapshot() }
-                .removeDuplicates()
-                for try await snapshot in snapshots {
-                    if case .terminated = continuation.yield(snapshot) { break }
-                }
+                let snapshots = chain([()].async, merge(try makeDisplayStream(), makeSessionStream(), try makeSpaceStream().map { _ in () })).map { _ in try await readSnapshot() }.removeDuplicates()
+                for try await snapshot in snapshots { if case .terminated = continuation.yield(snapshot) { break } }
                 continuation.finish()
-            } catch {
-                continuation.finish(throwing: error)
-            }
+            } catch { continuation.finish(throwing: error) }
         }
         continuation.onTermination = { _ in task.cancel() }
         return stream

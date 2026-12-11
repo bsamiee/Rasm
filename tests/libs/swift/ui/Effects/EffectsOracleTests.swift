@@ -11,18 +11,15 @@ import Testing
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite("Effects Unit & Hardware Oracle Tests")
-struct EffectsOracleTests {
-    @SurfaceEffectBuilder
-    private static func composedFour() -> some SurfaceEffect {
+@Suite("Effects Unit & Hardware Oracle Tests") struct EffectsOracleTests {
+    @SurfaceEffectBuilder private static func composedFour() -> some SurfaceEffect {
         SurfaceFinishEffect.foil(variant: .etched)
         SurfaceFinishEffect.glitter(density: 64)
         SurfaceFinishEffect.specularSweep(progress: 0.5)
         BlurEffect.backdrop(radius: 14)
     }
 
-    @SurfaceEffectBuilder
-    private static func composedTwenty() -> some SurfaceEffect {
+    @SurfaceEffectBuilder private static func composedTwenty() -> some SurfaceEffect {
         SurfaceFinishEffect.foil()
         SurfaceFinishEffect.glitter()
         SurfaceFinishEffect.metallicCoat(preset: .gold)
@@ -45,8 +42,7 @@ struct EffectsOracleTests {
         ParticleEffect.fluidDust()
     }
 
-    @Test("SurfaceEffectBuilder composes unbounded PairedEffect chains and flags without a 16-pass cap")
-    func surfaceEffectBuilderComposition() {
+    @Test("SurfaceEffectBuilder composes unbounded PairedEffect chains and flags without a 16-pass cap") func surfaceEffectBuilderComposition() {
         let empty = SurfaceEffectBuilder.buildBlock()
         let emptyOK = empty.resolvedPasses(in: CGSize(width: 100, height: 100), context: .idle, budget: .full).isEmpty
         #expect(emptyOK)
@@ -71,8 +67,7 @@ struct EffectsOracleTests {
         #expect(twentyOK)
     }
 
-    @Test("EffectBudget resolves thermal, low-power, renderActivity, and motionPolicy matrix")
-    func effectBudgetMatrix() {
+    @Test("EffectBudget resolves thermal, low-power, renderActivity, and motionPolicy matrix") func effectBudgetMatrix() {
         let fullOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .nominal, lowPowerMode: false) == .full
         let fairOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .fair, lowPowerMode: false) == .balanced
         let lowPowerOK = EffectBudget.resolve(renderActivity: .active, motionPolicy: .system, thermalState: .nominal, lowPowerMode: true) == .balanced
@@ -96,8 +91,7 @@ struct EffectsOracleTests {
         #expect(durationOK)
     }
 
-    @Test("GPUCircuitBreaker trips after 3 consecutive >8ms commits and resets on healthy commit")
-    func circuitBreakerStateMachine() {
+    @Test("GPUCircuitBreaker trips after 3 consecutive >8ms commits and resets on healthy commit") func circuitBreakerStateMachine() {
         var breaker = GPUCircuitBreaker(frameBudgetSeconds: 0.008, tripConsecutiveOverruns: 3, cooldownFrames: 4)
         #expect(!breaker.isTripped)
         let initialAttempt = breaker.shouldAttemptFrame()
@@ -125,8 +119,7 @@ struct EffectsOracleTests {
         #expect(recovered)
     }
 
-    @Test("LumaHysteresis enforces 0.4...0.6 deadband")
-    func lumaHysteresisDeadband() {
+    @Test("LumaHysteresis enforces 0.4...0.6 deadband") func lumaHysteresisDeadband() {
         var hysteresis = LumaHysteresis(initial: .dark)
         let step1 = hysteresis.update(luminance: 0.55) == .dark
         let step2 = hysteresis.update(luminance: 0.60) == .light
@@ -140,8 +133,7 @@ struct EffectsOracleTests {
         #expect(step5)
     }
 
-    @Test("Tight algebraic maxSampleOffset bounds across optics, caustics, emboss, and ripple")
-    func sampleOffsetContracts() {
+    @Test("Tight algebraic maxSampleOffset bounds across optics, caustics, emboss, and ripple") func sampleOffsetContracts() {
         let size = CGSize(width: 240, height: 160)
         if case .layer(_, let fringeOffset) = OpticsEffect.chromaticFringe(separation: 10).inlinePass(in: size, context: .idle, budget: .full) {
             let valid = abs(fringeOffset.width - 16.82) < 0.01
@@ -177,8 +169,7 @@ struct EffectsOracleTests {
         }
     }
 
-    @Test("SurfaceLumaSensor downsamples to maxAnalysisDimension and computes Rec.709 luminance on live Metal 4 GPU")
-    func liveGPULumaSensor() async throws {
+    @Test("SurfaceLumaSensor downsamples to maxAnalysisDimension and computes Rec.709 luminance on live Metal 4 GPU") func liveGPULumaSensor() async throws {
         let maybeClamped = SurfaceLumaSensor.analysisDimensions(width: 6016, height: 3384, limit: 256)
         let clamped = try #require(maybeClamped)
         let clampedOK = clamped.width == 256 && clamped.height == 144
@@ -215,17 +206,12 @@ struct EffectsOracleTests {
         #expect(greenOK, "Green CGImage luminance: \(greenLuma)")
     }
 
-    @Test("Metal 4 luma reduction preserves alpha-weighted EDR across partial groups and 6K frames")
-    func weightedEDRLuma() async throws {
+    @Test("Metal 4 luma reduction preserves alpha-weighted EDR across partial groups and 6K frames") func weightedEDRLuma() async throws {
         let harness = try MetalOracleHarness()
         let sensor = try SurfaceLumaSensor(device: harness.device)
         let mixed = try harness.makeTexture(width: 3, height: 1, pixelFormat: .rgba16Float)
         let pixels: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 0.5, 0, 0.5), .zero]
-        pixels.withUnsafeBytes { bytes in
-            if let data = bytes.baseAddress {
-                unsafe mixed.replace(region: MTLRegionMake2D(0, 0, 3, 1), mipmapLevel: 0, withBytes: data, bytesPerRow: bytes.count)
-            }
-        }
+        pixels.withUnsafeBytes { bytes in if let data = bytes.baseAddress { unsafe mixed.replace(region: MTLRegionMake2D(0, 0, 3, 1), mipmapLevel: 0, withBytes: data, bytesPerRow: bytes.count) } }
         let weighted = try #require(try await sensor.measureLuminance(of: mixed))
         let expectedWeighted = (0.2126 + 0.7152 * 0.5) / 1.5
         let weightedMatches = abs(weighted - expectedWeighted) < 1e-4
@@ -244,11 +230,7 @@ struct EffectsOracleTests {
             if let data = bytes.baseAddress {
                 for y in stride(from: 0, to: height, by: rowsPerUpload) {
                     unsafe frame.replace(
-                        region: MTLRegionMake2D(0, y, width, min(rowsPerUpload, height - y)),
-                        mipmapLevel: 0,
-                        withBytes: data,
-                        bytesPerRow: width * MemoryLayout<SIMD4<Float16>>.stride,
-                    )
+                        region: MTLRegionMake2D(0, y, width, min(rowsPerUpload, height - y)), mipmapLevel: 0, withBytes: data, bytesPerRow: width * MemoryLayout<SIMD4<Float16>>.stride)
                 }
             }
         }
@@ -257,8 +239,7 @@ struct EffectsOracleTests {
         #expect(edrMatches)
     }
 
-    @Test("ComputeEffect encodings execute cleanly with persistent ComputeEffectSession on FrameRing")
-    func liveComputeEffectEncodings() async throws {
+    @Test("ComputeEffect encodings execute cleanly with persistent ComputeEffectSession on FrameRing") func liveComputeEffectEncodings() async throws {
         let harness = try MetalOracleHarness()
         let ring = try FrameRing(device: harness.device, depth: .double, label: "EffectsOracleTests.FrameRing")
         let session = ComputeEffectSession(device: harness.device)
@@ -272,28 +253,15 @@ struct EffectsOracleTests {
             try LightingEffect.layerStylesSDF().encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)
             try FieldEffect.plasma().encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)
             try ParticleEffect.simulation(preset: .spark, particleCount: 64, colorMode: .ramp([.orange, .yellow])).encode(
-                session: session,
-                destination: dst,
-                context: .idle,
-                budget: .full,
-                into: &graph,
-            )
-            _ = try FieldEffect.reactionDiffusion().encodeStep(
-                session: session,
-                width: 64,
-                height: 64,
-                context: .idle,
-                budget: .full,
-                into: &graph,
-            )
+                session: session, destination: dst, context: .idle, budget: .full, into: &graph)
+            _ = try FieldEffect.reactionDiffusion().encodeStep(session: session, width: 64, height: 64, context: .idle, budget: .full, into: &graph)
         }
         let metrics = try await ring.awaitCompletion(submissionID)
         let noError = metrics.error == nil
         #expect(noError)
     }
 
-    @Test("ShaderCatalog.allDescriptors matches allEntries and preserves dithersColor")
-    func shaderCatalogDescriptorsPreserveDithersColor() {
+    @Test("ShaderCatalog.allDescriptors matches allEntries and preserves dithersColor") func shaderCatalogDescriptorsPreserveDithersColor() {
         let descriptors = ShaderCatalog.allDescriptors()
         let countMatches = descriptors.count == ShaderCatalog.allEntries.count
         let themeIndex = ShaderCatalog.allEntries.firstIndex { entry in entry.name == "theme_backdrop" }
@@ -306,61 +274,31 @@ struct EffectsOracleTests {
         let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try #require(
             unsafe CGContext(
-                data: nil,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: width * 4,
-                space: colorSpace,
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            )
-        )
-        context.setFillColor(
-            CGColor(
-                srgbRed: CGFloat(rgba.0) / 255,
-                green: CGFloat(rgba.1) / 255,
-                blue: CGFloat(rgba.2) / 255,
-                alpha: CGFloat(rgba.3) / 255,
-            )
-        )
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+            ))
+        context.setFillColor(CGColor(srgbRed: CGFloat(rgba.0) / 255, green: CGFloat(rgba.1) / 255, blue: CGFloat(rgba.2) / 255, alpha: CGFloat(rgba.3) / 255))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         return try #require(context.makeImage())
     }
 
-    private func makeSolidTexture(
-        harness: MetalOracleHarness,
-        width: Int,
-        height: Int,
-        rgba: (UInt8, UInt8, UInt8, UInt8),
-        pixelFormat: MTLPixelFormat = .rgba8Unorm,
-    ) throws -> any MTLTexture {
+    private func makeSolidTexture(harness: MetalOracleHarness, width: Int, height: Int, rgba: (UInt8, UInt8, UInt8, UInt8), pixelFormat: MTLPixelFormat = .rgba8Unorm) throws -> any MTLTexture {
         let texture = try harness.makeTexture(width: width, height: height, pixelFormat: pixelFormat)
         let texelCount = width * height
         switch pixelFormat {
-            case .rgba8Unorm:
-                let bytesPerRow = width * 4
-                let bytes: [UInt8] = (0..<texelCount).flatMap { _ in [rgba.0, rgba.1, rgba.2, rgba.3] }
-                bytes.withUnsafeBytes { raw in
-                    if let base = raw.baseAddress {
-                        unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow)
-                    }
-                }
-            case .rgba16Float:
-                let bytesPerRow = width * 8
-                let pixel: [Float16] = [
-                    Float16(Float(rgba.0) / 255.0),
-                    Float16(Float(rgba.1) / 255.0),
-                    Float16(Float(rgba.2) / 255.0),
-                    Float16(Float(rgba.3) / 255.0),
-                ]
-                let channels: [Float16] = (0..<texelCount).flatMap { _ in pixel }
-                channels.withUnsafeBytes { raw in
-                    if let base = raw.baseAddress {
-                        unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow)
-                    }
-                }
-            default:
-                break
+        case .rgba8Unorm:
+            let bytesPerRow = width * 4
+            let bytes: [UInt8] = (0..<texelCount).flatMap { _ in [rgba.0, rgba.1, rgba.2, rgba.3] }
+            bytes.withUnsafeBytes { raw in
+                if let base = raw.baseAddress { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow) }
+            }
+        case .rgba16Float:
+            let bytesPerRow = width * 8
+            let pixel: [Float16] = [Float16(Float(rgba.0) / 255.0), Float16(Float(rgba.1) / 255.0), Float16(Float(rgba.2) / 255.0), Float16(Float(rgba.3) / 255.0)]
+            let channels: [Float16] = (0..<texelCount).flatMap { _ in pixel }
+            channels.withUnsafeBytes { raw in
+                if let base = raw.baseAddress { unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow) }
+            }
+        default: break
         }
         return texture
     }

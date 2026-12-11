@@ -5,12 +5,10 @@ internal import SwiftUI
 internal import Testing
 @testable internal import Windowing
 
-@Suite("Windowing Workbench")
-struct WorkbenchTests {
+@Suite("Windowing Workbench") struct WorkbenchTests {
     // --- [OPERATIONS] ------------------------------------------------------------------
 
-    @Test
-    func splitTreeMutationsEqualizeZoomAndPreserveNormalizedArea() throws {
+    @Test func splitTreeMutationsEqualizeZoomAndPreserveNormalizedArea() throws {
         var tree = SplitTree<String>(pane: "A")
         tree = tree.inserting("B", relativeTo: "A", placement: .trailing, ratio: 0.7)
         tree = tree.inserting("C", relativeTo: "B", placement: .bottom, ratio: 0.2)
@@ -39,10 +37,7 @@ struct WorkbenchTests {
         } else {
             Issue.record("Expected normalized frames for all three panes")
         }
-        let horizontal = SplitTree(pane: "A")
-            .inserting("B", relativeTo: "A", placement: .trailing)
-            .inserting("C", relativeTo: "B", placement: .trailing)
-            .equalized()
+        let horizontal = SplitTree(pane: "A").inserting("B", relativeTo: "A", placement: .trailing).inserting("C", relativeTo: "B", placement: .trailing).equalized()
         #expect(horizontal.normalizedFrames().values.allSatisfy { frame in abs(frame.width - 1.0 / 3.0) < 0.01 })
 
         let zoomed = equalized.settingZoom("B")
@@ -68,11 +63,8 @@ struct WorkbenchTests {
         #expect(remainingLeavesMatch)
     }
 
-    @Test
-    func splitTreeSpatialNeighborFindsAdjacentPanesAcrossTSplit() {
-        let tree = SplitTree(pane: "left")
-            .inserting("topRight", relativeTo: "left", placement: .trailing, ratio: 0.5)
-            .inserting("bottomRight", relativeTo: "topRight", placement: .bottom, ratio: 0.5)
+    @Test func splitTreeSpatialNeighborFindsAdjacentPanesAcrossTSplit() {
+        let tree = SplitTree(pane: "left").inserting("topRight", relativeTo: "left", placement: .trailing, ratio: 0.5).inserting("bottomRight", relativeTo: "topRight", placement: .bottom, ratio: 0.5)
 
         let rightNeighbor = tree.neighbor(of: "left", direction: .right) == "topRight"
         let downNeighbor = tree.neighbor(of: "topRight", direction: .down) == "bottomRight"
@@ -85,17 +77,13 @@ struct WorkbenchTests {
         #expect(leftNeighbor)
         #expect(noLeftNeighbor)
 
-        let offsetTree = SplitTree(pane: "topLeft")
-            .inserting("diagonal", relativeTo: "topLeft", placement: .trailing)
-            .inserting("origin", relativeTo: "topLeft", placement: .bottom, ratio: 0.4)
-            .inserting("bottomLeft", relativeTo: "origin", placement: .bottom, ratio: 0.1)
-            .inserting("overlapping", relativeTo: "diagonal", placement: .bottom, ratio: 0.4)
+        let offsetTree = SplitTree(pane: "topLeft").inserting("diagonal", relativeTo: "topLeft", placement: .trailing).inserting("origin", relativeTo: "topLeft", placement: .bottom, ratio: 0.4)
+            .inserting("bottomLeft", relativeTo: "origin", placement: .bottom, ratio: 0.1).inserting("overlapping", relativeTo: "diagonal", placement: .bottom, ratio: 0.4)
         let rightNeighborMatches = offsetTree.neighbor(of: "origin", direction: .right) == "overlapping"
         #expect(rightNeighborMatches)
     }
 
-    @Test
-    func splitTreeHistoryUndoRedoAndBoundedDepth() {
+    @Test func splitTreeHistoryUndoRedoAndBoundedDepth() {
         var history = SplitTreeHistory(initial: SplitTree(pane: "A"), maxDepth: 2)
         history.commit(history.current.inserting("B", relativeTo: "A", placement: .trailing))
         history.commit(history.current.inserting("C", relativeTo: "B", placement: .bottom))
@@ -113,8 +101,7 @@ struct WorkbenchTests {
         #expect(redoneLeavesMatch)
     }
 
-    @Test
-    func dropZoneResolvesFiveRegionsDeterministically() {
+    @Test func dropZoneResolvesFiveRegionsDeterministically() {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 400)
         let leading = SplitDropZone.resolve(point: CGPoint(x: 20, y: 200), in: bounds) == .leading
         let trailing = SplitDropZone.resolve(point: CGPoint(x: 380, y: 200), in: bounds) == .trailing
@@ -128,13 +115,9 @@ struct WorkbenchTests {
         #expect(center)
     }
 
-    @MainActor
-    @Test
-    func workbenchControllerRetainsLiveHostsWithoutLeakingStacksAndHonorsHooks() async throws {
+    @MainActor @Test func workbenchControllerRetainsLiveHostsWithoutLeakingStacksAndHonorsHooks() async throws {
         let initialTree = SplitTree(pane: "alpha").inserting("beta", relativeTo: "alpha", placement: .trailing)
-        let controller = WorkbenchSplitViewController(tree: initialTree) { paneID in
-            Text(paneID)
-        }
+        let controller = WorkbenchSplitViewController(tree: initialTree) { paneID in Text(paneID) }
         controller.loadViewIfNeeded()
         let singleContainerAfterLoad = controller.view.subviews.count == 1
         #expect(singleContainerAfterLoad)
@@ -157,10 +140,7 @@ struct WorkbenchTests {
         #expect(hostLookupMatches)
         #expect(singleContainerAfterRebuilds)
 
-        controller.decisionHooks = SplitPaneDecisionHooks(
-            shouldSplitPane: { pane, _ in pane == "alpha" },
-            shouldClosePane: { pane in pane != "alpha" },
-        )
+        controller.decisionHooks = SplitPaneDecisionHooks(shouldSplitPane: { pane, _ in pane == "alpha" }, shouldClosePane: { pane in pane != "alpha" })
         let allowedSplit = controller.requestSplit("gamma", relativeTo: "alpha", placement: .trailing)
         let vetoedSplit = controller.requestSplit("delta", relativeTo: "gamma", placement: .bottom)
         let vetoedClose = await controller.requestClose("alpha")
@@ -172,9 +152,7 @@ struct WorkbenchTests {
 
         var emittedTree: SplitTree<String>?
         controller.onTreeChanged = { next in emittedTree = next }
-        let asymmetric = SplitTree(pane: "alpha")
-            .inserting("beta", relativeTo: "alpha", placement: .trailing, ratio: 0.75)
-            .inserting("gamma", relativeTo: "beta", placement: .bottom, ratio: 0.25)
+        let asymmetric = SplitTree(pane: "alpha").inserting("beta", relativeTo: "alpha", placement: .trailing, ratio: 0.75).inserting("gamma", relativeTo: "beta", placement: .bottom, ratio: 0.25)
         controller.applyTree(asymmetric)
         let rootController = try #require(controller.children.first as? NSSplitViewController)
         guard case .split(let split) = asymmetric.root else {

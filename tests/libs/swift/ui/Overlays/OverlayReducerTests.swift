@@ -13,8 +13,7 @@ internal import Windowing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Test
-func overlayBandOrdersToastsAboveModals() {
+@Test func overlayBandOrdersToastsAboveModals() {
     let bands = OverlayBand.allCases
     let isSorted = bands == bands.sorted()
     let toastAboveModal = OverlayBand.toast > .modal
@@ -30,8 +29,7 @@ func overlayBandOrdersToastsAboveModals() {
     #expect(notchAboveTooltip)
 }
 
-@Test
-func allElevenLanesProvideConsistentSemanticDefaults() {
+@Test func allElevenLanesProvideConsistentSemanticDefaults() {
     let hasElevenLanes = OverlayLane.allCases.count == 11
     let toastAboveSheet = OverlayLane.toast.defaultBand > OverlayLane.sheet.defaultBand
     let bannerAboveDialog = OverlayLane.banner.defaultBand > OverlayLane.dialog.defaultBand
@@ -50,21 +48,11 @@ func allElevenLanesProvideConsistentSemanticDefaults() {
     #expect(hudQueue)
 }
 
-@Test
-func overlayReducerIsPureAndDeterministicAcrossIdenticalInputs() {
+@Test func overlayReducerIsPureAndDeterministicAcrossIdenticalInputs() {
     let mountID = UUID()
     let requestID = UUID()
     let now = OverlayInstant(offset: .seconds(5))
-    let request = OverlayRequestState(
-        id: requestID,
-        lane: .dialog,
-        band: .modal,
-        backend: .inWindow,
-        placement: .center,
-        priority: 1,
-        queue: .oneByOneWaitFinish,
-        interaction: .modal(),
-    )
+    let request = OverlayRequestState(id: requestID, lane: .dialog, band: .modal, backend: .inWindow, placement: .center, priority: 1, queue: .oneByOneWaitFinish, interaction: .modal())
 
     var firstState = OverlayReducerState()
     var secondState = OverlayReducerState()
@@ -83,10 +71,8 @@ func overlayReducerIsPureAndDeterministicAcrossIdenticalInputs() {
     #expect(monotonicActivation)
 }
 
-@Test
-func overlayGestureEvaluatesDragAndWheelDismissWithAbandonedGestureReset() throws {
-    guard case .dragDismiss(let bottomDrag) = OverlayGesture.dragDismiss(edge: .bottom, threshold: 40),
-        case .dragDismiss(let leadingDrag) = OverlayGesture.dragDismiss(edge: .leading, threshold: 30),
+@Test func overlayGestureEvaluatesDragAndWheelDismissWithAbandonedGestureReset() throws {
+    guard case .dragDismiss(let bottomDrag) = OverlayGesture.dragDismiss(edge: .bottom, threshold: 40), case .dragDismiss(let leadingDrag) = OverlayGesture.dragDismiss(edge: .leading, threshold: 30),
         case .wheelDismiss(let verticalWheel) = OverlayGesture.wheelDismiss(axis: .vertical, threshold: 44)
     else {
         Issue.record("Expected drag and wheel dismiss gestures")
@@ -98,47 +84,25 @@ func overlayGestureEvaluatesDragAndWheelDismissWithAbandonedGestureReset() throw
     #expect(leadingDrag.shouldDismiss(for: CGSize(width: -35, height: 0)))
     #expect(!leadingDrag.shouldDismiss(for: CGSize(width: 35, height: 0)))
 
-    let firstGesture = try #require(
-        verticalWheel.evaluating(
-            sample: WheelSample(delta: 30, isPrecise: true, phase: .began, timestamp: 1),
-            sequence: .idle,
-            accumulated: 0,
-        )
-    )
+    let firstGesture = try #require(verticalWheel.evaluating(sample: WheelSample(delta: 30, isPrecise: true, phase: .began, timestamp: 1), sequence: .idle, accumulated: 0))
     let endedWithoutMomentum = try #require(
-        verticalWheel.evaluating(
-            sample: WheelSample(delta: 0, isPrecise: true, phase: .ended, timestamp: 1.05),
-            sequence: firstGesture.sequence,
-            accumulated: firstGesture.accumulated,
-        )
-    )
+        verticalWheel.evaluating(sample: WheelSample(delta: 0, isPrecise: true, phase: .ended, timestamp: 1.05), sequence: firstGesture.sequence, accumulated: firstGesture.accumulated))
     #expect(!endedWithoutMomentum.shouldDismiss)
 
     let separateGesture = try #require(
-        verticalWheel.evaluating(
-            sample: WheelSample(delta: 25, isPrecise: true, phase: .began, timestamp: 5),
-            sequence: endedWithoutMomentum.sequence,
-            accumulated: endedWithoutMomentum.accumulated,
-        )
-    )
+        verticalWheel.evaluating(sample: WheelSample(delta: 25, isPrecise: true, phase: .began, timestamp: 5), sequence: endedWithoutMomentum.sequence, accumulated: endedWithoutMomentum.accumulated))
     let resetAccumulation = separateGesture.accumulated == 25
     #expect(resetAccumulation)
     #expect(!separateGesture.shouldDismiss)
 
     let crossingThreshold = try #require(
-        verticalWheel.evaluating(
-            sample: WheelSample(delta: 20, isPrecise: true, phase: .changed, timestamp: 5.02),
-            sequence: separateGesture.sequence,
-            accumulated: separateGesture.accumulated,
-        )
-    )
+        verticalWheel.evaluating(sample: WheelSample(delta: 20, isPrecise: true, phase: .changed, timestamp: 5.02), sequence: separateGesture.sequence, accumulated: separateGesture.accumulated))
     #expect(crossingThreshold.shouldDismiss)
     let resetAfterDismiss = crossingThreshold.sequence == .idle && crossingThreshold.accumulated == 0
     #expect(resetAfterDismiss)
 }
 
-@MainActor @Test
-func twoStageEscapeArmsFirstThenEvaluatesCloseVeto() async {
+@MainActor @Test func twoStageEscapeArmsFirstThenEvaluatesCloseVeto() async {
     let clock = makeTestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let mountID = UUID()
@@ -147,16 +111,13 @@ func twoStageEscapeArmsFirstThenEvaluatesCloseVeto() async {
     let vetoState = Mutex<(reasons: [OverlayCloseReason], decision: OverlayCloseDecision)>(([], .refuse))
 
     let descriptor = OverlayDescriptor<Void>(
-        lane: .dialog,
-        interaction: .modal(),
-        requiresTwoStageEscape: true,
+        lane: .dialog, interaction: .modal(), requiresTwoStageEscape: true,
         closeVeto: { reason in
             vetoState.withLock { state in
                 state.reasons.append(reason)
                 return state.decision
             }
-        },
-    )
+        })
     let handle = controller.present(descriptor) { Text("Vetoed") }
     guard let entry = controller.entry(for: handle.id) else {
         Issue.record("Missing active entry")
@@ -197,32 +158,19 @@ func twoStageEscapeArmsFirstThenEvaluatesCloseVeto() async {
     #expect(allowedDismissal)
 }
 
-@MainActor @Test
-func headlessPanelHostRoutesPanelAndNotchBackendsAndRePresentsOnVetoRefusal() async {
+@MainActor @Test func headlessPanelHostRoutesPanelAndNotchBackendsAndRePresentsOnVetoRefusal() async {
     let clock = makeTestClock()
     let presented = Mutex<[(UUID, PanelArchetype)]>([])
     let dismissed = Mutex<[(UUID, Bool)]>([])
     let controller = OverlayController(
         clock: OverlayClock(clock),
         panelHost: .headless(
-            onPresent: { id, archetype, _ in
-                presented.withLock { records in records.append((id, archetype)) }
-            },
-            onDismiss: { id, animated in
-                dismissed.withLock { records in records.append((id, animated)) }
-            },
-        ),
-    )
+            onPresent: { id, archetype, _ in presented.withLock { records in records.append((id, archetype)) } },
+            onDismiss: { id, animated in dismissed.withLock { records in records.append((id, animated)) } }))
     controller.attach(UUID(), active: true)
 
     let vetoDecision = Mutex<OverlayCloseDecision>(.refuse)
-    let hud = controller.present(
-        OverlayDescriptor(
-            lane: .hud,
-            interaction: .passive,
-            closeVeto: { _ in vetoDecision.withLock { decision in decision } },
-        )
-    ) { Text("HUD") }
+    let hud = controller.present(OverlayDescriptor(lane: .hud, interaction: .passive, closeVeto: { _ in vetoDecision.withLock { decision in decision } })) { Text("HUD") }
     let notch = controller.present(OverlayDescriptor(lane: .notch, interaction: .passive)) { Text("Notch") }
 
     let initialPresentations = presented.withLock { records in records }
@@ -246,8 +194,7 @@ func headlessPanelHostRoutesPanelAndNotchBackendsAndRePresentsOnVetoRefusal() as
     #expect(hudDismissed)
 }
 
-@MainActor @Test
-func synchronousPanelCallbacksDrainAfterTheCurrentPresentation() {
+@MainActor @Test func synchronousPanelCallbacksDrainAfterTheCurrentPresentation() {
     let controller = OverlayController(panelHost: .headless())
     let calls = Mutex<[String]>([])
     controller.panelHost = .headless(
@@ -255,11 +202,7 @@ func synchronousPanelCallbacksDrainAfterTheCurrentPresentation() {
             calls.withLock { recorded in recorded.append("present began") }
             controller?.dismissAll(in: .hud)
             calls.withLock { recorded in recorded.append("present ended") }
-        },
-        onDismiss: { _, _ in
-            calls.withLock { recorded in recorded.append("dismiss") }
-        },
-    )
+        }, onDismiss: { _, _ in calls.withLock { recorded in recorded.append("dismiss") } })
     controller.attach(UUID(), active: true)
 
     let handle = controller.present(OverlayDescriptor(lane: .hud)) { Text("HUD") }
@@ -271,8 +214,7 @@ func synchronousPanelCallbacksDrainAfterTheCurrentPresentation() {
     #expect(finishedDismissed)
 }
 
-@MainActor @Test
-func presentationContextPassesGestureReasonToTheControllerVeto() async throws {
+@MainActor @Test func presentationContextPassesGestureReasonToTheControllerVeto() async throws {
     let clock = makeTestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let mountID = UUID()
@@ -284,8 +226,7 @@ func presentationContextPassesGestureReasonToTheControllerVeto() async throws {
             closeVeto: { reason in
                 reasons.withLock { recorded in recorded.append(reason) }
                 return .refuse
-            },
-        )
+            })
     ) { Text("Drawer") }
     let foundEntry = controller.entry(for: handle.id)
     let entry = try #require(foundEntry)
@@ -306,8 +247,7 @@ func presentationContextPassesGestureReasonToTheControllerVeto() async throws {
     #expect(remainedPresented)
 }
 
-@MainActor @Test
-func surfaceLeaseBlocksLowerPriorityAndPromotesOnRelease() async {
+@MainActor @Test func surfaceLeaseBlocksLowerPriorityAndPromotesOnRelease() async {
     let controller = OverlayController(panelHost: .headless())
     controller.attach(UUID(), active: true)
 
@@ -341,43 +281,33 @@ func surfaceLeaseBlocksLowerPriorityAndPromotesOnRelease() async {
     #expect(presentedOnDeinit)
 }
 
-@MainActor @Test
-func priorityClaimsPreemptsLowerPriorityActiveEntry() {
+@MainActor @Test func priorityClaimsPreemptsLowerPriorityActiveEntry() {
     let controller = OverlayController(panelHost: .headless())
     controller.attach(UUID(), active: true)
 
-    let low = controller.present(
-        OverlayDescriptor(lane: .toast, priority: 1, queue: .priorityClaims(capacity: 1))
-    ) { Text("Low") }
+    let low = controller.present(OverlayDescriptor(lane: .toast, priority: 1, queue: .priorityClaims(capacity: 1))) { Text("Low") }
     let lowPresenting = low.state == .presenting
     #expect(lowPresenting)
 
-    let high = controller.present(
-        OverlayDescriptor(lane: .toast, priority: 10, queue: .priorityClaims(capacity: 1))
-    ) { Text("High") }
+    let high = controller.present(OverlayDescriptor(lane: .toast, priority: 10, queue: .priorityClaims(capacity: 1))) { Text("High") }
     let lowPreempted = low.state == .finished(.replaced)
     let highPresenting = high.state == .presenting
     #expect(lowPreempted)
     #expect(highPresenting)
 }
 
-@MainActor @Test
-func delayAndDebounceRespectTestClockAndSuspendTimeoutOnHoverAndSleep() async {
+@MainActor @Test func delayAndDebounceRespectTestClockAndSuspendTimeoutOnHoverAndSleep() async {
     let clock = makeTestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let mountID = UUID()
     controller.attach(mountID, active: true)
 
-    let firstDebounced = controller.present(
-        OverlayDescriptor(lane: .toast, debounce: .milliseconds(200), debounceKey: "search", timeout: .seconds(1))
-    ) { Text("First") }
+    let firstDebounced = controller.present(OverlayDescriptor(lane: .toast, debounce: .milliseconds(200), debounceKey: "search", timeout: .seconds(1))) { Text("First") }
     await clock.advance(by: .milliseconds(100))
     let firstWaiting = firstDebounced.state == .queued
     #expect(firstWaiting)
 
-    let secondDebounced = controller.present(
-        OverlayDescriptor(lane: .toast, debounce: .milliseconds(200), debounceKey: "search", timeout: .seconds(1))
-    ) { Text("Second") }
+    let secondDebounced = controller.present(OverlayDescriptor(lane: .toast, debounce: .milliseconds(200), debounceKey: "search", timeout: .seconds(1))) { Text("Second") }
     let firstReplaced = firstDebounced.state == .finished(.replaced)
     let secondWaiting = secondDebounced.state == .queued
     #expect(firstReplaced)
@@ -425,8 +355,7 @@ func delayAndDebounceRespectTestClockAndSuspendTimeoutOnHoverAndSleep() async {
     #expect(finishedAfterRemoval)
 }
 
-@MainActor @Test
-func observeSleepGatePausesAndResumesTimeoutsDeterministically() async throws {
+@MainActor @Test func observeSleepGatePausesAndResumesTimeoutsDeterministically() async throws {
     let clock = makeTestClock()
     let gate = SurfaceSleepGate(initialState: .awake)
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
@@ -454,8 +383,7 @@ func observeSleepGatePausesAndResumesTimeoutsDeterministically() async throws {
     #expect(timedOutAfterUnlock)
 }
 
-@MainActor @Test
-func perLaneObservationIsolatesUnrelatedLanes() {
+@MainActor @Test func perLaneObservationIsolatesUnrelatedLanes() {
     let controller = OverlayController(panelHost: .headless())
     controller.attach(UUID(), active: true)
 
@@ -475,15 +403,12 @@ func perLaneObservationIsolatesUnrelatedLanes() {
     #expect(didChangeAfterToast)
 }
 
-@MainActor @Test
-func presentResultCompletesWithTypedOutputAndPublishesSnapshot() async throws {
+@MainActor @Test func presentResultCompletesWithTypedOutputAndPublishesSnapshot() async throws {
     let clock = makeTestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     controller.attach(UUID(), active: true)
 
-    let handle = controller.presentResult(OverlayDescriptor<Int>(lane: .dialog)) { _ in
-        Text("Pick")
-    }
+    let handle = controller.presentResult(OverlayDescriptor<Int>(lane: .dialog)) { _ in Text("Pick") }
     let snapshot = controller.snapshot()
     let snapshotHasActive = snapshot.lanes[.dialog]?.active.first?.id == handle.id
     #expect(snapshotHasActive)
@@ -494,20 +419,12 @@ func presentResultCompletesWithTypedOutputAndPublishesSnapshot() async throws {
     #expect(completedWithValue)
 }
 
-@MainActor @Test
-func allowsInteractiveDismissalFalseBlocksEscapeAndBackdropTap() throws {
+@MainActor @Test func allowsInteractiveDismissalFalseBlocksEscapeAndBackdropTap() throws {
     let controller = OverlayController(panelHost: .headless())
     let mountID = UUID()
     controller.attach(mountID, active: true)
 
-    let handle = controller.present(
-        OverlayDescriptor(
-            lane: .dialog,
-            interaction: .modal(),
-            allowsInteractiveDismissal: false,
-            requiresTwoStageEscape: true,
-        )
-    ) { Text("Locked") }
+    let handle = controller.present(OverlayDescriptor(lane: .dialog, interaction: .modal(), allowsInteractiveDismissal: false, requiresTwoStageEscape: true)) { Text("Locked") }
     let lookedUpEntry = controller.entry(for: handle.id)
     let entry = try #require(lookedUpEntry)
     controller.install(entry, mountID: mountID)
@@ -529,29 +446,20 @@ func allowsInteractiveDismissalFalseBlocksEscapeAndBackdropTap() throws {
     #expect(dismissedProgrammatically)
 }
 
-@MainActor @Test
-func priorityClaimsRespectsRefillDelayBeforePreemption() async {
+@MainActor @Test func priorityClaimsRespectsRefillDelayBeforePreemption() async {
     let clock = makeTestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     controller.attach(UUID(), active: true)
     let queue: OverlayQueue = .priorityClaims(capacity: 2)
 
-    let first = controller.present(
-        OverlayDescriptor(lane: .toast, priority: 5, refillDelay: .milliseconds(250), queue: queue)
-    ) { Text("First") }
-    let second = controller.present(
-        OverlayDescriptor(lane: .toast, priority: 1, queue: queue)
-    ) { Text("Second") }
-    let waitingLow = controller.present(
-        OverlayDescriptor(lane: .toast, priority: 0, queue: queue)
-    ) { Text("Waiting") }
+    let first = controller.present(OverlayDescriptor(lane: .toast, priority: 5, refillDelay: .milliseconds(250), queue: queue)) { Text("First") }
+    let second = controller.present(OverlayDescriptor(lane: .toast, priority: 1, queue: queue)) { Text("Second") }
+    let waitingLow = controller.present(OverlayDescriptor(lane: .toast, priority: 0, queue: queue)) { Text("Waiting") }
     let waitingQueued = waitingLow.state == .queued
     #expect(waitingQueued)
 
     first.dismiss()
-    let third = controller.present(
-        OverlayDescriptor(lane: .toast, priority: 100, queue: queue)
-    ) { Text("Third") }
+    let third = controller.present(OverlayDescriptor(lane: .toast, priority: 100, queue: queue)) { Text("Third") }
     let heldDuringCooldown = third.state == .queued
     let secondStaysActiveDuringCooldown = second.state == .presenting
     #expect(heldDuringCooldown)
@@ -566,17 +474,12 @@ func priorityClaimsRespectsRefillDelayBeforePreemption() async {
     #expect(promotedAfterCooldown)
 }
 
-@MainActor @Test
-func controllerEventsTracksVetoAndSuppressesPostInvalidateLeaseRelease() async throws {
+@MainActor @Test func controllerEventsTracksVetoAndSuppressesPostInvalidateLeaseRelease() async throws {
     let clock = makeTestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let collected = Mutex<[OverlayControllerEvent]>([])
     let stream = controller.events()
-    let collector = Task { @MainActor in
-        for await event in stream {
-            collected.withLock { events in events.append(event) }
-        }
-    }
+    let collector = Task { @MainActor in for await event in stream { collected.withLock { events in events.append(event) } } }
     await Task.yield()
 
     let mountID = UUID()
@@ -584,13 +487,7 @@ func controllerEventsTracksVetoAndSuppressesPostInvalidateLeaseRelease() async t
     var lease: SurfaceLease? = controller.acquireSurfaceLease(lane: .hud, priority: 5)
 
     let vetoDecision = Mutex<OverlayCloseDecision>(.refuse)
-    let handle = controller.present(
-        OverlayDescriptor(
-            lane: .dialog,
-            interaction: .modal(),
-            closeVeto: { _ in vetoDecision.withLock { decision in decision } },
-        )
-    ) { Text("Dialog") }
+    let handle = controller.present(OverlayDescriptor(lane: .dialog, interaction: .modal(), closeVeto: { _ in vetoDecision.withLock { decision in decision } })) { Text("Dialog") }
     let lookedUpEntry = controller.entry(for: handle.id)
     let entry = try #require(lookedUpEntry)
     controller.install(entry, mountID: mountID)
@@ -627,8 +524,7 @@ func controllerEventsTracksVetoAndSuppressesPostInvalidateLeaseRelease() async t
     #expect(!hasLeaseReleased)
 }
 
-@MainActor @Test
-func bandObservationAndDisarmEscapeAndCanvasClipWorkDeterministically() throws {
+@MainActor @Test func bandObservationAndDisarmEscapeAndCanvasClipWorkDeterministically() throws {
     let controller = OverlayController(panelHost: .headless())
     let mountID = UUID()
     controller.attach(mountID, active: true)
@@ -644,9 +540,7 @@ func bandObservationAndDisarmEscapeAndCanvasClipWorkDeterministically() throws {
     let ignoredHUDChange = !toastBandChanged.load(ordering: .relaxed)
     #expect(ignoredHUDChange)
 
-    let handle = controller.present(
-        OverlayDescriptor(lane: .toast, requiresTwoStageEscape: true)
-    ) { Text("Toast") }
+    let handle = controller.present(OverlayDescriptor(lane: .toast, requiresTwoStageEscape: true)) { Text("Toast") }
     let lookedUpEntry = controller.entry(for: handle.id)
     let entry = try #require(lookedUpEntry)
     controller.install(entry, mountID: mountID)

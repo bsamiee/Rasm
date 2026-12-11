@@ -6,10 +6,8 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct RotatingFileTests {
-    @Test
-    func boundsEachFileBySizeAndDropsTheOldestBackup() async throws {
+@Suite struct RotatingFileTests {
+    @Test func boundsEachFileBySizeAndDropsTheOldestBackup() async throws {
         try await withTemporaryDirectory { folder in
             let file = RotatingFile(folder.appending(components: "nested", "records.log"), size: 8, backups: 2)
             for line in ["1111\n", "2222\n", "3333\n", "4444\n"] { try file.append(Data(line.utf8), at: .testEpoch) }
@@ -17,8 +15,7 @@ struct RotatingFileTests {
         }
     }
 
-    @Test
-    func reopensThePathAfterAnotherWriterMovesTheFile() async throws {
+    @Test func reopensThePathAfterAnotherWriterMovesTheFile() async throws {
         try await withTemporaryDirectory { folder in
             let file = RotatingFile(folder.appending(component: "records.log"))
             try file.append(Data("moved\n".utf8), at: .testEpoch)
@@ -28,8 +25,7 @@ struct RotatingFileTests {
         }
     }
 
-    @Test
-    func removesBackupsLastWrittenBeforeTheAge() async throws {
+    @Test func removesBackupsLastWrittenBeforeTheAge() async throws {
         try await withTemporaryDirectory { folder in
             let file = RotatingFile(folder.appending(component: "records.log"), age: .seconds(60))
             try file.append(Data("stale\n".utf8), at: .testEpoch)

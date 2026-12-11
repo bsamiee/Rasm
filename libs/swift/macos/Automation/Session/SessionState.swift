@@ -21,9 +21,7 @@ extension ApplicationSession {
         guard !closed else { return }
         let process: pid_t = instance.process.pid
         let catalog = WindowCatalog(connection: connection)
-        let listedResult = Result { () throws(DomainError<AutomationReason>) in
-            try InstanceState.Window.all(.optionAll, catalog: catalog, of: process, remote: true)
-        }
+        let listedResult = Result { () throws(DomainError<AutomationReason>) in try InstanceState.Window.all(.optionAll, catalog: catalog, of: process, remote: true) }
         guard case .success(let listed) = listedResult else {
             if case .failure(let error) = listedResult { send(.failure(error)) }
             return
@@ -42,18 +40,15 @@ extension ApplicationSession {
             guard let row = after[number] ?? before[number] else { return [] }
             let changes: [WindowNotification] =
                 switch (before[number], after[number]) {
-                    case (.none, .some): [.created]
-                    case (.some, .none): [.destroyed]
-                    case (.some(let held), .some(let read)):
-                        [
-                            held.onScreen != read.onScreen && (read.spaces.isEmpty || held.hidden != read.hidden) ? (read.onScreen ? .shown : .hidden) : nil,
-                            held.layer != read.layer ? .levelChanged : nil,
-                            held.frame.origin != read.frame.origin ? .moved : nil,
-                            held.frame.size != read.frame.size ? .resized : nil,
-                            Set(read.spaces.map(\.id)).isSubset(of: held.spaces.map(\.id)) ? nil : .addedToSpace,
-                            Set(held.spaces.map(\.id)).isSubset(of: read.spaces.map(\.id)) ? nil : .removedFromSpace,
-                        ].compactMap(\.self)
-                    case (.none, .none): []
+                case (.none, .some): [.created]
+                case (.some, .none): [.destroyed]
+                case (.some(let held), .some(let read)):
+                    [
+                        held.onScreen != read.onScreen && (read.spaces.isEmpty || held.hidden != read.hidden) ? (read.onScreen ? .shown : .hidden) : nil,
+                        held.layer != read.layer ? .levelChanged : nil, held.frame.origin != read.frame.origin ? .moved : nil, held.frame.size != read.frame.size ? .resized : nil,
+                        Set(read.spaces.map(\.id)).isSubset(of: held.spaces.map(\.id)) ? nil : .addedToSpace, Set(held.spaces.map(\.id)).isSubset(of: read.spaces.map(\.id)) ? nil : .removedFromSpace
+                    ].compactMap(\.self)
+                case (.none, .none): []
                 }
             return changes.map { change in (change, row) }
         }
@@ -63,17 +58,17 @@ extension ApplicationSession {
         let gone: [CGWindowID: Bool] = Dictionary(
             events.compactMap { event -> (CGWindowID, Bool)? in
                 switch event.change {
-                    case .destroyed: (event.window.number, true)
-                    case .hidden: (event.window.number, false)
-                    default: nil
+                case .destroyed: (event.window.number, true)
+                case .hidden: (event.window.number, false)
+                default: nil
                 }
             }
         ) { first, second in first || second }
         for (number, destroyed) in gone where destroyed { forgetArrangement(of: number) }
         for container in open.values {
             switch (container.window.flatMap { number in gone[number] }, container.kind) {
-                case (true?, _), (false?, .menu): shut(container)
-                case (false?, _), (nil, _): continue
+            case (true?, _), (false?, .menu): shut(container)
+            case (false?, _), (nil, _): continue
             }
         }
         if case .running(var activity) = state {
@@ -94,8 +89,7 @@ extension ApplicationSession {
         }
         let catalog = WindowCatalog(connection: connection)
         let normalResult = Result { () throws(DomainError<AutomationReason>) in
-            try InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], catalog: catalog)
-                .filter { row in row.layer == CGWindowLevelForKey(.normalWindow) }
+            try InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], catalog: catalog).filter { row in row.layer == CGWindowLevelForKey(.normalWindow) }
         }
         guard case .success(let normal) = normalResult else {
             if case .failure(let error) = normalResult { send(.failure(error)) }
@@ -129,8 +123,8 @@ extension ApplicationSession {
         let read = Result { () throws(DomainError<AutomationReason>) -> InstanceState.Activity in
             let thread: MainThread =
                 switch Result(catching: { () throws(Errno) in try MainThread(of: instance.process) }) {
-                    case .success(let thread): thread
-                    case .failure(let error): throw DomainError<AutomationReason>(subject: subject, reason: .system(error))
+                case .success(let thread): thread
+                case .failure(let error): throw DomainError<AutomationReason>(subject: subject, reason: .system(error))
                 }
             let pending: Duration? = try DomainError<AutomationReason>.mapping(serial?.pendingEventAge())
             let held: Bool = [.stopped, .traced].contains(thread.state) || pending != nil
@@ -139,9 +133,9 @@ extension ApplicationSession {
             let inFlight: Duration? = [reconciliation.unanswered, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
             let stalled: Bool =
                 switch (pending, inFlight) {
-                    case (.none, _): false
-                    case (.some, .none): true
-                    case (.some(let age), .some(let asked)): standing || asked < age
+                case (.none, _): false
+                case (.some, .none): true
+                case (.some(let age), .some(let asked)): standing || asked < age
                 }
             if held { reconciliation.deferredNotifications = marked }
             do throws(DomainError<AutomationReason>) {
@@ -152,15 +146,13 @@ extension ApplicationSession {
                 if let refused, refused.reason.is(\.unanswered) || refused.reason.is(\.unansweredMayHaveRun) || refused.reason == .system(.noSuchProcess) { throw refused }
                 if writes { assistance = accepts && refused == nil ? .manual : .unmanaged }
                 if let refused { send(.failure(refused)) }
-            } catch  where error.reason.is(\.unanswered) || error.reason.is(\.unansweredMayHaveRun) {
-                reconciliation.deferredNotifications = marked
-            }
+            } catch  where error.reason.is(\.unanswered) || error.reason.is(\.unansweredMayHaveRun) { reconciliation.deferredNotifications = marked }
             let ready: Bool = instance.isFinishedLaunching || open.values.contains(where: \.prompting)
             let status: InstanceState.Activity.Status =
                 switch (stalled, ready) {
-                    case (true, _): .unresponsive(thread: thread.state)
-                    case (false, false): .launching
-                    case (false, true): .responding
+                case (true, _): .unresponsive(thread: thread.state)
+                case (false, false): .launching
+                case (false, true): .responding
                 }
             let began: ResourceUsage? = state[case: \.running]?.usage?[case: \.success]?.start
             let usage: Result<ResourceUsage.Interval, Errno>? =
@@ -172,23 +164,19 @@ extension ApplicationSession {
             return InstanceState.Activity(status: status, active: activation.active, windows: windows(blocking: stalled), usage: usage, statusItems: nil)
         }
         switch read {
-            case .success(let activity): publish(.running(activity))
-            case .failure(let failure) where failure.reason == .system(.noSuchProcess): break
-            case .failure(let failure): publish(.failed(failure: failure))
+        case .success(let activity): publish(.running(activity))
+        case .failure(let failure) where failure.reason == .system(.noSuchProcess): break
+        case .failure(let failure): publish(.failed(failure: failure))
         }
         return state
     }
 
     func windows(blocking: Bool) -> [InstanceState.Window] {
-        let placed: [CGWindowID: [Container]] = Dictionary(grouping: open.values.filter { container in container.window != nil }) { container in
-            container.window ?? kCGNullWindowID
-        }
+        let placed: [CGWindowID: [Container]] = Dictionary(grouping: open.values.filter { container in container.window != nil }) { container in container.window ?? kCGNullWindowID }
         return reconciliation.rows.map { row in
             let held: [Container] = placed[row.number] ?? []
             var described: InstanceState.Window = row.described(
-                by: held.first { container in container.parent == nil } ?? held.first,
-                blocking: (blocking || quitSent) && row.onScreen && row.layer == CGWindowLevelForKey(.modalPanelWindow),
-            )
+                by: held.first { container in container.parent == nil } ?? held.first, blocking: (blocking || quitSent) && row.onScreen && row.layer == CGWindowLevelForKey(.modalPanelWindow))
             described.prompting = described.prompting || held.contains(where: \.prompting)
             return described
         }
@@ -211,7 +199,7 @@ extension ApplicationSession {
                     if currentRunning?.status.is(\.unresponsive) == true { self.emit(sampled.map(InstanceEvent.Change.sampled(report:))) }
                     self.sampling = nil
                     _ = self.update()
-                },
+                }
             )
         }
         if let ending = next[case: \.exited], state[case: \.exited] != ending { emit(.exited(termination: ending)) }

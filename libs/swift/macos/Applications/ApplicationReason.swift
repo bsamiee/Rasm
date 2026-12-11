@@ -8,9 +8,7 @@ package import Trust
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable
-@ErrorReason
-package enum ApplicationReason {
+@CasePathable @ErrorReason package enum ApplicationReason {
     case absent
     case alreadyRunning
     case notRunning
@@ -30,11 +28,11 @@ extension DomainError where Reason == ApplicationReason {
     package init(subject: String, _ error: any Error) {
         self =
             switch error {
-                case let error as Self: error
-                case let error as DomainError<TrustReason>: Self(subject: subject, reason: .trust(error))
-                case let error as DomainError<FileReason>: Self(subject: subject, reason: .file(error))
-                case let error as Errno: Self(subject: subject, reason: .system(error))
-                default: Self(subject: subject, reason: .foundation(error as NSError))
+            case let error as Self: error
+            case let error as DomainError<TrustReason>: Self(subject: subject, reason: .trust(error))
+            case let error as DomainError<FileReason>: Self(subject: subject, reason: .file(error))
+            case let error as Errno: Self(subject: subject, reason: .system(error))
+            default: Self(subject: subject, reason: .foundation(error as NSError))
             }
     }
 }

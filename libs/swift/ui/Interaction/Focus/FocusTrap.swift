@@ -20,9 +20,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
 
     public private(set) var entries: [Entry] = []
 
-    public init(entries: [Entry] = []) {
-        self.entries = entries
-    }
+    public init(entries: [Entry] = []) { self.entries = entries }
 
     public var isEmpty: Bool { entries.isEmpty }
     public var count: Int { entries.count }
@@ -30,8 +28,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
 
     // --- [TRANSITIONS]
 
-    @discardableResult
-    public mutating func push(_ target: Target?, id: UUID = UUID()) -> UUID {
+    @discardableResult public mutating func push(_ target: Target?, id: UUID = UUID()) -> UUID {
         entries.removeAll { entry in entry.id == id }
         entries.append(Entry(target: target, id: id))
         return id
@@ -40,8 +37,8 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     public mutating func pop(id: UUID? = nil) -> (restoredTop: Bool, target: Target?) {
         let index =
             switch id {
-                case let id?: entries.lastIndex { entry in entry.id == id }
-                case nil: entries.indices.last
+            case let id?: entries.lastIndex { entry in entry.id == id }
+            case nil: entries.indices.last
             }
         guard let index else { return (false, nil) }
         let isTop = index == entries.index(before: entries.endIndex)
@@ -49,15 +46,12 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
         return (isTop, isTop ? entry.target : nil)
     }
 
-    public mutating func removeAll(where shouldRemove: (Entry) -> Bool) {
-        entries.removeAll(where: shouldRemove)
-    }
+    public mutating func removeAll(where shouldRemove: (Entry) -> Bool) { entries.removeAll(where: shouldRemove) }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public final class FocusRestoreStack {
+@MainActor public final class FocusRestoreStack {
     // --- [TYPES]
 
     private struct WeakEntry {
@@ -80,78 +74,54 @@ public final class FocusRestoreStack {
     public static func unwrapResponder(_ responder: NSResponder?) -> NSView? {
         guard let view = responder as? NSView else { return nil }
         return switch view {
-            case let editor as NSTextView where editor.isFieldEditor: editor.delegate as? NSView
-            default: view
+        case let editor as NSTextView where editor.isFieldEditor: editor.delegate as? NSView
+        default: view
         }
     }
 
     public static func canRestore(_ view: NSView, in window: NSWindow, requireKeyWindow: Bool = true) -> Bool {
-        (unsafe view.window === window)
-            && window.isVisible
-            && (!requireKeyWindow || window.isKeyWindow)
-            && view.acceptsFirstResponder
-            && !view.isHiddenOrHasHiddenAncestor
+        (unsafe view.window === window) && window.isVisible && (!requireKeyWindow || window.isKeyWindow) && view.acceptsFirstResponder && !view.isHiddenOrHasHiddenAncestor
     }
 
     // --- [STACK]
 
-    @discardableResult
-    public func push(from window: NSWindow?, id: UUID = UUID()) -> UUID {
+    @discardableResult public func push(from window: NSWindow?, id: UUID = UUID()) -> UUID {
         let target = Self.unwrapResponder(window?.firstResponder)
         return push(view: target, in: window, id: id)
     }
 
-    @discardableResult
-    public func push(view: NSView?, in window: NSWindow?, id: UUID = UUID()) -> UUID {
+    @discardableResult public func push(view: NSView?, in window: NSWindow?, id: UUID = UUID()) -> UUID {
         pruneInvalid()
         entries.removeAll { entry in entry.id == id }
         entries.append(WeakEntry(id: id, view: view, window: window))
         return id
     }
 
-    @discardableResult
-    public func popAndRestore(id: UUID? = nil, requireKeyWindow: Bool = true) -> Bool {
+    @discardableResult public func popAndRestore(id: UUID? = nil, requireKeyWindow: Bool = true) -> Bool {
         pruneInvalid()
         let index =
             switch id {
-                case let id?: entries.lastIndex { entry in entry.id == id }
-                case nil: entries.indices.last
+            case let id?: entries.lastIndex { entry in entry.id == id }
+            case nil: entries.indices.last
             }
         guard let index else { return false }
         let isTop = index == entries.indices.last
         let entry = entries.remove(at: index)
-        guard isTop,
-            let window = entry.window,
-            let target = entry.view,
-            Self.canRestore(target, in: window, requireKeyWindow: requireKeyWindow)
-        else { return false }
+        guard isTop, let window = entry.window, let target = entry.view, Self.canRestore(target, in: window, requireKeyWindow: requireKeyWindow) else { return false }
         return window.makeFirstResponder(target)
     }
 
-    public func pruneInvalid() {
-        entries.removeAll { entry in
-            entry.window == nil || entry.view == nil
-        }
-    }
+    public func pruneInvalid() { entries.removeAll { entry in entry.window == nil || entry.view == nil } }
 
-    public func clear() {
-        entries.removeAll()
-    }
+    public func clear() { entries.removeAll() }
 }
 
-@MainActor
-public enum FocusTrap {
+@MainActor public enum FocusTrap {
     // --- [TRAVERSAL]
 
-    public nonisolated static func nextTarget<ID: Equatable>(
-        in candidates: [ID],
-        current: ID?,
-        backward: Bool,
-    ) -> ID? {
+    public nonisolated static func nextTarget<ID: Equatable>(in candidates: [ID], current: ID?, backward: Bool) -> ID? {
         guard !candidates.isEmpty else { return nil }
-        guard let current, let index = candidates.firstIndex(of: current) else {
-            return backward ? candidates.last : candidates.first
-        }
+        guard let current, let index = candidates.firstIndex(of: current) else { return backward ? candidates.last : candidates.first }
         let step = backward ? -1 : 1
         let wrapped = (index + step + candidates.count) % candidates.count
         return candidates[wrapped]
@@ -168,33 +138,21 @@ public enum FocusTrap {
                 guard let view = pending.popLast() else { return nil }
                 pending.append(contentsOf: view.subviews.reversed())
                 return view
-            }
-            .lazy.filter { view in isEligibleKeyView(view) }
-        )
+            }.lazy.filter { view in isEligibleKeyView(view) })
     }
 
-    public static func isEligibleKeyView(_ view: NSView) -> Bool {
-        view.canBecomeKeyView
-            && view.acceptsFirstResponder
-            && !view.isHiddenOrHasHiddenAncestor
-            && !view.visibleRect.isEmpty
-    }
+    public static func isEligibleKeyView(_ view: NSView) -> Bool { view.canBecomeKeyView && view.acceptsFirstResponder && !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty }
 
     public static func focusInitialTarget(inside root: NSView, in window: NSWindow) -> Bool {
-        guard !containsResponder(window.firstResponder, inside: root),
-            let initial = keyViews(inside: root).first
-        else { return false }
+        guard !containsResponder(window.firstResponder, inside: root), let initial = keyViews(inside: root).first else { return false }
         return window.makeFirstResponder(initial)
     }
 
-    @discardableResult
-    public static func step(inside root: NSView, in window: NSWindow, backward: Bool) -> Bool {
+    @discardableResult public static func step(inside root: NSView, in window: NSWindow, backward: Bool) -> Bool {
         let candidates = keyViews(inside: root)
         let ordered = candidates.map(ObjectIdentifier.init)
         let currentID = FocusRestoreStack.unwrapResponder(window.firstResponder).map(ObjectIdentifier.init)
-        guard let nextID = nextTarget(in: ordered, current: currentID, backward: backward),
-            let index = ordered.firstIndex(of: nextID)
-        else { return false }
+        guard let nextID = nextTarget(in: ordered, current: currentID, backward: backward), let index = ordered.firstIndex(of: nextID) else { return false }
         return window.makeFirstResponder(candidates[index])
     }
 }
@@ -202,11 +160,7 @@ public enum FocusTrap {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    public func focusTrap(
-        isActive: Bool = true,
-        restoresFocus: Bool = true,
-        restoreStack: FocusRestoreStack? = nil,
-    ) -> some View {
+    public func focusTrap(isActive: Bool = true, restoresFocus: Bool = true, restoreStack: FocusRestoreStack? = nil) -> some View {
         modifier(FocusTrapModifier(isActive: isActive, restoresFocus: restoresFocus, externalStack: restoreStack))
     }
 }
@@ -221,18 +175,10 @@ private struct FocusTrapModifier: ViewModifier {
     @State private var localStack = FocusRestoreStack()
     @Namespace private var trapScope
 
-    private var stack: FocusRestoreStack {
-        externalStack ?? localStack
-    }
+    private var stack: FocusRestoreStack { externalStack ?? localStack }
 
     func body(content: Content) -> some View {
-        content
-            .focusScope(trapScope)
-            .background {
-                FocusTrapRepresentable(isActive: isActive, restoresFocus: restoresFocus, stack: stack)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+        content.focusScope(trapScope).background { FocusTrapRepresentable(isActive: isActive, restoresFocus: restoresFocus, stack: stack).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }
 
@@ -241,20 +187,13 @@ private struct FocusTrapRepresentable: NSViewRepresentable {
     let restoresFocus: Bool
     let stack: FocusRestoreStack
 
-    func makeNSView(context _: Context) -> TrapHostView {
-        TrapHostView()
-    }
+    func makeNSView(context _: Context) -> TrapHostView { TrapHostView() }
 
-    func updateNSView(_ view: TrapHostView, context _: Context) {
-        view.configure(isActive: isActive, restoresFocus: restoresFocus, stack: stack)
-    }
+    func updateNSView(_ view: TrapHostView, context _: Context) { view.configure(isActive: isActive, restoresFocus: restoresFocus, stack: stack) }
 
-    static func dismantleNSView(_ view: TrapHostView, coordinator _: Void) {
-        view.deactivate()
-    }
+    static func dismantleNSView(_ view: TrapHostView, coordinator _: Void) { view.deactivate() }
 
-    @MainActor
-    final class TrapHostView: NSView {
+    @MainActor final class TrapHostView: NSView {
         private static let tabKeyCode = Key.Special.tab.codes.key
 
         private var isActive = false
@@ -263,82 +202,56 @@ private struct FocusTrapRepresentable: NSViewRepresentable {
         private var capturedID: UUID?
         private var monitor: Any?
 
-        isolated deinit {
-            tearDownMonitor()
-        }
+        isolated deinit { tearDownMonitor() }
 
-        override func hitTest(_: NSPoint) -> NSView? {
-            nil
-        }
+        override func hitTest(_: NSPoint) -> NSView? { nil }
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
-            if newWindow !== (unsafe window) {
-                deactivate()
-            }
+            if newWindow !== (unsafe window) { deactivate() }
             super.viewWillMove(toWindow: newWindow)
         }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if isActive, unsafe window != nil {
-                activate()
-            }
+            if isActive, unsafe window != nil { activate() }
         }
 
         func configure(isActive: Bool, restoresFocus: Bool, stack: FocusRestoreStack) {
-            if self.stack !== stack || !restoresFocus, let id = capturedID.take() {
-                _ = self.stack?.popAndRestore(id: id)
-            }
+            if self.stack !== stack || !restoresFocus, let id = capturedID.take() { _ = self.stack?.popAndRestore(id: id) }
             self.restoresFocus = restoresFocus
             self.stack = stack
             let changed = self.isActive != isActive
             self.isActive = isActive
             guard changed || (isActive && monitor == nil) else { return }
             switch isActive {
-                case true: activate()
-                case false: deactivate()
+            case true: activate()
+            case false: deactivate()
             }
         }
 
         private func activate() {
             guard let window = unsafe self.window else { return }
-            if restoresFocus, capturedID == nil {
-                capturedID = stack?.push(from: window)
-            }
+            if restoresFocus, capturedID == nil { capturedID = stack?.push(from: window) }
             installMonitor()
-            if let root = unsafe superview {
-                _ = FocusTrap.focusInitialTarget(inside: root, in: window)
-            }
+            if let root = unsafe superview { _ = FocusTrap.focusInitialTarget(inside: root, in: window) }
         }
 
         func deactivate() {
             tearDownMonitor()
-            if let id = capturedID.take(), restoresFocus {
-                _ = stack?.popAndRestore(id: id)
-            }
+            if let id = capturedID.take(), restoresFocus { _ = stack?.popAndRestore(id: id) }
         }
 
         private func installMonitor() {
             guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self,
-                    isActive,
-                    let window = unsafe window,
-                    window.isKeyWindow,
-                    event.window === window,
-                    event.keyCode == Self.tabKeyCode,
-                    event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-                    let root = unsafe superview
+                guard let self, isActive, let window = unsafe window, window.isKeyWindow, event.window === window, event.keyCode == Self.tabKeyCode,
+                    event.modifierFlags.isDisjoint(with: [.command, .control, .option]), let root = unsafe superview
                 else { return event }
                 let backward = event.modifierFlags.contains(.shift)
                 return FocusTrap.step(inside: root, in: window, backward: backward) ? nil : event
             }
         }
 
-        private func tearDownMonitor() {
-            if let monitor = monitor.take() {
-                NSEvent.removeMonitor(monitor)
-            }
-        }
+        private func tearDownMonitor() { if let monitor = monitor.take() { NSEvent.removeMonitor(monitor) } }
     }
 }

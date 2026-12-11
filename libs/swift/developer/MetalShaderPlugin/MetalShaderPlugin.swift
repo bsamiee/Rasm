@@ -21,21 +21,17 @@ private enum ShaderPluginError: Error, CustomStringConvertible {
 
     var description: String {
         switch self {
-            case .missingManifest(let url): "Missing shaders.json manifest at \(url.path(percentEncoded: false))"
-            case .emptySources(let url): "No Metal source files matched shaders.json at \(url.path(percentEncoded: false))"
+        case .missingManifest(let url): "Missing shaders.json manifest at \(url.path(percentEncoded: false))"
+        case .emptySources(let url): "No Metal source files matched shaders.json at \(url.path(percentEncoded: false))"
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func containsGlobMeta(_ text: some StringProtocol) -> Bool {
-    text.contains { character in character == "*" || character == "?" || character == "[" }
-}
+private func containsGlobMeta(_ text: some StringProtocol) -> Bool { text.contains { character in character == "*" || character == "?" || character == "[" } }
 
-private func staticPrefixComponents(of entry: String) -> [String] {
-    entry.split(separator: "/").prefix { component in !containsGlobMeta(component) }.map(String.init)
-}
+private func staticPrefixComponents(of entry: String) -> [String] { entry.split(separator: "/").prefix { component in !containsGlobMeta(component) }.map(String.init) }
 
 private func resolveBaseURL(for entry: String, packageURL: URL, targetURL: URL) -> URL {
     guard !entry.hasPrefix("./"), !entry.hasPrefix("../") else { return targetURL }
@@ -53,11 +49,11 @@ private func resolvePath(_ entry: String, packageURL: URL, targetURL: URL) -> UR
 private func globRegex(for pattern: String) throws -> Regex<AnyRegexOutput> {
     let body: String = pattern.replacing(/\*\*\/|\*\*|\*|\?|[.+()\[\]{}^$|\\]/) { match in
         switch match.output {
-            case "**/": "(?:.+/)?"
-            case "**": ".*"
-            case "*": "[^/]*"
-            case "?": "[^/]"
-            default: "\\\(match.output)"
+        case "**/": "(?:.+/)?"
+        case "**": ".*"
+        case "*": "[^/]*"
+        case "?": "[^/]"
+        default: "\\\(match.output)"
         }
     }
     return try Regex("^\(body)$")
@@ -81,32 +77,17 @@ private func expandSources(_ entries: [String], packageURL: URL, targetURL: URL)
                 let fullPath: String = candidate.path(percentEncoded: false)
                 return fullPath.hasPrefix(basePrefix) && String(fullPath.dropFirst(basePrefix.count)).wholeMatch(of: regex) != nil
             }
-        }
-    )
+        })
     return resolved.sorted { lhs, rhs in lhs.path(percentEncoded: false) < rhs.path(percentEncoded: false) }
 }
 
 private func collectHeaders(under directories: [URL]) throws -> [URL] {
-    let headers: Set<URL> = Set(
-        try directories.flatMap { directory in
-            try enumerateFiles(under: directory).filter { file in
-                file.pathExtension == "h" || file.pathExtension == "hpp"
-            }
-        }
-    )
+    let headers: Set<URL> = Set(try directories.flatMap { directory in try enumerateFiles(under: directory).filter { file in file.pathExtension == "h" || file.pathExtension == "hpp" } })
     return headers.sorted { lhs, rhs in lhs.path(percentEncoded: false) < rhs.path(percentEncoded: false) }
 }
 
 private func enumerateFiles(under root: URL) throws -> [URL] {
-    guard
-        let enumerator = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles],
-        )
-    else {
-        return []
-    }
+    guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
     return try enumerator.compactMap { item in
         guard let itemURL = item as? URL else { return nil }
         let values: URLResourceValues = try itemURL.resourceValues(forKeys: [.isRegularFileKey])
@@ -115,17 +96,12 @@ private func enumerateFiles(under root: URL) throws -> [URL] {
 }
 
 private func readManifestData(at manifestURL: URL) throws -> Data {
-    do {
-        return try Data(contentsOf: manifestURL)
-    } catch CocoaError.fileReadNoSuchFile {
-        throw ShaderPluginError.missingManifest(manifestURL)
-    }
+    do { return try Data(contentsOf: manifestURL) } catch CocoaError.fileReadNoSuchFile { throw ShaderPluginError.missingManifest(manifestURL) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@main
-struct MetalShaderPlugin: BuildToolPlugin {
+@main struct MetalShaderPlugin: BuildToolPlugin {
     func createBuildCommands(context: PluginContext, target: any Target) throws -> [Command] {
         let manifestURL: URL = target.directoryURL.appending(path: "shaders.json")
         let manifestData: Data = try readManifestData(at: manifestURL)
@@ -136,9 +112,7 @@ struct MetalShaderPlugin: BuildToolPlugin {
         let includeURLs: [URL] = (manifest.includes ?? []).map { path in resolvePath(path, packageURL: packageURL, targetURL: targetURL) }
         let headerDirectories: [URL] = (manifest.headers ?? manifest.includes ?? []).map { path in resolvePath(path, packageURL: packageURL, targetURL: targetURL) }
         let sourceURLs: [URL] = try expandSources(manifest.sources, packageURL: packageURL, targetURL: targetURL)
-        guard !sourceURLs.isEmpty else {
-            throw ShaderPluginError.emptySources(manifestURL)
-        }
+        guard !sourceURLs.isEmpty else { throw ShaderPluginError.emptySources(manifestURL) }
         let headerURLs: [URL] = try collectHeaders(under: headerDirectories)
         let outputName: String = manifest.output.hasSuffix(".metallib") ? manifest.output : "\(manifest.output).metallib"
         let outputURL: URL = context.pluginWorkDirectoryURL.appending(path: outputName)
@@ -146,23 +120,11 @@ struct MetalShaderPlugin: BuildToolPlugin {
         let includeArguments: [String] = includeURLs.flatMap { url in ["-I", url.path(percentEncoded: false)] }
         let sourceArguments: [String] = sourceURLs.map { url in url.path(percentEncoded: false) }
         let arguments: [String] =
-            ["-sdk", "macosx", "metal"]
-            + configArguments
-            + ["-mmacosx-version-min=\(manifest.deploymentTarget ?? "27.0")"]
-            + (manifest.flags ?? [])
-            + ["-gline-tables-only"]
-            + includeArguments
-            + sourceArguments
-            + ["-o", outputURL.path(percentEncoded: false)]
+            ["-sdk", "macosx", "metal"] + configArguments + ["-mmacosx-version-min=\(manifest.deploymentTarget ?? "27.0")"] + (manifest.flags ?? []) + ["-gline-tables-only"] + includeArguments
+            + sourceArguments + ["-o", outputURL.path(percentEncoded: false)]
         let inputFiles: [URL] = [manifestURL] + (configURL.map { url in [url] } ?? []) + sourceURLs + headerURLs
         return [
-            .buildCommand(
-                displayName: "Compile Metal shaders to \(outputName)",
-                executable: URL(filePath: "/usr/bin/xcrun"),
-                arguments: arguments,
-                inputFiles: inputFiles,
-                outputFiles: [outputURL],
-            )
+            .buildCommand(displayName: "Compile Metal shaders to \(outputName)", executable: URL(filePath: "/usr/bin/xcrun"), arguments: arguments, inputFiles: inputFiles, outputFiles: [outputURL])
         ]
     }
 }

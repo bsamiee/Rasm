@@ -26,16 +26,14 @@ extension ApplicationSession {
 
         func annotated(with open: Result<Set<CGWindowID>, DomainError<AutomationReason>>) -> [Result<ActionStep.StepOutcome, DomainError<AutomationReason>>] {
             switch open {
-                case .success(let windows):
-                    entries.map { entry in
-                        guard !entry.opened.isEmpty else { return entry.outcome }
-                        return entry.outcome.map { outcome in
-                            outcome.with { updated in
-                                updated.popUps = entry.opened.map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !windows.contains(number)) }
-                            }
-                        }
+            case .success(let windows):
+                entries.map { entry in
+                    guard !entry.opened.isEmpty else { return entry.outcome }
+                    return entry.outcome.map { outcome in
+                        outcome.with { updated in updated.popUps = entry.opened.map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !windows.contains(number)) } }
                     }
-                case .failure: entries.map(\.outcome)
+                }
+            case .failure: entries.map(\.outcome)
             }
         }
     }
@@ -56,22 +54,17 @@ extension ApplicationSession {
             return rows.filter { row in row.layer >= CGWindowLevelForKey(.popUpMenuWindow) }.map(\.number)
         }
 
-        private func execute(
-            _ step: ActionStep,
-            using generator: SystemRandomNumberGenerator,
-        ) async -> Result<ActionStep.StepRun, DomainError<AutomationReason>> {
+        private func execute(_ step: ActionStep, using generator: SystemRandomNumberGenerator) async -> Result<ActionStep.StepRun, DomainError<AutomationReason>> {
             let exits = await session.messages(replaying: false)
             return await Result { () async throws(DomainError<AutomationReason>) in
                 try await Task.race(
-                    { () async throws(DomainError<AutomationReason>) in
-                        try await step.run(on: session, clipboard: clipboard, environment: environment, held: held, generator: generator, clock: clock)
+                    { () async throws(DomainError<AutomationReason>) in try await step.run(on: session, clipboard: clipboard, environment: environment, held: held, generator: generator, clock: clock)
                     },
                     until: { () async -> Result<ActionStep.StepRun, DomainError<AutomationReason>>? in
                         let exited = await exits.first { message in message[case: \.event]?.change.is(\.exited) == true }
                         guard exited != nil else { return nil }
                         return .failure(DomainError<AutomationReason>(subject: session.instance.displayName, reason: .system(.noSuchProcess)))
-                    },
-                )
+                    })
             }
         }
 
@@ -91,36 +84,31 @@ extension ApplicationSession {
                             let opened: Void? = try await session.next({ change in change[case: \.opened] == nil ? nil : () }, in: previous, clock: clock)
                             return opened != nil
                         }
-                    } else {
-                        nil
-                    }
-                if case .failure(let failure) = reopened {
-                    return BatchRun(entries: entries, stopped: failure)
-                }
+                    } else { nil }
+                if case .failure(let failure) = reopened { return BatchRun(entries: entries, stopped: failure) }
                 let finalRun = if case .success(true) = reopened { await execute(step, using: generator) } else { initialRun }
                 let outcome: Result<ActionStep.StepOutcome, DomainError<AutomationReason>> = finalRun.map(\.outcome)
                 generator = finalRun[case: \.success]?.generator ?? generator
                 let reason: AutomationReason? = if case .arrange = step.action { nil } else { outcome[case: \.failure]?.reason }
                 let ended: ActionStep.StepOutcome.Proof? =
                     switch (reason == .unansweredMayHaveRun, reason == .system(.noSuchProcess) || reason == .cancelled && process.hasExited) {
-                        case (true, _): .unanswered
-                        case (_, true): .exit
-                        case (false, false): nil
+                    case (true, _): .unanswered
+                    case (_, true): .exit
+                    case (false, false): nil
                     }
-                let recorded: Result<ActionStep.StepOutcome, DomainError<AutomationReason>> =
-                    ended.map { proof in .success(ActionStep.StepOutcome(proof: proof)) } ?? outcome
+                let recorded: Result<ActionStep.StepOutcome, DomainError<AutomationReason>> = ended.map { proof in .success(ActionStep.StepOutcome(proof: proof)) } ?? outcome
                 guard case .success(let delivery) = recorded, delivery.proof != .exit else {
                     entries.append(BatchRun.Entry(outcome: recorded, opened: []))
                     break
                 }
                 switch Result(catching: { () throws(DomainError<AutomationReason>) in try popUps() }) {
-                    case .success(let after):
-                        entries.append(BatchRun.Entry(outcome: recorded, opened: after.filter { number in !shown.contains(number) }))
-                        shown = after
-                        previous = events
-                    case .failure(let error):
-                        entries.append(BatchRun.Entry(outcome: recorded, opened: []))
-                        return BatchRun(entries: entries, stopped: error)
+                case .success(let after):
+                    entries.append(BatchRun.Entry(outcome: recorded, opened: after.filter { number in !shown.contains(number) }))
+                    shown = after
+                    previous = events
+                case .failure(let error):
+                    entries.append(BatchRun.Entry(outcome: recorded, opened: []))
+                    return BatchRun(entries: entries, stopped: error)
                 }
             }
             return BatchRun(entries: entries, stopped: nil)
@@ -137,17 +125,12 @@ extension ApplicationSession {
                         let posted: Result<DomainError<AutomationReason>?, DomainError<AutomationReason>> = await Result {
                             () async throws(DomainError<AutomationReason>) -> DomainError<AutomationReason>? in
                             try await heldContact.route.post(
-                                environment.timeline(for: [release], clickState: heldContact.clickState, using: &releaseGenerator).events,
-                                for: process.pid,
-                                connection: sessionConnection,
-                                timeout: session.policy.messagingTimeout,
-                                cursorRestore: true,
-                                matching: { _ async throws(DomainError<AutomationReason>) in () },
+                                environment.timeline(for: [release], clickState: heldContact.clickState, using: &releaseGenerator).events, for: process.pid, connection: sessionConnection,
+                                timeout: session.policy.messagingTimeout, cursorRestore: true, matching: { _ async throws(DomainError<AutomationReason>) in () }
                             ).restored
                         }
                         return posted[case: \.success] ?? posted[case: \.failure]
-                    }
-                )
+                    })
             }
         }
     }

@@ -25,34 +25,20 @@ public struct FramedTextFieldStyle: TextFieldStyle, Sendable {
 
     // swift-format-ignore: NoLeadingUnderscores
     public func _body(configuration: TextField<Self._Label>) -> some View {
-        configuration
-            .textFieldStyle(.plain)
-            .focusEffectDisabled()
-            .modifier(FieldChromeModifier(validation: validation, chrome: chrome))
+        configuration.textFieldStyle(.plain).focusEffectDisabled().modifier(FieldChromeModifier(validation: validation, chrome: chrome))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues {
-    @Entry public var fieldChrome: FieldChrome = .glass
-}
+extension EnvironmentValues { @Entry public var fieldChrome: FieldChrome = .glass }
 
-extension View {
-    public func fieldChrome(_ chrome: FieldChrome) -> some View {
-        environment(\.fieldChrome, chrome)
-    }
-}
+extension View { public func fieldChrome(_ chrome: FieldChrome) -> some View { environment(\.fieldChrome, chrome) } }
 
 extension TextFieldStyle where Self == FramedTextFieldStyle {
     public static var framed: FramedTextFieldStyle { FramedTextFieldStyle() }
 
-    public static func framed(
-        validation: FieldValidation? = nil,
-        chrome: FieldChrome? = nil,
-    ) -> FramedTextFieldStyle {
-        FramedTextFieldStyle(validation: validation, chrome: chrome)
-    }
+    public static func framed(validation: FieldValidation? = nil, chrome: FieldChrome? = nil) -> FramedTextFieldStyle { FramedTextFieldStyle(validation: validation, chrome: chrome) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -70,13 +56,7 @@ struct FieldChromeModifier: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var environmentFocused
 
-    nonisolated init(
-        validation: FieldValidation? = nil,
-        chrome: FieldChrome? = nil,
-        isFocused: Bool? = nil,
-        alwaysShowsFocus: Bool = false,
-        cursor: CursorStyle? = .horizontalText,
-    ) {
+    nonisolated init(validation: FieldValidation? = nil, chrome: FieldChrome? = nil, isFocused: Bool? = nil, alwaysShowsFocus: Bool = false, cursor: CursorStyle? = .horizontalText) {
         self.validation = validation
         self.chrome = chrome
         isFocusedOverride = isFocused
@@ -93,41 +73,26 @@ struct FieldChromeModifier: ViewModifier {
         let borderRole: Palette.Role = validationRole ?? (activeChrome == .outlined ? .border : .borderSubtle)
         let width: CGFloat =
             switch (activeChrome, validationRole) {
-                case (.plain, _), (.glass, nil): 0
-                case (_, .some): 1.5
-                case (.outlined, nil), (.inset, nil): 1
+            case (.plain, _), (.glass, nil): 0
+            case (_, .some): 1.5
+            case (.outlined, nil), (.inset, nil): 1
             }
-        let base =
-            content
-            .font(theme.typography.body)
-            .foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
-            .padding(.horizontal, theme.spacing.sm)
-            .padding(.vertical, theme.spacing.xs + 2)
+        let base = content.font(theme.typography.body).foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled).padding(.horizontal, theme.spacing.sm).padding(
+            .vertical, theme.spacing.xs + 2)
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             Group {
                 switch activeChrome {
-                    case .glass:
-                        base.surface(.field(), in: shape)
-                    case .outlined, .inset:
-                        base.background(shape.fill(activeChrome == .outlined ? theme.colors.surface : theme.colors.canvas))
-                            .contentShape([.interaction, .focusEffect], shape)
-                    case .plain:
-                        base
+                case .glass: base.surface(.field(), in: shape)
+                case .outlined, .inset: base.background(shape.fill(activeChrome == .outlined ? theme.colors.surface : theme.colors.canvas)).contentShape([.interaction, .focusEffect], shape)
+                case .plain: base
                 }
-            }
-            .hairlineBorder(theme.colors[borderRole], in: shape, widthMultiplier: width)
-            .interactiveControl(validation: activeValidation.status, cursor: cursor, in: shape)
-            .focusVisibleRing(isFocused: isFocusedOverride ?? environmentFocused, alwaysVisible: alwaysShowsFocus)
-            .accessibilityCustomContent(
-                AccessibilityCustomContentKey(LocalizedStringResource("Error", bundle: .module)),
-                errorText,
-                importance: .high,
-            )
+            }.hairlineBorder(theme.colors[borderRole], in: shape, widthMultiplier: width).interactiveControl(validation: activeValidation.status, cursor: cursor, in: shape).focusVisibleRing(
+                isFocused: isFocusedOverride ?? environmentFocused, alwaysVisible: alwaysShowsFocus
+            ).accessibilityCustomContent(AccessibilityCustomContentKey(LocalizedStringResource("Error", bundle: .module)), errorText, importance: .high)
 
             ValidationCaption(validation: activeValidation)
-        }
-        .trackFocusModality()
+        }.trackFocusModality()
     }
 }
 
@@ -135,14 +100,7 @@ struct ValidationCaption: View {
     let validation: FieldValidation
     @Environment(\.theme) private var theme
 
-    var body: some View {
-        if let caption = validation.caption {
-            caption
-                .font(theme.typography.caption)
-                .foregroundStyle(theme.colors[validation.captionRole])
-                .transition(.opacity)
-        }
-    }
+    var body: some View { if let caption = validation.caption { caption.font(theme.typography.caption).foregroundStyle(theme.colors[validation.captionRole]).transition(.opacity) } }
 }
 
 struct FieldClearButton: View {
@@ -152,15 +110,7 @@ struct FieldClearButton: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark.circle.fill")
-                .font(theme.typography.callout)
-                .foregroundStyle(theme.colors.muted)
-        }
-        .buttonStyle(.plain)
-        .focused($isFocused)
-        .focusEffectDisabled()
-        .focusVisibleRing(isFocused: isFocused, tier: .pill)
-        .accessibilityLabel(Text(label))
+        Button(action: action) { Image(systemName: "xmark.circle.fill").font(theme.typography.callout).foregroundStyle(theme.colors.muted) }.buttonStyle(.plain).focused($isFocused)
+            .focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: .pill).accessibilityLabel(Text(label))
     }
 }

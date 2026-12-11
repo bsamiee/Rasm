@@ -18,13 +18,8 @@ public struct StripDynamicsPolicy: Hashable, Codable, Sendable {
     public static let standard = Self()
 
     public init(
-        response: Double = 0.35,
-        dampingRatio: Double = 1.0,
-        settlingThreshold: Double = 0.25,
-        decelerationRate: Double = 0.998,
-        velocityHistoryWindow: Double = 0.08,
-        overscrollLimit: Double = 120,
-        overscrollRubberBandFactor: Double = 0.55,
+        response: Double = 0.35, dampingRatio: Double = 1.0, settlingThreshold: Double = 0.25, decelerationRate: Double = 0.998, velocityHistoryWindow: Double = 0.08, overscrollLimit: Double = 120,
+        overscrollRubberBandFactor: Double = 0.55
     ) {
         self.response = max(0.01, response)
         self.dampingRatio = max(0.05, dampingRatio)
@@ -58,24 +53,9 @@ public struct SpringOscillator: Hashable, Codable, Sendable {
     }
 
     public init(
-        value: Double,
-        target: Double,
-        velocity: Double = 0,
-        response: Double = StripDynamicsPolicy.standard.response,
-        dampingRatio: Double = StripDynamicsPolicy.standard.dampingRatio,
-        settlingThreshold: Double = StripDynamicsPolicy.standard.settlingThreshold,
-    ) {
-        self.init(
-            value: value,
-            target: target,
-            policy: StripDynamicsPolicy(
-                response: response,
-                dampingRatio: dampingRatio,
-                settlingThreshold: settlingThreshold,
-            ),
-            velocity: velocity,
-        )
-    }
+        value: Double, target: Double, velocity: Double = 0, response: Double = StripDynamicsPolicy.standard.response, dampingRatio: Double = StripDynamicsPolicy.standard.dampingRatio,
+        settlingThreshold: Double = StripDynamicsPolicy.standard.settlingThreshold
+    ) { self.init(value: value, target: target, policy: StripDynamicsPolicy(response: response, dampingRatio: dampingRatio, settlingThreshold: settlingThreshold), velocity: velocity) }
 
     // --- [KINEMATICS]
 
@@ -86,14 +66,7 @@ public struct SpringOscillator: Hashable, Codable, Sendable {
     public func displacement(at time: Double) -> Double { state(at: time).displacement }
 
     public func offsetBy(_ delta: Double) -> Self {
-        Self(
-            value: (target + initialDisplacement) + delta,
-            target: target + delta,
-            velocity: initialVelocity,
-            response: response,
-            dampingRatio: dampingRatio,
-            settlingThreshold: settlingThreshold,
-        )
+        Self(value: (target + initialDisplacement) + delta, target: target + delta, velocity: initialVelocity, response: response, dampingRatio: dampingRatio, settlingThreshold: settlingThreshold)
     }
 
     private enum DampingRegime: Sendable {
@@ -106,23 +79,23 @@ public struct SpringOscillator: Hashable, Codable, Sendable {
             let root = ratio + sqrt(max(0, (ratio - 1) * (ratio + 1)))
             self =
                 switch ratio {
-                    case ..<1: .underdamped(frequency: omega * sqrt((1 - ratio) * (1 + ratio)), decay: decay)
-                    case 1: .critical(decay: decay)
-                    default: .overdamped(slowRoot: -omega / root, fastRoot: -omega * root)
+                case ..<1: .underdamped(frequency: omega * sqrt((1 - ratio) * (1 + ratio)), decay: decay)
+                case 1: .critical(decay: decay)
+                default: .overdamped(slowRoot: -omega / root, fastRoot: -omega * root)
                 }
         }
 
         func basis(at time: Double) -> (cosine: Double, sine: Double) {
             switch self {
-                case .underdamped(let frequency, let decay):
-                    let envelope = exp(-decay * time)
-                    return (envelope * cos(frequency * time), envelope * sin(frequency * time) / frequency)
-                case .critical(let decay):
-                    let envelope = exp(-decay * time)
-                    return (envelope, envelope * time)
-                case .overdamped(let slow, let fast):
-                    let envelope = exp(slow * time)
-                    return ((envelope + exp(fast * time)) / 2, envelope * -expm1((fast - slow) * time) / (slow - fast))
+            case .underdamped(let frequency, let decay):
+                let envelope = exp(-decay * time)
+                return (envelope * cos(frequency * time), envelope * sin(frequency * time) / frequency)
+            case .critical(let decay):
+                let envelope = exp(-decay * time)
+                return (envelope, envelope * time)
+            case .overdamped(let slow, let fast):
+                let envelope = exp(slow * time)
+                return ((envelope + exp(fast * time)) / 2, envelope * -expm1((fast - slow) * time) / (slow - fast))
             }
         }
     }
@@ -132,8 +105,7 @@ public struct SpringOscillator: Hashable, Codable, Sendable {
         let decay = dampingRatio * omega
         let (cosine, sine) = DampingRegime(frequency: omega, ratio: dampingRatio).basis(at: max(0, time))
         return (
-            cosine * initialDisplacement + sine * (initialVelocity + decay * initialDisplacement),
-            cosine * initialVelocity - sine * (omega * omega * initialDisplacement + decay * initialVelocity),
+            cosine * initialDisplacement + sine * (initialVelocity + decay * initialDisplacement), cosine * initialVelocity - sine * (omega * omega * initialDisplacement + decay * initialVelocity)
         )
     }
 
@@ -183,9 +155,7 @@ public struct DecelerationCurve: Hashable, Codable, Sendable {
     private var decayCoefficient: Double { -1000 * log(decelerationRate) }
     public var restingValue: Double { initialValue + initialVelocity / decayCoefficient }
 
-    public func value(at time: Double) -> Double {
-        initialValue - (initialVelocity / decayCoefficient) * expm1(-decayCoefficient * max(0, time))
-    }
+    public func value(at time: Double) -> Double { initialValue - (initialVelocity / decayCoefficient) * expm1(-decayCoefficient * max(0, time)) }
 
     public func velocity(at time: Double) -> Double { initialVelocity * exp(-decayCoefficient * max(0, time)) }
 
@@ -296,9 +266,9 @@ public enum StripOverscroll: Sendable {
     public static func rubberBand(offset: Double, within range: ClosedRange<Double>, policy: StripDynamicsPolicy) -> Double {
         let boundary =
             switch offset {
-                case ..<range.lowerBound: range.lowerBound
-                case range.upperBound...: range.upperBound
-                default: offset
+            case ..<range.lowerBound: range.lowerBound
+            case range.upperBound...: range.upperBound
+            default: offset
             }
         let excess = offset - boundary
         let scaled = excess * policy.overscrollRubberBandFactor
@@ -306,11 +276,6 @@ public enum StripOverscroll: Sendable {
     }
 
     public static func rubberBand(
-        offset: Double,
-        within range: ClosedRange<Double>,
-        limit: Double = StripDynamicsPolicy.standard.overscrollLimit,
-        factor: Double = StripDynamicsPolicy.standard.overscrollRubberBandFactor,
-    ) -> Double {
-        rubberBand(offset: offset, within: range, policy: StripDynamicsPolicy(overscrollLimit: limit, overscrollRubberBandFactor: factor))
-    }
+        offset: Double, within range: ClosedRange<Double>, limit: Double = StripDynamicsPolicy.standard.overscrollLimit, factor: Double = StripDynamicsPolicy.standard.overscrollRubberBandFactor
+    ) -> Double { rubberBand(offset: offset, within: range, policy: StripDynamicsPolicy(overscrollLimit: limit, overscrollRubberBandFactor: factor)) }
 }

@@ -54,20 +54,15 @@ package final class RotatingFile: Sendable {
                 let found = try url.ifPresent { () throws(Errno) in try path.stat() }
                 let opened: OpenedFile =
                     switch held.writer.take() {
-                        case let writer?:
-                            switch found {
-                                case let stat? where writer.inode == stat.inode:
-                                    OpenedFile(writer: writer, stat: stat)
-                                default:
-                                    try closeAndRotate(writer, adding: data.count, before: expiry)
-                            }
-                        case nil:
-                            try rotate(adding: data.count, before: expiry)
+                    case let writer?:
+                        switch found {
+                        case let stat? where writer.inode == stat.inode: OpenedFile(writer: writer, stat: stat)
+                        default: try closeAndRotate(writer, adding: data.count, before: expiry)
+                        }
+                    case nil: try rotate(adding: data.count, before: expiry)
                     }
                 let current: OpenWriter =
-                    if needsRotation(opened.stat, adding: data.count, before: expiry) {
-                        try closeAndRotate(opened.intoWriter(), adding: data.count, before: expiry).intoWriter()
-                    } else {
+                    if needsRotation(opened.stat, adding: data.count, before: expiry) { try closeAndRotate(opened.intoWriter(), adding: data.count, before: expiry).intoWriter() } else {
                         opened.intoWriter()
                     }
                 let descriptor = current.descriptor.descriptor
@@ -91,17 +86,12 @@ package final class RotatingFile: Sendable {
 
     private func open(_ options: FileDescriptor.OpenOptions = []) throws -> OpenedFile {
         try FileManager.default.createDirectory(
-            atPath: path.removingLastComponent().string,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue],
-        )
+            atPath: path.removingLastComponent().string, withIntermediateDirectories: true, attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue])
         let raw = try FileDescriptor.open(path, .writeOnly, options: options.union([.append, .create, .closeOnExec]), permissions: .ownerReadWrite)
         do throws(Errno) {
             let stat = try raw.stat()
             return OpenedFile(writer: OpenWriter(descriptor: OwnedFileDescriptor(raw), inode: stat.inode), stat: stat)
-        } catch {
-            try AggregateError.withCleanup({ () throws -> Never in throw error }, cleanup: { try raw.closeTyped() })
-        }
+        } catch { try AggregateError.withCleanup({ () throws -> Never in throw error }, cleanup: { try raw.closeTyped() }) }
     }
 
     private func needsRotation(_ stat: Stat, adding count: Int, before expiry: Duration) -> Bool {
@@ -114,9 +104,7 @@ package final class RotatingFile: Sendable {
         let stat = locked.stat
         try locked.writer.descriptor.closing { _ in
             let shifting = try needsRotation(stat, adding: count, before: expiry) && url.ifPresent({ () throws(Errno) in try path.stat().inode }) == stat.inode
-            for index in stride(from: backups, through: shifting ? 0 : 1, by: -1) {
-                try pruneOrShift(index: index, shifting: shifting, before: expiry)
-            }
+            for index in stride(from: backups, through: shifting ? 0 : 1, by: -1) { try pruneOrShift(index: index, shifting: shifting, before: expiry) }
         }
         return try open()
     }
@@ -127,11 +115,7 @@ package final class RotatingFile: Sendable {
         let kept = try (index < backups || !shifting) && target.ifPresent({ () throws(Errno) in try source.stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
         guard shifting || !kept else { return }
         _ = try target.ifPresent { () throws(Errno) -> Void in
-            if kept {
-                try source.rename(to: file(index + 1).filePath)
-            } else if unsafe source.withPlatformString({ pointer in unsafe unlink(pointer) }) != 0 {
-                throw Errno(rawValue: errno)
-            }
+            if kept { try source.rename(to: file(index + 1).filePath) } else if unsafe source.withPlatformString({ pointer in unsafe unlink(pointer) }) != 0 { throw Errno(rawValue: errno) }
         }
     }
 }

@@ -29,22 +29,19 @@ struct Space: Encodable, Hashable, Sendable {
     }
 }
 
-@CasePathable
-package enum InstanceState: Equatable, Encodable, Sendable {
+@CasePathable package enum InstanceState: Equatable, Encodable, Sendable {
     // --- [TYPES]
 
     package struct Activity: Equatable, Sendable {
-        @CasePathable
-        @TaggedEncodable
-        enum Status: Equatable, Sendable {
+        @CasePathable @TaggedEncodable enum Status: Equatable, Sendable {
             case launching
             case responding
             case unresponsive(thread: MainThread.Status)
 
             var isIdle: Bool {
                 switch self {
-                    case .launching: false
-                    case .responding, .unresponsive: true
+                case .launching: false
+                case .responding, .unresponsive: true
                 }
             }
         }
@@ -62,9 +59,7 @@ package enum InstanceState: Equatable, Encodable, Sendable {
     struct Window: Encodable, Equatable, Sendable, CustomStringConvertible {
         // --- [PROPERTIES]
 
-        private enum CodingKeys: CodingKey {
-            case number, title, frame, onScreen, minimized, spaces, container, kind, document, prompting, presented
-        }
+        private enum CodingKeys: CodingKey { case number, title, frame, onScreen, minimized, spaces, container, kind, document, prompting, presented }
 
         let owner: pid_t
         let number: CGWindowID
@@ -85,24 +80,13 @@ package enum InstanceState: Equatable, Encodable, Sendable {
 
         var hidden: Bool { !onScreen && spaces.contains(where: \.shown) }
 
-        var description: String {
-            title.map { title in "window \(AttributeValue.Scalar.text(title))" }
-                ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)"
-        }
+        var description: String { title.map { title in "window \(AttributeValue.Scalar.text(title))" } ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)" }
 
         // --- [INITIALIZATION]
 
         init(
-            owner: pid_t,
-            number: CGWindowID,
-            frame: CGRect,
-            layer: CGWindowLevel,
-            onScreen: Bool,
-            title: String? = nil,
-            parent: CGWindowID? = nil,
-            spaces: [Space] = [],
-            minimized: Bool = false,
-            shared: Bool = false,
+            owner: pid_t, number: CGWindowID, frame: CGRect, layer: CGWindowLevel, onScreen: Bool, title: String? = nil, parent: CGWindowID? = nil, spaces: [Space] = [], minimized: Bool = false,
+            shared: Bool = false
         ) {
             self.owner = owner
             self.number = number
@@ -146,25 +130,15 @@ extension RunningApplication {
         let listeningPorts: EncodedResult<[in_port_t]>
 
         package init(
-            _ instance: RunningApplication,
-            state: InstanceState,
-            language: Locale.Language? = nil,
-            usage: Result<ResourceUsage, Errno>? = nil,
-            powerAssertions: Result<[String: [String]], DomainError<HostReason>>? = nil,
-            listeningPorts: Result<[in_port_t], Errno>? = nil,
+            _ instance: RunningApplication, state: InstanceState, language: Locale.Language? = nil, usage: Result<ResourceUsage, Errno>? = nil,
+            powerAssertions: Result<[String: [String]], DomainError<HostReason>>? = nil, listeningPorts: Result<[in_port_t], Errno>? = nil
         ) throws(DomainError<AutomationReason>) {
             let subject = "process \(instance.process.pid)"
             guard let bundle = instance.application.bundleURL, bundle != instance.executableURL, let url = instance.bundleURL else {
                 throw DomainError<AutomationReason>(subject: "bundle path of \(subject)", reason: .absent)
             }
-            guard let identifier = instance.bundleIdentifier else {
-                throw DomainError<AutomationReason>(subject: "bundle identifier of \(subject)", reason: .absent)
-            }
-            let ports: Result<[in_port_t], Errno> =
-                listeningPorts
-                ?? (state.is(\.running)
-                    ? Result { () throws(Errno) -> [in_port_t] in try instance.process.listeningPorts() }
-                    : .success([]))
+            guard let identifier = instance.bundleIdentifier else { throw DomainError<AutomationReason>(subject: "bundle identifier of \(subject)", reason: .absent) }
+            let ports: Result<[in_port_t], Errno> = listeningPorts ?? (state.is(\.running) ? Result { () throws(Errno) -> [in_port_t] in try instance.process.listeningPorts() } : .success([]))
             self.instance = instance.process
             self.identifier = identifier
             name = instance.localizedName
@@ -194,15 +168,15 @@ extension InstanceState.Termination: Encodable {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         let detail: [ProcessExit.Detail] =
             switch exit {
-                case .exited(_, let detail), .statusWithheld(let detail): detail
-                case .unobserved: []
+            case .exited(_, let detail), .statusWithheld(let detail): detail
+            case .unobserved: []
             }
         let (tag, field, value): (CodingKeys, CodingKeys, any Encodable) =
             switch exit {
-                case .exited(.exited(let code), _), .unobserved(.some(.exited(let code))): (.status, .status, code)
-                case .exited(.signaled(let signal), _), .unobserved(.some(.signaled(let signal))): (.signal, .signal, signal)
-                case .statusWithheld: (.unread, .failure, EncodedError(error: DomainError<AutomationReason>(subject: "exit status", reason: .refused), search: .nest))
-                case .unobserved(nil): (.unread, .failure, EncodedError(error: DomainError<AutomationReason>(subject: "exit status", reason: .absent), search: .nest))
+            case .exited(.exited(let code), _), .unobserved(.some(.exited(let code))): (.status, .status, code)
+            case .exited(.signaled(let signal), _), .unobserved(.some(.signaled(let signal))): (.signal, .signal, signal)
+            case .statusWithheld: (.unread, .failure, EncodedError(error: DomainError<AutomationReason>(subject: "exit status", reason: .refused), search: .nest))
+            case .unobserved(nil): (.unread, .failure, EncodedError(error: DomainError<AutomationReason>(subject: "exit status", reason: .absent), search: .nest))
             }
         try fields.encode(tag.rawValue, forKey: .tag)
         try fields.encode(value, forKey: field)
@@ -215,9 +189,7 @@ extension InstanceState.Termination: Encodable {
 }
 
 extension InstanceState.Activity: Encodable {
-    private enum CodingKeys: CodingKey {
-        case status, active, windows, usage, statusItems
-    }
+    private enum CodingKeys: CodingKey { case status, active, windows, usage, statusItems }
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -242,15 +214,15 @@ extension InstanceState {
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-            case .running(let activity):
-                try fields.encode("running", forKey: .tag)
-                try encoder.encodeTaggedPayload(activity)
-            case .failed(let failure):
-                try fields.encode("failed", forKey: .tag)
-                try fields.encode(EncodedError(error: failure, search: .nest), forKey: .failure)
-            case .exited(let termination):
-                try fields.encode("exited", forKey: .tag)
-                try fields.encode(termination, forKey: .termination)
+        case .running(let activity):
+            try fields.encode("running", forKey: .tag)
+            try encoder.encodeTaggedPayload(activity)
+        case .failed(let failure):
+            try fields.encode("failed", forKey: .tag)
+            try fields.encode(EncodedError(error: failure, search: .nest), forKey: .failure)
+        case .exited(let termination):
+            try fields.encode("exited", forKey: .tag)
+            try fields.encode(termination, forKey: .termination)
         }
     }
 }

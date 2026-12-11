@@ -5,11 +5,8 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct SoftwareUpdateTests {
-    @MainActor
-    @Test
-    func logsTheRefusalOfAHostBundleStatingNoFeedAsAnErrorWithItsCause() {
+@Suite struct SoftwareUpdateTests {
+    @MainActor @Test func logsTheRefusalOfAHostBundleStatingNoFeedAsAnErrorWithItsCause() {
         let store = InMemoryLogHandler()
         _ = SoftwareUpdate(logger: Logger(label: String(reflecting: Self.self)) { _ in store })
         let refusals: [InMemoryLogHandler.Entry] = store.entries.filter { entry in entry.message == "Software update service could not start" }

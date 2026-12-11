@@ -4,9 +4,7 @@ public import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@TaggedEncodable
-@TaggedDecodable
-public enum WorkspaceLaunchTarget: Hashable, Sendable {
+@TaggedEncodable @TaggedDecodable public enum WorkspaceLaunchTarget: Hashable, Sendable {
     case appBundle(bundleID: String)
     case file(path: String)
     case url(urlString: String)
@@ -24,13 +22,7 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
 
     public var zoneIndex: Int? { zoneIndices.count == 1 ? zoneIndices.first : nil }
 
-    public init(
-        bundleID: String,
-        displayUUID: UUID,
-        normalizedFrame: CGRect,
-        zoneIndices: [Int] = [],
-        launchTarget: WorkspaceLaunchTarget? = nil,
-    ) {
+    public init(bundleID: String, displayUUID: UUID, normalizedFrame: CGRect, zoneIndices: [Int] = [], launchTarget: WorkspaceLaunchTarget? = nil) {
         self.bundleID = bundleID
         self.displayUUID = displayUUID
         self.normalizedFrame = normalizedFrame
@@ -38,20 +30,8 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
         self.launchTarget = launchTarget
     }
 
-    public init(
-        bundleID: String,
-        displayUUID: UUID,
-        normalizedFrame: CGRect,
-        zoneIndex: Int?,
-        launchTarget: WorkspaceLaunchTarget? = nil,
-    ) {
-        self.init(
-            bundleID: bundleID,
-            displayUUID: displayUUID,
-            normalizedFrame: normalizedFrame,
-            zoneIndices: zoneIndex.map { [$0] } ?? [],
-            launchTarget: launchTarget,
-        )
+    public init(bundleID: String, displayUUID: UUID, normalizedFrame: CGRect, zoneIndex: Int?, launchTarget: WorkspaceLaunchTarget? = nil) {
+        self.init(bundleID: bundleID, displayUUID: displayUUID, normalizedFrame: normalizedFrame, zoneIndices: zoneIndex.map { [$0] } ?? [], launchTarget: launchTarget)
     }
 
     // --- [CODING]
@@ -68,13 +48,10 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
-            bundleID: try container.decode(String.self, forKey: .bundleID),
-            displayUUID: try container.decode(UUID.self, forKey: .displayUUID),
+            bundleID: try container.decode(String.self, forKey: .bundleID), displayUUID: try container.decode(UUID.self, forKey: .displayUUID),
             normalizedFrame: try container.decode(CGRect.self, forKey: .normalizedFrame),
-            zoneIndices: try container.decodeIfPresent([Int].self, forKey: .zoneIndices)
-                ?? (container.decodeIfPresent(Int.self, forKey: .zoneIndex).map { [$0] } ?? []),
-            launchTarget: try container.decodeIfPresent(WorkspaceLaunchTarget.self, forKey: .launchTarget),
-        )
+            zoneIndices: try container.decodeIfPresent([Int].self, forKey: .zoneIndices) ?? (container.decodeIfPresent(Int.self, forKey: .zoneIndex).map { [$0] } ?? []),
+            launchTarget: try container.decodeIfPresent(WorkspaceLaunchTarget.self, forKey: .launchTarget))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -83,9 +60,9 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
         try container.encode(displayUUID, forKey: .displayUUID)
         try container.encode(normalizedFrame, forKey: .normalizedFrame)
         switch zoneIndices.count {
-            case 0: break
-            case 1: try container.encode(zoneIndices[0], forKey: .zoneIndex)
-            default: try container.encode(zoneIndices, forKey: .zoneIndices)
+        case 0: break
+        case 1: try container.encode(zoneIndices[0], forKey: .zoneIndex)
+        default: try container.encode(zoneIndices, forKey: .zoneIndices)
         }
         try container.encodeIfPresent(launchTarget, forKey: .launchTarget)
     }

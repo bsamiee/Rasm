@@ -18,26 +18,22 @@ internal import WindowServer
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 let sessionNotifications: [NSAccessibility.Notification] = [
-    .focusedWindowChanged, .mainWindowChanged, .windowCreated, .windowMoved, .windowResized, .windowMiniaturized,
-    .windowDeminiaturized, .focusedUIElementChanged, .valueChanged, .selectedChildrenChanged, .selectedTextChanged,
-    .rowCountChanged, .selectedRowsChanged, .rowExpanded, .rowCollapsed, .drawerCreated, .sheetCreated,
-    .menuOpened, .menuClosed, .titleChanged, .layoutChanged, .announcementRequested, .uiElementDestroyed,
-    .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved, .eventProcessed, .mainThreadIdle,
+    .focusedWindowChanged, .mainWindowChanged, .windowCreated, .windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized, .focusedUIElementChanged, .valueChanged,
+    .selectedChildrenChanged, .selectedTextChanged, .rowCountChanged, .selectedRowsChanged, .rowExpanded, .rowCollapsed, .drawerCreated, .sheetCreated, .menuOpened, .menuClosed, .titleChanged,
+    .layoutChanged, .announcementRequested, .uiElementDestroyed, .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved, .eventProcessed, .mainThreadIdle
 ]
 
 let passiveSessionNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .drawerCreated, .sheetCreated]
 
 let processedSessionNotifications: [NSAccessibility.Attribute: NSAccessibility.Notification] = [
-    .supportsEventProcessedNotification: .eventProcessed,
-    .supportsMainThreadIdleNotification: .mainThreadIdle,
+    .supportsEventProcessedNotification: .eventProcessed, .supportsMainThreadIdleNotification: .mainThreadIdle
 ]
 
 let windowNamingNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .focusedWindowChanged, .mainWindowChanged, .titleChanged]
 
 let invalidatingNotifications: Set<NSAccessibility.Notification> = [
-    .windowCreated, .drawerCreated, .sheetCreated, .uiElementDestroyed, .layoutChanged, .rowCountChanged,
-    .rowExpanded, .rowCollapsed, .selectedChildrenChanged, .focusedTabChanged,
-    .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved,
+    .windowCreated, .drawerCreated, .sheetCreated, .uiElementDestroyed, .layoutChanged, .rowCountChanged, .rowExpanded, .rowCollapsed, .selectedChildrenChanged, .focusedTabChanged,
+    .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved
 ]
 
 let windowSelectionNotifications: Set<NSAccessibility.Notification> = [.mainWindowChanged, .focusedWindowChanged, .focusedTabChanged]
@@ -72,8 +68,7 @@ package actor ApplicationSession {
         case unmanaged
     }
 
-    @CasePathable
-    enum Message: Sendable {
+    @CasePathable enum Message: Sendable {
         case state(InstanceState)
         case event(InstanceEvent)
         case observation(SessionSnapshot)
@@ -86,9 +81,9 @@ package actor ApplicationSession {
 
         init?(_ name: NSAccessibility.Notification, fields: [NSAccessibility.NotificationUserInfoKey: Any], from process: pid_t) {
             switch (name, fields[.eventSourceProcessID] as? pid_t, fields[.eventSourceUserData] as? Int64, fields[.eventSourceStateID] as? Int64) {
-                case (.mainThreadIdle, _, _, _): self = .idle
-                case (.eventProcessed, .some(process), .some(let userData), .some(let stateID)): self = .event(userData: userData, stateID: stateID)
-                case (_, _, _, _): return nil
+            case (.mainThreadIdle, _, _, _): self = .idle
+            case (.eventProcessed, .some(process), .some(let userData), .some(let stateID)): self = .event(userData: userData, stateID: stateID)
+            case (_, _, _, _): return nil
             }
         }
     }
@@ -100,8 +95,7 @@ package actor ApplicationSession {
         let observation: InterfaceSnapshot
     }
 
-    @TaggedEncodable
-    package enum ActivationState: Equatable, Sendable {
+    @TaggedEncodable package enum ActivationState: Equatable, Sendable {
         case foreground
         case background
         case restored(back: Bool)
@@ -182,9 +176,7 @@ package actor ApplicationSession {
     var living: Task<Void, Never>?
     var openCommandDocuments: OrderedSet<URL> = []
 
-    package nonisolated var unownedExecutor: UnownedSerialExecutor {
-        unsafe queue.asUnownedSerialExecutor()
-    }
+    package nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
     package var current: InstanceState { state }
 
@@ -196,12 +188,8 @@ package actor ApplicationSession {
         self.connection = connection
         self.policy = policy
         let bundle: Bundle? = instance.bundleURL.flatMap(Bundle.init(url:))
-        let preferred: [String]? = bundle?.bundleIdentifier.flatMap { identifier in
-            CFPreferencesCopyAppValue("AppleLanguages" as CFString, identifier as CFString) as? [String]
-        }
-        let localization: String? = bundle.flatMap { bundle in
-            Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferred).first ?? bundle.developmentLocalization
-        }
+        let preferred: [String]? = bundle?.bundleIdentifier.flatMap { identifier in CFPreferencesCopyAppValue("AppleLanguages" as CFString, identifier as CFString) as? [String] }
+        let localization: String? = bundle.flatMap { bundle in Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferred).first ?? bundle.developmentLocalization }
         language = localization.map { localization in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: localization)) } ?? Locale.current.language
         build = bundle?.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String
         applicationElement = AXUIElement.application(for: instance.process.pid)
@@ -222,14 +210,8 @@ package actor ApplicationSession {
                 .state(state),
                 .event(
                     InstanceEvent(
-                        instance: instance.process,
-                        sequence: sequence,
-                        at: .now,
-                        change: .started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundlePathURL),
-                    )
-                ),
-            ]
-            + (observer.flatMap { result in result[case: \.failure] }.map { failure in [Message.failure(failure)] } ?? [])
+                        instance: instance.process, sequence: sequence, at: .now, change: .started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundlePathURL)))
+            ] + (observer.flatMap { result in result[case: \.failure] }.map { failure in [Message.failure(failure)] } ?? [])
             + open.values.filter(\.prompting).map { container in
                 let activation: ActivationState? = secured[container.ref].map { _ in instance.isActive ? .foreground : .background }
                 let prompting = InstanceEvent.Change(opened: container, secure: secured[container.ref], activation: activation)
@@ -239,17 +221,13 @@ package actor ApplicationSession {
         replay.forEach { message in _ = continuation.yield(message) }
         let forwarder = Task {
             defer { continuation.finish() }
-            for await message in live {
-                if case .terminated = continuation.yield(message) { break }
-            }
+            for await message in live { if case .terminated = continuation.yield(message) { break } }
         }
         continuation.onTermination = { _ in forwarder.cancel() }
         return stream
     }
 
-    func states() -> some AsyncSequence<InstanceState, Never> & Sendable {
-        messages().compactMap { message in message[case: \.state] }
-    }
+    func states() -> some AsyncSequence<InstanceState, Never> & Sendable { messages().compactMap { message in message[case: \.state] } }
 
     nonisolated func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> {
         let broadcast = notificationStreams.withLock { held -> Broadcast<Void>? in
@@ -261,9 +239,7 @@ package actor ApplicationSession {
         return broadcast?.stream() ?? AsyncStream { continuation in continuation.finish() }
     }
 
-    func send(_ message: Message) {
-        subscribers.yield(message)
-    }
+    func send(_ message: Message) { subscribers.yield(message) }
 
     func emit(_ change: InstanceEvent.Change) {
         sequence += 1
@@ -272,8 +248,8 @@ package actor ApplicationSession {
 
     func emit(_ read: Result<InstanceEvent.Change, DomainError<DiagnosticReason>>) {
         switch read {
-            case .success(let change): emit(change)
-            case .failure(let failure): send(.failure(DomainError<AutomationReason>(subject: "Diagnostics of \(instance.displayName)", reason: .foundation(failure as NSError))))
+        case .success(let change): emit(change)
+        case .failure(let failure): send(.failure(DomainError<AutomationReason>(subject: "Diagnostics of \(instance.displayName)", reason: .foundation(failure as NSError))))
         }
     }
 }

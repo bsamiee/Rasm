@@ -6,14 +6,12 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable
-public enum FocusModality: Hashable, CaseIterable, Sendable {
+@CasePathable public enum FocusModality: Hashable, CaseIterable, Sendable {
     case keyboard
     case pointer
 }
 
-@CasePathable
-public enum FocusInputEvent: Equatable, Sendable {
+@CasePathable public enum FocusInputEvent: Equatable, Sendable {
     case keyDown
     case pointerDown
     case reset
@@ -24,42 +22,32 @@ public enum FocusInputEvent: Equatable, Sendable {
 public struct FocusModalityState: Equatable, Sendable {
     public private(set) var modality: FocusModality
 
-    public init(initial: FocusModality = .pointer) {
-        modality = initial
-    }
+    public init(initial: FocusModality = .pointer) { modality = initial }
 
     public mutating func receive(_ event: FocusInputEvent) -> FocusModality {
         modality =
             switch event {
-                case .keyDown: .keyboard
-                case .pointerDown, .reset: .pointer
+            case .keyDown: .keyboard
+            case .pointerDown, .reset: .pointer
             }
         return modality
     }
 
-    public func showsFocusRing(isFocused: Bool, alwaysVisible: Bool = false) -> Bool {
-        isFocused && (alwaysVisible || modality == .keyboard)
-    }
+    public func showsFocusRing(isFocused: Bool, alwaysVisible: Bool = false) -> Bool { isFocused && (alwaysVisible || modality == .keyboard) }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-@Observable
-public final class FocusModalityTracker {
+@MainActor @Observable public final class FocusModalityTracker {
     // --- [STATE]
 
     public var modality: FocusModality { state.modality }
     private var state: FocusModalityState
     @ObservationIgnored private var monitor: Any?
 
-    public init(initial: FocusModality = .pointer) {
-        state = FocusModalityState(initial: initial)
-    }
+    public init(initial: FocusModality = .pointer) { state = FocusModalityState(initial: initial) }
 
-    isolated deinit {
-        stop()
-    }
+    isolated deinit { stop() }
 
     // --- [CONTROL]
 
@@ -72,11 +60,7 @@ public final class FocusModalityTracker {
         }
     }
 
-    public func stop() {
-        if let monitor = monitor.take() {
-            NSEvent.removeMonitor(monitor)
-        }
-    }
+    public func stop() { if let monitor = monitor.take() { NSEvent.removeMonitor(monitor) } }
 
     public func record(_ event: FocusInputEvent) {
         var next = state
@@ -86,54 +70,32 @@ public final class FocusModalityTracker {
 
     private func handle(_ event: NSEvent) {
         switch event.type {
-            case .keyDown:
-                record(.keyDown)
-            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-                record(.pointerDown)
-            default:
-                break
+        case .keyDown: record(.keyDown)
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: record(.pointerDown)
+        default: break
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues {
-    @Entry public var focusModality: FocusModality = .pointer
-}
+extension EnvironmentValues { @Entry public var focusModality: FocusModality = .pointer }
 
 extension View {
-    public func focusModality(_ modality: FocusModality) -> some View {
-        environment(\.focusModality, modality)
-    }
+    public func focusModality(_ modality: FocusModality) -> some View { environment(\.focusModality, modality) }
 
-    public func trackFocusModality(_ tracker: FocusModalityTracker? = nil) -> some View {
-        modifier(FocusModalityScopeModifier(explicitTracker: tracker))
-    }
+    public func trackFocusModality(_ tracker: FocusModalityTracker? = nil) -> some View { modifier(FocusModalityScopeModifier(explicitTracker: tracker)) }
 
-    public func focusVisibleRing(
-        isFocused: Bool,
-        alwaysVisible: Bool = false,
-        tier: SurfaceRadiusTier = .control,
-    ) -> some View {
+    public func focusVisibleRing(isFocused: Bool, alwaysVisible: Bool = false, tier: SurfaceRadiusTier = .control) -> some View {
         modifier(
             FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { theme, color, width in
                 let shape = theme.radii.concentricShape(tier: tier)
                 return shape.stroke(color, lineWidth: width * 2).clipShape(shape)
-            }
-        )
+            })
     }
 
-    public func focusVisibleRing(
-        isFocused: Bool,
-        in shape: some InsettableShape,
-        alwaysVisible: Bool = false,
-    ) -> some View {
-        modifier(
-            FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { _, color, width in
-                shape.strokeBorder(color, lineWidth: width)
-            }
-        )
+    public func focusVisibleRing(isFocused: Bool, in shape: some InsettableShape, alwaysVisible: Bool = false) -> some View {
+        modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { _, color, width in shape.strokeBorder(color, lineWidth: width) })
     }
 }
 
@@ -143,21 +105,10 @@ private struct FocusModalityScopeModifier: ViewModifier {
     let explicitTracker: FocusModalityTracker?
     @State private var localTracker = FocusModalityTracker()
 
-    private var activeTracker: FocusModalityTracker {
-        explicitTracker ?? localTracker
-    }
+    private var activeTracker: FocusModalityTracker { explicitTracker ?? localTracker }
 
     func body(content: Content) -> some View {
-        content
-            .environment(\.focusModality, activeTracker.modality)
-            .onAppear {
-                activeTracker.start()
-            }
-            .onDisappear {
-                if explicitTracker == nil {
-                    localTracker.stop()
-                }
-            }
+        content.environment(\.focusModality, activeTracker.modality).onAppear { activeTracker.start() }.onDisappear { if explicitTracker == nil { localTracker.stop() } }
     }
 }
 
@@ -176,12 +127,6 @@ private struct FocusVisibleRingModifier<Outline: View>: ViewModifier {
         let isVisible = isEnabled && FocusModalityState(initial: modality).showsFocusRing(isFocused: isFocused, alwaysVisible: alwaysVisible)
         let color = appearsActive ? theme.colors.accent : theme.colors.muted
         let width: CGFloat = colorSchemeContrast == .increased ? 3 : 2
-        content.overlay {
-            if isVisible {
-                outline(theme, color, width)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
+        content.overlay { if isVisible { outline(theme, color, width).allowsHitTesting(false).accessibilityHidden(true) } }
     }
 }

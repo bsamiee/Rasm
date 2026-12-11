@@ -32,8 +32,8 @@ private enum OverlayCardVisibility: Equatable {
 
     var contentID: UUID? {
         switch self {
-            case .hidden: nil
-            case .entering(let id), .shown(let id): id
+        case .hidden: nil
+        case .entering(let id), .shown(let id): id
         }
     }
 }
@@ -61,10 +61,7 @@ public struct OverlayCanvasClip: Sendable {
     public static let maximumExtent: CGFloat = 65_536
 
     public static func clamp(_ size: CGSize) -> CGSize {
-        CGSize(
-            width: size.width.isFinite ? min(max(0, size.width), maximumExtent) : maximumExtent,
-            height: size.height.isFinite ? min(max(0, size.height), maximumExtent) : maximumExtent,
-        )
+        CGSize(width: size.width.isFinite ? min(max(0, size.width), maximumExtent) : maximumExtent, height: size.height.isFinite ? min(max(0, size.height), maximumExtent) : maximumExtent)
     }
 
     public static func clamp(_ value: CGFloat?) -> CGFloat {
@@ -75,8 +72,7 @@ public struct OverlayCanvasClip: Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-final class OverlayEntry: Identifiable {
+@MainActor final class OverlayEntry: Identifiable {
     nonisolated let id: UUID
     let lane: OverlayLane
     let band: OverlayBand
@@ -93,20 +89,9 @@ final class OverlayEntry: Identifiable {
     private let contentStorage: @MainActor () -> AnyView
 
     init<Content: View>(
-        id: UUID,
-        lane: OverlayLane,
-        band: OverlayBand,
-        backend: OverlayBackend,
-        layout: OverlayLayout,
-        transition: OverlayReplacementTransition,
-        interaction: OverlayInteraction,
-        gesture: OverlayGesture?,
-        allowsInteractiveDismissal: Bool,
-        requiresTwoStageEscape: Bool,
-        panelProfileOverride: PanelProfile?,
-        context: OverlayPresentationContext,
-        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?,
-        content: @escaping @MainActor () -> Content,
+        id: UUID, lane: OverlayLane, band: OverlayBand, backend: OverlayBackend, layout: OverlayLayout, transition: OverlayReplacementTransition, interaction: OverlayInteraction,
+        gesture: OverlayGesture?, allowsInteractiveDismissal: Bool, requiresTwoStageEscape: Bool, panelProfileOverride: PanelProfile?, context: OverlayPresentationContext,
+        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?, content: @escaping @MainActor () -> Content
     ) {
         self.id = id
         self.lane = lane
@@ -124,14 +109,10 @@ final class OverlayEntry: Identifiable {
         self.contentStorage = { AnyView(content()) }
     }
 
-    var renderedContent: some View {
-        contentStorage()
-    }
+    var renderedContent: some View { contentStorage() }
 }
 
-@MainActor
-@Observable
-private final class OverlayHostSession {
+@MainActor @Observable private final class OverlayHostSession {
     @ObservationIgnored private weak var controller: OverlayController?
     @ObservationIgnored private weak var mountedController: OverlayController?
     @ObservationIgnored private weak var window: NSWindow?
@@ -142,11 +123,7 @@ private final class OverlayHostSession {
     private(set) var mountID: UUID?
     private(set) var mode = OverlayWindowMode.inactive
 
-    isolated deinit {
-        if let mountID {
-            controller?.detach(mountID)
-        }
-    }
+    isolated deinit { if let mountID { controller?.detach(mountID) } }
 
     func bind(_ controller: OverlayController) {
         guard controller !== self.controller else { return }
@@ -158,8 +135,8 @@ private final class OverlayHostSession {
     func setAppeared(_ appeared: Bool) {
         self.appeared = appeared
         switch appeared {
-            case true: claim()
-            case false: release()
+        case true: claim()
+        case false: release()
         }
     }
 
@@ -170,10 +147,7 @@ private final class OverlayHostSession {
 
     func connectWindow(_ window: NSWindow?) {
         self.window = window
-        self.windowState =
-            window.map { target in
-                WindowObserver.existing(for: target)?.state ?? WindowState(window: target)
-            } ?? .detached
+        self.windowState = window.map { target in WindowObserver.existing(for: target)?.state ?? WindowState(window: target) } ?? .detached
         refreshActivity()
         claim()
     }
@@ -201,9 +175,7 @@ private final class OverlayHostSession {
         let previousController = controller
         let previousMount = mountID
         mountID = nil
-        if let previousMount {
-            previousController?.detach(previousMount)
-        }
+        if let previousMount { previousController?.detach(previousMount) }
     }
 
     private func refreshActivity() {
@@ -214,13 +186,10 @@ private final class OverlayHostSession {
         let nonactivating = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
         let activeApp = windowState.isActiveApplication
         let nextMode: OverlayWindowMode =
-            switch (
-                windowState.isKey && (nonactivating || activeApp),
-                !window.canBecomeKey && (nonactivating || (activeApp && scenePhase == .active)),
-            ) {
-                case (true, _): .withKeyboard
-                case (false, true): window.ignoresMouseEvents ? .displayOnly : .withoutKeyboard
-                case (false, false): .inactive
+            switch (windowState.isKey && (nonactivating || activeApp), !window.canBecomeKey && (nonactivating || (activeApp && scenePhase == .active))) {
+            case (true, _): .withKeyboard
+            case (false, true): window.ignoresMouseEvents ? .displayOnly : .withoutKeyboard
+            case (false, false): .inactive
             }
         setMode(nextMode)
     }
@@ -228,15 +197,11 @@ private final class OverlayHostSession {
     private func setMode(_ nextMode: OverlayWindowMode) {
         guard mode != nextMode else { return }
         mode = nextMode
-        if let mountID {
-            controller?.setActive(nextMode != .inactive, clickThrough: nextMode == .displayOnly, mountID: mountID)
-        }
+        if let mountID { controller?.setActive(nextMode != .inactive, clickThrough: nextMode == .displayOnly, mountID: mountID) }
     }
 }
 
-@MainActor
-@Observable
-private final class BoundItemSource<ID> {
+@MainActor @Observable private final class BoundItemSource<ID> {
     @ObservationIgnored private weak var controller: OverlayController?
     private var handle: OverlayHandle<Void>?
     private var waiterTask: Task<Void, Never>?
@@ -250,40 +215,25 @@ private final class BoundItemSource<ID> {
 
     func setAppeared(_ appeared: Bool) {
         isAppeared = appeared
-        if !appeared {
-            teardown()
-        }
+        if !appeared { teardown() }
     }
 
     func sync<Item: Sendable, Card: View>(
-        item: Item?,
-        key: ID?,
-        controller: OverlayController?,
-        descriptor: OverlayDescriptor<Void>,
-        clearBinding: @escaping @MainActor () -> Void,
-        @ContentBuilder build: @escaping @MainActor (Item) -> Card,
+        item: Item?, key: ID?, controller: OverlayController?, descriptor: OverlayDescriptor<Void>, clearBinding: @escaping @MainActor () -> Void,
+        @ContentBuilder build: @escaping @MainActor (Item) -> Card
     ) where ID: Equatable {
         guard isAppeared, let controller, let item, let key else {
             teardown()
             return
         }
-        if self.controller === controller, currentKey == key, let handle, handle.state.isLive || handle.state == .queued {
-            return
-        }
-        let previous =
-            self.controller === controller
-            ? handle.flatMap { active in active.state.isLive || active.state == .queued ? active : nil }
-            : nil
+        if self.controller === controller, currentKey == key, let handle, handle.state.isLive || handle.state == .queued { return }
+        let previous = self.controller === controller ? handle.flatMap { active in active.state.isLive || active.state == .queued ? active : nil } : nil
         waiterTask?.cancel()
         waiterTask = nil
-        if previous == nil {
-            handle?.dismiss()
-        }
+        if previous == nil { handle?.dismiss() }
         self.controller = controller
         currentKey = key
-        let nextHandle = controller.present(descriptor, replacing: previous) {
-            build(item)
-        }
+        let nextHandle = controller.present(descriptor, replacing: previous) { build(item) }
         handle = nextHandle
         waiterTask = Task { @MainActor [weak self] in
             do throws(CancellationError) {
@@ -291,12 +241,8 @@ private final class BoundItemSource<ID> {
                 guard !Task.isCancelled, let self, handle?.id == nextHandle.id else { return }
                 handle = nil
                 currentKey = nil
-                if case .ended(let reason) = outcome, reason != .replaced, reason != .ownerReleased {
-                    clearBinding()
-                }
-            } catch {
-                return
-            }
+                if case .ended(let reason) = outcome, reason != .replaced, reason != .ownerReleased { clearBinding() }
+            } catch { return }
         }
     }
 
@@ -310,17 +256,14 @@ private final class BoundItemSource<ID> {
     }
 }
 
-@MainActor
-private final class TooltipPanelSession {
+@MainActor private final class TooltipPanelSession {
     private var handle: OverlayHandle<Void>?
     private var panel: SurfacePanel<TooltipPanelCard>?
     private var watchdogTask: Task<Void, Never>?
     private weak var anchorView: NSView?
     private var anchorRect: CGRect = .zero
 
-    isolated deinit {
-        dismiss()
-    }
+    isolated deinit { dismiss() }
 
     func updateAnchor(view: NSView, rect: CGRect, edge: PanelAnchorEdge) {
         anchorView = view
@@ -333,32 +276,20 @@ private final class TooltipPanelSession {
         panel.updateFrame(at: .anchored(rect: rect, edge: edge))
     }
 
-    func setEngaged(
-        _ engaged: Bool,
-        controller: OverlayController?,
-        text: LocalizedStringResource,
-        shortcut: String?,
-        edge: PanelAnchorEdge,
-        theme: Theme,
-        clock: OverlayClock,
-    ) {
+    func setEngaged(_ engaged: Bool, controller: OverlayController?, text: LocalizedStringResource, shortcut: String?, edge: PanelAnchorEdge, theme: Theme, clock: OverlayClock) {
         guard engaged else {
             dismiss()
             return
         }
         if let anchorView, let window = unsafe anchorView.window {
             let liveRect = window.convertToScreen(anchorView.convert(anchorView.bounds, to: nil))
-            if !liveRect.isEmpty {
-                anchorRect = liveRect
-            }
+            if !liveRect.isEmpty { anchorRect = liveRect }
         }
         let card = TooltipPanelCard(text: text, shortcut: shortcut, theme: theme)
         let placement: PanelPlacement = anchorRect.isEmpty ? .cursor() : .anchored(rect: anchorRect, edge: edge)
         dismiss()
         if let controller {
-            handle = controller.present(
-                OverlayDescriptor(lane: .tooltip, backend: .panel(.tooltip, placement: placement), timeout: tooltipWatchdogDuration)
-            ) { card }
+            handle = controller.present(OverlayDescriptor(lane: .tooltip, backend: .panel(.tooltip, placement: placement), timeout: tooltipWatchdogDuration)) { card }
             return
         }
         let activePanel = panel ?? SurfacePanel(archetype: .tooltip) { card }
@@ -366,11 +297,7 @@ private final class TooltipPanelSession {
         activePanel.updateContent(card)
         activePanel.show(at: placement)
         watchdogTask = Task { @MainActor [weak self] in
-            do throws(CancellationError) {
-                try await clock.sleep(for: tooltipWatchdogDuration)
-            } catch {
-                return
-            }
+            do throws(CancellationError) { try await clock.sleep(for: tooltipWatchdogDuration) } catch { return }
             guard !Task.isCancelled else { return }
             self?.dismiss()
         }
@@ -391,52 +318,33 @@ extension EnvironmentValues {
 }
 
 extension View {
-    public func overlayHostScope() -> some View {
-        environment(\.overlayHostScopeActive, true)
-    }
+    public func overlayHostScope() -> some View { environment(\.overlayHostScopeActive, true) }
 
     public func overlay<Card: View>(
-        isPresented: Binding<Bool>,
-        in controller: OverlayController? = nil,
-        descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
-        @ContentBuilder content: @escaping @MainActor () -> Card,
+        isPresented: Binding<Bool>, in controller: OverlayController? = nil, descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
+        @ContentBuilder content: @escaping @MainActor () -> Card
     ) -> some View {
         modifier(
             OverlayBindingModifier(
-                item: isPresented.wrappedValue ? true : nil,
-                id: isPresented.wrappedValue ? true : nil,
-                controller: controller,
-                descriptor: descriptor,
-                clearBinding: { if isPresented.wrappedValue { isPresented.wrappedValue = false } },
-            ) { _ in content() }
-        )
+                item: isPresented.wrappedValue ? true : nil, id: isPresented.wrappedValue ? true : nil, controller: controller, descriptor: descriptor,
+                clearBinding: { if isPresented.wrappedValue { isPresented.wrappedValue = false } }
+            ) { _ in content() })
     }
 
     public func overlay<Item: Identifiable & Sendable, Card: View>(
-        item: Binding<Item?>,
-        in controller: OverlayController? = nil,
-        descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
-        @ContentBuilder content: @escaping @MainActor (Item) -> Card,
+        item: Binding<Item?>, in controller: OverlayController? = nil, descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
+        @ContentBuilder content: @escaping @MainActor (Item) -> Card
     ) -> some View {
         let selected = item.wrappedValue
         return modifier(
             OverlayBindingModifier(
-                item: selected,
-                id: selected?.id,
-                controller: controller,
-                descriptor: descriptor,
-                clearBinding: { if item.wrappedValue?.id == selected?.id { item.wrappedValue = nil } },
-                build: content,
-            )
-        )
+                item: selected, id: selected?.id, controller: controller, descriptor: descriptor, clearBinding: { if item.wrappedValue?.id == selected?.id { item.wrappedValue = nil } }, build: content
+            ))
     }
 
     public func overlay<Enum: Sendable, Case: Identifiable & Sendable, Card: View>(
-        item: Binding<Enum?>,
-        case casePath: CaseKeyPath<Enum, Case>,
-        in controller: OverlayController? = nil,
-        descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
-        @ContentBuilder content: @escaping @MainActor (Case) -> Card,
+        item: Binding<Enum?>, case casePath: CaseKeyPath<Enum, Case>, in controller: OverlayController? = nil, descriptor: OverlayDescriptor<Void> = OverlayDescriptor(lane: .sheet),
+        @ContentBuilder content: @escaping @MainActor (Case) -> Card
     ) -> some View {
         let path = AnyCasePath(casePath)
         return overlay(
@@ -444,44 +352,21 @@ extension View {
                 get: { item.wrappedValue.flatMap(path.extract(from:)) },
                 set: { value in
                     switch value {
-                        case let unwrapped?:
-                            item.wrappedValue = path.embed(unwrapped)
-                        case nil where item.wrappedValue.flatMap(path.extract(from:)) != nil:
-                            item.wrappedValue = nil
-                        case nil:
-                            break
+                    case let unwrapped?: item.wrappedValue = path.embed(unwrapped)
+                    case nil where item.wrappedValue.flatMap(path.extract(from:)) != nil: item.wrappedValue = nil
+                    case nil: break
                     }
-                },
-            ),
-            in: controller,
-            descriptor: descriptor,
-            content: content,
-        )
+                }), in: controller, descriptor: descriptor, content: content)
     }
 
     public func surfaceTooltip(
-        _ text: LocalizedStringResource,
-        shortcut: String? = nil,
-        placement: PanelAnchorEdge = .bottom,
-        dwell: HoverDwell = .asymmetric,
-        clock: OverlayClock = .continuous,
-    ) -> some View {
-        modifier(
-            SurfaceTooltipModifier(
-                text: text,
-                shortcut: shortcut,
-                placement: placement,
-                dwell: dwell,
-                clock: clock,
-            )
-        )
-    }
+        _ text: LocalizedStringResource, shortcut: String? = nil, placement: PanelAnchorEdge = .bottom, dwell: HoverDwell = .asymmetric, clock: OverlayClock = .continuous
+    ) -> some View { modifier(SurfaceTooltipModifier(text: text, shortcut: shortcut, placement: placement, dwell: dwell, clock: clock)) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@MainActor
-public struct OverlayCanvas<Content: View>: View {
+@MainActor public struct OverlayCanvas<Content: View>: View {
     @Environment(\.overlayHostScopeActive) private var hasParentScope
     private let controller: OverlayController?
     private let content: Content
@@ -493,13 +378,9 @@ public struct OverlayCanvas<Content: View>: View {
 
     public var body: some View {
         switch (controller, hasParentScope) {
-            case (let controller?, _):
-                MountedOverlayCanvas(controller: controller, content: content)
-                    .overlayHostScope()
-            case (nil, true):
-                content
-            case (nil, false):
-                OwnedOverlayCanvas(content: content)
+        case (let controller?, _): MountedOverlayCanvas(controller: controller, content: content).overlayHostScope()
+        case (nil, true): content
+        case (nil, false): OwnedOverlayCanvas(content: content)
         }
     }
 }
@@ -508,10 +389,7 @@ private struct OwnedOverlayCanvas<Content: View>: View {
     @State private var controller = OverlayController()
     let content: Content
 
-    var body: some View {
-        MountedOverlayCanvas(controller: controller, content: content)
-            .overlayHostScope()
-    }
+    var body: some View { MountedOverlayCanvas(controller: controller, content: content).overlayHostScope() }
 }
 
 private struct MountedOverlayCanvas<Content: View>: View {
@@ -529,58 +407,17 @@ private struct MountedOverlayCanvas<Content: View>: View {
         let modalID = mountID.flatMap { _ in controller.isWindowActive ? controller.modalEntryID : nil }
         let hasModal = modalID != nil
 
-        content
-            .disabled(hasModal && disablesContent)
-            .allowsHitTesting(!hasModal)
-            .accessibilityHidden(hasModal)
-            .overlay {
-                if let mountID {
-                    OverlayBandStack(
-                        controller: controller,
-                        mountID: mountID,
-                        modalID: modalID,
-                        focusMode: disablesContent ? session.mode : .inactive,
-                        focusStack: focusStack,
-                    )
-                    .id(mountID)
-                }
-            }
-            .environment(session.scopedController(controller))
-            .onWindowEvent(
-                onWindowChange: { window in
-                    session.connectWindow(window)
-                },
-                { _, windowState in
-                    session.updateWindowState(windowState)
-                },
-            )
-            .onExitCommand(perform: escapeAction(mountID: mountID))
-            .onChange(of: scenePhase, initial: true) { _, phase in
-                session.setScenePhase(phase)
-            }
-            .onChange(of: renderActivity, initial: true) { _, activity in
-                controller.setRenderActivity(activity)
-            }
-            .onChange(of: ObjectIdentifier(controller), initial: true) { _, _ in
-                session.bind(controller)
-            }
-            .onChange(of: hasModal, initial: true) { _, activeModal in
-                disablesContent = activeModal
-            }
-            .onAppear { session.setAppeared(true) }
-            .onChange(of: controller.mountID) { _, current in
-                if current == nil { session.claim() }
-            }
-            .onDisappear { session.setAppeared(false) }
+        content.disabled(hasModal && disablesContent).allowsHitTesting(!hasModal).accessibilityHidden(hasModal).overlay {
+            if let mountID { OverlayBandStack(controller: controller, mountID: mountID, modalID: modalID, focusMode: disablesContent ? session.mode : .inactive, focusStack: focusStack).id(mountID) }
+        }.environment(session.scopedController(controller)).onWindowEvent(onWindowChange: { window in session.connectWindow(window) }, { _, windowState in session.updateWindowState(windowState) })
+            .onExitCommand(perform: escapeAction(mountID: mountID)).onChange(of: scenePhase, initial: true) { _, phase in session.setScenePhase(phase) }.onChange(of: renderActivity, initial: true) {
+                _, activity in controller.setRenderActivity(activity)
+            }.onChange(of: ObjectIdentifier(controller), initial: true) { _, _ in session.bind(controller) }.onChange(of: hasModal, initial: true) { _, activeModal in disablesContent = activeModal }
+            .onAppear { session.setAppeared(true) }.onChange(of: controller.mountID) { _, current in if current == nil { session.claim() } }.onDisappear { session.setAppeared(false) }
     }
 
     private func escapeAction(mountID: UUID?) -> (() -> Void)? {
-        guard session.mode == .withKeyboard,
-            let mountID,
-            let topID = controller.topEntryID,
-            let entry = controller.entry(for: topID),
-            entry.allowsInteractiveDismissal
-        else { return nil }
+        guard session.mode == .withKeyboard, let mountID, let topID = controller.topEntryID, let entry = controller.entry(for: topID), entry.allowsInteractiveDismissal else { return nil }
         return {
             guard session.mode == .withKeyboard else { return }
             controller.handleEscape(mountID: mountID)
@@ -600,22 +437,9 @@ private struct OverlayBandStack: View {
         ZStack {
             ForEach(OverlayBand.allCases, id: \.self) { band in
                 switch band {
-                    case .backdrop:
-                        OverlayBackdropHandoff(
-                            controller: controller,
-                            mountID: mountID,
-                            owner: backdrop.owner,
-                            disablesAnimations: backdrop.disablesAnimations,
-                        )
-                    case .background, .floating, .modal, .popover, .toast, .hud, .tooltip, .notch:
-                        OverlayBandLayer(
-                            controller: controller,
-                            band: band,
-                            mountID: mountID,
-                            modalID: modalID,
-                            focusMode: focusMode,
-                            focusStack: focusStack,
-                        )
+                case .backdrop: OverlayBackdropHandoff(controller: controller, mountID: mountID, owner: backdrop.owner, disablesAnimations: backdrop.disablesAnimations)
+                case .background, .floating, .modal, .popover, .toast, .hud, .tooltip, .notch:
+                    OverlayBandLayer(controller: controller, band: band, mountID: mountID, modalID: modalID, focusMode: focusMode, focusStack: focusStack)
                 }
             }
         }
@@ -632,52 +456,37 @@ private struct OverlayBackdropHandoff: View {
     let disablesAnimations: Bool
 
     var body: some View {
-        let backdropConfig: (backdrop: OverlayBackdrop, dismissOnTap: Bool)? =
-            owner.flatMap { active in
-                switch active.interaction {
-                    case .modal(let backdrop, let dismissOnBackdrop): (backdrop, dismissOnBackdrop)
-                    case .nonmodal, .passive: nil
-                }
+        let backdropConfig: (backdrop: OverlayBackdrop, dismissOnTap: Bool)? = owner.flatMap { active in
+            switch active.interaction {
+            case .modal(let backdrop, let dismissOnBackdrop): (backdrop, dismissOnBackdrop)
+            case .nonmodal, .passive: nil
             }
+        }
         let resolvedAnimation =
             disablesAnimations
             ? nil
             : motionPolicy.resolve(
-                backdropConfig?.backdrop.animation.resolve(using: theme.motion),
-                fallback: backdropConfig?.backdrop.motionFallback ?? .fade,
-                reducedAnimation: theme.motion.reducedCrossfadeAnimation,
-            )
+                backdropConfig?.backdrop.animation.resolve(using: theme.motion), fallback: backdropConfig?.backdrop.motionFallback ?? .fade, reducedAnimation: theme.motion.reducedCrossfadeAnimation)
 
         ZStack {
             if let config = backdropConfig?.backdrop {
-                backdropFill(config)
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-                    .contentShape(.rect)
-                    .onTapGesture {
-                        guard backdropConfig?.dismissOnTap == true,
-                            let owner,
-                            controller.modalEntryID == owner.id
-                        else { return }
-                        controller.exit(owner, mountID: mountID, reason: .backdropTap)
-                    }
-                    .accessibilityHidden(true)
+                backdropFill(config).ignoresSafeArea().transition(.opacity).contentShape(.rect).onTapGesture {
+                    guard backdropConfig?.dismissOnTap == true, let owner, controller.modalEntryID == owner.id else { return }
+                    controller.exit(owner, mountID: mountID, reason: .backdropTap)
+                }.accessibilityHidden(true)
             }
-        }
-        .animation(resolvedAnimation, value: owner?.id)
-        .transaction(value: owner?.id) { transaction in
+        }.animation(resolvedAnimation, value: owner?.id).transaction(value: owner?.id) { transaction in
             guard disablesAnimations || motionPolicy == .disabled else { return }
             transaction.animation = nil
             transaction.disablesAnimations = true
         }
     }
 
-    @ContentBuilder
-    private func backdropFill(_ backdrop: OverlayBackdrop) -> some View {
+    @ContentBuilder private func backdropFill(_ backdrop: OverlayBackdrop) -> some View {
         let base = Rectangle().fill(theme.colors[backdrop.role].opacity(backdrop.elevation.spec.opacity))
         switch backdrop.material {
-            case let material?: base.surface(material.surfaceTier, in: Rectangle())
-            case nil: base
+        case let material?: base.surface(material.surfaceTier, in: Rectangle())
+        case nil: base
         }
     }
 }
@@ -700,15 +509,8 @@ private struct OverlayBandLayer: View {
                     OverlayGroupLayout(alignment: placement.alignment) {
                         ForEach(items, id: \.entry.id) { item in
                             OverlayCard(
-                                controller: controller,
-                                entry: item.entry,
-                                slotID: item.slotID,
-                                slotState: item.state,
-                                mountID: mountID,
-                                blocked: modalID != nil && modalID != item.entry.id,
-                                focusMode: item.entry.interaction.isModal ? focusMode : .inactive,
-                                focusStack: focusStack,
-                            )
+                                controller: controller, entry: item.entry, slotID: item.slotID, slotState: item.state, mountID: mountID, blocked: modalID != nil && modalID != item.entry.id,
+                                focusMode: item.entry.interaction.isModal ? focusMode : .inactive, focusStack: focusStack)
                         }
                     }
                 }
@@ -743,176 +545,103 @@ private struct OverlayCard: View {
         let exposed = controller.isWindowActive && appearedContent != nil && slotState.phase.isLive && slotState.isInstalled && !blocked
         let interactive = exposed && entry.interaction.acceptsInput
         let activation = controller.activationID
-        let focus =
-            interactive && isModal && focusMode != .inactive
-            ? activation.map { OverlayCardFocus(activation: $0, mode: focusMode) }
-            : nil
+        let focus = interactive && isModal && focusMode != .inactive ? activation.map { OverlayCardFocus(activation: $0, mode: focusMode) } : nil
         let completedEntrance: UUID? =
             switch (slotState.isInstalled, visibility) {
-                case (true, .shown(let id)) where appearedContent == id: id
-                default: nil
+            case (true, .shown(let id)) where appearedContent == id: id
+            default: nil
             }
         let phase: OverlayCardPhase =
             switch (slotState.phase, activation) {
-                case (.presenting, let activation?): .entering(activation: activation)
-                case (.presented, let activation?), (.awaitingCloseVeto, let activation?): .restoring(activation: activation)
-                case (.dismissing, _): .leaving
-                case (.queued, _), (.presenting, nil), (.presented, nil), (.awaitingCloseVeto, nil), (.finished, _): .waiting
+            case (.presenting, let activation?): .entering(activation: activation)
+            case (.presented, let activation?), (.awaitingCloseVeto, let activation?): .restoring(activation: activation)
+            case (.dismissing, _): .leaving
+            case (.queued, _), (.presenting, nil), (.presented, nil), (.awaitingCloseVeto, nil), (.finished, _): .waiting
             }
         let disablesAnimations =
             switch phase {
-                case .entering: false
-                case .leaving: slotState.exitDisablesAnimations
-                case .waiting, .restoring: true
+            case .entering: false
+            case .leaving: slotState.exitDisablesAnimations
+            case .waiting, .restoring: true
             }
         let animated = motionPolicy.permitsCrossfade && !disablesAnimations
         let transitionPolicy: MotionPolicy = animated ? motionPolicy : .disabled
 
         ZStack {
             if let contentID {
-                cardContent(isModal: isModal, interactive: interactive)
-                    .environment(\.overlayContext, entry.context)
-                    .environment(controller)
-                    .onAppear {
-                        guard visibility.contentID == contentID else { return }
-                        appearedID = contentID
-                        controller.install(entry, mountID: mountID)
-                    }
-                    .onDisappear {
-                        if appearedID == contentID { appearedID = nil }
-                    }
-                    .onHoverIntent { hovered = $0 }
-                    .onGeometryChange(for: CGSize.self) { proxy in
-                        OverlayCanvasClip.clamp(proxy.size)
-                    } action: { size in
-                        footprint = size
-                    }
-                    .id(contentID)
-                    .transition(entry.transition.policyTransition(policy: transitionPolicy))
+                cardContent(isModal: isModal, interactive: interactive).environment(\.overlayContext, entry.context).environment(controller).onAppear {
+                    guard visibility.contentID == contentID else { return }
+                    appearedID = contentID
+                    controller.install(entry, mountID: mountID)
+                }.onDisappear { if appearedID == contentID { appearedID = nil } }.onHoverIntent { hovered = $0 }.onGeometryChange(for: CGSize.self) { proxy in
+                    OverlayCanvasClip.clamp(proxy.size)
+                } action: { size in
+                    footprint = size
+                }.id(contentID).transition(entry.transition.policyTransition(policy: transitionPolicy))
             }
-        }
-        .frame(
-            minWidth: contentID == nil ? footprint?.width : nil,
-            maxWidth: entry.layout.maxWidth ?? OverlayCanvasClip.maximumExtent,
-            minHeight: contentID == nil ? footprint?.height : nil,
-            maxHeight: entry.layout.maxHeight ?? OverlayCanvasClip.maximumExtent,
-        )
-        .disabled(!interactive)
-        .allowsHitTesting(interactive)
-        .accessibilityHidden(!exposed)
-        .onChange(of: phase, initial: true) { _, nextPhase in
+        }.frame(
+            minWidth: contentID == nil ? footprint?.width : nil, maxWidth: entry.layout.maxWidth ?? OverlayCanvasClip.maximumExtent, minHeight: contentID == nil ? footprint?.height : nil,
+            maxHeight: entry.layout.maxHeight ?? OverlayCanvasClip.maximumExtent
+        ).disabled(!interactive).allowsHitTesting(interactive).accessibilityHidden(!exposed).onChange(of: phase, initial: true) { _, nextPhase in
             let animation = animated ? theme.motion.animation(for: .snappy, policy: motionPolicy) : nil
             var transaction = Transaction(animation: animation)
             transaction.disablesAnimations = disablesAnimations || motionPolicy == .disabled
             let nextVisibility: OverlayCardVisibility
             switch nextPhase {
-                case .waiting:
-                    guard !slotState.isInstalled, visibility != .hidden else { return }
-                    nextVisibility = .hidden
-                case .entering, .restoring:
-                    if let id = visibility.contentID {
-                        if appearedID == id { controller.install(entry, mountID: mountID) }
-                        return
-                    }
-                    guard controller.canInstall(entry, mountID: mountID) else { return }
-                    let id = UUID()
-                    switch nextPhase {
-                        case .entering:
-                            nextVisibility = .entering(id)
-                            transaction.addAnimationCompletion(criteria: .removed) {
-                                if visibility == .entering(id) { visibility = .shown(id) }
-                            }
-                        case .restoring, .waiting, .leaving:
-                            nextVisibility = .shown(id)
-                    }
-                case .leaving:
-                    nextVisibility = .hidden
-                    transaction.addAnimationCompletion(criteria: .removed) {
-                        controller.didRemove(entry, mountID: mountID)
-                    }
+            case .waiting:
+                guard !slotState.isInstalled, visibility != .hidden else { return }
+                nextVisibility = .hidden
+            case .entering, .restoring:
+                if let id = visibility.contentID {
+                    if appearedID == id { controller.install(entry, mountID: mountID) }
+                    return
+                }
+                guard controller.canInstall(entry, mountID: mountID) else { return }
+                let id = UUID()
+                switch nextPhase {
+                case .entering:
+                    nextVisibility = .entering(id)
+                    transaction.addAnimationCompletion(criteria: .removed) { if visibility == .entering(id) { visibility = .shown(id) } }
+                case .restoring, .waiting, .leaving: nextVisibility = .shown(id)
+                }
+            case .leaving:
+                nextVisibility = .hidden
+                transaction.addAnimationCompletion(criteria: .removed) { controller.didRemove(entry, mountID: mountID) }
             }
             withTransaction(transaction) { visibility = nextVisibility }
-        }
-        .onChange(of: completedEntrance) { _, id in
-            if let id, appearedID == id, visibility == .shown(id) {
-                controller.didPresent(entry, mountID: mountID)
-            }
-        }
-        .onChange(of: interactive && hovered ? activation : nil) { _, active in
-            controller.hover(active != nil, over: entry, mountID: mountID)
-        }
-        .onChange(of: focus) { previous, current in
-            guard let current,
-                slotState.isInstalled,
-                let appearedID,
-                visibility.contentID == appearedID,
-                controller.mountID == mountID,
-                controller.activationID == current.activation,
-                controller.isWindowActive,
-                controller.modalEntryID == entry.id,
-                slotState.phase.isLive
+        }.onChange(of: completedEntrance) { _, id in if let id, appearedID == id, visibility == .shown(id) { controller.didPresent(entry, mountID: mountID) } }.onChange(
+            of: interactive && hovered ? activation : nil
+        ) { _, active in controller.hover(active != nil, over: entry, mountID: mountID) }.onChange(of: focus) { previous, current in
+            guard let current, slotState.isInstalled, let appearedID, visibility.contentID == appearedID, controller.mountID == mountID, controller.activationID == current.activation,
+                controller.isWindowActive, controller.modalEntryID == entry.id, slotState.phase.isLive
             else {
                 keyboardFocus = false
                 accessibilityFocus = false
                 return
             }
-            if previous?.activation != current.activation {
-                accessibilityFocus = true
-            }
+            if previous?.activation != current.activation { accessibilityFocus = true }
             keyboardFocus = current.mode == .withKeyboard
-        }
-        .onChange(of: keyboardFocus) { wasFocused, isFocused in
-            if wasFocused, !isFocused, entry.context.isEscapeArmed {
-                entry.context.disarmEscape()
-            }
-        }
-        .layoutValue(key: OverlayCardPosition.self, value: OverlayCardPosition(id: entry.id, slot: slotID, isDeparting: phase == .leaving))
+        }.onChange(of: keyboardFocus) { wasFocused, isFocused in if wasFocused, !isFocused, entry.context.isEscapeArmed { entry.context.disarmEscape() } }.layoutValue(
+            key: OverlayCardPosition.self, value: OverlayCardPosition(id: entry.id, slot: slotID, isDeparting: phase == .leaving))
     }
 
-    @ContentBuilder
-    private func cardContent(isModal: Bool, interactive: Bool) -> some View {
-        entry.renderedContent
-            .overlay(alignment: .bottom) {
-                if entry.context.isEscapeArmed {
-                    Text("Press Escape again to dismiss", bundle: .module)
-                        .font(theme.typography.caption)
-                        .padding(.horizontal, theme.spacing.sm)
-                        .padding(.vertical, theme.spacing.xs)
-                        .surface(.panel, in: Capsule())
-                        .padding(.bottom, theme.spacing.sm)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
-                }
+    @ContentBuilder private func cardContent(isModal: Bool, interactive: Bool) -> some View {
+        entry.renderedContent.overlay(alignment: .bottom) {
+            if entry.context.isEscapeArmed {
+                Text("Press Escape again to dismiss", bundle: .module).font(theme.typography.caption).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(
+                    .panel, in: Capsule()
+                ).padding(.bottom, theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true).transition(.opacity)
             }
-            .modifier(
-                OverlayCardGestureModifier(gesture: entry.gesture, isEnabled: interactive && entry.allowsInteractiveDismissal) {
-                    controller.exit(entry, mountID: mountID, reason: .gesture)
-                }
-            )
-            .background {
-                if isModal {
-                    Color.clear
-                        .contentShape(.rect)
-                        .onTapGesture {}
-                        .accessibilityHidden(true)
-                }
-            }
-            .focusTrap(
-                isActive: isModal && interactive && focusMode == .withKeyboard,
-                restoresFocus: isModal,
-                restoreStack: focusStack,
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(isModal ? .isModal : [])
-            .accessibilityFocused($accessibilityFocus)
-            .focusable(isModal && interactive && focusMode == .withKeyboard)
-            .focused($keyboardFocus)
-            .accessibilityAction(.escape) {
+        }.modifier(OverlayCardGestureModifier(gesture: entry.gesture, isEnabled: interactive && entry.allowsInteractiveDismissal) { controller.exit(entry, mountID: mountID, reason: .gesture) })
+            .background { if isModal { Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true) } }.focusTrap(
+                isActive: isModal && interactive && focusMode == .withKeyboard, restoresFocus: isModal, restoreStack: focusStack
+            ).accessibilityElement(children: .contain).accessibilityAddTraits(isModal ? .isModal : []).accessibilityFocused($accessibilityFocus).focusable(
+                isModal && interactive && focusMode == .withKeyboard
+            ).focused($keyboardFocus).accessibilityAction(.escape) {
                 guard entry.interaction.acceptsInput, entry.allowsInteractiveDismissal else { return }
                 switch controller.topEntryID == entry.id {
-                    case true: controller.handleEscape(mountID: mountID)
-                    case false: controller.exit(entry, mountID: mountID, reason: .escape)
+                case true: controller.handleEscape(mountID: mountID)
+                case false: controller.exit(entry, mountID: mountID, reason: .escape)
                 }
             }
     }
@@ -928,44 +657,30 @@ private struct OverlayCardGestureModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         switch gesture {
-            case .dragDismiss(let drag):
-                content.pointerDrag(drag.configuration, isEnabled: isEnabled) { transition in
-                    guard transition.phase == .ended,
-                        let sample = transition.sample,
-                        drag.shouldDismiss(for: sample.translation)
-                    else { return }
-                    onDismiss()
+        case .dragDismiss(let drag):
+            content.pointerDrag(drag.configuration, isEnabled: isEnabled) { transition in
+                guard transition.phase == .ended, let sample = transition.sample, drag.shouldDismiss(for: sample.translation) else { return }
+                onDismiss()
+            }
+        case .wheelDismiss(let wheel):
+            content.onWheelScroll { event in
+                guard isEnabled, let sample = WheelSample(event, axis: wheel.axis), let result = wheel.evaluating(sample: sample, sequence: wheelSequence, accumulated: wheelAccumulated) else {
+                    return false
                 }
-            case .wheelDismiss(let wheel):
-                content
-                    .onWheelScroll { event in
-                        guard isEnabled,
-                            let sample = WheelSample(event, axis: wheel.axis),
-                            let result = wheel.evaluating(
-                                sample: sample,
-                                sequence: wheelSequence,
-                                accumulated: wheelAccumulated,
-                            )
-                        else { return false }
-                        wheelSequence = result.sequence
-                        wheelAccumulated = result.accumulated
-                        if result.shouldDismiss {
-                            onDismiss()
-                        }
-                        return result.consumed
-                    }
-                    .onChange(of: isEnabled) { _, enabled in
-                        if !enabled {
-                            wheelSequence = .idle
-                            wheelAccumulated = 0
-                        }
-                    }
-                    .onDisappear {
-                        wheelSequence = .idle
-                        wheelAccumulated = 0
-                    }
-            case nil:
-                content
+                wheelSequence = result.sequence
+                wheelAccumulated = result.accumulated
+                if result.shouldDismiss { onDismiss() }
+                return result.consumed
+            }.onChange(of: isEnabled) { _, enabled in
+                if !enabled {
+                    wheelSequence = .idle
+                    wheelAccumulated = 0
+                }
+            }.onDisappear {
+                wheelSequence = .idle
+                wheelAccumulated = 0
+            }
+        case nil: content
         }
     }
 }
@@ -1017,34 +732,23 @@ private struct OverlayGroupLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout [UUID: Placement]) -> CGSize {
-        CGSize(
-            width: OverlayCanvasClip.clamp(proposal.width),
-            height: OverlayCanvasClip.clamp(proposal.height),
-        )
+        CGSize(width: OverlayCanvasClip.clamp(proposal.width), height: OverlayCanvasClip.clamp(proposal.height))
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout [UUID: Placement]) {
-        let cards: [(view: LayoutSubview, position: OverlayCardPosition)] = subviews.compactMap { view in
-            view[OverlayCardPosition.self].map { position in (view, position) }
-        }
+        let cards: [(view: LayoutSubview, position: OverlayCardPosition)] = subviews.compactMap { view in view[OverlayCardPosition.self].map { position in (view, position) } }
         let active = cards.filter { card in !card.position.isDeparting || cache[card.position.id] == nil }
         let grouped = OrderedDictionary(grouping: active, by: \.position.slot).values
         let minimum = ProposedViewSize(width: bounds.width, height: 0)
         let maximum = ProposedViewSize(bounds.size)
         let rows = grouped.map { rowCards in
-            let spacing = rowCards.reduce(into: ViewSpacing.zero) { accumulated, card in
-                accumulated.formUnion(card.view.spacing)
-            }
-            guard grouped.count > 1 else {
-                return Row(cards: rowCards, spacing: spacing, flexibility: 0)
-            }
+            let spacing = rowCards.reduce(into: ViewSpacing.zero) { accumulated, card in accumulated.formUnion(card.view.spacing) }
+            guard grouped.count > 1 else { return Row(cards: rowCards, spacing: spacing, flexibility: 0) }
             let minHeight = rowCards.lazy.map { card in card.view.sizeThatFits(minimum).height }.max() ?? 0
             let maxHeight = rowCards.lazy.map { card in card.view.sizeThatFits(maximum).height }.max() ?? 0
             return Row(cards: rowCards, spacing: spacing, flexibility: maxHeight - minHeight)
         }
-        let gaps = zip(rows, rows.dropFirst()).map { pair in
-            pair.0.spacing.distance(to: pair.1.spacing, along: .vertical)
-        }
+        let gaps = zip(rows, rows.dropFirst()).map { pair in pair.0.spacing.distance(to: pair.1.spacing, along: .vertical) }
         let totalSpacing = gaps.reduce(CGFloat.zero, +)
         let measured = measure(rows, in: bounds.width, height: max(0, bounds.height - totalSpacing))
         cachePlacements(measured, gaps: gaps, in: bounds.size, cache: &cache)
@@ -1063,12 +767,8 @@ private struct OverlayGroupLayout: Layout {
         let guide = alignment.vertical
         for (offset, index) in indices.enumerated() {
             let proposal = ProposedViewSize(width: width, height: max(0, remaining) / CGFloat(rows.count - offset))
-            let cards: [(id: UUID, dimensions: ViewDimensions)] = rows[index].cards.map { card in
-                (card.position.id, card.view.dimensions(in: proposal))
-            }
-            let extents = cards.reduce(into: AlignmentExtents()) { extents, card in
-                extents.include(card.dimensions[guide], in: card.dimensions.height)
-            }
+            let cards: [(id: UUID, dimensions: ViewDimensions)] = rows[index].cards.map { card in (card.position.id, card.view.dimensions(in: proposal)) }
+            let extents = cards.reduce(into: AlignmentExtents()) { extents, card in extents.include(card.dimensions[guide], in: card.dimensions.height) }
             let row = MeasuredRow(cards: cards, proposal: proposal, above: extents.before, below: extents.after)
             measured[index] = row
             remaining -= row.height
@@ -1079,22 +779,20 @@ private struct OverlayGroupLayout: Layout {
     private func cachePlacements(_ rows: [MeasuredRow], gaps: [CGFloat], in size: CGSize, cache: inout [UUID: Placement]) {
         let horizontal = alignment.horizontal
         let vertical = alignment.vertical
-        let extents = rows.lazy.flatMap(\.cards).reduce(into: AlignmentExtents()) { accumulated, card in
-            accumulated.include(card.dimensions[horizontal], in: card.dimensions.width)
-        }
+        let extents = rows.lazy.flatMap(\.cards).reduce(into: AlignmentExtents()) { accumulated, card in accumulated.include(card.dimensions[horizontal], in: card.dimensions.width) }
         let rowHeights: CGFloat = rows.reduce(0) { total, row in total + row.height }
         let totalHeight: CGFloat = rowHeights + gaps.reduce(0) { total, gap in total + gap }
         let xFraction: CGFloat =
             switch horizontal {
-                case .leading: 0
-                case .trailing: 1
-                default: 0.5
+            case .leading: 0
+            case .trailing: 1
+            default: 0.5
             }
         let yFraction: CGFloat =
             switch vertical {
-                case .top: 0
-                case .bottom: 1
-                default: 0.5
+            case .top: 0
+            case .bottom: 1
+            default: 0.5
             }
         let alignedX = (size.width - extents.before - extents.after) * xFraction + extents.before
         var top = (size.height - totalHeight) * yFraction
@@ -1122,32 +820,13 @@ private struct OverlayBindingModifier<Item: Sendable, ID: Hashable, Card: View>:
     func body(content: Content) -> some View {
         let activeController = controller ?? scopedController
         let controllerKey = activeController.map(ObjectIdentifier.init)
-        content
-            .onAppear {
-                source.setAppeared(true)
-                sync(with: activeController)
-            }
-            .onChange(of: id) { _, _ in
-                sync(with: activeController)
-            }
-            .onChange(of: controllerKey) { _, _ in
-                sync(with: activeController)
-            }
-            .onDisappear {
-                source.setAppeared(false)
-            }
+        content.onAppear {
+            source.setAppeared(true)
+            sync(with: activeController)
+        }.onChange(of: id) { _, _ in sync(with: activeController) }.onChange(of: controllerKey) { _, _ in sync(with: activeController) }.onDisappear { source.setAppeared(false) }
     }
 
-    private func sync(with activeController: OverlayController?) {
-        source.sync(
-            item: item,
-            key: id,
-            controller: activeController,
-            descriptor: descriptor,
-            clearBinding: clearBinding,
-            build: build,
-        )
-    }
+    private func sync(with activeController: OverlayController?) { source.sync(item: item, key: id, controller: activeController, descriptor: descriptor, clearBinding: clearBinding, build: build) }
 }
 
 private struct TooltipPanelCard: View {
@@ -1157,30 +836,19 @@ private struct TooltipPanelCard: View {
 
     var body: some View {
         HStack(spacing: theme.spacing.sm) {
-            Text(text)
-                .font(theme.typography.callout)
+            Text(text).font(theme.typography.callout)
             if let shortcut, !shortcut.isEmpty {
-                Text(shortcut)
-                    .font(theme.typography.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, theme.spacing.sm)
-                    .padding(.vertical, theme.spacing.xxs)
-                    .surface(.selection(strength: .highlight), in: theme.radii.concentricShape(tier: .control))
+                Text(shortcut).font(theme.typography.caption.monospaced()).foregroundStyle(.secondary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xxs).surface(
+                    .selection(strength: .highlight), in: theme.radii.concentricShape(tier: .control))
             }
-        }
-        .padding(.horizontal, theme.spacing.md)
-        .padding(.vertical, theme.spacing.sm)
-        .surface(.panel, in: theme.radii.concentricShape(tier: .card))
-        .theme(theme)
+        }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).surface(.panel, in: theme.radii.concentricShape(tier: .card)).theme(theme)
     }
 }
 
 private struct TooltipAnchorProbe: NSViewRepresentable {
     let onFrameChange: @MainActor (NSView, CGRect) -> Void
 
-    func makeNSView(context _: Context) -> ProbeView {
-        ProbeView(onFrameChange: onFrameChange)
-    }
+    func makeNSView(context _: Context) -> ProbeView { ProbeView(onFrameChange: onFrameChange) }
 
     func updateNSView(_ view: ProbeView, context _: Context) {
         view.onFrameChange = onFrameChange
@@ -1197,10 +865,7 @@ private struct TooltipAnchorProbe: NSViewRepresentable {
             isHidden = true
         }
 
-        @available(*, unavailable)
-        required init?(coder _: NSCoder) {
-            nil
-        }
+        @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
         override func layout() {
             super.layout()
@@ -1237,35 +902,15 @@ private struct SurfaceTooltipModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let canShow = isEnabled && !renderActivity.isPaused
-        content
-            .background {
-                TooltipAnchorProbe { view, rect in
-                    session.updateAnchor(view: view, rect: rect, edge: placement)
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+        content.background { TooltipAnchorProbe { view, rect in session.updateAnchor(view: view, rect: rect, edge: placement) }.allowsHitTesting(false).accessibilityHidden(true) }.onHoverIntent(
+            dwell: dwell
+        ) { engaged in session.setEngaged(engaged && canShow, controller: controller, text: text, shortcut: shortcut, edge: placement, theme: theme, clock: clock) }.onWindowEvent(onWindowChange: {
+            _ in session.dismiss()
+        }) { event, _ in
+            switch event {
+            case .moved, .resized, .resignedKey, .willClose: session.dismiss()
+            default: break
             }
-            .onHoverIntent(dwell: dwell) { engaged in
-                session.setEngaged(
-                    engaged && canShow,
-                    controller: controller,
-                    text: text,
-                    shortcut: shortcut,
-                    edge: placement,
-                    theme: theme,
-                    clock: clock,
-                )
-            }
-            .onWindowEvent(onWindowChange: { _ in session.dismiss() }) { event, _ in
-                switch event {
-                    case .moved, .resized, .resignedKey, .willClose: session.dismiss()
-                    default: break
-                }
-            }
-            .onChange(of: controller.map(ObjectIdentifier.init)) { _, _ in session.dismiss() }
-            .onChange(of: canShow) { _, allowed in
-                if !allowed { session.dismiss() }
-            }
-            .onDisappear { session.dismiss() }
+        }.onChange(of: controller.map(ObjectIdentifier.init)) { _, _ in session.dismiss() }.onChange(of: canShow) { _, allowed in if !allowed { session.dismiss() } }.onDisappear { session.dismiss() }
     }
 }

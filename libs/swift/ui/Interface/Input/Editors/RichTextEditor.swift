@@ -15,12 +15,12 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
 
     private var traits: (symbolName: String, label: LocalizedStringResource, intent: InlinePresentationIntent?) {
         switch self {
-            case .bold: ("bold", LocalizedStringResource("Bold", bundle: .module), .stronglyEmphasized)
-            case .italic: ("italic", LocalizedStringResource("Italic", bundle: .module), .emphasized)
-            case .underline: ("underline", LocalizedStringResource("Underline", bundle: .module), nil)
-            case .strikethrough: ("strikethrough", LocalizedStringResource("Strikethrough", bundle: .module), nil)
-            case .inlineCode: ("chevron.left.forwardslash.chevron.right", LocalizedStringResource("Inline Code", bundle: .module), .code)
-            case .clearFormatting: ("eraser", LocalizedStringResource("Clear Formatting", bundle: .module), nil)
+        case .bold: ("bold", LocalizedStringResource("Bold", bundle: .module), .stronglyEmphasized)
+        case .italic: ("italic", LocalizedStringResource("Italic", bundle: .module), .emphasized)
+        case .underline: ("underline", LocalizedStringResource("Underline", bundle: .module), nil)
+        case .strikethrough: ("strikethrough", LocalizedStringResource("Strikethrough", bundle: .module), nil)
+        case .inlineCode: ("chevron.left.forwardslash.chevron.right", LocalizedStringResource("Inline Code", bundle: .module), .code)
+        case .clearFormatting: ("eraser", LocalizedStringResource("Clear Formatting", bundle: .module), nil)
         }
     }
 
@@ -34,13 +34,9 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
 public struct RichTextFormattingDefinition: AttributedTextFormattingDefinition, Sendable {
     private let font: Font
 
-    public init(font: Font = .body) {
-        self.font = font
-    }
+    public init(font: Font = .body) { self.font = font }
 
-    public var body: some AttributedTextFormattingDefinition<AttributeScopes.SwiftUIAttributes> {
-        RichTextFontConstraint(font: font)
-    }
+    public var body: some AttributedTextFormattingDefinition<AttributeScopes.SwiftUIAttributes> { RichTextFontConstraint(font: font) }
 }
 
 private struct RichTextFontConstraint: AttributedTextValueConstraint {
@@ -50,9 +46,7 @@ private struct RichTextFontConstraint: AttributedTextValueConstraint {
     let font: Font
 
     func constrain(_ container: inout Attributes) {
-        guard let intent = container.foundation.inlinePresentationIntent,
-            !intent.isDisjoint(with: [.stronglyEmphasized, .emphasized, .code])
-        else { return }
+        guard let intent = container.foundation.inlinePresentationIntent, !intent.isDisjoint(with: [.stronglyEmphasized, .emphasized, .code]) else { return }
         let base = intent.contains(.code) ? font.monospaced() : font
         let weight = intent.contains(.stronglyEmphasized) ? base.bold() : base
         container.font = intent.contains(.emphasized) ? weight.italic() : weight
@@ -62,53 +56,42 @@ private struct RichTextFontConstraint: AttributedTextValueConstraint {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum RichTextFormatting: Sendable {
-    public static func apply(
-        _ command: RichTextCommand,
-        to text: inout AttributedString,
-        selection: inout AttributedTextSelection,
-    ) {
+    public static func apply(_ command: RichTextCommand, to text: inout AttributedString, selection: inout AttributedTextSelection) {
         let enabled = !isActive(command, in: text, selection: selection)
         let intent = command.intent
         text.transformAttributes(in: &selection) { container in
             switch (command, intent) {
-                case (_, let intent?):
-                    let current = container.inlinePresentationIntent ?? []
-                    container.inlinePresentationIntent = enabled ? current.union(intent) : current.subtracting(intent)
-                    container.font = nil
-                case (.underline, nil):
-                    container.underlineStyle = enabled ? .single : nil
-                case (.strikethrough, nil):
-                    container.strikethroughStyle = enabled ? .single : nil
-                case (.clearFormatting, nil):
-                    container.inlinePresentationIntent = nil
-                    container.font = nil
-                    container.underlineStyle = nil
-                    container.strikethroughStyle = nil
-                    container.foregroundColor = nil
-                    container.backgroundColor = nil
-                case (.bold, nil), (.italic, nil), (.inlineCode, nil):
-                    break
+            case (_, let intent?):
+                let current = container.inlinePresentationIntent ?? []
+                container.inlinePresentationIntent = enabled ? current.union(intent) : current.subtracting(intent)
+                container.font = nil
+            case (.underline, nil): container.underlineStyle = enabled ? .single : nil
+            case (.strikethrough, nil): container.strikethroughStyle = enabled ? .single : nil
+            case (.clearFormatting, nil):
+                container.inlinePresentationIntent = nil
+                container.font = nil
+                container.underlineStyle = nil
+                container.strikethroughStyle = nil
+                container.foregroundColor = nil
+                container.backgroundColor = nil
+            case (.bold, nil), (.italic, nil), (.inlineCode, nil): break
             }
         }
     }
 
-    public static func isActive(
-        _ command: RichTextCommand,
-        in text: AttributedString,
-        selection: AttributedTextSelection,
-    ) -> Bool {
+    public static func isActive(_ command: RichTextCommand, in text: AttributedString, selection: AttributedTextSelection) -> Bool {
         let intent = command.intent
         let matches: (AttributeContainer) -> Bool = { attributes in
             switch (command, intent) {
-                case (_, let intent?): attributes.inlinePresentationIntent?.contains(intent) == true
-                case (.underline, nil): attributes.underlineStyle != nil
-                case (.strikethrough, nil): attributes.strikethroughStyle != nil
-                case (.clearFormatting, nil), (.bold, nil), (.italic, nil), (.inlineCode, nil): false
+            case (_, let intent?): attributes.inlinePresentationIntent?.contains(intent) == true
+            case (.underline, nil): attributes.underlineStyle != nil
+            case (.strikethrough, nil): attributes.strikethroughStyle != nil
+            case (.clearFormatting, nil), (.bold, nil), (.italic, nil), (.inlineCode, nil): false
             }
         }
         return switch selection.indices(in: text) {
-            case .ranges(let ranges) where !ranges.isEmpty: selection.attributes(in: text).allSatisfy(matches)
-            case .insertionPoint, .ranges: matches(selection.typingAttributes(in: text))
+        case .ranges(let ranges) where !ranges.isEmpty: selection.attributes(in: text).allSatisfy(matches)
+        case .insertionPoint, .ranges: matches(selection.typingAttributes(in: text))
         }
     }
 }
@@ -128,13 +111,7 @@ public struct RichTextEditor: View {
     @FocusState private var focusedCommand: RichTextCommand?
     @State private var localSelection = AttributedTextSelection()
 
-    public init(
-        _ title: LocalizedStringResource,
-        text: Binding<AttributedString>,
-        selection: Binding<AttributedTextSelection>? = nil,
-        showsFormattingBar: Bool = true,
-        minimumHeight: CGFloat = 140,
-    ) {
+    public init(_ title: LocalizedStringResource, text: Binding<AttributedString>, selection: Binding<AttributedTextSelection>? = nil, showsFormattingBar: Bool = true, minimumHeight: CGFloat = 140) {
         self.title = title
         _text = text
         externalSelection = selection
@@ -142,26 +119,15 @@ public struct RichTextEditor: View {
         self.minimumHeight = minimumHeight.isFinite ? max(64, minimumHeight) : 140
     }
 
-    private var activeSelection: Binding<AttributedTextSelection> {
-        externalSelection ?? $localSelection
-    }
+    private var activeSelection: Binding<AttributedTextSelection> { externalSelection ?? $localSelection }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            if showsFormattingBar {
-                formattingToolbar
-            }
+            if showsFormattingBar { formattingToolbar }
 
-            TextEditor(text: $text, selection: activeSelection)
-                .attributedTextFormattingDefinition(RichTextFormattingDefinition(font: theme.typography.body))
-                .font(theme.typography.body)
-                .scrollContentBackground(.hidden)
-                .focused($isFocused)
-                .frame(minHeight: minimumHeight)
-                .modifier(FieldChromeModifier(isFocused: isFocused))
-                .accessibilityLabel(Text(title))
-        }
-        .trackFocusModality()
+            TextEditor(text: $text, selection: activeSelection).attributedTextFormattingDefinition(RichTextFormattingDefinition(font: theme.typography.body)).font(theme.typography.body)
+                .scrollContentBackground(.hidden).focused($isFocused).frame(minHeight: minimumHeight).modifier(FieldChromeModifier(isFocused: isFocused)).accessibilityLabel(Text(title))
+        }.trackFocusModality()
     }
 
     private var formattingToolbar: some View {
@@ -174,23 +140,12 @@ public struct RichTextEditor: View {
                     RichTextFormatting.apply(command, to: &text, selection: &currentSelection)
                     activeSelection.wrappedValue = currentSelection
                 } label: {
-                    Image(systemName: command.symbolName)
-                        .font(theme.typography.callout)
-                        .foregroundStyle(active ? theme.colors.accent : theme.colors.primary)
-                        .frame(width: 26, height: 24)
-                        .surface(active ? .selection(strength: .selected) : .opaque(.canvas), in: barShape)
-                }
-                .buttonStyle(.plain)
-                .focused($focusedCommand, equals: command)
-                .focusEffectDisabled()
-                .focusVisibleRing(isFocused: focusedCommand == command, tier: .control)
-                .disabled(!isEnabled)
-                .accessibilityLabel(Text(command.label))
-                .accessibilityAddTraits(active ? .isSelected : [])
+                    Image(systemName: command.symbolName).font(theme.typography.callout).foregroundStyle(active ? theme.colors.accent : theme.colors.primary).frame(width: 26, height: 24).surface(
+                        active ? .selection(strength: .selected) : .opaque(.canvas), in: barShape)
+                }.buttonStyle(.plain).focused($focusedCommand, equals: command).focusEffectDisabled().focusVisibleRing(isFocused: focusedCommand == command, tier: .control).disabled(!isEnabled)
+                    .accessibilityLabel(Text(command.label)).accessibilityAddTraits(active ? .isSelected : [])
             }
             Spacer(minLength: 0)
-        }
-        .padding(theme.spacing.xxs)
-        .surface(.control(), in: barShape)
+        }.padding(theme.spacing.xxs).surface(.control(), in: barShape)
     }
 }

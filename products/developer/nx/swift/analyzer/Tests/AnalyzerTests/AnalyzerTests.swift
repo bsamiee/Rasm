@@ -75,9 +75,7 @@ private final class Workspace {
         """
     }
 
-    static func plist(_ entries: String = "") -> String {
-        #"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"# + entries + "</dict></plist>"
-    }
+    static func plist(_ entries: String = "") -> String { #"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"# + entries + "</dict></plist>" }
 
     func viewer(schemes: [Scheme] = [], inputs: [String] = [], projects: [String] = [], products: [String: [String]] = [:]) -> Container {
         Container(path: self["Viewer.xcodeproj"], schemes: schemes, configurations: ["Debug", "Release"], inputs: inputs, projects: projects, products: products, buildFiles: [self["Sources"]])
@@ -86,33 +84,22 @@ private final class Workspace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct AnalyzerSmokeTests {
-    @Test
-    func defaultProject_declaresSchemesConfigurationsAndBuiltFolders() throws {
+@Suite struct AnalyzerSmokeTests {
+    @Test func defaultProject_declaresSchemesConfigurationsAndBuiltFolders() throws {
         let workspace = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(), "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme": Workspace.scheme()])
-        let scheme = Scheme(
-            name: "Viewer",
-            containers: [workspace["Viewer.xcodeproj"]],
-            plans: [],
-            tests: false,
-            launch: "Debug",
-            archive: Archive(configuration: "Release", feed: nil),
-        )
+        let scheme = Scheme(name: "Viewer", containers: [workspace["Viewer.xcodeproj"]], plans: [], tests: false, launch: "Debug", archive: Archive(configuration: "Release", feed: nil))
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(schemes: [scheme])], failures: [:]))
     }
 
-    @Test
-    func baseConfigurations_areInputs() throws {
+    @Test func baseConfigurations_areInputs() throws {
         let configurations = #"{ "name": "Debug", "file": "Configs/Base.xcconfig" }, { "name": "Release", "file": "Configs/Base.xcconfig" }"#
         let workspace = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(configurations: configurations, files: [configs]), "Configs/Base.xcconfig": "SWIFT_VERSION = 6.0\n"])
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(inputs: [workspace["Configs/Base.xcconfig"]])], failures: [:]))
     }
 
-    @Test
-    func localPackages_areProjectsHoldingTheProductsTheirTargetsLink() throws {
+    @Test func localPackages_areProjectsHoldingTheProductsTheirTargetsLink() throws {
         let packages = #"[ { "kind": "local", "path": "Core" }, { "kind": "local", "path": "Unlinked" }, { "kind": "remote", "repository": "https://github.com/apple/swift-argument-parser" } ]"#
         let members =
             #"[ { "package": "Core", "product-name": "CoreKit", "build-phase": { "build-phase": "frameworks" } }, "#
@@ -121,79 +108,67 @@ struct AnalyzerSmokeTests {
         let products = [workspace["Core"]: ["CoreKit"], workspace["Unlinked"]: []]
 
         #expect(
-            report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(projects: [workspace["Core"], workspace["Unlinked"]], products: products)], failures: [:])
-        )
+            report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(projects: [workspace["Core"], workspace["Unlinked"]], products: products)], failures: [:]))
     }
 
-    @Test
-    func testPlans_makeTheSchemeTestAndMarkItsDefault() throws {
+    @Test func testPlans_makeTheSchemeTestAndMarkItsDefault() throws {
         let workspace = try Workspace([
             "Viewer.xcodeproj/project.xcproj": Workspace.project(), "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme": Workspace.scheme([plans]), "Viewer.xctestplan": "{}",
-            "Performance.xctestplan": "{}",
+            "Performance.xctestplan": "{}"
         ])
         let scheme = Scheme(
-            name: "Viewer",
-            containers: [workspace["Viewer.xcodeproj"]],
-            plans: [TestPlan(name: "Viewer", default: true), TestPlan(name: "Performance", default: false)],
-            tests: true,
-            launch: "Debug",
-            archive: Archive(configuration: "Release", feed: nil),
-        )
+            name: "Viewer", containers: [workspace["Viewer.xcodeproj"]], plans: [TestPlan(name: "Viewer", default: true), TestPlan(name: "Performance", default: false)], tests: true, launch: "Debug",
+            archive: Archive(configuration: "Release", feed: nil))
 
         let inputs = ["Performance.xctestplan", "Viewer.xctestplan"].map { file in workspace[file] }
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(schemes: [scheme], inputs: inputs)], failures: [:]))
     }
 
-    @Test
-    func locatedSettings_areInputsFromProjectAndIncludedConfigurations() throws {
+    @Test func locatedSettings_areInputsFromProjectAndIncludedConfigurations() throws {
         let configurations = #"{ "name": "Debug", "file": "Configs/Base.xcconfig" }, { "name": "Release", "file": "Configs/Base.xcconfig" }"#
         let workspace = try Workspace([
             "Viewer.xcodeproj/project.xcproj": Workspace.project(configurations: configurations, files: [configs], settings: #""INFOPLIST_FILE": "$(SRCROOT)/Info.plist""#),
             "Configs/Base.xcconfig": "#include \"Shared.xcconfig\"\n#include? \"Local.xcconfig\"\nCODE_SIGN_ENTITLEMENTS = $(TARGET_NAME).entitlements // signed\n",
-            "Configs/Shared.xcconfig": "SWIFT_VERSION = 6.0\n", "Info.plist": Workspace.plist(), "Viewer.entitlements": "",
+            "Configs/Shared.xcconfig": "SWIFT_VERSION = 6.0\n", "Info.plist": Workspace.plist(), "Viewer.entitlements": ""
         ])
         let inputs = ["Configs/Base.xcconfig", "Configs/Shared.xcconfig", "Info.plist", "Viewer.entitlements"].map { file in workspace[file] }
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(inputs: inputs)], failures: [:]))
     }
 
-    @Test
-    func conditionalSettingsOfConfigurationFiles_applyInTheirConfiguration() throws {
+    @Test func conditionalSettingsOfConfigurationFiles_applyInTheirConfiguration() throws {
         let configurations = #"{ "name": "Debug", "file": "Configs/Base.xcconfig" }, { "name": "Release", "file": "Configs/Base.xcconfig" }"#
         let workspace = try Workspace([
             "Viewer.xcodeproj/project.xcproj": Workspace.project(configurations: configurations, files: [configs]),
-            "Configs/Base.xcconfig": "CODE_SIGN_ENTITLEMENTS = Debug.entitlements\nCODE_SIGN_ENTITLEMENTS[config=Release] = Release.entitlements\n",
-            "Debug.entitlements": "", "Release.entitlements": "",
+            "Configs/Base.xcconfig": "CODE_SIGN_ENTITLEMENTS = Debug.entitlements\nCODE_SIGN_ENTITLEMENTS[config=Release] = Release.entitlements\n", "Debug.entitlements": "",
+            "Release.entitlements": ""
         ])
         let inputs = ["Configs/Base.xcconfig", "Debug.entitlements", "Release.entitlements"].map { file in workspace[file] }
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(inputs: inputs)], failures: [:]))
     }
 
-    @Test
-    func locatedSettings_resolveExpressionsThroughIncludes() throws {
+    @Test func locatedSettings_resolveExpressionsThroughIncludes() throws {
         let configurations = #"{ "name": "Debug", "file": "Configs/Base.xcconfig" }, { "name": "Release", "file": "Configs/Base.xcconfig" }"#
         let workspace = try Workspace([
             "Viewer.xcodeproj/project.xcproj": Workspace.project(configurations: configurations, files: [configs]),
-            "Configs/Base.xcconfig": "#include \"Shared.xcconfig\"\nCODE_SIGN_ENTITLEMENTS = $(SIGNING_FOLDER)/Viewer.entitlements\n",
-            "Configs/Shared.xcconfig": "SIGNING_FOLDER = Signing\n", "Signing/Viewer.entitlements": "",
+            "Configs/Base.xcconfig": "#include \"Shared.xcconfig\"\nCODE_SIGN_ENTITLEMENTS = $(SIGNING_FOLDER)/Viewer.entitlements\n", "Configs/Shared.xcconfig": "SIGNING_FOLDER = Signing\n",
+            "Signing/Viewer.entitlements": ""
         ])
         let inputs = ["Configs/Base.xcconfig", "Configs/Shared.xcconfig", "Signing/Viewer.entitlements"].map { file in workspace[file] }
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(inputs: inputs)], failures: [:]))
     }
 
-    @Test
-    func unresolvedLocatedSettings_areFailuresOfTheirContainer() throws {
+    @Test func unresolvedLocatedSettings_areFailuresOfTheirContainer() throws {
         let workspace = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: #""INFOPLIST_FILE": "$(PLATFORM_DIR)/Info.plist""#)])
         let failure = "\(workspace["Viewer.xcodeproj"]) missing target Viewer INFOPLIST_FILE resolves to nothing"
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [], failures: [workspace["Viewer.xcodeproj"]: failure]))
     }
 
-    @Test
-    func archiveConfiguration_decidesWhetherTheSchemeInstalls() throws {
+    @Test func archiveConfiguration_decidesWhetherTheSchemeInstalls() throws {
         let settings = #""SKIP_INSTALL[config=Release]": "YES""#
         let archiving = #"<ArchiveAction buildConfiguration="Debug" revealArchiveInOrganizer="YES"/>"#
         let skipped = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: settings), "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme": Workspace.scheme()])
@@ -203,8 +178,7 @@ struct AnalyzerSmokeTests {
         #expect(report([debug.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) == [Archive(configuration: "Debug", feed: nil)])
     }
 
-    @Test
-    func feedOfTheArchivedInfoPlist_resolvesLiteralAndBuildSettingExpressions() throws {
+    @Test func feedOfTheArchivedInfoPlist_resolvesLiteralAndBuildSettingExpressions() throws {
         let configurations = #"{ "name": "Debug", "file": "Configs/Base.xcconfig" }, { "name": "Release", "file": "Configs/Base.xcconfig" }"#
         let settings = #""INFOPLIST_FILE": "$(SRCROOT)/Info.plist""#
         let scheme = "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme"
@@ -213,66 +187,55 @@ struct AnalyzerSmokeTests {
         let xcconfig = "SPARKLE_FEED_URL = https:/$()/updates.example.com/$(PRODUCT_NAME)/appcast.xml\n"
         let fedLiteral = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: settings), scheme: Workspace.scheme(), "Info.plist": literal])
         let fedMacro = try Workspace([
-            "Viewer.xcodeproj/project.xcproj": Workspace.project(configurations: configurations, files: [configs], settings: settings),
-            "Configs/Base.xcconfig": xcconfig,
-            scheme: Workspace.scheme(),
-            "Info.plist": macro,
+            "Viewer.xcodeproj/project.xcproj": Workspace.project(configurations: configurations, files: [configs], settings: settings), "Configs/Base.xcconfig": xcconfig, scheme: Workspace.scheme(),
+            "Info.plist": macro
         ])
         let fedKey = try Workspace([
             "Viewer.xcodeproj/project.xcproj": Workspace.project(settings: #""INFOPLIST_FILE": "$(SRCROOT)/Info.plist", "INFOPLIST_KEY_SUFeedURL": "https://updates.example.com/Viewer/appcast.xml""#),
-            scheme: Workspace.scheme(),
-            "Info.plist": Workspace.plist(),
+            scheme: Workspace.scheme(), "Info.plist": Workspace.plist()
         ])
         let unfed = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: settings), scheme: Workspace.scheme(), "Info.plist": Workspace.plist()])
         let archives = [fedLiteral, fedMacro, fedKey, unfed].flatMap { workspace in report([workspace.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) }
 
         #expect(
             archives == [
-                Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml"),
-                Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml"),
-                Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml"),
-                Archive(configuration: "Release", feed: nil),
-            ]
-        )
+                Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml"), Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml"),
+                Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml"), Archive(configuration: "Release", feed: nil)
+            ])
     }
 
-    @Test
-    func undecodableInfoPlists_areFailuresOfTheirContainer() throws {
+    @Test func undecodableInfoPlists_areFailuresOfTheirContainer() throws {
         let workspace = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: #""INFOPLIST_FILE": "$(SRCROOT)/Info.plist""#), "Info.plist": "not a property list"])
         let failure = try #require(report([workspace.root.appending("Viewer.xcodeproj")]).failures[workspace["Viewer.xcodeproj"]])
 
         #expect(failure.hasPrefix("\(workspace["Info.plist"]) undecodable "))
     }
 
-    @Test
-    func workspaces_listTheirProjects() throws {
+    @Test func workspaces_listTheirProjects() throws {
         let workspace = try Workspace([
             "Viewer.xcodeproj/project.xcproj": Workspace.project(),
-            "Apps.xcworkspace/contents.xcworkspacedata": #"<?xml version="1.0" encoding="UTF-8"?><Workspace version="1.0"><FileRef location="group:Viewer.xcodeproj"/></Workspace>"#,
+            "Apps.xcworkspace/contents.xcworkspacedata": #"<?xml version="1.0" encoding="UTF-8"?><Workspace version="1.0"><FileRef location="group:Viewer.xcodeproj"/></Workspace>"#
         ])
         let listed = Container(path: workspace["Apps.xcworkspace"], schemes: [], configurations: [], inputs: [], projects: [workspace["Viewer.xcodeproj"]], products: [:], buildFiles: [])
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj"), workspace.root.appending("Apps.xcworkspace")]) == Report(containers: [workspace.viewer(), listed], failures: [:]))
     }
 
-    @Test
-    func missingReferences_areFailuresOfTheirContainer() throws {
+    @Test func missingReferences_areFailuresOfTheirContainer() throws {
         let workspace = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(configurations: #"{ "name": "Debug", "file": "Configs/Base.xcconfig" }, "Release""#, files: [configs])])
         let failure = "\(workspace["Viewer.xcodeproj"]) missing project baseConfigurationReference: \(workspace["Configs/Base.xcconfig"])"
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [], failures: [workspace["Viewer.xcodeproj"]: failure]))
     }
 
-    @Test
-    func undecodableProjects_areFailuresOfTheirContainer() throws {
+    @Test func undecodableProjects_areFailuresOfTheirContainer() throws {
         let workspace = try Workspace(["Viewer.xcodeproj/project.xcproj": "not json at all"])
         let failure = try #require(report([workspace.root.appending("Viewer.xcodeproj")]).failures[workspace["Viewer.xcodeproj"]])
 
         #expect(failure.hasPrefix("\(workspace["Viewer.xcodeproj"]) undecodable "))
     }
 
-    @Test
-    func version_writesMarketingVersionAndKeepsTheRest() throws {
+    @Test func version_writesMarketingVersionAndKeepsTheRest() throws {
         let written = try XCSchema.Project(jsonRepresentation: Data(Workspace.project().utf8)).jsonRepresentation()
         let next = try versioned(written, to: "2.0.0")
 
@@ -281,13 +244,9 @@ struct AnalyzerSmokeTests {
         #expect(try next.jsonRepresentation() == Data(try #require(String(bytes: written, encoding: .utf8)).replacing(#""MARKETING_VERSION": "0.1.0""#, with: #""MARKETING_VERSION": "2.0.0""#).utf8))
     }
 
-    @Test
-    func version_refusesAProjectXcodeWouldRewrite() {
+    @Test func version_refusesAProjectXcodeWouldRewrite() {
         #expect(throws: AnalyzerError(subject: "standard input", reason: .rewritten)) { try versioned(Data(Workspace.project().utf8), to: "2.0.0") }
     }
 
-    @Test
-    func version_readsAProjectXcodeWouldRewrite() throws {
-        #expect(try versioned(Data(Workspace.project().utf8), to: nil).buildSettings[marketingSetting]?.text == "0.1.0")
-    }
+    @Test func version_readsAProjectXcodeWouldRewrite() throws { #expect(try versioned(Data(Workspace.project().utf8), to: nil).buildSettings[marketingSetting]?.text == "0.1.0") }
 }

@@ -26,11 +26,8 @@ public enum JSONValue: Codable, Hashable, Sendable {
         }
         let container = try decoder.singleValueContainer()
         self =
-            if container.decodeNil() {
-                .null
-            } else {
-                try container.decodeIfMatching(Bool.self).map(Self.bool) ?? Self.decodeNumber(from: container)
-                    ?? container.decodeIfMatching(String.self).map(Self.string)
+            if container.decodeNil() { .null } else {
+                try container.decodeIfMatching(Bool.self).map(Self.bool) ?? Self.decodeNumber(from: container) ?? container.decodeIfMatching(String.self).map(Self.string)
                     ?? container.decodeIfMatching([Self].self).map(Self.array) ?? .object(container.decode([String: Self].self))
             }
     }
@@ -38,30 +35,24 @@ public enum JSONValue: Codable, Hashable, Sendable {
     private static func decodeNumber(from container: some SingleValueDecodingContainer) throws -> Self? {
         guard let number = try container.decodeIfMatching(Double.self) else { return nil }
         func decodeExact<Value: Decodable>(_ type: Value.Type) throws -> Value? {
-            do {
-                return try container.decode(type)
-            } catch DecodingError.dataCorrupted, DecodingError.typeMismatch {
-                return nil
-            } catch  where (error as NSError).domain == "Foundation.JSONError" {
+            do { return try container.decode(type) } catch DecodingError.dataCorrupted, DecodingError.typeMismatch { return nil } catch  where (error as NSError).domain == "Foundation.JSONError" {
                 return nil
             }
         }
-        return try decodeExact(Int64.self).map(Self.integer)
-            ?? decodeExact(UInt64.self).map(Self.unsignedInteger)
-            ?? .number(number)
+        return try decodeExact(Int64.self).map(Self.integer) ?? decodeExact(UInt64.self).map(Self.unsignedInteger) ?? .number(number)
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
         switch self {
-            case .null: try container.encodeNil()
-            case .bool(let flag): try container.encode(flag)
-            case .integer(let integer): try container.encode(integer)
-            case .unsignedInteger(let integer): try container.encode(integer)
-            case .number(let number): try container.encode(number)
-            case .string(let text): try container.encode(text)
-            case .array(let elements): try container.encode(elements)
-            case .object(let fields): try container.encode(fields)
+        case .null: try container.encodeNil()
+        case .bool(let flag): try container.encode(flag)
+        case .integer(let integer): try container.encode(integer)
+        case .unsignedInteger(let integer): try container.encode(integer)
+        case .number(let number): try container.encode(number)
+        case .string(let text): try container.encode(text)
+        case .array(let elements): try container.encode(elements)
+        case .object(let fields): try container.encode(fields)
         }
     }
 }

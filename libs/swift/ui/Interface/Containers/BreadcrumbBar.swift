@@ -11,12 +11,7 @@ public struct BreadcrumbItem<ID: Hashable & Sendable>: Identifiable, Equatable, 
     public let systemImage: String?
     public let siblings: [BreadcrumbOption<ID>]
 
-    public init(
-        id: ID,
-        title: String,
-        systemImage: String? = nil,
-        siblings: [BreadcrumbOption<ID>] = [],
-    ) {
+    public init(id: ID, title: String, systemImage: String? = nil, siblings: [BreadcrumbOption<ID>] = []) {
         self.id = id
         self.title = title
         self.systemImage = systemImage
@@ -44,10 +39,7 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
 
     @Environment(\.theme) private var theme
 
-    public init(
-        _ items: [BreadcrumbItem<ID>],
-        onSelect: @escaping @MainActor (ID) -> Void,
-    ) {
+    public init(_ items: [BreadcrumbItem<ID>], onSelect: @escaping @MainActor (ID) -> Void) {
         self.items = items
         self.onSelect = onSelect
     }
@@ -55,71 +47,40 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
     public var body: some View {
         let lastID = items.last?.id
 
-        BreadcrumbCompressionLayout(spacing: theme.spacing.xs) {
-            ForEach(items) { item in
-                crumbView(item, isCurrent: item.id == lastID)
-            }
-        }
-        .accessibilityElement(children: .contain)
+        BreadcrumbCompressionLayout(spacing: theme.spacing.xs) { ForEach(items) { item in crumbView(item, isCurrent: item.id == lastID) } }.accessibilityElement(children: .contain)
     }
 
     private func crumbView(_ item: BreadcrumbItem<ID>, isCurrent: Bool) -> some View {
-        let siblings =
-            item.siblings.contains { sibling in sibling.id == item.id }
-            ? item.siblings
-            : [BreadcrumbOption(id: item.id, title: item.title, systemImage: item.systemImage)] + item.siblings
+        let siblings = item.siblings.contains { sibling in sibling.id == item.id } ? item.siblings : [BreadcrumbOption(id: item.id, title: item.title, systemImage: item.systemImage)] + item.siblings
 
         return HStack(spacing: theme.spacing.xs) {
             if siblings.count > 1 {
                 Menu {
                     Picker(selection: Binding(get: { item.id }, set: onSelect)) {
-                        ForEach(siblings) { option in
-                            Group {
-                                if let symbol = option.systemImage {
-                                    Label(option.title, systemImage: symbol)
-                                } else {
-                                    Text(option.title)
-                                }
-                            }
-                            .tag(option.id)
-                        }
+                        ForEach(siblings) { option in Group { if let symbol = option.systemImage { Label(option.title, systemImage: symbol) } else { Text(option.title) } }.tag(option.id) }
                     } label: {
                         Text(item.title)
                     }
                 } label: {
                     crumbLabel(item)
-                }
-                .menuStyle(.borderlessButton)
+                }.menuStyle(.borderlessButton)
             } else {
                 Button {
                     onSelect(item.id)
                 } label: {
                     crumbLabel(item)
-                }
-                .buttonStyle(.plain)
+                }.buttonStyle(.plain)
             }
 
-            if !isCurrent {
-                Image(systemName: "chevron.forward")
-                    .font(theme.typography.caption2)
-                    .foregroundStyle(theme.colors.muted)
-                    .accessibilityHidden(true)
-            }
-        }
-        .font(isCurrent ? theme.typography.headline : theme.typography.callout)
-        .foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary)
-        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            if !isCurrent { Image(systemName: "chevron.forward").font(theme.typography.caption2).foregroundStyle(theme.colors.muted).accessibilityHidden(true) }
+        }.font(isCurrent ? theme.typography.headline : theme.typography.callout).foregroundStyle(isCurrent ? theme.colors.primary : theme.colors.secondary).accessibilityAddTraits(
+            isCurrent ? .isSelected : [])
     }
 
     private func crumbLabel(_ item: BreadcrumbItem<ID>) -> some View {
         HStack(spacing: theme.spacing.xxs) {
-            if let systemImage = item.systemImage {
-                Image(systemName: systemImage)
-                    .accessibilityHidden(true)
-            }
-            Text(item.title)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if let systemImage = item.systemImage { Image(systemName: systemImage).accessibilityHidden(true) }
+            Text(item.title).lineLimit(1).truncationMode(.middle)
         }
     }
 }
@@ -127,9 +88,7 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
 private struct BreadcrumbCompressionLayout: Layout {
     let spacing: CGFloat
 
-    func makeCache(subviews: Subviews) -> [CGSize] {
-        subviews.map { subview in subview.sizeThatFits(.unspecified) }
-    }
+    func makeCache(subviews: Subviews) -> [CGSize] { subviews.map { subview in subview.sizeThatFits(.unspecified) } }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache: inout [CGSize]) -> CGSize {
         let (widths, gap) = allocation(availableWidth: proposal.width, idealWidths: cache.map(\.width))
@@ -142,11 +101,7 @@ private struct BreadcrumbCompressionLayout: Layout {
         let (widths, gap) = allocation(availableWidth: bounds.width, idealWidths: cache.map(\.width))
         let xPositions = widths.reductions(bounds.minX) { x, width in x + width + gap }
         for ((subview, width), x) in zip(zip(subviews, widths), xPositions) {
-            subview.place(
-                at: CGPoint(x: x, y: bounds.midY),
-                anchor: .leading,
-                proposal: ProposedViewSize(width: width, height: bounds.height),
-            )
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height))
         }
     }
 
@@ -167,12 +122,8 @@ private struct BreadcrumbCompressionLayout: Layout {
         }
         let compressedTotal = compressed.reduce(0, +)
         let widths =
-            if compressedTotal > budget {
-                compressed.map { $0 * budget / compressedTotal }
-            } else {
-                zip(compressed, idealWidths).map { width, ideal in
-                    width + (ideal - width) * (budget - compressedTotal) / (idealTotal - compressedTotal)
-                }
+            if compressedTotal > budget { compressed.map { $0 * budget / compressedTotal } } else {
+                zip(compressed, idealWidths).map { width, ideal in width + (ideal - width) * (budget - compressedTotal) / (idealTotal - compressedTotal) }
             }
         return (widths, gap)
     }

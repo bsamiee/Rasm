@@ -8,8 +8,7 @@ public import SwiftUI
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActor PaperMarkupViewController.Delegate {
+@MainActor private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActor PaperMarkupViewController.Delegate {
     // --- [HOSTING]
 
     @MainActor private struct Session {
@@ -28,10 +27,7 @@ private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActo
 
     override var undoManager: UndoManager? { editingEnabled ? session?.undo : super.undoManager }
 
-    init(
-        maximumLinearExposure: CGFloat?,
-        configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?,
-    ) {
+    init(maximumLinearExposure: CGFloat?, configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?) {
         var features = FeatureSet.latest
         let derivedExposure = maximumLinearExposure ?? NSScreen.main?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0
         features.colorMaximumLinearExposure = max(1.0, derivedExposure.isFinite ? derivedExposure : 1.0)
@@ -40,10 +36,7 @@ private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActo
         super.init(nibName: nil, bundle: nil)
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        nil
-    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
     override func loadView() {
         layout.orientation = .vertical
@@ -55,12 +48,7 @@ private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActo
         layout.addArrangedSubview(toolbar.view)
     }
 
-    func update(
-        field: EditableField<ID, PaperMarkup>,
-        current: PaperMarkup,
-        isEnabled: Bool,
-        configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?,
-    ) {
+    func update(field: EditableField<ID, PaperMarkup>, current: PaperMarkup, isEnabled: Bool, configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?) {
         loadViewIfNeeded()
         self.field = field
         editingEnabled = isEnabled
@@ -95,12 +83,7 @@ private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActo
 
     private func replace(with markup: PaperMarkup?) {
         let previous = session
-        let selection: Set<MarkupOrderedSet.ElementID> =
-            if let previous, previous.accepted.id == markup?.id {
-                previous.paper.selection
-            } else {
-                []
-            }
+        let selection: Set<MarkupOrderedSet.ElementID> = if let previous, previous.accepted.id == markup?.id { previous.paper.selection } else { [] }
         session = nil
         toolbar.delegate = nil
         if let previous {
@@ -121,9 +104,7 @@ private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActo
         let canvas = paper.view
         layout.addArrangedSubview(canvas)
         canvas.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
-        if !selection.isEmpty, let elements = paper.markup?.subelements {
-            paper.selection = selection.filter { id in elements[id] != nil }
-        }
+        if !selection.isEmpty, let elements = paper.markup?.subelements { paper.selection = selection.filter { id in elements[id] != nil } }
         toolbar.delegate = editingEnabled ? paper : nil
         paper.delegate = self
     }
@@ -138,9 +119,7 @@ private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActo
         committing = true
         defer { committing = false }
         let applied: PaperMarkup? =
-            if editingEnabled, paper.isEditable, let edited, edited.id == session.accepted.id, Self.matches(field.value, session.accepted) {
-                field.commit(edited, replacing: session.accepted)
-            } else {
+            if editingEnabled, paper.isEditable, let edited, edited.id == session.accepted.id, Self.matches(field.value, session.accepted) { field.commit(edited, replacing: session.accepted) } else {
                 nil
             }
         guard self.session?.paper === paper else { return }
@@ -157,9 +136,7 @@ private final class PaperMarkupEditor<ID: Hashable>: NSViewController, @MainActo
         }
     }
 
-    private static func matches(_ candidate: PaperMarkup?, _ expected: PaperMarkup) -> Bool {
-        candidate?.id == expected.id && candidate == expected
-    }
+    private static func matches(_ candidate: PaperMarkup?, _ expected: PaperMarkup) -> Bool { candidate?.id == expected.id && candidate == expected }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -169,11 +146,7 @@ public struct PaperMarkupCanvas<ID: Hashable>: View {
     private let maximumLinearExposure: CGFloat?
     private let configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)?
 
-    public init(
-        markup: EditableField<ID, PaperMarkup>,
-        maximumLinearExposure: CGFloat? = nil,
-        configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)? = nil,
-    ) {
+    public init(markup: EditableField<ID, PaperMarkup>, maximumLinearExposure: CGFloat? = nil, configureScroll: (@MainActor (PaperMarkupViewController.ScrollConfiguration) -> Void)? = nil) {
         self.markup = markup
         self.maximumLinearExposure = maximumLinearExposure.map { value in max(1.0, value.isFinite ? value : 1.0) }
         self.configureScroll = configureScroll
@@ -181,14 +154,7 @@ public struct PaperMarkupCanvas<ID: Hashable>: View {
 
     public var body: some View {
         if let current = markup.value {
-            PaperMarkupSurface(
-                markup: markup,
-                current: current,
-                maximumLinearExposure: maximumLinearExposure,
-                configureScroll: configureScroll,
-            )
-            .id(markup.id)
-            .id(current.id)
+            PaperMarkupSurface(markup: markup, current: current, maximumLinearExposure: maximumLinearExposure, configureScroll: configureScroll).id(markup.id).id(current.id)
         }
     }
 }
@@ -206,15 +172,8 @@ private struct PaperMarkupSurface<ID: Hashable>: NSViewControllerRepresentable {
     }
 
     func updateNSViewController(_ controller: PaperMarkupEditor<ID>, context: Context) {
-        controller.update(
-            field: markup,
-            current: current,
-            isEnabled: context.environment.isEnabled,
-            configureScroll: configureScroll,
-        )
+        controller.update(field: markup, current: current, isEnabled: context.environment.isEnabled, configureScroll: configureScroll)
     }
 
-    static func dismantleNSViewController(_ controller: PaperMarkupEditor<ID>, coordinator _: Void) {
-        controller.detach()
-    }
+    static func dismantleNSViewController(_ controller: PaperMarkupEditor<ID>, coordinator _: Void) { controller.detach() }
 }

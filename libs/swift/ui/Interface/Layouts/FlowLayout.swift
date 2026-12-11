@@ -37,11 +37,8 @@ public struct FlowLayout: Layout, Equatable {
     }
 
     public init(
-        horizontalAlignment: HorizontalAlignment = .leading,
-        verticalAlignment: VerticalAlignment = .center,
-        spacing: CGFloat? = nil,
-        lineSpacing: CGFloat? = nil,
-        lineBreaking: FlowLineBreaking = .greedy,
+        horizontalAlignment: HorizontalAlignment = .leading, verticalAlignment: VerticalAlignment = .center, spacing: CGFloat? = nil, lineSpacing: CGFloat? = nil,
+        lineBreaking: FlowLineBreaking = .greedy
     ) {
         self.horizontalAlignment = horizontalAlignment
         self.verticalAlignment = verticalAlignment
@@ -52,48 +49,30 @@ public struct FlowLayout: Layout, Equatable {
 
     // --- [LAYOUT]
 
-    public func makeCache(subviews: Subviews) -> CacheData {
-        measureCache(subviews: subviews)
-    }
+    public func makeCache(subviews: Subviews) -> CacheData { measureCache(subviews: subviews) }
 
-    public func updateCache(_ cache: inout CacheData, subviews: Subviews) {
-        cache = measureCache(subviews: subviews)
-    }
+    public func updateCache(_ cache: inout CacheData, subviews: Subviews) { cache = measureCache(subviews: subviews) }
 
-    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize {
-        arrange(width: proposal.width, subviews: subviews, cache: &cache).size
-    }
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { arrange(width: proposal.width, subviews: subviews, cache: &cache).size }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
         let result = arrange(width: proposal.width ?? bounds.width, subviews: subviews, cache: &cache)
         let slack = max(0, bounds.width - result.size.width)
         let offset: CGFloat =
             switch horizontalAlignment {
-                case .center: slack * 0.5
-                case .trailing: slack
-                default: 0
+            case .center: slack * 0.5
+            case .trailing: slack
+            default: 0
             }
         for (subview, frame) in zip(subviews, result.placements) {
             let origin = CGPoint(x: bounds.minX + frame.minX + offset, y: bounds.minY + frame.minY)
-            subview.place(
-                at: origin,
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: frame.width, height: frame.height),
-            )
+            subview.place(at: origin, anchor: .topLeading, proposal: ProposedViewSize(width: frame.width, height: frame.height))
         }
     }
 
-    public func explicitAlignment(
-        of guide: VerticalAlignment,
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout CacheData,
-    ) -> CGFloat? {
+    public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGFloat? {
         let placements = arrange(width: proposal.width ?? bounds.width, subviews: subviews, cache: &cache).placements
-        let alignments = zip(subviews, placements).map { subview, frame in
-            subview.dimensions(in: ProposedViewSize(frame.size))[explicit: guide].map { frame.minY + $0 }
-        }
+        let alignments = zip(subviews, placements).map { subview, frame in subview.dimensions(in: ProposedViewSize(frame.size))[explicit: guide].map { frame.minY + $0 } }
         return guide.combineExplicit(alignments)
     }
 
@@ -104,29 +83,15 @@ public struct FlowLayout: Layout, Equatable {
             let dimensions = subview.dimensions(in: .unspecified)
             return (CGSize(width: dimensions.width, height: dimensions.height), dimensions[verticalAlignment])
         }
-        let horizontalSpacings = subviews.adjacentPairs().map { first, second in
-            max(0, spacing ?? first.spacing.distance(to: second.spacing, along: .horizontal))
-        }
-        return CacheData(
-            layout: self,
-            items: items,
-            horizontalSpacings: horizontalSpacings,
-        )
+        let horizontalSpacings = subviews.adjacentPairs().map { first, second in max(0, spacing ?? first.spacing.distance(to: second.spacing, along: .horizontal)) }
+        return CacheData(layout: self, items: items, horizontalSpacings: horizontalSpacings)
     }
 
-    private func arrange(
-        width: CGFloat?,
-        subviews: Subviews,
-        cache: inout CacheData,
-    ) -> (size: CGSize, placements: [CGRect]) {
+    private func arrange(width: CGFloat?, subviews: Subviews, cache: inout CacheData) -> (size: CGSize, placements: [CGRect]) {
         guard !subviews.isEmpty else { return (.zero, []) }
         let maxWidth = width.map { width in width.isFinite ? max(0, width) : .infinity } ?? .infinity
-        if cache.layout != self || cache.items.count != subviews.count {
-            cache = measureCache(subviews: subviews)
-        }
-        if cache.lastWidth == maxWidth, cache.placements.count == subviews.count {
-            return (cache.measuredSize, cache.placements)
-        }
+        if cache.layout != self || cache.items.count != subviews.count { cache = measureCache(subviews: subviews) }
+        if cache.lastWidth == maxWidth, cache.placements.count == subviews.count { return (cache.measuredSize, cache.placements) }
 
         let items = subviews.enumerated().map { index, subview -> (size: CGSize, alignment: CGFloat) in
             let cached = cache.items[index]
@@ -137,10 +102,8 @@ public struct FlowLayout: Layout, Equatable {
         let itemSizes = items.map(\.size)
         let ranges =
             switch (lineBreaking, maxWidth.isFinite) {
-                case (.balanced, true):
-                    balancedLineRanges(sizes: itemSizes, gaps: cache.horizontalSpacings, maxWidth: maxWidth)
-                case (.greedy, _), (.balanced, false):
-                    greedyLineRanges(sizes: itemSizes, gaps: cache.horizontalSpacings, maxWidth: maxWidth)
+            case (.balanced, true): balancedLineRanges(sizes: itemSizes, gaps: cache.horizontalSpacings, maxWidth: maxWidth)
+            case (.greedy, _), (.balanced, false): greedyLineRanges(sizes: itemSizes, gaps: cache.horizontalSpacings, maxWidth: maxWidth)
             }
 
         let rows = ranges.map { range -> (range: Range<Int>, width: CGFloat, height: CGFloat, alignment: CGFloat, spacing: ViewSpacing) in
@@ -152,20 +115,16 @@ public struct FlowLayout: Layout, Equatable {
         }
         let widestRow = rows.map(\.width).max() ?? 0
 
-        let verticalGaps = rows.adjacentPairs().map { first, second in
-            max(0, lineSpacing ?? first.spacing.distance(to: second.spacing, along: .vertical))
-        }
-        let rowYPositions = zip(rows, verticalGaps + [0]).reductions(CGFloat.zero) { currentY, entry in
-            currentY + entry.0.height + entry.1
-        }
+        let verticalGaps = rows.adjacentPairs().map { first, second in max(0, lineSpacing ?? first.spacing.distance(to: second.spacing, along: .vertical)) }
+        let rowYPositions = zip(rows, verticalGaps + [0]).reductions(CGFloat.zero) { currentY, entry in currentY + entry.0.height + entry.1 }
         let frames = zip(rows, rowYPositions).flatMap { row, rowY in
             let freeSpace = max(0, widestRow - row.width)
             let startX: CGFloat =
                 switch horizontalAlignment {
-                    case .leading: 0
-                    case .center: freeSpace * 0.5
-                    case .trailing: freeSpace
-                    default: 0
+                case .leading: 0
+                case .center: freeSpace * 0.5
+                case .trailing: freeSpace
+                default: 0
                 }
             let xPositions = row.range.reductions(startX) { currentX, itemIndex in
                 let gap = itemIndex + 1 < row.range.upperBound ? cache.horizontalSpacings[itemIndex] : 0
@@ -192,9 +151,7 @@ public struct FlowLayout: Layout, Equatable {
     }
 
     private func greedyLineRanges(sizes: [CGSize], gaps: [CGFloat], maxWidth: CGFloat) -> [Range<Int>] {
-        let state = sizes.enumerated().reduce(
-            into: (ranges: [Range<Int>](), lineStart: 0, lineWidth: CGFloat.zero)
-        ) { acc, entry in
+        let state = sizes.enumerated().reduce(into: (ranges: [Range<Int>](), lineStart: 0, lineWidth: CGFloat.zero)) { acc, entry in
             let (index, size) = entry
             let candidate = index == acc.lineStart ? size.width : acc.lineWidth + gaps[index - 1] + size.width
             if index > acc.lineStart, candidate > maxWidth {
@@ -214,16 +171,11 @@ public struct FlowLayout: Layout, Equatable {
         let prefixWidths: [CGFloat] = sizes.reductions(CGFloat.zero) { total, size in total + size.width }
         let prefixGaps: [CGFloat] = gaps.reductions(CGFloat.zero) { total, gap in total + gap }
         if (prefixWidths.last ?? 0) + (prefixGaps.last ?? 0) <= maxWidth { return [0..<count] }
-        func widthOf(_ start: Int, _ end: Int) -> CGFloat {
-            (prefixWidths[end] - prefixWidths[start]) + (end - start > 1 ? prefixGaps[end - 1] - prefixGaps[start] : 0)
-        }
+        func widthOf(_ start: Int, _ end: Int) -> CGFloat { (prefixWidths[end] - prefixWidths[start]) + (end - start > 1 ? prefixGaps[end - 1] - prefixGaps[start] : 0) }
 
         let initialCosts = Array(repeating: CGFloat.infinity, count: count) + [0]
-        let table = (0..<count).reversed().reduce(
-            into: (cost: initialCosts, nextBreak: Array(repeating: count, count: count))
-        ) { dp, start in
-            let candidates = ((start + 1)...count).lazy.map { end in (end, widthOf(start, end)) }
-                .prefix { end, width in end == start + 1 || width <= maxWidth }
+        let table = (0..<count).reversed().reduce(into: (cost: initialCosts, nextBreak: Array(repeating: count, count: count))) { dp, start in
+            let candidates = ((start + 1)...count).lazy.map { end in (end, widthOf(start, end)) }.prefix { end, width in end == start + 1 || width <= maxWidth }
             let best: (cost: CGFloat, end: Int) = candidates.reduce((CGFloat.infinity, start + 1)) { current, entry in
                 let (end, lineWidth) = entry
                 let slack = max(0, maxWidth - lineWidth)
@@ -241,7 +193,6 @@ public struct FlowLayout: Layout, Equatable {
                 let end = max(cursor + 1, table.nextBreak[cursor])
                 defer { cursor = end }
                 return cursor..<end
-            }
-        )
+            })
     }
 }

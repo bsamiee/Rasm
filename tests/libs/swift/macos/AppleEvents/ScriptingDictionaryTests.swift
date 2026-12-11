@@ -61,17 +61,10 @@ private let definition = Data(
             </enumeration>
         </suite>
     </dictionary>
-    """.utf8
-)
+    """.utf8)
 
 private let spellings: [(String, FourCharCode?)] = [
-    ("pnam", 0x706E_616D),
-    ("0x00000001", 0x0000_0001),
-    ("0x12", 0x3078_3132),
-    ("\u{00A9}opy", 0xA96F_7079),
-    ("0x0000000G", nil),
-    ("pnam ", nil),
-    ("tell application \"Fixture\" to get name", nil),
+    ("pnam", 0x706E_616D), ("0x00000001", 0x0000_0001), ("0x12", 0x3078_3132), ("\u{00A9}opy", 0xA96F_7079), ("0x0000000G", nil), ("pnam ", nil), ("tell application \"Fixture\" to get name", nil)
 ]
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -97,32 +90,26 @@ private func candidates(_ value: AppleEventValue, in dictionary: ScriptingDictio
     do {
         _ = try value.descriptor(as: [], in: dictionary)
         return []
-    } catch {
-        return error.errors.flatMap { failure in failure.reason[case: \.unmatched]?.candidates ?? [] }
-    }
+    } catch { return error.errors.flatMap { failure in failure.reason[case: \.unmatched]?.candidates ?? [] } }
 }
 
-@Suite
-struct ScriptingDictionaryTests {
+@Suite struct ScriptingDictionaryTests {
     let dictionary: ScriptingDictionary
 
     init() throws { dictionary = try ScriptingDictionary(definition: definition) }
 
-    @Test
-    func listsVisibleTermsAlone() throws {
+    @Test func listsVisibleTermsAlone() throws {
         let listing = try JSONDecoder().decode(Listing.self, from: JSONEncoder().encode(dictionary))
         expectNoDifference(listing.command.map(\.name), ["open", "do script"])
         expectNoDifference(listing.class.map(\.name), ["application", "item", "document", "page"])
     }
 
-    @Test
-    func resolvesCommandsByName() throws {
+    @Test func resolvesCommandsByName() throws {
         expectNoDifference(try dictionary.command(.name("launch file"), taking: []).name, "open")
         expectNoDifference(try dictionary.command(nil, taking: ["runtime"]).name, "do script")
     }
 
-    @Test
-    func resolvesClassesByPluralAndSynonym() throws {
+    @Test func resolvesClassesByPluralAndSynonym() throws {
         let document = AppleEventValue.specifier(class: "documents", form: .index, key: .number(1), container: .null)
         expectNoDifference(try desiredClass(document, in: dictionary), "docu")
         expectNoDifference(try desiredClass(.specifier(class: "page list", form: .index, key: .number(1), container: document), in: dictionary), "Fpag")
@@ -131,50 +118,43 @@ struct ScriptingDictionaryTests {
         expectNoDifference(try desiredClass(.specifier(class: "file documents", form: .index, key: .number(1), container: .null), in: dictionary), "docu")
     }
 
-    @Test
-    func listsContainerElementsFirstAmongCandidates() {
+    @Test func listsContainerElementsFirstAmongCandidates() {
         let document = AppleEventValue.specifier(class: "documents", form: .index, key: .number(1), container: .null)
         let listed = candidates(.specifier(class: "pages", form: .index, key: .number(1), container: document), in: dictionary)
         expectNoDifference(listed.first, "page")
         expectNoDifference(listed.contains("spread"), false)
     }
 
-    @Test
-    func readsPropertiesBySynonym() throws {
+    @Test func readsPropertiesBySynonym() throws {
         expectNoDifference(try AppleEventValue.type("pages total").descriptor(as: [], in: dictionary).typeCodeValue.codeString, "Fpgc")
         let decoded = AppleEventValue(NSAppleEventDescriptor(typeCode: try #require(FourCharCode(codeString: "Fmod"))), in: dictionary)
         expectNoDifference(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(decoded)), .object(["_tag": .string("type"), "name": .string("modified")]))
     }
 
-    @Test
-    func readsAContentsElementAsTheContentsPropertyWhereItStatesNoNameOrCode() throws {
+    @Test func readsAContentsElementAsTheContentsPropertyWhereItStatesNoNameOrCode() throws {
         expectNoDifference(try AppleEventValue.type("contents").descriptor(as: [], in: dictionary).typeCodeValue.codeString, "pcnt")
     }
 
-    @Test
-    func listsTheEnumeratorsOfAParameterByTypeNameThenDeclarationOrder() throws {
+    @Test func listsTheEnumeratorsOfAParameterByTypeNameThenDeclarationOrder() throws {
         let listing = try JSONDecoder().decode(Listing.self, from: JSONEncoder().encode(dictionary))
         let script = listing.command.first { command in command.name == "do script" }
         let language = script?.parameters?.first { parameter in parameter.name == "language" }
         expectNoDifference(language?.enumerators?.map(\.name), ["yes", "no", "javascript", "uxpscript"])
     }
 
-    @Test(arguments: spellings)
-    func readsEachCodeSpellingTheScriptingDefinitionAllows(text: String, code: FourCharCode?) {
+    @Test(arguments: spellings) func readsEachCodeSpellingTheScriptingDefinitionAllows(text: String, code: FourCharCode?) {
         expectNoDifference(FourCharCode(codeString: text), code)
         expectNoDifference(code.map(\.codeString).flatMap(FourCharCode.init(codeString:)), code)
     }
 
-    @Test
-    func resolvesTextAgainstEveryEnumerationTypingTheParameter() throws {
+    @Test func resolvesTextAgainstEveryEnumerationTypingTheParameter() throws {
         let types: Set<ScriptingDictionary.TypeName> = ["script language", "save options"]
         expectNoDifference(try AppleEventValue.text("yes").descriptor(as: types, in: dictionary).enumCodeValue, FourCharCode(kAEYes))
         expectNoDifference(try AppleEventValue.text("uxpscript").descriptor(as: types, in: dictionary).enumCodeValue, try #require(FourCharCode(codeString: "USLg")))
         expectNoDifference(try AppleEventValue.text("yes").descriptor(as: ["script language"], in: dictionary).descriptorType, DescType(typeUnicodeText))
     }
 
-    @Test
-    func traversesCyclicAndMultiHopClassLineageWithoutDuplicatesOrInfiniteLoops() throws {
+    @Test func traversesCyclicAndMultiHopClassLineageWithoutDuplicatesOrInfiniteLoops() throws {
         let cyclic = Data(
             """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -194,8 +174,7 @@ struct ScriptingDictionaryTests {
                     </class>
                 </suite>
             </dictionary>
-            """.utf8
-        )
+            """.utf8)
         let parsed = try ScriptingDictionary(definition: cyclic)
         let listing = try JSONDecoder().decode(Listing.self, from: JSONEncoder().encode(parsed))
         expectNoDifference(listing.class.map(\.name), ["alpha", "beta", "gamma"])
@@ -209,8 +188,6 @@ struct ScriptingDictionaryTests {
         expectNoDifference(try desiredClass(.specifier(class: "alpha", form: .index, key: .number(1), container: .null), in: parsed), "Falp")
         expectNoDifference(
             try AppleEventValue.specifier(class: "gammaProp", form: .property, key: .type("gammaProp"), container: .specifier(class: "alpha", form: .index, key: .number(1), container: .null))
-                .descriptor(as: [], in: parsed).forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue.codeString,
-            "Fgpr",
-        )
+                .descriptor(as: [], in: parsed).forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue.codeString, "Fgpr")
     }
 }

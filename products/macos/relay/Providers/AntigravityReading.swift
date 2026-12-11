@@ -14,9 +14,9 @@ nonisolated struct AntigravityReading: Sendable {
 
             func resetsAt(observedAt: Date) -> Date? {
                 switch (resetTime, resetInSeconds) {
-                    case (let time?, _): time.timeIntervalSince1970 == 0 ? nil : time
-                    case (nil, let seconds?) where seconds >= 0: observedAt.addingTimeInterval(seconds)
-                    case (nil, _): nil
+                case (let time?, _): time.timeIntervalSince1970 == 0 ? nil : time
+                case (nil, let seconds?) where seconds >= 0: observedAt.addingTimeInterval(seconds)
+                case (nil, _): nil
                 }
             }
         }
@@ -34,10 +34,10 @@ nonisolated struct AntigravityReading: Sendable {
 
         var label: String {
             switch self {
-                case .geminiWeekly: "Gemini weekly"
-                case .geminiFiveHour: "Gemini 5h"
-                case .thirdPartyWeekly: "Claude and GPT weekly"
-                case .thirdPartyFiveHour: "Claude and GPT 5h"
+            case .geminiWeekly: "Gemini weekly"
+            case .geminiFiveHour: "Gemini 5h"
+            case .thirdPartyWeekly: "Claude and GPT weekly"
+            case .thirdPartyFiveHour: "Claude and GPT 5h"
             }
         }
 

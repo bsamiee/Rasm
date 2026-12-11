@@ -25,29 +25,18 @@ public struct SpanConstraint: Hashable, Codable, Sendable {
         self.max = max
     }
 
-    public func clamped(_ value: Double) -> Double {
-        Swift.max(min, max.map { Swift.min(value, $0) } ?? value)
-    }
+    public func clamped(_ value: Double) -> Double { Swift.max(min, max.map { Swift.min(value, $0) } ?? value) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum GridTileSolver: Sendable {
     public static func allocateSpans(total: Double, constraints: [SpanConstraint], gap: Double = 0) -> [Double] {
-        StripAxisSolver.solve(
-            constraints.map { constraint in AxisSolveRequest(min: constraint.min, max: constraint.max ?? .infinity) },
-            availableSpace: total,
-            gap: gap,
-            isTabbed: false,
-        )
+        StripAxisSolver.solve(constraints.map { constraint in AxisSolveRequest(min: constraint.min, max: constraint.max ?? .infinity) }, availableSpace: total, gap: gap, isTabbed: false)
     }
 
     public static func tileAll<WindowID: Hashable & Sendable>(
-        _ entries: [TileEntry<WindowID>],
-        in bounds: CGRect,
-        columns: Int? = nil,
-        gap: Double = 0,
-        padding: PaddingInsets = .zero,
+        _ entries: [TileEntry<WindowID>], in bounds: CGRect, columns: Int? = nil, gap: Double = 0, padding: PaddingInsets = .zero
     ) -> [WindowID: CGRect] {
         let bounds = padding.insetting(bounds)
         guard !entries.isEmpty, bounds.width > 0, bounds.height > 0 else { return [:] }
@@ -61,65 +50,37 @@ public enum GridTileSolver: Sendable {
                 let row = remaining.prefix(colCount)
                 remaining = remaining.dropFirst(row.count)
                 return row
-            }
-        )
+            })
         let rowConstraints = rows.map { row in
-            SpanConstraint(
-                min: Double(row.map(\.minSize.height).max() ?? 0),
-                max: row.compactMap { entry in entry.maxSize.map { size in Double(size.height) } }.min(),
-            )
+            SpanConstraint(min: Double(row.map(\.minSize.height).max() ?? 0), max: row.compactMap { entry in entry.maxSize.map { size in Double(size.height) } }.min())
         }
         let rowHeights = allocateSpans(total: bounds.height, constraints: rowConstraints, gap: gap)
         let rowOrigins = DisplayFrame.cumulativeOffsets(for: rowHeights, start: bounds.minY, gap: gap)
         let pairs = zip(rows.indices, rows).flatMap { rowIndex, row -> [(WindowID, CGRect)] in
             let rowY = rowOrigins[rowIndex]
             let rowH = rowHeights[rowIndex]
-            let colConstraints = row.map { entry in
-                SpanConstraint(min: Double(entry.minSize.width), max: entry.maxSize.map { size in Double(size.width) })
-            }
+            let colConstraints = row.map { entry in SpanConstraint(min: Double(entry.minSize.width), max: entry.maxSize.map { size in Double(size.width) }) }
             let colWidths = allocateSpans(total: bounds.width, constraints: colConstraints, gap: gap)
             let colOrigins = DisplayFrame.cumulativeOffsets(for: colWidths, start: bounds.minX, gap: gap)
-            return row.enumerated().map { colIndex, entry in
-                (entry.id, CGRect(x: colOrigins[colIndex], y: rowY, width: colWidths[colIndex], height: rowH))
-            }
+            return row.enumerated().map { colIndex, entry in (entry.id, CGRect(x: colOrigins[colIndex], y: rowY, width: colWidths[colIndex], height: rowH)) }
         }
         return Dictionary(uniqueKeysWithValues: pairs)
     }
 
     public static func tileActiveApp<WindowID: Hashable & Sendable>(
-        _ entries: [TileEntry<WindowID>],
-        activeWindowIDs: Set<WindowID>,
-        in bounds: CGRect,
-        columns: Int? = nil,
-        gap: Double = 0,
-        padding: PaddingInsets = .zero,
-    ) -> [WindowID: CGRect] {
-        tileAll(entries.filter { entry in activeWindowIDs.contains(entry.id) }, in: bounds, columns: columns, gap: gap, padding: padding)
-    }
+        _ entries: [TileEntry<WindowID>], activeWindowIDs: Set<WindowID>, in bounds: CGRect, columns: Int? = nil, gap: Double = 0, padding: PaddingInsets = .zero
+    ) -> [WindowID: CGRect] { tileAll(entries.filter { entry in activeWindowIDs.contains(entry.id) }, in: bounds, columns: columns, gap: gap, padding: padding) }
 
-    public static func tileRows<WindowID: Hashable & Sendable>(
-        _ entries: [TileEntry<WindowID>],
-        in bounds: CGRect,
-        gap: Double = 0,
-        padding: PaddingInsets = .zero,
-    ) -> [WindowID: CGRect] {
+    public static func tileRows<WindowID: Hashable & Sendable>(_ entries: [TileEntry<WindowID>], in bounds: CGRect, gap: Double = 0, padding: PaddingInsets = .zero) -> [WindowID: CGRect] {
         tileAll(entries, in: bounds, columns: 1, gap: gap, padding: padding)
     }
 
-    public static func tileColumns<WindowID: Hashable & Sendable>(
-        _ entries: [TileEntry<WindowID>],
-        in bounds: CGRect,
-        gap: Double = 0,
-        padding: PaddingInsets = .zero,
-    ) -> [WindowID: CGRect] {
+    public static func tileColumns<WindowID: Hashable & Sendable>(_ entries: [TileEntry<WindowID>], in bounds: CGRect, gap: Double = 0, padding: PaddingInsets = .zero) -> [WindowID: CGRect] {
         tileAll(entries, in: bounds, columns: max(1, entries.count), gap: gap, padding: padding)
     }
 
     public static func cascadeAll<WindowID: Hashable & Sendable>(
-        _ entries: [TileEntry<WindowID>],
-        in bounds: CGRect,
-        offset: CGVector = CGVector(dx: 28, dy: 28),
-        defaultSize: CGSize? = nil,
+        _ entries: [TileEntry<WindowID>], in bounds: CGRect, offset: CGVector = CGVector(dx: 28, dy: 28), defaultSize: CGSize? = nil
     ) -> [WindowID: CGRect] {
         guard !entries.isEmpty else { return [:] }
         let baseSize = defaultSize ?? CGSize(width: bounds.width * 0.65, height: bounds.height * 0.72)
@@ -136,13 +97,10 @@ public enum GridTileSolver: Sendable {
                 let x = min(bounds.maxX - width, max(bounds.minX, originX + step * offset.dx))
                 let y = min(bounds.maxY - height, max(bounds.minY, originY + step * offset.dy))
                 return (entry.id, CGRect(x: x, y: y, width: width, height: height))
-            }
-        )
+            })
     }
 
-    public static func reverseFrames<WindowID: Hashable & Sendable>(
-        _ entries: [TileEntry<WindowID>]
-    ) -> [WindowID: CGRect] {
+    public static func reverseFrames<WindowID: Hashable & Sendable>(_ entries: [TileEntry<WindowID>]) -> [WindowID: CGRect] {
         let frames = entries.map(\.currentFrame).reversed()
         return Dictionary(uniqueKeysWithValues: zip(entries.map(\.id), frames))
     }

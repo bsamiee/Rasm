@@ -7,16 +7,13 @@ internal import Search
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@TaggedEncodable
-@TaggedDecodable
-private enum WireRecord: Equatable, Sendable {
+@TaggedEncodable @TaggedDecodable private enum WireRecord: Equatable, Sendable {
     case ping(sequence: Int, timestamp: Double)
     case payload(id: String, scores: [Double], active: Bool)
     case fault(code: Int, detail: String)
 }
 
-@ErrorReason
-private enum BenchFailureReason {
+@ErrorReason private enum BenchFailureReason {
     case invalidField(String)
     case quotaExceeded(Int)
     case wrapped(NSError)
@@ -47,22 +44,15 @@ private struct ErrorChainFixture: Sendable {
 private func makeWireRecords(for regime: Regime) -> [WireRecord] {
     let count: Int =
         switch regime {
-            case .easy: 32
-            case .hard: 1_024
+        case .easy: 32
+        case .hard: 1_024
         }
     var prng = DeterministicPRNG(seed: 0xDA7A_0001)
     return (0..<count).map { index in
         switch index % 3 {
-            case 0:
-                .ping(sequence: index, timestamp: prng.nextDouble(in: 0...10_000))
-            case 1:
-                .payload(
-                    id: "rec-\(index)",
-                    scores: [prng.nextUnitDouble(), prng.nextUnitDouble(), prng.nextUnitDouble()],
-                    active: index.isMultiple(of: 2),
-                )
-            default:
-                .fault(code: 400 + (index % 50), detail: "validation-\(index)")
+        case 0: .ping(sequence: index, timestamp: prng.nextDouble(in: 0...10_000))
+        case 1: .payload(id: "rec-\(index)", scores: [prng.nextUnitDouble(), prng.nextUnitDouble(), prng.nextUnitDouble()], active: index.isMultiple(of: 2))
+        default: .fault(code: 400 + (index % 50), detail: "validation-\(index)")
         }
     }
 }
@@ -70,22 +60,15 @@ private func makeWireRecords(for regime: Regime) -> [WireRecord] {
 private func makeJSONTree(for regime: Regime) throws -> Data {
     let count: Int =
         switch regime {
-            case .easy: 16
-            case .hard: 256
+        case .easy: 16
+        case .hard: 256
         }
     var prng = DeterministicPRNG(seed: 0xDA7A_0002)
     let entries: [JSONValue] = (0..<count).map { index in
         .object([
-            "id": .integer(Int64(index)),
-            "name": .string("node-\(index)"),
-            "weight": .number(prng.nextDouble(in: 0.01...99.9)),
-            "enabled": .bool(index.isMultiple(of: 2)),
+            "id": .integer(Int64(index)), "name": .string("node-\(index)"), "weight": .number(prng.nextDouble(in: 0.01...99.9)), "enabled": .bool(index.isMultiple(of: 2)),
             "tags": .array([.string("alpha"), .string("tier-\(index % 8)")]),
-            "nested": .object([
-                "x": .integer(Int64(index * 3)),
-                "y": .unsignedInteger(UInt64(index * 7)),
-                "note": index.isMultiple(of: 4) ? .null : .string("leaf-\(index)"),
-            ]),
+            "nested": .object(["x": .integer(Int64(index * 3)), "y": .unsignedInteger(UInt64(index * 7)), "note": index.isMultiple(of: 4) ? .null : .string("leaf-\(index)")])
         ])
     }
     let root = JSONValue.object(["version": .integer(2), "entries": .array(entries)])
@@ -95,8 +78,8 @@ private func makeJSONTree(for regime: Regime) throws -> Data {
 private func makeHexBytes(for regime: Regime) -> [UInt8] {
     let count: Int =
         switch regime {
-            case .easy: 256
-            case .hard: 65_536
+        case .easy: 256
+        case .hard: 65_536
         }
     var prng = DeterministicPRNG(seed: 0xDA7A_0003)
     return prng.nextBytes(count: count)
@@ -105,8 +88,8 @@ private func makeHexBytes(for regime: Regime) -> [UInt8] {
 private func makeErrorFixture(for regime: Regime) -> ErrorChainFixture {
     let count: Int =
         switch regime {
-            case .easy: 32
-            case .hard: 2_048
+        case .easy: 32
+        case .hard: 2_048
         }
     let leaf = DomainError<BenchFailureReason>(subject: "leaf", reason: .quotaExceeded(42))
     let middle = DomainError<BenchFailureReason>(subject: "middle", reason: .wrapped(leaf as NSError))
@@ -117,8 +100,8 @@ private func makeErrorFixture(for regime: Regime) -> ErrorChainFixture {
 private func makeSearchFixture(for regime: Regime) -> SearchFixture {
     let count: Int =
         switch regime {
-            case .easy: 128
-            case .hard: 10_000
+        case .easy: 128
+        case .hard: 10_000
         }
     let prefixes = ["Window", "Shader", "Contrast", "Overlay", "Layout", "Pipeline", "Motion", "Workspace"]
     let nouns = ["Controller", "Solver", "Reducer", "Catalog", "Renderer", "Ledger", "Planner", "Arbitrator"]
@@ -126,17 +109,10 @@ private func makeSearchFixture(for regime: Regime) -> SearchFixture {
         let prefix = prefixes[index % prefixes.count]
         let noun = nouns[(index / prefixes.count) % nouns.count]
         return SearchCatalogItem(
-            id: index,
-            title: "\(prefix) \(noun) #\(index)",
-            keywords: [prefix.lowercased(), noun.lowercased(), "tier-\(index % 16)"],
-            subtitle: "subsystem.\(prefix.lowercased()).\(noun.lowercased())",
+            id: index, title: "\(prefix) \(noun) #\(index)", keywords: [prefix.lowercased(), noun.lowercased(), "tier-\(index % 16)"], subtitle: "subsystem.\(prefix.lowercased()).\(noun.lowercased())"
         )
     }
-    return SearchFixture(
-        items: items,
-        queries: ["window sol", "shd cat", "over red", "tier-7 layout"],
-        limit: 25,
-    )
+    return SearchFixture(items: items, queries: ["window sol", "shd cat", "over red", "tier-7 layout"], limit: 25)
 }
 
 // --- [WORKLOADS]
@@ -183,14 +159,12 @@ private func measureErrorEncodingAndTraversal(_ fixture: ErrorChainFixture) thro
     let walker = ErrorCauseWalker(fixture.deepError)
     let wire = try encoder.encode(EncodedError(error: fixture.deepError, search: .nest))
     let traversed: Result<[Int], AggregateError<DomainError<BenchFailureReason>>> = AggregateError.traverse(fixture.inputs) { value in
-        value.isMultiple(of: 16)
-            ? .failure(AggregateError(first: DomainError<BenchFailureReason>(subject: "item-\(value)", reason: .invalidField("slot"))))
-            : .success(value &* 3)
+        value.isMultiple(of: 16) ? .failure(AggregateError(first: DomainError<BenchFailureReason>(subject: "item-\(value)", reason: .invalidField("slot")))) : .success(value &* 3)
     }
     let summary: (succeeded: Int, failed: Int) =
         switch traversed {
-            case .success(let values): (values.count, 0)
-            case .failure(let aggregate): (0, aggregate.errors.count)
+        case .success(let values): (values.count, 0)
+        case .failure(let aggregate): (0, aggregate.errors.count)
         }
     return Digest.compute { digest in
         digest.combine(walker.nodes.count)
@@ -205,9 +179,7 @@ private func measureSearchRanking(_ fixture: SearchFixture) -> Digest {
     return Digest.compute { digest in
         for query in fixture.queries {
             let matcher = SearchMatcher(query, locale: locale)
-            let top = matcher.ranked(fixture.items, limit: fixture.limit) { item in
-                (title: item.title, keywords: item.keywords, subtitle: item.subtitle)
-            }
+            let top = matcher.ranked(fixture.items, limit: fixture.limit) { item in (title: item.title, keywords: item.keywords, subtitle: item.subtitle) }
             digest.combine(top.count)
             for item in top.prefix(5) {
                 digest.combine(item.id)
@@ -222,39 +194,9 @@ private func measureSearchRanking(_ fixture: SearchFixture) -> Digest {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    registerRegimes(
-        "Encoding/TaggedJSONLines",
-        profile: .alloc,
-        maxIterations: 500,
-        build: makeWireRecords,
-        measure: measureTaggedJSONLines,
-    )
-    registerRegimes(
-        "Encoding/JSONValue",
-        profile: .alloc,
-        maxIterations: 500,
-        build: makeJSONTree,
-        measure: measureJSONValueRoundTrip,
-    )
-    registerRegimes(
-        "Encoding/HexRoundTrip",
-        profile: .alloc,
-        maxIterations: 1_000,
-        build: makeHexBytes,
-        measure: measureHexRoundTrip,
-    )
-    registerRegimes(
-        "Errors/EncodedErrorAndAggregate",
-        profile: .cpu,
-        maxIterations: 1_000,
-        build: makeErrorFixture,
-        measure: measureErrorEncodingAndTraversal,
-    )
-    registerRegimes(
-        "Search/RankedAndEmphasis",
-        profile: .alloc,
-        maxIterations: 250,
-        build: makeSearchFixture,
-        measure: measureSearchRanking,
-    )
+    registerRegimes("Encoding/TaggedJSONLines", profile: .alloc, maxIterations: 500, build: makeWireRecords, measure: measureTaggedJSONLines)
+    registerRegimes("Encoding/JSONValue", profile: .alloc, maxIterations: 500, build: makeJSONTree, measure: measureJSONValueRoundTrip)
+    registerRegimes("Encoding/HexRoundTrip", profile: .alloc, maxIterations: 1_000, build: makeHexBytes, measure: measureHexRoundTrip)
+    registerRegimes("Errors/EncodedErrorAndAggregate", profile: .cpu, maxIterations: 1_000, build: makeErrorFixture, measure: measureErrorEncodingAndTraversal)
+    registerRegimes("Search/RankedAndEmphasis", profile: .alloc, maxIterations: 250, build: makeSearchFixture, measure: measureSearchRanking)
 }

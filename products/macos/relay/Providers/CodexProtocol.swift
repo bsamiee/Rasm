@@ -28,25 +28,17 @@ nonisolated enum CodexProtocol {
             let version: String? = AppIdentity.current.version
         }
 
-        struct Capabilities: Encodable, Sendable {
-            let experimentalApi: Bool = true
-        }
+        struct Capabilities: Encodable, Sendable { let experimentalApi: Bool = true }
 
         let clientInfo = ClientInfo()
         let capabilities = Capabilities()
     }
 
-    struct ConfigReadParams: Encodable, Sendable {
-        let includeLayers: Bool
-    }
+    struct ConfigReadParams: Encodable, Sendable { let includeLayers: Bool }
 
-    struct RateLimitsReadParams: Encodable, Sendable {
-        let excludeResetCreditDetails: Bool
-    }
+    struct RateLimitsReadParams: Encodable, Sendable { let excludeResetCreditDetails: Bool }
 
-    struct LoginStartParams: Encodable, Sendable {
-        let type: String = authMode
-    }
+    struct LoginStartParams: Encodable, Sendable { let type: String = authMode }
 
     // --- [MESSAGES]
 
@@ -82,19 +74,13 @@ nonisolated enum CodexProtocol {
             let secondary = limits.secondary.flatMap { window in window.isWeeklyOrLonger ? window : nil }
             let weekly: [(kind: RateLimitKind, window: RateLimitWindow)] =
                 switch (primary, secondary) {
-                    case (nil, nil): []
-                    case (let only?, nil), (nil, let only?): [(.weekly, only)]
-                    case (let first?, let second?) where first.windowDurationMins != second.windowDurationMins:
-                        [(.weekly, first), (.secondaryWeekly, second)]
-                    case (let first?, let second?):
-                        [(.weekly, first), (.weekly, second)]
+                case (nil, nil): []
+                case (let only?, nil), (nil, let only?): [(.weekly, only)]
+                case (let first?, let second?) where first.windowDurationMins != second.windowDurationMins: [(.weekly, first), (.secondaryWeekly, second)]
+                case (let first?, let second?): [(.weekly, first), (.weekly, second)]
                 }
             return try AccountUsage(windows: weekly, subject: "Codex usage", ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil) { entry throws(AccountError) in
-                try Relay.RateLimitWindow(
-                    kind: entry.kind,
-                    percent: entry.window.usedPercent,
-                    resetsAt: entry.window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) },
-                )
+                try Relay.RateLimitWindow(kind: entry.kind, percent: entry.window.usedPercent, resetsAt: entry.window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) })
             }
         }
     }
@@ -110,9 +96,7 @@ nonisolated enum CodexProtocol {
         let error: String?
     }
 
-    enum AuthCredentialsStore: String, Sendable {
-        case file, keyring, auto, ephemeral
-    }
+    enum AuthCredentialsStore: String, Sendable { case file, keyring, auto, ephemeral }
 
     struct EffectiveConfig: Decodable, Sendable {
         struct Config: Decodable, Sendable {
@@ -175,9 +159,7 @@ nonisolated enum CodexAuthFile {
         let segments = idToken.split(separator: ".")
         let encoded: String = segments.count == 3 ? String(segments[1]).replacing("-", with: "+").replacing("_", with: "/") : ""
         let padded: String = encoded.padding(toLength: (encoded.count + 3) / 4 * 4, withPad: "=", startingAt: 0)
-        guard let payload = Data(base64Encoded: padded), !payload.isEmpty else {
-            throw AccountError(subject: "\(subject) id token payload", reason: .missing)
-        }
+        guard let payload = Data(base64Encoded: padded), !payload.isEmpty else { throw AccountError(subject: "\(subject) id token payload", reason: .missing) }
         let claims = try decoder.decode(Claims.self, from: payload, subject: "\(subject) id token")
         guard let workspace = claims.auth?.chatgptAccountId ?? tokens.accountId else { throw AccountError(subject: "OpenAI workspace", reason: .missing) }
         return (data, try AccountIdentity(accountID: claims.auth?.chatgptUserId ?? claims.auth?.userId, organizationID: workspace, email: claims.email, plan: claims.auth?.chatgptPlanType))

@@ -52,8 +52,7 @@ struct InterfaceSnapshot: Encodable, Sendable {
         let control: Locator
     }
 
-    @TaggedEncodable
-    enum Condition: Equatable, Sendable {
+    @TaggedEncodable enum Condition: Equatable, Sendable {
         case value(at: Locator, value: AttributeValue.Scalar)
         case documents(held: Bool)
         case modal(at: Locator?)
@@ -84,18 +83,12 @@ struct InterfaceSnapshot: Encodable, Sendable {
     // --- [INITIALIZATION]
 
     init(
-        _ container: Container,
-        in open: OrderedDictionary<Int, Container>,
-        build: String?,
-        opener: (control: Control, container: Int)?,
-        after last: Self?,
-        at: Date,
-        locator: (Int) -> Locator,
+        _ container: Container, in open: OrderedDictionary<Int, Container>, build: String?, opener: (control: Control, container: Int)?, after last: Self?, at: Date, locator: (Int) -> Locator
     ) throws(DomainError<AutomationReason>) {
         let remembered: [Control] = container.controls.filter { control in control.kind != .row && control.kind != .label }
-        let keyed: [String: Control] = try Dictionary(
-            remembered.map { control throws(DomainError<AutomationReason>) -> (String, Control) in (try control.locator.text(), control) }
-        ) { first, _ in first }
+        let keyed: [String: Control] = try Dictionary(remembered.map { control throws(DomainError<AutomationReason>) -> (String, Control) in (try control.locator.text(), control) }) { first, _ in
+            first
+        }
         self.build = build
         self.container = container.locator
         kind = container.kind
@@ -112,25 +105,13 @@ struct InterfaceSnapshot: Encodable, Sendable {
         self.opener = opener.flatMap { entry in open[entry.container].map { source in Opener(container: source.locator, control: entry.control.locator) } }
         let held: [URL] = open.values.compactMap(\.document)
         documents = OrderedSet(held.map { url in url.pathExtension.lowercased() })
-        let chosen: [Condition] = sequence(first: container) { scope in scope.parent.flatMap { parent in open[parent] } }
-            .prefix(open.count + 1)
-            .flatMap(\.controls)
-            .compactMap { control in
-                [Control.Kind.choice, .toggle].contains(control.kind)
-                    ? control.value?.scalar.map { value in Condition.value(at: control.locator, value: value) }
-                    : nil
-            }
+        let chosen: [Condition] = sequence(first: container) { scope in scope.parent.flatMap { parent in open[parent] } }.prefix(open.count + 1).flatMap(\.controls).compactMap { control in
+            [Control.Kind.choice, .toggle].contains(control.kind) ? control.value?.scalar.map { value in Condition.value(at: control.locator, value: value) } : nil
+        }
         conditions = chosen + [.documents(held: !held.isEmpty), .modal(at: open.values.last { shown in shown.modal && shown.prompting }?.locator)]
         controls = keyed.mapValues { control in ControlDescriptor(control, locator: locator) }
         let origin: CGPoint? = container.frame?.origin
-        layout =
-            if let origin {
-                keyed.compactMapValues { control -> CGRect? in
-                    control.frame?.offsetBy(dx: -origin.x, dy: -origin.y)
-                }
-            } else {
-                [:]
-            }
+        layout = if let origin { keyed.compactMapValues { control -> CGRect? in control.frame?.offsetBy(dx: -origin.x, dy: -origin.y) } } else { [:] }
         values = keyed.compactMapValues { control in control.kind.valued ? control.value?.scalar : nil }
     }
 }

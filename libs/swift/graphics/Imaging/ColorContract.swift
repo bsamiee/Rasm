@@ -19,28 +19,26 @@ public enum DynamicRangeMode: Hashable, Sendable {
 
     public var isExtended: Bool {
         switch self {
-            case .sdr: false
-            case .edr: true
+        case .sdr: false
+        case .edr: true
         }
     }
 
     public var effectiveHeadroom: Float {
         switch self {
-            case .sdr: 1.0
-            case .edr(let headroom): Self.clampedHeadroom(headroom)
+        case .sdr: 1.0
+        case .edr(let headroom): Self.clampedHeadroom(headroom)
         }
     }
 
     fileprivate var normalized: Self {
         switch self {
-            case .sdr: .sdr
-            case .edr(let headroom): .edr(headroom: Self.clampedHeadroom(headroom))
+        case .sdr: .sdr
+        case .edr(let headroom): .edr(headroom: Self.clampedHeadroom(headroom))
         }
     }
 
-    fileprivate static func clampedHeadroom(_ headroom: Float) -> Float {
-        headroom.isFinite ? max(headroom, 1.0) : 1.0
-    }
+    fileprivate static func clampedHeadroom(_ headroom: Float) -> Float { headroom.isFinite ? max(headroom, 1.0) : 1.0 }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -63,40 +61,27 @@ public struct ColorContract: Hashable, Sendable {
 
     // --- [FORMATS]
 
-    public func pixelFormat(for role: ColorRole) -> MTLPixelFormat {
-        traits(for: role).pixel
-    }
+    public func pixelFormat(for role: ColorRole) -> MTLPixelFormat { traits(for: role).pixel }
 
-    public func ciFormat(for role: ColorRole) -> CIFormat {
-        traits(for: role).ci
-    }
+    public func ciFormat(for role: ColorRole) -> CIFormat { traits(for: role).ci }
 
-    public func alphaMode(for role: ColorRole) -> CIRenderDestinationAlphaMode {
-        traits(for: role).alpha
-    }
+    public func alphaMode(for role: ColorRole) -> CIRenderDestinationAlphaMode { traits(for: role).alpha }
 
-    public func colorSpaceName(for role: ColorRole) -> CFString? {
-        traits(for: role).space
-    }
+    public func colorSpaceName(for role: ColorRole) -> CFString? { traits(for: role).space }
 
     private func traits(for role: ColorRole) -> (pixel: MTLPixelFormat, ci: CIFormat, alpha: CIRenderDestinationAlphaMode, space: CFString?) {
         let linear = prefersDisplayP3 ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.extendedLinearSRGB
         let encoded = prefersDisplayP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB
         return switch (role, dynamicRange.isExtended) {
-            case (.working, _), (.intermediate, _), (.drawable, true):
-                (.rgba16Float, .RGBAh, .premultiplied, linear)
-            case (.drawable, false):
-                (.bgr10a2Unorm, .RGB10, .premultiplied, encoded)
-            case (.mask, _):
-                (.r8Unorm, .R8, .none, nil)
+        case (.working, _), (.intermediate, _), (.drawable, true): (.rgba16Float, .RGBAh, .premultiplied, linear)
+        case (.drawable, false): (.bgr10a2Unorm, .RGB10, .premultiplied, encoded)
+        case (.mask, _): (.r8Unorm, .R8, .none, nil)
         }
     }
 
     public func colorSpace(for role: ColorRole) throws(DomainError<ImagingReason>) -> CGColorSpace? {
         guard let name = colorSpaceName(for: role) else { return nil }
-        guard let space = CGColorSpace(name: name) else {
-            throw DomainError<ImagingReason>(subject: String(name), reason: .colorSpaceUnavailable(String(name)))
-        }
+        guard let space = CGColorSpace(name: name) else { throw DomainError<ImagingReason>(subject: String(name), reason: .colorSpaceUnavailable(String(name))) }
         return space
     }
 
@@ -121,11 +106,7 @@ public struct ColorContract: Hashable, Sendable {
         return dither.outputImage ?? image
     }
 
-    public func configureDestination(
-        _ destination: CIRenderDestination,
-        for role: ColorRole,
-        dithered: Bool = true,
-    ) throws(DomainError<ImagingReason>) {
+    public func configureDestination(_ destination: CIRenderDestination, for role: ColorRole, dithered: Bool = true) throws(DomainError<ImagingReason>) {
         destination.isFlipped = true
         destination.alphaMode = alphaMode(for: role)
         destination.colorSpace = try colorSpace(for: role)
@@ -139,39 +120,24 @@ public struct ColorContract: Hashable, Sendable {
 enum ImagingContextCache {
     static let displayP3: CIContext = {
         let options: [CIContextOption: Any] =
-            CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3).map { space in
-                [.workingColorSpace: space, .cacheIntermediates: false]
-            } ?? [.cacheIntermediates: false]
+            CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3).map { space in [.workingColorSpace: space, .cacheIntermediates: false] } ?? [.cacheIntermediates: false]
         return CIContext(options: options)
     }()
 
     static let linearSRGBSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
-    static let linearSRGBUnpremultiplied = linearSRGBSpace.map { space in
-        CIContext(options: [.workingColorSpace: space, .cacheIntermediates: false, .outputPremultiplied: false])
-    }
+    static let linearSRGBUnpremultiplied = linearSRGBSpace.map { space in CIContext(options: [.workingColorSpace: space, .cacheIntermediates: false, .outputPremultiplied: false]) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGRect {
-    var isFiniteNonEmpty: Bool {
-        !isNull && !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && width.isFinite && height.isFinite && width > 0 && height > 0
-    }
+    var isFiniteNonEmpty: Bool { !isNull && !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && width.isFinite && height.isFinite && width > 0 && height > 0 }
 
     func finitePixelExtent(subject: String) throws(DomainError<ImagingReason>) -> (integral: CGRect, width: Int, height: Int) {
-        guard isFiniteNonEmpty else {
-            throw DomainError<ImagingReason>(subject: subject, reason: .invalidInput("empty or non-finite pixel extent"))
-        }
+        guard isFiniteNonEmpty else { throw DomainError<ImagingReason>(subject: subject, reason: .invalidInput("empty or non-finite pixel extent")) }
         let rounded = integral
         let maxDimension = CGFloat(Int.max)
-        guard
-            rounded.width.isFinite,
-            rounded.height.isFinite,
-            rounded.width > 0,
-            rounded.height > 0,
-            rounded.width < maxDimension,
-            rounded.height < maxDimension
-        else {
+        guard rounded.width.isFinite, rounded.height.isFinite, rounded.width > 0, rounded.height > 0, rounded.width < maxDimension, rounded.height < maxDimension else {
             throw DomainError<ImagingReason>(subject: subject, reason: .invalidInput("unrepresentable pixel extent \(rounded.width)x\(rounded.height)"))
         }
         return (rounded, Int(rounded.width), Int(rounded.height))

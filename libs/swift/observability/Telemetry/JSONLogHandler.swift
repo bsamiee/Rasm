@@ -27,11 +27,11 @@ private struct LogRecord: Encodable {
         func encode(to encoder: any Encoder) throws {
             var attribute = encoder.singleValueContainer()
             switch value {
-                case .string(let text): try attribute.encode(text)
-                case .stringConvertible(let scalar as any Encodable) where scalar is Bool || scalar is any BinaryInteger || scalar is any BinaryFloatingPoint: try attribute.encode(scalar)
-                case .stringConvertible(let described): try attribute.encode(described.description)
-                case .dictionary(let fields): try attribute.encode(fields.mapValues(Self.init))
-                case .array(let elements): try attribute.encode(elements.map(Self.init))
+            case .string(let text): try attribute.encode(text)
+            case .stringConvertible(let scalar as any Encodable) where scalar is Bool || scalar is any BinaryInteger || scalar is any BinaryFloatingPoint: try attribute.encode(scalar)
+            case .stringConvertible(let described): try attribute.encode(described.description)
+            case .dictionary(let fields): try attribute.encode(fields.mapValues(Self.init))
+            case .array(let elements): try attribute.encode(elements.map(Self.init))
             }
         }
     }
@@ -54,10 +54,7 @@ package struct UnifiedLogSink: Sendable {
     package let isEnabled: @Sendable (OSLogType) -> Bool
     package let write: @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void
 
-    package init(
-        isEnabled: @escaping @Sendable (OSLogType) -> Bool,
-        write: @escaping @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void,
-    ) {
+    package init(isEnabled: @escaping @Sendable (OSLogType) -> Bool, write: @escaping @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void) {
         self.isEnabled = isEnabled
         self.write = write
     }
@@ -68,8 +65,7 @@ package struct UnifiedLogSink: Sendable {
             isEnabled: { type in logger.isEnabled(type: type) },
             write: { level, message, publicFields, privateFields in
                 logger.log(level: level, "\(message, privacy: .public)\(publicFields, privacy: .public)\(privateFields, privacy: .private(mask: .hash))")
-            },
-        )
+            })
     }
 }
 
@@ -90,13 +86,9 @@ package struct JSONLogHandler: LogHandler {
     private let encoder = JSONLines.encoder()
 
     package init(
-        label: String,
-        to sinks: (file: RotatingFile?, export: any LogHandler?, terminal: any LogHandler?),
-        filter: LogFilter,
-        resource: Logging.Logger.Metadata,
-        trace: OTel.Configuration.LoggingMetadataProviderConfiguration,
-        metadataProvider: Logging.Logger.MetadataProvider? = nil,
-        unifiedLog: @Sendable (_ subsystem: String?, _ category: String) -> UnifiedLogSink = UnifiedLogSink.system,
+        label: String, to sinks: (file: RotatingFile?, export: any LogHandler?, terminal: any LogHandler?), filter: LogFilter, resource: Logging.Logger.Metadata,
+        trace: OTel.Configuration.LoggingMetadataProviderConfiguration, metadataProvider: Logging.Logger.MetadataProvider? = nil,
+        unifiedLog: @Sendable (_ subsystem: String?, _ category: String) -> UnifiedLogSink = UnifiedLogSink.system
     ) {
         (scope, (file, export, terminal), self.filter, self.trace, self.metadataProvider) = (label, sinks, filter, trace, metadataProvider)
         self.resource = resource.mapValues(LogRecord.Attribute.init)
@@ -128,25 +120,18 @@ package struct JSONLogHandler: LogHandler {
             let fields = attributes.sorted { first, second in first.key < second.key }.reduce(into: (visible: "", masked: "")) { fields, field in
                 let text = " \(field.key)=\(field.value)"
                 switch LogPrivacy.of(field.value) {
-                    case .public: fields.visible += text
-                    case .private: fields.masked += text
+                case .public: fields.visible += text
+                case .private: fields.masked += text
                 }
             }
             unified.write(event.level.logType, event.message.description, fields.visible, fields.masked)
         }
         guard shouldRecord else { return }
         let record = LogRecord(
-            timestamp: now,
-            severityText: event.level.severity.text,
-            severityNumber: event.level.severity.number,
-            body: event.message.description,
-            scope: scope,
-            traceID: attributes.removeValue(forKey: trace.traceIDKey).map(LogRecord.Attribute.init),
-            spanID: attributes.removeValue(forKey: trace.spanIDKey).map(LogRecord.Attribute.init),
-            traceFlags: attributes.removeValue(forKey: trace.traceFlagsKey).map(LogRecord.Attribute.init),
-            attributes: attributes.isEmpty ? nil : attributes.mapValues(LogRecord.Attribute.init),
-            resource: resource,
-        )
+            timestamp: now, severityText: event.level.severity.text, severityNumber: event.level.severity.number, body: event.message.description, scope: scope,
+            traceID: attributes.removeValue(forKey: trace.traceIDKey).map(LogRecord.Attribute.init), spanID: attributes.removeValue(forKey: trace.spanIDKey).map(LogRecord.Attribute.init),
+            traceFlags: attributes.removeValue(forKey: trace.traceFlagsKey).map(LogRecord.Attribute.init), attributes: attributes.isEmpty ? nil : attributes.mapValues(LogRecord.Attribute.init),
+            resource: resource)
         if let terminal, terminal.logLevel <= event.level { terminal.log(event: event) }
         if let export {
             var exported = event
@@ -157,14 +142,13 @@ package struct JSONLogHandler: LogHandler {
         do {
             let line = try JSONLines.encode(record, using: encoder)
             switch file {
-                case let file?: try file.append(line, at: now)
-                case nil: try FileDescriptor.standardError.writeAll(line)
+            case let file?: try file.append(line, at: now)
+            case nil: try FileDescriptor.standardError.writeAll(line)
             }
         } catch {
             guard !reported else { return }
             StreamLogHandler.standardError(label: scope).log(
-                event: LogEvent(level: .error, message: "Log record append failed", error: error, metadata: nil, source: event.source, file: event.file, function: event.function, line: event.line)
-            )
+                event: LogEvent(level: .error, message: "Log record append failed", error: error, metadata: nil, source: event.source, file: event.file, function: event.function, line: event.line))
         }
     }
 }
@@ -174,23 +158,23 @@ package struct JSONLogHandler: LogHandler {
 extension Logging.Logger.Level {
     var severity: (text: String, number: Int) {
         switch self {
-            case .trace: ("TRACE", 1)
-            case .debug: ("DEBUG", 5)
-            case .info: ("INFO", 9)
-            case .notice: ("INFO", 10)
-            case .warning: ("WARN", 13)
-            case .error: ("ERROR", 17)
-            case .critical: ("FATAL", 21)
+        case .trace: ("TRACE", 1)
+        case .debug: ("DEBUG", 5)
+        case .info: ("INFO", 9)
+        case .notice: ("INFO", 10)
+        case .warning: ("WARN", 13)
+        case .error: ("ERROR", 17)
+        case .critical: ("FATAL", 21)
         }
     }
 
     var logType: OSLogType {
         switch self {
-            case .trace, .debug: .debug
-            case .info: .info
-            case .notice: .default
-            case .warning, .error: .error
-            case .critical: .fault
+        case .trace, .debug: .debug
+        case .info: .info
+        case .notice: .default
+        case .warning, .error: .error
+        case .critical: .fault
         }
     }
 }
@@ -200,12 +184,9 @@ extension LogEvent {
         do {
             let backtrace = try Backtrace.capture(images: ImageMap.capture())
             return backtrace.frames.map(\.description)
-                + (backtrace.images.map { images in
-                    images[RangeSet(backtrace.frames.compactMap { frame in images.indexOfImage(at: frame.adjustedProgramCounter) }, within: images)].map(\.description)
+                + (backtrace.images.map { images in images[RangeSet(backtrace.frames.compactMap { frame in images.indexOfImage(at: frame.adjustedProgramCounter) }, within: images)].map(\.description)
                 } ?? [])
-        } catch {
-            return ["Backtrace capture failed: \(error)"]
-        }
+        } catch { return ["Backtrace capture failed: \(error)"] }
     }
 
     var attributes: Logging.Logger.Metadata {
@@ -213,7 +194,7 @@ extension LogEvent {
             level >= .warning
             ? [
                 OTelAttribute.code.file.path: .attributed(file, attributes: [LogPrivacy.public]), OTelAttribute.code.function.name: .attributed(function, attributes: [LogPrivacy.public]),
-                OTelAttribute.code.line.number: .stringConvertible(line),
+                OTelAttribute.code.line.number: .stringConvertible(line)
             ] : [:]
         guard let error else { return location }
         let nodes = ErrorCauseWalker(error).nodes
@@ -222,10 +203,8 @@ extension LogEvent {
         let exception: [String: Logging.Logger.MetadataValue?] = [
             OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [LogPrivacy.public]),
             OTelAttribute.exception.message: .attributed(
-                type(of: error) is NSError.Type || error is any LocalizedError ? nodes[0].bridged.localizedDescription : String(describing: error),
-                attributes: [LogPrivacy.public],
-            ),
-            OTelAttribute.exception.stacktrace: stack.isEmpty ? nil : .attributed(stack.joined(separator: "\n"), attributes: [LogPrivacy.public]),
+                type(of: error) is NSError.Type || error is any LocalizedError ? nodes[0].bridged.localizedDescription : String(describing: error), attributes: [LogPrivacy.public]),
+            OTelAttribute.exception.stacktrace: stack.isEmpty ? nil : .attributed(stack.joined(separator: "\n"), attributes: [LogPrivacy.public])
         ]
         return location.merging(exception.compactMapValues(\.self)) { _, stated in stated }
     }

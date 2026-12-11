@@ -15,10 +15,8 @@ package struct SocketPeer: Sendable {
 extension SocketPeer {
     package init(of socket: FileDescriptor) throws(Errno) {
         try self.init(
-            auditToken: Self.option(LOCAL_PEERTOKEN, of: socket),
-            effectivePID: Self.option(LOCAL_PEEREPID, of: socket),
-            effectiveUUID: UUID(uuid: Self.option(LOCAL_PEEREUUID, of: socket, as: uuid_t.self)),
-        )
+            auditToken: Self.option(LOCAL_PEERTOKEN, of: socket), effectivePID: Self.option(LOCAL_PEEREPID, of: socket),
+            effectiveUUID: UUID(uuid: Self.option(LOCAL_PEEREUUID, of: socket, as: uuid_t.self)))
     }
 
     private static func option<Value: BitwiseCopyable>(_ name: Int32, of socket: FileDescriptor, as _: Value.Type = Value.self) throws(Errno) -> Value {

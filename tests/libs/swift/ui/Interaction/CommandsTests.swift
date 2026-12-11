@@ -7,10 +7,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct CommandsTests {
-    @Test
-    func physicalShortcutValidatesModifiersAndRoundTripsSystemShortcut() {
+@Suite struct CommandsTests {
+    @Test func physicalShortcutValidatesModifiersAndRoundTripsSystemShortcut() {
         expectNoDifference(PhysicalShortcut(keyCodes: [], modifiers: []), nil)
         expectNoDifference(PhysicalShortcut(keyCodes: [UInt16(KeyLayout.Modifier.command.key.code)], modifiers: []), nil)
         expectNoDifference(PhysicalShortcut(keyCodes: [0x39], modifiers: [.command]), nil)
@@ -26,41 +24,16 @@ struct CommandsTests {
         #expect(normalized.contains(.command))
     }
 
-    @Test
-    func commandInventoryDetectsPrimaryAliasAndLogicalCollisions() throws {
+    @Test func commandInventoryDetectsPrimaryAliasAndLogicalCollisions() throws {
         let shortcutA = try #require(PhysicalShortcut(keyCodes: [0x00], modifiers: [.command]))
         let shortcutB = try #require(PhysicalShortcut(keyCodes: [0x01], modifiers: [.command]))
         let commands: [Command<String>] = [
-            Command(
-                id: "open",
-                title: "Open",
-                shortcut: KeyboardShortcut("o", modifiers: .command),
-                physicalShortcut: shortcutA,
-                action: {},
-            ),
-            Command(
-                id: "duplicateLogical",
-                title: "Other Open",
-                shortcut: KeyboardShortcut("o", modifiers: .command),
-                physicalShortcut: shortcutA,
-                action: {},
-            ),
-            Command(
-                id: "save",
-                title: "Save",
-                shortcut: KeyboardShortcut("s", modifiers: .command),
-                physicalShortcut: shortcutB,
-                action: {},
-            ),
+            Command(id: "open", title: "Open", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: shortcutA, action: {}),
+            Command(id: "duplicateLogical", title: "Other Open", shortcut: KeyboardShortcut("o", modifiers: .command), physicalShortcut: shortcutA, action: {}),
+            Command(id: "save", title: "Save", shortcut: KeyboardShortcut("s", modifiers: .command), physicalShortcut: shortcutB, action: {})
         ]
 
-        let inventory = CommandInventory(
-            commands,
-            aliases: [
-                (shortcut: shortcutB, command: "open"),
-                (shortcut: shortcutB, command: "save"),
-            ],
-        )
+        let inventory = CommandInventory(commands, aliases: [(shortcut: shortcutB, command: "open"), (shortcut: shortcutB, command: "save")])
 
         #expect(inventory.hasCollisions)
         expectNoDifference(inventory.command(boundTo: shortcutA)?.id, "open")
@@ -81,12 +54,10 @@ struct CommandsTests {
         expectNoDifference(logicalCollisions.first?.conflictingCommand, "duplicateLogical")
     }
 
-    @Test
-    func commandInventorySearchAndRecentsRankDeterministically() {
+    @Test func commandInventorySearchAndRecentsRankDeterministically() {
         let commands: [Command<String>] = [
-            Command(id: "format", title: "Format Document", keywords: ["pretty"], action: {}),
-            Command(id: "find", title: "Find in Files", subtitle: "Workspace Search", action: {}),
-            Command(id: "close", title: "Close Tab", action: {}),
+            Command(id: "format", title: "Format Document", keywords: ["pretty"], action: {}), Command(id: "find", title: "Find in Files", subtitle: "Workspace Search", action: {}),
+            Command(id: "close", title: "Close Tab", action: {})
         ]
         let inventory = CommandInventory(commands)
 
@@ -100,8 +71,7 @@ struct CommandsTests {
         expectNoDifference(updatedRecent, ["find", "close"])
     }
 
-    @Test
-    func physicalKeysTracksPressReleaseAndFunctionTranslation() {
+    @Test func physicalKeysTracksPressReleaseAndFunctionTranslation() {
         var keys = PhysicalKeys(modifiers: [.function])
         let homeCode = UInt16(Key.Special.home.codes.key)
         let leftCode = UInt16(Key.Special.left.codes.key)
@@ -115,9 +85,7 @@ struct CommandsTests {
         #expect(keys.isEmpty)
     }
 
-    @MainActor
-    @Test
-    func commandPerformRespectsEnabledFlag() {
+    @MainActor @Test func commandPerformRespectsEnabledFlag() {
         var count = 0
         let disabled = Command(id: "disabled", title: "Disabled", isEnabled: false) { count += 1 }
         let enabled = Command(id: "enabled", title: "Enabled", isEnabled: true) { count += 1 }

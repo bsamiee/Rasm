@@ -19,9 +19,7 @@
         self.init(source, port: port, runLoop: runLoop, mode: mode)
     }
 
-    public init(source: CFRunLoopSource, runLoop: CFRunLoop, mode: CFRunLoopMode = .commonModes) {
-        self.init(source, port: nil, runLoop: runLoop, mode: mode)
-    }
+    public init(source: CFRunLoopSource, runLoop: CFRunLoop, mode: CFRunLoopMode = .commonModes) { self.init(source, port: nil, runLoop: runLoop, mode: mode) }
 
     deinit {
         if let port { CFMachPortInvalidate(port) }

@@ -20,36 +20,19 @@ extension InstanceState.Window {
         let onCurrentSpace = spaces.isEmpty || spaces.contains(where: \.shown)
         let onScreen = orderedIn && onCurrentSpace && !record.tags.contains(.hidden) && !record.isMinimized
         self.init(
-            owner: record.ownerPID,
-            number: record.id,
-            frame: record.bounds,
-            layer: record.level,
-            onScreen: onScreen,
-            title: record.title.flatMap { text in text.isEmpty ? nil : text },
-            parent: record.parentID,
-            spaces: spaces,
-            minimized: record.isMinimized,
-            shared: !record.tags.contains(.avoidsCapture),
-        )
+            owner: record.ownerPID, number: record.id, frame: record.bounds, layer: record.level, onScreen: onScreen, title: record.title.flatMap { text in text.isEmpty ? nil : text },
+            parent: record.parentID, spaces: spaces, minimized: record.isMinimized, shared: !record.tags.contains(.avoidsCapture))
     }
 
     // --- [CATALOG]
 
-    static func described(_ number: CGWindowID, catalog: WindowCatalog) throws(DomainError<AutomationReason>) -> Self? {
-        try all(.optionIncludingWindow, catalog: catalog, relativeTo: number).first
-    }
+    static func described(_ number: CGWindowID, catalog: WindowCatalog) throws(DomainError<AutomationReason>) -> Self? { try all(.optionIncludingWindow, catalog: catalog, relativeTo: number).first }
 
     static func all(
-        _ option: CGWindowListOption,
-        catalog: WindowCatalog,
-        relativeTo window: CGWindowID = kCGNullWindowID,
-        of owner: pid_t? = nil,
-        remote: Bool = false,
+        _ option: CGWindowListOption, catalog: WindowCatalog, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil, remote: Bool = false
     ) throws(DomainError<AutomationReason>) -> [Self] {
         let records: [WindowRecord] =
-            if option.contains(.optionIncludingWindow), window != kCGNullWindowID {
-                catalog.window(id: window, options: [.spaces], fields: [.title]).map { record in [record] } ?? []
-            } else {
+            if option.contains(.optionIncludingWindow), window != kCGNullWindowID { catalog.window(id: window, options: [.spaces], fields: [.title]).map { record in [record] } ?? [] } else {
                 catalog.allWindows(options: [.spaces], fields: [.title])
             }
         guard !records.isEmpty else { return [] }
@@ -70,13 +53,10 @@ extension InstanceState.Window {
         let candidates = listing.filter { row in row.owner != owner && ownedFrames.contains(row.frame) }
         let servedPIDs = Set(
             try Set(candidates.map(\.owner)).map { server throws(DomainError<AutomationReason>) -> pid_t? in
-                do throws(Errno) {
-                    return try ProcessResponsibility.responsible(for: server) == owner ? server : nil
-                } catch {
+                do throws(Errno) { return try ProcessResponsibility.responsible(for: server) == owner ? server : nil } catch {
                     throw DomainError<AutomationReason>(subject: "owner of process \(server)", reason: .system(error))
                 }
-            }.compactMap(\.self)
-        )
+            }.compactMap(\.self))
         let served = Dictionary(grouping: candidates.filter { row in servedPIDs.contains(row.owner) }, by: \.frame)
         return rows.map { row in
             var matched = row
@@ -86,14 +66,10 @@ extension InstanceState.Window {
     }
 
     private static func spacesByID(from catalog: WindowCatalog) -> [UInt64: Space] {
-        let spaces = catalog.managedDisplays().flatMap { display in
-            display.spaces.map { record in (record: record, display: display.displayUUID) }
-        }
+        let spaces = catalog.managedDisplays().flatMap { display in display.spaces.map { record in (record: record, display: display.displayUUID) } }
         return Dictionary(grouping: spaces, by: \.record.id).compactMapValues { group in
             let displays = Set(group.map(\.display))
-            return group.last.map { row in
-                Space(row.record, display: displays.count == 1 ? displays.first : nil)
-            }
+            return group.last.map { row in Space(row.record, display: displays.count == 1 ? displays.first : nil) }
         }
     }
 
@@ -125,9 +101,7 @@ extension InstanceState.Activity {
                 let items: [AXUIElement] = Array(try shown.map { window throws(DomainError<AutomationReason>) -> [AXUIElement] in try window.elements(.children) }.joined())
                 let owners: [pid_t?] = try items.map { item throws(DomainError<AutomationReason>) -> pid_t? in try (item.elements(.children).first ?? item).process }
                 return Dictionary(owners.compactMap(\.self).map { owner in (owner, 1) }, uniquingKeysWith: +)
-            } catch  where error.reason.is(\.notOpen) {
-                return [:]
-            }
+            } catch  where error.reason.is(\.notOpen) { return [:] }
         }
         return Dictionary(counts.joined().map { entry in (entry.key, entry.value) }, uniquingKeysWith: max)
     }

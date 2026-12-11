@@ -1,8 +1,6 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private enum CodingKeys: String, CodingKey {
-    case error = "$error"
-}
+private enum CodingKeys: String, CodingKey { case error = "$error" }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,12 +11,12 @@ public struct EncodedResult<Success: Encodable & Sendable>: Encodable, Sendable 
 
     public func encode(to encoder: any Encoder) throws {
         switch result {
-            case .success(let value):
-                var container = encoder.singleValueContainer()
-                try container.encode(value)
-            case .failure(let error):
-                var fields = encoder.container(keyedBy: CodingKeys.self)
-                try fields.encode(EncodedError(error: error), forKey: .error)
+        case .success(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .failure(let error):
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(EncodedError(error: error), forKey: .error)
         }
     }
 }

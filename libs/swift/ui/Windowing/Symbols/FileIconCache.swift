@@ -25,8 +25,8 @@ public struct FileIconRules: Hashable, Sendable {
 
         fileprivate func icon(for state: FolderState) -> SymbolSource {
             switch state {
-                case .collapsed: collapsed
-                case .expanded: expanded
+            case .collapsed: collapsed
+            case .expanded: expanded
             }
         }
     }
@@ -39,12 +39,7 @@ public struct FileIconRules: Hashable, Sendable {
     private let defaultFolder: FolderIcons?
     private let digest: Int
 
-    public init(
-        types: [UTType: SymbolSource] = [:],
-        filenames: [String: SymbolSource] = [:],
-        folders: [String: FolderIcons] = [:],
-        defaultFolder: FolderIcons? = nil,
-    ) {
+    public init(types: [UTType: SymbolSource] = [:], filenames: [String: SymbolSource] = [:], folders: [String: FolderIcons] = [:], defaultFolder: FolderIcons? = nil) {
         self.types = types
         self.filenames = filenames
         self.folders = folders
@@ -58,38 +53,24 @@ public struct FileIconRules: Hashable, Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.digest == rhs.digest
-            && lhs.types == rhs.types
-            && lhs.filenames == rhs.filenames
-            && lhs.folders == rhs.folders
-            && lhs.defaultFolder == rhs.defaultFolder
+        lhs.digest == rhs.digest && lhs.types == rhs.types && lhs.filenames == rhs.filenames && lhs.folders == rhs.folders && lhs.defaultFolder == rhs.defaultFolder
     }
 
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(digest)
-    }
+    public func hash(into hasher: inout Hasher) { hasher.combine(digest) }
 
     // --- [RESOLUTION]
 
     public func icon(for contentType: UTType, folderState: FolderState? = nil, filename: String? = nil) -> SymbolSource? {
-        if let folderState, let icons = filename.flatMap({ name in folders[name] }) ?? defaultFolder {
-            return icons.icon(for: folderState)
-        }
+        if let folderState, let icons = filename.flatMap({ name in folders[name] }) ?? defaultFolder { return icons.icon(for: folderState) }
         guard folderState == nil else { return nil }
-        if let filename, let named = filenames[filename] {
-            return named
-        }
-        if let exact = types[contentType] {
-            return exact
-        }
+        if let filename, let named = filenames[filename] { return named }
+        if let exact = types[contentType] { return exact }
         return bestSupertypeMatch(for: contentType)
     }
 
     private func bestSupertypeMatch(for contentType: UTType) -> SymbolSource? {
         let matching = types.keys.filter { candidate in contentType.conforms(to: candidate) }
-        let mostSpecific = matching.filter { candidate in
-            !matching.contains { other in other != candidate && other.conforms(to: candidate) }
-        }
+        let mostSpecific = matching.filter { candidate in !matching.contains { other in other != candidate && other.conforms(to: candidate) } }
         return mostSpecific.min { lhs, rhs in lhs.identifier < rhs.identifier }.flatMap { winner in types[winner] }
     }
 }
@@ -115,10 +96,7 @@ public actor FileIconCache {
     private var entries: OrderedDictionary<CacheKey, SymbolSource> = [:]
     private let nativeResolver: @Sendable (FileIconRequest) -> SymbolSource
 
-    public init(
-        capacity: Int = 256,
-        nativeResolver: @escaping @Sendable (FileIconRequest) -> SymbolSource = FileIconCache.defaultNativeResolver,
-    ) {
+    public init(capacity: Int = 256, nativeResolver: @escaping @Sendable (FileIconRequest) -> SymbolSource = FileIconCache.defaultNativeResolver) {
         self.capacity = max(1, capacity)
         self.nativeResolver = nativeResolver
     }
@@ -126,40 +104,26 @@ public actor FileIconCache {
     public nonisolated static func defaultNativeResolver(_ request: FileIconRequest) -> SymbolSource {
         let image: NSImage =
             switch request {
-                case .contentType(let type, let folderState):
-                    NSWorkspace.shared.icon(for: folderState == nil ? type : .folder)
-                case .file(let url, let type, let isDirectory):
-                    isDirectory ? NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false)) : NSWorkspace.shared.icon(for: type)
+            case .contentType(let type, let folderState): NSWorkspace.shared.icon(for: folderState == nil ? type : .folder)
+            case .file(let url, let type, let isDirectory): isDirectory ? NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false)) : NSWorkspace.shared.icon(for: type)
             }
         return .image(Image(nsImage: image))
     }
 
     // --- [LOOKUP]
 
-    public var count: Int {
-        entries.count
-    }
+    public var count: Int { entries.count }
 
-    public func clear() {
-        entries.removeAll()
-    }
+    public func clear() { entries.removeAll() }
 
-    public func cachedIcon(
-        for contentType: UTType,
-        folderState: FileIconRules.FolderState? = nil,
-        rules: FileIconRules = FileIconRules(),
-    ) -> SymbolSource? {
+    public func cachedIcon(for contentType: UTType, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) -> SymbolSource? {
         let key = CacheKey.contentType(rules: rules, type: contentType, folderState: folderState)
         guard let existing = entries[key] else { return nil }
         promote(key, value: existing)
         return existing
     }
 
-    public func icon(
-        for contentType: UTType,
-        folderState: FileIconRules.FolderState? = nil,
-        rules: FileIconRules = FileIconRules(),
-    ) -> SymbolSource {
+    public func icon(for contentType: UTType, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) -> SymbolSource {
         let key = CacheKey.contentType(rules: rules, type: contentType, folderState: folderState)
         if let existing = entries[key] {
             promote(key, value: existing)
@@ -170,11 +134,7 @@ public actor FileIconCache {
         return resolved
     }
 
-    public func icon(
-        for url: URL,
-        folderState: FileIconRules.FolderState? = nil,
-        rules: FileIconRules = FileIconRules(),
-    ) async -> SymbolSource {
+    public func icon(for url: URL, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
         let metadata = await Self.readMetadata(for: url)
         let type = metadata.contentType ?? UTType(filenameExtension: url.pathExtension) ?? .item
         let isPackage = metadata.isPackage ?? type.conforms(to: .package)
@@ -182,9 +142,7 @@ public actor FileIconCache {
         let resolvedFolderState = folderState ?? (isDirectory && !isPackage ? .collapsed : nil)
         let filename = url.lastPathComponent
 
-        if let overridden = rules.icon(for: type, folderState: resolvedFolderState, filename: filename) {
-            return overridden
-        }
+        if let overridden = rules.icon(for: type, folderState: resolvedFolderState, filename: filename) { return overridden }
 
         if metadata.isDirectory == true, folderState == nil {
             let dirKey = CacheKey.directory(rules: rules, url: url.standardizedFileURL)
@@ -216,17 +174,14 @@ public actor FileIconCache {
 
     private func store(_ value: SymbolSource, for key: CacheKey) {
         entries[key] = value
-        while entries.count > capacity {
-            entries.removeFirst()
-        }
+        while entries.count > capacity { entries.removeFirst() }
     }
 
-    @concurrent
-    private static func readMetadata(for url: URL) async -> (contentType: UTType?, isDirectory: Bool?, isPackage: Bool?) {
+    @concurrent private static func readMetadata(for url: URL) async -> (contentType: UTType?, isDirectory: Bool?, isPackage: Bool?) {
         guard url.isFileURL else { return (nil, nil, nil) }
         return switch Result(catching: { try url.resourceValues(forKeys: [.contentTypeKey, .isDirectoryKey, .isPackageKey]) }) {
-            case .success(let values): (values.contentType, values.isDirectory, values.isPackage)
-            case .failure: (nil, nil, nil)
+        case .success(let values): (values.contentType, values.isDirectory, values.isPackage)
+        case .failure: (nil, nil, nil)
         }
     }
 }

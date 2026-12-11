@@ -7,10 +7,8 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct KeyAndHotKeyTests {
-    @Test
-    func keyCodableRoundTripsSpecialCharacterAndRawKeyCode() throws {
+@Suite struct KeyAndHotKeyTests {
+    @Test func keyCodableRoundTripsSpecialCharacterAndRawKeyCode() throws {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
 
@@ -25,18 +23,11 @@ struct KeyAndHotKeyTests {
         let tabDecoded = try decoder.decode(Key.self, from: Data(#""\t""#.utf8))
         expectNoDifference(tabDecoded, .special(.tab))
 
-        #expect(throws: DecodingError.self) {
-            _ = try decoder.decode(Key.self, from: Data(#""ab""#.utf8))
-        }
+        #expect(throws: DecodingError.self) { _ = try decoder.decode(Key.self, from: Data(#""ab""#.utf8)) }
     }
 
-    @Test
-    func specialKeysRoundTripMenuGlyphCodes() {
-        for special in Key.Special.allCases {
-            if let glyph = special.codes.glyph {
-                expectNoDifference(Key.Special(glyph: glyph), special)
-            }
-        }
+    @Test func specialKeysRoundTripMenuGlyphCodes() {
+        for special in Key.Special.allCases { if let glyph = special.codes.glyph { expectNoDifference(Key.Special(glyph: glyph), special) } }
         expectNoDifference(Key.Special(glyph: -999), nil)
         expectNoDifference(Key.Special.globe.codes.key, 0xB3)
         expectNoDifference(Key.Special.f20.codes.key, 0x5A)
@@ -48,8 +39,7 @@ struct KeyAndHotKeyTests {
         expectNoDifference(Set(Key.Special.allCases.map(\.codes.key)).count, Key.Special.allCases.count)
     }
 
-    @Test
-    func unicodeInputSegmentsChunkAtTwentyUTF16UnitsAndSplitSpecialKeys() {
+    @Test func unicodeInputSegmentsChunkAtTwentyUTF16UnitsAndSplitSpecialKeys() {
         expectNoDifference("".unicodeInputSegments(), [])
         expectNoDifference("hello\tworld\r\n!".unicodeInputSegments(), [.unicode("hello"), .special(.tab), .unicode("world"), .special(.return), .unicode("!")])
 
@@ -68,28 +58,20 @@ struct KeyAndHotKeyTests {
         }
     }
 
-    @Test
-    func keyStrokesRespectModifiersAndRejectUnmappedModifiedCharacters() throws {
+    @Test func keyStrokesRespectModifiersAndRejectUnmappedModifiedCharacters() throws {
         let direct = try Key.code(12).strokes(holding: [.command]) { _, _ in nil }
         expectNoDifference(direct, [Stroke(code: 12, flags: Modifier.command.key.flag, text: nil)])
 
-        let mapped = try Key.character("a").strokes(holding: [.option]) { _, _ in
-            [Stroke(code: 0, flags: Modifier.option.key.flag, text: .unicode("å"))]
-        }
+        let mapped = try Key.character("a").strokes(holding: [.option]) { _, _ in [Stroke(code: 0, flags: Modifier.option.key.flag, text: .unicode("å"))] }
         expectNoDifference(mapped, [Stroke(code: 0, flags: Modifier.option.key.flag, text: .unicode("å"))])
 
         let newlineWithModifier = try Key.character("\n").strokes(holding: [.command]) { _, _ in nil }
-        expectNoDifference(
-            newlineWithModifier,
-            [Stroke(code: Key.Special.return.codes.key, flags: Modifier.command.key.flag, text: nil)],
-        )
+        expectNoDifference(newlineWithModifier, [Stroke(code: Key.Special.return.codes.key, flags: Modifier.command.key.flag, text: nil)])
 
         let fallback = try Key.character("é").strokes(holding: []) { _, _ in nil }
         expectNoDifference(fallback, [Stroke(code: Key.unmappedCode, flags: [], text: .unicode("é"))])
 
-        let thrown = #expect(throws: DomainError<KeyLayoutReason>.self) {
-            _ = try Key.character("é").strokes(holding: [.command, .shift]) { _, _ in nil }
-        }
+        let thrown = #expect(throws: DomainError<KeyLayoutReason>.self) { _ = try Key.character("é").strokes(holding: [.command, .shift]) { _, _ in nil } }
         expectNoDifference(thrown?.subject, "command+shift+é")
         expectNoDifference(thrown?.reason, .absent)
 
@@ -97,8 +79,7 @@ struct KeyAndHotKeyTests {
         expectNoDifference(Modifier.function.layoutState, 0)
     }
 
-    @Test
-    func modifierMasksRoundTripLogicalAndSidedEventFlags() {
+    @Test func modifierMasksRoundTripLogicalAndSidedEventFlags() {
         let mask: ModifierMask = [.command, .shift, .option, .control, .function, .capsLock]
         expectNoDifference(ModifierMask(flags: mask.cgEventFlags), mask)
         expectNoDifference(ModifierMask(carbonModifiers: Int(mask.carbonModifiers)), mask)
@@ -110,8 +91,7 @@ struct KeyAndHotKeyTests {
         expectNoDifference(SidedModifierMask(flags: SidedModifierMask.rightCommand.cgEventFlags), .rightCommand)
     }
 
-    @Test
-    func systemShortcutConvertsCarbonModifiersAndExtractsCGEvent() throws {
+    @Test func systemShortcutConvertsCarbonModifiersAndExtractsCGEvent() throws {
         let shortcut = SystemShortcut(keyCode: 49, modifiers: [.command, .shift])
         let roundTripped = SystemShortcut(keyCode: 49, carbonModifiers: Int(shortcut.carbonModifiers))
         expectNoDifference(roundTripped, shortcut)
@@ -121,9 +101,7 @@ struct KeyAndHotKeyTests {
         expectNoDifference(SystemShortcut(event: event), shortcut)
     }
 
-    @Test
-    @MainActor
-    func globalHotKeySuspensionTogglesStateCleanly() {
+    @Test @MainActor func globalHotKeySuspensionTogglesStateCleanly() {
         let original = GlobalHotKey.isSuspended
         defer { GlobalHotKey.isSuspended = original }
         GlobalHotKey.isSuspended = true
@@ -135,9 +113,7 @@ struct KeyAndHotKeyTests {
 
         GlobalHotKey.withSuspended {
             #expect(GlobalHotKey.isSuspended)
-            GlobalHotKey.withSuspended {
-                #expect(GlobalHotKey.isSuspended)
-            }
+            GlobalHotKey.withSuspended { #expect(GlobalHotKey.isSuspended) }
             #expect(GlobalHotKey.isSuspended)
         }
         #expect(!GlobalHotKey.isSuspended)

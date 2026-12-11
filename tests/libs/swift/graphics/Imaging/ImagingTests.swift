@@ -12,10 +12,8 @@ internal import UniformTypeIdentifiers
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite
-struct ImagingUnitTests {
-    @Test
-    func derivesDualModeFourRoleColorContractsAndNormalizesHDR() throws {
+@Suite struct ImagingUnitTests {
+    @Test func derivesDualModeFourRoleColorContractsAndNormalizesHDR() throws {
         let sdr = ColorContract.sdr
         expectNoDifference(sdr.pixelFormat(for: .working), .rgba16Float)
         expectNoDifference(sdr.pixelFormat(for: .intermediate), .rgba16Float)
@@ -59,8 +57,7 @@ struct ImagingUnitTests {
         let resolvedSpace = try edr.colorSpace(for: .working)
         let space = try #require(resolvedSpace)
         let overbrightColor = try #require(CIColor(red: 8.0, green: 2.0, blue: 1.5, alpha: 1.0, colorSpace: space))
-        let overbright = CIImage(color: overbrightColor)
-            .cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2))
+        let overbright = CIImage(color: overbrightColor).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2))
         let normalized = edr.normalizedHDRImage(overbright, peakHeadroom: 3.0)
         let dithered = sdr.applySubLSBDithering(to: normalized, bitDepth: 10)
         expectNoDifference(dithered.extent, overbright.extent)
@@ -68,9 +65,7 @@ struct ImagingUnitTests {
         let context = CIContext(options: [.workingColorSpace: space, .cacheIntermediates: false])
         var rgba = [Float](repeating: 0, count: 4)
         rgba.withUnsafeMutableBytes { buffer in
-            if let base = buffer.baseAddress {
-                unsafe context.render(normalized, toBitmap: base, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: space)
-            }
+            if let base = buffer.baseAddress { unsafe context.render(normalized, toBitmap: base, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: space) }
         }
         let deltaR: Float = abs(rgba[0] - 3.0)
         let deltaG: Float = abs(rgba[1] - 2.0)
@@ -81,8 +76,7 @@ struct ImagingUnitTests {
         #expect(deltaB < tolerance)
     }
 
-    @Test
-    func storesMergesAndCropsSparse256x256RasterSnapshots() throws {
+    @Test func storesMergesAndCropsSparse256x256RasterSnapshots() throws {
         var snapshot = RasterSnapshot(pixelWidth: 1_024, pixelHeight: 1_024)
         let tileData = Data(repeating: 0xAB, count: 128)
         let originTile = TileCoordinate(x: 0, y: 0)
@@ -117,8 +111,7 @@ struct ImagingUnitTests {
         }
     }
 
-    @Test
-    func decodesThumbnailsAndReadsPropertiesWithoutFullDecode() async throws {
+    @Test func decodesThumbnailsAndReadsPropertiesWithoutFullDecode() async throws {
         let spec = OffscreenCanvas.Spec(preset: .tile256, gamut: .displayP3, layout: .bgra32Little)
         let sourceImage = try OffscreenCanvas.makeBandsImage(spec, bands: 8)
         let pngData = try sourceImage.encodedData(as: .png)
@@ -139,19 +132,11 @@ struct ImagingUnitTests {
             expectNoDifference(max(fileThumb.width, fileThumb.height), 32)
         }
 
-        await #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try await dataSource.decode(maximumPixelDimension: 0)
-        }
-        await #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try await ImageThumbnail.data(Data([0, 1, 2, 3])).decode(maximumPixelDimension: 32)
-        }
-        #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try ImageThumbnail.data(Data()).properties()
-        }
+        await #expect(throws: DomainError<ImagingReason>.self) { _ = try await dataSource.decode(maximumPixelDimension: 0) }
+        await #expect(throws: DomainError<ImagingReason>.self) { _ = try await ImageThumbnail.data(Data([0, 1, 2, 3])).decode(maximumPixelDimension: 32) }
+        #expect(throws: DomainError<ImagingReason>.self) { _ = try ImageThumbnail.data(Data()).properties() }
         let remoteURL = try #require(URL(string: "https://example.com/image.png"))
-        #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try ImageThumbnail.file(remoteURL).properties()
-        }
+        #expect(throws: DomainError<ImagingReason>.self) { _ = try ImageThumbnail.file(remoteURL).properties() }
 
         let (entered, markEntered) = AsyncStream<Void>.makeStream()
         let (release, markRelease) = AsyncStream<Void>.makeStream()
@@ -165,18 +150,13 @@ struct ImagingUnitTests {
         cancelledTask.cancel()
         markRelease.yield()
         markRelease.finish()
-        await #expect(throws: DomainError<ImagingReason>(subject: "Data(\(pngData.count) bytes)", reason: .cancelled)) {
-            _ = try await cancelledTask.value
-        }
+        await #expect(throws: DomainError<ImagingReason>(subject: "Data(\(pngData.count) bytes)", reason: .cancelled)) { _ = try await cancelledTask.value }
     }
 
-    @Test
-    func extractsVariableCountImagePaletteWithDominantAndDistinctAccents() async throws {
+    @Test func extractsVariableCountImagePaletteWithDominantAndDistinctAccents() async throws {
         let extent = CGRect(x: 0, y: 0, width: 32, height: 32)
-        let leftHalf = CIImage(color: CIColor(red: 0.9, green: 0.1, blue: 0.1, alpha: 1.0))
-            .cropped(to: CGRect(x: 0, y: 0, width: 24, height: 32))
-        let rightStrip = CIImage(color: CIColor(red: 0.05, green: 0.3, blue: 0.95, alpha: 1.0))
-            .cropped(to: CGRect(x: 24, y: 0, width: 8, height: 32))
+        let leftHalf = CIImage(color: CIColor(red: 0.9, green: 0.1, blue: 0.1, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 24, height: 32))
+        let rightStrip = CIImage(color: CIColor(red: 0.05, green: 0.3, blue: 0.95, alpha: 1.0)).cropped(to: CGRect(x: 24, y: 0, width: 8, height: 32))
         let composed = rightStrip.composited(over: leftHalf).cropped(to: extent)
 
         let single = try #require(try ImagePalette.extract(from: composed, count: 1))
@@ -192,9 +172,8 @@ struct ImagingUnitTests {
         #expect(multi.dominant.linearRGB.x > multi.dominant.linearRGB.z)
         #expect(accentWeight > zeroWeight)
 
-        let partial = CIImage(color: CIColor(red: 0.1, green: 0.8, blue: 0.2, alpha: 1.0))
-            .cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16))
-            .composited(over: CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent))
+        let partial = CIImage(color: CIColor(red: 0.1, green: 0.8, blue: 0.2, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16)).composited(
+            over: CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent))
         let partialPalette = try #require(try ImagePalette.extract(from: partial, count: 3))
         #expect(partialPalette.dominant.linearRGB.y > partialPalette.dominant.linearRGB.x)
 
@@ -212,9 +191,7 @@ struct ImagingUnitTests {
         let transparent = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent)
         expectNoDifference(try ImagePalette.extract(from: transparent), nil)
         expectNoDifference(try ImagePalette.extract(from: CIImage.empty()), nil)
-        #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try ImagePalette.extract(from: CIImage(color: CIColor.red))
-        }
+        #expect(throws: DomainError<ImagingReason>.self) { _ = try ImagePalette.extract(from: CIImage(color: CIColor.red)) }
 
         let spec = OffscreenCanvas.Spec(preset: .tile256, gamut: .sRGB, layout: .bgra32Little)
         let bandData = try OffscreenCanvas.makeBandsImage(spec, bands: 4).encodedData(as: .png)
@@ -228,14 +205,11 @@ struct ImagingUnitTests {
         #expect(brightSwatch.cgColor != nil)
     }
 
-    @Test
-    func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
+    @Test func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
         let width = 64
         let height = 513
-        let topHalf = CIImage(color: CIColor(red: 0.85, green: 0.15, blue: 0.15, alpha: 1.0))
-            .cropped(to: CGRect(x: 0, y: 256, width: width, height: 257))
-        let bottomHalf = CIImage(color: CIColor(red: 0.1, green: 0.2, blue: 0.85, alpha: 1.0))
-            .cropped(to: CGRect(x: 0, y: 0, width: width, height: 256))
+        let topHalf = CIImage(color: CIColor(red: 0.85, green: 0.15, blue: 0.15, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 256, width: width, height: 257))
+        let bottomHalf = CIImage(color: CIColor(red: 0.1, green: 0.2, blue: 0.85, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: width, height: 256))
         let multiStripImage = topHalf.composited(over: bottomHalf)
 
         try await withTemporaryDirectory { directory in
@@ -252,8 +226,7 @@ struct ImagingUnitTests {
             #expect(pixels[topOffset] > pixels[topOffset + 2])
             #expect(pixels[bottomOffset + 2] > pixels[bottomOffset])
 
-            let translucent = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5))
-                .cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
+            let translucent = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
             let defaultURL = directory.appending(path: "premultiplied.png")
             let customURL = directory.appending(path: "unpremultiplied-context.png")
             let linearP3 = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
@@ -268,43 +241,26 @@ struct ImagingUnitTests {
             #expect(pixelsMatch)
 
             let tiffURL = directory.appending(path: "streamed-hdr.tiff")
-            try ImageStreamExporter.export(
-                multiStripImage.cropped(to: CGRect(x: 0, y: 0, width: 32, height: 300)),
-                to: tiffURL,
-                layout: .rgba16Float,
-            )
+            try ImageStreamExporter.export(multiStripImage.cropped(to: CGRect(x: 0, y: 0, width: 32, height: 300)), to: tiffURL, layout: .rgba16Float)
             let tiffProps = try ImageThumbnail.file(tiffURL).properties()
             expectNoDifference(tiffProps.pixelWidth, 32)
             expectNoDifference(tiffProps.pixelHeight, 300)
 
-            #expect(throws: DomainError<ImagingReason>.self) {
-                try ImageStreamExporter.export(CIImage.empty(), to: directory.appending(path: "empty.png"))
-            }
-            #expect(throws: DomainError<ImagingReason>.self) {
-                try ImageStreamExporter.export(CIImage(color: CIColor.red), to: directory.appending(path: "infinite.png"))
-            }
-            #expect(throws: DomainError<ImagingReason>.self) {
-                try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "missing-dir/out.png"))
-            }
-            #expect(throws: DomainError<ImagingReason>.self) {
-                try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "bad.txt"))
-            }
-            #expect(throws: DomainError<ImagingReason>.self) {
-                _ = try decodedPNG.encodedData(as: .plainText)
-            }
+            #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(CIImage.empty(), to: directory.appending(path: "empty.png")) }
+            #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(CIImage(color: CIColor.red), to: directory.appending(path: "infinite.png")) }
+            #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "missing-dir/out.png")) }
+            #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "bad.txt")) }
+            #expect(throws: DomainError<ImagingReason>.self) { _ = try decodedPNG.encodedData(as: .plainText) }
         }
 
         let remoteURL = try #require(URL(string: "https://example.com/export.png"))
-        #expect(throws: DomainError<ImagingReason>.self) {
-            try ImageStreamExporter.export(multiStripImage, to: remoteURL)
-        }
+        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(multiStripImage, to: remoteURL) }
 
         let tempFiles = try FileManager.default.contentsOfDirectory(at: URL.temporaryDirectory, includingPropertiesForKeys: nil)
         expectNoDifference(tempFiles.map(\.lastPathComponent).filter { name in name.hasPrefix("imaging-export-") }, [])
     }
 
-    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil))
-    func evictsCacheEntriesByLRUFrameTTLIdleClockPressureAndPrepareInvalidationRace() async throws {
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil)) func evictsCacheEntriesByLRUFrameTTLIdleClockPressureAndPrepareInvalidationRace() async throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 8, height: 8, mipmapped: false)
         descriptor.storageMode = .private
@@ -384,9 +340,7 @@ struct ImagingUnitTests {
         }
         for await _ in enteredStream { break }
         let coalesced = Task.immediate {
-            try await cache.prepare(raceKey) { () async throws(DomainError<ImagingReason>) in
-                throw DomainError<ImagingReason>(subject: "Duplicate prepare", reason: .renderFailed(nil))
-            }.width
+            try await cache.prepare(raceKey) { () async throws(DomainError<ImagingReason>) in throw DomainError<ImagingReason>(subject: "Duplicate prepare", reason: .renderFailed(nil)) }.width
         }
         cache.invalidate(identifier: "racing")
         releaseContinuation.yield()

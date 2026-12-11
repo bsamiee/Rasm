@@ -7,12 +7,9 @@ extension PlacementTransitions {
     // --- [SESSION]
 
     public static func openSwitcher(slot: Int, state: inout DesktopState) -> [DesktopEffect] {
-        guard let profile = state.policy.switcherProfiles.first(where: { profile in profile.slot == slot }) ?? state.policy.switcherProfiles.first else {
-            return []
-        }
+        guard let profile = state.policy.switcherProfiles.first(where: { profile in profile.slot == slot }) ?? state.policy.switcherProfiles.first else { return [] }
         let resolved = resolveSwitcher(profile: profile, query: "", selectedID: state.focusedWindowID, state: state)
-        let teardown: [DesktopEffect] =
-            if case .switcher = state.interactionMode { [] } else { exitCurrentMode(state: &state) }
+        let teardown: [DesktopEffect] = if case .switcher = state.interactionMode { [] } else { exitCurrentMode(state: &state) }
         state.interactionMode = .switcher(resolved)
         return teardown + [.presentSwitcher(resolved)]
     }
@@ -54,18 +51,14 @@ extension PlacementTransitions {
     // --- [CANDIDATES]
 
     public static func applySwitcherInlineAction(_ action: SwitcherInlineAction, state: inout DesktopState) -> [DesktopEffect] {
-        guard
-            case .switcher(let current) = state.interactionMode,
-            let candidate = current.selectedCandidate,
-            let window = state.windows[candidate.id]
-        else { return [] }
+        guard case .switcher(let current) = state.interactionMode, let candidate = current.selectedCandidate, let window = state.windows[candidate.id] else { return [] }
         let systemCommand: SystemWindowCommand =
             switch action {
-                case .close: .close
-                case .toggleMinimize: .minimize
-                case .toggleFullscreen: .fullscreen
-                case .hideApp: .hide
-                case .quitApp: .quit
+            case .close: .close
+            case .toggleMinimize: .minimize
+            case .toggleFullscreen: .fullscreen
+            case .hideApp: .hide
+            case .quitApp: .quit
             }
         return [.performSystemCommand(windowID: window.id, pid: window.pid, bundleID: window.bundleID, command: systemCommand)]
     }
@@ -78,20 +71,9 @@ extension PlacementTransitions {
         return [.presentSwitcher(updated)]
     }
 
-    private static func resolveSwitcher(
-        profile: SwitcherProfile,
-        query: String,
-        selectedID: CGWindowID?,
-        state: DesktopState,
-    ) -> SwitcherState<CGWindowID> {
+    private static func resolveSwitcher(profile: SwitcherProfile, query: String, selectedID: CGWindowID?, state: DesktopState) -> SwitcherState<CGWindowID> {
         SwitcherState.resolve(
-            profile: profile,
-            candidates: state.switcherCandidates,
-            activeAppBundleID: state.focusedWindowID.flatMap { state.windows[$0]?.bundleID },
-            activeSpaceID: state.activeSpaceID,
-            activeDisplayID: state.activeDisplayID,
-            query: query,
-            selectedID: selectedID,
-        )
+            profile: profile, candidates: state.switcherCandidates, activeAppBundleID: state.focusedWindowID.flatMap { state.windows[$0]?.bundleID }, activeSpaceID: state.activeSpaceID,
+            activeDisplayID: state.activeDisplayID, query: query, selectedID: selectedID)
     }
 }

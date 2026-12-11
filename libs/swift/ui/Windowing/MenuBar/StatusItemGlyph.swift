@@ -50,18 +50,11 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
     public let sparklineValues: [Double]
     public let isTemplate: Bool
 
-    public var pointSize: CGSize {
-        CGSize(width: pointWidth, height: pointHeight)
-    }
+    public var pointSize: CGSize { CGSize(width: pointWidth, height: pointHeight) }
 
     public init(
-        pointSize: CGSize = defaultPointSize,
-        symbolName: String? = nil,
-        badge: StatusItemGlyphBadge? = nil,
-        hasStatusDot: Bool = false,
-        stackedLines: StatusItemStackedLines? = nil,
-        sparklineValues: [Double] = [],
-        isTemplate: Bool = true,
+        pointSize: CGSize = defaultPointSize, symbolName: String? = nil, badge: StatusItemGlyphBadge? = nil, hasStatusDot: Bool = false, stackedLines: StatusItemStackedLines? = nil,
+        sparklineValues: [Double] = [], isTemplate: Bool = true
     ) {
         self.pointWidth = max(StatusItemGlyphMetrics.minimumDimension, pointSize.width)
         self.pointHeight = max(StatusItemGlyphMetrics.minimumDimension, pointSize.height)
@@ -76,8 +69,7 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public final class StatusItemGlyphRenderer {
+@MainActor public final class StatusItemGlyphRenderer {
     public static let maximumCacheCount = 64
 
     public private(set) var cache: OrderedDictionary<StatusItemGlyphSpec, NSImage> = [:]
@@ -90,26 +82,16 @@ public final class StatusItemGlyphRenderer {
             return existing
         }
         let rendered = render(spec)
-        if cache.count >= Self.maximumCacheCount {
-            cache.removeFirst()
-        }
+        if cache.count >= Self.maximumCacheCount { cache.removeFirst() }
         cache[spec] = rendered
         return rendered
     }
 
-    public func image(baseImage: NSImage, spec: StatusItemGlyphSpec, inset: CGFloat = 1) -> NSImage {
-        render(spec, baseImage: baseImage, inset: inset)
-    }
+    public func image(baseImage: NSImage, spec: StatusItemGlyphSpec, inset: CGFloat = 1) -> NSImage { render(spec, baseImage: baseImage, inset: inset) }
 
-    public func clearCache() {
-        cache.removeAll()
-    }
+    public func clearCache() { cache.removeAll() }
 
-    private func render(
-        _ spec: StatusItemGlyphSpec,
-        baseImage: NSImage? = nil,
-        inset: CGFloat = StatusItemGlyphMetrics.symbolInset,
-    ) -> NSImage {
+    private func render(_ spec: StatusItemGlyphSpec, baseImage: NSImage? = nil, inset: CGFloat = StatusItemGlyphMetrics.symbolInset) -> NSImage {
         let image = NSImage(size: spec.pointSize, flipped: false) { bounds in
             Self.draw(spec, baseImage: baseImage, inset: inset, in: bounds)
             return true
@@ -124,54 +106,34 @@ public final class StatusItemGlyphRenderer {
         let resolvedInset = min(max(0, inset), min(bounds.width, bounds.height) * 0.5)
         let baseArea = bounds.insetBy(dx: resolvedInset, dy: resolvedInset)
         if let base, !baseArea.isEmpty, base.size.width > 0, base.size.height > 0 {
-            let baseRect = AVMakeRect(aspectRatio: base.size, insideRect: baseArea)
-                .pixelAligned(scale: StatusItemPixelGrid.defaultScale)
+            let baseRect = AVMakeRect(aspectRatio: base.size, insideRect: baseArea).pixelAligned(scale: StatusItemPixelGrid.defaultScale)
             base.draw(in: baseRect, from: .zero, operation: .sourceOver, fraction: 1)
         }
 
         if !spec.sparklineValues.isEmpty {
-            let area = StatusItemPixelGrid.snapRect(
-                bounds.insetBy(dx: StatusItemGlyphMetrics.sparklineHorizontalInset, dy: StatusItemGlyphMetrics.sparklineVerticalInset)
-            )
+            let area = StatusItemPixelGrid.snapRect(bounds.insetBy(dx: StatusItemGlyphMetrics.sparklineHorizontalInset, dy: StatusItemGlyphMetrics.sparklineVerticalInset))
             ink.setFill()
             for column in StatusItemPixelGrid.sparklineColumnRects(values: spec.sparklineValues, in: area) {
-                NSBezierPath(
-                    roundedRect: column,
-                    xRadius: StatusItemGlyphMetrics.sparklineCornerRadius,
-                    yRadius: StatusItemGlyphMetrics.sparklineCornerRadius,
-                ).fill()
+                NSBezierPath(roundedRect: column, xRadius: StatusItemGlyphMetrics.sparklineCornerRadius, yRadius: StatusItemGlyphMetrics.sparklineCornerRadius).fill()
             }
         }
 
-        if let stacked = spec.stackedLines {
-            drawStackedText(stacked, ink: ink, in: bounds)
-        }
+        if let stacked = spec.stackedLines { drawStackedText(stacked, ink: ink, in: bounds) }
 
         if spec.hasStatusDot {
             let dotSize = StatusItemGlyphMetrics.statusDotDiameter
             let expansion = StatusItemGlyphMetrics.haloExpansion
-            let halo = StatusItemPixelGrid.snapRect(
-                CGRect(x: bounds.maxX - dotSize - expansion, y: bounds.minY, width: dotSize + expansion, height: dotSize + expansion)
-            )
+            let halo = StatusItemPixelGrid.snapRect(CGRect(x: bounds.maxX - dotSize - expansion, y: bounds.minY, width: dotSize + expansion, height: dotSize + expansion))
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current?.compositingOperation = .clear
             NSBezierPath(ovalIn: halo).fill()
             NSGraphicsContext.restoreGraphicsState()
             ink.setFill()
-            let dot = StatusItemPixelGrid.snapRect(
-                CGRect(
-                    x: halo.minX + StatusItemGlyphMetrics.haloInset,
-                    y: halo.minY + StatusItemGlyphMetrics.haloInset,
-                    width: dotSize,
-                    height: dotSize,
-                )
-            )
+            let dot = StatusItemPixelGrid.snapRect(CGRect(x: halo.minX + StatusItemGlyphMetrics.haloInset, y: halo.minY + StatusItemGlyphMetrics.haloInset, width: dotSize, height: dotSize))
             NSBezierPath(ovalIn: dot).fill()
         }
 
-        if let badge = spec.badge {
-            drawBadge(badge, ink: ink, in: bounds)
-        }
+        if let badge = spec.badge { drawBadge(badge, ink: ink, in: bounds) }
     }
 
     private static func drawStackedText(_ stacked: StatusItemStackedLines, ink: NSColor, in bounds: CGRect) {
@@ -179,15 +141,11 @@ public final class StatusItemGlyphRenderer {
         let lineHeight = font.ascender - font.descender + font.leading
         let rowHeight = bounds.height * 0.5
         let textSize = CGSize(width: bounds.width, height: lineHeight)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: ink,
-        ]
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
         for (value, centerY) in [(stacked.top, bounds.midY + rowHeight * 0.5), (stacked.bottom, bounds.midY - rowHeight * 0.5)] {
             let text = NSString(string: value)
             let measured = text.boundingRect(with: textSize, options: .usesDeviceMetrics, attributes: attributes, context: nil)
-            let origin = CGPoint(x: bounds.midX - measured.midX, y: centerY - measured.midY)
-                .pixelAligned(scale: StatusItemPixelGrid.defaultScale)
+            let origin = CGPoint(x: bounds.midX - measured.midX, y: centerY - measured.midY).pixelAligned(scale: StatusItemPixelGrid.defaultScale)
             let rect = CGRect(origin: origin, size: textSize)
             text.draw(with: rect, options: .usesDeviceMetrics, attributes: attributes, context: nil)
         }
@@ -196,18 +154,12 @@ public final class StatusItemGlyphRenderer {
     private static func drawBadge(_ badge: StatusItemGlyphBadge, ink: NSColor, in bounds: CGRect) {
         let badgeSize =
             switch badge {
-                case .dot: StatusItemGlyphMetrics.dotBadgeSize
-                case .pill: StatusItemGlyphMetrics.pillBadgeSize
+            case .dot: StatusItemGlyphMetrics.dotBadgeSize
+            case .pill: StatusItemGlyphMetrics.pillBadgeSize
             }
         let expansion = StatusItemGlyphMetrics.haloExpansion
         let haloRect = StatusItemPixelGrid.snapRect(
-            CGRect(
-                x: bounds.maxX - badgeSize.width - expansion,
-                y: bounds.maxY - badgeSize.height - expansion,
-                width: badgeSize.width + expansion,
-                height: badgeSize.height + expansion,
-            )
-        )
+            CGRect(x: bounds.maxX - badgeSize.width - expansion, y: bounds.maxY - badgeSize.height - expansion, width: badgeSize.width + expansion, height: badgeSize.height + expansion))
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current?.compositingOperation = .clear
         NSBezierPath(roundedRect: haloRect, xRadius: haloRect.height * 0.5, yRadius: haloRect.height * 0.5).fill()
@@ -217,15 +169,9 @@ public final class StatusItemGlyphRenderer {
         NSBezierPath(roundedRect: badgeRect, xRadius: badgeRect.height * 0.5, yRadius: badgeRect.height * 0.5).fill()
 
         guard case .pill(let text) = badge, !text.isEmpty else { return }
-        let labelAttributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: StatusItemGlyphMetrics.badgeFontSize, weight: .bold),
-            .foregroundColor: NSColor.white,
-        ]
+        let labelAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: StatusItemGlyphMetrics.badgeFontSize, weight: .bold), .foregroundColor: NSColor.white]
         let measured = NSString(string: text).size(withAttributes: labelAttributes)
-        let origin = CGPoint(
-            x: StatusItemPixelGrid.snap(badgeRect.midX - measured.width * 0.5),
-            y: StatusItemPixelGrid.snap(badgeRect.midY - measured.height * 0.5),
-        )
+        let origin = CGPoint(x: StatusItemPixelGrid.snap(badgeRect.midX - measured.width * 0.5), y: StatusItemPixelGrid.snap(badgeRect.midY - measured.height * 0.5))
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current?.compositingOperation = .destinationOut
         NSString(string: text).draw(at: origin, withAttributes: labelAttributes)
@@ -238,26 +184,15 @@ public final class StatusItemGlyphRenderer {
 public enum StatusItemPixelGrid: Sendable {
     public static let defaultScale: CGFloat = StatusItemGlyphMetrics.defaultPixelScale
 
-    public static func snap(_ value: CGFloat, scale: CGFloat = defaultScale) -> CGFloat {
-        value.pixelAligned(scale: max(1, scale.rounded()))
-    }
+    public static func snap(_ value: CGFloat, scale: CGFloat = defaultScale) -> CGFloat { value.pixelAligned(scale: max(1, scale.rounded())) }
 
     public static func snapRect(_ rect: CGRect, scale: CGFloat = defaultScale) -> CGRect {
         let factor = max(1, scale.rounded())
         let aligned = rect.pixelAligned(scale: factor)
-        return CGRect(
-            x: aligned.minX,
-            y: aligned.minY,
-            width: max(1 / factor, aligned.width),
-            height: max(1 / factor, aligned.height),
-        )
+        return CGRect(x: aligned.minX, y: aligned.minY, width: max(1 / factor, aligned.width), height: max(1 / factor, aligned.height))
     }
 
-    public static func sparklineColumnRects(
-        values: [Double],
-        in bounds: CGRect,
-        scale: CGFloat = defaultScale,
-    ) -> [CGRect] {
+    public static func sparklineColumnRects(values: [Double], in bounds: CGRect, scale: CGFloat = defaultScale) -> [CGRect] {
         let capped = Array(values.prefix(StatusItemGlyphMetrics.maxSparklineColumns))
         guard !capped.isEmpty, bounds.width > 0, bounds.height > 0 else { return [] }
         let slotWidth = bounds.width / CGFloat(capped.count)
@@ -269,7 +204,5 @@ public enum StatusItemPixelGrid: Sendable {
         }
     }
 
-    fileprivate static func normalizedSample(_ sample: Double) -> Double {
-        sample.isFinite ? min(max(sample, 0), 1) : 0
-    }
+    fileprivate static func normalizedSample(_ sample: Double) -> Double { sample.isFinite ? min(max(sample, 0), 1) : 0 }
 }

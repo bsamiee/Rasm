@@ -25,9 +25,7 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         let subject: String
         let receipt = Deferred<Result<Void, DomainError<RPCReason>>>()
 
-        init(data: Data, subject: String) {
-            (self.data, self.subject) = (data, subject)
-        }
+        init(data: Data, subject: String) { (self.data, self.subject) = (data, subject) }
 
         var isCancelled: Bool { cancelled.load(ordering: .acquiring) }
 
@@ -43,24 +41,16 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
     private let encoder = JSONLines.encoder()
     private let decoder = JSONDecoder()
 
-    private init(
-        timeout: Duration,
-        clock: any Clock<Duration>,
-        failure: @escaping @Sendable (DomainError<RPCReason>) -> Failure,
-    ) {
+    private init(timeout: Duration, clock: any Clock<Duration>, failure: @escaping @Sendable (DomainError<RPCReason>) -> Failure) {
         (self.timeout, self.clock, self.failure) = (timeout, clock, failure)
     }
 
     // --- [LIFECYCLE]
 
     package static func run<Value>(
-        reading lines: sending some AsyncSequence<Data, any Error>,
-        writing write: @escaping @Sendable (Data) async throws -> Void,
-        timeout: Duration,
-        clock: some Clock<Duration> & Sendable = ContinuousClock(),
-        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue,
-        failure: @escaping @Sendable (DomainError<RPCReason>) -> Failure,
-        _ body: (RPCConnection) async -> Value,
+        reading lines: sending some AsyncSequence<Data, any Error>, writing write: @escaping @Sendable (Data) async throws -> Void, timeout: Duration,
+        clock: some Clock<Duration> & Sendable = ContinuousClock(), handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue,
+        failure: @escaping @Sendable (DomainError<RPCReason>) -> Failure, _ body: (RPCConnection) async -> Value
     ) async -> Value {
         let connection = RPCConnection(timeout: timeout, clock: clock, failure: failure)
         async let _ = connection.drain(write: write)
@@ -75,53 +65,30 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
     }
 
     package static func runProcess<Value: Sendable>(
-        _ configuration: Subprocess.Configuration,
-        timeout: Duration,
-        clock: some Clock<Duration> & Sendable = ContinuousClock(),
-        maxLineBytes: Int = .max,
-        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue,
-        failure: @escaping @Sendable (DomainError<RPCReason>) -> Failure,
-        _ body: @escaping @Sendable (RPCConnection) async -> Value,
+        _ configuration: Subprocess.Configuration, timeout: Duration, clock: some Clock<Duration> & Sendable = ContinuousClock(), maxLineBytes: Int = .max,
+        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue, failure: @escaping @Sendable (DomainError<RPCReason>) -> Failure,
+        _ body: @escaping @Sendable (RPCConnection) async -> Value
     ) async throws(Failure) -> (status: TerminationStatus, value: Value) {
         do {
             let result = try await Subprocess.run(configuration, input: .inputWriter, output: .sequence, error: .discarded) { execution in
                 let input = execution.standardInputWriter
                 let lines = JSONLines.chunks(execution.standardOutput.map(Data.init(buffer:)), maxBytes: maxLineBytes)
-                let value = await run(
-                    reading: lines,
-                    writing: { line in _ = try await input.write(line) },
-                    timeout: timeout,
-                    clock: clock,
-                    handler: handler,
-                    failure: failure,
-                    body,
-                )
+                let value = await run(reading: lines, writing: { line in _ = try await input.write(line) }, timeout: timeout, clock: clock, handler: handler, failure: failure, body)
                 try await input.finish()
                 return value
             }
             return (result.terminationStatus, result.closureResult)
-        } catch {
-            throw failure(DomainError<RPCReason>(subject: "\(configuration.executable)", cause: error))
-        }
+        } catch { throw failure(DomainError<RPCReason>(subject: "\(configuration.executable)", cause: error)) }
     }
 
     package var isClosed: Bool { state.withLock { state in state.closed != nil } }
 
-    package func waitUntilClosed() async -> Failure {
-        do {
-            return failure(try await closed.wait())
-        } catch {
-            return failure(DomainError<RPCReason>(subject: "connection", reason: .cancelled))
-        }
-    }
+    package func waitUntilClosed() async -> Failure { do { return failure(try await closed.wait()) } catch { return failure(DomainError<RPCReason>(subject: "connection", reason: .cancelled)) } }
 
     // --- [REQUESTS]
 
-    @discardableResult
-    package func request<Value: Decodable & Sendable>(
-        _ method: Method,
-        params: (some Encodable & Sendable)? = Never?.none,
-        returning _: Value.Type = JSONValue.self,
+    @discardableResult package func request<Value: Decodable & Sendable>(
+        _ method: Method, params: (some Encodable & Sendable)? = Never?.none, returning _: Value.Type = JSONValue.self
     ) async throws(Failure) -> Value {
         let (subject, id): (String, JSONValue) = (method.rawValue, .string(UUID().uuidString))
         do throws(DomainError<RPCReason>) {
@@ -139,16 +106,14 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
                 let line = try await Self.wait(on: reply, subject: subject)
                 let answer = try Self.decode(Message<Value, JSONRPCError>.self, from: line, using: decoder, subject: subject)
                 switch answer.body {
-                    case .result(_, let value, false): return value
-                    case .failure(_, let refusal): throw DomainError<RPCReason>(subject: subject, reason: .refused(refusal))
-                    case .result, .call:
-                        let error = DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Expected a complete unary RPC response"))
-                        throw DomainError<RPCReason>(subject: subject, cause: error, classifiedBy: RPCReason.decodingFailed)
+                case .result(_, let value, false): return value
+                case .failure(_, let refusal): throw DomainError<RPCReason>(subject: subject, reason: .refused(refusal))
+                case .result, .call:
+                    let error = DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Expected a complete unary RPC response"))
+                    throw DomainError<RPCReason>(subject: subject, cause: error, classifiedBy: RPCReason.decodingFailed)
                 }
             }
-        } catch {
-            throw failure(error)
-        }
+        } catch { throw failure(error) }
     }
 
     package func notify(_ method: Method, params: (some Encodable & Sendable)? = Never?.none) async throws(Failure) {
@@ -156,17 +121,13 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         do throws(DomainError<RPCReason>) {
             let outgoing = try encode(Message<_, Never>(.call(id: nil, method: subject, params: params)), subject: subject)
             try await withinDeadline(sending: outgoing) {}
-        } catch {
-            throw failure(error)
-        }
+        } catch { throw failure(error) }
     }
 
     // --- [NOTIFICATIONS]
 
     package func subscribe<Value: Decodable & Sendable>(
-        _ method: Method,
-        to _: Value.Type,
-        bufferingPolicy: AsyncStream<Result<Value, Failure>>.Continuation.BufferingPolicy = .unbounded,
+        _ method: Method, to _: Value.Type, bufferingPolicy: AsyncStream<Result<Value, Failure>>.Continuation.BufferingPolicy = .unbounded
     ) -> AsyncStream<Result<Value, Failure>> {
         let (values, value) = AsyncStream<Result<Value, Failure>>.makeStream(bufferingPolicy: bufferingPolicy)
         let id = state.withLock { state in
@@ -175,19 +136,17 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         }
         let listener: @Sendable (Result<Data, DomainError<RPCReason>>) -> Void = { [decoder, failure] received in
             switch received {
-                case .success(let line):
-                    do {
-                        let message = try decoder.decode(Message<Value, JSONRPCError>.self, from: line)
-                        guard case .call(nil, _, let params) = message.body else {
-                            throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Expected an RPC notification"))
-                        }
-                        value.yield(.success(try params ?? decoder.decode(Value.self, from: Data("null".utf8))))
-                    } catch {
-                        value.yield(.failure(failure(DomainError<RPCReason>(subject: method.rawValue, cause: error, classifiedBy: RPCReason.decodingFailed))))
+            case .success(let line):
+                do {
+                    let message = try decoder.decode(Message<Value, JSONRPCError>.self, from: line)
+                    guard case .call(nil, _, let params) = message.body else {
+                        throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "Expected an RPC notification"))
                     }
-                case .failure(let ending):
-                    value.yield(.failure(failure(ending)))
-                    value.finish()
+                    value.yield(.success(try params ?? decoder.decode(Value.self, from: Data("null".utf8))))
+                } catch { value.yield(.failure(failure(DomainError<RPCReason>(subject: method.rawValue, cause: error, classifiedBy: RPCReason.decodingFailed)))) }
+            case .failure(let ending):
+                value.yield(.failure(failure(ending)))
+                value.finish()
             }
         }
         value.onTermination = { [weak self] _ in
@@ -214,12 +173,8 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
                     state.writing = item
                     return true
                 })
-            else {
-                continue
-            }
-            do {
-                try await write(item.data)
-            } catch {
+            else { continue }
+            do { try await write(item.data) } catch {
                 finish(DomainError<RPCReason>(subject: item.subject, cause: error))
                 return
             }
@@ -228,28 +183,19 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         }
     }
 
-    private func read(
-        _ lines: sending some AsyncSequence<Data, any Error>,
-        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue,
-    ) async {
+    private func read(_ lines: sending some AsyncSequence<Data, any Error>, handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue) async {
         await withDiscardingTaskGroup { group in
             defer { group.cancelAll() }
             let ending: DomainError<RPCReason>
             do {
                 for try await line in lines {
-                    if let request = try receive(line) {
-                        group.addTask { await self.answer(request, handler: handler) }
-                    }
+                    if let request = try receive(line) { group.addTask { await self.answer(request, handler: handler) } }
                     if isClosed { break }
                 }
                 ending = DomainError<RPCReason>(subject: "connection", reason: Task.isCancelled ? .cancelled : .closed)
-            } catch let refusal as DomainError<RPCReason> {
-                ending = refusal
-            } catch let overflow as LineOverflowError {
+            } catch let refusal as DomainError<RPCReason> { ending = refusal } catch let overflow as LineOverflowError {
                 ending = DomainError<RPCReason>(subject: "connection", cause: overflow, classifiedBy: RPCReason.decodingFailed)
-            } catch {
-                ending = DomainError<RPCReason>(subject: "connection", cause: error)
-            }
+            } catch { ending = DomainError<RPCReason>(subject: "connection", cause: error) }
             finish(ending)
         }
     }
@@ -257,68 +203,40 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
     private func receive(_ line: Data) throws(DomainError<RPCReason>) -> (id: JSONValue, method: String, params: JSONValue?)? {
         let message = try Self.decode(Message<JSONValue, JSONRPCError>.self, from: line, using: decoder, subject: "connection")
         switch message.body {
-            case .call(let id?, let method, let params):
-                return isClosed ? nil : (id, method, params)
-            case .result(let id, _, _), .failure(let id?, _):
-                state.withLock { state in state.calls.removeValue(forKey: id) }?.resolve(.success(line))
-            case .call(nil, let name, _):
-                let listeners = Method(rawValue: name).map { method in state.withLock { state in Array(state.listeners[method, default: [:]].values) } } ?? []
-                for listener in listeners { listener(.success(line)) }
-            case .failure(nil, let error):
-                finish(DomainError<RPCReason>(subject: "connection", reason: .refused(error)))
+        case .call(let id?, let method, let params): return isClosed ? nil : (id, method, params)
+        case .result(let id, _, _), .failure(let id?, _): state.withLock { state in state.calls.removeValue(forKey: id) }?.resolve(.success(line))
+        case .call(nil, let name, _):
+            let listeners = Method(rawValue: name).map { method in state.withLock { state in Array(state.listeners[method, default: [:]].values) } } ?? []
+            for listener in listeners { listener(.success(line)) }
+        case .failure(nil, let error): finish(DomainError<RPCReason>(subject: "connection", reason: .refused(error)))
         }
         return nil
     }
 
-    private func answer(
-        _ request: (id: JSONValue, method: String, params: JSONValue?),
-        handler: @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue,
-    ) async {
+    private func answer(_ request: (id: JSONValue, method: String, params: JSONValue?), handler: @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue) async {
         let reply: Message<JSONValue, JSONRPCError>
-        do throws(JSONRPCError) {
-            reply = Message(.result(id: request.id, value: try await handler(request.method, request.params), chunk: false))
-        } catch {
+        do throws(JSONRPCError) { reply = Message(.result(id: request.id, value: try await handler(request.method, request.params), chunk: false)) } catch {
             reply = Message(.failure(id: request.id, error: error))
         }
-        do throws(DomainError<RPCReason>) {
-            try await send(encode(reply, subject: request.method))
-        } catch  where !Task.isCancelled {
-            finish(error)
-        } catch {
-            return
-        }
+        do throws(DomainError<RPCReason>) { try await send(encode(reply, subject: request.method)) } catch  where !Task.isCancelled { finish(error) } catch { return }
     }
 
     private func encode(_ message: Message<some Encodable & Sendable, some Encodable & Sendable>, subject: String) throws(DomainError<RPCReason>) -> Outgoing {
-        do {
-            return Outgoing(data: try JSONLines.encode(message, using: encoder), subject: subject)
-        } catch {
+        do { return Outgoing(data: try JSONLines.encode(message, using: encoder), subject: subject) } catch {
             throw DomainError<RPCReason>(subject: subject, cause: error, classifiedBy: RPCReason.encodingFailed)
         }
     }
 
     private static func decode<Value: Decodable>(_ type: Value.Type, from line: Data, using decoder: JSONDecoder, subject: String) throws(DomainError<RPCReason>) -> Value {
-        do {
-            return try JSONLines.decode(type, from: line, using: decoder)
-        } catch {
-            throw DomainError<RPCReason>(subject: subject, cause: error, classifiedBy: RPCReason.decodingFailed)
-        }
+        do { return try JSONLines.decode(type, from: line, using: decoder) } catch { throw DomainError<RPCReason>(subject: subject, cause: error, classifiedBy: RPCReason.decodingFailed) }
     }
 
     private static func wait<Value: Sendable>(on deferred: Deferred<Result<Value, DomainError<RPCReason>>>, subject: String) async throws(DomainError<RPCReason>) -> Value {
-        do {
-            return try await deferred.wait().get()
-        } catch let error as DomainError<RPCReason> {
-            throw error
-        } catch {
-            throw DomainError<RPCReason>(subject: subject, cause: error)
-        }
+        do { return try await deferred.wait().get() } catch let error as DomainError<RPCReason> { throw error } catch { throw DomainError<RPCReason>(subject: subject, cause: error) }
     }
 
-    private func withinDeadline<Value: Sendable>(
-        sending item: Outgoing,
-        _ receive: @escaping @Sendable () async throws(DomainError<RPCReason>) -> Value,
-    ) async throws(DomainError<RPCReason>) -> Value {
+    private func withinDeadline<Value: Sendable>(sending item: Outgoing, _ receive: @escaping @Sendable () async throws(DomainError<RPCReason>) -> Value) async throws(DomainError<RPCReason>) -> Value
+    {
         let timeout = timeout
         let clock = clock
         do throws(DomainError<RPCReason>) {
@@ -346,9 +264,7 @@ package final class RPCConnection<Method: RawRepresentable<String> & Hashable & 
         guard let taken = state.withLock({ state in state.closed == nil ? exchange(&state, with: State(closed: ending)) : nil }) else { return }
         outgoing.finish()
         taken.writing?.receipt.resolve(.failure(ending))
-        for reply in taken.calls.values {
-            reply.resolve(.failure(ending))
-        }
+        for reply in taken.calls.values { reply.resolve(.failure(ending)) }
         for listener in taken.listeners.values.flatMap(\.values) { listener(.failure(ending)) }
         closed.resolve(ending)
     }

@@ -5,9 +5,7 @@ package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@CasePathable
-@ErrorReason
-package enum FileReason {
+@CasePathable @ErrorReason package enum FileReason {
     case watchFailed
     case exclusionFailed
     case alreadyLocked
@@ -19,16 +17,14 @@ package enum FileReason {
 }
 
 extension DomainError where Reason == FileReason {
-    package init(file: URL, reason: FileReason) {
-        self.init(subject: file.path(percentEncoded: false), reason: reason)
-    }
+    package init(file: URL, reason: FileReason) { self.init(subject: file.path(percentEncoded: false), reason: reason) }
 
     package init(file: URL, _ error: any Error) {
         self =
             switch error {
-                case let error as Self: error
-                case let error as Errno: Self(file: file, reason: .system(error))
-                default: Self(file: file, reason: .filesystem(error as NSError))
+            case let error as Self: error
+            case let error as Errno: Self(file: file, reason: .system(error))
+            default: Self(file: file, reason: .filesystem(error as NSError))
             }
     }
 

@@ -13,34 +13,22 @@ private struct Entry: Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct SearchTests {
-    @Test
-    func ordersResultsByMatchTierAndGap() {
+@Suite struct SearchTests {
+    @Test func ordersResultsByMatchTierAndGap() {
         let entries = [
-            Entry(title: "Zeta", keywords: [], subtitle: "Run open window"),
-            Entry(title: "Alpha", keywords: ["open"], subtitle: nil),
-            Entry(title: "o__p__e__n", keywords: [], subtitle: nil),
-            Entry(title: "o_p_e_n", keywords: [], subtitle: nil),
-            Entry(title: "n", keywords: [], subtitle: nil),
-            Entry(title: "Reopen Window", keywords: [], subtitle: nil),
-            Entry(title: "Open Window", keywords: [], subtitle: nil),
-            Entry(title: "Open", keywords: [], subtitle: nil),
-            Entry(title: "Unrelated", keywords: [], subtitle: nil),
+            Entry(title: "Zeta", keywords: [], subtitle: "Run open window"), Entry(title: "Alpha", keywords: ["open"], subtitle: nil), Entry(title: "o__p__e__n", keywords: [], subtitle: nil),
+            Entry(title: "o_p_e_n", keywords: [], subtitle: nil), Entry(title: "n", keywords: [], subtitle: nil), Entry(title: "Reopen Window", keywords: [], subtitle: nil),
+            Entry(title: "Open Window", keywords: [], subtitle: nil), Entry(title: "Open", keywords: [], subtitle: nil), Entry(title: "Unrelated", keywords: [], subtitle: nil)
         ]
         let matcher = SearchMatcher("open", locale: Locale(identifier: "en_US_POSIX"))
         let ranked = matcher.ranked(entries) { entry in (entry.title, entry.keywords, entry.subtitle) }
-        expectNoDifference(
-            ranked.map(\.title),
-            ["Open", "Open Window", "Reopen Window", "o_p_e_n", "o__p__e__n", "Alpha", "Zeta"],
-        )
+        expectNoDifference(ranked.map(\.title), ["Open", "Open Window", "Reopen Window", "o_p_e_n", "o__p__e__n", "Alpha", "Zeta"])
 
         let limited = matcher.ranked(entries, limit: 3) { entry in (entry.title, entry.keywords, entry.subtitle) }
         expectNoDifference(limited.map(\.title), ["Open", "Open Window", "Reopen Window"])
     }
 
-    @Test
-    func selectsMinimalWindowsForRepeatedLettersAndRequiresDistinctOccurrencesForRepeatedTokens() throws {
+    @Test func selectsMinimalWindowsForRepeatedLettersAndRequiresDistinctOccurrencesForRepeatedTokens() throws {
         let repeatedLetters = SearchMatcher("ab", locale: Locale(identifier: "en_US_POSIX"))
         let longGap = try #require(repeatedLetters.score(title: "a____b"))
         let tightWindow = try #require(repeatedLetters.score(title: "a____a_b"))
@@ -57,8 +45,7 @@ struct SearchTests {
         expectNoDifference(repeatedTokens.score(title: "Open Window", keywords: ["open"], subtitle: nil) != nil, true)
     }
 
-    @Test
-    func foldsCaseDiacriticsWidthAndExpansionAndMapsMixedTitleAndSubtitleEmphasis() {
+    @Test func foldsCaseDiacriticsWidthAndExpansionAndMapsMixedTitleAndSubtitleEmphasis() {
         let matcher = SearchMatcher("cafe", locale: Locale(identifier: "en_US_POSIX"))
         let title = "  Ｃａｆé   Menu  "
         let highlighted = matcher.emphasis(title: title, keywords: [], subtitle: nil)
@@ -79,29 +66,27 @@ struct SearchTests {
         expectNoDifference(mixedEmphasis.subtitle.map { range in String(mixedSubtitle[range]) }, ["Win"])
     }
 
-    @Test
-    func handlesEmptyQuery() {
+    @Test func handlesEmptyQuery() {
         let empty = SearchMatcher("   ", locale: Locale(identifier: "en_US_POSIX"))
         #expect(empty.isEmpty)
         expectNoDifference(empty.score(title: "Anything"), 0)
         expectNoDifference(empty.emphasis(title: "Anything").title, [])
     }
 
-    @Test(arguments: [nil, 0, -1, 1, 2, 4, 100] as [Int?])
-    func ranksFiniteScoresStablyWithOrWithoutALimit(limit: Int?) {
+    @Test(arguments: [nil, 0, -1, 1, 2, 4, 100] as [Int?]) func ranksFiniteScoresStablyWithOrWithoutALimit(limit: Int?) {
         let entries = ["nan", "worst", "first", "ignored", "second", "best", "inf", "negativeInf", "third"]
         let expected = ["best", "first", "second", "third", "worst"]
         var visited: [String] = []
         let ranked = SearchMatcher.ranked(entries, limit: limit) { item in
             visited.append(item)
             return switch item {
-                case "nan": .nan
-                case "inf": .infinity
-                case "negativeInf": -.infinity
-                case "ignored": nil
-                case "worst": 5.0
-                case "best": -1.0
-                default: 1.0
+            case "nan": .nan
+            case "inf": .infinity
+            case "negativeInf": -.infinity
+            case "ignored": nil
+            case "worst": 5.0
+            case "best": -1.0
+            default: 1.0
             }
         }
         expectNoDifference(ranked, Array(expected.prefix(max(0, limit ?? expected.count))))

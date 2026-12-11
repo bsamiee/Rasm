@@ -35,19 +35,9 @@ private struct ScratchSlab: Sendable {
         return start + padding
     }
 
-    @unsafe
-    func write<T: BitwiseCopyable>(_ value: borrowing T, at offset: Int) {
-        withUnsafeBytes(of: value) { source in
-            unsafe copySharedBytes(source, into: buffer, at: offset)
-        }
-    }
+    @unsafe func write<T: BitwiseCopyable>(_ value: borrowing T, at offset: Int) { withUnsafeBytes(of: value) { source in unsafe copySharedBytes(source, into: buffer, at: offset) } }
 
-    @unsafe
-    func write<T: BitwiseCopyable>(_ values: Span<T>, at offset: Int) {
-        values.withUnsafeBytes { source in
-            unsafe copySharedBytes(source, into: buffer, at: offset)
-        }
-    }
+    @unsafe func write<T: BitwiseCopyable>(_ values: Span<T>, at offset: Int) { values.withUnsafeBytes { source in unsafe copySharedBytes(source, into: buffer, at: offset) } }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -82,9 +72,7 @@ public struct ScratchArena: ~Copyable, Sendable {
 
     // --- [ALLOCATION]
 
-    public var buffers: [any MTLBuffer] {
-        slabBuffers
-    }
+    public var buffers: [any MTLBuffer] { slabBuffers }
 
     public mutating func consumeUnregisteredBuffers() -> ArraySlice<any MTLBuffer> {
         guard registeredSlabCount < slabBuffers.count else { return [] }
@@ -93,27 +81,17 @@ public struct ScratchArena: ~Copyable, Sendable {
         return unregistered
     }
 
-    public mutating func allocate<T: BitwiseCopyable>(
-        _ value: borrowing T,
-        alignment: Int = MemoryLayout<T>.alignment,
-    ) throws(MetalPipelineError) -> ScratchSlice {
+    public mutating func allocate<T: BitwiseCopyable>(_ value: borrowing T, alignment: Int = MemoryLayout<T>.alignment) throws(MetalPipelineError) -> ScratchSlice {
         let byteCount = MemoryLayout<T>.stride
         let (slabIndex, offset) = try reserve(byteCount: byteCount, alignment: alignment)
         unsafe slabs[slabIndex].write(value, at: offset)
         return ScratchSlice(gpuAddress: slabs[slabIndex].gpuAddress + UInt64(offset), byteCount: byteCount)
     }
 
-    public mutating func allocate<T: BitwiseCopyable>(
-        _ values: Span<T>,
-        alignment: Int = MemoryLayout<T>.alignment,
-    ) throws(MetalPipelineError) -> ScratchSlice {
+    public mutating func allocate<T: BitwiseCopyable>(_ values: Span<T>, alignment: Int = MemoryLayout<T>.alignment) throws(MetalPipelineError) -> ScratchSlice {
         let (byteCount, overflow) = values.count.multipliedReportingOverflow(by: MemoryLayout<T>.stride)
-        guard !overflow else {
-            throw MetalPipelineError(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch span byte count overflow"))
-        }
-        guard byteCount > 0 else {
-            return ScratchSlice(gpuAddress: 0, byteCount: 0)
-        }
+        guard !overflow else { throw MetalPipelineError(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch span byte count overflow")) }
+        guard byteCount > 0 else { return ScratchSlice(gpuAddress: 0, byteCount: 0) }
         let (slabIndex, offset) = try reserve(byteCount: byteCount, alignment: alignment)
         unsafe slabs[slabIndex].write(values, at: offset)
         return ScratchSlice(gpuAddress: slabs[slabIndex].gpuAddress + UInt64(offset), byteCount: byteCount)
@@ -130,12 +108,8 @@ public struct ScratchArena: ~Copyable, Sendable {
         let expired = slabs.indices { slab in frameSequence &- slab.lastUsedFrame >= threshold }
         guard !expired.isEmpty else { return [] }
         let evicted = Array(slabBuffers[expired])
-        let evictedRegisteredCount = expired.ranges.reduce(0) { count, range in
-            count + max(0, min(range.upperBound, registeredSlabCount) - range.lowerBound)
-        }
-        let evictedBeforeActive = expired.ranges.reduce(0) { count, range in
-            count + max(0, min(range.upperBound, activeIndex) - range.lowerBound)
-        }
+        let evictedRegisteredCount = expired.ranges.reduce(0) { count, range in count + max(0, min(range.upperBound, registeredSlabCount) - range.lowerBound) }
+        let evictedBeforeActive = expired.ranges.reduce(0) { count, range in count + max(0, min(range.upperBound, activeIndex) - range.lowerBound) }
         registeredSlabCount -= evictedRegisteredCount
         activeIndex -= evictedBeforeActive
         slabs.removeSubranges(expired)
@@ -151,10 +125,7 @@ public struct ScratchArena: ~Copyable, Sendable {
 
     private mutating func reserve(byteCount: Int, alignment: Int) throws(MetalPipelineError) -> (slabIndex: Int, offset: Int) {
         let alignedSize = max(byteCount, 1)
-        guard alignedSize <= maximumCapacity,
-            let effectiveAlignment = nextPowerOfTwo(max(alignment, Self.minimumAlignment)),
-            effectiveAlignment <= maximumCapacity
-        else {
+        guard alignedSize <= maximumCapacity, let effectiveAlignment = nextPowerOfTwo(max(alignment, Self.minimumAlignment)), effectiveAlignment <= maximumCapacity else {
             throw MetalPipelineError(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation exceeds supported buffer size or alignment"))
         }
         for index in slabs.indices.dropFirst(activeIndex) {
@@ -183,11 +154,8 @@ public struct ScratchArena: ~Copyable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@unsafe
-internal func copySharedBytes(_ source: UnsafeRawBufferPointer, into buffer: any MTLBuffer, at offset: Int = 0) {
-    if let base = source.baseAddress, unsafe !source.isEmpty {
-        unsafe buffer.contents().advanced(by: offset).copyMemory(from: base, byteCount: source.count)
-    }
+@unsafe internal func copySharedBytes(_ source: UnsafeRawBufferPointer, into buffer: any MTLBuffer, at offset: Int = 0) {
+    if let base = source.baseAddress, unsafe !source.isEmpty { unsafe buffer.contents().advanced(by: offset).copyMemory(from: base, byteCount: source.count) }
 }
 
 private func nextPowerOfTwo(_ value: Int) -> Int? {

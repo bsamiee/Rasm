@@ -21,10 +21,10 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
 
         public var layers: [Self] {
             switch self {
-                case .all: [.all]
-                case .light, .dark: [.all, self]
-                case .lightIncreasedContrast: [.all, .light, self]
-                case .darkIncreasedContrast: [.all, .dark, self]
+            case .all: [.all]
+            case .light, .dark: [.all, self]
+            case .lightIncreasedContrast: [.all, .light, self]
+            case .darkIncreasedContrast: [.all, .dark, self]
             }
         }
     }
@@ -54,14 +54,8 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public var typography: Typography?
 
     public init(
-        name: String,
-        id: UUID = UUID(),
-        parent: UUID? = nil,
-        colors: [Appearance: [Palette.Role: PerceptualColor]] = [:],
-        seeds: SchemeSeeds? = nil,
-        variant: SchemeVariant? = nil,
-        metrics: MetricsOverride? = nil,
-        typography: Typography? = nil,
+        name: String, id: UUID = UUID(), parent: UUID? = nil, colors: [Appearance: [Palette.Role: PerceptualColor]] = [:], seeds: SchemeSeeds? = nil, variant: SchemeVariant? = nil,
+        metrics: MetricsOverride? = nil, typography: Typography? = nil
     ) {
         self.id = id
         self.name = name
@@ -79,58 +73,31 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         guard version == Self.currentVersion else {
             throw DecodingError.dataCorrupted(
                 .init(
-                    codingPath: fields.codingPath + [CodingKeys.schemaVersion],
-                    debugDescription: "Unsupported theme schema version \(version)",
-                    underlyingError: ThemeError(subject: String(version), reason: .unsupportedVersion(version)),
-                )
-            )
+                    codingPath: fields.codingPath + [CodingKeys.schemaVersion], debugDescription: "Unsupported theme schema version \(version)",
+                    underlyingError: ThemeError(subject: String(version), reason: .unsupportedVersion(version))))
         }
         try decoder.rejectUnknownKeys(CodingKeys.self)
         let id = try fields.decode(UUID.self, forKey: .id)
         let name = try fields.decode(String.self, forKey: .name)
-        guard !name.allSatisfy(\.isWhitespace) else {
-            throw DecodingError.dataCorruptedError(forKey: .name, in: fields, debugDescription: "Empty theme name")
-        }
+        guard !name.allSatisfy(\.isWhitespace) else { throw DecodingError.dataCorruptedError(forKey: .name, in: fields, debugDescription: "Empty theme name") }
         let linearColors = try fields.decodeIfPresent([Appearance: [Palette.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
         guard linearColors.values.lazy.flatMap(\.values).allSatisfy(Self.isValidColor) else {
             throw DecodingError.dataCorruptedError(forKey: .colors, in: fields, debugDescription: "Invalid linear color components")
         }
         let decodedColors = linearColors.mapValues { layer in
-            layer.mapValues { channels in
-                PerceptualColor(
-                    gamut: .sRGB,
-                    linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)),
-                    alpha: Double(channels.w),
-                )
-            }
+            layer.mapValues { channels in PerceptualColor(gamut: .sRGB, linear: SIMD3(Double(channels.x), Double(channels.y), Double(channels.z)), alpha: Double(channels.w)) }
         }
         self.init(
-            name: name,
-            id: id,
-            parent: try fields.decodeIfPresent(UUID.self, forKey: .parent),
-            colors: decodedColors,
-            seeds: try fields.decodeIfPresent(SchemeSeeds.self, forKey: .seeds),
-            variant: try fields.decodeIfPresent(SchemeVariant.self, forKey: .variant),
-            metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
-            typography: try fields.decodeIfPresent(Typography.self, forKey: .typography),
-        )
+            name: name, id: id, parent: try fields.decodeIfPresent(UUID.self, forKey: .parent), colors: decodedColors, seeds: try fields.decodeIfPresent(SchemeSeeds.self, forKey: .seeds),
+            variant: try fields.decodeIfPresent(SchemeVariant.self, forKey: .variant), metrics: try fields.decodeIfPresent(MetricsOverride.self, forKey: .metrics),
+            typography: try fields.decodeIfPresent(Typography.self, forKey: .typography))
     }
 
     public func encode(to encoder: any Encoder) throws {
-        guard !name.allSatisfy(\.isWhitespace) else {
-            throw EncodingError.invalidValue(
-                name,
-                .init(codingPath: encoder.codingPath + [CodingKeys.name], debugDescription: "Empty theme name"),
-            )
-        }
-        let linearColors: [Appearance: [Palette.Role: SIMD4<Float>]] = colors.mapValues { layer in
-            layer.mapValues(Self.channels)
-        }
+        guard !name.allSatisfy(\.isWhitespace) else { throw EncodingError.invalidValue(name, .init(codingPath: encoder.codingPath + [CodingKeys.name], debugDescription: "Empty theme name")) }
+        let linearColors: [Appearance: [Palette.Role: SIMD4<Float>]] = colors.mapValues { layer in layer.mapValues(Self.channels) }
         guard linearColors.values.lazy.flatMap(\.values).allSatisfy(Self.isValidColor) else {
-            throw EncodingError.invalidValue(
-                linearColors,
-                .init(codingPath: encoder.codingPath + [CodingKeys.colors], debugDescription: "Invalid linear color components"),
-            )
+            throw EncodingError.invalidValue(linearColors, .init(codingPath: encoder.codingPath + [CodingKeys.colors], debugDescription: "Invalid linear color components"))
         }
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(Self.currentVersion, forKey: .schemaVersion)
@@ -168,42 +135,22 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                     return (
                         role,
                         AdaptiveColor(
-                            light: light ?? base.light,
-                            dark: dark ?? base.dark,
-                            lightIncreasedContrast: lightIC ?? light ?? base.lightIncreasedContrast,
-                            darkIncreasedContrast: darkIC ?? dark ?? base.darkIncreasedContrast,
-                        ),
+                            light: light ?? base.light, dark: dark ?? base.dark, lightIncreasedContrast: lightIC ?? light ?? base.lightIncreasedContrast,
+                            darkIncreasedContrast: darkIC ?? dark ?? base.darkIncreasedContrast)
                     )
-                }
-            )
+                })
             let palette = Palette(
-                standardScheme: basePalette.standardScheme,
-                highContrastScheme: basePalette.highContrastScheme,
-                overrides: basePalette.overrides.merging(roleOverrides) { _, child in child },
-            )
+                standardScheme: basePalette.standardScheme, highContrastScheme: basePalette.highContrastScheme, overrides: basePalette.overrides.merging(roleOverrides) { _, child in child })
             let density = document.metrics?.density ?? inherited.surface.defaultDensity
             let baseSpacing = document.metrics?.density?.spacingScale ?? inherited.spacing
-            let spacing = baseSpacing.with(
-                item: document.metrics?.itemSpacing,
-                contentPadding: document.metrics?.contentPadding,
-            )
+            let spacing = baseSpacing.with(item: document.metrics?.itemSpacing, contentPadding: document.metrics?.contentPadding)
             let baseRadii = document.metrics?.density?.cornerRadii ?? inherited.radii
             let radii = baseRadii.with(fixedRadius: document.metrics?.cornerRadius)
             let typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
             let surface = SurfaceConfiguration(
-                defaultDensity: density,
-                usesConcentricCorners: document.metrics?.cornerRadius == nil ? inherited.surface.usesConcentricCorners : false,
-                interactiveGlassByDefault: inherited.surface.interactiveGlassByDefault,
-            )
-            return Theme(
-                colors: palette,
-                typography: typography,
-                spacing: spacing,
-                radii: radii,
-                elevation: inherited.elevation,
-                motion: inherited.motion,
-                surface: surface,
-            )
+                defaultDensity: density, usesConcentricCorners: document.metrics?.cornerRadius == nil ? inherited.surface.usesConcentricCorners : false,
+                interactiveGlassByDefault: inherited.surface.interactiveGlassByDefault)
+            return Theme(colors: palette, typography: typography, spacing: spacing, radii: radii, elevation: inherited.elevation, motion: inherited.motion, surface: surface)
         }
     }
 
@@ -212,27 +159,13 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         return try resolve(lookingUp: lookup, memo: &memo).get()
     }
 
-    package func resolve(
-        lookingUp lookup: (UUID) -> Self?,
-        memo: inout [UUID: Result<Resolved, ThemeError>],
-    ) -> Result<Resolved, ThemeError> {
+    package func resolve(lookingUp lookup: (UUID) -> Self?, memo: inout [UUID: Result<Resolved, ThemeError>]) -> Result<Resolved, ThemeError> {
         if let cached = memo[id] { return cached }
-        func collectChain(
-            _ chain: [Self],
-            visited: Set<UUID>,
-        ) -> Result<(ancestors: [Self], inherited: Resolved?), ThemeError> {
-            guard let child = chain.last, let parentID = child.parent else {
-                return .success((chain, nil))
-            }
-            if let cached = memo[parentID] {
-                return cached.map { resolved in (chain, resolved) }
-            }
-            guard !visited.contains(parentID) else {
-                return .failure(ThemeError(document: child.id, reason: .inheritanceCycle(document: child.id, ancestor: parentID)))
-            }
-            guard let ancestor = lookup(parentID), ancestor.id == parentID else {
-                return .failure(ThemeError(document: child.id, reason: .missingParent(document: child.id, parent: parentID)))
-            }
+        func collectChain(_ chain: [Self], visited: Set<UUID>) -> Result<(ancestors: [Self], inherited: Resolved?), ThemeError> {
+            guard let child = chain.last, let parentID = child.parent else { return .success((chain, nil)) }
+            if let cached = memo[parentID] { return cached.map { resolved in (chain, resolved) } }
+            guard !visited.contains(parentID) else { return .failure(ThemeError(document: child.id, reason: .inheritanceCycle(document: child.id, ancestor: parentID))) }
+            guard let ancestor = lookup(parentID), ancestor.id == parentID else { return .failure(ThemeError(document: child.id, reason: .missingParent(document: child.id, parent: parentID))) }
             return collectChain(chain + [ancestor], visited: visited.union([parentID]))
         }
         let collected = collectChain([self], visited: [id])
@@ -252,49 +185,26 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     }
 
     private func resolving(over inherited: Resolved?) -> Result<Resolved, ThemeError> {
-        guard !name.allSatisfy(\.isWhitespace) else {
-            return .failure(ThemeError(document: id, reason: .invalidName(id)))
-        }
-        guard colors.values.lazy.flatMap(\.values).allSatisfy({ color in Self.isValidColor(Self.channels(color)) }) else {
-            return .failure(ThemeError(document: id, reason: .invalidColor(id)))
-        }
+        guard !name.allSatisfy(\.isWhitespace) else { return .failure(ThemeError(document: id, reason: .invalidName(id))) }
+        guard colors.values.lazy.flatMap(\.values).allSatisfy({ color in Self.isValidColor(Self.channels(color)) }) else { return .failure(ThemeError(document: id, reason: .invalidColor(id))) }
         let flattened = Dictionary(
             uniqueKeysWithValues: Appearance.resolvedCases.map { appearance in
                 let base = inherited?.document.colors[appearance] ?? [:]
-                let merged = appearance.layers
-                    .compactMap { layer in colors[layer] }
-                    .reduce(base) { result, overrides in result.merging(overrides) { _, child in child } }
+                let merged = appearance.layers.compactMap { layer in colors[layer] }.reduce(base) { result, overrides in result.merging(overrides) { _, child in child } }
                 return (appearance, merged)
-            }
-        )
+            })
         let mergedSeeds = seeds ?? inherited?.document.seeds
         let mergedVariant = variant ?? inherited?.document.variant
         let mergedMetrics = metrics?.merging(over: inherited?.document.metrics) ?? inherited?.document.metrics
         let mergedTypography = typography?.merging(over: inherited?.document.typography) ?? inherited?.document.typography
         let solvedPalette: Result<Palette?, ColorError> =
             switch (seeds, variant) {
-                case (nil, nil): .success(inherited?.solvedPalette)
-                default:
-                    Result { () throws(ColorError) in
-                        try mergedSeeds.map { activeSeeds throws(ColorError) in
-                            try Palette(seeds: activeSeeds, variant: mergedVariant ?? .fidelity)
-                        }
-                    }
+            case (nil, nil): .success(inherited?.solvedPalette)
+            default: Result { () throws(ColorError) in try mergedSeeds.map { activeSeeds throws(ColorError) in try Palette(seeds: activeSeeds, variant: mergedVariant ?? .fidelity) } }
             }
-        let resolvedDocument = Self(
-            name: name,
-            id: id,
-            colors: flattened,
-            seeds: mergedSeeds,
-            variant: mergedVariant,
-            metrics: mergedMetrics,
-            typography: mergedTypography,
-        )
+        let resolvedDocument = Self(name: name, id: id, colors: flattened, seeds: mergedSeeds, variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
 
-        return
-            solvedPalette
-            .map { Resolved(document: resolvedDocument, solvedPalette: $0) }
-            .mapError { ThemeError(document: id, reason: .colorScheme(cause: $0)) }
+        return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { ThemeError(document: id, reason: .colorScheme(cause: $0)) }
     }
 
     // --- [TRANSFER]
@@ -302,43 +212,25 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public func encoded() throws(ThemeError) -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let outcome = Result { try encoder.encode(FiniteFloatEncoder(self)) }
-            .mapError { error in ThemeError(document: id, reason: .encoding(cause: error as NSError)) }
+        let outcome = Result { try encoder.encode(FiniteFloatEncoder(self)) }.mapError { error in ThemeError(document: id, reason: .encoding(cause: error as NSError)) }
         let data = try outcome.get()
-        guard data.count <= Self.maximumDocumentBytes else {
-            throw ThemeError(document: id, reason: .oversizedDocument(id, bytes: data.count))
-        }
+        guard data.count <= Self.maximumDocumentBytes else { throw ThemeError(document: id, reason: .oversizedDocument(id, bytes: data.count)) }
         return data
     }
 
-    public func duplicate(name: String) -> Self {
-        Self(
-            name: name,
-            parent: parent,
-            colors: colors,
-            seeds: seeds,
-            variant: variant,
-            metrics: metrics,
-            typography: typography,
-        )
-    }
+    public func duplicate(name: String) -> Self { Self(name: name, parent: parent, colors: colors, seeds: seeds, variant: variant, metrics: metrics, typography: typography) }
 
     private static func channels(_ color: PerceptualColor) -> SIMD4<Float> {
         let linear = color.linear(.sRGB)
         return SIMD4(Float(linear.x), Float(linear.y), Float(linear.z), Float(color.alpha))
     }
 
-    private static func isValidColor(_ channels: SIMD4<Float>) -> Bool {
-        channels.x.isFinite && channels.y.isFinite && channels.z.isFinite && (0...1).contains(channels.w)
-    }
+    private static func isValidColor(_ channels: SIMD4<Float>) -> Bool { channels.x.isFinite && channels.y.isFinite && channels.z.isFinite && (0...1).contains(channels.w) }
 }
 
 extension ThemeDocument.Resolved: Transferable {
     public static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .json) { resolved in
-            try resolved.document.encoded()
-        }
-        .suggestedFileName { resolved in resolved.document.name }
+        DataRepresentation(exportedContentType: .json) { resolved in try resolved.document.encoded() }.suggestedFileName { resolved in resolved.document.name }
     }
 }
 
@@ -349,13 +241,7 @@ private struct ThemeDocumentModifier: ViewModifier {
 
     let document: ThemeDocument.Resolved
 
-    func body(content: Content) -> some View {
-        content.theme(document.applying(to: inherited))
-    }
+    func body(content: Content) -> some View { content.theme(document.applying(to: inherited)) }
 }
 
-extension View {
-    public func theme(_ document: ThemeDocument.Resolved) -> some View {
-        modifier(ThemeDocumentModifier(document: document))
-    }
-}
+extension View { public func theme(_ document: ThemeDocument.Resolved) -> some View { modifier(ThemeDocumentModifier(document: document)) } }

@@ -17,23 +17,21 @@ public enum SurfaceTransitionCurve: Equatable, Sendable {
 
     public var unitCurve: UnitCurve {
         switch self {
-            case .linear: .linear
-            case .easeOut: .easeOut
-            case .easeInOut: .easeInOut
+        case .linear: .linear
+        case .easeOut: .easeOut
+        case .easeInOut: .easeInOut
         }
     }
 
     public var caTimingFunction: CAMediaTimingFunction {
         switch self {
-            case .linear: CAMediaTimingFunction(name: .linear)
-            case .easeOut: CAMediaTimingFunction(name: .easeOut)
-            case .easeInOut: CAMediaTimingFunction(name: .easeInEaseOut)
+        case .linear: CAMediaTimingFunction(name: .linear)
+        case .easeOut: CAMediaTimingFunction(name: .easeOut)
+        case .easeInOut: CAMediaTimingFunction(name: .easeInEaseOut)
         }
     }
 
-    public func sample(_ t: Double) -> Double {
-        unitCurve.value(at: min(max(t, 0), 1))
-    }
+    public func sample(_ t: Double) -> Double { unitCurve.value(at: min(max(t, 0), 1)) }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -48,33 +46,13 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     public let closedScale: CGFloat
     public let curve: SurfaceTransitionCurve
 
-    public static let standard = Self(
-        openDuration: defaultOpenDuration,
-        closeDuration: defaultCloseDuration,
-        closedScale: defaultClosedScale,
-        curve: .easeOut,
-    )
+    public static let standard = Self(openDuration: defaultOpenDuration, closeDuration: defaultCloseDuration, closedScale: defaultClosedScale, curve: .easeOut)
 
-    public static let reduced = Self(
-        openDuration: MotionScale.reducedDuration,
-        closeDuration: MotionScale.reducedDuration,
-        closedScale: 1,
-        curve: .easeInOut,
-    )
+    public static let reduced = Self(openDuration: MotionScale.reducedDuration, closeDuration: MotionScale.reducedDuration, closedScale: 1, curve: .easeInOut)
 
-    public static let instant = Self(
-        openDuration: 0,
-        closeDuration: 0,
-        closedScale: 1,
-        curve: .linear,
-    )
+    public static let instant = Self(openDuration: 0, closeDuration: 0, closedScale: 1, curve: .linear)
 
-    public init(
-        openDuration: TimeInterval,
-        closeDuration: TimeInterval,
-        closedScale: CGFloat = Self.defaultClosedScale,
-        curve: SurfaceTransitionCurve = .easeOut,
-    ) {
+    public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = Self.defaultClosedScale, curve: SurfaceTransitionCurve = .easeOut) {
         self.openDuration = max(0, openDuration)
         self.closeDuration = max(0, closeDuration)
         self.closedScale = closedScale
@@ -83,16 +61,16 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
 
     public static func resolved(for policy: MotionPolicy) -> Self {
         switch policy {
-            case .system: .standard
-            case .reduced: .reduced
-            case .disabled: .instant
+        case .system: .standard
+        case .reduced: .reduced
+        case .disabled: .instant
         }
     }
 
     public func duration(for phase: SurfaceTransitionPhase) -> TimeInterval {
         switch phase {
-            case .opening: openDuration
-            case .closing: closeDuration
+        case .opening: openDuration
+        case .closing: closeDuration
         }
     }
 }
@@ -104,8 +82,7 @@ public struct SurfaceTransitionSample: Equatable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public final class SurfaceTransitionAnimator {
+@MainActor public final class SurfaceTransitionAnimator {
     private static let scaleAnimationKey = "windowing.surface.scale"
 
     private var activeToken = UUID()
@@ -114,9 +91,7 @@ public final class SurfaceTransitionAnimator {
 
     public init() {}
 
-    isolated deinit {
-        cancel()
-    }
+    isolated deinit { cancel() }
 
     public func cancel() {
         activeToken = UUID()
@@ -125,12 +100,7 @@ public final class SurfaceTransitionAnimator {
         targetWindow = nil
     }
 
-    public func animate(
-        window: NSWindow,
-        phase: SurfaceTransitionPhase,
-        configuration: SurfaceTransitionConfiguration,
-        onComplete: (@MainActor () -> Void)? = nil,
-    ) {
+    public func animate(window: NSWindow, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, onComplete: (@MainActor () -> Void)? = nil) {
         cancel()
         let duration = configuration.duration(for: phase)
         let targetAlpha: CGFloat = phase == .opening ? 1 : 0
@@ -143,9 +113,7 @@ public final class SurfaceTransitionAnimator {
         let token = activeToken
         targetWindow = window
         window.contentView?.wantsLayer = true
-        if let contentLayer = window.contentView?.layer {
-            applyScaleAnimation(layer: contentLayer, phase: phase, configuration: configuration, duration: duration)
-        }
+        if let contentLayer = window.contentView?.layer { applyScaleAnimation(layer: contentLayer, phase: phase, configuration: configuration, duration: duration) }
 
         window.alphaValue = CGFloat(SurfaceTransitionMath.interpolate(phase: phase, progress: 0, configuration: configuration).opacity)
         let startTimestamp = CACurrentMediaTime()
@@ -166,17 +134,12 @@ public final class SurfaceTransitionAnimator {
         pacer.attach(to: screen)
     }
 
-    private func applyScaleAnimation(
-        layer: CALayer,
-        phase: SurfaceTransitionPhase,
-        configuration: SurfaceTransitionConfiguration,
-        duration: TimeInterval,
-    ) {
+    private func applyScaleAnimation(layer: CALayer, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, duration: TimeInterval) {
         guard configuration.closedScale != 1 else { return }
         let (fromScale, toScale): (CGFloat, CGFloat) =
             switch phase {
-                case .opening: (configuration.closedScale, 1)
-                case .closing: (1, configuration.closedScale)
+            case .opening: (configuration.closedScale, 1)
+            case .closing: (1, configuration.closedScale)
             }
         let animation = CABasicAnimation(keyPath: "transform.scale")
         animation.fromValue = fromScale
@@ -190,16 +153,12 @@ public final class SurfaceTransitionAnimator {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum SurfaceTransitionMath: Sendable {
-    public static func interpolate(
-        phase: SurfaceTransitionPhase,
-        progress: Double,
-        configuration: SurfaceTransitionConfiguration,
-    ) -> SurfaceTransitionSample {
+    public static func interpolate(phase: SurfaceTransitionPhase, progress: Double, configuration: SurfaceTransitionConfiguration) -> SurfaceTransitionSample {
         let eased = configuration.curve.sample(progress)
         let alpha =
             switch phase {
-                case .opening: eased
-                case .closing: 1 - eased
+            case .opening: eased
+            case .closing: 1 - eased
             }
         let scale = configuration.closedScale + (1 - configuration.closedScale) * CGFloat(alpha)
         return SurfaceTransitionSample(opacity: alpha, scale: scale)

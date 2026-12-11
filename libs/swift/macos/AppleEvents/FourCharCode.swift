@@ -8,8 +8,8 @@ extension FixedWidthInteger where Self: UnsignedInteger {
         let width = Self.bitWidth / 8
         let hex: [UInt8]? = text.utf8.count == 2 + 2 * width && text.hasPrefix("0x") ? Hex.decode(text.dropFirst(2)) : nil
         switch hex ?? (text.unicodeScalars.count == width ? text.data(using: .macOSRoman).map { data in [UInt8](data) } : nil) {
-            case .some(let bytes) where bytes.count == width: self = bytes.reduce(0) { code, byte in code << 8 | Self(byte) }
-            case .some, .none: return nil
+        case .some(let bytes) where bytes.count == width: self = bytes.reduce(0) { code, byte in code << 8 | Self(byte) }
+        case .some, .none: return nil
         }
     }
 

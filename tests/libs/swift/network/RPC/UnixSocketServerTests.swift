@@ -24,9 +24,7 @@ private func makeUnixAddress(at path: FilePath) throws -> sockaddr_un {
     guard pathBytes.count < maxBytes else { throw Errno.fileNameTooLong }
     address.sun_family = sa_family_t(AF_UNIX)
     address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-    withUnsafeMutableBytes(of: &address.sun_path) { target in
-        unsafe target.copyBytes(from: pathBytes)
-    }
+    withUnsafeMutableBytes(of: &address.sun_path) { target in unsafe target.copyBytes(from: pathBytes) }
     return address
 }
 
@@ -37,9 +35,7 @@ private func connectUnixSocket(at path: FilePath) throws -> FileDescriptor {
     var noSigPipe: Int32 = 1
     _ = unsafe Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
     let connected: Int32 = withUnsafeBytes(of: address) { bytes in
-        unsafe bytes.withMemoryRebound(to: sockaddr.self) { sockAddr in
-            unsafe Darwin.connect(fd, sockAddr.baseAddress, socklen_t(MemoryLayout<sockaddr_un>.size))
-        }
+        unsafe bytes.withMemoryRebound(to: sockaddr.self) { sockAddr in unsafe Darwin.connect(fd, sockAddr.baseAddress, socklen_t(MemoryLayout<sockaddr_un>.size)) }
     }
     guard connected == 0 else {
         let code = Errno(rawValue: errno)
@@ -82,17 +78,15 @@ private func withTemporaryDirectory(_ body: (URL) async throws -> Void) async th
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1)))
-struct UnixSocketServerTests {
-    @Test
-    func acceptsSameUIDClientWithMode0600AndUnlinksOnCancel() async throws {
+@Suite(.timeLimit(.minutes(1))) struct UnixSocketServerTests {
+    @Test func acceptsSameUIDClientWithMode0600AndUnlinksOnCancel() async throws {
         try await withTemporaryDirectory { directory in
             let socketPath = FilePath(directory.appending(component: "rpc.sock").path(percentEncoded: false))
             let server = Task.immediate {
                 try await UnixSocketServer.serve(at: socketPath) { (request: SocketRequest) in
                     switch request {
-                        case .ping(let value): .value(value)
-                        case .add(let left, let right): .value(left + right)
+                    case .ping(let value): .value(value)
+                    case .add(let left, let right): .value(left + right)
                     }
                 }
             }
@@ -118,8 +112,7 @@ struct UnixSocketServerTests {
         }
     }
 
-    @Test
-    func refusesPeersOutsideTheConfiguredUID() async throws {
+    @Test func refusesPeersOutsideTheConfiguredUID() async throws {
         try await withTemporaryDirectory { directory in
             let socketPath = FilePath(directory.appending(component: "restricted.sock").path(percentEncoded: false))
             let (dropped, drop) = AsyncStream<DomainError<RPCReason>>.makeStream()
@@ -150,16 +143,15 @@ struct UnixSocketServerTests {
         }
     }
 
-    @Test
-    func dropsLineOverflowErrorAndClosesConnectionWhenLineExceedsMaxBytes() async throws {
+    @Test func dropsLineOverflowErrorAndClosesConnectionWhenLineExceedsMaxBytes() async throws {
         try await withTemporaryDirectory { directory in
             let socketPath = FilePath(directory.appending(component: "overflow.sock").path(percentEncoded: false))
             let (dropped, drop) = AsyncStream<DomainError<RPCReason>>.makeStream()
             let server = Task.immediate {
                 try await UnixSocketServer.serve(at: socketPath, maxLineBytes: 32, onDrop: { error in drop.yield(error) }) { (request: SocketRequest) in
                     switch request {
-                        case .ping(let value): .value(value)
-                        case .add(let left, let right): .value(left + right)
+                    case .ping(let value): .value(value)
+                    case .add(let left, let right): .value(left + right)
                     }
                 }
             }
@@ -180,8 +172,7 @@ struct UnixSocketServerTests {
         }
     }
 
-    @Test
-    func refusesSymlinkAtSocketPathWithoutUnlinkingTarget() async throws {
+    @Test func refusesSymlinkAtSocketPathWithoutUnlinkingTarget() async throws {
         try await withTemporaryDirectory { directory in
             let targetURL = directory.appending(component: "target.txt")
             try Data("keep".utf8).write(to: targetURL)
@@ -189,17 +180,14 @@ struct UnixSocketServerTests {
             try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: targetURL)
             let socketPath = FilePath(linkURL.path(percentEncoded: false))
 
-            let error = try await #require(throws: DomainError<RPCReason>.self) {
-                try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value(nil) }
-            }
+            let error = try await #require(throws: DomainError<RPCReason>.self) { try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value(nil) } }
             #expect(error.reason.is(\.transport))
             #expect(FileManager.default.fileExists(atPath: targetURL.path(percentEncoded: false)))
             #expect(try String(contentsOf: targetURL, encoding: .utf8) == "keep")
         }
     }
 
-    @Test
-    func replacesStaleSocketAndRefusesActiveSocket() async throws {
+    @Test func replacesStaleSocketAndRefusesActiveSocket() async throws {
         try await withTemporaryDirectory { directory in
             let socketURL = directory.appending(component: "stale.sock")
             let socketPath = FilePath(socketURL.path(percentEncoded: false))
@@ -208,23 +196,17 @@ struct UnixSocketServerTests {
             #expect(staleFD >= 0)
             let address = try makeUnixAddress(at: socketPath)
             let bound: Int32 = withUnsafeBytes(of: address) { bytes in
-                unsafe bytes.withMemoryRebound(to: sockaddr.self) { sockAddr in
-                    unsafe Darwin.bind(staleFD, sockAddr.baseAddress, socklen_t(MemoryLayout<sockaddr_un>.size))
-                }
+                unsafe bytes.withMemoryRebound(to: sockaddr.self) { sockAddr in unsafe Darwin.bind(staleFD, sockAddr.baseAddress, socklen_t(MemoryLayout<sockaddr_un>.size)) }
             }
             expectNoDifference(bound, 0)
             _ = Darwin.close(staleFD)
 
-            let active = Task.immediate {
-                try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value("ok") }
-            }
+            let active = Task.immediate { try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value("ok") } }
             defer { active.cancel() }
             let client = try connectUnixSocket(at: socketPath)
             defer { _ = Darwin.close(client.rawValue) }
 
-            let conflict = try await #require(throws: DomainError<RPCReason>.self) {
-                try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value("conflict") }
-            }
+            let conflict = try await #require(throws: DomainError<RPCReason>.self) { try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value("conflict") } }
             #expect(conflict.reason.is(\.transport))
             try writeAll(Data((#"{"jsonrpc":"2.0","id":2,"method":"ping","params":{"value":"hi"}}"# + "\n").utf8), to: client)
             let reply = try JSONDecoder().decode(JSONValue.self, from: readLine(from: client))

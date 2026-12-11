@@ -7,10 +7,8 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct SystemLoadTests {
-    @Test
-    func encodesTheIdleShareOfProcessorTicksAndSwapGrowthBetweenTwoReadings() throws {
+@Suite struct SystemLoadTests {
+    @Test func encodesTheIdleShareOfProcessorTicksAndSwapGrowthBetweenTwoReadings() throws {
         let readings: [(processor: (UInt64, UInt64, UInt64), paging: (UInt64, UInt64, UInt64))] = [((100, 100, 100), (10, 10, 100)), ((130, 110, 160), (12, 13, 140))]
         let loads = readings.map { reading -> SystemLoad in
             let processor = SIMD4<UInt32>(UInt32(reading.processor.0), UInt32(reading.processor.1), UInt32(reading.processor.2), 0)
@@ -27,7 +25,6 @@ struct SystemLoadTests {
         let grown: [String: Int64] = wire.vmStatistics.filter { (counter: (key: String, value: Int64)) -> Bool in counter.value != 0 }
         expectNoDifference(
             Wire(processorIdle: wire.processorIdle, processorsIdle: wire.processorsIdle, vmStatistics: grown),
-            Wire(processorIdle: 0.6, processorsIdle: [0.6], vmStatistics: ["faults": 40, "swapins": 2, "swapouts": 3]),
-        )
+            Wire(processorIdle: 0.6, processorsIdle: [0.6], vmStatistics: ["faults": 40, "swapins": 2, "swapouts": 3]))
     }
 }

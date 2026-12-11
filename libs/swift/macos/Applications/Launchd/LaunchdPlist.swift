@@ -36,8 +36,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         case interactive = "Interactive"
     }
 
-    @CasePathable
-    package enum ExitTimeOut: Codable, Equatable, Sendable {
+    @CasePathable package enum ExitTimeOut: Codable, Equatable, Sendable {
         case systemDefined
         case infinite
         case bounded(Duration)
@@ -46,18 +45,18 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
             let seconds: Int = try decoder.singleValueContainer().decode(Int.self)
             self =
                 switch seconds {
-                    case 1...: .bounded(.seconds(seconds))
-                    case 0: .infinite
-                    default: .systemDefined
+                case 1...: .bounded(.seconds(seconds))
+                case 0: .infinite
+                default: .systemDefined
                 }
         }
 
         package func encode(to encoder: any Encoder) throws {
             var container = encoder.singleValueContainer()
             switch self {
-                case .systemDefined: try container.encode(-1)
-                case .infinite: try container.encode(0)
-                case .bounded(let duration): try container.encode(max(1, Int(duration.components.seconds)))
+            case .systemDefined: try container.encode(-1)
+            case .infinite: try container.encode(0)
+            case .bounded(let duration): try container.encode(max(1, Int(duration.components.seconds)))
             }
         }
     }
@@ -84,12 +83,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
             package var otherJobEnabled: [String: Bool]?
 
             package init(
-                successfulExit: Bool? = nil,
-                crashed: Bool? = nil,
-                networkState: Bool? = nil,
-                afterInitialDemand: Bool? = nil,
-                pathState: [String: Bool]? = nil,
-                otherJobEnabled: [String: Bool]? = nil,
+                successfulExit: Bool? = nil, crashed: Bool? = nil, networkState: Bool? = nil, afterInitialDemand: Bool? = nil, pathState: [String: Bool]? = nil, otherJobEnabled: [String: Bool]? = nil
             ) {
                 self.successfulExit = successfulExit
                 self.crashed = crashed
@@ -108,8 +102,8 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         package func encode(to encoder: any Encoder) throws {
             var container = encoder.singleValueContainer()
             switch self {
-                case .always(let flag): try container.encode(flag)
-                case .conditions(let conditions): try container.encode(conditions)
+            case .always(let flag): try container.encode(flag)
+            case .conditions(let conditions): try container.encode(conditions)
             }
         }
     }
@@ -141,8 +135,8 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
 
             var stringValue: String {
                 switch self {
-                    case .name(let name): name
-                    case .port(let port): String(port)
+                case .name(let name): name
+                case .port(let port): String(port)
                 }
             }
 
@@ -154,8 +148,8 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
             func encode(to encoder: any Encoder) throws {
                 var value = encoder.singleValueContainer()
                 switch self {
-                    case .name(let name): try value.encode(name)
-                    case .port(let port): try value.encode(port)
+                case .name(let name): try value.encode(name)
+                case .port(let port): try value.encode(port)
                 }
             }
         }
@@ -172,15 +166,15 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
 
             var stringValue: String {
                 switch self {
-                    case .type: LAUNCH_JOBSOCKETKEY_TYPE
-                    case .passive: LAUNCH_JOBSOCKETKEY_PASSIVE
-                    case .pathName: LAUNCH_JOBSOCKETKEY_PATHNAME
-                    case .pathMode: LAUNCH_JOBSOCKETKEY_PATHMODE
-                    case .nodeName: LAUNCH_JOBSOCKETKEY_NODENAME
-                    case .service: LAUNCH_JOBSOCKETKEY_SERVICENAME
-                    case .family: LAUNCH_JOBSOCKETKEY_FAMILY
-                    case .protocol: LAUNCH_JOBSOCKETKEY_PROTOCOL
-                    case .secureWithKey: LAUNCH_JOBSOCKETKEY_SECUREWITHKEY
+                case .type: LAUNCH_JOBSOCKETKEY_TYPE
+                case .passive: LAUNCH_JOBSOCKETKEY_PASSIVE
+                case .pathName: LAUNCH_JOBSOCKETKEY_PATHNAME
+                case .pathMode: LAUNCH_JOBSOCKETKEY_PATHMODE
+                case .nodeName: LAUNCH_JOBSOCKETKEY_NODENAME
+                case .service: LAUNCH_JOBSOCKETKEY_SERVICENAME
+                case .family: LAUNCH_JOBSOCKETKEY_FAMILY
+                case .protocol: LAUNCH_JOBSOCKETKEY_PROTOCOL
+                case .secureWithKey: LAUNCH_JOBSOCKETKEY_SECUREWITHKEY
                 }
             }
         }
@@ -201,15 +195,8 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         }
 
         package init(
-            type: SocketType? = nil,
-            passive: Bool? = nil,
-            pathName: String? = nil,
-            pathMode: Int? = nil,
-            nodeName: String? = nil,
-            serviceName: String? = nil,
-            family: SocketFamily? = nil,
-            protocol: SocketProtocol? = nil,
-            secureWithKey: String? = nil,
+            type: SocketType? = nil, passive: Bool? = nil, pathName: String? = nil, pathMode: Int? = nil, nodeName: String? = nil, serviceName: String? = nil, family: SocketFamily? = nil,
+            protocol: SocketProtocol? = nil, secureWithKey: String? = nil
         ) {
             self.type = type
             self.passive = passive
@@ -226,9 +213,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
     private struct EnabledEntry: Decodable, Equatable, Sendable {
         let isEnabled: Bool
 
-        init(from decoder: any Decoder) throws {
-            isEnabled = try decoder.singleValueContainer().decodeIfMatching(Bool.self) ?? true
-        }
+        init(from decoder: any Decoder) throws { isEnabled = try decoder.singleValueContainer().decodeIfMatching(Bool.self) ?? true }
     }
 
     private enum CodingKeys: CaseIterable, CodingKey {
@@ -267,31 +252,31 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
 
         var stringValue: String {
             switch self {
-                case .label: LAUNCH_JOBKEY_LABEL
-                case .disabled: LAUNCH_JOBKEY_DISABLED
-                case .bundleProgram: LAUNCH_JOBKEY_BUNDLEPROGRAM
-                case .program: LAUNCH_JOBKEY_PROGRAM
-                case .programArguments: LAUNCH_JOBKEY_PROGRAMARGUMENTS
-                case .workingDirectory: LAUNCH_JOBKEY_WORKINGDIRECTORY
-                case .environmentVariables: LAUNCH_JOBKEY_ENVIRONMENTVARIABLES
-                case .runAtLoad: LAUNCH_JOBKEY_RUNATLOAD
-                case .keepAlive: LAUNCH_JOBKEY_KEEPALIVE
-                case .exitTimeOut: LAUNCH_JOBKEY_EXITTIMEOUT
-                case .throttleInterval: LAUNCH_JOBKEY_THROTTLEINTERVAL
-                case .startInterval: LAUNCH_JOBKEY_STARTINTERVAL
-                case .startCalendarInterval: LAUNCH_JOBKEY_STARTCALENDARINTERVAL
-                case .watchPaths: LAUNCH_JOBKEY_WATCHPATHS
-                case .queueDirectories: LAUNCH_JOBKEY_QUEUEDIRECTORIES
-                case .sockets: LAUNCH_JOBKEY_SOCKETS
-                case .machServices: LAUNCH_JOBKEY_MACHSERVICES
-                case .launchEvents: LAUNCH_JOBKEY_LAUNCHEVENTS
-                case .standardInPath: LAUNCH_JOBKEY_STANDARDINPATH
-                case .standardOutPath: LAUNCH_JOBKEY_STANDARDOUTPATH
-                case .standardErrorPath: LAUNCH_JOBKEY_STANDARDERRORPATH
-                case .processType: LAUNCH_JOBKEY_PROCESSTYPE
-                case .enableTransactions: LAUNCH_JOBKEY_ENABLETRANSACTIONS
-                case .enablePressuredExit: LAUNCH_JOBKEY_ENABLEPRESSUREDEXIT
-                case .associatedBundleIdentifiers: LAUNCH_JOBKEY_ASSOCIATEDBUNDLEIDENTIFIERS
+            case .label: LAUNCH_JOBKEY_LABEL
+            case .disabled: LAUNCH_JOBKEY_DISABLED
+            case .bundleProgram: LAUNCH_JOBKEY_BUNDLEPROGRAM
+            case .program: LAUNCH_JOBKEY_PROGRAM
+            case .programArguments: LAUNCH_JOBKEY_PROGRAMARGUMENTS
+            case .workingDirectory: LAUNCH_JOBKEY_WORKINGDIRECTORY
+            case .environmentVariables: LAUNCH_JOBKEY_ENVIRONMENTVARIABLES
+            case .runAtLoad: LAUNCH_JOBKEY_RUNATLOAD
+            case .keepAlive: LAUNCH_JOBKEY_KEEPALIVE
+            case .exitTimeOut: LAUNCH_JOBKEY_EXITTIMEOUT
+            case .throttleInterval: LAUNCH_JOBKEY_THROTTLEINTERVAL
+            case .startInterval: LAUNCH_JOBKEY_STARTINTERVAL
+            case .startCalendarInterval: LAUNCH_JOBKEY_STARTCALENDARINTERVAL
+            case .watchPaths: LAUNCH_JOBKEY_WATCHPATHS
+            case .queueDirectories: LAUNCH_JOBKEY_QUEUEDIRECTORIES
+            case .sockets: LAUNCH_JOBKEY_SOCKETS
+            case .machServices: LAUNCH_JOBKEY_MACHSERVICES
+            case .launchEvents: LAUNCH_JOBKEY_LAUNCHEVENTS
+            case .standardInPath: LAUNCH_JOBKEY_STANDARDINPATH
+            case .standardOutPath: LAUNCH_JOBKEY_STANDARDOUTPATH
+            case .standardErrorPath: LAUNCH_JOBKEY_STANDARDERRORPATH
+            case .processType: LAUNCH_JOBKEY_PROCESSTYPE
+            case .enableTransactions: LAUNCH_JOBKEY_ENABLETRANSACTIONS
+            case .enablePressuredExit: LAUNCH_JOBKEY_ENABLEPRESSUREDEXIT
+            case .associatedBundleIdentifiers: LAUNCH_JOBKEY_ASSOCIATEDBUNDLEIDENTIFIERS
             }
         }
     }
@@ -325,31 +310,11 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
     package var associatedBundleIdentifiers: [String]?
 
     package init(
-        label: String,
-        disabled: Bool? = nil,
-        bundleProgram: String? = nil,
-        program: String? = nil,
-        programArguments: [String]? = nil,
-        workingDirectory: String? = nil,
-        environmentVariables: [String: String]? = nil,
-        runAtLoad: Bool? = nil,
-        keepAlive: KeepAlive? = nil,
-        exitTimeOut: ExitTimeOut? = nil,
-        throttleInterval: Int? = nil,
-        startInterval: Int? = nil,
-        startCalendarInterval: [CalendarInterval]? = nil,
-        watchPaths: [String]? = nil,
-        queueDirectories: [String]? = nil,
-        sockets: [String: Socket]? = nil,
-        machServices: Set<String> = [],
-        launchEvents: [String: [String: JSONValue]] = [:],
-        standardInPath: String? = nil,
-        standardOutPath: String? = nil,
-        standardErrorPath: String? = nil,
-        processType: ProcessType? = nil,
-        enableTransactions: Bool? = nil,
-        enablePressuredExit: Bool? = nil,
-        associatedBundleIdentifiers: [String]? = nil,
+        label: String, disabled: Bool? = nil, bundleProgram: String? = nil, program: String? = nil, programArguments: [String]? = nil, workingDirectory: String? = nil,
+        environmentVariables: [String: String]? = nil, runAtLoad: Bool? = nil, keepAlive: KeepAlive? = nil, exitTimeOut: ExitTimeOut? = nil, throttleInterval: Int? = nil, startInterval: Int? = nil,
+        startCalendarInterval: [CalendarInterval]? = nil, watchPaths: [String]? = nil, queueDirectories: [String]? = nil, sockets: [String: Socket]? = nil, machServices: Set<String> = [],
+        launchEvents: [String: [String: JSONValue]] = [:], standardInPath: String? = nil, standardOutPath: String? = nil, standardErrorPath: String? = nil, processType: ProcessType? = nil,
+        enableTransactions: Bool? = nil, enablePressuredExit: Bool? = nil, associatedBundleIdentifiers: [String]? = nil
     ) {
         self.label = label
         self.disabled = disabled
@@ -407,15 +372,9 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         associatedBundleIdentifiers = try Self.decodeOneOrMany(String.self, from: fields, forKey: .associatedBundleIdentifiers)
     }
 
-    private static func decodeOneOrMany<Element: Decodable>(
-        _: Element.Type,
-        from fields: KeyedDecodingContainer<CodingKeys>,
-        forKey key: CodingKeys,
-    ) throws -> [Element]? {
+    private static func decodeOneOrMany<Element: Decodable>(_: Element.Type, from fields: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys) throws -> [Element]? {
         guard fields.contains(key), try !fields.decodeNil(forKey: key) else { return nil }
-        do {
-            return try fields.decode([Element].self, forKey: key)
-        } catch DecodingError.typeMismatch(_, let context) where context.codingPath.count == fields.codingPath.count + 1 {
+        do { return try fields.decode([Element].self, forKey: key) } catch DecodingError.typeMismatch(_, let context) where context.codingPath.count == fields.codingPath.count + 1 {
             return [try fields.decode(Element.self, forKey: key)]
         }
     }
@@ -454,11 +413,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
 
 extension LaunchdPlist {
     package init(data: Data, subject: String = "launchd plist") throws(DomainError<ApplicationReason>) {
-        do {
-            self = try PropertyListDecoder().decode(Self.self, from: data)
-        } catch {
-            throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError))
-        }
+        do { self = try PropertyListDecoder().decode(Self.self, from: data) } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
     }
 
     package init(contentsOf url: URL) throws(DomainError<ApplicationReason>) {
@@ -470,18 +425,11 @@ extension LaunchdPlist {
     package func encodePropertyList() throws(DomainError<ApplicationReason>) -> Data {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .xml
-        do {
-            return try encoder.encode(self)
-        } catch {
-            throw DomainError<ApplicationReason>(subject: label, reason: .foundation(error as NSError))
-        }
+        do { return try encoder.encode(self) } catch { throw DomainError<ApplicationReason>(subject: label, reason: .foundation(error as NSError)) }
     }
 
     package func resolveExecutable(
-        in bundle: URL? = nil,
-        isExecutable: (FilePath) -> Bool = { candidate in
-            unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 }
-        },
+        in bundle: URL? = nil, isExecutable: (FilePath) -> Bool = { candidate in unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 } }
     ) -> FilePath? {
         if let relative = bundleProgram {
             guard !relative.isEmpty else { return nil }
@@ -491,18 +439,12 @@ extension LaunchdPlist {
         let path = FilePath(target)
         if path.isAbsolute { return path }
         if let component = FilePath.Component(target), component.kind == .regular {
-            return _PATH_STDPATH.split(separator: ":").lazy
-                .map { directory in FilePath(String(directory)).appending(component) }
-                .first(where: isExecutable)
+            return _PATH_STDPATH.split(separator: ":").lazy.map { directory in FilePath(String(directory)).appending(component) }.first(where: isExecutable)
         }
         return FilePath("/").pushing(FilePath(workingDirectory ?? "/")).pushing(path)
     }
 
     private static func readData(at url: URL, subject: String) throws(DomainError<ApplicationReason>) -> Data {
-        do {
-            return try Data(contentsOf: url)
-        } catch {
-            throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError))
-        }
+        do { return try Data(contentsOf: url) } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
     }
 }

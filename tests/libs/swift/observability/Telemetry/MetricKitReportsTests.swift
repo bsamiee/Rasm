@@ -16,7 +16,7 @@ private let environment =
     + #""bundleIdentifier":"example.reporting","signpostData":[],"states":[]}"#
 private let diagnostics = [
     #"{"crashDiagnostic":{"callStackTree":\#(tree),"exceptionType":1,"exceptionCode":24,"signal":11},\#(environment)}"#,
-    #"{"hangDiagnostic":{"callStackTree":\#(tree),"hangDuration":{"value":2.5,"unit":"s"}},\#(environment)}"#,
+    #"{"hangDiagnostic":{"callStackTree":\#(tree),"hangDuration":{"value":2.5,"unit":"s"}},\#(environment)}"#
 ]
 
 private func makeMetricReportJSON(hitchSeconds: Double) -> String {
@@ -25,10 +25,8 @@ private func makeMetricReportJSON(hitchSeconds: Double) -> String {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct MetricKitReportsTests {
-    @Test
-    func logsEachReportAtItsOwnLevelWithItsBodyOrItsEncodingFailure() async {
+@Suite struct MetricKitReportsTests {
+    @Test func logsEachReportAtItsOwnLevelWithItsBodyOrItsEncodingFailure() async {
         let store = InMemoryLogHandler()
         let reports = MetricKitReports(to: Logger(label: String(reflecting: Self.self)) { _ in store })
         let (stream, continuation) = AsyncStream.makeStream(of: Double.self)
@@ -39,13 +37,11 @@ struct MetricKitReportsTests {
         expectNoDifference(store.entries.map { entry in "\(entry.level) \(entry.message)" }, ["critical MetricKit hang report", "critical MetricKit hang report"])
         expectNoDifference(
             store.entries.map { entry in entry.metadata.mapValues(\.description) },
-            [["service.version": "1.4", "process.pid": "312", "report": "2.5"], ["service.version": "1.4", "process.pid": "312"]],
-        )
+            [["service.version": "1.4", "process.pid": "312", "report": "2.5"], ["service.version": "1.4", "process.pid": "312"]])
         expectNoDifference(store.entries.map { entry in entry.error.map { error in String(reflecting: type(of: error)) } }, [nil, "Swift.EncodingError"])
     }
 
-    @Test
-    func leavesCrashesToTheCrashReportReaderAndLogsEveryOtherDiagnosticWithItsMeasureAndTimeRange() async throws {
+    @Test func leavesCrashesToTheCrashReportReaderAndLogsEveryOtherDiagnosticWithItsMeasureAndTimeRange() async throws {
         let store = InMemoryLogHandler()
         let reports = MetricKitReports(to: Logger(label: String(reflecting: Self.self)) { _ in store })
         let decoded = try diagnostics.map { json in try JSONDecoder().decode(MetricKit.DiagnosticReport.self, from: Data(json.utf8)) }
@@ -56,14 +52,10 @@ struct MetricKitReportsTests {
         await reports.log(stream)
         expectNoDifference(store.entries.map { entry in "\(entry.level) \(entry.message)" }, ["error Hang of \(hang.hangDuration.formatted()) reported by MetricKit"])
         expectNoDifference(store.entries.map { entry in entry.metadata.keys.sorted() }, [["process.pid", "service.version", "time_range"]])
-        expectNoDifference(
-            store.entries.map { entry in entry.metadata.filter { key, _ in key != "time_range" }.mapValues(\.description) },
-            [["process.pid": "312", "service.version": "1.4"]],
-        )
+        expectNoDifference(store.entries.map { entry in entry.metadata.filter { key, _ in key != "time_range" }.mapValues(\.description) }, [["process.pid": "312", "service.version": "1.4"]])
     }
 
-    @Test
-    func logsMetricReportsWithHitchTimeMetricsAtWarningWhenHitchingAndNoticeWhenZero() async throws {
+    @Test func logsMetricReportsWithHitchTimeMetricsAtWarningWhenHitchingAndNoticeWhenZero() async throws {
         let store = InMemoryLogHandler()
         let reports = MetricKitReports(to: Logger(label: String(reflecting: Self.self)) { _ in store })
         let hitching = try JSONDecoder().decode(MetricReport.self, from: Data(makeMetricReportJSON(hitchSeconds: 0.75).utf8))
@@ -81,8 +73,7 @@ struct MetricKitReportsTests {
         expectNoDifference(store.entries.first?.metadata["service.version"]?.description, "1.4")
     }
 
-    @Test
-    func logsMixedMetricReportsAndTriggersWarningWhenHitchesAreNonZero() async throws {
+    @Test func logsMixedMetricReportsAndTriggersWarningWhenHitchesAreNonZero() async throws {
         let store = InMemoryLogHandler()
         let reports = MetricKitReports(to: Logger(label: String(reflecting: Self.self)) { _ in store })
         let unit = HitchTimeRatio.baseUnit().symbol

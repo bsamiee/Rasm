@@ -12,11 +12,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct ContainersAndPickersTests {
-    @MainActor
-    @Test
-    func fittedScrollHostFitsShortContentWithoutFlashingMaximumHeight() {
+@Suite struct ContainersAndPickersTests {
+    @MainActor @Test func fittedScrollHostFitsShortContentWithoutFlashingMaximumHeight() {
         let shortPanel = ScrollHost(style: ScrollViewportStyle(sizing: .fitted(maxHeight: 960), floatingAccessories: [.topHeader, .bottomFooter])) {
             VStack(spacing: 8) {
                 Text(verbatim: "Row 1")
@@ -28,14 +25,7 @@ struct ContainersAndPickersTests {
             Text(verbatim: "Footer")
         }
 
-        let cappedPanel = ScrollHost(style: .fitted(maxHeight: 120)) {
-            VStack(spacing: 4) {
-                ForEach(0..<40, id: \.self) { index in
-                    Text(verbatim: "Item \(index)")
-                        .frame(height: 24)
-                }
-            }
-        }
+        let cappedPanel = ScrollHost(style: .fitted(maxHeight: 120)) { VStack(spacing: 4) { ForEach(0..<40, id: \.self) { index in Text(verbatim: "Item \(index)").frame(height: 24) } } }
 
         let contentAndFooterPanel = ScrollHost(style: ScrollViewportStyle(sizing: .fitted(maxHeight: 960), floatingAccessories: [.bottomFooter])) {
             Text(verbatim: "Account Row")
@@ -59,23 +49,18 @@ struct ContainersAndPickersTests {
         #expect(relayInRange)
     }
 
-    @MainActor
-    @Test
-    func cardGroupBoxStyleRendersHeadlessly() {
+    @MainActor @Test func cardGroupBoxStyleRendersHeadlessly() {
         let card = GroupBox {
             Text(verbatim: "Card body")
         } label: {
             Text(verbatim: "Card title")
-        }
-        .groupBoxStyle(.card)
+        }.groupBoxStyle(.card)
 
         let image = ViewSnapshotEnvironment.deterministic.renderImage(of: card, layout: .fixed(width: 240, height: 100))
         expectNoDifference(image.size, CGSize(width: 240, height: 100))
     }
 
-    @MainActor
-    @Test
-    func dateControlCalendarMathAndRangeSelectionAreDeterministic() throws {
+    @MainActor @Test func dateControlCalendarMathAndRangeSelectionAreDeterministic() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .testGMT
         calendar.locale = .testPOSIX
@@ -112,15 +97,12 @@ struct ContainersAndPickersTests {
 
         var selectedRange = secondTap.range
         let binding = Binding(get: { selectedRange }, set: { updated in selectedRange = updated })
-        let control = DateControl("Dates", selection: .range(binding), in: firstDay...fifteenthDay, referenceToday: firstDay)
-            .environment(\.calendar, calendar)
+        let control = DateControl("Dates", selection: .range(binding), in: firstDay...fifteenthDay, referenceToday: firstDay).environment(\.calendar, calendar)
         let image = ViewSnapshotEnvironment.deterministic.renderImage(of: control, layout: .fixed(width: 280, height: 280))
         expectNoDifference(image.size, CGSize(width: 280, height: 280))
     }
 
-    @MainActor
-    @Test
-    func optionSelectionEnforcesSingleOptionalAndLimitedMultipleInvariants() {
+    @MainActor @Test func optionSelectionEnforcesSingleOptionalAndLimitedMultipleInvariants() {
         var singleValue = "a"
         let single = OptionSelection.single(Binding(get: { singleValue }, set: { updated in singleValue = updated }))
         #expect(!single.allowsMultiple && !single.allowsEmpty)
@@ -151,18 +133,13 @@ struct ContainersAndPickersTests {
         multi.clear()
         #expect(multiValue.isEmpty)
 
-        let items = [
-            OptionItem(id: "a", title: "Alpha", subtitle: "First"),
-            OptionItem(id: "b", title: "Beta", subtitle: "Second"),
-        ]
+        let items = [OptionItem(id: "a", title: "Alpha", subtitle: "First"), OptionItem(id: "b", title: "Beta", subtitle: "Second")]
         let control = OptionControl("Options", items: items, selection: multi, presentation: .inlineList(searchable: true, maxHeight: 160))
         let image = ViewSnapshotEnvironment.deterministic.renderImage(of: control, layout: .fixed(width: 260, height: 200))
         expectNoDifference(image.size, CGSize(width: 260, height: 200))
     }
 
-    @MainActor
-    @Test
-    func navigationCheckpointIsolatesTypesStacksHandlersAndRespectsLocks() {
+    @MainActor @Test func navigationCheckpointIsolatesTypesStacksHandlersAndRespectsLocks() {
         let registry = NavigationCheckpointRegistry()
         let intCheckpoint = NavigationCheckpoint<Int>("root")
         let stringCheckpoint = NavigationCheckpoint<String>("root")
@@ -208,22 +185,15 @@ struct ContainersAndPickersTests {
         expectNoDifference(registry.returnTo(intCheckpoint, value: 6), .checkpointNotFound)
     }
 
-    @MainActor
-    @Test
-    func guidedFlowRendersSingleAndMultiStepConfigurationsHeadlessly() {
+    @MainActor @Test func guidedFlowRendersSingleAndMultiStepConfigurationsHeadlessly() {
         let steps = [
             GuidedStep(id: "welcome", title: "Welcome", subtitle: "Get started", systemImage: "sparkles"),
-            GuidedStep(id: "configure", title: "Configure", subtitle: "Optional setup", isOptional: true),
-            GuidedStep(id: "finish", title: "Finish", canAdvance: true),
+            GuidedStep(id: "configure", title: "Configure", subtitle: "Optional setup", isOptional: true), GuidedStep(id: "finish", title: "Finish", canAdvance: true)
         ]
         var current = "welcome"
         let binding = Binding(get: { current }, set: { updated in current = updated })
-        let flow = GuidedFlow(steps: steps, currentStepID: binding, onFinish: { _ in }) { step in
-            Text(step.title)
-        }
-        let singleFlow = GuidedFlow(steps: [steps[0]], currentStepID: .constant("welcome"), onFinish: { _ in }) { step in
-            Text(step.title)
-        }
+        let flow = GuidedFlow(steps: steps, currentStepID: binding, onFinish: { _ in }) { step in Text(step.title) }
+        let singleFlow = GuidedFlow(steps: [steps[0]], currentStepID: .constant("welcome"), onFinish: { _ in }) { step in Text(step.title) }
 
         let environment = ViewSnapshotEnvironment.deterministic
         let multiImage = environment.renderImage(of: flow, layout: .fixed(width: 420, height: 300))
@@ -235,8 +205,7 @@ struct ContainersAndPickersTests {
         #expect(outcomesDistinct)
     }
 
-    @Test("ColorSwatch encodes linear RGB through ColorGamut.sRGB transfer curve")
-    func colorSwatchSRGBEncoding() {
+    @Test("ColorSwatch encodes linear RGB through ColorGamut.sRGB transfer curve") func colorSwatchSRGBEncoding() {
         let midLinear = PerceptualColor(gamut: .sRGB, linear: SIMD3(0.5, 0.5, 0.5))
         let swatch = ColorSwatch(color: midLinear, weight: 0.5)
         let bytes = swatch.encodedSRGBBytes

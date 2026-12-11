@@ -9,35 +9,25 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1)))
-final class CrashReportMonitorTests {
+@Suite(.timeLimit(.minutes(1))) final class CrashReportMonitorTests {
     let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString).resolvingSymlinksInPath()
 
     init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
 
-    deinit {
-        do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) }
-    }
+    deinit { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
 
     private func makeFixtureBundle(named name: String, identifier: String) throws -> Bundle {
         let bundleURL = folder.appending(component: "\(name).app", directoryHint: .isDirectory)
         let contents = bundleURL.appending(component: "Contents", directoryHint: .isDirectory)
         let macOS = contents.appending(component: "MacOS", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
-        let info: [String: String] = [
-            "CFBundleExecutable": name,
-            "CFBundleIdentifier": identifier,
-            "CFBundleName": name,
-            "CFBundlePackageType": "APPL",
-        ]
-        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-            .write(to: contents.appending(component: "Info.plist"))
+        let info: [String: String] = ["CFBundleExecutable": name, "CFBundleIdentifier": identifier, "CFBundleName": name, "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appending(component: "Info.plist"))
         try Data().write(to: macOS.appending(component: name))
         return try #require(Bundle(url: bundleURL))
     }
 
-    @Test
-    func scansMatchingCrashReportsEncodesThemAsJSONAndReportsCorruptFiles() throws {
+    @Test func scansMatchingCrashReportsEncodesThemAsJSONAndReportsCorruptFiles() throws {
         let bundle = try makeFixtureBundle(named: "Probe", identifier: "com.rasm.probe")
         let executable = try #require(bundle.executablePath)
         let bundleID = try #require(bundle.bundleIdentifier)
@@ -46,10 +36,7 @@ final class CrashReportMonitorTests {
 
         let matchingFile = reportsDirectory.appending(component: "Match.ips")
         let matchingBody: [String: JSONValue] = [
-            "pid": .integer(4242),
-            "captureTime": .string("2026-11-30 16:55:31.5000 -0600"),
-            "procPath": .string(executable),
-            "bundleInfo": .object(["CFBundleIdentifier": .string(bundleID)]),
+            "pid": .integer(4242), "captureTime": .string("2026-11-30 16:55:31.5000 -0600"), "procPath": .string(executable), "bundleInfo": .object(["CFBundleIdentifier": .string(bundleID)])
         ]
         let header = Data("{\"bug_type\":\"309\"}\n".utf8)
         let bodyData = try JSONEncoder().encode(matchingBody)

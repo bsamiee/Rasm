@@ -20,17 +20,17 @@ struct Tree {
             references.flatMap { reference in
                 let (name, path, id, built, children): (String?, XCSchema.FilePath, XCSchema.ObjectID?, Bool, [XCSchema.Reference]) =
                     switch reference {
-                        case .fileReference(let file): (nil, file.path, file.objectID, !file.buildFiles.isEmpty, [])
-                        case .group(let group): (group.name, group.path, group.objectID, false, group.children)
-                        case .folder(let folder): (nil, folder.path, folder.objectID, !folder.targets.isEmpty, [])
-                        case .variantGroup(let group): (group.name, group.path, group.objectID, !group.buildFiles.isEmpty, group.children.map(XCSchema.Reference.fileReference))
-                        case .versionGroup(let group): (group.name, group.path, group.objectID, !group.buildFiles.isEmpty, group.children.map(XCSchema.Reference.fileReference))
+                    case .fileReference(let file): (nil, file.path, file.objectID, !file.buildFiles.isEmpty, [])
+                    case .group(let group): (group.name, group.path, group.objectID, false, group.children)
+                    case .folder(let folder): (nil, folder.path, folder.objectID, !folder.targets.isEmpty, [])
+                    case .variantGroup(let group): (group.name, group.path, group.objectID, !group.buildFiles.isEmpty, group.children.map(XCSchema.Reference.fileReference))
+                    case .versionGroup(let group): (group.name, group.path, group.objectID, !group.buildFiles.isEmpty, group.children.map(XCSchema.Reference.fileReference))
                     }
                 let location: FilePath? =
                     switch path.base {
-                        case .group: group.map { folder in joined(folder, path.path) }
-                        case .project, .absolute: joined(root, path.path)
-                        case .developer, .buildProducts, .sdk, .sourceRoot: nil
+                    case .group: group.map { folder in joined(folder, path.path) }
+                    case .project, .absolute: joined(root, path.path)
+                    case .developer, .buildProducts, .sdk, .sourceRoot: nil
                     }
                 let file = FilePath(path.path).lastComponent?.string ?? path.path
                 let named = names + [name ?? file]
@@ -45,8 +45,8 @@ struct Tree {
 
     func node(of reference: XCSchema.GroupTreeReference) -> (path: FilePath?, file: String)? {
         switch reference {
-            case .objectID(let id): ids[id]
-            case .namePath(let path): names[path.components.map(\.description)]
+        case .objectID(let id): ids[id]
+        case .namePath(let path): names[path.components.map(\.description)]
         }
     }
 
@@ -56,9 +56,7 @@ struct Tree {
 }
 
 struct Updates: Decodable {
-    enum CodingKeys: String, CodingKey {
-        case feed = "SUFeedURL"
-    }
+    enum CodingKeys: String, CodingKey { case feed = "SUFeedURL" }
 
     let feed: String?
 }
@@ -98,7 +96,7 @@ func analysis(_ container: FilePath, _ decoded: XCSchema.Project) throws(Analyze
                     configuration.name.rawValue,
                     try configuration.file.map { (file: XCSchema.GroupTreeAnchoredReference) throws(AnalyzerError) in
                         try included(tree.path(of: file), owner: owner, setting: "baseConfigurationReference")
-                    } ?? [],
+                    } ?? []
                 )
             }
         ) { first, _ in first }
@@ -110,65 +108,47 @@ func analysis(_ container: FilePath, _ decoded: XCSchema.Project) throws(Analyze
             Settings(
                 layers: [
                     project[configuration, default: []].flatMap(\.assignments), assignments(decoded.buildSettings), specialized[configuration, default: []].flatMap(\.assignments),
-                    assignments(target.buildSettings),
-                ],
-                container: container,
-                target: target.name,
-                configuration: configuration,
-            )
+                    assignments(target.buildSettings)
+                ], container: container, target: target.name, configuration: configuration)
         }
         let located = settings.flatMap { held in
             Resolved.allCases.compactMap { (located: Resolved) -> Reference? in
                 switch held.resolved(located.rawValue) {
-                    case nil, .some(""): nil
-                    case .some(let value): Reference(owner: "target \(target.name)", setting: located.rawValue, path: value.map { at in joined(root, at) })
+                case nil, .some(""): nil
+                case .some(let value): Reference(owner: "target \(target.name)", setting: located.rawValue, path: value.map { at in joined(root, at) })
                 }
             }
         }
         let installed =
             try target.productTypeID == application
-            ? settings.filter { held in held.resolved(skipInstall) != enabled }.map { (held: Settings) throws(AnalyzerError) in (held.configuration, try feedURL(held, root: root)) }
-            : []
-        return (
-            id: target.objectID.rawValue,
-            installed: Dictionary(installed) { first, _ in first },
-            references: specialized.values.flatMap(\.self).map(\.reference) + located,
-        )
+            ? settings.filter { held in held.resolved(skipInstall) != enabled }.map { (held: Settings) throws(AnalyzerError) in (held.configuration, try feedURL(held, root: root)) } : []
+        return (id: target.objectID.rawValue, installed: Dictionary(installed) { first, _ in first }, references: specialized.values.flatMap(\.self).map(\.reference) + located)
     }
     let remotes =
         targets.flatMap { target in target.dependencies.compactMap { dependency in if case .remoteTarget(let remote, _) = dependency { tree.node(of: remote.project).flatMap(\.path) } else { nil } } }
         + decoded.importedProducts.compactMap { product in tree.node(of: product.project).flatMap(\.path) }
     return Analysis(
-        container: container,
-        configurations: configurations,
-        projects: Set(remotes.map(\.string) + locals.map(\.path)).sorted(),
+        container: container, configurations: configurations, projects: Set(remotes.map(\.string) + locals.map(\.path)).sorted(),
         products: Dictionary(locals.map { local in (local.path, Set(linked[local.identity, default: []].map(\.productName)).sorted()) }) { first, second in Set(first + second).sorted() },
         buildFiles: Set(tree.built.map(\.string)).sorted(),
         built: Built(configuration: decoded.defaultConfigurationName.rawValue, products: Dictionary(evaluated.map { held in (held.id, held.installed) }) { first, _ in first }),
-        references: project.values.joined().map(\.reference) + evaluated.flatMap(\.references),
-    )
+        references: project.values.joined().map(\.reference) + evaluated.flatMap(\.references))
 }
 
 func feedURL(_ settings: Settings, root: FilePath) throws(AnalyzerError) -> String? {
     if case .some(.some(let located)) = settings.resolved(Resolved.infoPlist.rawValue), !located.isEmpty, case let file = joined(root, located), exists(file) {
         let data = try read(file)
         let declared: String?
-        do {
-            declared = try PropertyListDecoder().decode(Updates.self, from: data).feed
-        } catch {
-            throw AnalyzerError(subject: file.string, reason: .undecodable(error as NSError))
-        }
+        do { declared = try PropertyListDecoder().decode(Updates.self, from: data).feed } catch { throw AnalyzerError(subject: file.string, reason: .undecodable(error as NSError)) }
         if let declared, !declared.isEmpty {
-            guard let expanded = settings.expand(declared), !expanded.isEmpty else {
-                throw AnalyzerError(subject: file.string, reason: .unresolved(feedKey))
-            }
+            guard let expanded = settings.expand(declared), !expanded.isEmpty else { throw AnalyzerError(subject: file.string, reason: .unresolved(feedKey)) }
             return expanded
         }
     }
     switch settings.resolved(infoPlistFeedSetting) {
-        case nil, .some(.some("")): return nil
-        case .some(.some(let resolved)): return resolved
-        case .some(nil): throw AnalyzerError(subject: infoPlistFeedSetting, reason: .unresolved(feedKey))
+    case nil, .some(.some("")): return nil
+    case .some(.some(let resolved)): return resolved
+    case .some(nil): throw AnalyzerError(subject: infoPlistFeedSetting, reason: .unresolved(feedKey))
     }
 }
 
@@ -177,25 +157,13 @@ func project(_ analysis: Analysis, built: [String: Built]) throws(AnalyzerError)
     let references = analysis.references + declared.flatMap(\.references)
     return try checked(
         Container(
-            path: analysis.container.string,
-            schemes: declared.map(\.scheme),
-            configurations: analysis.configurations,
-            inputs: Set(references.compactMap(\.path).map(\.string)).sorted(),
-            projects: analysis.projects,
-            products: analysis.products,
-            buildFiles: analysis.buildFiles,
-        ),
-        references,
-    )
+            path: analysis.container.string, schemes: declared.map(\.scheme), configurations: analysis.configurations, inputs: Set(references.compactMap(\.path).map(\.string)).sorted(),
+            projects: analysis.projects, products: analysis.products, buildFiles: analysis.buildFiles), references)
 }
 
 func decoded(_ container: FilePath) throws(AnalyzerError) -> XCSchema.Project {
     let data = try read(container.appending("project.xcproj"))
-    do {
-        return try XCSchema.Project(jsonRepresentation: data)
-    } catch {
-        throw AnalyzerError(subject: container.string, reason: .undecodable(error as NSError))
-    }
+    do { return try XCSchema.Project(jsonRepresentation: data) } catch { throw AnalyzerError(subject: container.string, reason: .undecodable(error as NSError)) }
 }
 
 func versioned(_ data: Data, to version: String?) throws(AnalyzerError) -> XCSchema.Project {
@@ -203,9 +171,7 @@ func versioned(_ data: Data, to version: String?) throws(AnalyzerError) -> XCSch
     do {
         held = try XCSchema.Project(jsonRepresentation: data)
         written = try held.jsonRepresentation()
-    } catch {
-        throw AnalyzerError(subject: "standard input", reason: .undecodable(error as NSError))
-    }
+    } catch { throw AnalyzerError(subject: "standard input", reason: .undecodable(error as NSError)) }
     guard version == nil || written == data else { throw AnalyzerError(subject: "standard input", reason: .rewritten) }
     var next = held
     next.buildSettings[marketingSetting] = version.map(XCSchema.BuildSetting.string) ?? held.buildSettings[marketingSetting]
@@ -215,8 +181,8 @@ func versioned(_ data: Data, to version: String?) throws(AnalyzerError) -> XCSch
 extension XCSchema.BuildSetting {
     var text: String? {
         switch self {
-            case .string(let value): value
-            case .array: nil
+        case .string(let value): value
+        case .array: nil
         }
     }
 }

@@ -32,22 +32,16 @@ private struct TaggedPayloadEncoder: Encoder {
         return KeyedEncodingContainer(TaggedKeyedEncodingContainer(base: base.container(keyedBy: type), state: state))
     }
 
-    func unkeyedContainer() -> any UnkeyedEncodingContainer {
-        RejectingUnkeyedEncodingContainer(codingPath: codingPath)
-    }
+    func unkeyedContainer() -> any UnkeyedEncodingContainer { RejectingUnkeyedEncodingContainer(codingPath: codingPath) }
 
-    func singleValueContainer() -> any SingleValueEncodingContainer {
-        RejectingSingleEncodingContainer(codingPath: codingPath)
-    }
+    func singleValueContainer() -> any SingleValueEncodingContainer { RejectingSingleEncodingContainer(codingPath: codingPath) }
 }
 
 private struct TaggedKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingProxy {
     var base: KeyedEncodingContainer<Key>
     let state: TaggedPayloadState
 
-    private func isTag(_ key: Key) -> Bool {
-        key.stringValue == TaggedCodingKey.tag.stringValue
-    }
+    private func isTag(_ key: Key) -> Bool { key.stringValue == TaggedCodingKey.tag.stringValue }
 
     func prepareKey(_ key: Key) throws -> Key {
         guard !isTag(key) else {
@@ -113,9 +107,7 @@ private struct RejectingKeyedEncodingContainer<Key: CodingKey>: UniformKeyedEnco
         KeyedEncodingContainer(RejectingKeyedEncodingContainer<NestedKey>(codingPath: codingPath + [key]))
     }
 
-    mutating func nestedUnkeyedContainer(forKey key: Key) -> any UnkeyedEncodingContainer {
-        RejectingUnkeyedEncodingContainer(codingPath: codingPath + [key])
-    }
+    mutating func nestedUnkeyedContainer(forKey key: Key) -> any UnkeyedEncodingContainer { RejectingUnkeyedEncodingContainer(codingPath: codingPath + [key]) }
 
     mutating func superEncoder() -> any Encoder { RejectingEncoder(codingPath: codingPath) }
     mutating func superEncoder(forKey key: Key) -> any Encoder { RejectingEncoder(codingPath: codingPath + [key]) }
@@ -125,9 +117,7 @@ private struct RejectingEncoder: Encoder {
     let codingPath: [any CodingKey]
     var userInfo: [CodingUserInfoKey: Any] { [:] }
 
-    func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedEncodingContainer<Key> {
-        KeyedEncodingContainer(RejectingKeyedEncodingContainer<Key>(codingPath: codingPath))
-    }
+    func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedEncodingContainer<Key> { KeyedEncodingContainer(RejectingKeyedEncodingContainer<Key>(codingPath: codingPath)) }
 
     func unkeyedContainer() -> any UnkeyedEncodingContainer { RejectingUnkeyedEncodingContainer(codingPath: codingPath) }
     func singleValueContainer() -> any SingleValueEncodingContainer { RejectingSingleEncodingContainer(codingPath: codingPath) }
@@ -139,9 +129,7 @@ private struct TaggedPayloadDecoder: Decoder {
     var codingPath: [any CodingKey] { base.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
 
-    func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
-        KeyedDecodingContainer(TaggedKeyedDecodingContainer(base: try base.container(keyedBy: type)))
-    }
+    func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> { KeyedDecodingContainer(TaggedKeyedDecodingContainer(base: try base.container(keyedBy: type))) }
 
     func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
         throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "Unlabeled payload must decode from a keyed container"))
@@ -173,33 +161,22 @@ private func invalidPayload(_ value: Any, at path: [any CodingKey]) -> EncodingE
     EncodingError.invalidValue(value, EncodingError.Context(codingPath: path, debugDescription: "Unlabeled payload must encode a keyed container"))
 }
 
-@attached(extension, conformances: Encodable, names: named(encode(to:)))
-public macro TaggedEncodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedEncodableMacro")
+@attached(extension, conformances: Encodable, names: named(encode(to:))) public macro TaggedEncodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedEncodableMacro")
 
-@attached(extension, conformances: Decodable, names: named(init(from:)))
-public macro TaggedDecodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedDecodableMacro")
+@attached(extension, conformances: Decodable, names: named(init(from:))) public macro TaggedDecodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedDecodableMacro")
 
-@attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:)))
-public macro TaggedCodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedCodableMacro")
+@attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedCodableMacro")
 
 extension KeyedEncodingContainer {
-    public mutating func encodeField<T: Encodable>(_ value: T, forKey key: Key) throws {
-        try encode(value, forKey: key)
-    }
+    public mutating func encodeField<T: Encodable>(_ value: T, forKey key: Key) throws { try encode(value, forKey: key) }
 
-    public mutating func encodeField<T: Encodable>(_ value: T?, forKey key: Key) throws {
-        try encodeIfPresent(value, forKey: key)
-    }
+    public mutating func encodeField<T: Encodable>(_ value: T?, forKey key: Key) throws { try encodeIfPresent(value, forKey: key) }
 }
 
 extension KeyedDecodingContainer {
-    public func decodeField<T: Decodable>(forKey key: Key, as _: T.Type = T.self) throws -> T {
-        try decode(T.self, forKey: key)
-    }
+    public func decodeField<T: Decodable>(forKey key: Key, as _: T.Type = T.self) throws -> T { try decode(T.self, forKey: key) }
 
-    public func decodeField<T: Decodable>(forKey key: Key, as _: T?.Type = T?.self) throws -> T? {
-        try decodeIfPresent(T.self, forKey: key)
-    }
+    public func decodeField<T: Decodable>(forKey key: Key, as _: T?.Type = T?.self) throws -> T? { try decodeIfPresent(T.self, forKey: key) }
 }
 
 extension Encoder {
@@ -207,14 +184,8 @@ extension Encoder {
         let state = TaggedPayloadState()
         try payload.encode(to: TaggedPayloadEncoder(base: self, state: state))
         if let failure = state.failure { throw failure }
-        guard state.didOpenKeyedContainer else {
-            throw invalidPayload(payload, at: codingPath)
-        }
+        guard state.didOpenKeyedContainer else { throw invalidPayload(payload, at: codingPath) }
     }
 }
 
-extension Decoder {
-    public func decodeTaggedPayload<Payload: Decodable>(_: Payload.Type = Payload.self) throws -> Payload {
-        try Payload(from: TaggedPayloadDecoder(base: self))
-    }
-}
+extension Decoder { public func decodeTaggedPayload<Payload: Decodable>(_: Payload.Type = Payload.self) throws -> Payload { try Payload(from: TaggedPayloadDecoder(base: self)) } }

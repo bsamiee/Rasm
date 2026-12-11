@@ -40,16 +40,12 @@ public struct LockDelta: Equatable, Sendable {
 
 public struct LockDriver: Sendable {
     public static let system = Self(
-        associateCursor: { connected in CGAssociateMouseAndMouseCursorPosition(connected ? 1 : 0) },
-        hideCursor: { MainActor.assumeIsolated { NSCursor.hide() } },
+        associateCursor: { connected in CGAssociateMouseAndMouseCursorPosition(connected ? 1 : 0) }, hideCursor: { MainActor.assumeIsolated { NSCursor.hide() } },
         unhideCursor: { MainActor.assumeIsolated { NSCursor.unhide() } },
         readDelta: {
             let delta = CGGetLastMouseDelta()
             return (delta.x, delta.y)
-        },
-        isSessionAvailable: defaultSessionAvailable,
-        sessionAvailabilityChanges: systemSessionChanges,
-    )
+        }, isSessionAvailable: defaultSessionAvailable, sessionAvailabilityChanges: systemSessionChanges)
 
     public let associateCursor: @MainActor @Sendable (Bool) -> CGError
     public let hideCursor: @MainActor @Sendable () -> Void
@@ -59,12 +55,9 @@ public struct LockDriver: Sendable {
     public let sessionAvailabilityChanges: @Sendable () -> AsyncStream<Bool>
 
     public init(
-        associateCursor: @escaping @MainActor @Sendable (Bool) -> CGError,
-        hideCursor: @escaping @MainActor @Sendable () -> Void,
-        unhideCursor: @escaping @MainActor @Sendable () -> Void,
-        readDelta: @escaping @MainActor @Sendable () -> (x: Int32, y: Int32),
-        isSessionAvailable: (@MainActor @Sendable () -> Bool)? = nil,
-        sessionAvailabilityChanges: (@Sendable () -> AsyncStream<Bool>)? = nil,
+        associateCursor: @escaping @MainActor @Sendable (Bool) -> CGError, hideCursor: @escaping @MainActor @Sendable () -> Void, unhideCursor: @escaping @MainActor @Sendable () -> Void,
+        readDelta: @escaping @MainActor @Sendable () -> (x: Int32, y: Int32), isSessionAvailable: (@MainActor @Sendable () -> Bool)? = nil,
+        sessionAvailabilityChanges: (@Sendable () -> AsyncStream<Bool>)? = nil
     ) {
         self.associateCursor = associateCursor
         self.hideCursor = hideCursor
@@ -74,31 +67,22 @@ public struct LockDriver: Sendable {
         self.sessionAvailabilityChanges = sessionAvailabilityChanges ?? Self.systemSessionChanges
     }
 
-    @MainActor
-    private static func defaultSessionAvailable() -> Bool {
-        LoginSession.current().availability == .available
-    }
+    @MainActor private static func defaultSessionAvailable() -> Bool { LoginSession.current().availability == .available }
 
     private static func systemSessionChanges() -> AsyncStream<Bool> {
         let (stream, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let task = Task {
-            for await session in LoginSession.changes() {
-                continuation.yield(session.availability == .available)
-            }
+            for await session in LoginSession.changes() { continuation.yield(session.availability == .available) }
             continuation.finish()
         }
-        continuation.onTermination = { _ in
-            task.cancel()
-        }
+        continuation.onTermination = { _ in task.cancel() }
         return stream
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-@Observable
-public final class Lock {
+@MainActor @Observable public final class Lock {
     // --- [STATE]
 
     public private(set) var isLocked = false
@@ -114,23 +98,15 @@ public final class Lock {
     @ObservationIgnored private var onDelta: (@MainActor (LockDelta) -> Void)?
     @ObservationIgnored private var onRelease: (@MainActor (LockReleaseReason) -> Void)?
 
-    public init(driver: LockDriver = .system) {
-        self.driver = driver
-    }
+    public init(driver: LockDriver = .system) { self.driver = driver }
 
-    isolated deinit {
-        teardown(reason: nil)
-    }
+    isolated deinit { teardown(reason: nil) }
 
     // --- [CONTROL]
 
-    @discardableResult
-    public func lock(
-        on view: NSView? = nil,
-        window: NSWindow? = nil,
-        activity: RenderActivity = .active,
-        onDelta: @escaping @MainActor (LockDelta) -> Void,
-        onRelease: (@MainActor (LockReleaseReason) -> Void)? = nil,
+    @discardableResult public func lock(
+        on view: NSView? = nil, window: NSWindow? = nil, activity: RenderActivity = .active, onDelta: @escaping @MainActor (LockDelta) -> Void,
+        onRelease: (@MainActor (LockReleaseReason) -> Void)? = nil
     ) -> Bool {
         func fail(_ reason: LockReleaseReason) -> Bool {
             lastReleaseReason = reason
@@ -143,9 +119,7 @@ public final class Lock {
         guard !activity.isPaused else { return fail(.activityPaused) }
         let targetWindow = window ?? (unsafe view?.window)
         guard driver.isSessionAvailable() else { return fail(.sessionUnavailable) }
-        if let targetWindow, !targetWindow.isVisible || !targetWindow.occlusionState.contains(.visible) {
-            return fail(.occluded)
-        }
+        if let targetWindow, !targetWindow.isVisible || !targetWindow.occlusionState.contains(.visible) { return fail(.occluded) }
         let associationStatus = driver.associateCursor(false)
         guard associationStatus == .success else { return fail(.associationFailed(associationStatus)) }
 
@@ -165,8 +139,8 @@ public final class Lock {
 
     public func updateActivity(_ activity: RenderActivity) {
         switch activity {
-            case .paused: unlock(reason: .activityPaused)
-            case .active, .throttled: pacer?.updateActivity(activity)
+        case .paused: unlock(reason: .activityPaused)
+        case .active, .throttled: pacer?.updateActivity(activity)
         }
     }
 
@@ -175,35 +149,31 @@ public final class Lock {
         teardown(reason: reason)
     }
 
-    @discardableResult
-    public func handleEvent(_ event: NSEvent) -> Bool {
+    @discardableResult public func handleEvent(_ event: NSEvent) -> Bool {
         guard isLocked else { return false }
         let escapeCode = UInt16(Key.Special.escape.codes.key)
         switch event.type {
-            case .keyDown where event.keyCode == escapeCode:
-                unlock(reason: .escapeKey)
-                return true
-            case .flagsChanged where event.modifierFlags.contains(.command):
-                unlock(reason: .commandModifier)
-                return false
-            case .rightMouseDown:
-                unlock(reason: .rightClick)
-                return true
-            default:
-                return false
+        case .keyDown where event.keyCode == escapeCode:
+            unlock(reason: .escapeKey)
+            return true
+        case .flagsChanged where event.modifierFlags.contains(.command):
+            unlock(reason: .commandModifier)
+            return false
+        case .rightMouseDown:
+            unlock(reason: .rightClick)
+            return true
+        default: return false
         }
     }
 
     // --- [LIFECYCLE]
 
     private func startFramePacer(view: NSView?, screen: NSScreen?, activity: RenderActivity) {
-        let pacer = FramePacer(activity: activity) { [weak self] tick in
-            self?.stepFrame(timestamp: tick.timestamp, duration: tick.duration)
-        }
+        let pacer = FramePacer(activity: activity) { [weak self] tick in self?.stepFrame(timestamp: tick.timestamp, duration: tick.duration) }
         switch (view, screen) {
-            case (let view?, _): pacer.attach(to: view)
-            case (nil, let screen?): pacer.attach(to: screen)
-            case (nil, nil): break
+        case (let view?, _): pacer.attach(to: view)
+        case (nil, let screen?): pacer.attach(to: screen)
+        case (nil, nil): break
         }
         self.pacer = pacer
     }
@@ -212,11 +182,7 @@ public final class Lock {
         guard isLocked else { return }
         let delta = driver.readDelta()
         guard delta.x != 0 || delta.y != 0 else { return }
-        let sample = LockDelta(
-            delta: CGVector(dx: CGFloat(delta.x), dy: CGFloat(delta.y)),
-            timestamp: timestamp,
-            frameDuration: duration,
-        )
+        let sample = LockDelta(delta: CGVector(dx: CGFloat(delta.x), dy: CGFloat(delta.y)), timestamp: timestamp, frameDuration: duration)
         onDelta?(sample)
     }
 
@@ -227,9 +193,7 @@ public final class Lock {
         }
         let center = NotificationCenter.default
         let app = NSApplication.shared
-        let appObserver = center.addObserver(of: app, for: .willResignActive) { [weak self] _ in
-            self?.unlock(reason: .applicationResigned)
-        }
+        let appObserver = center.addObserver(of: app, for: .willResignActive) { [weak self] _ in self?.unlock(reason: .applicationResigned) }
         let windowObservers: [NotificationCenter.ObservationToken] =
             window.map { window in
                 [
@@ -237,10 +201,8 @@ public final class Lock {
                     center.addObserver(of: window, for: .willClose) { [weak self] _ in self?.unlock(reason: .windowResigned) },
                     center.addObserver(of: window, for: .willMiniaturize) { [weak self] _ in self?.unlock(reason: .occluded) },
                     center.addObserver(of: window, for: .didChangeOcclusionState) { [weak self, weak window] _ in
-                        if window?.isVisible != true || window?.occlusionState.contains(.visible) != true {
-                            self?.unlock(reason: .occluded)
-                        }
-                    },
+                        if window?.isVisible != true || window?.occlusionState.contains(.visible) != true { self?.unlock(reason: .occluded) }
+                    }
                 ]
             } ?? []
         observers = [appObserver] + windowObservers
@@ -288,12 +250,7 @@ public final class Lock {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    public func pointerLock(
-        isLocked: Binding<Bool>,
-        hint: Text? = nil,
-        onDelta: @escaping @MainActor (LockDelta) -> Void,
-        onRelease: (@MainActor (LockReleaseReason) -> Void)? = nil,
-    ) -> some View {
+    public func pointerLock(isLocked: Binding<Bool>, hint: Text? = nil, onDelta: @escaping @MainActor (LockDelta) -> Void, onRelease: (@MainActor (LockReleaseReason) -> Void)? = nil) -> some View {
         modifier(PointerLockModifier(isLocked: isLocked, hint: hint, onDelta: onDelta, onRelease: onRelease))
     }
 }
@@ -314,36 +271,13 @@ private struct PointerLockModifier: ViewModifier {
     @State private var host = LockHostBox()
 
     func body(content: Content) -> some View {
-        content
-            .background {
-                LockHostRepresentable(lock: lock, host: host) {
-                    syncLock(isLocked && isEnabled)
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+        content.background { LockHostRepresentable(lock: lock, host: host) { syncLock(isLocked && isEnabled) }.allowsHitTesting(false).accessibilityHidden(true) }.overlay(alignment: .top) {
+            if let hint, lock.isLocked {
+                hint.font(theme.typography.caption).foregroundStyle(theme.colors.primary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(.panel, in: Capsule())
+                    .padding(theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true).transition(.scaleFade(scale: 0.96).respectingPolicy(motionPolicy))
             }
-            .overlay(alignment: .top) {
-                if let hint, lock.isLocked {
-                    hint
-                        .font(theme.typography.caption)
-                        .foregroundStyle(theme.colors.primary)
-                        .padding(.horizontal, theme.spacing.sm)
-                        .padding(.vertical, theme.spacing.xs)
-                        .surface(.panel, in: Capsule())
-                        .padding(theme.spacing.sm)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                        .transition(.scaleFade(scale: 0.96).respectingPolicy(motionPolicy))
-                }
-            }
-            .animation(theme.motion.animation(for: .micro, policy: motionPolicy), value: lock.isLocked)
-            .onChange(of: isLocked && isEnabled, initial: true) { _, shouldLock in
-                syncLock(shouldLock)
-            }
-            .onChange(of: renderActivity) { _, activity in
-                lock.updateActivity(activity)
-            }
-            .onDisappear {
+        }.animation(theme.motion.animation(for: .micro, policy: motionPolicy), value: lock.isLocked).onChange(of: isLocked && isEnabled, initial: true) { _, shouldLock in syncLock(shouldLock) }
+            .onChange(of: renderActivity) { _, activity in lock.updateActivity(activity) }.onDisappear {
                 lock.unlock(reason: .viewDetached)
                 if isLocked { isLocked = false }
             }
@@ -351,33 +285,24 @@ private struct PointerLockModifier: ViewModifier {
 
     private func syncLock(_ shouldLock: Bool) {
         switch (shouldLock, lock.isLocked) {
-            case (true, false):
-                guard let view = host.view, unsafe view.window != nil else { return }
-                let started = lock.lock(
-                    on: view,
-                    activity: renderActivity,
-                    onDelta: onDelta,
-                    onRelease: { reason in
-                        if isLocked { isLocked = false }
-                        onRelease?(reason)
-                    },
-                )
-                if !started, isLocked { isLocked = false }
-            case (false, true):
-                lock.unlock(reason: .userAction)
-            case (true, true), (false, false):
-                break
+        case (true, false):
+            guard let view = host.view, unsafe view.window != nil else { return }
+            let started = lock.lock(
+                on: view, activity: renderActivity, onDelta: onDelta,
+                onRelease: { reason in
+                    if isLocked { isLocked = false }
+                    onRelease?(reason)
+                })
+            if !started, isLocked { isLocked = false }
+        case (false, true): lock.unlock(reason: .userAction)
+        case (true, true), (false, false): break
         }
     }
 }
 
-@MainActor
-private final class LockHostBox {
-    weak var view: LockHostView?
-}
+@MainActor private final class LockHostBox { weak var view: LockHostView? }
 
-@MainActor
-private final class LockHostView: NSView {
+@MainActor private final class LockHostView: NSView {
     weak var lock: Lock?
     var onAttachWindow: (@MainActor () -> Void)?
 

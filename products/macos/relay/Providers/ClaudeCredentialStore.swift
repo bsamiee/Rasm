@@ -31,9 +31,7 @@ nonisolated struct ClaudeOAuthToken: Sendable {
 
     var refreshesSoon: Bool { expires.map { expiry in expiry < Date(timeIntervalSinceNow: 600) } ?? true }
 
-    var loginEnds: Date? {
-        document.known.refreshTokenExpiresAt.map { milliseconds in max(Date(timeIntervalSince1970: milliseconds / 1000), expires ?? .distantPast) }
-    }
+    var loginEnds: Date? { document.known.refreshTokenExpiresAt.map { milliseconds in max(Date(timeIntervalSince1970: milliseconds / 1000), expires ?? .distantPast) } }
 }
 
 nonisolated struct ClaudeOAuthAccount: Codable, Sendable {
@@ -63,17 +61,16 @@ nonisolated struct ClaudeCredential: Sendable {
     let identity: AccountIdentity
 }
 
-@CasePathable
-nonisolated enum ClaudeStoreContent: Sendable {
+@CasePathable nonisolated enum ClaudeStoreContent: Sendable {
     case signedOut(SignInCause)
     case unidentified(ClaudeOAuthToken)
     case credential(ClaudeCredential)
 
     var token: ClaudeOAuthToken? {
         switch self {
-            case .signedOut: nil
-            case .unidentified(let token): token
-            case .credential(let credential): credential.token
+        case .signedOut: nil
+        case .unidentified(let token): token
+        case .credential(let credential): credential.token
         }
     }
 }
@@ -125,13 +122,9 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     // --- [ACCOUNT_FILE]
 
-    func identity() throws(AccountError) -> AccountIdentity? {
-        try readAccount()?.known.identity(plan: nil)
-    }
+    func identity() throws(AccountError) -> AccountIdentity? { try readAccount()?.known.identity(plan: nil) }
 
-    func readAccount() throws(AccountError) -> JSONDocument<ClaudeOAuthAccount>? {
-        try Self.read(existingConfigFile)?.known.oauthAccount
-    }
+    func readAccount() throws(AccountError) -> JSONDocument<ClaudeOAuthAccount>? { try Self.read(existingConfigFile)?.known.oauthAccount }
 
     func writeAccount(_ account: JSONDocument<ClaudeOAuthAccount>) async throws(AccountError) {
         let file = existingConfigFile
@@ -140,14 +133,9 @@ nonisolated struct ClaudeCredentialStore: Sendable {
             do {
                 let fields = try Self.read(file)?.fields ?? [:]
                 let mode = try file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions }
-                try await JSONEncoder()
-                    .encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true)), subject: file.lastPathComponent)
-                    .write(to: file, permissions: mode ?? .ownerReadWrite)
-            } catch let error as AccountError {
-                throw error
-            } catch {
-                throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError))
-            }
+                try await JSONEncoder().encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true)), subject: file.lastPathComponent).write(
+                    to: file, permissions: mode ?? .ownerReadWrite)
+            } catch let error as AccountError { throw error } catch { throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError)) }
         }
     }
 
@@ -204,42 +192,29 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     // --- [LOCKS]
 
-    static func storageWriteLockfile(in directory: URL) -> URL {
-        directory.appending(path: ".storage-write.lock")
-    }
+    static func storageWriteLockfile(in directory: URL) -> URL { directory.appending(path: ".storage-write.lock") }
 
     static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }
-            .map { directory throws(AccountError) in
-                try directory.createDirectory()
-                do throws(Errno) {
-                    let canonical = try directory.canonical()
-                    return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in
-                        Lockfile(url, stale: .seconds(60), update: .seconds(5))
-                    }
-                        + [Lockfile(storageWriteLockfile(in: directory), stale: .seconds(15))]
-                } catch {
-                    throw AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError))
-                }
-            }
+        let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }.map { directory throws(AccountError) in
+            try directory.createDirectory()
+            do throws(Errno) {
+                let canonical = try directory.canonical()
+                return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in Lockfile(url, stale: .seconds(60), update: .seconds(5)) } + [
+                    Lockfile(storageWriteLockfile(in: directory), stale: .seconds(15))
+                ]
+            } catch { throw AccountError(subject: directory.lastPathComponent, reason: .filesystem(error as NSError)) }
+        }
         return try await runLocked(lockfiles.flatMap(\.self), body)
     }
 
-    private static func runLocked<Value: Sendable>(
-        _ lockfiles: [Lockfile],
-        _ body: @escaping @Sendable () async throws(AccountError) -> Value,
-    ) async throws(AccountError) -> Value {
+    private static func runLocked<Value: Sendable>(_ lockfiles: [Lockfile], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let (outcome, released): (Result<Value, AccountError>, AggregateError<DomainError<FileReason>>?)
-        do throws(AggregateError<DomainError<FileReason>>) {
-            (outcome, released) = try await Lockfile.withLocks(lockfiles, within: .seconds(10), body)
-        } catch {
-            throw AccountError(lockErrors: error)
-        }
+        do throws(AggregateError<DomainError<FileReason>>) { (outcome, released) = try await Lockfile.withLocks(lockfiles, within: .seconds(10), body) } catch { throw AccountError(lockErrors: error) }
         return switch (outcome, released) {
-            case (.success(let value), .none): value
-            case (.success, .some(let errors)): throw AccountError(lockErrors: errors)
-            case (.failure(let error), .none): throw error
-            case (.failure(let error), .some(let errors)): throw error.releasing(.failure(AccountError(lockErrors: errors)))
+        case (.success(let value), .none): value
+        case (.success, .some(let errors)): throw AccountError(lockErrors: errors)
+        case (.failure(let error), .none): throw error
+        case (.failure(let error), .some(let errors)): throw error.releasing(.failure(AccountError(lockErrors: errors)))
         }
     }
 }

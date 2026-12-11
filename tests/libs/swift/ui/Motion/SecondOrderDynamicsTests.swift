@@ -6,10 +6,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct SecondOrderDynamicsTests {
-    @Test
-    func invalidParametersReturnNil() {
+@Suite struct SecondOrderDynamicsTests {
+    @Test func invalidParametersReturnNil() {
         let zeroFreq = SecondOrderDynamicsParameters(frequency: 0, damping: 1) == nil
         let negFreq = SecondOrderDynamicsParameters(frequency: -2, damping: 1) == nil
         let nanFreq = SecondOrderDynamicsParameters(frequency: .nan, damping: 1) == nil
@@ -22,8 +20,7 @@ struct SecondOrderDynamicsTests {
         #expect(infResponse)
     }
 
-    @Test
-    func k2StablePreventsBlowupOnLargeTimeSteps() throws {
+    @Test func k2StablePreventsBlowupOnLargeTimeSteps() throws {
         let parameters = try #require(SecondOrderDynamicsParameters(frequency: 8, damping: 0.7))
         let largeStep: TimeInterval = 0.25
 
@@ -37,19 +34,16 @@ struct SecondOrderDynamicsTests {
         #expect(positionConverged)
     }
 
-    @Test
-    func underdampedOvershootsWhileOverdampedDoesNot() throws {
+    @Test func underdampedOvershootsWhileOverdampedDoesNot() throws {
         let underdamped = try #require(SecondOrderDynamicsParameters(frequency: 2.5, damping: 0.35, response: 0))
         let overdamped = try #require(SecondOrderDynamicsParameters(frequency: 2.5, damping: 1.6, response: 0))
 
         func peakPosition(_ parameters: SecondOrderDynamicsParameters) -> Double {
             let system = SecondOrderDynamicsSystem<Double>(parameters: parameters)
-            return (0..<240)
-                .reduce(into: (state: SecondOrderDynamicsSystem<Double>.State(), peak: 0.0)) { current, _ in
-                    system.step(state: &current.state, target: 1.0, deltaTime: 1.0 / 120.0)
-                    current.peak = max(current.peak, current.state.position)
-                }
-                .peak
+            return (0..<240).reduce(into: (state: SecondOrderDynamicsSystem<Double>.State(), peak: 0.0)) { current, _ in
+                system.step(state: &current.state, target: 1.0, deltaTime: 1.0 / 120.0)
+                current.peak = max(current.peak, current.state.position)
+            }.peak
         }
 
         let underdampedOvershot = peakPosition(underdamped) > 1.15
@@ -58,28 +52,22 @@ struct SecondOrderDynamicsTests {
         #expect(overdampedMonotonic)
     }
 
-    @Test
-    func unitScaleAvoidsEarlySnapAndReachesRest() throws {
+    @Test func unitScaleAvoidsEarlySnapAndReachesRest() throws {
         let parameters = try #require(SecondOrderDynamicsParameters(frequency: 3.0, damping: 0.9))
         let system = SecondOrderDynamicsSystem<Double>(parameters: parameters)
 
-        let earlyState = (0..<6).reduce(into: SecondOrderDynamicsSystem<Double>.State()) { state, _ in
-            system.step(state: &state, target: 1.0, deltaTime: 1.0 / 120.0)
-        }
+        let earlyState = (0..<6).reduce(into: SecondOrderDynamicsSystem<Double>.State()) { state, _ in system.step(state: &state, target: 1.0, deltaTime: 1.0 / 120.0) }
         let stillRunning = !earlyState.isAtRest
         #expect(stillRunning)
 
-        let finalState = (0..<360).reduce(into: earlyState) { state, _ in
-            system.step(state: &state, target: 1.0, deltaTime: 1.0 / 120.0)
-        }
+        let finalState = (0..<360).reduce(into: earlyState) { state, _ in system.step(state: &state, target: 1.0, deltaTime: 1.0 / 120.0) }
         let atRest = finalState.isAtRest
         let nearTarget = abs(finalState.position - 1.0) < 1e-4
         #expect(atRest)
         #expect(nearTarget)
     }
 
-    @Test
-    func evaluateReturnsNilAtRestAndMergePreservesVelocityInFlight() {
+    @Test func evaluateReturnsNilAtRestAndMergePreservesVelocityInFlight() {
         let system = SecondOrderDynamicsSystem<Double>(parameters: .snappy)
         var dynamicsState = SecondOrderDynamicsSystem<Double>.State()
         let activeValue = system.evaluate(value: 100.0, time: 0.05, state: &dynamicsState)
@@ -116,8 +104,7 @@ struct SecondOrderDynamicsTests {
         #expect(nonFiniteTimeStops)
     }
 
-    @Test
-    func ballisticSpringBeginsWithRelativeFlickVelocityAndPreservesHandoff() throws {
+    @Test func ballisticSpringBeginsWithRelativeFlickVelocityAndPreservesHandoff() throws {
         let animation = BallisticSpringAnimation(spring: .smooth, initialVelocity: -2, initialVelocityScale: 0.5)
         var state = BallisticSpringAnimation.State<Double>()
         _ = try #require(animation.evaluate(value: 80, time: 0, state: &state))
@@ -129,13 +116,10 @@ struct SecondOrderDynamicsTests {
         #expect(handoffVelocityMatched)
     }
 
-    @Test
-    func secondOrderDynamicsSupportsTwoDimensionalVectorArithmetic() {
+    @Test func secondOrderDynamicsSupportsTwoDimensionalVectorArithmetic() {
         let system = SecondOrderDynamicsSystem<CGPoint.AnimatableData>(parameters: .smooth)
         let target = CGPoint.AnimatableData(80, -40)
-        let finalState = (0..<360).reduce(into: SecondOrderDynamicsSystem<CGPoint.AnimatableData>.State()) { state, _ in
-            system.step(state: &state, target: target, deltaTime: 1.0 / 120.0)
-        }
+        let finalState = (0..<360).reduce(into: SecondOrderDynamicsSystem<CGPoint.AnimatableData>.State()) { state, _ in system.step(state: &state, target: target, deltaTime: 1.0 / 120.0) }
         let atRest = finalState.isAtRest
         let xConverged = abs(finalState.position.first - 80) < 1e-3
         let yConverged = abs(finalState.position.second + 40) < 1e-3

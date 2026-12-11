@@ -35,23 +35,17 @@ extension AggregateError: ErrorFactFormattable {
 }
 
 extension AggregateError {
-    public static func combine<each Value>(
-        _ results: repeat Result<each Value, AggregateError<Element>>
-    ) -> Result<(repeat each Value), AggregateError<Element>> {
+    public static func combine<each Value>(_ results: repeat Result<each Value, AggregateError<Element>>) -> Result<(repeat each Value), AggregateError<Element>> {
         var errors: [Element] = []
         for case .failure(let error) in repeat each results { errors.append(contentsOf: error.errors) }
-        return AggregateError(errors).map(Result.failure)
-            ?? Result { () throws(AggregateError<Element>) in (repeat try (each results).get()) }
+        return AggregateError(errors).map(Result.failure) ?? Result { () throws(AggregateError<Element>) in (repeat try (each results).get()) }
     }
 
-    public static func traverse<Item, Value>(
-        _ items: some Sequence<Item>,
-        _ transform: (Item) -> Result<Value, AggregateError<Element>>,
-    ) -> Result<[Value], AggregateError<Element>> {
+    public static func traverse<Item, Value>(_ items: some Sequence<Item>, _ transform: (Item) -> Result<Value, AggregateError<Element>>) -> Result<[Value], AggregateError<Element>> {
         let split: (values: [Value], errors: [Element]) = items.reduce(into: ([], [])) { split, item in
             switch transform(item) {
-                case .success(let value): split.values.append(value)
-                case .failure(let error): split.errors.append(contentsOf: error.errors)
+            case .success(let value): split.values.append(value)
+            case .failure(let error): split.errors.append(contentsOf: error.errors)
             }
         }
         return AggregateError(split.errors).map(Result.failure) ?? .success(split.values)
@@ -63,33 +57,21 @@ extension AggregateError {
 }
 
 extension AggregateError where Element: Error {
-    public static func reconcile<Value>(
-        _ primary: Result<Value, Element>,
-        cleanup: Result<Void, Element>,
-        combine: (Element, Element) -> Element,
-    ) throws(Element) -> Value {
+    public static func reconcile<Value>(_ primary: Result<Value, Element>, cleanup: Result<Void, Element>, combine: (Element, Element) -> Element) throws(Element) -> Value {
         switch (primary, cleanup) {
-            case (.success(let value), .success): value
-            case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
-            case (.failure(let failure), .failure(let closing)): throw combine(failure, closing)
+        case (.success(let value), .success): value
+        case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
+        case (.failure(let failure), .failure(let closing)): throw combine(failure, closing)
         }
     }
 
-    public static func withCleanup<Value>(
-        _ body: () throws(Element) -> Value,
-        cleanup: () throws(Element) -> Void,
-        combine: (Element, Element) -> Element,
-    ) throws(Element) -> Value {
+    public static func withCleanup<Value>(_ body: () throws(Element) -> Value, cleanup: () throws(Element) -> Void, combine: (Element, Element) -> Element) throws(Element) -> Value {
         let primary = Result { () throws(Element) in try body() }
         let closing = Result { () throws(Element) in try cleanup() }
         return try reconcile(primary, cleanup: closing, combine: combine)
     }
 
-    public static func withCleanup<Value>(
-        _ body: () async throws(Element) -> Value,
-        cleanup: () async throws(Element) -> Void,
-        combine: (Element, Element) -> Element,
-    ) async throws(Element) -> Value {
+    public static func withCleanup<Value>(_ body: () async throws(Element) -> Value, cleanup: () async throws(Element) -> Void, combine: (Element, Element) -> Element) async throws(Element) -> Value {
         let primary = await Result { () async throws(Element) in try await body() }
         let closing = await Result { () async throws(Element) in try await cleanup() }
         return try reconcile(primary, cleanup: closing, combine: combine)

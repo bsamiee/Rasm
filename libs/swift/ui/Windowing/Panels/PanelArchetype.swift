@@ -19,174 +19,46 @@ public enum PanelArchetype: String, Hashable, CaseIterable, Sendable {
 
     public var profile: PanelProfile {
         switch self {
-            case .popover:
-                PanelProfile(
-                    archetype: self,
-                    level: .popUpMenu,
-                    collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle],
-                    isNonactivating: true,
-                    activatesApplication: false,
-                    allowsKeyWindow: true,
-                    allowsMainWindow: false,
-                    usesFirstMouse: true,
-                    ignoresMouseEvents: false,
-                    hidesOnDeactivate: false,
-                    allowsInactiveToolTips: true,
-                    constrainToVisibleFrame: true,
-                    prefersMouseMovedEvents: true,
-                    chrome: PanelChromeConfiguration(
-                        glassStyle: .regular,
-                        cornerPolicy: .concentric,
-                        isInteractiveGlass: false,
-                        hasShadow: true,
-                        tintOpacity: 0,
-                    ),
-                    dismissal: PanelDismissalPolicy(
-                        dismissOnResignKey: true,
-                        dismissOnOutsideClick: true,
-                        dismissOnEscape: true,
-                    ),
-                )
-            case .launcher:
-                PanelProfile(
-                    archetype: self,
-                    level: .floating,
-                    collectionPolicy: [.moveToActiveSpace, .fullScreenAuxiliary, .transient],
-                    isNonactivating: true,
-                    activatesApplication: true,
-                    allowsKeyWindow: true,
-                    allowsMainWindow: true,
-                    usesFirstMouse: false,
-                    ignoresMouseEvents: false,
-                    hidesOnDeactivate: false,
-                    allowsInactiveToolTips: false,
-                    constrainToVisibleFrame: true,
-                    prefersMouseMovedEvents: false,
-                    chrome: PanelChromeConfiguration(
-                        glassStyle: .regular,
-                        cornerPolicy: .fixed(CornerRadius.launcher),
-                        isInteractiveGlass: false,
-                        hasShadow: true,
-                        tintOpacity: 0,
-                    ),
-                    dismissal: PanelDismissalPolicy(
-                        dismissOnResignKey: true,
-                        dismissOnOutsideClick: true,
-                        dismissOnEscape: true,
-                    ),
-                )
-            case .barExtension:
-                PanelProfile(
-                    archetype: self,
-                    level: .popUpMenu,
-                    collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle],
-                    isNonactivating: true,
-                    activatesApplication: false,
-                    allowsKeyWindow: true,
-                    allowsMainWindow: false,
-                    usesFirstMouse: true,
-                    ignoresMouseEvents: false,
-                    hidesOnDeactivate: false,
-                    allowsInactiveToolTips: true,
-                    constrainToVisibleFrame: true,
-                    prefersMouseMovedEvents: true,
-                    chrome: PanelChromeConfiguration(
-                        glassStyle: .clear,
-                        cornerPolicy: .fixed(CornerRadius.barExtension),
-                        isInteractiveGlass: true,
-                        hasShadow: true,
-                        tintOpacity: 0,
-                    ),
-                    dismissal: PanelDismissalPolicy(
-                        dismissOnResignKey: false,
-                        dismissOnOutsideClick: true,
-                        dismissOnEscape: true,
-                    ),
-                )
-            case .hud:
-                PanelProfile(
-                    archetype: self,
-                    level: .statusBar,
-                    collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle],
-                    isNonactivating: true,
-                    activatesApplication: false,
-                    allowsKeyWindow: false,
-                    allowsMainWindow: false,
-                    usesFirstMouse: false,
-                    ignoresMouseEvents: true,
-                    hidesOnDeactivate: false,
-                    allowsInactiveToolTips: false,
-                    constrainToVisibleFrame: true,
-                    prefersMouseMovedEvents: false,
-                    chrome: PanelChromeConfiguration(
-                        glassStyle: .clear,
-                        cornerPolicy: .capsule(maximumRadius: nil),
-                        isInteractiveGlass: false,
-                        hasShadow: true,
-                        tintOpacity: 0,
-                    ),
-                    dismissal: PanelDismissalPolicy(
-                        dismissOnResignKey: false,
-                        dismissOnOutsideClick: false,
-                        dismissOnEscape: false,
-                    ),
-                )
-            case .tooltip:
-                PanelProfile(
-                    archetype: self,
-                    level: .popUpMenu,
-                    collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle],
-                    isNonactivating: true,
-                    activatesApplication: false,
-                    allowsKeyWindow: false,
-                    allowsMainWindow: false,
-                    usesFirstMouse: false,
-                    ignoresMouseEvents: true,
-                    hidesOnDeactivate: false,
-                    allowsInactiveToolTips: true,
-                    constrainToVisibleFrame: true,
-                    prefersMouseMovedEvents: false,
-                    chrome: PanelChromeConfiguration(
-                        glassStyle: .regular,
-                        cornerPolicy: .fixed(CornerRadius.tooltip),
-                        isInteractiveGlass: false,
-                        hasShadow: true,
-                        tintOpacity: 0,
-                    ),
-                    dismissal: PanelDismissalPolicy(
-                        dismissOnResignKey: false,
-                        dismissOnOutsideClick: false,
-                        dismissOnEscape: false,
-                    ),
-                )
-            case .notch:
-                PanelProfile(
-                    archetype: self,
-                    level: .popUpMenu,
-                    collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle],
-                    isNonactivating: true,
-                    activatesApplication: false,
-                    allowsKeyWindow: true,
-                    allowsMainWindow: false,
-                    usesFirstMouse: true,
-                    ignoresMouseEvents: false,
-                    hidesOnDeactivate: false,
-                    allowsInactiveToolTips: true,
-                    constrainToVisibleFrame: false,
-                    prefersMouseMovedEvents: true,
-                    chrome: PanelChromeConfiguration(
-                        glassStyle: nil,
-                        cornerPolicy: .fixed(CornerRadius.notch),
-                        isInteractiveGlass: false,
-                        hasShadow: false,
-                        tintOpacity: 0,
-                    ),
-                    dismissal: PanelDismissalPolicy(
-                        dismissOnResignKey: true,
-                        dismissOnOutsideClick: true,
-                        dismissOnEscape: true,
-                    ),
-                )
+        case .popover:
+            PanelProfile(
+                archetype: self, level: .popUpMenu, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle], isNonactivating: true, activatesApplication: false,
+                allowsKeyWindow: true, allowsMainWindow: false, usesFirstMouse: true, ignoresMouseEvents: false, hidesOnDeactivate: false, allowsInactiveToolTips: true, constrainToVisibleFrame: true,
+                prefersMouseMovedEvents: true, chrome: PanelChromeConfiguration(glassStyle: .regular, cornerPolicy: .concentric, isInteractiveGlass: false, hasShadow: true, tintOpacity: 0),
+                dismissal: PanelDismissalPolicy(dismissOnResignKey: true, dismissOnOutsideClick: true, dismissOnEscape: true))
+        case .launcher:
+            PanelProfile(
+                archetype: self, level: .floating, collectionPolicy: [.moveToActiveSpace, .fullScreenAuxiliary, .transient], isNonactivating: true, activatesApplication: true, allowsKeyWindow: true,
+                allowsMainWindow: true, usesFirstMouse: false, ignoresMouseEvents: false, hidesOnDeactivate: false, allowsInactiveToolTips: false, constrainToVisibleFrame: true,
+                prefersMouseMovedEvents: false,
+                chrome: PanelChromeConfiguration(glassStyle: .regular, cornerPolicy: .fixed(CornerRadius.launcher), isInteractiveGlass: false, hasShadow: true, tintOpacity: 0),
+                dismissal: PanelDismissalPolicy(dismissOnResignKey: true, dismissOnOutsideClick: true, dismissOnEscape: true))
+        case .barExtension:
+            PanelProfile(
+                archetype: self, level: .popUpMenu, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle], isNonactivating: true, activatesApplication: false,
+                allowsKeyWindow: true, allowsMainWindow: false, usesFirstMouse: true, ignoresMouseEvents: false, hidesOnDeactivate: false, allowsInactiveToolTips: true, constrainToVisibleFrame: true,
+                prefersMouseMovedEvents: true,
+                chrome: PanelChromeConfiguration(glassStyle: .clear, cornerPolicy: .fixed(CornerRadius.barExtension), isInteractiveGlass: true, hasShadow: true, tintOpacity: 0),
+                dismissal: PanelDismissalPolicy(dismissOnResignKey: false, dismissOnOutsideClick: true, dismissOnEscape: true))
+        case .hud:
+            PanelProfile(
+                archetype: self, level: .statusBar, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], isNonactivating: true, activatesApplication: false,
+                allowsKeyWindow: false, allowsMainWindow: false, usesFirstMouse: false, ignoresMouseEvents: true, hidesOnDeactivate: false, allowsInactiveToolTips: false,
+                constrainToVisibleFrame: true, prefersMouseMovedEvents: false,
+                chrome: PanelChromeConfiguration(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: nil), isInteractiveGlass: false, hasShadow: true, tintOpacity: 0),
+                dismissal: PanelDismissalPolicy(dismissOnResignKey: false, dismissOnOutsideClick: false, dismissOnEscape: false))
+        case .tooltip:
+            PanelProfile(
+                archetype: self, level: .popUpMenu, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle], isNonactivating: true, activatesApplication: false,
+                allowsKeyWindow: false, allowsMainWindow: false, usesFirstMouse: false, ignoresMouseEvents: true, hidesOnDeactivate: false, allowsInactiveToolTips: true, constrainToVisibleFrame: true,
+                prefersMouseMovedEvents: false,
+                chrome: PanelChromeConfiguration(glassStyle: .regular, cornerPolicy: .fixed(CornerRadius.tooltip), isInteractiveGlass: false, hasShadow: true, tintOpacity: 0),
+                dismissal: PanelDismissalPolicy(dismissOnResignKey: false, dismissOnOutsideClick: false, dismissOnEscape: false))
+        case .notch:
+            PanelProfile(
+                archetype: self, level: .popUpMenu, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], isNonactivating: true, activatesApplication: false,
+                allowsKeyWindow: true, allowsMainWindow: false, usesFirstMouse: true, ignoresMouseEvents: false, hidesOnDeactivate: false, allowsInactiveToolTips: true, constrainToVisibleFrame: false,
+                prefersMouseMovedEvents: true, chrome: PanelChromeConfiguration(glassStyle: nil, cornerPolicy: .fixed(CornerRadius.notch), isInteractiveGlass: false, hasShadow: false, tintOpacity: 0),
+                dismissal: PanelDismissalPolicy(dismissOnResignKey: true, dismissOnOutsideClick: true, dismissOnEscape: true))
         }
     }
 }
@@ -201,12 +73,12 @@ public enum PanelWindowLevel: Hashable, Sendable {
 
     public var appKitLevel: NSWindow.Level {
         switch self {
-            case .floating: .floating
-            case .statusBar: .statusBar
-            case .mainMenu: .mainMenu
-            case .popUpMenu: .popUpMenu
-            case .screenSaver: .screenSaver
-            case .custom(let level): NSWindow.Level(level)
+        case .floating: .floating
+        case .statusBar: .statusBar
+        case .mainMenu: .mainMenu
+        case .popUpMenu: .popUpMenu
+        case .screenSaver: .screenSaver
+        case .custom(let level): NSWindow.Level(level)
         }
     }
 }
@@ -222,23 +94,13 @@ public struct PanelCollectionPolicy: OptionSet, Hashable, Sendable {
     public static let stationary = Self(rawValue: 1 << 5)
 
     private static let appKitMappings: [(Self, NSWindow.CollectionBehavior)] = [
-        (.canJoinAllSpaces, .canJoinAllSpaces),
-        (.moveToActiveSpace, .moveToActiveSpace),
-        (.fullScreenAuxiliary, .fullScreenAuxiliary),
-        (.transient, .transient),
-        (.ignoresCycle, .ignoresCycle),
-        (.stationary, .stationary),
+        (.canJoinAllSpaces, .canJoinAllSpaces), (.moveToActiveSpace, .moveToActiveSpace), (.fullScreenAuxiliary, .fullScreenAuxiliary), (.transient, .transient), (.ignoresCycle, .ignoresCycle),
+        (.stationary, .stationary)
     ]
 
-    public init(rawValue: UInt) {
-        self.rawValue = rawValue
-    }
+    public init(rawValue: UInt) { self.rawValue = rawValue }
 
-    public var appKitBehavior: NSWindow.CollectionBehavior {
-        Self.appKitMappings.reduce(NSWindow.CollectionBehavior()) { behavior, entry in
-            contains(entry.0) ? behavior.union(entry.1) : behavior
-        }
-    }
+    public var appKitBehavior: NSWindow.CollectionBehavior { Self.appKitMappings.reduce(NSWindow.CollectionBehavior()) { behavior, entry in contains(entry.0) ? behavior.union(entry.1) : behavior } }
 }
 
 public enum SurfaceGlassStyle: Hashable, Sendable {
@@ -261,12 +123,7 @@ public struct SurfaceCornerRadii: Equatable, Sendable {
     public let bottomLeft: CGFloat?
     public let bottomRight: CGFloat?
 
-    public init(
-        topLeft: CGFloat? = nil,
-        topRight: CGFloat? = nil,
-        bottomLeft: CGFloat? = nil,
-        bottomRight: CGFloat? = nil,
-    ) {
+    public init(topLeft: CGFloat? = nil, topRight: CGFloat? = nil, bottomLeft: CGFloat? = nil, bottomRight: CGFloat? = nil) {
         self.topLeft = topLeft
         self.topRight = topRight
         self.bottomLeft = bottomLeft
@@ -281,13 +138,7 @@ public struct PanelChromeConfiguration: Equatable, Sendable {
     public var hasShadow: Bool
     public var tintOpacity: Double
 
-    public init(
-        glassStyle: SurfaceGlassStyle? = .regular,
-        cornerPolicy: SurfaceCornerPolicy = .concentric,
-        isInteractiveGlass: Bool = false,
-        hasShadow: Bool = true,
-        tintOpacity: Double = 0,
-    ) {
+    public init(glassStyle: SurfaceGlassStyle? = .regular, cornerPolicy: SurfaceCornerPolicy = .concentric, isInteractiveGlass: Bool = false, hasShadow: Bool = true, tintOpacity: Double = 0) {
         self.glassStyle = glassStyle
         self.cornerPolicy = cornerPolicy
         self.isInteractiveGlass = isInteractiveGlass
@@ -301,11 +152,7 @@ public struct PanelDismissalPolicy: Equatable, Sendable {
     public var dismissOnOutsideClick: Bool
     public var dismissOnEscape: Bool
 
-    public init(
-        dismissOnResignKey: Bool = true,
-        dismissOnOutsideClick: Bool = true,
-        dismissOnEscape: Bool = true,
-    ) {
+    public init(dismissOnResignKey: Bool = true, dismissOnOutsideClick: Bool = true, dismissOnEscape: Bool = true) {
         self.dismissOnResignKey = dismissOnResignKey
         self.dismissOnOutsideClick = dismissOnOutsideClick
         self.dismissOnEscape = dismissOnEscape
@@ -330,21 +177,9 @@ public struct PanelProfile: Equatable, Sendable {
     public var dismissal: PanelDismissalPolicy
 
     public init(
-        archetype: PanelArchetype,
-        level: PanelWindowLevel,
-        collectionPolicy: PanelCollectionPolicy,
-        isNonactivating: Bool,
-        activatesApplication: Bool,
-        allowsKeyWindow: Bool,
-        allowsMainWindow: Bool,
-        usesFirstMouse: Bool,
-        ignoresMouseEvents: Bool,
-        hidesOnDeactivate: Bool,
-        allowsInactiveToolTips: Bool,
-        constrainToVisibleFrame: Bool,
-        prefersMouseMovedEvents: Bool,
-        chrome: PanelChromeConfiguration,
-        dismissal: PanelDismissalPolicy,
+        archetype: PanelArchetype, level: PanelWindowLevel, collectionPolicy: PanelCollectionPolicy, isNonactivating: Bool, activatesApplication: Bool, allowsKeyWindow: Bool, allowsMainWindow: Bool,
+        usesFirstMouse: Bool, ignoresMouseEvents: Bool, hidesOnDeactivate: Bool, allowsInactiveToolTips: Bool, constrainToVisibleFrame: Bool, prefersMouseMovedEvents: Bool,
+        chrome: PanelChromeConfiguration, dismissal: PanelDismissalPolicy
     ) {
         self.archetype = archetype
         self.level = level

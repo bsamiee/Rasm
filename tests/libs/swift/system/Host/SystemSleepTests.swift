@@ -11,46 +11,24 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct SystemSleepTests {
-    @Test
-    func parsesActiveAssertionsAndPerProcessAssertionsFromReply() throws {
-        let statusReply: [String: Int] = [
-            kIOPMAssertionTypePreventUserIdleSystemSleep: kIOPMAssertionLevelOn,
-            kIOPMAssertionTypePreventUserIdleDisplaySleep: kIOPMAssertionLevelOff,
-        ]
+@Suite struct SystemSleepTests {
+    @Test func parsesActiveAssertionsAndPerProcessAssertionsFromReply() throws {
+        let statusReply: [String: Int] = [kIOPMAssertionTypePreventUserIdleSystemSleep: kIOPMAssertionLevelOn, kIOPMAssertionTypePreventUserIdleDisplaySleep: kIOPMAssertionLevelOff]
         expectNoDifference(try SystemSleep.parseAssertionsStatus(statusReply), [kIOPMAssertionTypePreventUserIdleSystemSleep])
 
         let perProcessReply: [NSNumber: [[String: Any]]] = [
             NSNumber(value: 4242): [
-                [
-                    kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleSystemSleep,
-                    kIOPMAssertionNameKey: "BackgroundBuild",
-                    kIOPMAssertionLevelKey: kIOPMAssertionLevelOn,
-                ],
-                [
-                    kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleSystemSleep,
-                    kIOPMAssertionNameKey: "InactiveHold",
-                    kIOPMAssertionLevelKey: kIOPMAssertionLevelOff,
-                ],
-                [
-                    kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleDisplaySleep,
-                    kIOPMAssertionNameKey: "ActiveRender",
-                    kIOPMAssertionLevelKey: kIOPMAssertionLevelOn,
-                ],
+                [kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionNameKey: "BackgroundBuild", kIOPMAssertionLevelKey: kIOPMAssertionLevelOn],
+                [kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionNameKey: "InactiveHold", kIOPMAssertionLevelKey: kIOPMAssertionLevelOff],
+                [kIOPMAssertionTypeKey: kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionNameKey: "ActiveRender", kIOPMAssertionLevelKey: kIOPMAssertionLevelOn]
             ]
         ]
         expectNoDifference(
             try SystemSleep.parseAssertionsByProcess(perProcessReply, pid: 4242),
-            [
-                kIOPMAssertionTypePreventUserIdleDisplaySleep: ["ActiveRender"],
-                kIOPMAssertionTypePreventUserIdleSystemSleep: ["BackgroundBuild"],
-            ],
-        )
+            [kIOPMAssertionTypePreventUserIdleDisplaySleep: ["ActiveRender"], kIOPMAssertionTypePreventUserIdleSystemSleep: ["BackgroundBuild"]])
     }
 
-    @Test
-    func allowsPowerChangeOnceExplicitlyAndReleasesUnacknowledgedChangesOnDeinit() throws {
+    @Test func allowsPowerChangeOnceExplicitlyAndReleasesUnacknowledgedChangesOnDeinit() throws {
         let calls = Atomic<Int>(0)
         do {
             let explicit = SystemSleep.PowerChange(message: .canSleep) {

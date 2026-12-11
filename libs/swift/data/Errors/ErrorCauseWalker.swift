@@ -40,9 +40,9 @@ public struct ErrorCauseWalker: Sendable {
                 let candidates = level.parents.lazy.flatMap { parentIndex -> [Node] in
                     let parent = level.nodes[parentIndex]
                     let ancestors = Array(sequence(first: parentIndex, next: { index in level.nodes[index].parent }))
-                    return parent.bridged.underlyingErrors
-                        .map { cause in Node(cause, parent: parentIndex, depth: parent.depth + 1) }
-                        .filter { child in !ancestors.contains { ancestorIndex in child.aliases(level.nodes[ancestorIndex]) } }
+                    return parent.bridged.underlyingErrors.map { cause in Node(cause, parent: parentIndex, depth: parent.depth + 1) }.filter { child in
+                        !ancestors.contains { ancestorIndex in child.aliases(level.nodes[ancestorIndex]) }
+                    }
                 }
                 let collected: [(node: Node, matched: Bool)] = withoutActuallyEscaping(matches) { predicate in
                     Array(
@@ -50,17 +50,14 @@ public struct ErrorCauseWalker: Sendable {
                             guard !state.stopped, let candidate = state.iterator.next() else { return nil }
                             state.stopped = predicate(candidate.original)
                             return (candidate, state.stopped)
-                        }
-                    )
+                        })
                 }
                 let updated = level.nodes + collected.map(\.node)
                 return (updated, level.nodes.endIndex..<updated.endIndex, collected.last?.matched ?? false)
             }.nodes
     }
 
-    public func firstChild(of index: Int) -> Int? {
-        nodes.indices.dropFirst(index + 1).first { candidate in nodes[candidate].parent == index }
-    }
+    public func firstChild(of index: Int) -> Int? { nodes.indices.dropFirst(index + 1).first { candidate in nodes[candidate].parent == index } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -70,22 +67,18 @@ extension NSError {
         let bridged = error as NSError
         let coding: (path: [any CodingKey], description: String, underlying: (any Error)?)? =
             switch error {
-                case DecodingError.keyNotFound(let key, let context):
-                    (context.codingPath + [key], context.debugDescription, context.underlyingError)
-                case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context), DecodingError.dataCorrupted(let context):
-                    (context.codingPath, context.debugDescription, context.underlyingError)
-                case EncodingError.invalidValue(_, let context):
-                    (context.codingPath, context.debugDescription, context.underlyingError)
-                default:
-                    nil
+            case DecodingError.keyNotFound(let key, let context): (context.codingPath + [key], context.debugDescription, context.underlyingError)
+            case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context), DecodingError.dataCorrupted(let context):
+                (context.codingPath, context.debugDescription, context.underlyingError)
+            case EncodingError.invalidValue(_, let context): (context.codingPath, context.debugDescription, context.underlyingError)
+            default: nil
             }
         return coding.map { detail in
             let keys = detail.path.map { key in key.intValue?.description ?? String(reflecting: key.stringValue) }
             let extra: [String: Any] = [
                 NSLocalizedDescriptionKey: keys.isEmpty ? bridged.localizedDescription : "\(bridged.localizedDescription) at [\(keys.joined(separator: ", "))]",
-                NSDebugDescriptionErrorKey: detail.description,
-            ]
-            .merging(detail.underlying.map { underlying in [NSUnderlyingErrorKey: underlying] } ?? [:]) { _, value in value }
+                NSDebugDescriptionErrorKey: detail.description
+            ].merging(detail.underlying.map { underlying in [NSUnderlyingErrorKey: underlying] } ?? [:]) { _, value in value }
             return NSError(domain: bridged.domain, code: bridged.code, userInfo: bridged.userInfo.merging(extra) { _, value in value })
         } ?? bridged
     }

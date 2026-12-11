@@ -4,11 +4,7 @@ public import Errors
 // --- [ERRORS] --------------------------------------------------------------------------
 
 public struct ColorError: ModuleError, Equatable {
-    @CasePathable
-    @ErrorReason
-    public enum Reason {
-        case unsolvedContrast(residual: Double)
-    }
+    @CasePathable @ErrorReason public enum Reason { case unsolvedContrast(residual: Double) }
 
     public let subject: String
     public let reason: Reason
@@ -18,7 +14,5 @@ public struct ColorError: ModuleError, Equatable {
         self.reason = reason
     }
 
-    public var recoverySuggestion: String? {
-        "Adjust the seed colors or viewing conditions to satisfy contrast and distinction requirements."
-    }
+    public var recoverySuggestion: String? { "Adjust the seed colors or viewing conditions to satisfy contrast and distinction requirements." }
 }

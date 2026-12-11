@@ -9,18 +9,14 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1)))
-final class LogLineTests {
+@Suite(.timeLimit(.minutes(1))) final class LogLineTests {
     let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString).resolvingSymlinksInPath()
 
     init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
 
-    deinit {
-        do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) }
-    }
+    deinit { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
 
-    @Test
-    func followReadsEachLineOnceAcrossARename() async throws {
+    @Test func followReadsEachLineOnceAcrossARename() async throws {
         let (current, rotated) = (folder.appending(component: "server.log"), folder.appending(component: "server.log.1"))
         try Data("before start\n".utf8).write(to: current)
         var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "server.log*")).makeAsyncIterator()
@@ -32,14 +28,11 @@ final class LogLineTests {
         try appended.close()
         try Data("written to the new file\n".utf8).write(to: current)
         var read: [String] = []
-        while !Set(read).isSuperset(of: ["written after the rename", "written to the new file"]), let batch = await batches.next(isolation: #isolation) {
-            read += batch.lines.map(\.text)
-        }
+        while !Set(read).isSuperset(of: ["written after the rename", "written to the new file"]), let batch = await batches.next(isolation: #isolation) { read += batch.lines.map(\.text) }
         expectNoDifference(read.sorted(), ["written after the rename", "written before the rename", "written to the new file"])
     }
 
-    @Test
-    func followReadsWhatAHeldDescriptorWrites() async throws {
+    @Test func followReadsWhatAHeldDescriptorWrites() async throws {
         let current = folder.appending(component: "server.log")
         try Data().write(to: current)
         var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
@@ -49,9 +42,7 @@ final class LogLineTests {
         do {
             _ = try held.writeAll(Data("first while held\n".utf8))
             _ = try held.writeAll(Data("second while held\n".utf8))
-            while !read.contains("second while held"), let batch = await batches.next(isolation: #isolation) {
-                read += batch.lines.map(\.text)
-            }
+            while !read.contains("second while held"), let batch = await batches.next(isolation: #isolation) { read += batch.lines.map(\.text) }
             try held.close()
         } catch {
             do { try held.close() } catch { Issue.record(error) }
@@ -60,8 +51,7 @@ final class LogLineTests {
         expectNoDifference(read, ["first while held", "second while held"])
     }
 
-    @Test
-    func followReadsLinesWrittenBeforeTheFirstPull() async throws {
+    @Test func followReadsLinesWrittenBeforeTheFirstPull() async throws {
         let current = folder.appending(component: "server.log")
         try Data("before follow\n".utf8).write(to: current)
         var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
@@ -71,14 +61,11 @@ final class LogLineTests {
         _ = try appended.writeAll(Data("after the first pull\n".utf8))
         try appended.close()
         var read: [String] = []
-        while !read.contains("after the first pull"), let batch = await batches.next(isolation: #isolation) {
-            read += batch.lines.map(\.text)
-        }
+        while !read.contains("after the first pull"), let batch = await batches.next(isolation: #isolation) { read += batch.lines.map(\.text) }
         expectNoDifference(read, ["before the first pull", "after the first pull"])
     }
 
-    @Test
-    func followKeepsLinesWholeAndReadsNestedFolders() async throws {
+    @Test func followKeepsLinesWholeAndReadsNestedFolders() async throws {
         let (current, nested) = (folder.appending(component: "server.log"), folder.appending(components: "nested", "server.log"))
         try FileManager.default.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data().write(to: current)
@@ -89,23 +76,19 @@ final class LogLineTests {
         written.append(try #require("café\nlast\n".data(using: .isoLatin1)))
         try written.write(to: current)
         var read: [LogLine] = []
-        while !["last", "in a nested folder"].allSatisfy({ text in read.contains { line in line.text == text } }), let batch = await batches.next(isolation: #isolation) {
-            read += batch.lines
-        }
+        while !["last", "in a nested folder"].allSatisfy({ text in read.contains { line in line.text == text } }), let batch = await batches.next(isolation: #isolation) { read += batch.lines }
         let files: [URL: [String]] = Dictionary(grouping: read) { line in line.file.resolvingSymlinksInPath() }.mapValues { lines in lines.map(\.text) }
         expectNoDifference(files, [current: ["separated\u{2028}within", "caf\u{FFFD}", "last"], nested: ["in a nested folder"]])
     }
 
-    @Test
-    func newestReadsLinesHoldingInvalidUTF8() throws {
+    @Test func newestReadsLinesHoldingInvalidUTF8() throws {
         try #require("café\nlast\n".data(using: .isoLatin1)).write(to: folder.appending(component: "server.log"))
         let newest = LogLine.newest(in: [LogLine.Folder(url: folder, glob: "*.log")], since: nil, limit: 10) { _ in true }
         expectNoDifference(newest.lines.map(\.text), ["last", "caf\u{FFFD}"])
         #expect(newest.failures.isEmpty)
     }
 
-    @Test
-    func newestReassemblesMultiByteUTF8LinesSplitAcrossReadBuffers() throws {
+    @Test func newestReassemblesMultiByteUTF8LinesSplitAcrossReadBuffers() throws {
         let padding = String(repeating: "a", count: 4094)
         let boundary = "boundary-🎉-café-résumé"
         let oversized = String(repeating: "x", count: 5000) + "-🚀"
@@ -116,8 +99,7 @@ final class LogLineTests {
         #expect(newest.failures.isEmpty)
     }
 
-    @Test(arguments: [0, 2, 4, 6, Int.max])
-    func newestRanksAcrossFoldersAndKeepsEncounterOrderForEqualDates(limit: Int) throws {
+    @Test(arguments: [0, 2, 4, 6, Int.max]) func newestRanksAcrossFoldersAndKeepsEncounterOrderForEqualDates(limit: Int) throws {
         let folders = try (0..<3).map { index in
             let directory = folder.appending(component: "\(index)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -132,8 +114,7 @@ final class LogLineTests {
         #expect(newest.failures.isEmpty)
     }
 
-    @Test
-    func followHoldsIncompleteMultiByteUTF8SequenceUntilNewlineArrives() async throws {
+    @Test func followHoldsIncompleteMultiByteUTF8SequenceUntilNewlineArrives() async throws {
         let current = folder.appending(component: "server.log")
         try Data().write(to: current)
         var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
@@ -150,14 +131,11 @@ final class LogLineTests {
             throw error
         }
         var read: [String] = []
-        while !read.contains("prefix 😀"), let batch = await batches.next(isolation: #isolation) {
-            read += batch.lines.map(\.text)
-        }
+        while !read.contains("prefix 😀"), let batch = await batches.next(isolation: #isolation) { read += batch.lines.map(\.text) }
         expectNoDifference(read, ["prefix 😀"])
     }
 
-    @Test
-    func closingPropagatesCloseErrorsAndCombinesOperationAndCloseErrors() throws {
+    @Test func closingPropagatesCloseErrorsAndCombinesOperationAndCloseErrors() throws {
         let file = folder.appending(component: "closing.log")
         try Data("line\n".utf8).write(to: file)
 

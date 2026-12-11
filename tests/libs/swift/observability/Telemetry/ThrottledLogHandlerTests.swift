@@ -7,10 +7,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct ThrottledLogHandlerTests {
-    @Test
-    func countsEachCauseByErrorOrMessageAndLeavesACauseTheWrappedHandlerRefusedUncounted() {
+@Suite struct ThrottledLogHandlerTests {
+    @Test func countsEachCauseByErrorOrMessageAndLeavesACauseTheWrappedHandlerRefusedUncounted() {
         let store = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store) }
         logger.debug("flush failed")
@@ -21,14 +19,12 @@ struct ThrottledLogHandlerTests {
         logger.error("export failed", error: URLError(.timedOut))
         expectNoDifference(
             store.entries.map { entry in "\(entry.level) \(entry.message)" },
-            ["warning flush failed", "warning flush failed", "error export failed", "error export failed again", "error export failed"],
-        )
+            ["warning flush failed", "warning flush failed", "error export failed", "error export failed again", "error export failed"])
         expectNoDifference(store.entries.map { entry in entry.error.map { error in (error as NSError).domain } }, [nil, nil, "Swift.CancellationError", "Swift.CancellationError", NSURLErrorDomain])
         expectNoDifference(store.entries.map { entry in entry.metadata["occurrences"]?.description }, [nil, "2", nil, "2", nil])
     }
 
-    @Test
-    func countsAnErrorApartFromOneOfTheSameDomainAndCodeWithAnotherUnderlyingCause() {
+    @Test func countsAnErrorApartFromOneOfTheSameDomainAndCodeWithAnotherUnderlyingCause() {
         let store = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store) }
         let timedOut = NSError(domain: "Export", code: 7, userInfo: [NSUnderlyingErrorKey: URLError(.timedOut)])
@@ -37,8 +33,7 @@ struct ThrottledLogHandlerTests {
         expectNoDifference(store.entries.map { entry in entry.metadata["occurrences"]?.description }, [nil, nil, "2"])
     }
 
-    @Test
-    func fingerprintsCausesUpToDepthTwoAndEvictsOldestEntriesAtCapacity() {
+    @Test func fingerprintsCausesUpToDepthTwoAndEvictsOldestEntriesAtCapacity() {
         let store = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store, capacity: 2) }
 
@@ -60,8 +55,7 @@ struct ThrottledLogHandlerTests {
         expectNoDifference(store.entries.last?.metadata["occurrences"]?.description, nil)
     }
 
-    @Test
-    func evictsLeastRecentlyUsedEntryRatherThanOldestInserted() {
+    @Test func evictsLeastRecentlyUsedEntryRatherThanOldestInserted() {
         let store = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store, capacity: 2) }
         let alpha = NSError(domain: "LRU", code: 1)
@@ -80,20 +74,11 @@ struct ThrottledLogHandlerTests {
         expectNoDifference(summary, ["alpha 1:1", "beta 1:1", "alpha 2:2", "gamma 1:1", "alpha 4:4", "beta 2:1"])
     }
 
-    @Test
-    func recordsConcurrentLogsWithoutDroppingPowerOfTwoEmissions() async {
+    @Test func recordsConcurrentLogsWithoutDroppingPowerOfTwoEmissions() async {
         let store = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store, capacity: 16) }
         let shared = NSError(domain: "Concurrent", code: 42)
-        await withDiscardingTaskGroup { group in
-            for _ in 0..<8 {
-                group.addTask {
-                    for _ in 0..<8 {
-                        logger.error("shared failure", error: shared)
-                    }
-                }
-            }
-        }
+        await withDiscardingTaskGroup { group in for _ in 0..<8 { group.addTask { for _ in 0..<8 { logger.error("shared failure", error: shared) } } } }
         let counts: [Int] = store.entries.compactMap { entry in Int(entry.metadata["occurrences"]?.description ?? "1") }.sorted()
         expectNoDifference(counts, [1, 2, 4, 8, 16, 32, 64])
     }

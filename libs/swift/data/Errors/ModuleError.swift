@@ -11,9 +11,7 @@ public protocol ModuleError: CustomNSError, Encodable, LocalizedError {
     var customMessage: String? { get }
 }
 
-public protocol HoistableError: Error, Encodable {
-    func encode(to encoder: any Encoder, message: String) throws
-}
+public protocol HoistableError: Error, Encodable { func encode(to encoder: any Encoder, message: String) throws }
 
 private enum ModuleErrorCodingKeys: String, CodingKey {
     case tag = "_tag"
@@ -27,18 +25,16 @@ extension ModuleError {
 
     public var customMessage: String? { nil }
 
-    public var errorDescription: String? {
-        customMessage ?? "\(subject) \(reason.formattedDescription)"
-    }
+    public var errorDescription: String? { customMessage ?? "\(subject) \(reason.formattedDescription)" }
 
     public var recoverySuggestion: String? { reason.recoverySuggestion(for: subject) }
 
     public var errorUserInfo: [String: Any] {
         let causes = reason.underlyingErrors
         return switch causes.count {
-            case 0: [:]
-            case 1: [NSUnderlyingErrorKey: causes[0]]
-            default: [NSMultipleUnderlyingErrorsKey: causes]
+        case 0: [:]
+        case 1: [NSUnderlyingErrorKey: causes[0]]
+        default: [NSMultipleUnderlyingErrorsKey: causes]
         }
     }
 

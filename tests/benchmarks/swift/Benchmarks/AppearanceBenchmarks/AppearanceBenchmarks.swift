@@ -25,51 +25,29 @@ private struct SchemeSolveFixture: Sendable {
 private func makeColorBatch(for regime: Regime, easyCount: Int, hardCount: Int, seed: UInt64) -> ColorBatchFixture {
     let count: Int =
         switch regime {
-            case .easy: easyCount
-            case .hard: hardCount
+        case .easy: easyCount
+        case .hard: hardCount
         }
     var prng = DeterministicPRNG(seed: seed)
     let colors: [PerceptualColor] = (0..<count).map { _ in
-        PerceptualColor(
-            oklchLightness: prng.nextDouble(in: 0.12...0.92),
-            chroma: prng.nextDouble(in: 0.02...0.26),
-            hue: prng.nextDouble(in: 0...360),
-        )
+        PerceptualColor(oklchLightness: prng.nextDouble(in: 0.12...0.92), chroma: prng.nextDouble(in: 0.02...0.26), hue: prng.nextDouble(in: 0...360))
     }
     let partners: [PerceptualColor] = (0..<count).map { _ in
-        PerceptualColor(
-            oklchLightness: prng.nextDouble(in: 0.08...0.96),
-            chroma: prng.nextDouble(in: 0.01...0.18),
-            hue: prng.nextDouble(in: 0...360),
-        )
+        PerceptualColor(oklchLightness: prng.nextDouble(in: 0.08...0.96), chroma: prng.nextDouble(in: 0.01...0.18), hue: prng.nextDouble(in: 0...360))
     }
     return ColorBatchFixture(colors: colors, partners: partners)
 }
 
 private func makeSchemeFixture(for regime: Regime) -> SchemeSolveFixture {
     switch regime {
-        case .easy:
-            SchemeSolveFixture(
-                seeds: SchemeSeeds(),
-                variant: .fidelity,
-                contrast: .standard,
-                gamut: .sRGB,
-            )
-        case .hard:
-            SchemeSolveFixture(
-                seeds: SchemeSeeds(
-                    light: PerceptualColor(oklchLightness: 0.88, chroma: 0.02, hue: 235),
-                    dark: PerceptualColor(oklchLightness: 0.22, chroma: 0.02, hue: 235),
-                    accent: PerceptualColor(oklchLightness: 0.58, chroma: 0.24, hue: 28),
-                    success: PerceptualColor(oklchLightness: 0.62, chroma: 0.20, hue: 145),
-                    warning: PerceptualColor(oklchLightness: 0.74, chroma: 0.19, hue: 82),
-                    danger: PerceptualColor(oklchLightness: 0.56, chroma: 0.24, hue: 22),
-                    info: PerceptualColor(oklchLightness: 0.60, chroma: 0.20, hue: 245),
-                ),
-                variant: .vibrant,
-                contrast: .high,
-                gamut: .displayP3,
-            )
+    case .easy: SchemeSolveFixture(seeds: SchemeSeeds(), variant: .fidelity, contrast: .standard, gamut: .sRGB)
+    case .hard:
+        SchemeSolveFixture(
+            seeds: SchemeSeeds(
+                light: PerceptualColor(oklchLightness: 0.88, chroma: 0.02, hue: 235), dark: PerceptualColor(oklchLightness: 0.22, chroma: 0.02, hue: 235),
+                accent: PerceptualColor(oklchLightness: 0.58, chroma: 0.24, hue: 28), success: PerceptualColor(oklchLightness: 0.62, chroma: 0.20, hue: 145),
+                warning: PerceptualColor(oklchLightness: 0.74, chroma: 0.19, hue: 82), danger: PerceptualColor(oklchLightness: 0.56, chroma: 0.24, hue: 22),
+                info: PerceptualColor(oklchLightness: 0.60, chroma: 0.20, hue: 245)), variant: .vibrant, contrast: .high, gamut: .displayP3)
     }
 }
 
@@ -123,12 +101,7 @@ private func measureCAM16AndHellwig(_ fixture: ColorBatchFixture) -> Digest {
 }
 
 private func measureColorDeficiency(_ fixture: ColorBatchFixture) -> Digest {
-    let modes: [ColorDeficiency] = [
-        .dichromacy(cone: .l),
-        .dichromacy(cone: .m),
-        .anomaly(cone: .m, severity: 0.65),
-        .monochromacy,
-    ]
+    let modes: [ColorDeficiency] = [.dichromacy(cone: .l), .dichromacy(cone: .m), .anomaly(cone: .m, severity: 0.65), .monochromacy]
     return Digest.compute { digest in
         for (index, pair) in zip(fixture.colors, fixture.partners).enumerated() {
             let mode = modes[index % modes.count]
@@ -143,20 +116,10 @@ private func measureColorDeficiency(_ fixture: ColorBatchFixture) -> Digest {
 }
 
 private func measureContrastSolverScheme(_ fixture: SchemeSolveFixture) throws -> Digest {
-    let solved = try SolvedColorScheme.solve(
-        seeds: fixture.seeds,
-        variant: fixture.variant,
-        contrast: fixture.contrast,
-        gamut: fixture.gamut,
-    )
+    let solved = try SolvedColorScheme.solve(seeds: fixture.seeds, variant: fixture.variant, contrast: fixture.contrast, gamut: fixture.gamut)
     let findings = solved.verify()
     verifyCondition(findings.isEmpty, label: "SolvedColorScheme.verify() zero findings")
-    let scale = ColorScale.solve(
-        seed: fixture.seeds.accent,
-        backdrops: [solved.dark[.canvas], solved.dark[.surface]],
-        targets: [.ui, .large, .text, .body],
-        gamut: fixture.gamut,
-    )
+    let scale = ColorScale.solve(seed: fixture.seeds.accent, backdrops: [solved.dark[.canvas], solved.dark[.surface]], targets: [.ui, .large, .text, .body], gamut: fixture.gamut)
     return Digest.compute { digest in
         digest.combine(solved.light.values.count)
         digest.combine(solved.dark.values.count)
@@ -171,38 +134,16 @@ private func measureContrastSolverScheme(_ fixture: SchemeSolveFixture) throws -
 
 let benchmarks: @Sendable () -> Void = {
     registerRegimes(
-        "Appearance/OKLCHGamutMix",
-        profile: .cpu,
-        maxIterations: 500,
-        build: { regime in makeColorBatch(for: regime, easyCount: 64, hardCount: 2_048, seed: 0xC010_0001) },
-        measure: measureOKLCHAndGamutMapping,
-    )
+        "Appearance/OKLCHGamutMix", profile: .cpu, maxIterations: 500, build: { regime in makeColorBatch(for: regime, easyCount: 64, hardCount: 2_048, seed: 0xC010_0001) },
+        measure: measureOKLCHAndGamutMapping)
     registerRegimes(
-        "Appearance/DeltaEAndContrast",
-        profile: .cpu,
-        maxIterations: 500,
-        build: { regime in makeColorBatch(for: regime, easyCount: 64, hardCount: 2_048, seed: 0xC010_0002) },
-        measure: measureDeltaEAndContrast,
-    )
+        "Appearance/DeltaEAndContrast", profile: .cpu, maxIterations: 500, build: { regime in makeColorBatch(for: regime, easyCount: 64, hardCount: 2_048, seed: 0xC010_0002) },
+        measure: measureDeltaEAndContrast)
     registerRegimes(
-        "Appearance/CAM16AndHellwig",
-        profile: .cpu,
-        maxIterations: 500,
-        build: { regime in makeColorBatch(for: regime, easyCount: 64, hardCount: 1_024, seed: 0xC010_0003) },
-        measure: measureCAM16AndHellwig,
-    )
+        "Appearance/CAM16AndHellwig", profile: .cpu, maxIterations: 500, build: { regime in makeColorBatch(for: regime, easyCount: 64, hardCount: 1_024, seed: 0xC010_0003) },
+        measure: measureCAM16AndHellwig)
     registerRegimes(
-        "Appearance/ColorDeficiency",
-        profile: .cpu,
-        maxIterations: 500,
-        build: { regime in makeColorBatch(for: regime, easyCount: 64, hardCount: 1_024, seed: 0xC010_0004) },
-        measure: measureColorDeficiency,
-    )
-    registerRegimes(
-        "Appearance/ContrastSolverScheme",
-        profile: .alloc,
-        maxIterations: 100,
-        build: makeSchemeFixture,
-        measure: measureContrastSolverScheme,
-    )
+        "Appearance/ColorDeficiency", profile: .cpu, maxIterations: 500, build: { regime in makeColorBatch(for: regime, easyCount: 64, hardCount: 1_024, seed: 0xC010_0004) },
+        measure: measureColorDeficiency)
+    registerRegimes("Appearance/ContrastSolverScheme", profile: .alloc, maxIterations: 100, build: makeSchemeFixture, measure: measureContrastSolverScheme)
 }

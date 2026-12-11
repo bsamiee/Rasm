@@ -29,14 +29,8 @@ public struct RulerDial: View {
     @State private var lastHapticTickIndex: Double?
 
     public init(
-        _ title: LocalizedStringResource,
-        value: Binding<Double>,
-        scale: NumericScale,
-        axis: Axis = .horizontal,
-        majorTickStride: Int = 5,
-        tickSpacing: CGFloat = 10,
-        format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)),
-        onEditingChanged: (@MainActor (Bool) -> Void)? = nil,
+        _ title: LocalizedStringResource, value: Binding<Double>, scale: NumericScale, axis: Axis = .horizontal, majorTickStride: Int = 5, tickSpacing: CGFloat = 10,
+        format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)), onEditingChanged: (@MainActor (Bool) -> Void)? = nil
     ) {
         self.title = title
         _value = value
@@ -48,9 +42,7 @@ public struct RulerDial: View {
         self.onEditingChanged = onEditingChanged
     }
 
-    private var stepSize: Double {
-        scale.step ?? scale.span.map { max($0 / 100, Double.leastNonzeroMagnitude) } ?? 1
-    }
+    private var stepSize: Double { scale.step ?? scale.span.map { max($0 / 100, Double.leastNonzeroMagnitude) } ?? 1 }
 
     // --- [BODY]
 
@@ -61,28 +53,16 @@ public struct RulerDial: View {
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                Text(title)
-                    .font(theme.typography.callout)
-                    .foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
+                Text(title).font(theme.typography.callout).foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
 
                 Spacer(minLength: theme.spacing.xs)
 
-                Text(clamped, format: format)
-                    .font(theme.typography.code)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.colors.primary)
+                Text(clamped, format: format).font(theme.typography.code).monospacedDigit().foregroundStyle(theme.colors.primary)
             }
 
-            Canvas { context, size in
-                drawTicks(in: context, size: size, currentValue: clamped, palette: resolved)
-            }
-            .frame(
-                minWidth: axis == .horizontal ? 120 : 40,
-                idealHeight: axis == .horizontal ? 38 : 140,
-                maxHeight: axis == .horizontal ? 38 : .infinity,
-            )
-            .surface(.control(), in: shape)
-            .valueScrubbing(
+            Canvas { context, size in drawTicks(in: context, size: size, currentValue: clamped, palette: resolved) }.frame(
+                minWidth: axis == .horizontal ? 120 : 40, idealHeight: axis == .horizontal ? 38 : 140, maxHeight: axis == .horizontal ? 38 : .infinity
+            ).surface(.control(), in: shape).valueScrubbing(
                 Binding(
                     get: { value },
                     set: { updated in
@@ -92,39 +72,20 @@ public struct RulerDial: View {
                             lastHapticTickIndex = index
                             _ = HapticGate.shared.trigger(.alignment, policy: motionPolicy)
                         }
-                    },
-                ),
-                scale: scale,
-                axis: axis,
-                pointsPerStep: tickSpacing,
+                    }), scale: scale, axis: axis, pointsPerStep: tickSpacing,
                 onEditingChanged: { editing in
                     lastHapticTickIndex = editing ? tickIndex(for: scale.clamp(value)) : nil
                     onEditingChanged?(editing)
-                },
-            )
-            .focusVisibleRing(isFocused: isFocused)
-            .focusable(isEnabled)
-            .focused($isFocused)
-            .focusEffectDisabled()
-        }
-        .trackFocusModality()
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(title))
-        .accessibilityValue(Text(clamped, format: format))
+                }
+            ).focusVisibleRing(isFocused: isFocused).focusable(isEnabled).focused($isFocused).focusEffectDisabled()
+        }.trackFocusModality().accessibilityElement(children: .combine).accessibilityLabel(Text(title)).accessibilityValue(Text(clamped, format: format))
     }
 
     // --- [RENDERING]
 
-    private func tickIndex(for value: Double) -> Double {
-        (scale.coordinate(of: value) ?? ((value - (scale.boundedRange?.lowerBound ?? 0)) / stepSize)).rounded()
-    }
+    private func tickIndex(for value: Double) -> Double { (scale.coordinate(of: value) ?? ((value - (scale.boundedRange?.lowerBound ?? 0)) / stepSize)).rounded() }
 
-    private func drawTicks(
-        in context: GraphicsContext,
-        size: CGSize,
-        currentValue: Double,
-        palette: ResolvedPalette,
-    ) {
+    private func drawTicks(in context: GraphicsContext, size: CGSize, currentValue: Double, palette: ResolvedPalette) {
         let length = axis == .horizontal ? size.width : size.height
         let breadth = axis == .horizontal ? size.height : size.width
         guard length > 0, breadth > 0, stepSize > 0 else { return }
@@ -141,12 +102,12 @@ public struct RulerDial: View {
         func segment(along position: CGFloat, from start: CGFloat, to end: CGFloat) -> Path {
             var path = Path()
             switch axis {
-                case .horizontal:
-                    path.move(to: CGPoint(x: position, y: start))
-                    path.addLine(to: CGPoint(x: position, y: end))
-                case .vertical:
-                    path.move(to: CGPoint(x: start, y: position))
-                    path.addLine(to: CGPoint(x: end, y: position))
+            case .horizontal:
+                path.move(to: CGPoint(x: position, y: start))
+                path.addLine(to: CGPoint(x: position, y: end))
+            case .vertical:
+                path.move(to: CGPoint(x: start, y: position))
+                path.addLine(to: CGPoint(x: end, y: position))
             }
             return path
         }
@@ -155,9 +116,7 @@ public struct RulerDial: View {
             let tickIndex = baseTick + Double(offset)
             let candidate = scale.step == nil ? origin.addingProduct(tickIndex, stepSize) : scale.tick(at: tickIndex)
             guard let tickValue = candidate, tickValue.isFinite else { continue }
-            if let bounds = scale.boundedRange, !bounds.contains(tickValue) {
-                continue
-            }
+            if let bounds = scale.boundedRange, !bounds.contains(tickValue) { continue }
             let deltaSteps = (tickValue - currentValue) / stepSize
             let tickPosition = centerCoord + CGFloat(deltaSteps * sign) * tickSpacing
             let snapped = VerticalTextMetrics.snappedToPixel(tickPosition, pixelLength: pixelLength)
@@ -167,9 +126,9 @@ public struct RulerDial: View {
             let isNeutral = scale.neutralDetent.map { detent in abs(tickValue - detent.value) <= stepSize * 0.25 } ?? false
             let tickStyle: (heightRatio: CGFloat, color: Color, widthMultiplier: CGFloat) =
                 switch (isNeutral, isMajor) {
-                    case (true, _): (0.65, palette[.accent].swiftUIColor, 1.5)
-                    case (false, true): (0.52, palette[.secondary].swiftUIColor, 1.0)
-                    case (false, false): (0.30, palette[.muted].swiftUIColor, 1.0)
+                case (true, _): (0.65, palette[.accent].swiftUIColor, 1.5)
+                case (false, true): (0.52, palette[.secondary].swiftUIColor, 1.0)
+                case (false, false): (0.30, palette[.muted].swiftUIColor, 1.0)
                 }
             let tickHeight = breadth * tickStyle.heightRatio
             let startBreadth = breadth - tickHeight - 4

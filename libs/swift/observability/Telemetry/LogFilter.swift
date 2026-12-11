@@ -29,8 +29,9 @@ package final class LogFilter: Sendable {
         state.withLock { state in
             if let resolved = state.resolved[scope] { return resolved }
             let level =
-                sequence(first: scope[...]) { name in name.lastIndex(of: ".").map { end in name[..<end] } }.lazy
-                .compactMap { (name: Substring) -> Logger.Level? in state.rules.scopes[String(name)] ?? (roots.contains(name) ? state.rules.level : nil) }.first ?? state.rules.others
+                sequence(first: scope[...]) { name in name.lastIndex(of: ".").map { end in name[..<end] } }.lazy.compactMap { (name: Substring) -> Logger.Level? in
+                    state.rules.scopes[String(name)] ?? (roots.contains(name) ? state.rules.level : nil)
+                }.first ?? state.rules.others
             state.resolved[scope] = level
             return level
         }

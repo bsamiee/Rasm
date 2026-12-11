@@ -13,27 +13,25 @@ public enum OffscreenCanvas: Sendable {
 
         public var width: Int {
             switch self {
-                case .tile256: 256
-                case .hd1080: 1920
-                case .uhd4k: 3840
-                case .retina5k: 5120
-                case .unaligned257x63: 257
+            case .tile256: 256
+            case .hd1080: 1920
+            case .uhd4k: 3840
+            case .retina5k: 5120
+            case .unaligned257x63: 257
             }
         }
 
         public var height: Int {
             switch self {
-                case .tile256: 256
-                case .hd1080: 1080
-                case .uhd4k: 2160
-                case .retina5k: 2880
-                case .unaligned257x63: 63
+            case .tile256: 256
+            case .hd1080: 1080
+            case .uhd4k: 2160
+            case .retina5k: 2880
+            case .unaligned257x63: 63
             }
         }
 
-        public var size: CGSize {
-            CGSize(width: width, height: height)
-        }
+        public var size: CGSize { CGSize(width: width, height: height) }
     }
 
     public enum Gamut: String, CaseIterable, Sendable {
@@ -42,8 +40,8 @@ public enum OffscreenCanvas: Sendable {
 
         public var colorSpaceName: CFString {
             switch self {
-                case .displayP3: CGColorSpace.displayP3
-                case .sRGB: CGColorSpace.sRGB
+            case .displayP3: CGColorSpace.displayP3
+            case .sRGB: CGColorSpace.sRGB
             }
         }
     }
@@ -56,10 +54,10 @@ public enum OffscreenCanvas: Sendable {
 
         public var bitmapInfo: CGBitmapInfo {
             switch self {
-                case .bgra32Little: CGBitmapInfo(alpha: .premultipliedFirst, byteOrder: .order32Little)
-                case .rgba32Big: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
-                case .rgba32Little: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Little)
-                case .argb32Big: CGBitmapInfo(alpha: .premultipliedFirst, byteOrder: .order32Big)
+            case .bgra32Little: CGBitmapInfo(alpha: .premultipliedFirst, byteOrder: .order32Little)
+            case .rgba32Big: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
+            case .rgba32Little: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Little)
+            case .argb32Big: CGBitmapInfo(alpha: .premultipliedFirst, byteOrder: .order32Big)
             }
         }
     }
@@ -79,19 +77,13 @@ public enum OffscreenCanvas: Sendable {
     // --- [CONSTANTS]
 
     public static let allCombinations: [Spec] = Preset.allCases.flatMap { preset in
-        Gamut.allCases.flatMap { gamut in
-            PixelLayout.allCases.map { layout in
-                Spec(preset: preset, gamut: gamut, layout: layout)
-            }
-        }
+        Gamut.allCases.flatMap { gamut in PixelLayout.allCases.map { layout in Spec(preset: preset, gamut: gamut, layout: layout) } }
     }
 
     // --- [FACTORIES]
 
     public static func makeColorSpace(_ gamut: Gamut) throws(OffscreenCanvasError) -> CGColorSpace {
-        guard let colorSpace = CGColorSpace(name: gamut.colorSpaceName) else {
-            throw .colorSpaceUnavailable(gamut)
-        }
+        guard let colorSpace = CGColorSpace(name: gamut.colorSpaceName) else { throw .colorSpaceUnavailable(gamut) }
         return colorSpace
     }
 
@@ -99,26 +91,15 @@ public enum OffscreenCanvas: Sendable {
         let colorSpace: CGColorSpace = try makeColorSpace(spec.gamut)
         guard
             let context = unsafe CGContext(
-                data: nil,
-                width: spec.preset.width,
-                height: spec.preset.height,
-                bitsPerComponent: 8,
-                bytesPerRow: spec.preset.width * 4,
-                space: colorSpace,
-                bitmapInfo: spec.layout.bitmapInfo,
-            )
-        else {
-            throw .contextCreationFailed(spec)
-        }
+                data: nil, width: spec.preset.width, height: spec.preset.height, bitsPerComponent: 8, bytesPerRow: spec.preset.width * 4, space: colorSpace, bitmapInfo: spec.layout.bitmapInfo)
+        else { throw .contextCreationFailed(spec) }
         return context
     }
 
     public static func makeImage(_ spec: Spec, draw: (CGContext) -> Void) throws(OffscreenCanvasError) -> CGImage {
         let context: CGContext = try makeContext(spec)
         draw(context)
-        guard let image = context.makeImage() else {
-            throw .imageCreationFailed(spec)
-        }
+        guard let image = context.makeImage() else { throw .imageCreationFailed(spec) }
         return image
     }
 
@@ -150,10 +131,10 @@ public enum OffscreenCanvas: Sendable {
                     let blue = UInt8(((x + y) * 255) / max(1, width + height - 2))
                     let (c0, c1, c2, c3): (UInt8, UInt8, UInt8, UInt8) =
                         switch spec.layout {
-                            case .bgra32Little: (blue, green, red, 255)
-                            case .rgba32Big: (red, green, blue, 255)
-                            case .rgba32Little: (255, blue, green, red)
-                            case .argb32Big: (255, red, green, blue)
+                        case .bgra32Little: (blue, green, red, 255)
+                        case .rgba32Big: (red, green, blue, 255)
+                        case .rgba32Little: (255, blue, green, red)
+                        case .argb32Big: (255, red, green, blue)
                         }
                     unsafe pixels[base] = c0
                     unsafe pixels[base + 1] = c1
@@ -174,23 +155,12 @@ public enum OffscreenCanvas: Sendable {
         let drawn: Bool = bytes.withUnsafeMutableBytes { rawBuffer in
             guard
                 let context = unsafe CGContext(
-                    data: rawBuffer.baseAddress,
-                    width: width,
-                    height: height,
-                    bitsPerComponent: 8,
-                    bytesPerRow: width * 4,
-                    space: colorSpace,
-                    bitmapInfo: PixelLayout.rgba32Big.bitmapInfo,
-                )
-            else {
-                return false
-            }
+                    data: rawBuffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace, bitmapInfo: PixelLayout.rgba32Big.bitmapInfo)
+            else { return false }
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
-        guard drawn else {
-            throw .contextCreationFailed(spec)
-        }
+        guard drawn else { throw .contextCreationFailed(spec) }
         return bytes
     }
 }

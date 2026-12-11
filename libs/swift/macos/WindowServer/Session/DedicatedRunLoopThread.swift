@@ -28,9 +28,7 @@ public final class DedicatedRunLoopThread: Sendable {
 
         func wait() -> CFRunLoop? {
             condition.lock()
-            while !state.withLock(\.ready) {
-                condition.wait()
-            }
+            while !state.withLock(\.ready) { condition.wait() }
             let resolved = state.withLock(\.loop)
             condition.unlock()
             return resolved
@@ -52,13 +50,9 @@ public final class DedicatedRunLoopThread: Sendable {
                 return
             }
             var sourceContext = unsafe CFRunLoopSourceContext()
-            let keepAlive = unsafe CFRunLoopSourceCreate(nil, 0, &sourceContext).map { source in
-                RunLoopSource(source: source, runLoop: currentLoop)
-            }
+            let keepAlive = unsafe CFRunLoopSourceCreate(nil, 0, &sourceContext).map { source in RunLoopSource(source: source, runLoop: currentLoop) }
             latch.publish(currentLoop)
-            withExtendedLifetime(keepAlive) {
-                CFRunLoopRun()
-            }
+            withExtendedLifetime(keepAlive) { CFRunLoopRun() }
         }
         thread.name = name
         thread.qualityOfService = qualityOfService
@@ -67,9 +61,7 @@ public final class DedicatedRunLoopThread: Sendable {
         runLoop = startedLoop
     }
 
-    deinit {
-        stop()
-    }
+    deinit { stop() }
 
     // --- [OPERATIONS]
 

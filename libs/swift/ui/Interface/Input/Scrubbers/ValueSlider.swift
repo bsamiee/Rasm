@@ -6,8 +6,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable
-public enum ValueSliderMode: ~Sendable {
+@CasePathable public enum ValueSliderMode: ~Sendable {
     case single(Binding<Double>, enabledBounds: ClosedRange<Double>? = nil)
     case range(Binding<ClosedRange<Double>>)
 }
@@ -20,26 +19,15 @@ public enum RangeBoundHandle: Hashable, CaseIterable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum RangeSliderMath: Sendable {
-    public static func updatedRange(
-        _ current: ClosedRange<Double>,
-        moving handle: RangeBoundHandle,
-        to candidate: Double,
-        scale: NumericScale,
-    ) -> ClosedRange<Double> {
+    public static func updatedRange(_ current: ClosedRange<Double>, moving handle: RangeBoundHandle, to candidate: Double, scale: NumericScale) -> ClosedRange<Double> {
         let snapped = scale.snap(candidate)
         return switch handle {
-            case .lower:
-                min(snapped, current.upperBound)...current.upperBound
-            case .upper:
-                current.lowerBound...max(snapped, current.lowerBound)
+        case .lower: min(snapped, current.upperBound)...current.upperBound
+        case .upper: current.lowerBound...max(snapped, current.lowerBound)
         }
     }
 
-    public static func nearestHandle(
-        forFraction fraction: Double,
-        in current: ClosedRange<Double>,
-        scale: NumericScale,
-    ) -> RangeBoundHandle {
+    public static func nearestHandle(forFraction fraction: Double, in current: ClosedRange<Double>, scale: NumericScale) -> RangeBoundHandle {
         let lowerFraction = scale.fraction(current.lowerBound) ?? 0
         let upperFraction = scale.fraction(current.upperBound) ?? 1
         return abs(fraction - lowerFraction) <= abs(fraction - upperFraction) ? .lower : .upper
@@ -62,13 +50,8 @@ public struct ValueSlider: View {
     @Environment(\.isEnabled) private var isEnabled
 
     public init(
-        _ title: LocalizedStringResource,
-        value: Binding<Double>,
-        scale: NumericScale,
-        enabledBounds: ClosedRange<Double>? = nil,
-        format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)),
-        unit: Text? = nil,
-        onEditingChanged: (@MainActor (Bool) -> Void)? = nil,
+        _ title: LocalizedStringResource, value: Binding<Double>, scale: NumericScale, enabledBounds: ClosedRange<Double>? = nil,
+        format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)), unit: Text? = nil, onEditingChanged: (@MainActor (Bool) -> Void)? = nil
     ) {
         self.title = title
         mode = .single(value, enabledBounds: enabledBounds)
@@ -79,12 +62,8 @@ public struct ValueSlider: View {
     }
 
     public init(
-        _ title: LocalizedStringResource,
-        range: Binding<ClosedRange<Double>>,
-        scale: NumericScale,
-        format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)),
-        unit: Text? = nil,
-        onEditingChanged: (@MainActor (Bool) -> Void)? = nil,
+        _ title: LocalizedStringResource, range: Binding<ClosedRange<Double>>, scale: NumericScale, format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)),
+        unit: Text? = nil, onEditingChanged: (@MainActor (Bool) -> Void)? = nil
     ) {
         self.title = title
         mode = .range(range)
@@ -99,13 +78,10 @@ public struct ValueSlider: View {
     public var body: some View {
         Group {
             switch mode {
-                case .single(let binding, let enabledBounds):
-                    singleBody(binding: binding, enabledBounds: enabledBounds)
-                case .range(let binding):
-                    rangeBody(binding: binding)
+            case .single(let binding, let enabledBounds): singleBody(binding: binding, enabledBounds: enabledBounds)
+            case .range(let binding): rangeBody(binding: binding)
             }
-        }
-        .trackFocusModality()
+        }.trackFocusModality()
     }
 
     // --- [SINGLE_SLIDER]
@@ -116,46 +92,24 @@ public struct ValueSlider: View {
             set: { updated in
                 let snapped = scale.snap(updated)
                 binding.wrappedValue = enabledBounds.map { allowed in min(max(snapped, allowed.lowerBound), allowed.upperBound) } ?? snapped
-            },
-        )
+            })
         let ticks = scale.displayTicks
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                Text(title)
-                    .font(theme.typography.callout)
-                    .foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
-                    .valueScrubbing(clampedBinding, scale: scale, axis: .horizontal, onEditingChanged: onEditingChanged)
+                Text(title).font(theme.typography.callout).foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled).valueScrubbing(
+                    clampedBinding, scale: scale, axis: .horizontal, onEditingChanged: onEditingChanged)
 
                 Spacer(minLength: theme.spacing.xs)
 
-                FieldControl(
-                    title,
-                    value: clampedBinding,
-                    scale: scale,
-                    format: format,
-                    unit: unit,
-                    allowsScrubbing: true,
-                    chrome: .inset,
-                )
-                .frame(width: 84)
+                FieldControl(title, value: clampedBinding, scale: scale, format: format, unit: unit, allowsScrubbing: true, chrome: .inset).frame(width: 84)
             }
 
             if let bounds = scale.boundedRange {
                 Slider(
-                    value: clampedBinding,
-                    in: bounds,
-                    neutralValue: scale.neutralDetent?.value,
-                    enabledBounds: enabledBounds,
-                    label: { Text(title) },
-                    ticks: {
-                        SliderTickContentForEach(ticks, id: \.self) { tickValue in
-                            SliderTick(tickValue)
-                        }
-                    },
-                    onEditingChanged: { editing in onEditingChanged?(editing) },
-                )
-                .labelsHidden()
+                    value: clampedBinding, in: bounds, neutralValue: scale.neutralDetent?.value, enabledBounds: enabledBounds, label: { Text(title) },
+                    ticks: { SliderTickContentForEach(ticks, id: \.self) { tickValue in SliderTick(tickValue) } }, onEditingChanged: { editing in onEditingChanged?(editing) }
+                ).labelsHidden()
             }
         }
     }
@@ -165,20 +119,14 @@ public struct ValueSlider: View {
     private func rangeBody(binding: Binding<ClosedRange<Double>>) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                Text(title)
-                    .font(theme.typography.callout)
-                    .foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
+                Text(title).font(theme.typography.callout).foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
                 Spacer(minLength: theme.spacing.xs)
-                Text("\(Text(binding.wrappedValue.lowerBound, format: format)) – \(Text(binding.wrappedValue.upperBound, format: format))", bundle: .module)
-                    .font(theme.typography.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(theme.colors.secondary)
+                Text("\(Text(binding.wrappedValue.lowerBound, format: format)) – \(Text(binding.wrappedValue.upperBound, format: format))", bundle: .module).font(theme.typography.caption)
+                    .monospacedDigit().foregroundStyle(theme.colors.secondary)
                 if let unit { unit.font(theme.typography.caption).foregroundStyle(theme.colors.secondary) }
             }
             TrackSlider(mode: .range(binding), scale: scale, track: Capsule().fill(theme.colors.border), format: format, unit: unit, onEditingChanged: onEditingChanged)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(title))
+        }.accessibilityElement(children: .contain).accessibilityLabel(Text(title))
     }
 }
 
@@ -217,13 +165,8 @@ struct TrackSlider<Track: View>: View {
     @State private var active: (handle: RangeBoundHandle, origin: ClosedRange<Double>)?
 
     init(
-        mode: ValueSliderMode,
-        scale: NumericScale,
-        track: Track,
-        format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)),
-        unit: Text? = nil,
-        title: Text? = nil,
-        onEditingChanged: (@MainActor (Bool) -> Void)? = nil,
+        mode: ValueSliderMode, scale: NumericScale, track: Track, format: FloatingPointFormatStyle<Double> = .number.precision(.fractionLength(0...2)), unit: Text? = nil, title: Text? = nil,
+        onEditingChanged: (@MainActor (Bool) -> Void)? = nil
     ) {
         self.mode = mode
         self.scale = scale
@@ -236,17 +179,17 @@ struct TrackSlider<Track: View>: View {
 
     private var bounds: ClosedRange<Double> {
         switch mode {
-            case .single(let value, _):
-                let clamped = scale.clamp(value.wrappedValue)
-                return clamped...clamped
-            case .range(let range): return range.wrappedValue
+        case .single(let value, _):
+            let clamped = scale.clamp(value.wrappedValue)
+            return clamped...clamped
+        case .range(let range): return range.wrappedValue
         }
     }
 
     private var handles: [RangeBoundHandle] {
         switch mode {
-            case .single: [.lower]
-            case .range: RangeBoundHandle.allCases
+        case .single: [.lower]
+        case .range: RangeBoundHandle.allCases
         }
     }
 
@@ -256,26 +199,15 @@ struct TrackSlider<Track: View>: View {
             let lower = geometry.position(at: scale.fraction(bounds.lowerBound) ?? 0)
             let upper = geometry.position(at: scale.fraction(bounds.upperBound) ?? 1)
             ZStack {
-                track
-                    .frame(width: geometry.travel, height: 6)
+                track.frame(width: geometry.travel, height: 6)
                 if case .range = mode {
-                    Capsule()
-                        .fill(isEnabled ? theme.colors.accent : theme.colors.disabled)
-                        .frame(width: abs(upper - lower), height: 6)
-                        .position(x: (lower + upper) / 2, y: proxy.size.height / 2)
+                    Capsule().fill(isEnabled ? theme.colors.accent : theme.colors.disabled).frame(width: abs(upper - lower), height: 6).position(x: (lower + upper) / 2, y: proxy.size.height / 2)
                 }
-                ForEach(handles, id: \.self) { handle in
-                    thumb(handle, diameter: geometry.thumbDiameter)
-                        .position(x: handle == .lower ? lower : upper, y: proxy.size.height / 2)
-                }
-            }
-            .contentShape(.rect)
-            .pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .horizontal, cancelsOnEscape: true), isEnabled: isEnabled) { transition in
+                ForEach(handles, id: \.self) { handle in thumb(handle, diameter: geometry.thumbDiameter).position(x: handle == .lower ? lower : upper, y: proxy.size.height / 2) }
+            }.contentShape(.rect).pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .horizontal, cancelsOnEscape: true), isEnabled: isEnabled) { transition in
                 handleDrag(transition, geometry: geometry)
-            }
-            .environment(\.layoutDirection, .leftToRight)
-        }
-        .frame(height: 24)
+            }.environment(\.layoutDirection, .leftToRight)
+        }.frame(height: 24)
     }
 
     private func thumb(_ handle: RangeBoundHandle, diameter: CGFloat) -> some View {
@@ -284,72 +216,58 @@ struct TrackSlider<Track: View>: View {
         let borderColor = active?.handle == handle ? theme.colors.accent : theme.colors.border
         let formattedValue = Text(value, format: format)
         let valueLabel: Text = unit.map { Text("\(formattedValue) \($0)") } ?? formattedValue
-        return Circle()
-            .fill(theme.colors.canvas)
-            .frame(width: diameter, height: diameter)
-            .hairlineBorder(borderColor, in: Circle(), widthMultiplier: 1.5)
-            .focusVisibleRing(isFocused: focusedHandle == handle, in: Circle())
-            .shadow(radius: 1.5)
-            .focusable(isEnabled)
-            .focused($focusedHandle, equals: handle)
-            .focusEffectDisabled()
-            .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
-                guard isEnabled else { return .ignored }
-                guard let delta = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection) else { return .ignored }
-                change(handle, to: scale.advance(value, steps: delta.x))
-                return .handled
-            }
-            .accessibilityLabel(label)
-            .accessibilityValue(valueLabel)
-            .accessibilityAdjustableAction { direction in
-                adjust(handle, value: value, direction: direction)
-            }
+        return Circle().fill(theme.colors.canvas).frame(width: diameter, height: diameter).hairlineBorder(borderColor, in: Circle(), widthMultiplier: 1.5).focusVisibleRing(
+            isFocused: focusedHandle == handle, in: Circle()
+        ).shadow(radius: 1.5).focusable(isEnabled).focused($focusedHandle, equals: handle).focusEffectDisabled().onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+            guard isEnabled else { return .ignored }
+            guard let delta = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection) else { return .ignored }
+            change(handle, to: scale.advance(value, steps: delta.x))
+            return .handled
+        }.accessibilityLabel(label).accessibilityValue(valueLabel).accessibilityAdjustableAction { direction in adjust(handle, value: value, direction: direction) }
     }
 
     private func adjust(_ handle: RangeBoundHandle, value: Double, direction: AccessibilityAdjustmentDirection) {
         guard isEnabled else { return }
         switch direction {
-            case .increment: change(handle, to: scale.advance(value, steps: 1))
-            case .decrement: change(handle, to: scale.advance(value, steps: -1))
-            @unknown default: break
+        case .increment: change(handle, to: scale.advance(value, steps: 1))
+        case .decrement: change(handle, to: scale.advance(value, steps: -1))
+        @unknown default: break
         }
     }
 
     private func change(_ handle: RangeBoundHandle, to candidate: Double) {
         switch mode {
-            case .single(let value, let enabled):
-                let snapped = scale.snap(candidate)
-                value.wrappedValue = enabled.map { allowed in min(max(snapped, allowed.lowerBound), allowed.upperBound) } ?? snapped
-            case .range(let range):
-                range.wrappedValue = RangeSliderMath.updatedRange(range.wrappedValue, moving: handle, to: candidate, scale: scale)
+        case .single(let value, let enabled):
+            let snapped = scale.snap(candidate)
+            value.wrappedValue = enabled.map { allowed in min(max(snapped, allowed.lowerBound), allowed.upperBound) } ?? snapped
+        case .range(let range): range.wrappedValue = RangeSliderMath.updatedRange(range.wrappedValue, moving: handle, to: candidate, scale: scale)
         }
     }
 
     private func handleDrag(_ transition: Drag.Transition, geometry: SliderTrackGeometry) {
         switch (transition.phase, transition.sample) {
-            case (.active, let sample?), (.ended, let sample?):
-                let fraction = geometry.fraction(at: sample.location.x)
-                guard geometry.travel > 0, let candidate = scale.value(atFraction: fraction) else { return }
-                let handle = active?.handle ?? (handles.count == 1 ? .lower : RangeSliderMath.nearestHandle(forFraction: fraction, in: bounds, scale: scale))
-                if active == nil {
-                    active = (handle, bounds)
-                    focusedHandle = handle
-                    onEditingChanged?(true)
-                }
-                change(handle, to: candidate)
-                if transition.phase == .ended, active.take() != nil { onEditingChanged?(false) }
-            case (.ended, nil):
-                if active.take() != nil { onEditingChanged?(false) }
-            case (.cancelled, _): cancel()
-            case (.idle, _), (.pending, _), (.active, nil): break
+        case (.active, let sample?), (.ended, let sample?):
+            let fraction = geometry.fraction(at: sample.location.x)
+            guard geometry.travel > 0, let candidate = scale.value(atFraction: fraction) else { return }
+            let handle = active?.handle ?? (handles.count == 1 ? .lower : RangeSliderMath.nearestHandle(forFraction: fraction, in: bounds, scale: scale))
+            if active == nil {
+                active = (handle, bounds)
+                focusedHandle = handle
+                onEditingChanged?(true)
+            }
+            change(handle, to: candidate)
+            if transition.phase == .ended, active.take() != nil { onEditingChanged?(false) }
+        case (.ended, nil): if active.take() != nil { onEditingChanged?(false) }
+        case (.cancelled, _): cancel()
+        case (.idle, _), (.pending, _), (.active, nil): break
         }
     }
 
     private func cancel() {
         guard let origin = active.take()?.origin else { return }
         switch mode {
-            case .single(let value, _): value.wrappedValue = origin.lowerBound
-            case .range(let value): value.wrappedValue = origin
+        case .single(let value, _): value.wrappedValue = origin.lowerBound
+        case .range(let value): value.wrappedValue = origin
         }
         onEditingChanged?(false)
     }

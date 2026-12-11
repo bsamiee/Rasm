@@ -8,16 +8,11 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct HapticSoundTests {
-    @MainActor
-    @Test
-    func hapticGateEnforcesCooldownResetAndPolicyWithTestClock() async {
+@Suite struct HapticSoundTests {
+    @MainActor @Test func hapticGateEnforcesCooldownResetAndPolicyWithTestClock() async {
         let clock = makeTestClock()
         var recorded: [(NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime)] = []
-        let gate = HapticGate(clock: clock, minimumInterval: .milliseconds(20)) { pattern, timing in
-            recorded.append((pattern, timing))
-        }
+        let gate = HapticGate(clock: clock, minimumInterval: .milliseconds(20)) { pattern, timing in recorded.append((pattern, timing)) }
 
         let firstTriggered = gate.trigger(.alignment, timing: .now, policy: .system)
         let firstCount = recorded.count == 1
@@ -53,14 +48,10 @@ struct HapticSoundTests {
         #expect(finalCountUnchanged)
     }
 
-    @MainActor
-    @Test
-    func hapticGateClampsNegativeCooldownToZero() {
+    @MainActor @Test func hapticGateClampsNegativeCooldownToZero() {
         let clock = makeTestClock()
         var triggerCount = 0
-        let gate = HapticGate(clock: clock, minimumInterval: .milliseconds(-10)) { _, _ in
-            triggerCount += 1
-        }
+        let gate = HapticGate(clock: clock, minimumInterval: .milliseconds(-10)) { _, _ in triggerCount += 1 }
         let first = gate.trigger()
         let second = gate.trigger()
         let firedTwice = triggerCount == 2
@@ -69,8 +60,7 @@ struct HapticSoundTests {
         #expect(firedTwice)
     }
 
-    @Test
-    func soundSamplesValidatesFiniteNonEmptyPCM() {
+    @Test func soundSamplesValidatesFiniteNonEmptyPCM() {
         let rejectsEmpty = SoundSamples(samples: [], sampleRate: 48_000) == nil
         let rejectsZeroRate = SoundSamples(samples: [0.1], sampleRate: 0) == nil
         let rejectsNegativeRate = SoundSamples(samples: [0.1], sampleRate: -44_100) == nil
@@ -85,8 +75,7 @@ struct HapticSoundTests {
         #expect(acceptsValid)
     }
 
-    @Test
-    func soundPreloadEnforcesDurationBeforeAllocation() async throws {
+    @Test func soundPreloadEnforcesDurationBeforeAllocation() async throws {
         let player = SoundEffectPlayer(maximumDuration: .milliseconds(1))
         let fittingSamples = SoundSamples(samples: Array(repeating: Float(0), count: 48), sampleRate: 48_000)
         let oversizedSamples = SoundSamples(samples: Array(repeating: Float(0), count: 49), sampleRate: 48_000)
@@ -98,8 +87,7 @@ struct HapticSoundTests {
         #expect(isTooLarge)
     }
 
-    @Test
-    func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {
+    @Test func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {
         try await withTemporaryDirectory { directory in
             let sources = try (0..<3).map { index -> SoundSource in
                 let url = directory.appending(path: "\(index).caf")
@@ -108,10 +96,10 @@ struct HapticSoundTests {
                 let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
                 buffer.frameLength = 1
                 switch unsafe buffer.mutableChannelData(0) {
-                    case .float(var channel): channel[0] = 0
-                    case .int16: throw CocoaError(.fileReadUnknown)
-                    case .int32: throw CocoaError(.fileReadUnknown)
-                    @unknown default: throw CocoaError(.fileReadUnknown)
+                case .float(var channel): channel[0] = 0
+                case .int16: throw CocoaError(.fileReadUnknown)
+                case .int32: throw CocoaError(.fileReadUnknown)
+                @unknown default: throw CocoaError(.fileReadUnknown)
                 }
                 try file.write(from: buffer)
                 return .file(url)

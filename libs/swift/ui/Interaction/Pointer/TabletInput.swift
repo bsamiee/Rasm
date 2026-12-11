@@ -18,17 +18,15 @@ public enum TabletPointingDevice: Hashable, CaseIterable, Sendable {
 
     public init(_ deviceType: NSEvent.PointingDeviceType) {
         switch deviceType {
-            case .pen: self = .pen
-            case .cursor: self = .cursor
-            case .eraser: self = .eraser
-            case .unknown: self = .unknown
-            @unknown default: self = .unknown
+        case .pen: self = .pen
+        case .cursor: self = .cursor
+        case .eraser: self = .eraser
+        case .unknown: self = .unknown
+        @unknown default: self = .unknown
         }
     }
 
-    public var isInkingCapable: Bool {
-        self == .pen || self == .unknown
-    }
+    public var isInkingCapable: Bool { self == .pen || self == .unknown }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -39,12 +37,7 @@ public struct TabletProximity: Equatable, Sendable {
     public let deviceType: TabletPointingDevice
     public let capabilityMask: Int
 
-    public init(
-        deviceID: Int,
-        isEntering: Bool,
-        deviceType: TabletPointingDevice,
-        capabilityMask: Int = 0,
-    ) {
+    public init(deviceID: Int, isEntering: Bool, deviceType: TabletPointingDevice, capabilityMask: Int = 0) {
         self.deviceID = deviceID
         self.isEntering = isEntering
         self.deviceType = deviceType
@@ -53,17 +46,10 @@ public struct TabletProximity: Equatable, Sendable {
 
     public init?(event: NSEvent) {
         guard event.type == .tabletProximity else { return nil }
-        self.init(
-            deviceID: event.deviceID,
-            isEntering: event.isEnteringProximity,
-            deviceType: TabletPointingDevice(event.pointingDeviceType),
-            capabilityMask: event.capabilityMask,
-        )
+        self.init(deviceID: event.deviceID, isEntering: event.isEnteringProximity, deviceType: TabletPointingDevice(event.pointingDeviceType), capabilityMask: event.capabilityMask)
     }
 
-    public var isInkingDevice: Bool {
-        !isEntering || deviceType.isInkingCapable
-    }
+    public var isInkingDevice: Bool { !isEntering || deviceType.isInkingCapable }
 }
 
 public struct TabletProximityTracker: Equatable, Sendable {
@@ -73,13 +59,12 @@ public struct TabletProximityTracker: Equatable, Sendable {
 
     public func isAllowed(_ source: TabletPointerSource) -> Bool {
         switch source {
-            case .primaryMouse: true
-            case .tablet(let deviceID): !nonInkingDevices.contains(deviceID)
+        case .primaryMouse: true
+        case .tablet(let deviceID): !nonInkingDevices.contains(deviceID)
         }
     }
 
-    @discardableResult
-    public mutating func receive(_ proximity: TabletProximity) -> Bool {
+    @discardableResult public mutating func receive(_ proximity: TabletProximity) -> Bool {
         if proximity.isEntering, !proximity.deviceType.isInkingCapable {
             nonInkingDevices.insert(proximity.deviceID)
             return false
@@ -109,105 +94,69 @@ public struct TabletSample: Equatable, Sendable {
     public let tabletPosition: SIMD2<Int>?
 
     public init?(
-        source: TabletPointerSource,
-        location: CGPoint,
-        timestamp: TimeInterval,
-        pressure: CGFloat = 1,
-        tilt: CGPoint = .zero,
-        azimuthVector: CGPoint = .zero,
-        rotation: CGFloat = 0,
-        tangentialPressure: CGFloat = 0,
-        tabletPosition: SIMD2<Int>? = nil,
+        source: TabletPointerSource, location: CGPoint, timestamp: TimeInterval, pressure: CGFloat = 1, tilt: CGPoint = .zero, azimuthVector: CGPoint = .zero, rotation: CGFloat = 0,
+        tangentialPressure: CGFloat = 0, tabletPosition: SIMD2<Int>? = nil
     ) {
-        guard location.isFinite,
-            timestamp.isFinite, timestamp >= 0,
-            pressure.isFinite,
-            tilt.isFinite,
-            azimuthVector.isFinite,
-            rotation.isFinite,
-            tangentialPressure.isFinite
-        else { return nil }
+        guard location.isFinite, timestamp.isFinite, timestamp >= 0, pressure.isFinite, tilt.isFinite, azimuthVector.isFinite, rotation.isFinite, tangentialPressure.isFinite else { return nil }
 
         self.source = source
         self.location = location
         self.timestamp = timestamp
         self.tabletPosition = tabletPosition
         switch source {
-            case .primaryMouse:
-                self.pressure = 1
-                self.tilt = .zero
-                self.azimuth = nil
-                self.altitude = .pi / 2
-                self.rotation = 0
-                self.tangentialPressure = 0
-            case .tablet:
-                let inclination = min(1, hypot(tilt.x, tilt.y))
-                let signedAngle = azimuthVector == .zero ? nil : atan2(azimuthVector.y, azimuthVector.x)
-                self.pressure = min(max(pressure, 0), 1)
-                self.tilt = tilt
-                self.azimuth = signedAngle.map { angle in angle < 0 ? angle + 2 * .pi : angle }
-                self.altitude = (1 - inclination) * .pi / 2
-                self.rotation = rotation
-                self.tangentialPressure = min(max(tangentialPressure, -1), 1)
+        case .primaryMouse:
+            self.pressure = 1
+            self.tilt = .zero
+            self.azimuth = nil
+            self.altitude = .pi / 2
+            self.rotation = 0
+            self.tangentialPressure = 0
+        case .tablet:
+            let inclination = min(1, hypot(tilt.x, tilt.y))
+            let signedAngle = azimuthVector == .zero ? nil : atan2(azimuthVector.y, azimuthVector.x)
+            self.pressure = min(max(pressure, 0), 1)
+            self.tilt = tilt
+            self.azimuth = signedAngle.map { angle in angle < 0 ? angle + 2 * .pi : angle }
+            self.altitude = (1 - inclination) * .pi / 2
+            self.rotation = rotation
+            self.tangentialPressure = min(max(tangentialPressure, -1), 1)
         }
     }
 
-    @MainActor
-    public init?(
-        event: NSEvent,
-        in view: NSView,
-        source: TabletPointerSource,
-        lastSample: Self? = nil,
-    ) {
+    @MainActor public init?(event: NSEvent, in view: NSView, source: TabletPointerSource, lastSample: Self? = nil) {
         if source == .primaryMouse {
             self.init(source: source, location: view.convert(event.locationInWindow, from: nil), timestamp: event.timestamp)
             return
         }
         let isTabletPoint =
             switch event.type {
-                case .tabletPoint: true
-                case .leftMouseDown, .leftMouseDragged, .leftMouseUp,
-                    .rightMouseDown, .rightMouseDragged, .rightMouseUp,
-                    .otherMouseDown, .otherMouseDragged, .otherMouseUp:
-                    event.subtype == .tabletPoint
-                default: false
+            case .tabletPoint: true
+            case .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp: event.subtype == .tabletPoint
+            default: false
             }
         guard isTabletPoint else { return nil }
         let tabletPosition = SIMD2(event.absoluteX, event.absoluteY)
         let location: CGPoint? =
             switch event.type {
-                case .tabletPoint: lastSample.flatMap { sample in sample.tabletPosition == tabletPosition ? sample.location : nil }
-                default: view.convert(event.locationInWindow, from: nil)
+            case .tabletPoint: lastSample.flatMap { sample in sample.tabletPosition == tabletPosition ? sample.location : nil }
+            default: view.convert(event.locationInWindow, from: nil)
             }
         guard let location else { return nil }
         let origin = view.convert(CGPoint.zero, from: nil)
         let tilt = event.tilt
         let tip = view.convert(tilt, from: nil)
         self.init(
-            source: source,
-            location: location,
-            timestamp: event.timestamp,
-            pressure: CGFloat(event.pressure),
-            tilt: tilt,
-            azimuthVector: CGPoint(x: tip.x - origin.x, y: tip.y - origin.y),
-            rotation: CGFloat(event.rotation),
-            tangentialPressure: CGFloat(event.tangentialPressure),
-            tabletPosition: tabletPosition,
-        )
+            source: source, location: location, timestamp: event.timestamp, pressure: CGFloat(event.pressure), tilt: tilt, azimuthVector: CGPoint(x: tip.x - origin.x, y: tip.y - origin.y),
+            rotation: CGFloat(event.rotation), tangentialPressure: CGFloat(event.tangentialPressure), tabletPosition: tabletPosition)
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public final class TabletInputView: NSView {
+@MainActor public final class TabletInputView: NSView {
     // --- [STATE]
 
-    public var isInputEnabled = true {
-        didSet {
-            if !isInputEnabled { cancelActiveStroke() }
-        }
-    }
+    public var isInputEnabled = true { didSet { if !isInputEnabled { cancelActiveStroke() } } }
 
     public var isTransparentToHitTesting = false
     public var onSample: (@MainActor (TabletSample.Phase, TabletSample?) -> Void)?
@@ -222,9 +171,7 @@ public final class TabletInputView: NSView {
 
     public override var isFlipped: Bool { true }
 
-    public override func hitTest(_ point: NSPoint) -> NSView? {
-        isTransparentToHitTesting ? nil : super.hitTest(point)
-    }
+    public override func hitTest(_ point: NSPoint) -> NSView? { isTransparentToHitTesting ? nil : super.hitTest(point) }
 
     // --- [LIFECYCLE]
 
@@ -239,11 +186,7 @@ public final class TabletInputView: NSView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        windowResignation = (unsafe window).map { window in
-            NotificationCenter.default.addObserver(of: window, for: .didResignKey) { [weak self] _ in
-                self?.cancelActiveStroke()
-            }
-        }
+        windowResignation = (unsafe window).map { window in NotificationCenter.default.addObserver(of: window, for: .didResignKey) { [weak self] _ in self?.cancelActiveStroke() } }
     }
 
     public override func viewDidHide() {
@@ -254,12 +197,8 @@ public final class TabletInputView: NSView {
     // --- [EVENTS]
 
     public override func mouseDown(with event: NSEvent) {
-        guard isInputEnabled, event.type == .leftMouseDown,
-            let source = capturedSource(for: event),
-            activeSource == nil || activeSource == source,
-            source == .primaryMouse || event.buttonMask.contains(.penTip),
-            let sample = TabletSample(event: event, in: self, source: source),
-            bounds.contains(sample.location)
+        guard isInputEnabled, event.type == .leftMouseDown, let source = capturedSource(for: event), activeSource == nil || activeSource == source,
+            source == .primaryMouse || event.buttonMask.contains(.penTip), let sample = TabletSample(event: event, in: self, source: source), bounds.contains(sample.location)
         else {
             super.mouseDown(with: event)
             return
@@ -270,8 +209,7 @@ public final class TabletInputView: NSView {
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        guard isInputEnabled, event.type == .leftMouseDragged,
-            let source = capturedSource(for: event), source == activeSource,
+        guard isInputEnabled, event.type == .leftMouseDragged, let source = capturedSource(for: event), source == activeSource,
             let sample = TabletSample(event: event, in: self, source: source, lastSample: lastSample)
         else {
             super.mouseDragged(with: event)
@@ -282,21 +220,20 @@ public final class TabletInputView: NSView {
     }
 
     public override func tabletPoint(with event: NSEvent) {
-        guard isInputEnabled, event.type == .tabletPoint,
-            let source = capturedSource(for: event), source == activeSource,
+        guard isInputEnabled, event.type == .tabletPoint, let source = capturedSource(for: event), source == activeSource,
             let sample = TabletSample(event: event, in: self, source: source, lastSample: lastSample)
         else {
             super.tabletPoint(with: event)
             return
         }
         switch (!event.buttonMask.contains(.penTip), event.pressure == 0) {
-            case (true, true):
-                activeSource = nil
-                lastSample = nil
-                onSample?(.ended, sample)
-            case (false, _), (_, false):
-                lastSample = sample
-                onSample?(.changed, sample)
+        case (true, true):
+            activeSource = nil
+            lastSample = nil
+            onSample?(.ended, sample)
+        case (false, _), (_, false):
+            lastSample = sample
+            onSample?(.changed, sample)
         }
     }
 
@@ -304,16 +241,12 @@ public final class TabletInputView: NSView {
         defer { super.tabletProximity(with: event) }
         guard let proximity = TabletProximity(event: event) else { return }
         let isAllowedDevice = proximityTracker.receive(proximity)
-        if (!isAllowedDevice || !proximity.isEntering), activeSource == .tablet(deviceID: proximity.deviceID) {
-            cancelActiveStroke()
-        }
+        if (!isAllowedDevice || !proximity.isEntering), activeSource == .tablet(deviceID: proximity.deviceID) { cancelActiveStroke() }
         onProximity?(proximity)
     }
 
     public override func mouseUp(with event: NSEvent) {
-        guard event.type == .leftMouseUp,
-            let source = capturedSource(for: event), source == activeSource
-        else {
+        guard event.type == .leftMouseUp, let source = capturedSource(for: event), source == activeSource else {
             super.mouseUp(with: event)
             return
         }
@@ -338,17 +271,15 @@ public final class TabletInputView: NSView {
     private func capturedSource(for event: NSEvent) -> TabletPointerSource? {
         guard let window = unsafe self.window else { return nil }
         switch event.type {
-            case .tabletPoint:
-                guard event.window == nil || event.window === window else { return nil }
-            case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
-                guard event.window === window else { return nil }
-                switch event.subtype {
-                    case .mouseEvent, .touch: return .primaryMouse
-                    case .tabletPoint: break
-                    default: return nil
-                }
-            default:
-                return nil
+        case .tabletPoint: guard event.window == nil || event.window === window else { return nil }
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+            guard event.window === window else { return nil }
+            switch event.subtype {
+            case .mouseEvent, .touch: return .primaryMouse
+            case .tabletPoint: break
+            default: return nil
+            }
+        default: return nil
         }
         let source = TabletPointerSource.tablet(deviceID: event.deviceID)
         return proximityTracker.isAllowed(source) ? source : nil
@@ -359,15 +290,8 @@ public final class TabletInputView: NSView {
 
 extension View {
     public func onTabletInput(
-        isEnabled: Bool = true,
-        onProximity: (@MainActor (TabletProximity) -> Void)? = nil,
-        onSample: @escaping @MainActor (TabletSample.Phase, TabletSample?) -> Void,
-    ) -> some View {
-        overlay {
-            TabletInputRepresentable(isEnabled: isEnabled, onProximity: onProximity, onSample: onSample)
-                .accessibilityHidden(true)
-        }
-    }
+        isEnabled: Bool = true, onProximity: (@MainActor (TabletProximity) -> Void)? = nil, onSample: @escaping @MainActor (TabletSample.Phase, TabletSample?) -> Void
+    ) -> some View { overlay { TabletInputRepresentable(isEnabled: isEnabled, onProximity: onProximity, onSample: onSample).accessibilityHidden(true) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

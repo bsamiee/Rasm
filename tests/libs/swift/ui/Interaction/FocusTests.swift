@@ -7,10 +7,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct FocusTests {
-    @Test
-    func focusModalityStateTransitionsAndCasePaths() {
+@Suite struct FocusTests {
+    @Test func focusModalityStateTransitionsAndCasePaths() {
         var state = FocusModalityState(initial: .pointer)
         expectNoDifference(state.modality, .pointer)
         #expect(state.modality.is(\.pointer))
@@ -27,8 +25,7 @@ struct FocusTests {
         expectNoDifference(state.receive(.reset), .pointer)
     }
 
-    @Test
-    func focusRestoreHistoryPreservesLIFOAndHandlesOutOfOrderRemoval() {
+    @Test func focusRestoreHistoryPreservesLIFOAndHandlesOutOfOrderRemoval() {
         var history = FocusRestoreHistory<String>()
         let first = history.push("fieldA")
         let second = history.push("fieldB")
@@ -53,11 +50,8 @@ struct FocusTests {
         #expect(history.isEmpty)
     }
 
-    @MainActor
-    @Test
-    func focusRestoreStackUnwrapsFieldEditorsToDelegateControl() {
-        @MainActor
-        final class DelegateView: NSView, NSTextViewDelegate {}
+    @MainActor @Test func focusRestoreStackUnwrapsFieldEditorsToDelegateControl() {
+        @MainActor final class DelegateView: NSView, NSTextViewDelegate {}
 
         let control = DelegateView(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
         let fieldEditor = NSTextView(frame: .zero)
@@ -75,8 +69,7 @@ struct FocusTests {
         #expect(isNil)
     }
 
-    @Test
-    func focusTrapNextTargetWrapsAndHandlesEmptyOrMissingCurrent() {
+    @Test func focusTrapNextTargetWrapsAndHandlesEmptyOrMissingCurrent() {
         expectNoDifference(FocusTrap.nextTarget(in: [Int](), current: nil, backward: false), nil)
         expectNoDifference(FocusTrap.nextTarget(in: ["a", "b", "c"], current: nil, backward: false), "a")
         expectNoDifference(FocusTrap.nextTarget(in: ["a", "b", "c"], current: nil, backward: true), "c")
@@ -86,17 +79,12 @@ struct FocusTests {
         expectNoDifference(FocusTrap.nextTarget(in: ["a", "b", "c"], current: "b", backward: false), "c")
     }
 
-    @Test
-    func rovingFocus1DAnd2DRespectsBoundariesAndLayoutDirection() {
+    @Test func rovingFocus1DAnd2DRespectsBoundariesAndLayoutDirection() {
         expectNoDifference(RovingFocus.step(in: [1, 2, 3], current: 3, offset: 1, boundary: .clamp), 3)
         expectNoDifference(RovingFocus.step(in: [1, 2, 3], current: 3, offset: 1, boundary: .wrap), 1)
         expectNoDifference(RovingFocus.step(in: [1, 2, 3], current: 1, offset: -1, boundary: .wrap), 3)
 
-        let rows = [
-            ["a1", "a2", "a3"],
-            ["b1", "b2"],
-            ["c1", "c2", "c3"],
-        ]
+        let rows = [["a1", "a2", "a3"], ["b1", "b2"], ["c1", "c2", "c3"]]
         expectNoDifference(RovingFocus.step2D(in: rows, current: "a3", delta: .down, boundary: .clamp), "b2")
         expectNoDifference(RovingFocus.step2D(in: rows, current: "b2", delta: .down, boundary: .clamp), "c2")
         expectNoDifference(RovingFocus.step2D(in: rows, current: "a1", delta: .up, boundary: .wrap), "c1")
@@ -106,13 +94,10 @@ struct FocusTests {
         expectNoDifference(RovingFocus.step2D(in: rows, current: "b1", delta: .end), "c3")
     }
 
-    @Test
-    func rovingFocusSpatialNearestSelectsAlignedNeighbor() {
+    @Test func rovingFocusSpatialNearestSelectsAlignedNeighbor() {
         let items: [(id: String, frame: CGRect)] = [
-            ("origin", CGRect(x: 0, y: 0, width: 40, height: 40)),
-            ("alignedRight", CGRect(x: 60, y: 0, width: 40, height: 40)),
-            ("diagonalFar", CGRect(x: 60, y: 80, width: 40, height: 40)),
-            ("below", CGRect(x: 0, y: 60, width: 40, height: 40)),
+            ("origin", CGRect(x: 0, y: 0, width: 40, height: 40)), ("alignedRight", CGRect(x: 60, y: 0, width: 40, height: 40)), ("diagonalFar", CGRect(x: 60, y: 80, width: 40, height: 40)),
+            ("below", CGRect(x: 0, y: 60, width: 40, height: 40))
         ]
         expectNoDifference(RovingFocus.nearest(from: "origin", direction: .right, in: items), "alignedRight")
         expectNoDifference(RovingFocus.nearest(from: "origin", direction: .down, in: items), "below")
@@ -120,21 +105,13 @@ struct FocusTests {
         expectNoDifference(RovingFocus.nearest(from: "origin", direction: .left, in: items, layoutDirection: .leftToRight), nil)
     }
 
-    @MainActor
-    @Test
-    func focusTrapContainsResponderAndStepsWithinSubtree() {
-        @MainActor
-        final class KeyView: NSView {
+    @MainActor @Test func focusTrapContainsResponderAndStepsWithinSubtree() {
+        @MainActor final class KeyView: NSView {
             override var acceptsFirstResponder: Bool { true }
             override var canBecomeKeyView: Bool { true }
         }
 
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 300, height: 120),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false,
-        )
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         let first = KeyView(frame: NSRect(x: 10, y: 10, width: 80, height: 24))

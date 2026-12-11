@@ -44,21 +44,14 @@ struct SignpostTracer: Tracer {
     let tracer: any Tracer
 
     func startSpan<Instant: TracerInstant>(
-        _ operationName: String,
-        context: @autoclosure () -> InstrumentationContext,
-        ofKind kind: SpanKind,
-        at instant: @autoclosure () -> Instant,
-        function: String,
-        file fileID: String,
-        line: UInt,
+        _ operationName: String, context: @autoclosure () -> InstrumentationContext, ofKind kind: SpanKind, at instant: @autoclosure () -> Instant, function: String, file fileID: String, line: UInt
     ) -> Span {
         let interval = signposter.beginInterval(Span.name, id: signposter.makeSignpostID(), "\(operationName, privacy: .public)")
         let span = tracer.startSpan(operationName, context: context(), ofKind: kind, at: instant(), function: function, file: fileID, line: line)
         return Span(span: span, signposter: signposter, interval: interval)
     }
 
-    @available(*, deprecated)
-    func forceFlush() { tracer.forceFlush() }
+    @available(*, deprecated) func forceFlush() { tracer.forceFlush() }
 
     // --- [PROPAGATION]
 

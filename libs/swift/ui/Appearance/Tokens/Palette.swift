@@ -10,43 +10,30 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
     public let lightIncreasedContrast: PerceptualColor
     public let darkIncreasedContrast: PerceptualColor
 
-    public init(
-        light: PerceptualColor,
-        dark: PerceptualColor,
-        lightIncreasedContrast: PerceptualColor? = nil,
-        darkIncreasedContrast: PerceptualColor? = nil,
-    ) {
+    public init(light: PerceptualColor, dark: PerceptualColor, lightIncreasedContrast: PerceptualColor? = nil, darkIncreasedContrast: PerceptualColor? = nil) {
         self.light = light
         self.dark = dark
         self.lightIncreasedContrast = lightIncreasedContrast ?? light
         self.darkIncreasedContrast = darkIncreasedContrast ?? dark
     }
 
-    public init(uniform: PerceptualColor) {
-        self.init(light: uniform, dark: uniform, lightIncreasedContrast: uniform, darkIncreasedContrast: uniform)
-    }
+    public init(uniform: PerceptualColor) { self.init(light: uniform, dark: uniform, lightIncreasedContrast: uniform, darkIncreasedContrast: uniform) }
 
     public func color(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> PerceptualColor {
         switch (colorScheme, contrast) {
-            case (.light, .increased): lightIncreasedContrast
-            case (.dark, .increased): darkIncreasedContrast
-            case (.dark, _): dark
-            case (.light, _): light
-            @unknown default: light
+        case (.light, .increased): lightIncreasedContrast
+        case (.dark, .increased): darkIncreasedContrast
+        case (.dark, _): dark
+        case (.light, _): light
+        @unknown default: light
         }
     }
 
-    public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> SwiftUI.Color.Resolved {
-        color(for: colorScheme, contrast: contrast).resolved
-    }
+    public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> SwiftUI.Color.Resolved { color(for: colorScheme, contrast: contrast).resolved }
 
-    public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.Resolved {
-        resolved(for: environment.colorScheme, contrast: environment.colorSchemeContrast)
-    }
+    public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.Resolved { resolved(for: environment.colorScheme, contrast: environment.colorSchemeContrast) }
 
-    public var swiftUIColor: SwiftUI.Color {
-        SwiftUI.Color(self)
-    }
+    public var swiftUIColor: SwiftUI.Color { SwiftUI.Color(self) }
 }
 
 public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
@@ -54,11 +41,7 @@ public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
     public let background: AdaptiveColor
     public let requirement: ContrastRequirement
 
-    public init(
-        _ preferred: AdaptiveColor,
-        on background: AdaptiveColor,
-        requirement: ContrastRequirement = .text,
-    ) {
+    public init(_ preferred: AdaptiveColor, on background: AdaptiveColor, requirement: ContrastRequirement = .text) {
         self.preferred = preferred
         self.background = background
         self.requirement = requirement
@@ -78,13 +61,9 @@ public struct ResolvedPalette: Equatable, Hashable, Sendable {
     public let washes: [Palette.InteractionWash: PerceptualColor]
     public let chartSeries: [PerceptualColor]
 
-    public subscript(role: Palette.Role) -> PerceptualColor {
-        colors[role] ?? .clear
-    }
+    public subscript(role: Palette.Role) -> PerceptualColor { colors[role] ?? .clear }
 
-    public subscript(wash: Palette.InteractionWash) -> PerceptualColor {
-        washes[wash] ?? .clear
-    }
+    public subscript(wash: Palette.InteractionWash) -> PerceptualColor { washes[wash] ?? .clear }
 }
 
 public struct Palette: Equatable, Hashable, Sendable {
@@ -113,25 +92,25 @@ public struct Palette: Equatable, Hashable, Sendable {
 
         fileprivate var schemeKey: SchemeRoleKey {
             switch self {
-                case .canvas: .canvas
-                case .surface: .surface
-                case .panel: .panel
-                case .raisedSurface: .elevated
-                case .overlay: .overlay
-                case .primary: .foreground
-                case .secondary: .secondary
-                case .muted: .muted
-                case .disabled: .disabled
-                case .border: .border
-                case .borderSubtle: .borderSubtle
-                case .accent: .accent
-                case .selection: .selected
-                case .success: .success
-                case .warning: .warning
-                case .destructive: .danger
-                case .info: .info
-                case .scrim: .scrim
-                case .shadow: .shadow
+            case .canvas: .canvas
+            case .surface: .surface
+            case .panel: .panel
+            case .raisedSurface: .elevated
+            case .overlay: .overlay
+            case .primary: .foreground
+            case .secondary: .secondary
+            case .muted: .muted
+            case .disabled: .disabled
+            case .border: .border
+            case .borderSubtle: .borderSubtle
+            case .accent: .accent
+            case .selection: .selected
+            case .success: .success
+            case .warning: .warning
+            case .destructive: .danger
+            case .info: .info
+            case .scrim: .scrim
+            case .shadow: .shadow
             }
         }
     }
@@ -146,12 +125,12 @@ public struct Palette: Equatable, Hashable, Sendable {
 
         fileprivate var schemeKey: SchemeRoleKey {
             switch self {
-                case .disabledSurface: .disabledSurface
-                case .hover: .hover
-                case .pressed: .pressed
-                case .highlight: .highlight
-                case .selected: .selected
-                case .dangerSurface: .dangerSurface
+            case .disabledSurface: .disabledSurface
+            case .hover: .hover
+            case .pressed: .pressed
+            case .highlight: .highlight
+            case .selected: .selected
+            case .dangerSurface: .dangerSurface
             }
         }
     }
@@ -161,38 +140,22 @@ public struct Palette: Equatable, Hashable, Sendable {
     public static let `default`: Self = {
         let standard = SolvedColorScheme.default
         do {
-            let high = try SolvedColorScheme.solve(
-                seeds: standard.seeds,
-                variant: standard.variant,
-                contrast: .high,
-                distinction: standard.distinction,
-                gamut: standard.gamut,
-            )
+            let high = try SolvedColorScheme.solve(seeds: standard.seeds, variant: standard.variant, contrast: .high, distinction: standard.distinction, gamut: standard.gamut)
             return Self(standardScheme: standard, highContrastScheme: high)
-        } catch {
-            preconditionFailure("Default high contrast scheme failed verification: \(error)")
-        }
+        } catch { preconditionFailure("Default high contrast scheme failed verification: \(error)") }
     }()
 
     public let standardScheme: SolvedColorScheme
     public let highContrastScheme: SolvedColorScheme
     public var overrides: [Role: AdaptiveColor]
 
-    public init(
-        standardScheme: SolvedColorScheme,
-        highContrastScheme: SolvedColorScheme,
-        overrides: [Role: AdaptiveColor] = [:],
-    ) {
+    public init(standardScheme: SolvedColorScheme, highContrastScheme: SolvedColorScheme, overrides: [Role: AdaptiveColor] = [:]) {
         self.standardScheme = standardScheme
         self.highContrastScheme = highContrastScheme
         self.overrides = overrides
     }
 
-    public init(
-        seeds: SchemeSeeds,
-        variant: SchemeVariant = .fidelity,
-        gamut: ColorGamut = .displayP3,
-    ) throws(ColorError) {
+    public init(seeds: SchemeSeeds, variant: SchemeVariant = .fidelity, gamut: ColorGamut = .displayP3) throws(ColorError) {
         let standard = try SolvedColorScheme.solve(seeds: seeds, variant: variant, contrast: .standard, gamut: gamut)
         let high = try SolvedColorScheme.solve(seeds: seeds, variant: variant, contrast: .high, gamut: gamut)
         self.init(standardScheme: standard, highContrastScheme: high)
@@ -204,22 +167,16 @@ public struct Palette: Equatable, Hashable, Sendable {
         get {
             overrides[role]
                 ?? AdaptiveColor(
-                    light: standardScheme.light[role.schemeKey],
-                    dark: standardScheme.dark[role.schemeKey],
-                    lightIncreasedContrast: highContrastScheme.light[role.schemeKey],
-                    darkIncreasedContrast: highContrastScheme.dark[role.schemeKey],
-                )
+                    light: standardScheme.light[role.schemeKey], dark: standardScheme.dark[role.schemeKey], lightIncreasedContrast: highContrastScheme.light[role.schemeKey],
+                    darkIncreasedContrast: highContrastScheme.dark[role.schemeKey])
         }
         set { overrides[role] = newValue }
     }
 
     public subscript(wash: InteractionWash) -> AdaptiveColor {
         AdaptiveColor(
-            light: standardScheme.light[wash.schemeKey],
-            dark: standardScheme.dark[wash.schemeKey],
-            lightIncreasedContrast: highContrastScheme.light[wash.schemeKey],
-            darkIncreasedContrast: highContrastScheme.dark[wash.schemeKey],
-        )
+            light: standardScheme.light[wash.schemeKey], dark: standardScheme.dark[wash.schemeKey], lightIncreasedContrast: highContrastScheme.light[wash.schemeKey],
+            darkIncreasedContrast: highContrastScheme.dark[wash.schemeKey])
     }
 
     public var canvas: AdaptiveColor { self[.canvas] }
@@ -251,11 +208,9 @@ public struct Palette: Equatable, Hashable, Sendable {
         let count = min(standardScheme.light.chart.count, standardScheme.dark.chart.count)
         return (0..<count).map { idx in
             AdaptiveColor(
-                light: standardScheme.light.chart[idx],
-                dark: standardScheme.dark.chart[idx],
+                light: standardScheme.light.chart[idx], dark: standardScheme.dark.chart[idx],
                 lightIncreasedContrast: highContrastScheme.light.chart.indices.contains(idx) ? highContrastScheme.light.chart[idx] : standardScheme.light.chart[idx],
-                darkIncreasedContrast: highContrastScheme.dark.chart.indices.contains(idx) ? highContrastScheme.dark.chart[idx] : standardScheme.dark.chart[idx],
-            )
+                darkIncreasedContrast: highContrastScheme.dark.chart.indices.contains(idx) ? highContrastScheme.dark.chart[idx] : standardScheme.dark.chart[idx])
         }
     }
 
@@ -264,33 +219,16 @@ public struct Palette: Equatable, Hashable, Sendable {
     public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> ResolvedPalette {
         let scheme = contrast == .increased ? highContrastScheme : standardScheme
         let modeRoles = scheme.roles(for: colorScheme == .dark ? .dark : .light)
-        let colors = Dictionary(
-            uniqueKeysWithValues: Role.allCases.map { role in
-                (role, overrides[role]?.color(for: colorScheme, contrast: contrast) ?? modeRoles[role.schemeKey])
-            }
-        )
-        let washes = Dictionary(
-            uniqueKeysWithValues: InteractionWash.allCases.map { wash in
-                (wash, modeRoles[wash.schemeKey])
-            }
-        )
+        let colors = Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, overrides[role]?.color(for: colorScheme, contrast: contrast) ?? modeRoles[role.schemeKey]) })
+        let washes = Dictionary(uniqueKeysWithValues: InteractionWash.allCases.map { wash in (wash, modeRoles[wash.schemeKey]) })
         return ResolvedPalette(colors: colors, washes: washes, chartSeries: modeRoles.chart)
     }
 
-    public func foreground(
-        _ preferred: AdaptiveColor,
-        on background: AdaptiveColor,
-        requirement: ContrastRequirement = .text,
-    ) -> SolvedForeground {
+    public func foreground(_ preferred: AdaptiveColor, on background: AdaptiveColor, requirement: ContrastRequirement = .text) -> SolvedForeground {
         SolvedForeground(preferred, on: background, requirement: requirement)
     }
 
-    public func foreground(
-        _ preferred: PerceptualColor,
-        on background: PerceptualColor,
-        requirement: ContrastRequirement = .text,
-        contrast: ColorSchemeContrast = .standard,
-    ) -> PerceptualColor {
+    public func foreground(_ preferred: PerceptualColor, on background: PerceptualColor, requirement: ContrastRequirement = .text, contrast: ColorSchemeContrast = .standard) -> PerceptualColor {
         let opaqueGround = background.withAlpha(1.0)
         return preferred.composited(over: opaqueGround).withContrast(against: [opaqueGround], requirement: requirement.promoted(for: SchemeContrast(contrast)))
     }
@@ -302,80 +240,48 @@ extension SchemeContrast {
     public init(_ contrast: ColorSchemeContrast) {
         self =
             switch contrast {
-                case .increased: .high
-                case .standard: .standard
-                @unknown default: .standard
+            case .increased: .high
+            case .standard: .standard
+            @unknown default: .standard
             }
     }
 }
 
 extension PerceptualColor {
     public init(resolved: SwiftUI.Color.Resolved) {
-        self.init(
-            gamut: .sRGB,
-            linear: SIMD3(Double(resolved.linearRed), Double(resolved.linearGreen), Double(resolved.linearBlue)),
-            alpha: Double(resolved.opacity),
-        )
+        self.init(gamut: .sRGB, linear: SIMD3(Double(resolved.linearRed), Double(resolved.linearGreen), Double(resolved.linearBlue)), alpha: Double(resolved.opacity))
     }
 
     public var resolved: SwiftUI.Color.Resolved {
         let rgb = linear(.sRGB)
-        return SwiftUI.Color.Resolved(
-            colorSpace: .sRGBLinear,
-            red: Float(rgb.x),
-            green: Float(rgb.y),
-            blue: Float(rgb.z),
-            opacity: Float(alpha),
-        )
+        return SwiftUI.Color.Resolved(colorSpace: .sRGBLinear, red: Float(rgb.x), green: Float(rgb.y), blue: Float(rgb.z), opacity: Float(alpha))
     }
 
-    public var swiftUIColor: SwiftUI.Color {
-        SwiftUI.Color(resolved)
-    }
+    public var swiftUIColor: SwiftUI.Color { SwiftUI.Color(resolved) }
 }
 
 extension ColorGradient {
     public func sampledStops(subdivisionsPerSegment: Int = 8) -> [SwiftUI.Gradient.Stop] {
-        sampledColors(subdivisionsPerSegment: subdivisionsPerSegment).map { sample in
-            SwiftUI.Gradient.Stop(color: sample.color.swiftUIColor, location: CGFloat(sample.location))
-        }
+        sampledColors(subdivisionsPerSegment: subdivisionsPerSegment).map { sample in SwiftUI.Gradient.Stop(color: sample.color.swiftUIColor, location: CGFloat(sample.location)) }
     }
 
     public func shapeStyle(subdivisionsPerSegment: Int = 8) -> AnyShapeStyle {
         let swiftUIGradient = SwiftUI.Gradient(stops: sampledStops(subdivisionsPerSegment: subdivisionsPerSegment))
         switch geometry {
-            case .linear(let angleDegrees):
-                let radians = (90.0 - angleDegrees) * .pi / 180.0
-                let dx = 0.5 * cos(radians)
-                let dy = 0.5 * sin(radians)
-                return AnyShapeStyle(
-                    LinearGradient(
-                        gradient: swiftUIGradient,
-                        startPoint: UnitPoint(x: 0.5 - dx, y: 0.5 + dy),
-                        endPoint: UnitPoint(x: 0.5 + dx, y: 0.5 - dy),
-                    )
-                )
-            case .radial(let center, let startRatio, let endRatio):
-                return AnyShapeStyle(
-                    RadialGradient(
-                        gradient: swiftUIGradient,
-                        center: UnitPoint(x: center.x, y: center.y),
-                        startRadius: CGFloat(max(0.0, startRatio) * 100.0),
-                        endRadius: CGFloat(max(startRatio, endRatio) * 100.0),
-                    )
-                )
-            case .angular(let center, let angleDegrees):
-                return AnyShapeStyle(
-                    AngularGradient(
-                        gradient: swiftUIGradient,
-                        center: UnitPoint(x: center.x, y: center.y),
-                        angle: .degrees(angleDegrees),
-                    )
-                )
-            case .mesh(let grid):
-                let positions = grid.points.map { point in SIMD2(Float(point.position.x), Float(point.position.y)) }
-                let colors = grid.points.map(\.color.swiftUIColor)
-                return AnyShapeStyle(MeshGradient(width: grid.columns, height: grid.rows, points: positions, colors: colors))
+        case .linear(let angleDegrees):
+            let radians = (90.0 - angleDegrees) * .pi / 180.0
+            let dx = 0.5 * cos(radians)
+            let dy = 0.5 * sin(radians)
+            return AnyShapeStyle(LinearGradient(gradient: swiftUIGradient, startPoint: UnitPoint(x: 0.5 - dx, y: 0.5 + dy), endPoint: UnitPoint(x: 0.5 + dx, y: 0.5 - dy)))
+        case .radial(let center, let startRatio, let endRatio):
+            return AnyShapeStyle(
+                RadialGradient(
+                    gradient: swiftUIGradient, center: UnitPoint(x: center.x, y: center.y), startRadius: CGFloat(max(0.0, startRatio) * 100.0), endRadius: CGFloat(max(startRatio, endRatio) * 100.0)))
+        case .angular(let center, let angleDegrees): return AnyShapeStyle(AngularGradient(gradient: swiftUIGradient, center: UnitPoint(x: center.x, y: center.y), angle: .degrees(angleDegrees)))
+        case .mesh(let grid):
+            let positions = grid.points.map { point in SIMD2(Float(point.position.x), Float(point.position.y)) }
+            let colors = grid.points.map(\.color.swiftUIColor)
+            return AnyShapeStyle(MeshGradient(width: grid.columns, height: grid.rows, points: positions, colors: colors))
         }
     }
 }

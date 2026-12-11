@@ -23,13 +23,7 @@ public struct ModifierTriggerEvent: Equatable, Hashable, Sendable {
     public let cursorLocation: CGPoint
     public let activeModifiers: Set<Modifier>
 
-    public init(
-        modifier: Modifier,
-        phase: InputTriggerPhase,
-        isDoubleTap: Bool = false,
-        cursorLocation: CGPoint = .zero,
-        activeModifiers: Set<Modifier> = [],
-    ) {
+    public init(modifier: Modifier, phase: InputTriggerPhase, isDoubleTap: Bool = false, cursorLocation: CGPoint = .zero, activeModifiers: Set<Modifier> = []) {
         self.modifier = modifier
         self.phase = phase
         self.isDoubleTap = isDoubleTap
@@ -45,13 +39,7 @@ public struct MouseTriggerEvent: Equatable, Hashable, Sendable {
     public let delta: CGVector
     public let modifiers: Set<Modifier>
 
-    public init(
-        buttonNumber: Int64,
-        phase: InputTriggerPhase,
-        location: CGPoint,
-        delta: CGVector = .zero,
-        modifiers: Set<Modifier> = [],
-    ) {
+    public init(buttonNumber: Int64, phase: InputTriggerPhase, location: CGPoint, delta: CGVector = .zero, modifiers: Set<Modifier> = []) {
         self.buttonNumber = buttonNumber
         self.phase = phase
         self.location = location
@@ -61,8 +49,7 @@ public struct MouseTriggerEvent: Equatable, Hashable, Sendable {
 }
 
 public struct TrackpadGestureEvent: Equatable, Hashable, Sendable {
-    @CasePathable
-    public enum Kind: Equatable, Hashable, Sendable {
+    @CasePathable public enum Kind: Equatable, Hashable, Sendable {
         case swipe(direction: DisplayDirection, fingerCount: Int)
         case pinch(scale: Double, fingerCount: Int)
         case rotation(radians: Double, fingerCount: Int)
@@ -76,15 +63,7 @@ public struct TrackpadGestureEvent: Equatable, Hashable, Sendable {
     public let timestamp: Duration
     public let pinchSteps: Int
 
-    public init(
-        deviceID: UInt64,
-        kind: Kind,
-        phase: InputTriggerPhase,
-        velocity: Double = 0,
-        centroid: CGPoint = .zero,
-        timestamp: Duration = .zero,
-        pinchSteps: Int = 0,
-    ) {
+    public init(deviceID: UInt64, kind: Kind, phase: InputTriggerPhase, velocity: Double = 0, centroid: CGPoint = .zero, timestamp: Duration = .zero, pinchSteps: Int = 0) {
         self.deviceID = deviceID
         self.kind = kind
         self.phase = phase
@@ -122,18 +101,8 @@ public struct DragHoverEvent: Equatable, Hashable, Sendable {
     public let dropZone: DropZone?
 
     public init(
-        windowID: CGWindowID?,
-        cursor: CGPoint,
-        phase: InputTriggerPhase,
-        velocity: CGVector = .zero,
-        modifiers: Set<Modifier> = [],
-        dragKind: DragKind = .move,
-        deltaFromOrigin: CGVector = .zero,
-        isModifierDrag: Bool = false,
-        multiZoneSpanningRequested: Bool = false,
-        snapPreview: EdgeSnapState<UInt32>? = nil,
-        zonePreview: ZonePreview? = nil,
-        dropZone: DropZone? = nil,
+        windowID: CGWindowID?, cursor: CGPoint, phase: InputTriggerPhase, velocity: CGVector = .zero, modifiers: Set<Modifier> = [], dragKind: DragKind = .move, deltaFromOrigin: CGVector = .zero,
+        isModifierDrag: Bool = false, multiZoneSpanningRequested: Bool = false, snapPreview: EdgeSnapState<UInt32>? = nil, zonePreview: ZonePreview? = nil, dropZone: DropZone? = nil
     ) {
         self.windowID = windowID
         self.cursor = cursor
@@ -150,8 +119,7 @@ public struct DragHoverEvent: Equatable, Hashable, Sendable {
     }
 }
 
-@CasePathable
-public enum InputEvent: Equatable, Hashable, Sendable {
+@CasePathable public enum InputEvent: Equatable, Hashable, Sendable {
     case hotKey(bindingID: String, event: GlobalHotKeyEvent)
     case modifierTrigger(ModifierTriggerEvent)
     case mouseTrigger(MouseTriggerEvent)
@@ -169,17 +137,9 @@ public final class LatestSampleMailbox<Sample: Sendable>: Sendable {
 
     public init() {}
 
-    public func post(_ sample: Sample) {
-        slot.withLock { current in
-            current = sample
-        }
-    }
+    public func post(_ sample: Sample) { slot.withLock { current in current = sample } }
 
-    public func take() -> Sample? {
-        slot.withLock { current in current.take() }
-    }
+    public func take() -> Sample? { slot.withLock { current in current.take() } }
 
-    public func peek() -> Sample? {
-        slot.withLock { current in current }
-    }
+    public func peek() -> Sample? { slot.withLock { current in current } }
 }

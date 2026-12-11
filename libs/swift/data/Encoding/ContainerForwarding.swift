@@ -42,9 +42,7 @@ package protocol KeyedDecodingProxy: KeyedDecodingContainerProtocol {
 package extension KeyedDecodingProxy {
     var codingPath: [any CodingKey] { base.codingPath }
 
-    func prepareOptionalKey(_ key: Key) throws -> BaseKey? {
-        contains(key) ? try prepareKey(key) : nil
-    }
+    func prepareOptionalKey(_ key: Key) throws -> BaseKey? { contains(key) ? try prepareKey(key) : nil }
 
     func decodeNil(forKey key: Key) throws -> Bool { try base.decodeNil(forKey: prepareKey(key)) }
     func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool { try base.decode(type, forKey: prepareKey(key)) }
@@ -92,9 +90,7 @@ package extension KeyedDecodingProxy {
     func superDecoder(forKey key: Key) throws -> any Decoder { try base.superDecoder(forKey: prepareKey(key)) }
 }
 
-package extension KeyedDecodingProxy where BaseKey == Key {
-    var allKeys: [Key] { base.allKeys }
-}
+package extension KeyedDecodingProxy where BaseKey == Key { var allKeys: [Key] { base.allKeys } }
 
 package protocol UniformKeyedEncodingContainer: KeyedEncodingContainerProtocol {
     mutating func encodeValue<T: Encodable>(_ value: T, forKey key: Key) throws
@@ -178,9 +174,7 @@ package extension UniformScalarEncodingContainer where Self: SingleValueEncoding
     mutating func encode(_ value: UInt128) throws { try writeValue(value) }
 }
 
-package protocol UniformKeyedDecodingContainer: KeyedDecodingContainerProtocol {
-    func decodeValue<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T
-}
+package protocol UniformKeyedDecodingContainer: KeyedDecodingContainerProtocol { func decodeValue<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T }
 
 package extension UniformKeyedDecodingContainer {
     func decode(_ type: Bool.Type, forKey key: Key) throws -> Bool { try decodeValue(type, forKey: key) }

@@ -8,35 +8,17 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct SelectionTests {
-    @Test
-    func interactionStateVisualPhaseExhaustivePrecedenceAndCasePaths() {
-        let disabled = InteractionState<String>(
-            isEnabled: false,
-            pointer: .pressed,
-            focus: .keyboard,
-            selection: .selected,
-            execution: .running(progress: 0.5),
-        )
+@Suite struct SelectionTests {
+    @Test func interactionStateVisualPhaseExhaustivePrecedenceAndCasePaths() {
+        let disabled = InteractionState<String>(isEnabled: false, pointer: .pressed, focus: .keyboard, selection: .selected, execution: .running(progress: 0.5))
         expectNoDifference(disabled.visualPhase, .disabled)
         #expect(disabled.visualPhase.is(\.disabled))
 
-        let loading = InteractionState<String>(
-            isEnabled: true,
-            pointer: .pressed,
-            focus: .keyboard,
-            selection: .selected,
-            execution: .running(progress: 0.25),
-        )
+        let loading = InteractionState<String>(isEnabled: true, pointer: .pressed, focus: .keyboard, selection: .selected, execution: .running(progress: 0.25))
         expectNoDifference(loading.visualPhase, .loading)
         expectNoDifference(loading.execution[case: \.running], 0.25)
 
-        let failed = InteractionState<String>(
-            isEnabled: true,
-            pointer: .hovered,
-            execution: .failed("timeout"),
-        )
+        let failed = InteractionState<String>(isEnabled: true, pointer: .hovered, execution: .failed("timeout"))
         expectNoDifference(failed.visualPhase, .failed)
         expectNoDifference(failed.execution[case: \.failed], "timeout")
 
@@ -60,9 +42,7 @@ struct SelectionTests {
         expectNoDifference(idlePointerFocused.visualPhase, .idle)
     }
 
-    @MainActor
-    @Test
-    func selectionModelHandlesRangeToggleLimitAndInactiveDoubleClickGuard() {
+    @MainActor @Test func selectionModelHandlesRangeToggleLimitAndInactiveDoubleClickGuard() {
         expectNoDifference(SelectionModel<Int>.clickDisposition(isWindowActive: false, clickCount: 2), .ignore)
         expectNoDifference(SelectionModel<Int>.clickDisposition(isWindowActive: true, clickCount: 2), .activate)
         expectNoDifference(SelectionModel<Int>.clickDisposition(isWindowActive: false, clickCount: 1), .select)
@@ -96,45 +76,23 @@ struct SelectionTests {
         reverseModel.handleClick(on: "a", in: ordered, modifiers: [.shift])
         expectNoDifference(reverseModel.selectedIDs, ["c", "d"])
 
-        let singleCapped = SelectionModel<String>(
-            selectedIDs: ["a", "b", "c"],
-            selectionLimit: 2,
-            allowsMultipleSelection: false,
-        )
+        let singleCapped = SelectionModel<String>(selectedIDs: ["a", "b", "c"], selectionLimit: 2, allowsMultipleSelection: false)
         expectNoDifference(singleCapped.selectedIDs.count, 1)
     }
 
-    @Test
-    func marqueeStateComputesNormalizedRectAndSelectionModifiers() {
+    @Test func marqueeStateComputesNormalizedRectAndSelectionModifiers() {
         let items: [(id: String, frame: CGRect)] = [
-            ("one", CGRect(x: 10, y: 10, width: 20, height: 20)),
-            ("two", CGRect(x: 40, y: 40, width: 20, height: 20)),
-            ("three", CGRect(x: 90, y: 90, width: 20, height: 20)),
+            ("one", CGRect(x: 10, y: 10, width: 20, height: 20)), ("two", CGRect(x: 40, y: 40, width: 20, height: 20)), ("three", CGRect(x: 90, y: 90, width: 20, height: 20))
         ]
 
-        let plain = MarqueeState<String>(
-            origin: CGPoint(x: 50, y: 50),
-            current: CGPoint(x: 5, y: 5),
-            baselineSelection: ["three"],
-            modifiers: [],
-        )
+        let plain = MarqueeState<String>(origin: CGPoint(x: 50, y: 50), current: CGPoint(x: 5, y: 5), baselineSelection: ["three"], modifiers: [])
         expectNoDifference(plain.rect, CGRect(x: 5, y: 5, width: 45, height: 45))
         expectNoDifference(plain.resolvedSelection(in: items), ["one", "two"])
 
-        let unioned = MarqueeState<String>(
-            origin: .zero,
-            current: CGPoint(x: 25, y: 25),
-            baselineSelection: ["three"],
-            modifiers: [.shift],
-        )
+        let unioned = MarqueeState<String>(origin: .zero, current: CGPoint(x: 25, y: 25), baselineSelection: ["three"], modifiers: [.shift])
         expectNoDifference(unioned.resolvedSelection(in: items), ["one", "three"])
 
-        let toggled = MarqueeState<String>(
-            origin: .zero,
-            current: CGPoint(x: 55, y: 55),
-            baselineSelection: ["one", "three"],
-            modifiers: [.command],
-        )
+        let toggled = MarqueeState<String>(origin: .zero, current: CGPoint(x: 55, y: 55), baselineSelection: ["one", "three"], modifiers: [.command])
         expectNoDifference(toggled.resolvedSelection(in: items), ["two", "three"])
     }
 }

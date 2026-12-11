@@ -71,9 +71,8 @@ package struct ThrottledLogHandler: LogHandler {
     package func log(event: LogEvent) {
         guard handler.logLevel <= event.level else { return }
         let diagnostic: Diagnostic =
-            event.error.map { error in
-                .error(ErrorCauseWalker(error).nodes.map { node in Diagnostic.Cause(parent: node.parent, domain: node.bridged.domain, code: node.bridged.code) })
-            } ?? .message(event.message.description, metadata: metadata.mapValues(\.description))
+            event.error.map { error in .error(ErrorCauseWalker(error).nodes.map { node in Diagnostic.Cause(parent: node.parent, domain: node.bridged.domain, code: node.bridged.code) }) }
+            ?? .message(event.message.description, metadata: metadata.mapValues(\.description))
         let count = occurrences.record(diagnostic)
         guard count.nonzeroBitCount == 1 else { return }
         var passed = event

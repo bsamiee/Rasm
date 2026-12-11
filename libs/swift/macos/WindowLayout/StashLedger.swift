@@ -12,12 +12,7 @@ public struct StashPolicy: Hashable, Codable, Sendable {
 
     public static let standard = Self()
 
-    public init(
-        maxPeekFraction: Double = 0.2,
-        coexistenceGap: Double = 100,
-        revealHysteresis: Double = 15,
-        peekWidth: Double = 24,
-    ) {
+    public init(maxPeekFraction: Double = 0.2, coexistenceGap: Double = 100, revealHysteresis: Double = 15, peekWidth: Double = 24) {
         self.maxPeekFraction = min(max(0.01, maxPeekFraction), 0.5)
         self.coexistenceGap = max(0, coexistenceGap)
         self.revealHysteresis = max(0, revealHysteresis)
@@ -38,11 +33,8 @@ public struct StashPolicy: Hashable, Codable, Sendable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
-            maxPeekFraction: try container.decode(Double.self, forKey: .maxPeekFraction),
-            coexistenceGap: try container.decode(Double.self, forKey: .coexistenceGap),
-            revealHysteresis: try container.decode(Double.self, forKey: .revealHysteresis),
-            peekWidth: try container.decodeIfPresent(Double.self, forKey: .peekWidth) ?? Self.standard.peekWidth,
-        )
+            maxPeekFraction: try container.decode(Double.self, forKey: .maxPeekFraction), coexistenceGap: try container.decode(Double.self, forKey: .coexistenceGap),
+            revealHysteresis: try container.decode(Double.self, forKey: .revealHysteresis), peekWidth: try container.decodeIfPresent(Double.self, forKey: .peekWidth) ?? Self.standard.peekWidth)
     }
 }
 
@@ -54,14 +46,7 @@ public struct StashEntry<WindowID: Hashable & Sendable>: Hashable, Sendable {
     public let peekSize: Double
     public fileprivate(set) var isRevealed: Bool
 
-    public init(
-        windowID: WindowID,
-        edge: LayoutEdge,
-        restoredFrame: CGRect,
-        displayID: UInt32,
-        peekSize: Double = StashPolicy.standard.peekWidth,
-        isRevealed: Bool = false,
-    ) {
+    public init(windowID: WindowID, edge: LayoutEdge, restoredFrame: CGRect, displayID: UInt32, peekSize: Double = StashPolicy.standard.peekWidth, isRevealed: Bool = false) {
         self.windowID = windowID
         self.edge = edge
         self.restoredFrame = restoredFrame
@@ -87,25 +72,11 @@ public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
     // --- [PARKING]
 
     public consuming func stashing(
-        _ windowID: WindowID,
-        edge: LayoutEdge,
-        restoredFrame: CGRect,
-        on display: DisplayFrame,
-        peekSize: Double? = nil,
-        lastCommand: WindowCommand? = nil,
-        policy: StashPolicy = .standard,
-    ) -> Self {
-        stashingWithEvictions(windowID, edge: edge, restoredFrame: restoredFrame, on: display, peekSize: peekSize, lastCommand: lastCommand, policy: policy).ledger
-    }
+        _ windowID: WindowID, edge: LayoutEdge, restoredFrame: CGRect, on display: DisplayFrame, peekSize: Double? = nil, lastCommand: WindowCommand? = nil, policy: StashPolicy = .standard
+    ) -> Self { stashingWithEvictions(windowID, edge: edge, restoredFrame: restoredFrame, on: display, peekSize: peekSize, lastCommand: lastCommand, policy: policy).ledger }
 
     public consuming func stashingWithEvictions(
-        _ windowID: WindowID,
-        edge: LayoutEdge,
-        restoredFrame: CGRect,
-        on display: DisplayFrame,
-        peekSize: Double? = nil,
-        lastCommand: WindowCommand? = nil,
-        policy: StashPolicy = .standard,
+        _ windowID: WindowID, edge: LayoutEdge, restoredFrame: CGRect, on display: DisplayFrame, peekSize: Double? = nil, lastCommand: WindowCommand? = nil, policy: StashPolicy = .standard
     ) -> (ledger: Self, evicted: [WindowID: StashEntry<WindowID>]) {
         let incoming = Self.anchoredFrame(restoredFrame, in: display.usableBounds)
         let evicted = entries.filter { key, entry in
@@ -113,21 +84,13 @@ public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
             let existing = Self.anchoredFrame(entry.restoredFrame, in: display.usableBounds)
             let separation =
                 switch edge.axis {
-                    case .horizontal:
-                        max(existing.minY, incoming.minY) - min(existing.maxY, incoming.maxY)
-                    case .vertical:
-                        max(existing.minX, incoming.minX) - min(existing.maxX, incoming.maxX)
+                case .horizontal: max(existing.minY, incoming.minY) - min(existing.maxY, incoming.maxY)
+                case .vertical: max(existing.minX, incoming.minX) - min(existing.maxX, incoming.maxX)
                 }
             return separation < policy.coexistenceGap
         }
         for id in evicted.keys { entries[id] = nil }
-        entries[windowID] = StashEntry(
-            windowID: windowID,
-            edge: edge,
-            restoredFrame: restoredFrame,
-            displayID: display.id,
-            peekSize: peekSize ?? policy.peekWidth,
-        )
+        entries[windowID] = StashEntry(windowID: windowID, edge: edge, restoredFrame: restoredFrame, displayID: display.id, peekSize: peekSize ?? policy.peekWidth)
         persistedCommands[windowID] = lastCommand ?? persistedCommands[windowID]
         return (self, evicted)
     }
@@ -147,41 +110,32 @@ public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     // --- [GEOMETRY]
 
-    public func stashedFrame(
-        for windowID: WindowID,
-        in bounds: CGRect,
-        policy: StashPolicy = .standard,
-    ) -> CGRect? {
+    public func stashedFrame(for windowID: WindowID, in bounds: CGRect, policy: StashPolicy = .standard) -> CGRect? {
         guard let entry = entries[windowID] else { return nil }
         let size = entry.restoredFrame.size
         let (axisDim, windowDim) =
             switch entry.edge.axis {
-                case .horizontal: (bounds.width, size.width)
-                case .vertical: (bounds.height, size.height)
+            case .horizontal: (bounds.width, size.width)
+            case .vertical: (bounds.height, size.height)
             }
         let peek = min(max(1, entry.peekSize), axisDim * policy.maxPeekFraction, windowDim)
         let anchored = Self.anchoredFrame(entry.restoredFrame, in: bounds)
         let (x, y): (Double, Double) =
             switch (entry.isRevealed, entry.edge) {
-                case (true, .minX): (bounds.minX, anchored.minY)
-                case (true, .maxX): (bounds.maxX - size.width, anchored.minY)
-                case (true, .minY): (anchored.minX, bounds.minY)
-                case (true, .maxY): (anchored.minX, bounds.maxY - size.height)
-                case (false, .minX): (bounds.minX - size.width + peek, anchored.minY)
-                case (false, .maxX): (bounds.maxX - peek, anchored.minY)
-                case (false, .minY): (anchored.minX, bounds.minY - size.height + peek)
-                case (false, .maxY): (anchored.minX, bounds.maxY - peek)
+            case (true, .minX): (bounds.minX, anchored.minY)
+            case (true, .maxX): (bounds.maxX - size.width, anchored.minY)
+            case (true, .minY): (anchored.minX, bounds.minY)
+            case (true, .maxY): (anchored.minX, bounds.maxY - size.height)
+            case (false, .minX): (bounds.minX - size.width + peek, anchored.minY)
+            case (false, .maxX): (bounds.maxX - peek, anchored.minY)
+            case (false, .minY): (anchored.minX, bounds.minY - size.height + peek)
+            case (false, .maxY): (anchored.minX, bounds.maxY - peek)
             }
         return CGRect(origin: CGPoint(x: x, y: y), size: size)
     }
 
     private static func anchoredFrame(_ frame: CGRect, in bounds: CGRect) -> CGRect {
-        CGRect(
-            x: max(bounds.minX, min(frame.minX, bounds.maxX - frame.width)),
-            y: max(bounds.minY, min(frame.minY, bounds.maxY - frame.height)),
-            width: frame.width,
-            height: frame.height,
-        )
+        CGRect(x: max(bounds.minX, min(frame.minX, bounds.maxX - frame.width)), y: max(bounds.minY, min(frame.minY, bounds.maxY - frame.height)), width: frame.width, height: frame.height)
     }
 
     // --- [REVEAL]
@@ -199,9 +153,7 @@ public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
 
     // --- [COMMANDS]
 
-    public func persistedCommand(for windowID: WindowID) -> WindowCommand? {
-        persistedCommands[windowID]
-    }
+    public func persistedCommand(for windowID: WindowID) -> WindowCommand? { persistedCommands[windowID] }
 
     public consuming func clearingPersistedCommand(for windowID: WindowID) -> Self {
         persistedCommands[windowID] = nil

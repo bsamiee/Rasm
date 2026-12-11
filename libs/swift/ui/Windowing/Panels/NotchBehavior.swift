@@ -19,16 +19,9 @@ public struct NotchBehaviorState: Equatable, Sendable {
     public var activePinCount: Int
     public var transitionGeneration: UInt64
 
-    public var isExpanded: Bool {
-        isHovered || activePinCount > 0
-    }
+    public var isExpanded: Bool { isHovered || activePinCount > 0 }
 
-    public init(
-        geometry: NotchGeometry = NotchGeometry(),
-        isHovered: Bool = false,
-        activePinCount: Int = 0,
-        transitionGeneration: UInt64 = 0,
-    ) {
+    public init(geometry: NotchGeometry = NotchGeometry(), isHovered: Bool = false, activePinCount: Int = 0, transitionGeneration: UInt64 = 0) {
         self.geometry = geometry
         self.isHovered = isHovered
         self.activePinCount = activePinCount
@@ -55,10 +48,8 @@ public struct NotchIslandShape: Shape, Sendable {
 
         let bottomRadius = min(max(0, bottomCornerRadius), rect.height * 0.5, rect.width * 0.5)
         return switch topCornerRadius {
-            case ..<0:
-                concaveNotchPath(in: rect, flareRadius: min(-topCornerRadius, rect.width * 0.25, rect.height * 0.5), bottomRadius: bottomRadius)
-            default:
-                convexIslandPath(in: rect, topRadius: min(topCornerRadius, rect.width * 0.5, rect.height * 0.5), bottomRadius: bottomRadius)
+        case ..<0: concaveNotchPath(in: rect, flareRadius: min(-topCornerRadius, rect.width * 0.25, rect.height * 0.5), bottomRadius: bottomRadius)
+        default: convexIslandPath(in: rect, topRadius: min(topCornerRadius, rect.width * 0.5, rect.height * 0.5), bottomRadius: bottomRadius)
         }
     }
 
@@ -68,25 +59,13 @@ public struct NotchIslandShape: Shape, Sendable {
         let wallRight = rect.maxX - flareRadius
 
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addQuadCurve(
-            to: CGPoint(x: wallLeft, y: rect.minY + flareRadius),
-            control: CGPoint(x: wallLeft, y: rect.minY),
-        )
+        path.addQuadCurve(to: CGPoint(x: wallLeft, y: rect.minY + flareRadius), control: CGPoint(x: wallLeft, y: rect.minY))
         path.addLine(to: CGPoint(x: wallLeft, y: rect.maxY - bottomRadius))
-        path.addQuadCurve(
-            to: CGPoint(x: wallLeft + bottomRadius, y: rect.maxY),
-            control: CGPoint(x: wallLeft, y: rect.maxY),
-        )
+        path.addQuadCurve(to: CGPoint(x: wallLeft + bottomRadius, y: rect.maxY), control: CGPoint(x: wallLeft, y: rect.maxY))
         path.addLine(to: CGPoint(x: wallRight - bottomRadius, y: rect.maxY))
-        path.addQuadCurve(
-            to: CGPoint(x: wallRight, y: rect.maxY - bottomRadius),
-            control: CGPoint(x: wallRight, y: rect.maxY),
-        )
+        path.addQuadCurve(to: CGPoint(x: wallRight, y: rect.maxY - bottomRadius), control: CGPoint(x: wallRight, y: rect.maxY))
         path.addLine(to: CGPoint(x: wallRight, y: rect.minY + flareRadius))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.minY),
-            control: CGPoint(x: wallRight, y: rect.minY),
-        )
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: wallRight, y: rect.minY))
         path.closeSubpath()
         return path
     }
@@ -95,25 +74,13 @@ public struct NotchIslandShape: Shape, Sendable {
         var path = Path()
         path.move(to: CGPoint(x: rect.minX + topRadius, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX - topRadius, y: rect.minY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.minY + topRadius),
-            control: CGPoint(x: rect.maxX, y: rect.minY),
-        )
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + topRadius), control: CGPoint(x: rect.maxX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bottomRadius))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX - bottomRadius, y: rect.maxY),
-            control: CGPoint(x: rect.maxX, y: rect.maxY),
-        )
+        path.addQuadCurve(to: CGPoint(x: rect.maxX - bottomRadius, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
         path.addLine(to: CGPoint(x: rect.minX + bottomRadius, y: rect.maxY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: rect.maxY - bottomRadius),
-            control: CGPoint(x: rect.minX, y: rect.maxY),
-        )
+        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - bottomRadius), control: CGPoint(x: rect.minX, y: rect.maxY))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + topRadius))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX + topRadius, y: rect.minY),
-            control: CGPoint(x: rect.minX, y: rect.minY),
-        )
+        path.addQuadCurve(to: CGPoint(x: rect.minX + topRadius, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
         path.closeSubpath()
         return path
     }
@@ -131,17 +98,8 @@ public struct NotchCompanionLayerLayout: Layout, Sendable {
     }
 
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
-        let width =
-            proposal.width
-            ?? max(
-                notchWidth,
-                subviews.map { view in view.sizeThatFits(.unspecified).width }.max() ?? 0,
-            )
-        let bodyHeight =
-            subviews
-            .filter { view in view[NotchSlotKey.self] == .body }
-            .map { view in view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
-            .max() ?? 0
+        let width = proposal.width ?? max(notchWidth, subviews.map { view in view.sizeThatFits(.unspecified).width }.max() ?? 0)
+        let bodyHeight = subviews.filter { view in view[NotchSlotKey.self] == .body }.map { view in view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
         return CGSize(width: width, height: barHeight + (bodyHeight > 0 ? spacing + bodyHeight : 0))
     }
 
@@ -149,46 +107,29 @@ public struct NotchCompanionLayerLayout: Layout, Sendable {
         let wingWidth = max(0, (bounds.width - notchWidth) * 0.5 - spacing)
         for subview in subviews {
             switch subview[NotchSlotKey.self] {
-                case .leading:
-                    subview.place(
-                        at: CGPoint(x: bounds.minX + wingWidth * 0.5, y: bounds.minY + barHeight * 0.5),
-                        anchor: .center,
-                        proposal: ProposedViewSize(width: wingWidth, height: barHeight),
-                    )
-                case .trailing:
-                    subview.place(
-                        at: CGPoint(x: bounds.maxX - wingWidth * 0.5, y: bounds.minY + barHeight * 0.5),
-                        anchor: .center,
-                        proposal: ProposedViewSize(width: wingWidth, height: barHeight),
-                    )
-                case .body:
-                    subview.place(
-                        at: CGPoint(x: bounds.midX, y: bounds.minY + barHeight + spacing),
-                        anchor: .top,
-                        proposal: ProposedViewSize(width: bounds.width, height: max(0, bounds.height - barHeight - spacing)),
-                    )
+            case .leading:
+                subview.place(at: CGPoint(x: bounds.minX + wingWidth * 0.5, y: bounds.minY + barHeight * 0.5), anchor: .center, proposal: ProposedViewSize(width: wingWidth, height: barHeight))
+            case .trailing:
+                subview.place(at: CGPoint(x: bounds.maxX - wingWidth * 0.5, y: bounds.minY + barHeight * 0.5), anchor: .center, proposal: ProposedViewSize(width: wingWidth, height: barHeight))
+            case .body:
+                subview.place(
+                    at: CGPoint(x: bounds.midX, y: bounds.minY + barHeight + spacing), anchor: .top,
+                    proposal: ProposedViewSize(width: bounds.width, height: max(0, bounds.height - barHeight - spacing)))
             }
         }
     }
 }
 
-private struct NotchSlotKey: LayoutValueKey {
-    static let defaultValue: NotchCompanionSlot = .body
-}
+private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchCompanionSlot = .body }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public final class NotchSurfacePin {
+@MainActor public final class NotchSurfacePin {
     private var releaseAction: (@MainActor () -> Void)?
 
-    fileprivate init(releaseAction: @escaping @MainActor () -> Void) {
-        self.releaseAction = releaseAction
-    }
+    fileprivate init(releaseAction: @escaping @MainActor () -> Void) { self.releaseAction = releaseAction }
 
-    isolated deinit {
-        invalidate()
-    }
+    isolated deinit { invalidate() }
 
     public func invalidate() {
         guard let action = releaseAction else { return }
@@ -197,22 +138,16 @@ public final class NotchSurfacePin {
     }
 }
 
-@MainActor
-@Observable
-public final class NotchBehavior {
+@MainActor @Observable public final class NotchBehavior {
     public static let defaultHoverHorizontalSlop: CGFloat = 12
 
     public private(set) var state: NotchBehaviorState
     public private(set) var activePins: Set<UUID> = []
     public private(set) var lastDisplayMonitorDiagnostic: SystemMonitorDiagnostic?
 
-    public var isExpanded: Bool {
-        state.isExpanded
-    }
+    public var isExpanded: Bool { state.isExpanded }
 
-    public var transitionGeneration: UInt64 {
-        state.transitionGeneration
-    }
+    public var transitionGeneration: UInt64 { state.transitionGeneration }
 
     public var onGeometryChanged: (@MainActor (NotchGeometry) -> Void)?
     public var onExpansionChanged: (@MainActor (Bool, UInt64) -> Void)?
@@ -224,18 +159,13 @@ public final class NotchBehavior {
     private var localMouseMoveMonitor: Any?
     private var globalMouseMoveMonitor: Any?
 
-    public init(
-        expandedSize: CGSize = NotchGeometry.defaultExpandedSize,
-        clearanceProvider: @escaping @MainActor @Sendable (NSScreen) -> MenuBarClearance? = NotchBehavior.defaultMenuBarClearance,
-    ) {
+    public init(expandedSize: CGSize = NotchGeometry.defaultExpandedSize, clearanceProvider: @escaping @MainActor @Sendable (NSScreen) -> MenuBarClearance? = NotchBehavior.defaultMenuBarClearance) {
         self.expandedSize = expandedSize
         self.clearanceProvider = clearanceProvider
         self.state = NotchBehaviorState(geometry: NotchGeometry(expandedSize: expandedSize))
     }
 
-    isolated deinit {
-        stopMonitoring()
-    }
+    isolated deinit { stopMonitoring() }
 
     public static func defaultMenuBarClearance(on screen: NSScreen) -> MenuBarClearance? {
         let left = screen.auxiliaryTopLeftArea ?? .zero
@@ -244,15 +174,9 @@ public final class NotchBehavior {
         return MenuBarClearance(leftEdgeWidth: left.width, rightEdgeWidth: right.width, barHeight: height)
     }
 
-    public static func containsInclusiveMaxY(_ point: CGPoint, in rect: CGRect) -> Bool {
-        point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY
-    }
+    public static func containsInclusiveMaxY(_ point: CGPoint, in rect: CGRect) -> Bool { point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY }
 
-    public static func hoverHitRect(
-        for geometry: NotchGeometry,
-        isExpanded: Bool,
-        horizontalSlop: CGFloat = defaultHoverHorizontalSlop,
-    ) -> CGRect {
+    public static func hoverHitRect(for geometry: NotchGeometry, isExpanded: Bool, horizontalSlop: CGFloat = defaultHoverHorizontalSlop) -> CGRect {
         let base = isExpanded ? geometry.expandedFrame() : geometry.collapsedFrame()
         return base.insetBy(dx: -horizontalSlop, dy: 0)
     }
@@ -267,17 +191,12 @@ public final class NotchBehavior {
 
     public func updateExpandedSize(_ size: CGSize) {
         expandedSize = size
-        if let screen = resolvedTargetScreen() {
-            bind(to: screen)
-        }
+        if let screen = resolvedTargetScreen() { bind(to: screen) }
     }
 
     public func startMonitoring() {
         if screenParamToken == nil {
-            screenParamToken = NotificationCenter.default.addObserver(
-                of: NSApplication.shared,
-                for: NSApplication.DidChangeScreenParametersMessage.self,
-            ) { [weak self] _ in
+            screenParamToken = NotificationCenter.default.addObserver(of: NSApplication.shared, for: NSApplication.DidChangeScreenParametersMessage.self) { [weak self] _ in
                 self?.refreshDisplayGeometry()
             }
         }
@@ -291,13 +210,7 @@ public final class NotchBehavior {
                         self?.refreshDisplayGeometry()
                     }
                 }
-            } catch {
-                lastDisplayMonitorDiagnostic = SystemMonitorDiagnostic(
-                    domain: (error as NSError).domain,
-                    reason: error.reason.wireCase.label,
-                    message: error.localizedDescription,
-                )
-            }
+            } catch { lastDisplayMonitorDiagnostic = SystemMonitorDiagnostic(domain: (error as NSError).domain, reason: error.reason.wireCase.label, message: error.localizedDescription) }
         }
         if localMouseMoveMonitor == nil {
             localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
@@ -306,11 +219,7 @@ public final class NotchBehavior {
             }
         }
         if globalMouseMoveMonitor == nil {
-            globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.evaluatePointerLocation(NSEvent.mouseLocation)
-                }
-            }
+            globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in MainActor.assumeIsolated { self?.evaluatePointerLocation(NSEvent.mouseLocation) } }
         }
     }
 
@@ -322,11 +231,7 @@ public final class NotchBehavior {
         globalMouseMoveMonitor.take().map(NSEvent.removeMonitor)
     }
 
-    public func setHovered(_ hovered: Bool) {
-        updateState { next in
-            next.isHovered = hovered
-        }
-    }
+    public func setHovered(_ hovered: Bool) { updateState { next in next.isHovered = hovered } }
 
     public func evaluatePointerLocation(_ screenPoint: CGPoint) {
         let hitRect = Self.hoverHitRect(for: state.geometry, isExpanded: state.isExpanded)
@@ -336,15 +241,11 @@ public final class NotchBehavior {
     public func acquirePin() -> NotchSurfacePin {
         let pinID = UUID()
         activePins.insert(pinID)
-        updateState { next in
-            next.activePinCount = activePins.count
-        }
+        updateState { next in next.activePinCount = activePins.count }
         return NotchSurfacePin { [weak self] in
             guard let self else { return }
             activePins.remove(pinID)
-            updateState { next in
-                next.activePinCount = activePins.count
-            }
+            updateState { next in next.activePinCount = activePins.count }
         }
     }
 
@@ -355,12 +256,7 @@ public final class NotchBehavior {
 
     private func resolvedTargetScreen() -> NSScreen? {
         let screens = NSScreen.screens
-        return PanelPlacementResolver.matchedScreen(
-            uuid: state.geometry.displayUUID,
-            displayID: nil,
-            in: screens,
-            fallback: screens.first,
-        )
+        return PanelPlacementResolver.matchedScreen(uuid: state.geometry.displayUUID, displayID: nil, in: screens, fallback: screens.first)
     }
 
     private func updateState(_ mutate: (inout NotchBehaviorState) -> Void) {
@@ -380,15 +276,8 @@ public struct NotchFadeMask: View {
 
     public var body: some View {
         LinearGradient(
-            stops: [
-                .init(color: .black, location: 0),
-                .init(color: .black, location: 0.72),
-                .init(color: .black.opacity(0.65), location: 0.90),
-                .init(color: .clear, location: 1),
-            ],
-            startPoint: .top,
-            endPoint: .bottom,
-        )
+            stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.72), .init(color: .black.opacity(0.65), location: 0.90), .init(color: .clear, location: 1)], startPoint: .top,
+            endPoint: .bottom)
     }
 }
 
@@ -404,36 +293,16 @@ public struct NotchExteriorShadowModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        content.background {
-            if radius > 0 {
-                shape
-                    .fill(color)
-                    .shadow(color: color, radius: radius, y: 4)
-                    .overlay {
-                        shape.blendMode(.destinationOut)
-                    }
-                    .compositingGroup()
-                    .allowsHitTesting(false)
-            }
-        }
+        content.background { if radius > 0 { shape.fill(color).shadow(color: color, radius: radius, y: 4).overlay { shape.blendMode(.destinationOut) }.compositingGroup().allowsHitTesting(false) } }
     }
 }
 
 extension View {
-    public func notchSlot(_ slot: NotchCompanionSlot) -> some View {
-        layoutValue(key: NotchSlotKey.self, value: slot)
-    }
+    public func notchSlot(_ slot: NotchCompanionSlot) -> some View { layoutValue(key: NotchSlotKey.self, value: slot) }
 
-    public func notchFadeMask() -> some View {
-        mask(NotchFadeMask())
-    }
+    public func notchFadeMask() -> some View { mask(NotchFadeMask()) }
 
-    public func notchExteriorShadow(
-        shape: NotchIslandShape,
-        radius: CGFloat = 14,
-        color: Color = .black.opacity(0.45),
-        isVisible: Bool = true,
-    ) -> some View {
+    public func notchExteriorShadow(shape: NotchIslandShape, radius: CGFloat = 14, color: Color = .black.opacity(0.45), isVisible: Bool = true) -> some View {
         modifier(NotchExteriorShadowModifier(shape: shape, radius: radius, isVisible: isVisible, color: color))
     }
 }

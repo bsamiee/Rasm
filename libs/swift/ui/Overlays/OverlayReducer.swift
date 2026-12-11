@@ -37,30 +37,12 @@ public enum OverlayEvent: Equatable, Sendable {
 
     var timestamp: OverlayInstant? {
         switch self {
-            case .submit(_, let now),
-                .install(_, _, let now),
-                .didPresent(_, _, let now),
-                .didRemove(_, _, let now),
-                .requestDismiss(_, _, _, let now),
-                .requestDismissUnlessBeingReplaced(_, let now),
-                .dismissAll(_, let now),
-                .escapePressed(_, let now),
-                .closeVetoResolved(_, _, _, let now),
-                .hoverChanged(_, _, _, let now),
-                .readingHeldChanged(_, _, let now),
-                .wakeupFired(let now),
-                .attach(_, _, _, let now),
-                .setActive(_, _, _, let now),
-                .detach(_, let now),
-                .setSuspended(_, let now),
-                .setRenderActivity(_, let now),
-                .acquireLease(_, _, _, let now),
-                .releaseLease(_, let now),
-                .invalidate(let now),
-                .ownerReleased(let now):
-                now
-            case .disarmEscape:
-                nil
+        case .submit(_, let now), .install(_, _, let now), .didPresent(_, _, let now), .didRemove(_, _, let now), .requestDismiss(_, _, _, let now), .requestDismissUnlessBeingReplaced(_, let now),
+            .dismissAll(_, let now), .escapePressed(_, let now), .closeVetoResolved(_, _, _, let now), .hoverChanged(_, _, _, let now), .readingHeldChanged(_, _, let now), .wakeupFired(let now),
+            .attach(_, _, _, let now), .setActive(_, _, _, let now), .detach(_, let now), .setSuspended(_, let now), .setRenderActivity(_, let now), .acquireLease(_, _, _, let now),
+            .releaseLease(_, let now), .invalidate(let now), .ownerReleased(let now):
+            now
+        case .disarmEscape: nil
         }
     }
 }
@@ -104,26 +86,9 @@ public struct OverlayRequestState: Equatable, Sendable {
     public var replacement: OverlayReplacementMode?
 
     public init(
-        id: UUID,
-        lane: OverlayLane,
-        band: OverlayBand,
-        backend: OverlayBackend,
-        placement: OverlayPlacement,
-        priority: Int,
-        queue: OverlayQueue,
-        interaction: OverlayInteraction,
-        position: UInt64 = 0,
-        eligibleAt: OverlayInstant = OverlayInstant(),
-        delay: Duration = .zero,
-        debounceKey: String? = nil,
-        debounce: Duration = .zero,
-        refillDelay: Duration = .zero,
-        timeout: Duration? = nil,
-        allowsInteractiveDismissal: Bool = true,
-        requiresTwoStageEscape: Bool = false,
-        hasCloseVeto: Bool = false,
-        announcement: AttributedString? = nil,
-        replacement: OverlayReplacementMode? = nil,
+        id: UUID, lane: OverlayLane, band: OverlayBand, backend: OverlayBackend, placement: OverlayPlacement, priority: Int, queue: OverlayQueue, interaction: OverlayInteraction, position: UInt64 = 0,
+        eligibleAt: OverlayInstant = OverlayInstant(), delay: Duration = .zero, debounceKey: String? = nil, debounce: Duration = .zero, refillDelay: Duration = .zero, timeout: Duration? = nil,
+        allowsInteractiveDismissal: Bool = true, requiresTwoStageEscape: Bool = false, hasCloseVeto: Bool = false, announcement: AttributedString? = nil, replacement: OverlayReplacementMode? = nil
     ) {
         self.id = id
         self.lane = lane
@@ -149,9 +114,9 @@ public struct OverlayRequestState: Equatable, Sendable {
 
     public func isOrderedBefore(_ other: Self, order: OverlayDisplayOrder) -> Bool {
         switch order {
-            case .fifo: position < other.position
-            case .lifo: position > other.position
-            case .priority: priority == other.priority ? position < other.position : priority > other.priority
+        case .fifo: position < other.position
+        case .lifo: position > other.position
+        case .priority: priority == other.priority ? position < other.position : priority > other.priority
         }
     }
 }
@@ -194,26 +159,14 @@ public struct OverlayLaneState: Equatable, Sendable {
 
     public init() {}
 
-    public func activeQueuePolicy(fallback: OverlayQueue) -> OverlayQueue {
-        slots.values.joined().first?.request.queue
-            ?? waiting.values.first?.queue
-            ?? fallback
-    }
+    public func activeQueuePolicy(fallback: OverlayQueue) -> OverlayQueue { slots.values.joined().first?.request.queue ?? waiting.values.first?.queue ?? fallback }
 
-    public func occupiedSlotCount(policy: OverlayQueue) -> Int {
-        policy.waitsForDepartureFinish
-            ? slots.count
-            : slots.values.count { entries in entries.contains(where: \.phase.isLive) }
-    }
+    public func occupiedSlotCount(policy: OverlayQueue) -> Int { policy.waitsForDepartureFinish ? slots.count : slots.values.count { entries in entries.contains(where: \.phase.isLive) } }
 
-    public var isEmpty: Bool {
-        slots.isEmpty && waiting.isEmpty && refillUntil == nil
-    }
+    public var isEmpty: Bool { slots.isEmpty && waiting.isEmpty && refillUntil == nil }
 
     fileprivate func slotLocation(for id: UUID) -> (slotID: UUID, index: Int)? {
-        slots.lazy.compactMap { slotID, entries -> (slotID: UUID, index: Int)? in
-            entries.firstIndex { entry in entry.id == id }.map { index in (slotID, index) }
-        }.first
+        slots.lazy.compactMap { slotID, entries -> (slotID: UUID, index: Int)? in entries.firstIndex { entry in entry.id == id }.map { index in (slotID, index) } }.first
     }
 }
 
@@ -279,158 +232,70 @@ public struct OverlayReducerState: Equatable, Sendable {
         self.defaultRefillDelay = max(.zero, defaultRefillDelay)
     }
 
-    public var isPresentationActive: Bool {
-        activationID != nil
-    }
+    public var isPresentationActive: Bool { activationID != nil }
 
-    public var acceptsInput: Bool {
-        isPresentationActive && !clickThrough
-    }
+    public var acceptsInput: Bool { isPresentationActive && !clickThrough }
 
-    public var isEffectivelyActive: Bool {
-        isPresentationActive && !isSuspended && !renderActivity.isPaused
-    }
+    public var isEffectivelyActive: Bool { isPresentationActive && !isSuspended && !renderActivity.isPaused }
 
     public var currentModal: OverlaySlotEntry? {
-        orderedEntries
-            .reversed()
-            .first { entry in
-                entry.request.backend == .inWindow
-                    && entry.isInstalled
-                    && entry.phase.isLive
-                    && entry.request.interaction.isModal
-            }
+        orderedEntries.reversed().first { entry in entry.request.backend == .inWindow && entry.isInstalled && entry.phase.isLive && entry.request.interaction.isModal }
     }
 
     public var currentBackdropOwner: OverlaySlotEntry? {
-        currentModal
-            ?? orderedEntries
-            .reversed()
-            .first { entry in
-                entry.request.backend == .inWindow
-                    && entry.isInstalled
-                    && entry.request.interaction.isModal
-            }
+        currentModal ?? orderedEntries.reversed().first { entry in entry.request.backend == .inWindow && entry.isInstalled && entry.request.interaction.isModal }
     }
 
-    public var topInteractiveEntry: OverlaySlotEntry? {
-        currentModal
-            ?? orderedEntries
-            .reversed()
-            .first { entry in
-                entry.phase.isLive
-                    && entry.isInstalled
-                    && entry.request.interaction.acceptsInput
-            }
-    }
+    public var topInteractiveEntry: OverlaySlotEntry? { currentModal ?? orderedEntries.reversed().first { entry in entry.phase.isLive && entry.isInstalled && entry.request.interaction.acceptsInput } }
 
     public var orderedEntries: [OverlaySlotEntry] {
-        lanes.values
-            .flatMap { lane in lane.slots.values.joined() }
-            .sorted { lhs, rhs in
-                (lhs.request.band, lhs.request.position) < (rhs.request.band, rhs.request.position)
-            }
+        lanes.values.flatMap { lane in lane.slots.values.joined() }.sorted { lhs, rhs in (lhs.request.band, lhs.request.position) < (rhs.request.band, rhs.request.position) }
     }
 
     fileprivate var canvasProjection: CanvasProjection {
         CanvasProjection(
-            mountID: mountID,
-            activationID: activationID,
-            acceptsInput: acceptsInput,
-            renderActivity: renderActivity,
-            backdropOwnerID: currentBackdropOwner?.id,
-            backdropDisablesAnimations: backdropDisablesAnimations,
-            modalID: currentModal?.id,
-            topEntryID: topInteractiveEntry?.id,
-            inWindowIDs:
-                orderedEntries
-                .filter { entry in entry.request.backend == .inWindow }
-                .map(\.id),
-        )
+            mountID: mountID, activationID: activationID, acceptsInput: acceptsInput, renderActivity: renderActivity, backdropOwnerID: currentBackdropOwner?.id,
+            backdropDisablesAnimations: backdropDisablesAnimations, modalID: currentModal?.id, topEntryID: topInteractiveEntry?.id,
+            inWindowIDs: orderedEntries.filter { entry in entry.request.backend == .inWindow }.map(\.id))
     }
 
-    public func highestLeasePriority(in lane: OverlayLane) -> Int? {
-        leases.values
-            .lazy
-            .filter { lease in lease.lane == lane }
-            .map(\.priority)
-            .max()
-    }
+    public func highestLeasePriority(in lane: OverlayLane) -> Int? { leases.values.lazy.filter { lease in lease.lane == lane }.map(\.priority).max() }
 
     public func laneSnapshot(for lane: OverlayLane) -> OverlaySnapshot.LaneSnapshot {
         let state = lanes[lane] ?? OverlayLaneState()
         let active = state.slots.values.joined().map { entry in
             OverlaySnapshot.EntrySnapshot(
-                id: entry.id,
-                lane: lane,
-                band: entry.request.band,
-                phase: entry.phase,
-                priority: entry.request.priority,
-                isEscapeArmed: entry.isEscapeArmed,
-                isHovered: entry.isHovered,
-                isReadingHeld: entry.isReadingHeld,
-                remainingTimeout: entry.remainingTimeout,
-            )
+                id: entry.id, lane: lane, band: entry.request.band, phase: entry.phase, priority: entry.request.priority, isEscapeArmed: entry.isEscapeArmed, isHovered: entry.isHovered,
+                isReadingHeld: entry.isReadingHeld, remainingTimeout: entry.remainingTimeout)
         }
-        return OverlaySnapshot.LaneSnapshot(
-            active: active,
-            queued: Array(state.waiting.keys),
-            leases: leases.values.filter { lease in lease.lane == lane },
-        )
+        return OverlaySnapshot.LaneSnapshot(active: active, queued: Array(state.waiting.keys), leases: leases.values.filter { lease in lease.lane == lane })
     }
 
     public func snapshot() -> OverlaySnapshot {
         let activeLanes = Set(lanes.keys).union(leases.values.map(\.lane))
-        let mapped = Dictionary(
-            uniqueKeysWithValues: activeLanes.map { lane in
-                (lane, laneSnapshot(for: lane))
-            }
-        )
+        let mapped = Dictionary(uniqueKeysWithValues: activeLanes.map { lane in (lane, laneSnapshot(for: lane)) })
         return OverlaySnapshot(
-            mountID: mountID,
-            activationID: activationID,
-            isWindowActive: acceptsInput,
-            clickThrough: clickThrough,
-            isSuspended: isSuspended,
-            renderActivity: renderActivity,
-            isInvalidated: isInvalidated,
-            lanes: mapped,
-        )
+            mountID: mountID, activationID: activationID, isWindowActive: acceptsInput, clickThrough: clickThrough, isSuspended: isSuspended, renderActivity: renderActivity,
+            isInvalidated: isInvalidated, lanes: mapped)
     }
 
-    public func entry(id: UUID) -> OverlaySlotEntry? {
-        slotLocation(for: id).flatMap { location in
-            lanes[location.lane]?.slots[location.slotID]?[location.index]
-        }
-    }
+    public func entry(id: UUID) -> OverlaySlotEntry? { slotLocation(for: id).flatMap { location in lanes[location.lane]?.slots[location.slotID]?[location.index] } }
 
-    public func waitingRequest(id: UUID) -> OverlayRequestState? {
-        laneContainingWaiting(id).flatMap { lane in lanes[lane]?.waiting[id] }
-    }
+    public func waitingRequest(id: UUID) -> OverlayRequestState? { laneContainingWaiting(id).flatMap { lane in lanes[lane]?.waiting[id] } }
 
     fileprivate mutating func allocateActivationID() -> UInt64 {
         nextActivation &+= 1
         return nextActivation
     }
 
-    fileprivate func laneContainingWaiting(_ id: UUID) -> OverlayLane? {
-        lanes.first { pair in pair.value.waiting[id] != nil }?.key
-    }
+    fileprivate func laneContainingWaiting(_ id: UUID) -> OverlayLane? { lanes.first { pair in pair.value.waiting[id] != nil }?.key }
 
     fileprivate func slotLocation(for id: UUID) -> (lane: OverlayLane, slotID: UUID, index: Int)? {
-        lanes.lazy.compactMap { lane, laneState -> (lane: OverlayLane, slotID: UUID, index: Int)? in
-            laneState.slotLocation(for: id).map { match in (lane, match.slotID, match.index) }
-        }.first
+        lanes.lazy.compactMap { lane, laneState -> (lane: OverlayLane, slotID: UUID, index: Int)? in laneState.slotLocation(for: id).map { match in (lane, match.slotID, match.index) } }.first
     }
 
-    @discardableResult
-    fileprivate mutating func modifyEntry(
-        id: UUID,
-        _ mutate: (OverlayLane, UUID, Int, [OverlaySlotEntry], inout OverlaySlotEntry) -> Bool,
-    ) -> OverlayLane? {
-        guard let location = slotLocation(for: id),
-            let slotEntries = lanes[location.lane]?.slots[location.slotID]
-        else { return nil }
+    @discardableResult fileprivate mutating func modifyEntry(id: UUID, _ mutate: (OverlayLane, UUID, Int, [OverlaySlotEntry], inout OverlaySlotEntry) -> Bool) -> OverlayLane? {
+        guard let location = slotLocation(for: id), let slotEntries = lanes[location.lane]?.slots[location.slotID] else { return nil }
         var entry = slotEntries[location.index]
         guard mutate(location.lane, location.slotID, location.index, slotEntries, &entry) else { return nil }
         lanes[location.lane]?.slots[location.slotID]?[location.index] = entry
@@ -442,9 +307,7 @@ public struct OverlayReducerState: Equatable, Sendable {
             guard var laneState = lanes[lane] else { continue }
             for slotID in Array(laneState.slots.keys) {
                 guard var entries = laneState.slots[slotID] else { continue }
-                for index in entries.indices {
-                    mutate(lane, &entries[index])
-                }
+                for index in entries.indices { mutate(lane, &entries[index]) }
                 laneState.slots[slotID] = entries
             }
             lanes[lane] = laneState
@@ -462,14 +325,10 @@ public enum OverlayReducer: Sendable {
         var reduction = Reduction(state: state)
         reduction.apply(event)
         let afterProjection = reduction.state.canvasProjection
-        if let previous = beforeProjection.topEntryID,
-            afterProjection.topEntryID != previous || (beforeProjection.acceptsInput && !afterProjection.acceptsInput)
-        {
+        if let previous = beforeProjection.topEntryID, afterProjection.topEntryID != previous || (beforeProjection.acceptsInput && !afterProjection.acceptsInput) {
             reduction.setEscapeArmed(id: previous, isArmed: false)
         }
-        if afterProjection != beforeProjection {
-            reduction.emitCanvas()
-        }
+        if afterProjection != beforeProjection { reduction.emitCanvas() }
         if let now = event.timestamp {
             let deadline = reduction.nextWakeupDeadline(now: now)
             if reduction.state.lastScheduledWakeup != deadline {
@@ -489,11 +348,7 @@ public enum OverlayReducer: Sendable {
         var touchedLanes: Set<OverlayLane> = []
         var canvasDirty = false
 
-        mutating func markLane(_ lane: OverlayLane) {
-            if touchedLanes.insert(lane).inserted {
-                effects.append(.publishLane(lane))
-            }
-        }
+        mutating func markLane(_ lane: OverlayLane) { if touchedLanes.insert(lane).inserted { effects.append(.publishLane(lane)) } }
 
         mutating func emitCanvas() {
             guard !canvasDirty else { return }
@@ -503,61 +358,44 @@ public enum OverlayReducer: Sendable {
 
         mutating func apply(_ event: OverlayEvent) {
             switch event {
-                case .submit(let request, let now):
-                    submit(request, now: now)
-                case .install(let id, let mountID, let now):
-                    install(id: id, mountID: mountID, now: now)
-                case .didPresent(let id, let mountID, let now):
-                    didPresent(id: id, mountID: mountID, now: now)
-                case .didRemove(let id, let mountID, let now):
-                    didRemove(id: id, mountID: mountID, now: now)
-                case .requestDismiss(let id, let reason, let disablesAnimations, let now):
-                    requestDismiss(id: id, reason: reason, disablesAnimations: disablesAnimations, now: now)
-                case .requestDismissUnlessBeingReplaced(let id, let now):
-                    dismissUnlessBeingReplaced(id: id, now: now)
-                case .dismissAll(let lane, let now):
-                    dismissAll(lane: lane, now: now)
-                case .escapePressed(let mountID, let now):
-                    escapePressed(mountID: mountID, now: now)
-                case .disarmEscape(let id):
-                    setEscapeArmed(id: id, isArmed: false)
-                case .closeVetoResolved(let id, let reason, let decision, let now):
-                    closeVetoResolved(id: id, reason: reason, decision: decision, now: now)
-                case .hoverChanged(let id, let isHovered, let mountID, let now):
-                    hoverChanged(id: id, isHovered: isHovered, mountID: mountID, now: now)
-                case .readingHeldChanged(let id, let isHeld, let now):
-                    readingHeldChanged(id: id, isHeld: isHeld, now: now)
-                case .wakeupFired(let now):
-                    handleWakeup(now: now)
-                case .attach(let mountID, let isActive, let clickThrough, let now):
-                    attach(mountID: mountID, isActive: isActive, clickThrough: clickThrough, now: now)
-                case .setActive(let isActive, let clickThrough, let mountID, let now):
-                    setActive(isActive: isActive, clickThrough: clickThrough, mountID: mountID, now: now)
-                case .detach(let mountID, let now):
-                    detach(mountID: mountID, now: now)
-                case .setSuspended(let suspended, let now):
-                    guard state.isSuspended != suspended else { return }
-                    state.isSuspended = suspended
-                    refreshAllLanes(now: now)
-                case .setRenderActivity(let activity, let now):
-                    guard state.renderActivity != activity else { return }
-                    state.renderActivity = activity
-                    refreshAllLanes(now: now)
-                case .acquireLease(let id, let lane, let priority, let now):
-                    guard !state.isInvalidated else { return }
-                    state.leases[id] = OverlayLeaseRecord(id: id, lane: lane, priority: priority)
-                    preemptLowerPriorityForLease(lane: lane, priority: priority, now: now)
-                    markLane(lane)
-                case .releaseLease(let id, let now):
-                    guard let lease = state.leases.removeValue(forKey: id) else { return }
-                    promoteLane(lease.lane, now: now)
-                    markLane(lease.lane)
-                case .invalidate(let now):
-                    guard !state.isInvalidated else { return }
-                    state.isInvalidated = true
-                    retireAll(reason: .invalidated, now: now)
-                case .ownerReleased(let now):
-                    retireAll(reason: .ownerReleased, now: now)
+            case .submit(let request, let now): submit(request, now: now)
+            case .install(let id, let mountID, let now): install(id: id, mountID: mountID, now: now)
+            case .didPresent(let id, let mountID, let now): didPresent(id: id, mountID: mountID, now: now)
+            case .didRemove(let id, let mountID, let now): didRemove(id: id, mountID: mountID, now: now)
+            case .requestDismiss(let id, let reason, let disablesAnimations, let now): requestDismiss(id: id, reason: reason, disablesAnimations: disablesAnimations, now: now)
+            case .requestDismissUnlessBeingReplaced(let id, let now): dismissUnlessBeingReplaced(id: id, now: now)
+            case .dismissAll(let lane, let now): dismissAll(lane: lane, now: now)
+            case .escapePressed(let mountID, let now): escapePressed(mountID: mountID, now: now)
+            case .disarmEscape(let id): setEscapeArmed(id: id, isArmed: false)
+            case .closeVetoResolved(let id, let reason, let decision, let now): closeVetoResolved(id: id, reason: reason, decision: decision, now: now)
+            case .hoverChanged(let id, let isHovered, let mountID, let now): hoverChanged(id: id, isHovered: isHovered, mountID: mountID, now: now)
+            case .readingHeldChanged(let id, let isHeld, let now): readingHeldChanged(id: id, isHeld: isHeld, now: now)
+            case .wakeupFired(let now): handleWakeup(now: now)
+            case .attach(let mountID, let isActive, let clickThrough, let now): attach(mountID: mountID, isActive: isActive, clickThrough: clickThrough, now: now)
+            case .setActive(let isActive, let clickThrough, let mountID, let now): setActive(isActive: isActive, clickThrough: clickThrough, mountID: mountID, now: now)
+            case .detach(let mountID, let now): detach(mountID: mountID, now: now)
+            case .setSuspended(let suspended, let now):
+                guard state.isSuspended != suspended else { return }
+                state.isSuspended = suspended
+                refreshAllLanes(now: now)
+            case .setRenderActivity(let activity, let now):
+                guard state.renderActivity != activity else { return }
+                state.renderActivity = activity
+                refreshAllLanes(now: now)
+            case .acquireLease(let id, let lane, let priority, let now):
+                guard !state.isInvalidated else { return }
+                state.leases[id] = OverlayLeaseRecord(id: id, lane: lane, priority: priority)
+                preemptLowerPriorityForLease(lane: lane, priority: priority, now: now)
+                markLane(lane)
+            case .releaseLease(let id, let now):
+                guard let lease = state.leases.removeValue(forKey: id) else { return }
+                promoteLane(lease.lane, now: now)
+                markLane(lease.lane)
+            case .invalidate(let now):
+                guard !state.isInvalidated else { return }
+                state.isInvalidated = true
+                retireAll(reason: .invalidated, now: now)
+            case .ownerReleased(let now): retireAll(reason: .ownerReleased, now: now)
             }
         }
 
@@ -576,38 +414,26 @@ public enum OverlayReducer: Sendable {
             let lane = submitted.lane
             var laneState = state.lanes[lane] ?? OverlayLaneState()
             let applicable: OverlayReplacementMode? = submitted.replacement.flatMap { mode in canReplace(mode.targetID) ? mode : nil }
-            let supersededReplacement: OverlayRequestState? =
-                applicable
-                .flatMap { mode in laneState.replacements[mode.targetID] }
-                .flatMap { waitingID in laneState.waiting[waitingID] }
-            let debouncedTarget =
-                submitted.debounce > .zero
-                ? laneState.waiting.values.first { candidate in
-                    candidate.debounce > .zero && candidate.debounceKey == submitted.debounceKey
-                }
-                : nil
+            let supersededReplacement: OverlayRequestState? = applicable.flatMap { mode in laneState.replacements[mode.targetID] }.flatMap { waitingID in laneState.waiting[waitingID] }
+            let debouncedTarget = submitted.debounce > .zero ? laneState.waiting.values.first { candidate in candidate.debounce > .zero && candidate.debounceKey == submitted.debounceKey } : nil
             let superseded = supersededReplacement ?? debouncedTarget
-            let pendingReplacement = applicable.map { mode in
-                supersededReplacement?.replacement.map { prior in mode.retargeted(to: prior.targetID) } ?? mode
-            }
+            let pendingReplacement = applicable.map { mode in supersededReplacement?.replacement.map { prior in mode.retargeted(to: prior.targetID) } ?? mode }
 
             var request = submitted
             request.replacement = pendingReplacement
             switch superseded {
-                case let prior?:
-                    request.position = prior.position
-                    request.eligibleAt = submitted.debounce > .zero ? now.advanced(by: submitted.debounce) : prior.eligibleAt
-                    _ = dequeue(prior.id, from: &laneState, finishing: .replaced)
-                case nil:
-                    request.position = state.nextPosition
-                    state.nextPosition &+= 1
-                    request.eligibleAt = now.advanced(by: request.debounce > .zero ? request.debounce : request.delay)
+            case let prior?:
+                request.position = prior.position
+                request.eligibleAt = submitted.debounce > .zero ? now.advanced(by: submitted.debounce) : prior.eligibleAt
+                _ = dequeue(prior.id, from: &laneState, finishing: .replaced)
+            case nil:
+                request.position = state.nextPosition
+                state.nextPosition &+= 1
+                request.eligibleAt = now.advanced(by: request.debounce > .zero ? request.debounce : request.delay)
             }
 
             laneState.waiting[request.id] = request
-            if let replacementTarget = pendingReplacement?.targetID {
-                laneState.replacements[replacementTarget] = request.id
-            }
+            if let replacementTarget = pendingReplacement?.targetID { laneState.replacements[replacementTarget] = request.id }
             state.lanes[lane] = laneState
             markLane(lane)
             promoteLane(lane, now: now)
@@ -626,18 +452,8 @@ public enum OverlayReducer: Sendable {
                 return true
             }
             guard let lane else { return }
-            if state.currentBackdropOwner?.id != previousBackdrop {
-                state.backdropDisablesAnimations = false
-            }
-            if let predecessorID {
-                beginDeparture(
-                    id: predecessorID,
-                    lane: lane,
-                    reason: .replaced,
-                    disablesAnimations: false,
-                    now: now,
-                )
-            }
+            if state.currentBackdropOwner?.id != previousBackdrop { state.backdropDisablesAnimations = false }
+            if let predecessorID { beginDeparture(id: predecessorID, lane: lane, reason: .replaced, disablesAnimations: false, now: now) }
             updateReadings(now: now)
             markLane(lane)
         }
@@ -656,21 +472,14 @@ public enum OverlayReducer: Sendable {
         }
 
         private mutating func didRemove(id: UUID, mountID: UUID, now: OverlayInstant) {
-            guard state.mountID == mountID,
-                let location = state.slotLocation(for: id),
-                let entries = state.lanes[location.lane]?.slots[location.slotID],
+            guard state.mountID == mountID, let location = state.slotLocation(for: id), let entries = state.lanes[location.lane]?.slots[location.slotID],
                 let reason = entries[location.index].phase[case: \.dismissing]
             else { return }
             removeEntry(id: id, lane: location.lane, reason: reason, now: now)
             promoteLane(location.lane, now: now)
         }
 
-        private mutating func requestDismiss(
-            id: UUID,
-            reason: OverlayCloseReason,
-            disablesAnimations: Bool,
-            now: OverlayInstant,
-        ) {
+        private mutating func requestDismiss(id: UUID, reason: OverlayCloseReason, disablesAnimations: Bool, now: OverlayInstant) {
             if let lane = state.laneContainingWaiting(id), var laneState = state.lanes[lane] {
                 _ = dequeue(id, from: &laneState, finishing: reason.endReason)
                 state.lanes[lane] = laneState.isEmpty ? nil : laneState
@@ -679,9 +488,7 @@ public enum OverlayReducer: Sendable {
                 return
             }
 
-            guard let location = state.slotLocation(for: id),
-                let entry = state.lanes[location.lane]?.slots[location.slotID]?[location.index],
-                entry.phase.isLive,
+            guard let location = state.slotLocation(for: id), let entry = state.lanes[location.lane]?.slots[location.slotID]?[location.index], entry.phase.isLive,
                 !reason.isInteractive || entry.request.allowsInteractiveDismissal
             else { return }
 
@@ -702,10 +509,7 @@ public enum OverlayReducer: Sendable {
         }
 
         private mutating func dismissUnlessBeingReplaced(id: UUID, now: OverlayInstant) {
-            guard let location = state.slotLocation(for: id),
-                let laneState = state.lanes[location.lane],
-                laneState.replacements[id] == nil
-            else { return }
+            guard let location = state.slotLocation(for: id), let laneState = state.lanes[location.lane], laneState.replacements[id] == nil else { return }
             requestDismiss(id: id, reason: .programmatic, disablesAnimations: false, now: now)
         }
 
@@ -713,25 +517,17 @@ public enum OverlayReducer: Sendable {
             let targets = targetLane.map { single in [single] } ?? Array(state.lanes.keys)
             for lane in targets {
                 guard var laneState = state.lanes[lane] else { continue }
-                for id in Array(laneState.waiting.keys) {
-                    _ = dequeue(id, from: &laneState, finishing: .dismissed)
-                }
+                for id in Array(laneState.waiting.keys) { _ = dequeue(id, from: &laneState, finishing: .dismissed) }
                 state.lanes[lane] = laneState.isEmpty ? nil : laneState
                 let liveIDs = laneState.slots.values.joined().filter(\.phase.isLive).map(\.id)
-                for id in liveIDs {
-                    beginDeparture(id: id, lane: lane, reason: .dismissed, disablesAnimations: false, now: now)
-                }
+                for id in liveIDs { beginDeparture(id: id, lane: lane, reason: .dismissed, disablesAnimations: false, now: now) }
                 promoteLane(lane, now: now)
                 markLane(lane)
             }
         }
 
         private mutating func escapePressed(mountID: UUID, now: OverlayInstant) {
-            guard state.mountID == mountID,
-                state.acceptsInput,
-                let top = state.topInteractiveEntry,
-                top.request.allowsInteractiveDismissal
-            else { return }
+            guard state.mountID == mountID, state.acceptsInput, let top = state.topInteractiveEntry, top.request.allowsInteractiveDismissal else { return }
 
             if top.request.requiresTwoStageEscape, !top.isEscapeArmed {
                 setEscapeArmed(id: top.id, isArmed: true)
@@ -743,40 +539,27 @@ public enum OverlayReducer: Sendable {
         }
 
         mutating func setEscapeArmed(id: UUID, isArmed: Bool) {
-            guard let location = state.slotLocation(for: id),
-                let entry = state.lanes[location.lane]?.slots[location.slotID]?[location.index],
-                entry.isEscapeArmed != isArmed
-            else { return }
+            guard let location = state.slotLocation(for: id), let entry = state.lanes[location.lane]?.slots[location.slotID]?[location.index], entry.isEscapeArmed != isArmed else { return }
             state.lanes[location.lane]?.slots[location.slotID]?[location.index].isEscapeArmed = isArmed
             effects.append(.publishEscapeArmed(id: id, isArmed: isArmed))
             markLane(location.lane)
         }
 
-        private mutating func closeVetoResolved(
-            id: UUID,
-            reason: OverlayCloseReason,
-            decision: OverlayCloseDecision,
-            now: OverlayInstant,
-        ) {
-            guard let location = state.slotLocation(for: id),
-                let entry = state.lanes[location.lane]?.slots[location.slotID]?[location.index],
-                entry.phase == .awaitingCloseVeto(reason)
-            else { return }
+        private mutating func closeVetoResolved(id: UUID, reason: OverlayCloseReason, decision: OverlayCloseDecision, now: OverlayInstant) {
+            guard let location = state.slotLocation(for: id), let entry = state.lanes[location.lane]?.slots[location.slotID]?[location.index], entry.phase == .awaitingCloseVeto(reason) else { return }
 
             switch decision {
-                case .allow:
-                    beginDeparture(id: id, lane: location.lane, reason: reason.endReason, disablesAnimations: false, now: now)
-                    promoteLane(location.lane, now: now)
-                case .refuse:
-                    let restored: OverlayLifecyclePhase = entry.isInstalled ? .presented : .presenting
-                    state.lanes[location.lane]?.slots[location.slotID]?[location.index].phase = restored
-                    setEscapeArmed(id: id, isArmed: false)
-                    if entry.request.backend != .inWindow {
-                        effects.append(.presentBackend(id: id, backend: entry.request.backend, placement: entry.request.placement))
-                    }
-                    effects.append(.publishPhase(id: id, phase: restored))
-                    updateReadings(now: now)
-                    markLane(location.lane)
+            case .allow:
+                beginDeparture(id: id, lane: location.lane, reason: reason.endReason, disablesAnimations: false, now: now)
+                promoteLane(location.lane, now: now)
+            case .refuse:
+                let restored: OverlayLifecyclePhase = entry.isInstalled ? .presented : .presenting
+                state.lanes[location.lane]?.slots[location.slotID]?[location.index].phase = restored
+                setEscapeArmed(id: id, isArmed: false)
+                if entry.request.backend != .inWindow { effects.append(.presentBackend(id: id, backend: entry.request.backend, placement: entry.request.placement)) }
+                effects.append(.publishPhase(id: id, phase: restored))
+                updateReadings(now: now)
+                markLane(location.lane)
             }
         }
 
@@ -785,11 +568,7 @@ public enum OverlayReducer: Sendable {
             let acceptsInput = state.acceptsInput
             guard state.mountID == mountID else { return }
             let updatedLane = state.modifyEntry(id: id) { _, _, _, _, entry in
-                guard entry.isInstalled,
-                    entry.phase.isLive,
-                    entry.isHovered != isHovered,
-                    !isHovered || (acceptsInput && (modal == nil || modal?.id == id))
-                else { return false }
+                guard entry.isInstalled, entry.phase.isLive, entry.isHovered != isHovered, !isHovered || (acceptsInput && (modal == nil || modal?.id == id)) else { return false }
                 entry.isHovered = isHovered
                 return true
             }
@@ -798,10 +577,7 @@ public enum OverlayReducer: Sendable {
 
         private mutating func readingHeldChanged(id: UUID, isHeld: Bool, now: OverlayInstant) {
             let updatedLane = state.modifyEntry(id: id) { _, _, _, _, entry in
-                guard entry.phase.isLive,
-                    entry.request.timeout != nil,
-                    entry.isReadingHeld != isHeld
-                else { return false }
+                guard entry.phase.isLive, entry.request.timeout != nil, entry.isReadingHeld != isHeld else { return false }
                 entry.isReadingHeld = isHeld
                 return true
             }
@@ -815,14 +591,10 @@ public enum OverlayReducer: Sendable {
                     return (entry.id, lane)
                 }
             }
-            for (id, lane) in expired {
-                beginDeparture(id: id, lane: lane, reason: .timedOut, disablesAnimations: false, now: now)
-            }
+            for (id, lane) in expired { beginDeparture(id: id, lane: lane, reason: .timedOut, disablesAnimations: false, now: now) }
 
             for lane in Array(state.lanes.keys) {
-                if let refill = state.lanes[lane]?.refillUntil, refill <= now {
-                    state.lanes[lane]?.refillUntil = nil
-                }
+                if let refill = state.lanes[lane]?.refillUntil, refill <= now { state.lanes[lane]?.refillUntil = nil }
                 promoteLane(lane, now: now)
             }
             updateReadings(now: now)
@@ -840,17 +612,12 @@ public enum OverlayReducer: Sendable {
         }
 
         private mutating func setActive(isActive: Bool, clickThrough: Bool, mountID: UUID, now: OverlayInstant) {
-            guard !state.isInvalidated,
-                state.mountID == mountID,
-                state.isPresentationActive != isActive || state.clickThrough != clickThrough
-            else { return }
+            guard !state.isInvalidated, state.mountID == mountID, state.isPresentationActive != isActive || state.clickThrough != clickThrough else { return }
 
             state.clickThrough = clickThrough
             if state.isPresentationActive != isActive {
                 state.activationID = isActive ? state.allocateActivationID() : nil
-                if !isActive {
-                    completeDepartures(now: now)
-                }
+                if !isActive { completeDepartures(now: now) }
             }
             emitCanvas()
             refreshAllLanes(now: now)
@@ -861,9 +628,7 @@ public enum OverlayReducer: Sendable {
             state.mountID = nil
             state.activationID = nil
             state.forEachEntry { _, entry in
-                if entry.request.backend == .inWindow, entry.isInstalled {
-                    entry.installation = .detached
-                }
+                if entry.request.backend == .inWindow, entry.isInstalled { entry.installation = .detached }
                 entry.isHovered = false
             }
             completeDepartures(now: now)
@@ -882,25 +647,17 @@ public enum OverlayReducer: Sendable {
                 let hasCapacity = laneState.occupiedSlotCount(policy: policy) < policy.capacity && laneState.refillUntil == nil
                 let candidates: [OverlayRequestState] =
                     hasCapacity || (policy.preemptsLowerPriority && laneState.refillUntil == nil)
-                    ? Array(laneState.waiting.values)
-                    : laneState.replacements.values.compactMap { waitingID in laneState.waiting[waitingID] }
+                    ? Array(laneState.waiting.values) : laneState.replacements.values.compactMap { waitingID in laneState.waiting[waitingID] }
 
-                let next =
-                    candidates
-                    .filter { request in
-                        request.eligibleAt <= now && (leaseFloor.map { floor in request.priority >= floor } ?? true)
-                    }
-                    .min { lhs, rhs in lhs.isOrderedBefore(rhs, order: policy.displayOrder) }
+                let next = candidates.filter { request in request.eligibleAt <= now && (leaseFloor.map { floor in request.priority >= floor } ?? true) }.min { lhs, rhs in
+                    lhs.isOrderedBefore(rhs, order: policy.displayOrder)
+                }
 
                 guard let next else { break }
 
                 let isReplacement = next.replacement != nil
                 if !isReplacement, !hasCapacity {
-                    guard laneState.refillUntil == nil,
-                        policy.preemptsLowerPriority,
-                        let victim = lowestPriorityActiveEntry(in: laneState),
-                        next.priority > victim.request.priority
-                    else { break }
+                    guard laneState.refillUntil == nil, policy.preemptsLowerPriority, let victim = lowestPriorityActiveEntry(in: laneState), next.priority > victim.request.priority else { break }
                     state.lanes[lane] = laneState
                     beginDeparture(id: victim.id, lane: lane, reason: .replaced, disablesAnimations: false, now: now)
                     guard let updated = state.lanes[lane] else { return }
@@ -910,9 +667,9 @@ public enum OverlayReducer: Sendable {
 
                 let destination: (slotID: UUID, existing: [OverlaySlotEntry])? =
                     switch (next.replacement, hasCapacity) {
-                        case (let replacement?, _): reservedSlot(for: replacement.targetID, in: laneState)
-                        case (nil, true): (next.id, [])
-                        case (nil, false): nil
+                    case (let replacement?, _): reservedSlot(for: replacement.targetID, in: laneState)
+                    case (nil, true): (next.id, [])
+                    case (nil, false): nil
                     }
 
                 guard let (slotID, existing) = destination else {
@@ -926,10 +683,7 @@ public enum OverlayReducer: Sendable {
                 let initialPhase: OverlayLifecyclePhase = next.backend == .inWindow ? .presenting : .presented
                 let entry = OverlaySlotEntry(request: next, phase: initialPhase)
                 laneState.slots[slotID] = existing + [entry]
-                if existing.isEmpty,
-                    next.refillDelay > .zero || state.defaultRefillDelay > .zero,
-                    laneState.waiting.count > laneState.replacements.count
-                {
+                if existing.isEmpty, next.refillDelay > .zero || state.defaultRefillDelay > .zero, laneState.waiting.count > laneState.replacements.count {
                     laneState.refillUntil = now.advanced(by: max(next.refillDelay, state.defaultRefillDelay))
                 }
                 state.lanes[lane] = laneState
@@ -937,13 +691,7 @@ public enum OverlayReducer: Sendable {
                 effects.append(.publishPhase(id: entry.id, phase: .presenting))
                 markLane(lane)
                 if let predecessor = existing.last, entry.request.backend != .inWindow || predecessor.installation == .pending {
-                    beginDeparture(
-                        id: predecessor.id,
-                        lane: lane,
-                        reason: .replaced,
-                        disablesAnimations: false,
-                        now: now,
-                    )
+                    beginDeparture(id: predecessor.id, lane: lane, reason: .replaced, disablesAnimations: false, now: now)
                 }
                 if entry.request.backend != .inWindow {
                     effects.append(.presentBackend(id: entry.id, backend: entry.request.backend, placement: entry.request.placement))
@@ -958,42 +706,26 @@ public enum OverlayReducer: Sendable {
 
         private mutating func preemptLowerPriorityForLease(lane: OverlayLane, priority: Int, now: OverlayInstant) {
             guard let laneState = state.lanes[lane] else { return }
-            let victims = laneState.slots.values.joined().filter { entry in
-                entry.phase.isLive && entry.request.priority < priority
-            }
-            for victim in victims {
-                beginDeparture(id: victim.id, lane: lane, reason: .replaced, disablesAnimations: false, now: now)
-            }
+            let victims = laneState.slots.values.joined().filter { entry in entry.phase.isLive && entry.request.priority < priority }
+            for victim in victims { beginDeparture(id: victim.id, lane: lane, reason: .replaced, disablesAnimations: false, now: now) }
         }
 
         // --- [DEPARTURE]
 
-        private mutating func beginDeparture(
-            id: UUID,
-            lane: OverlayLane,
-            reason: OverlayEndReason,
-            disablesAnimations: Bool,
-            now: OverlayInstant,
-        ) {
-            guard var laneState = state.lanes[lane],
-                let match = laneState.slotLocation(for: id),
-                var entries = laneState.slots[match.slotID]
-            else { return }
+        private mutating func beginDeparture(id: UUID, lane: OverlayLane, reason: OverlayEndReason, disablesAnimations: Bool, now: OverlayInstant) {
+            guard var laneState = state.lanes[lane], let match = laneState.slotLocation(for: id), var entries = laneState.slots[match.slotID] else { return }
 
             var entry = entries[match.index]
             guard entry.phase.isLive else { return }
 
             if let successorID = laneState.replacements[id], let replacement = laneState.waiting[successorID]?.replacement {
                 switch replacement {
-                    case .preferred:
-                        let predecessorID = entries.prefix(match.index).last { candidate in candidate.phase.isLive }?.id
-                        laneState.waiting[successorID]?.replacement = predecessorID.map { replacement.retargeted(to: $0) }
-                        laneState.replacements[id] = nil
-                        if let predecessorID {
-                            laneState.replacements[predecessorID] = successorID
-                        }
-                    case .required:
-                        _ = dequeue(successorID, from: &laneState, finishing: .replacementUnavailable)
+                case .preferred:
+                    let predecessorID = entries.prefix(match.index).last { candidate in candidate.phase.isLive }?.id
+                    laneState.waiting[successorID]?.replacement = predecessorID.map { replacement.retargeted(to: $0) }
+                    laneState.replacements[id] = nil
+                    if let predecessorID { laneState.replacements[predecessorID] = successorID }
+                case .required: _ = dequeue(successorID, from: &laneState, finishing: .replacementUnavailable)
                 }
             }
 
@@ -1009,9 +741,7 @@ public enum OverlayReducer: Sendable {
             state.lanes[lane] = laneState
 
             guard state.isPresentationActive, entry.isInstalled, entry.request.backend == .inWindow else {
-                if entry.request.backend != .inWindow {
-                    effects.append(.dismissBackend(id: id, animated: !disablesAnimations))
-                }
+                if entry.request.backend != .inWindow { effects.append(.dismissBackend(id: id, animated: !disablesAnimations)) }
                 removeEntry(id: id, lane: lane, reason: reason, now: now)
                 return
             }
@@ -1020,16 +750,8 @@ public enum OverlayReducer: Sendable {
             markLane(lane)
         }
 
-        private mutating func removeEntry(
-            id: UUID,
-            lane: OverlayLane,
-            reason: OverlayEndReason,
-            now: OverlayInstant,
-        ) {
-            guard var laneState = state.lanes[lane],
-                let match = laneState.slotLocation(for: id),
-                let slotEntries = laneState.slots[match.slotID]
-            else { return }
+        private mutating func removeEntry(id: UUID, lane: OverlayLane, reason: OverlayEndReason, now: OverlayInstant) {
+            guard var laneState = state.lanes[lane], let match = laneState.slotLocation(for: id), let slotEntries = laneState.slots[match.slotID] else { return }
 
             let removed = slotEntries[match.index]
             let policy = laneState.activeQueuePolicy(fallback: state.defaultQueue ?? lane.defaultQueue)
@@ -1039,20 +761,13 @@ public enum OverlayReducer: Sendable {
 
             let remaining = slotEntries.filter { entry in entry.id != id }
             laneState.slots[match.slotID] = remaining.isEmpty ? nil : remaining
-            if remaining.isEmpty, wasFull, reason != .replaced,
-                removed.request.refillDelay > .zero || state.defaultRefillDelay > .zero,
-                laneState.waiting.count > laneState.replacements.count
-            {
+            if remaining.isEmpty, wasFull, reason != .replaced, removed.request.refillDelay > .zero || state.defaultRefillDelay > .zero, laneState.waiting.count > laneState.replacements.count {
                 laneState.refillUntil = now.advanced(by: max(removed.request.refillDelay, state.defaultRefillDelay))
             }
             state.lanes[lane] = laneState.isEmpty ? nil : laneState
 
-            if affectsBackdrop, state.currentBackdropOwner?.id != previousBackdrop {
-                state.backdropDisablesAnimations = removed.exitDisablesAnimations
-            }
-            if removed.isEscapeArmed {
-                effects.append(.publishEscapeArmed(id: id, isArmed: false))
-            }
+            if affectsBackdrop, state.currentBackdropOwner?.id != previousBackdrop { state.backdropDisablesAnimations = removed.exitDisablesAnimations }
+            if removed.isEscapeArmed { effects.append(.publishEscapeArmed(id: id, isArmed: false)) }
             effects.append(.publishPhase(id: id, phase: .finished(reason)))
             effects.append(.resolveHandle(id: id, outcome: reason))
             markLane(lane)
@@ -1060,13 +775,9 @@ public enum OverlayReducer: Sendable {
 
         private mutating func completeDepartures(now: OverlayInstant) {
             let departing: [(UUID, OverlayLane, OverlayEndReason)] = state.lanes.flatMap { lane, laneState in
-                laneState.slots.values.joined().compactMap { entry -> (UUID, OverlayLane, OverlayEndReason)? in
-                    entry.phase[case: \.dismissing].map { reason in (entry.id, lane, reason) }
-                }
+                laneState.slots.values.joined().compactMap { entry -> (UUID, OverlayLane, OverlayEndReason)? in entry.phase[case: \.dismissing].map { reason in (entry.id, lane, reason) } }
             }
-            for (id, lane, reason) in departing {
-                removeEntry(id: id, lane: lane, reason: reason, now: now)
-            }
+            for (id, lane, reason) in departing { removeEntry(id: id, lane: lane, reason: reason, now: now) }
         }
 
         private mutating func retireAll(reason: OverlayEndReason, now: OverlayInstant) {
@@ -1074,21 +785,15 @@ public enum OverlayReducer: Sendable {
             state.leases.removeAll()
             for lane in Array(state.lanes.keys) {
                 guard var laneState = state.lanes[lane] else { continue }
-                for request in laneState.waiting.values.sorted(by: { lhs, rhs in lhs.position < rhs.position }) {
-                    _ = dequeue(request.id, from: &laneState, finishing: reason)
-                }
+                for request in laneState.waiting.values.sorted(by: { lhs, rhs in lhs.position < rhs.position }) { _ = dequeue(request.id, from: &laneState, finishing: reason) }
                 let slottedEntries = Array(laneState.slots.values.joined())
                 laneState.slots.removeAll()
                 laneState.refillUntil = nil
                 state.lanes[lane] = nil
                 for entry in slottedEntries {
                     let resolved = entry.phase[case: \.dismissing] ?? reason
-                    if entry.isEscapeArmed {
-                        effects.append(.publishEscapeArmed(id: entry.id, isArmed: false))
-                    }
-                    if entry.request.backend != .inWindow {
-                        effects.append(.dismissBackend(id: entry.id, animated: false))
-                    }
+                    if entry.isEscapeArmed { effects.append(.publishEscapeArmed(id: entry.id, isArmed: false)) }
+                    if entry.request.backend != .inWindow { effects.append(.dismissBackend(id: entry.id, animated: false)) }
                     effects.append(.publishPhase(id: entry.id, phase: .finished(resolved)))
                     effects.append(.resolveHandle(id: entry.id, outcome: resolved))
                 }
@@ -1101,9 +806,7 @@ public enum OverlayReducer: Sendable {
         // --- [TIMEOUT_AND_QUEUE_QUERIES]
 
         private mutating func refreshAllLanes(now: OverlayInstant) {
-            for lane in Array(state.lanes.keys) {
-                promoteLane(lane, now: now)
-            }
+            for lane in Array(state.lanes.keys) { promoteLane(lane, now: now) }
             updateReadings(now: now)
         }
 
@@ -1123,70 +826,39 @@ public enum OverlayReducer: Sendable {
                     entry.isHovered = false
                     entry.isReadingHeld = false
                 }
-                let shouldRun =
-                    visible
-                    && (accessible || !entry.request.interaction.acceptsInput)
-                    && !isSuspended
-                    && !isPaused
-                    && entry.phase == .presented
-                    && !entry.isHovered
-                    && !entry.isReadingHeld
+                let shouldRun = visible && (accessible || !entry.request.interaction.acceptsInput) && !isSuspended && !isPaused && entry.phase == .presented && !entry.isHovered && !entry.isReadingHeld
 
                 if accessible, let announcement = entry.pendingAnnouncement {
                     entry.pendingAnnouncement = nil
                     announcements.append(announcement)
                 }
                 switch (shouldRun, entry.remainingTimeout, entry.timeoutDeadline) {
-                    case (true, let remaining?, nil):
-                        entry.timeoutDeadline = now.advanced(by: remaining)
-                    case (true, .some, .some):
-                        break
-                    case (_, _, let deadline?):
-                        entry.remainingTimeout = max(.zero, now.duration(to: deadline))
-                        entry.timeoutDeadline = nil
-                    case (_, _, nil):
-                        break
+                case (true, let remaining?, nil): entry.timeoutDeadline = now.advanced(by: remaining)
+                case (true, .some, .some): break
+                case (_, _, let deadline?):
+                    entry.remainingTimeout = max(.zero, now.duration(to: deadline))
+                    entry.timeoutDeadline = nil
+                case (_, _, nil): break
                 }
             }
             effects.append(contentsOf: announcements.map(OverlayEffect.postAnnouncement))
         }
 
         private func canReplace(_ id: UUID) -> Bool {
-            state.waitingRequest(id: id) != nil
-                || state.lanes.values.contains { lane in
-                    lane.slots.values.contains { entries in
-                        entries.last?.id == id && entries.last?.phase.isLive == true
-                    }
-                }
+            state.waitingRequest(id: id) != nil || state.lanes.values.contains { lane in lane.slots.values.contains { entries in entries.last?.id == id && entries.last?.phase.isLive == true } }
         }
 
-        private func reservedSlot(
-            for id: UUID,
-            in laneState: OverlayLaneState,
-        ) -> (slotID: UUID, existing: [OverlaySlotEntry])? {
-            laneState.slots
-                .first { slot in slot.value.last?.id == id && slot.value.last?.phase.isLive == true }
-                .map { pair in (pair.key, pair.value) }
+        private func reservedSlot(for id: UUID, in laneState: OverlayLaneState) -> (slotID: UUID, existing: [OverlaySlotEntry])? {
+            laneState.slots.first { slot in slot.value.last?.id == id && slot.value.last?.phase.isLive == true }.map { pair in (pair.key, pair.value) }
         }
 
         private func lowestPriorityActiveEntry(in laneState: OverlayLaneState) -> OverlaySlotEntry? {
-            laneState.slots.values.joined()
-                .filter(\.phase.isLive)
-                .min { lhs, rhs in
-                    (lhs.request.priority, rhs.request.position) < (rhs.request.priority, lhs.request.position)
-                }
+            laneState.slots.values.joined().filter(\.phase.isLive).min { lhs, rhs in (lhs.request.priority, rhs.request.position) < (rhs.request.priority, lhs.request.position) }
         }
 
-        @discardableResult
-        private mutating func dequeue(
-            _ id: UUID,
-            from laneState: inout OverlayLaneState,
-            finishing reason: OverlayEndReason?,
-        ) -> OverlayRequestState? {
+        @discardableResult private mutating func dequeue(_ id: UUID, from laneState: inout OverlayLaneState, finishing reason: OverlayEndReason?) -> OverlayRequestState? {
             guard let request = laneState.waiting.removeValue(forKey: id) else { return nil }
-            if let targetID = request.replacement?.targetID, laneState.replacements[targetID] == id {
-                laneState.replacements[targetID] = nil
-            }
+            if let targetID = request.replacement?.targetID, laneState.replacements[targetID] == id { laneState.replacements[targetID] = nil }
             if let reason {
                 effects.append(.publishPhase(id: id, phase: .finished(reason)))
                 effects.append(.resolveHandle(id: id, outcome: reason))
@@ -1195,24 +867,16 @@ public enum OverlayReducer: Sendable {
         }
 
         func nextWakeupDeadline(now: OverlayInstant) -> OverlayInstant? {
-            let timeoutDeadlines = state.lanes.values
-                .flatMap { lane in lane.slots.values.joined() }
-                .compactMap(\.timeoutDeadline)
-            guard state.isEffectivelyActive else {
-                return timeoutDeadlines.min()
-            }
+            let timeoutDeadlines = state.lanes.values.flatMap { lane in lane.slots.values.joined() }.compactMap(\.timeoutDeadline)
+            guard state.isEffectivelyActive else { return timeoutDeadlines.min() }
             let waitingDeadlines = state.lanes.values.flatMap { laneState in
                 laneState.waiting.values.compactMap { request -> OverlayInstant? in
                     let effectiveEligible: OverlayInstant =
-                        request.replacement == nil
-                        ? laneState.refillUntil.map { refill in max(request.eligibleAt, refill) } ?? request.eligibleAt
-                        : request.eligibleAt
+                        request.replacement == nil ? laneState.refillUntil.map { refill in max(request.eligibleAt, refill) } ?? request.eligibleAt : request.eligibleAt
                     return effectiveEligible > now ? effectiveEligible : nil
                 }
             }
-            let refillDeadlines = state.lanes.values.compactMap { laneState in
-                laneState.refillUntil.flatMap { refill in refill > now ? refill : nil }
-            }
+            let refillDeadlines = state.lanes.values.compactMap { laneState in laneState.refillUntil.flatMap { refill in refill > now ? refill : nil } }
             return [timeoutDeadlines, waitingDeadlines, refillDeadlines].joined().min()
         }
     }

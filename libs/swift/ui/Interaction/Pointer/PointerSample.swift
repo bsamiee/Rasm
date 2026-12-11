@@ -18,21 +18,13 @@ public struct MouseButton: RawRepresentable, Hashable, Sendable {
 
         public let rawValue: Int
 
-        public init(rawValue: Int) {
-            self.rawValue = rawValue
-        }
+        public init(rawValue: Int) { self.rawValue = rawValue }
 
-        public init(_ button: MouseButton) {
-            self.init(rawValue: button.mask)
-        }
+        public init(_ button: MouseButton) { self.init(rawValue: button.mask) }
 
-        public init(appKitPressedButtons: Int) {
-            self.init(rawValue: appKitPressedButtons)
-        }
+        public init(appKitPressedButtons: Int) { self.init(rawValue: appKitPressedButtons) }
 
-        public func contains(_ button: MouseButton) -> Bool {
-            contains(Self(button))
-        }
+        public func contains(_ button: MouseButton) -> Bool { contains(Self(button)) }
     }
 
     // --- [PRESETS]
@@ -52,13 +44,9 @@ public struct MouseButton: RawRepresentable, Hashable, Sendable {
         self.rawValue = rawValue
     }
 
-    public init(_ button: CGMouseButton) {
-        self.init(unchecked: min(max(0, Int(button.rawValue)), Int.bitWidth - 1))
-    }
+    public init(_ button: CGMouseButton) { self.init(unchecked: min(max(0, Int(button.rawValue)), Int.bitWidth - 1)) }
 
-    private init(unchecked index: Int) {
-        self.rawValue = index
-    }
+    private init(unchecked index: Int) { self.rawValue = index }
 
     public var mask: Int { 1 << rawValue }
 
@@ -72,10 +60,10 @@ public enum HoldPhase: Equatable, Hashable, Sendable {
 
     fileprivate init?(recognizerState: NSGestureRecognizer.State) {
         switch recognizerState {
-            case .began: self = .began
-            case .ended: self = .ended
-            case .cancelled, .failed: self = .cancelled
-            default: return nil
+        case .began: self = .began
+        case .ended: self = .ended
+        case .cancelled, .failed: self = .cancelled
+        default: return nil
         }
     }
 }
@@ -117,10 +105,7 @@ public struct PointerVelocityFilter: Equatable, Sendable {
         }
         let instantaneous = CGVector(dx: (location.x - previous.location.x) / dt, dy: (location.y - previous.location.y) / dt)
         let alpha = CGFloat(smoothing)
-        velocity = CGVector(
-            dx: velocity.dx + (instantaneous.dx - velocity.dx) * alpha,
-            dy: velocity.dy + (instantaneous.dy - velocity.dy) * alpha,
-        )
+        velocity = CGVector(dx: velocity.dx + (instantaneous.dx - velocity.dx) * alpha, dy: velocity.dy + (instantaneous.dy - velocity.dy) * alpha)
         return velocity
     }
 
@@ -143,13 +128,7 @@ public struct PointerSample: Equatable, Sendable {
     public let pressedButtons: MouseButton.Mask
     public let isInside: Bool
 
-    public init(
-        location: CGPoint = .zero,
-        velocity: CGVector = .zero,
-        modifiers: EventModifiers = [],
-        pressedButtons: MouseButton.Mask = [],
-        isInside: Bool = false,
-    ) {
+    public init(location: CGPoint = .zero, velocity: CGVector = .zero, modifiers: EventModifiers = [], pressedButtons: MouseButton.Mask = [], isInside: Bool = false) {
         self.location = location.finiteOrZero
         self.velocity = velocity.finiteOrZero
         self.modifiers = modifiers
@@ -159,21 +138,14 @@ public struct PointerSample: Equatable, Sendable {
 
     // --- [PROJECTIONS]
 
-    public func surfaceInteraction(
-        in size: CGSize,
-        phase: SurfaceInteraction.Phase? = nil,
-    ) -> SurfaceInteraction {
+    public func surfaceInteraction(in size: CGSize, phase: SurfaceInteraction.Phase? = nil) -> SurfaceInteraction {
         let defaultPhase: SurfaceInteraction.Phase =
             switch (isInside, pressedButtons.isEmpty) {
-                case (false, true): .idle
-                case (_, false): .pressed
-                case (true, true): .hovered
+            case (false, true): .idle
+            case (_, false): .pressed
+            case (true, true): .hovered
             }
-        return SurfaceInteraction(
-            phase: phase ?? defaultPhase,
-            normalizedLocation: location.normalized(in: size),
-            velocity: velocity,
-        )
+        return SurfaceInteraction(phase: phase ?? defaultPhase, normalizedLocation: location.normalized(in: size), velocity: velocity)
     }
 }
 
@@ -182,9 +154,7 @@ public struct PointerSample: Equatable, Sendable {
 extension CGPoint {
     var isFinite: Bool { x.isFinite && y.isFinite }
 
-    var finiteOrZero: Self {
-        Self(x: x.isFinite ? x : 0, y: y.isFinite ? y : 0)
-    }
+    var finiteOrZero: Self { Self(x: x.isFinite ? x : 0, y: y.isFinite ? y : 0) }
 
     func normalized(in size: CGSize) -> Self {
         guard size.isPositiveFinite, isFinite else { return Self(x: 0.5, y: 0.5) }
@@ -193,63 +163,30 @@ extension CGPoint {
 }
 
 extension CGSize {
-    var isPositiveFinite: Bool {
-        width.isFinite && height.isFinite && width > 0 && height > 0
-    }
+    var isPositiveFinite: Bool { width.isFinite && height.isFinite && width > 0 && height > 0 }
 
-    var finiteOrZero: Self {
-        width.isFinite && height.isFinite ? self : .zero
-    }
+    var finiteOrZero: Self { width.isFinite && height.isFinite ? self : .zero }
 }
 
-extension CGVector {
-    var finiteOrZero: Self {
-        Self(dx: dx.isFinite ? dx : 0, dy: dy.isFinite ? dy : 0)
-    }
-}
+extension CGVector { var finiteOrZero: Self { Self(dx: dx.isFinite ? dx : 0, dy: dy.isFinite ? dy : 0) } }
 
 extension EventModifiers {
     private static let appKitMapping: [(flag: NSEvent.ModifierFlags, modifier: EventModifiers)] = [
-        (.capsLock, .capsLock),
-        (.shift, .shift),
-        (.control, .control),
-        (.option, .option),
-        (.command, .command),
-        (.numericPad, .numericPad),
+        (.capsLock, .capsLock), (.shift, .shift), (.control, .control), (.option, .option), (.command, .command), (.numericPad, .numericPad)
     ]
 
-    public init(appKitFlags flags: NSEvent.ModifierFlags) {
-        self = Self(Self.appKitMapping.compactMap { entry in flags.contains(entry.flag) ? entry.modifier : nil })
-    }
+    public init(appKitFlags flags: NSEvent.ModifierFlags) { self = Self(Self.appKitMapping.compactMap { entry in flags.contains(entry.flag) ? entry.modifier : nil }) }
 }
 
 extension View {
-    @MainActor
-    public func onAuxiliaryClick(
-        _ button: MouseButton = .center,
-        count: Int = 1,
-        perform: @escaping @MainActor () -> Void,
-    ) -> some View {
+    @MainActor public func onAuxiliaryClick(_ button: MouseButton = .center, count: Int = 1, perform: @escaping @MainActor () -> Void) -> some View {
         gesture(
             AuxiliaryButtonRecognizer(
-                button: button,
-                make: { NSClickGestureRecognizer(target: nil, action: nil) },
-                buttonMask: \.buttonMask,
-                setting: \.numberOfClicksRequired,
-                value: count > 0 ? count : nil,
-                perform: { state in
-                    if state == .ended { perform() }
-                },
-            )
-        )
+                button: button, make: { NSClickGestureRecognizer(target: nil, action: nil) }, buttonMask: \.buttonMask, setting: \.numberOfClicksRequired, value: count > 0 ? count : nil,
+                perform: { state in if state == .ended { perform() } }))
     }
 
-    @MainActor
-    public func onAuxiliaryHold(
-        _ button: MouseButton = .center,
-        minimumDuration: TimeInterval? = nil,
-        perform: @escaping @MainActor (HoldPhase) -> Void,
-    ) -> some View {
+    @MainActor public func onAuxiliaryHold(_ button: MouseButton = .center, minimumDuration: TimeInterval? = nil, perform: @escaping @MainActor (HoldPhase) -> Void) -> some View {
         modifier(AuxiliaryButtonHold(button: button, minimumDuration: minimumDuration, perform: perform))
     }
 }
@@ -257,20 +194,18 @@ extension View {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct AuxiliaryButtonHold: ViewModifier {
-    @MainActor
-    private final class Tracker {
+    @MainActor private final class Tracker {
         var isActive = false
 
         func receive(_ phase: HoldPhase, perform: @MainActor (HoldPhase) -> Void) {
             switch (phase, isActive) {
-                case (.began, false):
-                    isActive = true
-                    perform(.began)
-                case (.ended, true), (.cancelled, true):
-                    isActive = false
-                    perform(phase)
-                default:
-                    break
+            case (.began, false):
+                isActive = true
+                perform(.began)
+            case (.ended, true), (.cancelled, true):
+                isActive = false
+                perform(phase)
+            default: break
             }
         }
     }
@@ -284,27 +219,11 @@ private struct AuxiliaryButtonHold: ViewModifier {
 
     func body(content: Content) -> some View {
         let duration = minimumDuration ?? NSEvent.doubleClickInterval
-        content
-            .gesture(
-                AuxiliaryButtonRecognizer(
-                    button: button,
-                    make: { NSPressGestureRecognizer(target: nil, action: nil) },
-                    buttonMask: \.buttonMask,
-                    setting: \.minimumPressDuration,
-                    value: duration.isFinite && duration >= 0 ? duration : nil,
-                    perform: { state in
-                        if let phase = HoldPhase(recognizerState: state) {
-                            tracker.receive(phase, perform: perform)
-                        }
-                    },
-                )
-            )
-            .onChange(of: isEnabled) { _, enabled in
-                if !enabled { tracker.receive(.cancelled, perform: perform) }
-            }
-            .onDisappear {
-                tracker.receive(.cancelled, perform: perform)
-            }
+        content.gesture(
+            AuxiliaryButtonRecognizer(
+                button: button, make: { NSPressGestureRecognizer(target: nil, action: nil) }, buttonMask: \.buttonMask, setting: \.minimumPressDuration,
+                value: duration.isFinite && duration >= 0 ? duration : nil, perform: { state in if let phase = HoldPhase(recognizerState: state) { tracker.receive(phase, perform: perform) } })
+        ).onChange(of: isEnabled) { _, enabled in if !enabled { tracker.receive(.cancelled, perform: perform) } }.onDisappear { tracker.receive(.cancelled, perform: perform) }
     }
 }
 
@@ -341,7 +260,5 @@ private struct AuxiliaryButtonRecognizer<Recognizer: NSGestureRecognizer, Value:
         recognizer.isEnabled = true
     }
 
-    func handleNSGestureRecognizerAction(_ recognizer: Recognizer, context _: Context) {
-        perform(recognizer.state)
-    }
+    func handleNSGestureRecognizerAction(_ recognizer: Recognizer, context _: Context) { perform(recognizer.state) }
 }

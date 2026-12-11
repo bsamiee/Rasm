@@ -4,10 +4,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1)))
-struct DeferredTests {
-    @Test
-    func resolvesOnceAndDeliversTheFirstValueToPreAndPostWaiters() async throws {
+@Suite(.timeLimit(.minutes(1))) struct DeferredTests {
+    @Test func resolvesOnceAndDeliversTheFirstValueToPreAndPostWaiters() async throws {
         let deferred = Deferred<Int>()
         let firstWaiter = Task.immediate { try await deferred.wait() }
         let secondWaiter = Task.immediate { try await deferred.wait() }
@@ -18,8 +16,7 @@ struct DeferredTests {
         expectNoDifference(values, [7, 7, 7])
     }
 
-    @Test
-    func cancelsASingleWaiterWithoutResolvingTheDeferredValue() async throws {
+    @Test func cancelsASingleWaiterWithoutResolvingTheDeferredValue() async throws {
         let deferred = Deferred<String>()
         let waiter = Task.immediate { try await deferred.wait() }
         waiter.cancel()
@@ -31,8 +28,7 @@ struct DeferredTests {
         expectNoDifference(delivered, "ok")
     }
 
-    @Test
-    func cancellationBeforeRegistrationDoesNotConsumeTheResolvedValue() async throws {
+    @Test func cancellationBeforeRegistrationDoesNotConsumeTheResolvedValue() async throws {
         let deferred = Deferred<Int>()
         deferred.resolve(7)
         let start = Deferred<Void>()

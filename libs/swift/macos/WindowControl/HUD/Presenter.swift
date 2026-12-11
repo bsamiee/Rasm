@@ -14,27 +14,16 @@ private struct FlashToastContent: View {
 
     var body: some View {
         VStack(alignment: .center, spacing: 2) {
-            Text(title)
-                .font(.headline)
-            if let subtitle {
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
+            Text(title).font(.headline)
+            if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+        }.padding(.horizontal, 18).padding(.vertical, 10)
     }
 }
 
-@MainActor
-@Observable
-private final class ZoneEditorBox {
+@MainActor @Observable private final class ZoneEditorBox {
     var model: ZoneEditorModel
 
-    init(model: ZoneEditorModel) {
-        self.model = model
-    }
+    init(model: ZoneEditorModel) { self.model = model }
 }
 
 private struct ZoneEditorPanelContent: View {
@@ -46,14 +35,11 @@ private struct ZoneEditorPanelContent: View {
         VStack {
             ZoneLayoutEditorView(model: $bindable.model)
             HStack {
-                Button("Cancel", role: .cancel) {
-                    feedback(.zoneEditCancel)
-                }
+                Button("Cancel", role: .cancel) { feedback(.zoneEditCancel) }
                 Button("Apply") {
                     feedback(.zoneEditUpdate(layout: box.model.toZoneLayout(), selectedIndices: box.model.selectedZoneIndices))
                     feedback(.zoneEditCommit)
-                }
-                .keyboardShortcut(.defaultAction)
+                }.keyboardShortcut(.defaultAction)
             }
         }
     }
@@ -61,19 +47,13 @@ private struct ZoneEditorPanelContent: View {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-final class HUDPresenter {
-    private static let commandTitles = Dictionary(
-        WindowCommand.catalog.map { entry in (entry.command, entry.title) },
-        uniquingKeysWith: { first, _ in first },
-    )
+@MainActor final class HUDPresenter {
+    private static let commandTitles = Dictionary(WindowCommand.catalog.map { entry in (entry.command, entry.title) }, uniquingKeysWith: { first, _ in first })
 
     private let clock: any Clock<Duration>
     private let feedback: @Sendable (DesktopEvent) -> Void
     private var captureTask: Task<Void, Never>?
-    private lazy var radialController = RadialMenuOverlayController(onLeftClick: { [feedback] in
-        feedback(.radialCycleAdvance)
-    })
+    private lazy var radialController = RadialMenuOverlayController(onLeftClick: { [feedback] in feedback(.radialCycleAdvance) })
     private lazy var zonePreviewController = ZonePreviewOverlayController()
     private var focusBorderController: FocusBorderOverlayController?
     private lazy var stripPeekController = StripEdgePeekController<CGWindowID>()
@@ -90,59 +70,25 @@ final class HUDPresenter {
         self.feedback = feedback
     }
 
-    func presentRadialMenu(
-        state: RadialState,
-        pointer: CGPoint,
-        displayBounds: CGRect,
-        isCenterSelected: Bool,
-        policy: DesktopPolicy,
-    ) {
-        let descriptors = policy.radialSlotCommands.mapValues { command in
-            RadialMenuSlotDescriptor(
-                systemImage: "macwindow",
-                title: Self.commandTitles[command] ?? "Window",
-            )
-        }
+    func presentRadialMenu(state: RadialState, pointer: CGPoint, displayBounds: CGRect, isCenterSelected: Bool, policy: DesktopPolicy) {
+        let descriptors = policy.radialSlotCommands.mapValues { command in RadialMenuSlotDescriptor(systemImage: "macwindow", title: Self.commandTitles[command] ?? "Window") }
         radialController.updateConfiguration(
-            RadialMenuOverlayConfiguration(
-                lockRadialMenuToCenter: policy.lockRadialMenuToCenter,
-                hideOnNoSelection: policy.hideOnNoSelection,
-                metrics: policy.radialMetrics,
-            ),
-            slots: descriptors,
-        )
-        radialController.show(
-            state: state,
-            pointer: pointer,
-            displayBounds: displayBounds,
-            isCenterSelected: isCenterSelected,
-        )
+            RadialMenuOverlayConfiguration(lockRadialMenuToCenter: policy.lockRadialMenuToCenter, hideOnNoSelection: policy.hideOnNoSelection, metrics: policy.radialMetrics), slots: descriptors)
+        radialController.show(state: state, pointer: pointer, displayBounds: displayBounds, isCenterSelected: isCenterSelected)
     }
 
-    func hideRadialMenu() {
-        radialController.hide()
-    }
+    func hideRadialMenu() { radialController.hide() }
 
     func presentZonePreview(snapshot: ZonePreviewSnapshot, cursor: CGPoint?) {
-        let localZones = snapshot.zoneRects.map { rect in
-            rect.offsetBy(dx: -snapshot.canvasBounds.minX, dy: -snapshot.canvasBounds.minY)
-        }
+        let localZones = snapshot.zoneRects.map { rect in rect.offsetBy(dx: -snapshot.canvasBounds.minX, dy: -snapshot.canvasBounds.minY) }
         let model = CanvasZoneModel(referenceSize: snapshot.canvasBounds.size, zones: localZones)
         let layout = ZoneLayout(name: "Preview", kind: .canvas(model), showSpacing: false, spacing: 0)
         zonePreviewController.presentZones(
-            layout: layout,
-            displayBounds: snapshot.canvasBounds,
-            displayID: snapshot.displayID,
-            activeIndices: snapshot.activeIndices,
-            spannedIndices: snapshot.spannedIndices,
-            guide: snapshot.guide,
-            cursorLocation: cursor,
-        )
+            layout: layout, displayBounds: snapshot.canvasBounds, displayID: snapshot.displayID, activeIndices: snapshot.activeIndices, spannedIndices: snapshot.spannedIndices, guide: snapshot.guide,
+            cursorLocation: cursor)
     }
 
-    func hideZonePreview() {
-        zonePreviewController.dismiss()
-    }
+    func hideZonePreview() { zonePreviewController.dismiss() }
 
     func presentFocusBorder(_ target: FocusBorderTarget, connection: ServerConnection) {
         let controller = focusBorderController ?? FocusBorderOverlayController(connection: connection)
@@ -150,16 +96,9 @@ final class HUDPresenter {
         controller.show(target: target)
     }
 
-    func hideFocusBorder() {
-        focusBorderController?.hide()
-    }
+    func hideFocusBorder() { focusBorderController?.hide() }
 
-    func presentStripEdgePeeks(
-        workspace: StripWorkspace<CGWindowID>,
-        displayBounds: CGRect,
-        otherDisplayBounds: [CGRect],
-        gap: Double,
-    ) {
+    func presentStripEdgePeeks(workspace: StripWorkspace<CGWindowID>, displayBounds: CGRect, otherDisplayBounds: [CGRect], gap: Double) {
         stripPeekController.workspace = workspace
         stripPeekController.displayFrame = displayBounds
         stripPeekController.otherDisplayFrames = otherDisplayBounds
@@ -171,16 +110,10 @@ final class HUDPresenter {
                 feedback(.stripCentered(columnID: workspace.columns[workspace.viewport.activeColumnIndex].id))
             })
         stripPeekPanel = panel
-        if stripPeekController.indicators.isEmpty {
-            panel.dismiss(animated: false)
-        } else {
-            panel.show(at: .frame(displayBounds), size: displayBounds.size)
-        }
+        if stripPeekController.indicators.isEmpty { panel.dismiss(animated: false) } else { panel.show(at: .frame(displayBounds), size: displayBounds.size) }
     }
 
-    func hideStripEdgePeeks() {
-        stripPeekPanel?.dismiss(animated: false)
-    }
+    func hideStripEdgePeeks() { stripPeekPanel?.dismiss(animated: false) }
 
     func presentSwitcher(_ state: SwitcherState<CGWindowID>, capture: CaptureService) {
         if let existingIndex = switcherController.profiles.firstIndex(where: { profile in profile.slot == state.profile.slot }) {
@@ -191,9 +124,7 @@ final class HUDPresenter {
         switcherController.activeSlot = state.profile.slot
         switcherController.query = state.query
         switcherController.update(candidates: state.items)
-        if let selected = state.selectedCandidate {
-            switcherController.selectCandidate(selected.id)
-        }
+        if let selected = state.selectedCandidate { switcherController.selectCandidate(selected.id) }
         let panel =
             switcherPanel
             ?? switcherController.makeSurfacePanel(
@@ -204,8 +135,7 @@ final class HUDPresenter {
                 onInlineAction: { [feedback] action, candidate in
                     feedback(.switcherSelect(candidate.id))
                     feedback(.execute(command: .switcherAction(action: action), target: .window(id: candidate.id)))
-                },
-            )
+                })
         switcherPanel = panel
         panel.show(at: .center())
         let visible = Set(state.items.map(\.id))
@@ -214,11 +144,7 @@ final class HUDPresenter {
         captureTask?.cancel()
         captureTask = Task { @MainActor [weak self] in
             await withTaskGroup(of: (CGWindowID, CapturedWindowFrame?).self) { group in
-                for id in pending {
-                    group.addTask {
-                        (id, try? await capture.captureWindow(id))
-                    }
-                }
+                for id in pending { group.addTask { (id, try? await capture.captureWindow(id)) } }
                 for await (id, frame) in group {
                     guard !Task.isCancelled else { break }
                     self?.switcherController.thumbnails[id] = frame
@@ -235,49 +161,28 @@ final class HUDPresenter {
 
     func presentZoneEditor(_ editState: ZoneEditState) {
         let baseModel = ZoneEditorModel(layout: editState.layout, referenceSize: editState.displayBounds.size)
-        let editorModel = editState.selectedZoneIndices.sorted().reduce(baseModel) { model, index in
-            model.togglingZoneSelection(index)
-        }
+        let editorModel = editState.selectedZoneIndices.sorted().reduce(baseModel) { model, index in model.togglingZoneSelection(index) }
         let box = zoneEditorBox ?? ZoneEditorBox(model: editorModel)
         box.model = editorModel
         zoneEditorBox = box
-        let panel =
-            zoneEditorPanel
-            ?? SurfacePanel(archetype: .launcher) {
-                ZoneEditorPanelContent(box: box, feedback: feedback)
-            }
+        let panel = zoneEditorPanel ?? SurfacePanel(archetype: .launcher) { ZoneEditorPanelContent(box: box, feedback: feedback) }
         zoneEditorPanel = panel
         panel.show(at: .center(displayID: editState.displayID))
     }
 
-    func hideZoneEditor() {
-        zoneEditorPanel?.dismiss(animated: false)
-    }
+    func hideZoneEditor() { zoneEditorPanel?.dismiss(animated: false) }
 
-    func presentFlashToast(
-        title: String,
-        subtitle: String?,
-        displayID: UInt32?,
-        duration: Duration,
-    ) {
+    func presentFlashToast(title: String, subtitle: String?, displayID: UInt32?, duration: Duration) {
         flashDismissTask?.cancel()
         let content = FlashToastContent(title: title, subtitle: subtitle)
-        let panel =
-            flashPanel
-            ?? SurfacePanel(archetype: .hud) {
-                content
-            }
+        let panel = flashPanel ?? SurfacePanel(archetype: .hud) { content }
         flashPanel = panel
         panel.updateContent(content)
         panel.show(at: .screenEdge(edge: .top, displayID: displayID))
         guard duration > .zero else { return }
         let activeClock = clock
         flashDismissTask = Task { @MainActor [weak self] in
-            do {
-                try await activeClock.sleep(for: duration)
-            } catch {
-                return
-            }
+            do { try await activeClock.sleep(for: duration) } catch { return }
             self?.flashPanel?.dismiss(animated: true)
         }
     }

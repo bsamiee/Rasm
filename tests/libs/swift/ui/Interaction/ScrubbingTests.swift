@@ -5,10 +5,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct ScrubbingTests {
-    @Test
-    func numericScaleValidatesBoundsDetentsSnappingAndTicks() throws {
+@Suite struct ScrubbingTests {
+    @Test func numericScaleValidatesBoundsDetentsSnappingAndTicks() throws {
         expectNoDifference(NumericScale(in: 10...10), nil)
         expectNoDifference(NumericScale(bounds: .unbounded, step: 0), nil)
         expectNoDifference(NumericScale(in: 0...10, step: 1, neutralDetent: .init(value: 20)), nil)
@@ -48,41 +46,18 @@ struct ScrubbingTests {
         expectNoDifference(wheel.cursor, 10.5)
     }
 
-    @Test
-    func valueScrubbingMathAndSessionHandlePrecisionRTLAndRevert() {
-        let coarse = ValueScrubbingMath.signedStepDelta(
-            translation: CGSize(width: 32, height: 0),
-            axis: .horizontal,
-            pointsPerStep: 16,
-            layoutDirection: .leftToRight,
-            modifiers: [.shift],
-        )
+    @Test func valueScrubbingMathAndSessionHandlePrecisionRTLAndRevert() {
+        let coarse = ValueScrubbingMath.signedStepDelta(translation: CGSize(width: 32, height: 0), axis: .horizontal, pointsPerStep: 16, layoutDirection: .leftToRight, modifiers: [.shift])
         expectNoDifference(coarse, 20)
 
-        let rtlFine = ValueScrubbingMath.signedStepDelta(
-            translation: CGSize(width: 32, height: 0),
-            axis: .horizontal,
-            pointsPerStep: 16,
-            layoutDirection: .rightToLeft,
-            modifiers: [.option],
-        )
+        let rtlFine = ValueScrubbingMath.signedStepDelta(translation: CGSize(width: 32, height: 0), axis: .horizontal, pointsPerStep: 16, layoutDirection: .rightToLeft, modifiers: [.option])
         expectNoDifference(rtlFine, -0.2)
 
-        let keyRight = ValueScrubbingMath.keyboardDelta(
-            key: .rightArrow,
-            modifiers: [.shift],
-            axes: [.horizontal, .vertical],
-            layoutDirection: .rightToLeft,
-        )
+        let keyRight = ValueScrubbingMath.keyboardDelta(key: .rightArrow, modifiers: [.shift], axes: [.horizontal, .vertical], layoutDirection: .rightToLeft)
         expectNoDifference(keyRight?.x, -10)
         expectNoDifference(keyRight?.y, 0)
 
-        let ignoredShortcut = ValueScrubbingMath.keyboardDelta(
-            key: .rightArrow,
-            modifiers: [.command],
-            axes: [.horizontal],
-            layoutDirection: .leftToRight,
-        )
+        let ignoredShortcut = ValueScrubbingMath.keyboardDelta(key: .rightArrow, modifiers: [.command], axes: [.horizontal], layoutDirection: .leftToRight)
         let isIgnored = ignoredShortcut == nil
         #expect(isIgnored)
 
@@ -91,9 +66,7 @@ struct ScrubbingTests {
         expectNoDifference(session.revert(), 42.0)
     }
 
-    @MainActor
-    @Test
-    func editableFieldUsesTypedIDAndOptimisticCommit() {
+    @MainActor @Test func editableFieldUsesTypedIDAndOptimisticCommit() {
         struct FieldID: Hashable {
             let row: Int
             let column: String
@@ -101,14 +74,12 @@ struct ScrubbingTests {
 
         var store: [FieldID: String] = [FieldID(row: 1, column: "name"): "Initial"]
         let field = EditableField(
-            id: FieldID(row: 1, column: "name"),
-            read: { id in store[id] },
+            id: FieldID(row: 1, column: "name"), read: { id in store[id] },
             commit: { id, expected, proposed, _ in
                 guard store[id] == expected else { return store[id] }
                 store[id] = proposed
                 return proposed
-            },
-        )
+            })
 
         expectNoDifference(field.value, "Initial")
         expectNoDifference(field.commit("Updated", replacing: "Initial"), "Updated")

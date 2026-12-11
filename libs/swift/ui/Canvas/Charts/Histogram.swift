@@ -29,53 +29,35 @@ public struct Histogram: View {
             let valueLabel = Text("Value", bundle: .module)
             let countLabel = Text("Count", bundle: .module)
             Chart {
-                BarPlot(
-                    bins,
-                    xStart: .value(valueLabel, \.lowerBound),
-                    xEnd: .value(valueLabel, \.upperBound),
-                    y: .value(countLabel, \.count),
-                )
-                .foregroundStyle(theme.colors.accent)
+                BarPlot(bins, xStart: .value(valueLabel, \.lowerBound), xEnd: .value(valueLabel, \.upperBound), y: .value(countLabel, \.count)).foregroundStyle(theme.colors.accent)
 
                 if let index = selectedBinIndex, bins.indices.contains(index), isEnabled {
                     let selected = bins[index]
                     let midpoint = (selected.lowerBound + selected.upperBound) / 2
-                    RuleMark(x: .value(valueLabel, midpoint))
-                        .foregroundStyle(theme.colors.secondary)
-                        .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                            ChartInspectionCallout(
-                                heading: Text("\(selected.lowerBound, format: .number)–\(selected.upperBound, format: .number)", bundle: .module)
-                            ) {
-                                Text(selected.count, format: .number)
-                            }
+                    RuleMark(x: .value(valueLabel, midpoint)).foregroundStyle(theme.colors.secondary).annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                        ChartInspectionCallout(heading: Text("\(selected.lowerBound, format: .number)–\(selected.upperBound, format: .number)", bundle: .module)) {
+                            Text(selected.count, format: .number)
                         }
-                        .accessibilityHidden(true)
+                    }.accessibilityHidden(true)
                 }
-            }
-            .chartOverlay { proxy in
+            }.chartOverlay { proxy in
                 if showsHover {
                     ChartPlotHoverOverlay(
-                        proxy: proxy,
-                        frames: plotFrames,
-                        isInteractive: isEnabled,
-                        onFramesChange: { plotFrames = $0 },
+                        proxy: proxy, frames: plotFrames, isInteractive: isEnabled, onFramesChange: { plotFrames = $0 },
                         onHover: { phase, frames in
                             guard isEnabled, !suppressesPointerHover else {
                                 selectedBinIndex = nil
                                 return
                             }
                             switch phase {
-                                case .active(let location):
-                                    let x = location.x + frames.container.minX - frames.plot.minX
-                                    selectedBinIndex = proxy.value(atX: x, as: Double.self).flatMap(binIndex(containing:))
-                                case .ended:
-                                    selectedBinIndex = nil
+                            case .active(let location):
+                                let x = location.x + frames.container.minX - frames.plot.minX
+                                selectedBinIndex = proxy.value(atX: x, as: Double.self).flatMap(binIndex(containing:))
+                            case .ended: selectedBinIndex = nil
                             }
-                        },
-                    )
+                        })
                 }
-            }
-            .onDisappear { selectedBinIndex = nil }
+            }.onDisappear { selectedBinIndex = nil }
         }
     }
 

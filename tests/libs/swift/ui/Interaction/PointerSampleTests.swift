@@ -8,10 +8,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct PointerSampleTests {
-    @Test
-    func velocityFilterSmoothsResetsAcrossGapsAndRejectsNonFiniteInputs() {
+@Suite struct PointerSampleTests {
+    @Test func velocityFilterSmoothsResetsAcrossGapsAndRejectsNonFiniteInputs() {
         var filter = PointerVelocityFilter(maximumSampleGap: 0.25, smoothing: 0.5)
 
         let first = filter.sample(location: CGPoint(x: 10, y: 20), timestamp: 1.0)
@@ -39,52 +37,33 @@ struct PointerSampleTests {
         expectNoDifference(filter.velocity, .zero)
     }
 
-    @Test
-    func pointerSampleSanitizesNonFiniteCoordinatesAndNormalizesInteraction() {
-        let sanitized = PointerSample(
-            location: CGPoint(x: CGFloat.infinity, y: 12),
-            velocity: CGVector(dx: CGFloat.nan, dy: -40),
-            modifiers: [.shift],
-            pressedButtons: .left,
-            isInside: true,
-        )
+    @Test func pointerSampleSanitizesNonFiniteCoordinatesAndNormalizesInteraction() {
+        let sanitized = PointerSample(location: CGPoint(x: CGFloat.infinity, y: 12), velocity: CGVector(dx: CGFloat.nan, dy: -40), modifiers: [.shift], pressedButtons: .left, isInside: true)
         expectNoDifference(sanitized.location, CGPoint(x: 0, y: 12))
         expectNoDifference(sanitized.velocity, CGVector(dx: 0, dy: -40))
 
-        let pressed = PointerSample(
-            location: CGPoint(x: 50, y: 25),
-            velocity: CGVector(dx: 200, dy: -100),
-            pressedButtons: .left,
-            isInside: false,
-        ).surfaceInteraction(in: CGSize(width: 200, height: 100))
+        let pressed = PointerSample(location: CGPoint(x: 50, y: 25), velocity: CGVector(dx: 200, dy: -100), pressedButtons: .left, isInside: false).surfaceInteraction(
+            in: CGSize(width: 200, height: 100))
         expectNoDifference(pressed.phase, .pressed)
         expectNoDifference(pressed.normalizedLocation, CGPoint(x: 0.25, y: 0.25))
         expectNoDifference(pressed.velocity, CGVector(dx: 200, dy: -100))
 
-        let hovered = PointerSample(
-            location: CGPoint(x: 100, y: 50),
-            isInside: true,
-        ).surfaceInteraction(in: CGSize(width: 200, height: 100))
+        let hovered = PointerSample(location: CGPoint(x: 100, y: 50), isInside: true).surfaceInteraction(in: CGSize(width: 200, height: 100))
         expectNoDifference(hovered.phase, .hovered)
 
-        let overridden = PointerSample(isInside: true).surfaceInteraction(
-            in: CGSize(width: 0, height: 100),
-            phase: .idle,
-        )
+        let overridden = PointerSample(isInside: true).surfaceInteraction(in: CGSize(width: 0, height: 100), phase: .idle)
         expectNoDifference(overridden.phase, .idle)
         expectNoDifference(overridden.normalizedLocation, CGPoint(x: 0.5, y: 0.5))
     }
 
-    @Test
-    func appKitModifierFlagsMapExpectedSwiftUIModifiers() {
+    @Test func appKitModifierFlagsMapExpectedSwiftUIModifiers() {
         let flags: NSEvent.ModifierFlags = [.capsLock, .shift, .control, .option, .command, .numericPad]
         let mapped = EventModifiers(appKitFlags: flags)
         expectNoDifference(mapped, [.capsLock, .shift, .control, .option, .command, .numericPad])
         expectNoDifference(EventModifiers(appKitFlags: []), [])
     }
 
-    @Test
-    func mouseButtonBoundsMasksAndAppKitPressedBitmaskWork() {
+    @Test func mouseButtonBoundsMasksAndAppKitPressedBitmaskWork() {
         expectNoDifference(MouseButton(rawValue: -1), nil)
         expectNoDifference(MouseButton(rawValue: Int.bitWidth), nil)
 

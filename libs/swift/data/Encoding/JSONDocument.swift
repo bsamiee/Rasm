@@ -25,9 +25,7 @@ public struct JSONDocument<Known: Codable & Sendable>: Codable, Sendable {
         sourceKeyMap = sink.map
     }
 
-    public func replacingKnown(_ known: Known) -> Self {
-        Self(fields: fields, known: known, sourceKeyMap: sourceKeyMap)
-    }
+    public func replacingKnown(_ known: Known) -> Self { Self(fields: fields, known: known, sourceKeyMap: sourceKeyMap) }
 
     public func encode(to encoder: any Encoder) throws {
         let sink = KeySink()
@@ -51,9 +49,7 @@ private final class SourceKeySink {
     let sourceKeys: Set<String>
     var map: [String: String] = [:]
 
-    init(sourceKeys: Set<String>) {
-        self.sourceKeys = sourceKeys
-    }
+    init(sourceKeys: Set<String>) { self.sourceKeys = sourceKeys }
 
     func record<Key: CodingKey>(_ key: Key, in base: KeyedDecodingContainer<Key>, lookup: KeyedDecodingContainer<LookupKey>) {
         let keyName = key.stringValue
@@ -63,9 +59,7 @@ private final class SourceKeySink {
 }
 
 private func fromSnakeCase(_ key: String) -> String {
-    guard !key.isEmpty, let first = key.firstIndex(where: { ch in ch != "_" }), let last = key.lastIndex(where: { ch in ch != "_" }) else {
-        return key
-    }
+    guard !key.isEmpty, let first = key.firstIndex(where: { ch in ch != "_" }), let last = key.lastIndex(where: { ch in ch != "_" }) else { return key }
     let leading = key[..<first]
     let trailing = key[key.index(after: last)...]
     let words = key[first...last].split(separator: "_", omittingEmptySubsequences: true)
@@ -81,22 +75,12 @@ private struct TrackedDecoder: Decoder {
     var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
 
     func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
-        KeyedDecodingContainer(
-            TrackedKeyedDecodingContainer(
-                base: try base.container(keyedBy: type),
-                lookup: try base.container(keyedBy: LookupKey.self),
-                sink: sink,
-            )
-        )
+        KeyedDecodingContainer(TrackedKeyedDecodingContainer(base: try base.container(keyedBy: type), lookup: try base.container(keyedBy: LookupKey.self), sink: sink))
     }
 
-    func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
-        try base.unkeyedContainer()
-    }
+    func unkeyedContainer() throws -> any UnkeyedDecodingContainer { try base.unkeyedContainer() }
 
-    func singleValueContainer() throws -> any SingleValueDecodingContainer {
-        try base.singleValueContainer()
-    }
+    func singleValueContainer() throws -> any SingleValueDecodingContainer { try base.singleValueContainer() }
 }
 
 private struct TrackedKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingProxy {
@@ -113,9 +97,7 @@ private struct TrackedKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingProxy
     func contains(_ key: Key) -> Bool { base.contains(prepareKey(key)) }
 }
 
-private final class KeySink {
-    var keys: Set<String> = []
-}
+private final class KeySink { var keys: Set<String> = [] }
 
 private struct KnownKeyEncoder: Encoder {
     let sink: KeySink
@@ -127,13 +109,9 @@ private struct KnownKeyEncoder: Encoder {
         KeyedEncodingContainer(KnownKeyContainer(sink: sink, codingPath: codingPath, userInfo: userInfo, capturesRootKeys: capturesRootKeys))
     }
 
-    func unkeyedContainer() -> any UnkeyedEncodingContainer {
-        KnownUnkeyedContainer(sink: sink, codingPath: codingPath, userInfo: userInfo)
-    }
+    func unkeyedContainer() -> any UnkeyedEncodingContainer { KnownUnkeyedContainer(sink: sink, codingPath: codingPath, userInfo: userInfo) }
 
-    func singleValueContainer() -> any SingleValueEncodingContainer {
-        KnownSingleContainer(codingPath: codingPath)
-    }
+    func singleValueContainer() -> any SingleValueEncodingContainer { KnownSingleContainer(codingPath: codingPath) }
 }
 
 private struct KnownKeyContainer<Key: CodingKey>: UniformKeyedEncodingContainer {
@@ -161,9 +139,7 @@ private struct KnownKeyContainer<Key: CodingKey>: UniformKeyedEncodingContainer 
         return KnownUnkeyedContainer(sink: sink, codingPath: codingPath + [key], userInfo: userInfo)
     }
 
-    mutating func superEncoder() -> any Encoder {
-        KnownKeyEncoder(sink: sink, codingPath: codingPath, userInfo: userInfo, capturesRootKeys: capturesRootKeys)
-    }
+    mutating func superEncoder() -> any Encoder { KnownKeyEncoder(sink: sink, codingPath: codingPath, userInfo: userInfo, capturesRootKeys: capturesRootKeys) }
 
     mutating func superEncoder(forKey key: Key) -> any Encoder {
         record(key)

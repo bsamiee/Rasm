@@ -10,51 +10,27 @@ package import Privacy
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol CoreFoundationType: AnyObject {
-    static var typeID: CFTypeID { get }
-}
+public protocol CoreFoundationType: AnyObject { static var typeID: CFTypeID { get } }
 
-extension CoreFoundationType {
-    public static func decode(_ value: CFTypeRef) -> Self? {
-        unsafe CFGetTypeID(value) == typeID ? unsafeDowncast(value, to: Self.self) : nil
-    }
-}
+extension CoreFoundationType { public static func decode(_ value: CFTypeRef) -> Self? { unsafe CFGetTypeID(value) == typeID ? unsafeDowncast(value, to: Self.self) : nil } }
 
-extension AXUIElement: CoreFoundationType {
-    public static var typeID: CFTypeID { AXUIElementGetTypeID() }
-}
+extension AXUIElement: CoreFoundationType { public static var typeID: CFTypeID { AXUIElementGetTypeID() } }
 
-extension AXTextMarker: CoreFoundationType {
-    public static var typeID: CFTypeID { AXTextMarkerGetTypeID() }
-}
+extension AXTextMarker: CoreFoundationType { public static var typeID: CFTypeID { AXTextMarkerGetTypeID() } }
 
-extension AXTextMarkerRange: CoreFoundationType {
-    public static var typeID: CFTypeID { AXTextMarkerRangeGetTypeID() }
-}
+extension AXTextMarkerRange: CoreFoundationType { public static var typeID: CFTypeID { AXTextMarkerRangeGetTypeID() } }
 
-public protocol AXValueContent {
-    static var valueType: AXValueType { get }
-}
+public protocol AXValueContent { static var valueType: AXValueType { get } }
 
-extension CGPoint: AXValueContent {
-    public static var valueType: AXValueType { .cgPoint }
-}
+extension CGPoint: AXValueContent { public static var valueType: AXValueType { .cgPoint } }
 
-extension CGSize: AXValueContent {
-    public static var valueType: AXValueType { .cgSize }
-}
+extension CGSize: AXValueContent { public static var valueType: AXValueType { .cgSize } }
 
-extension CGRect: AXValueContent {
-    public static var valueType: AXValueType { .cgRect }
-}
+extension CGRect: AXValueContent { public static var valueType: AXValueType { .cgRect } }
 
-extension CFRange: AXValueContent {
-    public static var valueType: AXValueType { .cfRange }
-}
+extension CFRange: AXValueContent { public static var valueType: AXValueType { .cfRange } }
 
-extension AXError: AXValueContent {
-    public static var valueType: AXValueType { .axError }
-}
+extension AXError: AXValueContent { public static var valueType: AXValueType { .axError } }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -69,9 +45,7 @@ public let kAXSelectTextReplacementString = "AXSelectTextReplacementString"
 public let kAXSelectTextSearchStrings = "AXSelectTextSearchStrings"
 public let kAXVisibleOnlyKey = "AXVisibleOnly"
 
-extension AXMenuItemModifiers {
-    public static var function: Self { Self(rawValue: rasm_ax_menu_item_modifier_function_get()) }
-}
+extension AXMenuItemModifiers { public static var function: Self { Self(rawValue: rasm_ax_menu_item_modifier_function_get()) } }
 
 extension NSAccessibility.Attribute {
     // --- [PRIVATE_SPI]
@@ -164,9 +138,7 @@ public enum AccessibilitySectionKey: Sendable {
     public static var object: String { accessibilitySymbol(.sectionKeyObject) }
 }
 
-private func accessibilitySymbol(_ symbol: AXSymbol) -> String {
-    (rasm_ax_symbol_get(symbol) as String?) ?? ""
-}
+private func accessibilitySymbol(_ symbol: AXSymbol) -> String { (rasm_ax_symbol_get(symbol) as String?) ?? "" }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -203,9 +175,7 @@ extension AXUIElement {
         return status == AXError.success.rawValue && windowID != kCGNullWindowID ? CGWindowID(windowID) : nil
     }
 
-    public func setMessagingTimeout(_ seconds: Float) -> AXError {
-        AXUIElementSetMessagingTimeout(self, seconds)
-    }
+    public func setMessagingTimeout(_ seconds: Float) -> AXError { AXUIElementSetMessagingTimeout(self, seconds) }
 
     // --- [READS]
 
@@ -215,10 +185,7 @@ extension AXUIElement {
         return (answer, value)
     }
 
-    public func attributes(
-        _ requested: [NSAccessibility.Attribute],
-        interning intern: (AXUIElement) -> Int? = { _ in nil },
-    ) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
+    public func attributes(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> Int? = { _ in nil }) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
         var slots: CFArray?
         let error = unsafe AXUIElementCopyMultipleAttributeValues(self, requested.map(\.rawValue) as CFArray, [], &slots)
         guard error == .success else { return (error, [:]) }
@@ -258,13 +225,9 @@ extension AXUIElement {
         return (error, error == .success && settable.boolValue)
     }
 
-    public func writeAttribute(_ attribute: NSAccessibility.Attribute, value: CFTypeRef) -> AXError {
-        AXUIElementSetAttributeValue(self, attribute.rawValue as CFString, value)
-    }
+    public func writeAttribute(_ attribute: NSAccessibility.Attribute, value: CFTypeRef) -> AXError { AXUIElementSetAttributeValue(self, attribute.rawValue as CFString, value) }
 
-    public func performAction(_ action: NSAccessibility.Action) -> AXError {
-        AXUIElementPerformAction(self, action.rawValue as CFString)
-    }
+    public func performAction(_ action: NSAccessibility.Action) -> AXError { AXUIElementPerformAction(self, action.rawValue as CFString) }
 
     public func value(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, value: AttributeValue?) {
         let raw = rawAttribute(attribute)
@@ -277,23 +240,17 @@ extension AXUIElement {
         return read.values.frame
     }
 
-    public var role: NSAccessibility.Role? {
-        value(.role).value?.text.map(NSAccessibility.Role.init(rawValue:))
-    }
+    public var role: NSAccessibility.Role? { value(.role).value?.text.map(NSAccessibility.Role.init(rawValue:)) }
 
-    public var subrole: NSAccessibility.Subrole? {
-        value(.subrole).value?.text.map(NSAccessibility.Subrole.init(rawValue:))
-    }
+    public var subrole: NSAccessibility.Subrole? { value(.subrole).value?.text.map(NSAccessibility.Subrole.init(rawValue:)) }
 
-    public var parent: AXUIElement? {
-        rawAttribute(.parent).value.flatMap(Self.decode)
-    }
+    public var parent: AXUIElement? { rawAttribute(.parent).value.flatMap(Self.decode) }
 
     public var ancestors: some Sequence<AXUIElement> {
         parentChain.lazy.compactMap { result in
             switch result {
-                case .success(let element): element
-                case .failure: nil
+            case .success(let element): element
+            case .failure: nil
             }
         }
     }
@@ -308,14 +265,9 @@ extension AXUIElement {
             let read = element.rawAttribute(.parent)
             state.next =
                 switch read.answer {
-                    case .success:
-                        read.value.flatMap(Self.decode).flatMap { parent in
-                            state.seen.insert(parent).inserted ? .success(parent) : nil
-                        }
-                    case .attributeUnsupported, .noValue:
-                        nil
-                    default:
-                        .failure(DomainError<WindowServerReason>(read.answer, subject: NSAccessibility.Attribute.parent.rawValue))
+                case .success: read.value.flatMap(Self.decode).flatMap { parent in state.seen.insert(parent).inserted ? .success(parent) : nil }
+                case .attributeUnsupported, .noValue: nil
+                default: .failure(DomainError<WindowServerReason>(read.answer, subject: NSAccessibility.Attribute.parent.rawValue))
                 }
             state.depth += 1
             return step
@@ -324,21 +276,12 @@ extension AXUIElement {
 
     public var diagnosticName: String {
         let values = attributes([.roleDescription, .role, .title, .description, .attributedDescription]).values
-        let roleName =
-            values[.roleDescription]?.text.flatMap { text in text.isEmpty ? nil : text }
-            ?? values[.role]?.text
-            ?? NSAccessibility.Role.unknown.rawValue
-        let label = [values[.title], values[.description], values[.attributedDescription]]
-            .lazy
-            .compactMap { value in value?.text }
-            .first { text in !text.isEmpty }
+        let roleName = values[.roleDescription]?.text.flatMap { text in text.isEmpty ? nil : text } ?? values[.role]?.text ?? NSAccessibility.Role.unknown.rawValue
+        let label = [values[.title], values[.description], values[.attributedDescription]].lazy.compactMap { value in value?.text }.first { text in !text.isEmpty }
         return label.map { label in "\(roleName) \(String(reflecting: label))" } ?? roleName
     }
 
-    package func element(
-        _ id: Int,
-        interning intern: (AXUIElement) -> Int,
-    ) -> (answer: AXError, element: AccessibilityElement) {
+    package func element(_ id: Int, interning intern: (AXUIElement) -> Int) -> (answer: AXError, element: AccessibilityElement) {
         let listed = attributeNames()
         let names = listed.names
         let sized: [NSAccessibility.Attribute] = names.contains(.ariaPosInSet) && !names.contains(.ariaSetSize) ? [.ariaSetSize] : []
@@ -346,48 +289,28 @@ extension AXUIElement {
         let offered = read.answer == .success ? actions() : nil
         let performable: (answer: AXError, actions: [NSAccessibility.Action]) =
             switch offered {
-                case .some((.success, let actions)): (.success, actions)
-                case .some((.failure, _)), .some((.attributeUnsupported, _)), .some((.actionUnsupported, _)), .some((.notImplemented, _)): (.success, [])
-                case .some((let unanswered, _)): (unanswered, [])
-                case .none: (read.answer, [])
+            case .some((.success, let actions)): (.success, actions)
+            case .some((.failure, _)), .some((.attributeUnsupported, _)), .some((.actionUnsupported, _)), .some((.notImplemented, _)): (.success, [])
+            case .some((let unanswered, _)): (unanswered, [])
+            case .none: (read.answer, [])
             }
         let described = describeActions(performable.actions, initialAnswer: performable.answer)
         let detectedRole = described.answer == .success ? read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)) : nil
         let writable =
             switch (detectedRole, read.values[.editableAncestor]) {
-                case (.some(.textField), _), (.some(.textArea), _), (.some, .some(.element)):
-                    isSettable(.value)
-                case (.some, _), (.none, _):
-                    (answer: AXError.success, settable: false)
+            case (.some(.textField), _), (.some(.textArea), _), (.some, .some(.element)): isSettable(.value)
+            case (.some, _), (.none, _): (answer: AXError.success, settable: false)
             }
-        let rowsResult: (answer: AXError, count: Int?) =
-            if described.answer == .success, names.contains(.rows) {
-                readRowCount()
-            } else {
-                (.success, nil)
-            }
+        let rowsResult: (answer: AXError, count: Int?) = if described.answer == .success, names.contains(.rows) { readRowCount() } else { (.success, nil) }
         let windowCandidate: (answer: AXError, window: CGWindowID?) =
             switch detectedRole {
-                case .some(.window), .some(.sheet), .some(.drawer), .some(.popover):
-                    readWindowCandidate()
-                case .some, .none:
-                    (.success, nil)
+            case .some(.window), .some(.sheet), .some(.drawer), .some(.popover): readWindowCandidate()
+            case .some, .none: (.success, nil)
             }
-        let finalAnswer: AXError =
-            if [writable.answer, rowsResult.answer, windowCandidate.answer].contains(.cannotComplete) {
-                .cannotComplete
-            } else {
-                described.answer
-            }
+        let finalAnswer: AXError = if [writable.answer, rowsResult.answer, windowCandidate.answer].contains(.cannotComplete) { .cannotComplete } else { described.answer }
         let built = AccessibilityElement(
-            id: id,
-            values: read.values,
-            actions: performable.actions,
-            window: windowCandidate.window,
-            descriptions: described.descriptions,
-            settable: writable.answer == .success ? writable.settable : nil,
-            rows: rowsResult.count,
-        )
+            id: id, values: read.values, actions: performable.actions, window: windowCandidate.window, descriptions: described.descriptions,
+            settable: writable.answer == .success ? writable.settable : nil, rows: rowsResult.count)
         return (finalAnswer, built)
     }
 
@@ -397,10 +320,7 @@ extension AXUIElement {
         return (answer, answer == .success ? count : nil)
     }
 
-    private func describeActions(
-        _ actions: [NSAccessibility.Action],
-        initialAnswer: AXError,
-    ) -> (answer: AXError, descriptions: [NSAccessibility.Action: String]) {
+    private func describeActions(_ actions: [NSAccessibility.Action], initialAnswer: AXError) -> (answer: AXError, descriptions: [NSAccessibility.Action: String]) {
         guard initialAnswer == .success else { return (initialAnswer, [:]) }
         let lookups = actions.compactMap { action -> (action: NSAccessibility.Action, answer: AXError, text: String?)? in
             guard action.description == nil else { return nil }
@@ -413,9 +333,7 @@ extension AXUIElement {
             lookups.compactMap { entry -> (NSAccessibility.Action, String)? in
                 guard entry.answer == .success, let text = entry.text else { return nil }
                 return (entry.action, text)
-            },
-            uniquingKeysWith: { first, _ in first },
-        )
+            }, uniquingKeysWith: { first, _ in first })
         return (answer, descriptions)
     }
 
@@ -427,20 +345,9 @@ extension AXUIElement {
     }
 
     package func makeFailure(
-        _ error: AXError,
-        reading attribute: String,
-        processName: String? = nil,
-        processExited: Bool = false,
-        isAction: Bool = false,
-        missingAccessibility: DomainError<PrivacyReason>? = nil,
+        _ error: AXError, reading attribute: String, processName: String? = nil, processExited: Bool = false, isAction: Bool = false, missingAccessibility: DomainError<PrivacyReason>? = nil
     ) -> DomainError<WindowServerReason> {
         let subject = processName.map { appName in "\(attribute) of \(appName)" } ?? "\(attribute) of \(diagnosticName)"
-        return DomainError<WindowServerReason>(
-            error,
-            subject: subject,
-            processExited: processExited,
-            isAction: isAction,
-            missingAccessibility: missingAccessibility,
-        )
+        return DomainError<WindowServerReason>(error, subject: subject, processExited: processExited, isAction: isAction, missingAccessibility: missingAccessibility)
     }
 }

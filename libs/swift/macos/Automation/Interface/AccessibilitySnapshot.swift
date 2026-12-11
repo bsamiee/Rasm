@@ -32,16 +32,12 @@ struct AccessibilitySnapshot: Sendable {
                 guard let number = element.window, !cut.contains(element.id) else { return nil }
                 let hasDescendant = !element.children.isEmpty && element.children.allSatisfy { child in read.contains(child) }
                 return hasDescendant ? number : nil
-            }
-        )
+            })
     }
 
     func opaqueContainers(excluding described: Set<CGWindowID>) -> [CGWindowID: Int] {
         let pairs = elements.compactMap { element -> (CGWindowID, Int)? in
-            guard let number = element.window,
-                !described.contains(number),
-                element.role == .window || element.role == .menu
-            else { return nil }
+            guard let number = element.window, !described.contains(number), element.role == .window || element.role == .menu else { return nil }
             return (number, element.id)
         }
         return Dictionary(pairs) { first, _ in first }
@@ -51,16 +47,11 @@ struct AccessibilitySnapshot: Sendable {
         let mainMenuLevel: CGWindowLevel = CGWindowLevelForKey(.mainMenuWindow)
         let popUpMenuLevel: CGWindowLevel = CGWindowLevelForKey(.popUpMenuWindow)
         return windows.filter { row in
-            row.onScreen
-                && !described.contains(row.number)
-                && (row.container == nil || opaque[row.number] != nil)
-                && (row.layer < mainMenuLevel || row.layer == popUpMenuLevel)
+            row.onScreen && !described.contains(row.number) && (row.container == nil || opaque[row.number] != nil) && (row.layer < mainMenuLevel || row.layer == popUpMenuLevel)
         }
     }
 
-    static func isPopUpLevel(_ layer: CGWindowLevel) -> Bool {
-        layer == CGWindowLevelForKey(.modalPanelWindow) || layer == CGWindowLevelForKey(.popUpMenuWindow)
-    }
+    static func isPopUpLevel(_ layer: CGWindowLevel) -> Bool { layer == CGWindowLevelForKey(.modalPanelWindow) || layer == CGWindowLevelForKey(.popUpMenuWindow) }
 
     var popUpWindows: [InstanceState.Window] {
         let described: Set<CGWindowID> = self.described

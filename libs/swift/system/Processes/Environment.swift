@@ -14,19 +14,11 @@ extension Environment {
         let marker = UUID().uuidString
         let printed: String = try await Configuration(
             executable: .path(shell),
-            arguments: Arguments(
-                executablePathOverride: shell.lastComponent.map { name in "-" + name.string },
-                remainingValues: ["-c", "printf %s \(marker); exec /usr/bin/env -0"],
-            ),
-            environment: .custom(["HOME": home, "LOGNAME": user, "PATH": _PATH_DEFPATH, "SHELL": shell.string, "USER": user]),
-            workingDirectory: FilePath(home),
-            platformOptions: .session(shutDownWithin: timeout),
-        )
-        .run(input: .none, output: .string(limit: sysconf(_SC_ARG_MAX)), error: .string(limit: 1 << 20), within: timeout) { _ in }
-        .standardOutput
-        guard let start = printed.firstRange(of: marker)?.upperBound else {
-            throw DomainError<ProcessReason>(subject: "Environment printed by \(shell.string)", reason: .notFound)
-        }
+            arguments: Arguments(executablePathOverride: shell.lastComponent.map { name in "-" + name.string }, remainingValues: ["-c", "printf %s \(marker); exec /usr/bin/env -0"]),
+            environment: .custom(["HOME": home, "LOGNAME": user, "PATH": _PATH_DEFPATH, "SHELL": shell.string, "USER": user]), workingDirectory: FilePath(home),
+            platformOptions: .session(shutDownWithin: timeout)
+        ).run(input: .none, output: .string(limit: sysconf(_SC_ARG_MAX)), error: .string(limit: 1 << 20), within: timeout) { _ in }.standardOutput
+        guard let start = printed.firstRange(of: marker)?.upperBound else { throw DomainError<ProcessReason>(subject: "Environment printed by \(shell.string)", reason: .notFound) }
         return Dictionary(
             printed[start...].split(separator: "\0").lazy.compactMap { variable in
                 guard let equals = variable.firstIndex(of: "="), let key = Self.Key(rawValue: String(variable[..<equals])) else { return nil }
@@ -49,9 +41,7 @@ extension Environment {
                     guard unsafe found != nil else { throw DomainError<ProcessReason>(subject: subject, reason: .notFound) }
                     return unsafe (String(cString: record.pw_name), String(cString: record.pw_dir), String(cString: record.pw_shell))
                 }
-            } catch  where error.reason == .system(.outOfRange) {
-                capacity *= 2
-            }
+            } catch  where error.reason == .system(.outOfRange) { capacity *= 2 }
         }
         throw DomainError<ProcessReason>(subject: subject, reason: .system(.outOfRange))
     }

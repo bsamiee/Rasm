@@ -52,25 +52,16 @@ private struct PixelBuffer: Sendable {
     func alphaPixelCount(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> Int {
         let clampedX = max(0, xRange.lowerBound)..<min(width, xRange.upperBound)
         let clampedY = max(0, yRange.lowerBound)..<min(height, yRange.upperBound)
-        return clampedY.reduce(0) { total, row in
-            total + clampedX.count { column in bytes[(row * width + column) * 4 + 3] > threshold }
-        }
+        return clampedY.reduce(0) { total, row in total + clampedX.count { column in bytes[(row * width + column) * 4 + 3] > threshold } }
     }
 
     func meterTrackBands(minimumRunWidth: Int, threshold: UInt8 = 2) -> [RenderedBand] {
         let matchingRows: [(y: Int, minX: Int, maxX: Int)] = (0..<height).compactMap { row in
-            longestLitRun(inRow: row, threshold: threshold).flatMap { run in
-                run.maxX - run.minX + 1 >= minimumRunWidth ? (row, run.minX, run.maxX) : nil
-            }
+            longestLitRun(inRow: row, threshold: threshold).flatMap { run in run.maxX - run.minX + 1 >= minimumRunWidth ? (row, run.minX, run.maxX) : nil }
         }
         return matchingRows.reduce(into: []) { bands, row in
             if let last = bands.last, row.y == last.maxY + 1 {
-                bands[bands.count - 1] = RenderedBand(
-                    minX: min(last.minX, row.minX),
-                    maxX: max(last.maxX, row.maxX),
-                    minY: last.minY,
-                    maxY: row.y,
-                )
+                bands[bands.count - 1] = RenderedBand(minX: min(last.minX, row.minX), maxX: max(last.maxX, row.maxX), minY: last.minY, maxY: row.y)
             } else {
                 bands.append(RenderedBand(minX: row.minX, maxX: row.maxX, minY: row.y, maxY: row.y))
             }
@@ -80,38 +71,26 @@ private struct PixelBuffer: Sendable {
     func litVerticalBounds(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> (minY: Int, maxY: Int)? {
         let clampedX = max(0, xRange.lowerBound)..<min(width, xRange.upperBound)
         let clampedY = max(0, yRange.lowerBound)..<min(height, yRange.upperBound)
-        let litRows = clampedY.filter { row in
-            clampedX.contains { column in isLit(x: column, y: row, threshold: threshold) }
-        }
+        let litRows = clampedY.filter { row in clampedX.contains { column in isLit(x: column, y: row, threshold: threshold) } }
         return litRows.first.flatMap { first in litRows.last.map { last in (first, last) } }
     }
 
     private func longestLitRun(inRow row: Int, threshold: UInt8) -> (minX: Int, maxX: Int)? {
-        (0..<width)
-            .split { column in !isLit(x: column, y: row, threshold: threshold) }
-            .max { lhs, rhs in lhs.count < rhs.count }
-            .flatMap { run in
-                run.first.flatMap { first in run.last.map { last in (first, last) } }
-            }
+        (0..<width).split { column in !isLit(x: column, y: row, threshold: threshold) }.max { lhs, rhs in lhs.count < rhs.count }.flatMap { run in
+            run.first.flatMap { first in run.last.map { last in (first, last) } }
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct RelayAlignmentTests {
-    @Test
-    func accountUsageCodableRoundTripPreservesArrayWireFormatOrderAndBlockingReset() throws {
+@Suite struct RelayAlignmentTests {
+    @Test func accountUsageCodableRoundTripPreservesArrayWireFormatOrderAndBlockingReset() throws {
         let epoch = Date.testEpoch
         let weekly = try RateLimitWindow(kind: .weekly, percent: 62, resetsAt: epoch.addingTimeInterval(3 * 86_400))
         let secondary = try RateLimitWindow(kind: .secondaryWeekly, percent: 84, resetsAt: epoch.addingTimeInterval(10 * 86_400))
         let sonnet = try RateLimitWindow(kind: .model("Sonnet"), percent: 25, resetsAt: epoch.addingTimeInterval(2 * 86_400))
-        let original = AccountUsage(
-            windows: [weekly, secondary, sonnet],
-            ordinaryUsageAllowed: true,
-            observedAt: epoch,
-            signInExpiresAt: epoch.addingTimeInterval(20 * 86_400),
-        )
+        let original = AccountUsage(windows: [weekly, secondary, sonnet], ordinaryUsageAllowed: true, observedAt: epoch, signInExpiresAt: epoch.addingTimeInterval(20 * 86_400))
 
         let encoded = try JSONEncoder().encode(original)
         let wire = try JSONDecoder().decode(WireUsage.self, from: encoded)
@@ -126,46 +105,25 @@ struct RelayAlignmentTests {
         #expect(!decoded.isBlocked(at: epoch))
 
         let blockedSecondary = try RateLimitWindow(kind: .secondaryWeekly, percent: 100, resetsAt: epoch.addingTimeInterval(10 * 86_400))
-        let secondaryBlockedUsage = AccountUsage(
-            windows: [weekly, blockedSecondary],
-            ordinaryUsageAllowed: true,
-            observedAt: epoch,
-            signInExpiresAt: nil,
-        )
+        let secondaryBlockedUsage = AccountUsage(windows: [weekly, blockedSecondary], ordinaryUsageAllowed: true, observedAt: epoch, signInExpiresAt: nil)
         #expect(secondaryBlockedUsage.isBlocked(at: epoch))
         expectNoDifference(secondaryBlockedUsage.blockingReset(at: epoch), blockedSecondary)
 
         let blockedPrimary = try RateLimitWindow(kind: .weekly, percent: 100, resetsAt: epoch.addingTimeInterval(3 * 86_400))
-        let bothBlockedUsage = AccountUsage(
-            windows: [blockedPrimary, blockedSecondary],
-            ordinaryUsageAllowed: true,
-            observedAt: epoch,
-            signInExpiresAt: nil,
-        )
+        let bothBlockedUsage = AccountUsage(windows: [blockedPrimary, blockedSecondary], ordinaryUsageAllowed: true, observedAt: epoch, signInExpiresAt: nil)
         #expect(bothBlockedUsage.isBlocked(at: epoch))
         expectNoDifference(bothBlockedUsage.blockingReset(at: epoch), blockedSecondary)
 
         let expiredBlock = try RateLimitWindow(kind: .weekly, percent: 100, resetsAt: epoch.addingTimeInterval(-10))
-        let unblockedUsage = AccountUsage(
-            windows: [expiredBlock],
-            ordinaryUsageAllowed: true,
-            observedAt: epoch,
-            signInExpiresAt: nil,
-        )
+        let unblockedUsage = AccountUsage(windows: [expiredBlock], ordinaryUsageAllowed: true, observedAt: epoch, signInExpiresAt: nil)
         #expect(!unblockedUsage.isBlocked(at: epoch))
 
-        let ordinaryDisallowed = AccountUsage(
-            windows: [weekly],
-            ordinaryUsageAllowed: false,
-            observedAt: epoch,
-            signInExpiresAt: nil,
-        )
+        let ordinaryDisallowed = AccountUsage(windows: [weekly], ordinaryUsageAllowed: false, observedAt: epoch, signInExpiresAt: nil)
         #expect(ordinaryDisallowed.isBlocked(at: epoch))
         expectNoDifference(ordinaryDisallowed.blockingReset(at: epoch), weekly)
     }
 
-    @Test
-    func accountUsageDuplicateKeyResolutionAndRangeValidation() throws {
+    @Test func accountUsageDuplicateKeyResolutionAndRangeValidation() throws {
         let epoch = Date.testEpoch
         let earlyReset = epoch.addingTimeInterval(2 * 86_400)
         let lateReset = epoch.addingTimeInterval(5 * 86_400)
@@ -188,31 +146,20 @@ struct RelayAlignmentTests {
         expectNoDifference(decoded.windows[.model("Sonnet")]?.resetsAt, lateReset)
 
         let direct = try AccountUsage(
-            windows: [
-                RateLimitWindow(kind: .secondaryWeekly, percent: 40, resetsAt: earlyReset),
-                RateLimitWindow(kind: .secondaryWeekly, percent: 100, resetsAt: lateReset),
-            ],
-            ordinaryUsageAllowed: nil,
-            observedAt: epoch,
-            signInExpiresAt: nil,
-        )
+            windows: [RateLimitWindow(kind: .secondaryWeekly, percent: 40, resetsAt: earlyReset), RateLimitWindow(kind: .secondaryWeekly, percent: 100, resetsAt: lateReset)],
+            ordinaryUsageAllowed: nil, observedAt: epoch, signInExpiresAt: nil)
         expectNoDifference(direct.windows.count, 1)
         expectNoDifference(direct.windows[.secondaryWeekly]?.percent, 100)
         #expect(direct.isBlocked(at: epoch))
 
-        let negative = #expect(throws: AccountError.self) {
-            _ = try RateLimitWindow(kind: .weekly, percent: -0.1, resetsAt: nil)
-        }
+        let negative = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: -0.1, resetsAt: nil) }
         expectNoDifference(negative?.reason, .outOfRange)
 
-        let overflow = #expect(throws: AccountError.self) {
-            _ = try RateLimitWindow(kind: .weekly, percent: 100.1, resetsAt: nil)
-        }
+        let overflow = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: 100.1, resetsAt: nil) }
         expectNoDifference(overflow?.reason, .outOfRange)
     }
 
-    @Test
-    func codexProtocolDisambiguatesDistinctWeeklyWindowsAndHandlesBoundaryCases() throws {
+    @Test func codexProtocolDisambiguatesDistinctWeeklyWindowsAndHandlesBoundaryCases() throws {
         let epoch = Date.testEpoch
         let identity = try AccountIdentity(accountID: "user-1", organizationID: "org-1", email: "codex@example.com", plan: "pro")
 
@@ -292,14 +239,11 @@ struct RelayAlignmentTests {
             }
             """
         let wrongAccountLimits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(wrongAccountJSON.utf8))
-        let mismatch = #expect(throws: AccountError.self) {
-            _ = try wrongAccountLimits.usage(identity: identity, observedAt: epoch)
-        }
+        let mismatch = #expect(throws: AccountError.self) { _ = try wrongAccountLimits.usage(identity: identity, observedAt: epoch) }
         expectNoDifference(mismatch?.reason, .signInRequired(.otherAccount))
     }
 
-    @Test
-    func antigravityReadingOrdersBucketsFiltersDisabledAndDeduplicatesSafely() throws {
+    @Test func antigravityReadingOrdersBucketsFiltersDisabledAndDeduplicatesSafely() throws {
         let epoch = Date.testEpoch
         let statusLine = """
             {
@@ -316,21 +260,12 @@ struct RelayAlignmentTests {
             }
             """
         let reading = try #require(try AntigravityReading.decode(Data(statusLine.utf8), observedAt: epoch))
-        expectNoDifference(
-            Array(reading.usage.windows.keys),
-            [
-                .model("Gemini weekly"),
-                .model("Gemini 5h"),
-                .model("Claude and GPT weekly"),
-                .model("Claude and GPT 5h"),
-            ],
-        )
+        expectNoDifference(Array(reading.usage.windows.keys), [.model("Gemini weekly"), .model("Gemini 5h"), .model("Claude and GPT weekly"), .model("Claude and GPT 5h")])
         expectNoDifference(reading.usage.windows[.model("Gemini weekly")]?.percent, 90)
         expectNoDifference(reading.usage.windows[.model("Claude and GPT weekly")]?.resetsAt, nil)
     }
 
-    @Test
-    func rateLimitWindowFormattingCoversAllBucketsDeterministically() throws {
+    @Test func rateLimitWindowFormattingCoversAllBucketsDeterministically() throws {
         let epoch = Date.testEpoch
         let past = try RateLimitWindow(kind: .weekly, percent: 100, resetsAt: epoch.addingTimeInterval(-5))
         #expect(past.hasReset(at: epoch))
@@ -361,18 +296,13 @@ struct RelayAlignmentTests {
         #expect(hasFarText)
     }
 
-    @Test
-    func antigravityObservationTracksAndRestoresJSONValueSettingsWithoutLoss() async throws {
+    @Test func antigravityObservationTracksAndRestoresJSONValueSettingsWithoutLoss() async throws {
         try await withTemporaryDirectory { root in
             let home = root.appending(path: "home", directoryHint: .isDirectory)
             let state = root.appending(path: "state", directoryHint: .isDirectory)
             let helper = root.appending(path: "relay-antigravity-capture")
             try FileManager.default.createDirectory(at: home.appending(path: ".gemini/antigravity-cli", directoryHint: .isDirectory), withIntermediateDirectories: true)
-            let created = FileManager.default.createFile(
-                atPath: helper.path(percentEncoded: false),
-                contents: Data("#!/bin/sh\n".utf8),
-                attributes: [.posixPermissions: 0o700],
-            )
+            let created = FileManager.default.createFile(atPath: helper.path(percentEncoded: false), contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o700])
             try #require(created)
 
             let locations = FileLocations(home: home, stateDirectory: state)
@@ -425,22 +355,16 @@ struct RelayAlignmentTests {
             expectNoDifference(restoredCommand.statusLine.command, "echo custom")
 
             try Data(#"{"statusLine":false}"#.utf8).write(to: settingsFile, options: [])
-            let disabled = await #expect(throws: AccountError.self) {
-                try await observation.track(identity)
-            }
+            let disabled = await #expect(throws: AccountError.self) { try await observation.track(identity) }
             expectNoDifference(disabled?.reason, .antigravitySettingsDisabled)
 
             try Data(#"{"statusLine":42}"#.utf8).write(to: settingsFile, options: [])
-            let invalid = await #expect(throws: AccountError.self) {
-                try await observation.track(identity)
-            }
+            let invalid = await #expect(throws: AccountError.self) { try await observation.track(identity) }
             expectNoDifference(invalid?.reason, .antigravityInvalidStatusLine)
         }
     }
 
-    @MainActor
-    @Test
-    func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {
+    @MainActor @Test func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {
         let plain = AppDelegate.statusGlyphs.plain
         let plainRepeat = AppDelegate.statusGlyphs.plain
         let dotted = AppDelegate.statusGlyphs.attention
@@ -465,51 +389,31 @@ struct RelayAlignmentTests {
         #expect(dottedAlphaCount)
     }
 
-    @MainActor
-    @Test
-    func accountCardsAlignMeterBarsBitExactlyAcrossAllGlyphStates() throws {
+    @MainActor @Test func accountCardsAlignMeterBarsBitExactlyAcrossAllGlyphStates() throws {
         let epoch = Date.testEpoch
         let store = AccountStore(environment: [:])
         let claude = try makeAccountModel(
-            provider: .claude,
-            email: "active@example.com",
-            isActive: true,
-            signIn: nil,
+            provider: .claude, email: "active@example.com", isActive: true, signIn: nil,
             windows: [
                 RateLimitWindow(kind: .weekly, percent: 62, resetsAt: epoch.addingTimeInterval(3 * 86_400)),
-                RateLimitWindow(kind: .model("Sonnet"), percent: 28, resetsAt: epoch.addingTimeInterval(2 * 86_400)),
-            ],
-            observedAt: epoch,
-        )
+                RateLimitWindow(kind: .model("Sonnet"), percent: 28, resetsAt: epoch.addingTimeInterval(2 * 86_400))
+            ], observedAt: epoch)
         let codex = try makeAccountModel(
-            provider: .openAI,
-            email: "inactive@example.com",
-            isActive: false,
-            signIn: nil,
+            provider: .openAI, email: "inactive@example.com", isActive: false, signIn: nil,
             windows: [
                 RateLimitWindow(kind: .weekly, percent: 45, resetsAt: epoch.addingTimeInterval(4 * 86_400)),
-                RateLimitWindow(kind: .secondaryWeekly, percent: 80, resetsAt: epoch.addingTimeInterval(10 * 86_400)),
-            ],
-            observedAt: epoch,
-        )
+                RateLimitWindow(kind: .secondaryWeekly, percent: 80, resetsAt: epoch.addingTimeInterval(10 * 86_400))
+            ], observedAt: epoch)
         let antigravity = try makeAccountModel(
-            provider: .antigravity,
-            email: "signin@example.com",
-            isActive: false,
-            signIn: .missing,
+            provider: .antigravity, email: "signin@example.com", isActive: false, signIn: .missing,
             windows: [
                 RateLimitWindow(kind: .model("Gemini weekly"), percent: 95, resetsAt: epoch.addingTimeInterval(5 * 86_400)),
                 RateLimitWindow(kind: .model("Gemini 5h"), percent: 15, resetsAt: epoch.addingTimeInterval(7_200)),
                 RateLimitWindow(kind: .model("Claude and GPT weekly"), percent: 70, resetsAt: epoch.addingTimeInterval(5 * 86_400)),
-                RateLimitWindow(kind: .model("Claude and GPT 5h"), percent: 5, resetsAt: epoch.addingTimeInterval(3_600)),
-            ],
-            observedAt: epoch,
-        )
+                RateLimitWindow(kind: .model("Claude and GPT 5h"), percent: 5, resetsAt: epoch.addingTimeInterval(3_600))
+            ], observedAt: epoch)
 
-        let cardsView = AccountCards(accounts: [claude, codex, antigravity], store: store, now: epoch)
-            .padding(16)
-            .frame(width: 384)
-            .background(Color.black)
+        let cardsView = AccountCards(accounts: [claude, codex, antigravity], store: store, now: epoch).padding(16).frame(width: 384).background(Color.black)
 
         let environment = ViewSnapshotEnvironment.deterministic
         let host = environment.hostingView(for: cardsView, layout: .sizeThatFits)
@@ -539,14 +443,12 @@ struct RelayAlignmentTests {
         }
     }
 
-    @MainActor
-    @Test
-    func providerGlyphStatesShareUniformGeometryAndCapHeightMidlineAlignment() throws {
+    @MainActor @Test func providerGlyphStatesShareUniformGeometryAndCapHeightMidlineAlignment() throws {
         let epoch = Date.testEpoch
         let store = AccountStore(environment: [:])
         let windows = try [
             RateLimitWindow(kind: .weekly, percent: 55, resetsAt: epoch.addingTimeInterval(3 * 86_400)),
-            RateLimitWindow(kind: .secondaryWeekly, percent: 30, resetsAt: epoch.addingTimeInterval(9 * 86_400)),
+            RateLimitWindow(kind: .secondaryWeekly, percent: 30, resetsAt: epoch.addingTimeInterval(9 * 86_400))
         ]
         let active = try makeAccountModel(provider: .claude, email: "card@example.com", isActive: true, signIn: nil, windows: windows, observedAt: epoch)
         let inactive = try makeAccountModel(provider: .claude, email: "card@example.com", isActive: false, signIn: nil, windows: windows, observedAt: epoch)
@@ -554,10 +456,7 @@ struct RelayAlignmentTests {
 
         let environment = ViewSnapshotEnvironment.deterministic
         func measure(_ model: AccountModel) throws -> (size: CGSize, bars: [RenderedBand], pixels: PixelBuffer) {
-            let card = AccountCard(model: model, store: store, now: epoch, remove: {})
-                .padding(16)
-                .frame(width: 384)
-                .background(Color.black)
+            let card = AccountCard(model: model, store: store, now: epoch, remove: {}).padding(16).frame(width: 384).background(Color.black)
             let host = environment.hostingView(for: card, layout: .sizeThatFits)
             let image = environment.renderImage(of: card, layout: .fixed(width: 384, height: host.bounds.height))
             let pixels = try PixelBuffer(image: image)
@@ -588,18 +487,8 @@ struct RelayAlignmentTests {
 
         for result in [activeResult, inactiveResult, signInResult] {
             let bar = try #require(result.bars.first)
-            let glyphBounds = try #require(
-                result.pixels.litVerticalBounds(
-                    xRange: 32..<(bar.minX - 12),
-                    yRange: (bar.minY - 44)..<bar.maxY,
-                )
-            )
-            let labelBounds = try #require(
-                result.pixels.litVerticalBounds(
-                    xRange: bar.minX..<(bar.minX + 180),
-                    yRange: (bar.minY - 36)..<(bar.minY - 2),
-                )
-            )
+            let glyphBounds = try #require(result.pixels.litVerticalBounds(xRange: 32..<(bar.minX - 12), yRange: (bar.minY - 44)..<bar.maxY))
+            let labelBounds = try #require(result.pixels.litVerticalBounds(xRange: bar.minX..<(bar.minX + 180), yRange: (bar.minY - 36)..<(bar.minY - 2)))
             let glyphMidY = Double(glyphBounds.minY + glyphBounds.maxY) * 0.5
             let labelMidY = Double(labelBounds.minY + labelBounds.maxY) * 0.5
             let alignedMidline = abs(glyphMidY - labelMidY) <= 6
@@ -607,30 +496,19 @@ struct RelayAlignmentTests {
         }
     }
 
-    @MainActor
-    @Test
-    func accountCardControlSizeScalesGlyphColumnMonotonicallyWhilePreservingAlignment() throws {
+    @MainActor @Test func accountCardControlSizeScalesGlyphColumnMonotonicallyWhilePreservingAlignment() throws {
         let epoch = Date.testEpoch
         let store = AccountStore(environment: [:])
         let model = try makeAccountModel(
-            provider: .claude,
-            email: "scale@example.com",
-            isActive: true,
-            signIn: nil,
+            provider: .claude, email: "scale@example.com", isActive: true, signIn: nil,
             windows: [
                 RateLimitWindow(kind: .weekly, percent: 50, resetsAt: epoch.addingTimeInterval(3 * 86_400)),
-                RateLimitWindow(kind: .model("Sonnet"), percent: 25, resetsAt: epoch.addingTimeInterval(2 * 86_400)),
-            ],
-            observedAt: epoch,
-        )
+                RateLimitWindow(kind: .model("Sonnet"), percent: 25, resetsAt: epoch.addingTimeInterval(2 * 86_400))
+            ], observedAt: epoch)
         let environment = ViewSnapshotEnvironment.deterministic
 
         func measureBars(controlSize: ControlSize) throws -> [RenderedBand] {
-            let card = AccountCard(model: model, store: store, now: epoch, remove: {})
-                .controlSize(controlSize)
-                .padding(16)
-                .frame(width: 384)
-                .background(Color.black)
+            let card = AccountCard(model: model, store: store, now: epoch, remove: {}).controlSize(controlSize).padding(16).frame(width: 384).background(Color.black)
             let host = environment.hostingView(for: card, layout: .sizeThatFits)
             let image = environment.renderImage(of: card, layout: .fixed(width: 384, height: host.bounds.height))
             return try PixelBuffer(image: image).meterTrackBands(minimumRunWidth: 400)
@@ -655,9 +533,7 @@ struct RelayAlignmentTests {
         #expect(scalesMonotonically)
     }
 
-    @MainActor
-    @Test
-    func menuBarExtraContentFitsCompactHeightWithout960ptFlash() throws {
+    @MainActor @Test func menuBarExtraContentFitsCompactHeightWithout960ptFlash() throws {
         let environment = ViewSnapshotEnvironment.deterministic
         let loadingView = MenuBarExtraContent(store: { nil })
         let loadingHost = environment.hostingView(for: loadingView, layout: .sizeThatFits)
@@ -679,15 +555,7 @@ struct RelayAlignmentTests {
         #expect(hasHeight)
     }
 
-    @MainActor
-    private func makeAccountModel(
-        provider: Provider,
-        email: String,
-        isActive: Bool,
-        signIn: SignInCause?,
-        windows: [RateLimitWindow],
-        observedAt: Date,
-    ) throws -> AccountModel {
+    @MainActor private func makeAccountModel(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {
         let identity = try AccountIdentity(accountID: email, organizationID: nil, email: email, plan: "pro")
         let account = Account(id: UUID(), provider: provider, identity: identity)
         let usage = AccountUsage(windows: windows, ordinaryUsageAllowed: true, observedAt: observedAt, signInExpiresAt: nil)

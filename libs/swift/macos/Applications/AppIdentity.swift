@@ -27,16 +27,12 @@ package struct AppIdentity: Sendable {
 
         package func add(variable: String, value: String, accepted: [String]) {
             state.withLock { state in
-                if state.reported.insert(variable).inserted {
-                    state.pending.append(["variable": .string(variable), "value": .string(value), "accepted": .string(accepted.joined(separator: ", "))])
-                }
+                if state.reported.insert(variable).inserted { state.pending.append(["variable": .string(variable), "value": .string(value), "accepted": .string(accepted.joined(separator: ", "))]) }
             }
         }
 
         package func log(to logger: Logging.Logger) {
-            for metadata in state.withLock({ state in exchange(&state.pending, with: []) }) {
-                logger.warning("Setting value unrecognized, default stands", metadata: metadata)
-            }
+            for metadata in state.withLock({ state in exchange(&state.pending, with: []) }) { logger.warning("Setting value unrecognized, default stands", metadata: metadata) }
         }
     }
 
@@ -52,9 +48,7 @@ package struct AppIdentity: Sendable {
     private let stored: MutableInMemoryProvider
     private let usesCustomDomain: Bool
 
-    package var preferences: [AbsoluteConfigKey: ConfigValue] {
-        Self.preferences(for: identifier, defaults: userDefaults())
-    }
+    package var preferences: [AbsoluteConfigKey: ConfigValue] { Self.preferences(for: identifier, defaults: userDefaults()) }
 
     private init() {
         let bundle = Bundle.main
@@ -96,28 +90,23 @@ package struct AppIdentity: Sendable {
         return Set(next.keys)
     }
 
-    private func userDefaults() -> UserDefaults {
-        usesCustomDomain ? (UserDefaults(suiteName: identifier) ?? .standard) : .standard
-    }
+    private func userDefaults() -> UserDefaults { usesCustomDomain ? (UserDefaults(suiteName: identifier) ?? .standard) : .standard }
 
     private static func preferences(for identifier: String, defaults: UserDefaults) -> [AbsoluteConfigKey: ConfigValue] {
         let domain = defaults.persistentDomain(forName: identifier) ?? [:]
-        return Dictionary(
-            domain.compactMap { key, value in Self.configValue(from: value).map { config in (AbsoluteConfigKey(ConfigKey(key)), config) } },
-            uniquingKeysWith: { _, latest in latest },
-        )
+        return Dictionary(domain.compactMap { key, value in Self.configValue(from: value).map { config in (AbsoluteConfigKey(ConfigKey(key)), config) } }, uniquingKeysWith: { _, latest in latest })
     }
 
     private static func configValue(from value: Any) -> ConfigValue? {
         let content: ConfigContent? =
             switch value {
-                case let text as String: .string(text)
-                case let texts as [String]: .stringArray(texts)
-                case let data as Data: .bytes(Array(data))
-                case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): .bool(number.boolValue)
-                case let number as NSNumber where CFNumberIsFloatType(number): .double(number.doubleValue)
-                case let number as NSNumber: .int(number.intValue)
-                default: nil
+            case let text as String: .string(text)
+            case let texts as [String]: .stringArray(texts)
+            case let data as Data: .bytes(Array(data))
+            case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): .bool(number.boolValue)
+            case let number as NSNumber where CFNumberIsFloatType(number): .double(number.doubleValue)
+            case let number as NSNumber: .int(number.intValue)
+            default: nil
             }
         return content.map { content in ConfigValue(content, isSecret: false) }
     }

@@ -14,10 +14,7 @@ internal import PrivateSPI.SkyLightCursor
 public struct DesktopCursor: Equatable, Hashable, Sendable {
     // --- [SHAPE]
 
-    @CasePathable
-    @TaggedEncodable
-    @TaggedDecodable
-    public enum Shape: Equatable, Hashable, Sendable {
+    @CasePathable @TaggedEncodable @TaggedDecodable public enum Shape: Equatable, Hashable, Sendable {
         case system(name: String)
         case custom(digest: String, hotSpot: CGPoint, size: CGSize)
     }
@@ -34,13 +31,7 @@ public struct DesktopCursor: Equatable, Hashable, Sendable {
 
     // --- [INITIALIZATION]
 
-    public init(
-        location: CGPoint,
-        scale: Double = 1,
-        seed: Int32 = 0,
-        shape: Shape? = nil,
-        draggingFrame: CGRect? = nil,
-    ) {
+    public init(location: CGPoint, scale: Double = 1, seed: Int32 = 0, shape: Shape? = nil, draggingFrame: CGRect? = nil) {
         self.location = location
         self.scale = scale
         self.seed = seed
@@ -63,22 +54,16 @@ public final class CursorController: Sendable {
     public convenience init(connection: ServerConnection) {
         self.init(
             cursorLocation: { connection.withQueryConnection(readCursorLocation) },
-            current: { draggingFrame in
-                await SkyLightCursorCache.shared.current(connection: connection, draggingFrame: draggingFrame)
-            },
+            current: { draggingFrame in await SkyLightCursorCache.shared.current(connection: connection, draggingFrame: draggingFrame) },
             warp: { location throws(DomainError<WindowServerReason>) in
                 let status = CGError(rawValue: rasm_sls_cursor_warp(connection.sharedConnectionID, location)) ?? .failure
-                guard status == .success else {
-                    throw DomainError<WindowServerReason>(status, subject: "SLSWarpCursorPosition")
-                }
-            },
-        )
+                guard status == .success else { throw DomainError<WindowServerReason>(status, subject: "SLSWarpCursorPosition") }
+            })
     }
 
     package init(
-        cursorLocation: @escaping @Sendable () -> CGPoint?,
-        current: @escaping @Sendable (CGRect?) async -> DesktopCursor?,
-        warp: @escaping @Sendable (CGPoint) throws(DomainError<WindowServerReason>) -> Void,
+        cursorLocation: @escaping @Sendable () -> CGPoint?, current: @escaping @Sendable (CGRect?) async -> DesktopCursor?,
+        warp: @escaping @Sendable (CGPoint) throws(DomainError<WindowServerReason>) -> Void
     ) {
         self.locate = cursorLocation
         self.read = current
@@ -87,25 +72,17 @@ public final class CursorController: Sendable {
 
     // --- [READS]
 
-    public func cursorLocation() -> CGPoint? {
-        locate()
-    }
+    public func cursorLocation() -> CGPoint? { locate() }
 
-    public func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? {
-        await read(draggingFrame(in: windows))
-    }
+    public func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? { await read(draggingFrame(in: windows)) }
 
     public func draggingFrame(in windows: [WindowRecord]) -> CGRect? {
-        windows.first(where: { window in
-            window.level == DesktopCursor.draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty
-        })?.bounds
+        windows.first(where: { window in window.level == DesktopCursor.draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty })?.bounds
     }
 
     // --- [WRITES]
 
-    public func warp(to location: CGPoint) throws(DomainError<WindowServerReason>) {
-        try move(location)
-    }
+    public func warp(to location: CGPoint) throws(DomainError<WindowServerReason>) { try move(location) }
 }
 
 private actor SkyLightCursorCache {
@@ -120,9 +97,9 @@ private actor SkyLightCursorCache {
             var size: Int32 = 0
             let sizeStatus =
                 switch self {
-                    case .global: unsafe rasm_sls_global_cursor_data_size_get(connectionID, &size)
-                    case .core(let type): unsafe rasm_sls_core_cursor_data_size_get(connectionID, type, &size)
-                    case .system(let id): unsafe rasm_sls_system_cursor_data_size_get(connectionID, id, &size)
+                case .global: unsafe rasm_sls_global_cursor_data_size_get(connectionID, &size)
+                case .core(let type): unsafe rasm_sls_core_cursor_data_size_get(connectionID, type, &size)
+                case .system(let id): unsafe rasm_sls_system_cursor_data_size_get(connectionID, id, &size)
                 }
             guard sizeStatus == CGError.success.rawValue, size > 0 else { return nil }
             var buffer = [UInt8](repeating: 0, count: Int(size))
@@ -131,9 +108,9 @@ private actor SkyLightCursorCache {
             let readStatus: Int32 = {
                 var span = buffer.mutableSpan
                 return switch self {
-                    case .global: unsafe rasm_sls_global_cursor_data_read(connectionID, &span, &length, &info)
-                    case .core(let type): unsafe rasm_sls_core_cursor_data_read(connectionID, type, &span, &length, &info)
-                    case .system(let id): unsafe rasm_sls_system_cursor_data_read(connectionID, id, &span, &length, &info)
+                case .global: unsafe rasm_sls_global_cursor_data_read(connectionID, &span, &length, &info)
+                case .core(let type): unsafe rasm_sls_core_cursor_data_read(connectionID, type, &span, &length, &info)
+                case .system(let id): unsafe rasm_sls_system_cursor_data_read(connectionID, id, &span, &length, &info)
                 }
             }()
             guard readStatus == CGError.success.rawValue, length > 0, length == Int(info.length), length <= buffer.count else { return nil }
@@ -157,26 +134,15 @@ private actor SkyLightCursorCache {
             var scale: Float = 1
             let scaleStatus = unsafe rasm_sls_cursor_scale_get(id, &scale)
             let shape: DesktopCursor.Shape? =
-                if names.isEmpty {
-                    nil
-                } else {
+                if names.isEmpty { nil } else {
                     Image.global.read(connectionID: id).map { image in
                         let digest = Self.digest(image.bytes)
                         return names[digest].map(DesktopCursor.Shape.system(name:))
-                            ?? .custom(
-                                digest: digest,
-                                hotSpot: image.info.hot_spot,
-                                size: CGSize(width: image.info.bounds.width.rounded(), height: image.info.bounds.height.rounded()),
-                            )
+                            ?? .custom(digest: digest, hotSpot: image.info.hot_spot, size: CGSize(width: image.info.bounds.width.rounded(), height: image.info.bounds.height.rounded()))
                     }
                 }
             return DesktopCursor(
-                location: location,
-                scale: scaleStatus == CGError.success.rawValue && scale > 0 ? Double(scale) : 1,
-                seed: rasm_sls_cursor_seed_get(),
-                shape: shape,
-                draggingFrame: draggingFrame,
-            )
+                location: location, scale: scaleStatus == CGError.success.rawValue && scale > 0 ? Double(scale) : 1, seed: rasm_sls_cursor_seed_get(), shape: shape, draggingFrame: draggingFrame)
         }
     }
 
@@ -184,9 +150,7 @@ private actor SkyLightCursorCache {
         let task = table ?? Task { await Self.systemCursorNames(connection: connection) }
         table = task
         let names = await task.value
-        if names.isEmpty, table == task {
-            table = nil
-        }
+        if names.isEmpty, table == task { table = nil }
         return names
     }
 
@@ -203,8 +167,7 @@ private actor SkyLightCursorCache {
             }
         }
         let corePairs: [(String, String)] = coreEntries.compactMap { entry in
-            connection.withQueryConnection { id in Image.core(entry.coreType).read(connectionID: id) }
-                .map { image in (digest(image.bytes), entry.name) }
+            connection.withQueryConnection { id in Image.core(entry.coreType).read(connectionID: id) }.map { image in (digest(image.bytes), entry.name) }
         }
         let systemPairs = sequence(state: (cursorID: Int32.zero, unknownCount: 0)) { state -> (String, String)?? in
             guard state.unknownCount < consecutiveUnknownCursorLimit, state.cursorID < Int32.max else { return nil }
@@ -215,44 +178,23 @@ private actor SkyLightCursorCache {
             state.unknownCount = name == nil && image == nil ? state.unknownCount + 1 : 0
             let pair: (String, String)? =
                 switch (name, image) {
-                    case (let name?, let image?): (digest(image.bytes), name)
-                    case (nil, _), (_, nil): nil
+                case (let name?, let image?): (digest(image.bytes), name)
+                case (nil, _), (_, nil): nil
                 }
             return .some(pair)
         }.compactMap(\.self)
         return Dictionary(corePairs + systemPairs, uniquingKeysWith: { first, _ in first })
     }
 
-    private static func digest(_ bytes: [UInt8]) -> String {
-        Hex.encode(SHA256.hash(data: bytes))
-    }
+    private static func digest(_ bytes: [UInt8]) -> String { Hex.encode(SHA256.hash(data: bytes)) }
 
-    @MainActor
-    private static let systemCursorTable: [(name: String, cursor: NSCursor)] = [
-        ("arrow", .arrow),
-        ("IBeam", .iBeam),
-        ("crosshair", .crosshair),
-        ("closedHand", .closedHand),
-        ("openHand", .openHand),
-        ("pointingHand", .pointingHand),
-        ("zoomIn", .zoomIn),
-        ("zoomOut", .zoomOut),
-        ("disappearingItem", .disappearingItem),
-        ("IBeamCursorForVerticalLayout", .iBeamCursorForVerticalLayout),
-        ("operationNotAllowed", .operationNotAllowed),
-        ("dragLink", .dragLink),
-        ("dragCopy", .dragCopy),
-        ("contextualMenu", .contextualMenu),
-        ("resizeLeft", .columnResize(directions: .left)),
-        ("resizeRight", .columnResize(directions: .right)),
-        ("resizeLeftRight", .columnResize),
-        ("resizeUp", .rowResize(directions: .up)),
-        ("resizeDown", .rowResize(directions: .down)),
-        ("resizeUpDown", .rowResize),
-        ("frameResizeUpDown", .frameResize(position: .top, directions: .all)),
-        ("frameResizeLeftRight", .frameResize(position: .left, directions: .all)),
-        ("frameResizeDiagonalDown", .frameResize(position: .topLeft, directions: .all)),
-        ("frameResizeDiagonalUp", .frameResize(position: .topRight, directions: .all)),
+    @MainActor private static let systemCursorTable: [(name: String, cursor: NSCursor)] = [
+        ("arrow", .arrow), ("IBeam", .iBeam), ("crosshair", .crosshair), ("closedHand", .closedHand), ("openHand", .openHand), ("pointingHand", .pointingHand), ("zoomIn", .zoomIn),
+        ("zoomOut", .zoomOut), ("disappearingItem", .disappearingItem), ("IBeamCursorForVerticalLayout", .iBeamCursorForVerticalLayout), ("operationNotAllowed", .operationNotAllowed),
+        ("dragLink", .dragLink), ("dragCopy", .dragCopy), ("contextualMenu", .contextualMenu), ("resizeLeft", .columnResize(directions: .left)), ("resizeRight", .columnResize(directions: .right)),
+        ("resizeLeftRight", .columnResize), ("resizeUp", .rowResize(directions: .up)), ("resizeDown", .rowResize(directions: .down)), ("resizeUpDown", .rowResize),
+        ("frameResizeUpDown", .frameResize(position: .top, directions: .all)), ("frameResizeLeftRight", .frameResize(position: .left, directions: .all)),
+        ("frameResizeDiagonalDown", .frameResize(position: .topLeft, directions: .all)), ("frameResizeDiagonalUp", .frameResize(position: .topRight, directions: .all))
     ]
 }
 

@@ -6,17 +6,11 @@ internal import System
 struct OwnedDescriptor: ~Copyable {
     let descriptor: FileDescriptor
 
-    init(_ descriptor: Int32) {
-        self.descriptor = FileDescriptor(rawValue: descriptor)
-    }
+    init(_ descriptor: Int32) { self.descriptor = FileDescriptor(rawValue: descriptor) }
 
-    deinit {
-        _ = Darwin.close(descriptor.rawValue)
-    }
+    deinit { _ = Darwin.close(descriptor.rawValue) }
 
-    func setCloseOnExec() throws(Errno) {
-        guard fcntl(descriptor.rawValue, F_SETFD, FD_CLOEXEC) == 0 else { throw Errno(rawValue: errno) }
-    }
+    func setCloseOnExec() throws(Errno) { guard fcntl(descriptor.rawValue, F_SETFD, FD_CLOEXEC) == 0 else { throw Errno(rawValue: errno) } }
 
     consuming func take() -> FileDescriptor {
         let owned = descriptor

@@ -7,10 +7,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct ScrollingTests {
-    @Test
-    func wheelSequenceTracksDirectHandoffMomentumAndCancellation() {
+@Suite struct ScrollingTests {
+    @Test func wheelSequenceTracksDirectHandoffMomentumAndCancellation() {
         let sequence = WheelSequence<Int>.idle
         let began = WheelSample(delta: -12, isPrecise: true, phase: .began, timestamp: 1.0)
         let step1 = sequence.receiving(began, position: 0, advance: { pos in pos + 1 }, finalize: { pos in pos })
@@ -37,8 +35,7 @@ struct ScrollingTests {
         #expect(isMayBeginIgnored)
     }
 
-    @Test
-    func scrollSnapSolverAndOverscrollProjectionResolveDetentsAndEdges() {
+    @Test func scrollSnapSolverAndOverscrollProjectionResolveDetentsAndEdges() {
         let detentSolver = ScrollSnapSolver(mode: .detents([0, 120, 300], magneticThreshold: 25))
         expectNoDifference(detentSolver.resolveTarget(proposedOffset: 105, velocity: 0, containerLength: 200, contentLength: 600), 120)
         expectNoDifference(detentSolver.resolveTarget(proposedOffset: 50, velocity: 0, containerLength: 200, contentLength: 600), 50)
@@ -57,8 +54,7 @@ struct ScrollingTests {
         expectNoDifference(projection.clampedOffset(for: 20, viewportLength: .nan, contentLength: 400, allowsElasticity: false), 0)
     }
 
-    @Test
-    func scrollPrefetchStateIsolatesGenerationsAndPreventsDuplicateFlights() throws {
+    @Test func scrollPrefetchStateIsolatesGenerationsAndPreventsDuplicateFlights() throws {
         var state = ScrollPrefetchState<Int, String>()
         state.setNear(true, edge: .bottom, attachment: 0)
         #expect(state.isNear)
@@ -97,71 +93,35 @@ struct ScrollingTests {
         #expect(beganRetry)
     }
 
-    @Test
-    func scrollHostLayoutHandlesOppositeEdgeOverlayNoSlotClampingAndResizeAnchor() {
-        expectNoDifference(
-            ScrollHostLayout.effectiveVerticalScrollerSide(edge: .opposite, layoutDirection: .leftToRight),
-            .leading,
-        )
-        expectNoDifference(
-            ScrollHostLayout.effectiveVerticalScrollerSide(edge: .opposite, layoutDirection: .rightToLeft),
-            .trailing,
-        )
+    @Test func scrollHostLayoutHandlesOppositeEdgeOverlayNoSlotClampingAndResizeAnchor() {
+        expectNoDifference(ScrollHostLayout.effectiveVerticalScrollerSide(edge: .opposite, layoutDirection: .leftToRight), .leading)
+        expectNoDifference(ScrollHostLayout.effectiveVerticalScrollerSide(edge: .opposite, layoutDirection: .rightToLeft), .trailing)
 
         let bounds = CGRect(x: 0, y: 0, width: 300, height: 200)
         let overlayLayout = ScrollHostLayout.clipFrame(
-            in: bounds,
-            insets: NSEdgeInsets(top: 10, left: 20, bottom: 0, right: 0),
-            scrollerWidth: 15,
-            scrollerChrome: .overlayNoSlot,
-            scrollerEdge: .opposite,
-            layoutDirection: .leftToRight,
-            hasVerticalScroller: true,
-            hasHorizontalScroller: false,
-            indicatorInsets: NSEdgeInsets(),
-        )
+            in: bounds, insets: NSEdgeInsets(top: 10, left: 20, bottom: 0, right: 0), scrollerWidth: 15, scrollerChrome: .overlayNoSlot, scrollerEdge: .opposite, layoutDirection: .leftToRight,
+            hasVerticalScroller: true, hasHorizontalScroller: false, indicatorInsets: NSEdgeInsets())
         expectNoDifference(overlayLayout.clipFrame, CGRect(x: 20, y: 10, width: 280, height: 190))
         expectNoDifference(overlayLayout.verticalScrollerFrame, CGRect(x: 20, y: 10, width: 15, height: 190))
 
         let systemLayout = ScrollHostLayout.clipFrame(
-            in: bounds,
-            insets: NSEdgeInsets(),
-            scrollerWidth: 15,
-            scrollerChrome: .system,
-            scrollerEdge: .opposite,
-            layoutDirection: .leftToRight,
-            hasVerticalScroller: true,
-            hasHorizontalScroller: false,
-            indicatorInsets: NSEdgeInsets(),
-        )
+            in: bounds, insets: NSEdgeInsets(), scrollerWidth: 15, scrollerChrome: .system, scrollerEdge: .opposite, layoutDirection: .leftToRight, hasVerticalScroller: true,
+            hasHorizontalScroller: false, indicatorInsets: NSEdgeInsets())
         expectNoDifference(systemLayout.clipFrame, CGRect(x: 15, y: 0, width: 285, height: 200))
 
         expectNoDifference(ScrollHostLayout.fittedHeight(contentHeight: 400, maximumHeight: 240, verticalInsets: 16), 240)
         expectNoDifference(ScrollHostLayout.fittedHeight(contentHeight: 120, maximumHeight: 240, verticalInsets: 16), 136)
 
-        let clamped = ScrollHostLayout.clampedBoundsRect(
-            CGRect(x: -20, y: 500, width: 100, height: 100),
-            documentSize: CGSize(width: 200, height: 300),
-            elasticity: .clamped,
-        )
+        let clamped = ScrollHostLayout.clampedBoundsRect(CGRect(x: -20, y: 500, width: 100, height: 100), documentSize: CGSize(width: 200, height: 300), elasticity: .clamped)
         expectNoDifference(clamped, CGRect(x: 0, y: 200, width: 100, height: 100))
 
-        let anchor = ScrollHostLayout.normalizedAnchor(
-            origin: CGPoint(x: 50, y: 150),
-            contentSize: CGSize(width: 200, height: 400),
-            viewportSize: CGSize(width: 100, height: 100),
-        )
+        let anchor = ScrollHostLayout.normalizedAnchor(origin: CGPoint(x: 50, y: 150), contentSize: CGSize(width: 200, height: 400), viewportSize: CGSize(width: 100, height: 100))
         expectNoDifference(anchor, CGPoint(x: 0.5, y: 0.5))
-        let restored = ScrollHostLayout.restoredOrigin(
-            anchor: anchor,
-            contentSize: CGSize(width: 400, height: 600),
-            viewportSize: CGSize(width: 100, height: 100),
-        )
+        let restored = ScrollHostLayout.restoredOrigin(anchor: anchor, contentSize: CGSize(width: 400, height: 600), viewportSize: CGSize(width: 100, height: 100))
         expectNoDifference(restored, CGPoint(x: 150, y: 250))
     }
 
-    @Test
-    func scrollTokenDeliversWriteOncePerGeneration() {
+    @Test func scrollTokenDeliversWriteOncePerGeneration() {
         let token = ScrollToken()
         var lastObserved: UInt64 = 0
         expectNoDifference(token.consume(lastObserved: &lastObserved), nil)
@@ -173,8 +133,7 @@ struct ScrollingTests {
         expectNoDifference(token.consume(lastObserved: &lastObserved), nil)
     }
 
-    @Test
-    func scrollChromeValueConfigValidatesFittedSizingAndPalette() {
+    @Test func scrollChromeValueConfigValidatesFittedSizingAndPalette() {
         let style = ScrollViewportStyle.fitted(maxHeight: -10, scrollerChrome: .overlayNoSlot, elasticity: .clamped)
         expectNoDifference(style.sizing.fitsContent, true)
         expectNoDifference(style.sizing.maxHeight, nil)
@@ -187,9 +146,7 @@ struct ScrollingTests {
         expectNoDifference(palette.trackBorder, theme.colors.borderSubtle.color(for: .dark, contrast: .increased))
     }
 
-    @MainActor
-    @Test
-    func nativeScrollViewPreventsTileDriftAndSupportsFittedClampedAndAccessoryModes() async {
+    @MainActor @Test func nativeScrollViewPreventsTileDriftAndSupportsFittedClampedAndAccessoryModes() async {
         final class IntrinsicDocumentView: NSView {
             var intrinsicSize: NSSize
             init(intrinsicSize: NSSize) {
@@ -197,8 +154,7 @@ struct ScrollingTests {
                 super.init(frame: CGRect(origin: .zero, size: intrinsicSize))
             }
 
-            @available(*, unavailable)
-            required init?(coder _: NSCoder) { nil }
+            @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
             override var fittingSize: NSSize { intrinsicSize }
         }
@@ -210,20 +166,13 @@ struct ScrollingTests {
                 super.init(frame: CGRect(origin: .zero, size: size))
             }
 
-            @available(*, unavailable)
-            required init?(coder _: NSCoder) { nil }
+            @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
             override var fittingSize: NSSize { fixedSize }
         }
 
         let style = ScrollViewportStyle(
-            scrollerChrome: .overlayNoSlot,
-            scrollerEdge: .opposite,
-            elasticity: .clamped,
-            sizing: .fitted(maxHeight: 220),
-            axes: .vertical,
-            floatingAccessories: [.leadingGutter, .topHeader],
-        )
+            scrollerChrome: .overlayNoSlot, scrollerEdge: .opposite, elasticity: .clamped, sizing: .fitted(maxHeight: 220), axes: .vertical, floatingAccessories: [.leadingGutter, .topHeader])
         let scrollView = NativeScrollView(style: style)
         scrollView.frame = CGRect(x: 0, y: 0, width: 300, height: 220)
         scrollView.leadingAccessoryView = AccessoryView(size: NSSize(width: 40, height: 200))

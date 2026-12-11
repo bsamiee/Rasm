@@ -4,8 +4,7 @@ public import MetalPipeline
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorReason
-public enum ImagingReason: Equatable, Sendable {
+@ErrorReason public enum ImagingReason: Equatable, Sendable {
     case metalPipeline(MetalPipelineError)
     case colorSpaceUnavailable(String)
     case unreadableImage
@@ -18,8 +17,4 @@ public enum ImagingReason: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func checkImagingCancellation(subject: String) throws(DomainError<ImagingReason>) {
-    guard !Task.isCancelled else {
-        throw DomainError<ImagingReason>(subject: subject, reason: .cancelled)
-    }
-}
+func checkImagingCancellation(subject: String) throws(DomainError<ImagingReason>) { guard !Task.isCancelled else { throw DomainError<ImagingReason>(subject: subject, reason: .cancelled) } }

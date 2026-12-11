@@ -41,13 +41,9 @@ final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamOutput, S
 
     // --- [STREAMS]
 
-    func frames() -> AsyncStream<Frame> {
-        delivered.stream
-    }
+    func frames() -> AsyncStream<Frame> { delivered.stream }
 
-    func finish() {
-        delivered.continuation.finish()
-    }
+    func finish() { delivered.continuation.finish() }
 
     func close() -> [DomainError<AutomationReason>] {
         first.continuation.finish()
@@ -60,10 +56,10 @@ final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamOutput, S
 
     private static func rect(_ value: Any?) -> CGRect? {
         switch value {
-            case let rect as CGRect: rect
-            case let wrapped as NSValue: wrapped.rectValue
-            case let fields as [String: Any]: CGRect(dictionaryRepresentation: fields as CFDictionary)
-            default: nil
+        case let rect as CGRect: rect
+        case let wrapped as NSValue: wrapped.rectValue
+        case let fields as [String: Any]: CGRect(dictionaryRepresentation: fields as CFDictionary)
+        default: nil
         }
     }
 
@@ -75,19 +71,13 @@ final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamOutput, S
         let shrink: CGFloat? = info?[.contentScale] as? CGFloat
         let placing: CGAffineTransform? =
             switch (content, scale, shrink) {
-                case (.some(let content), .some(let scale), .some(let shrink)) where scale > 0 && shrink > 0:
-                    CGAffineTransform(translationX: area.minX, y: area.minY)
-                        .scaledBy(x: 1 / (scale * shrink), y: 1 / (scale * shrink))
-                        .translatedBy(x: -content.minX * scale, y: -content.minY * scale)
-                default:
-                    nil
+            case (.some(let content), .some(let scale), .some(let shrink)) where scale > 0 && shrink > 0:
+                CGAffineTransform(translationX: area.minX, y: area.minY).scaledBy(x: 1 / (scale * shrink), y: 1 / (scale * shrink)).translatedBy(x: -content.minX * scale, y: -content.minY * scale)
+            default: nil
             }
         let listed: [Any] = info?[.dirtyRects] as? [Any] ?? []
         let rects = listed.compactMap { Self.rect($0) }
-        let dirty: [CGRect] =
-            placing.map { transform in
-                rects.map { rect in rect.applying(transform).intersection(area) }.filter { rect in !rect.isEmpty }
-            } ?? []
+        let dirty: [CGRect] = placing.map { transform in rects.map { rect in rect.applying(transform).intersection(area) }.filter { rect in !rect.isEmpty } } ?? []
         let pixels: CVPixelBuffer? = status == .complete || status == .started ? sampleBuffer.imageBuffer : nil
         let image: CGImage? = pixels.flatMap { buffer in
             var converted: CGImage?
@@ -99,25 +89,15 @@ final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamOutput, S
         }
         let displayed = info?[.displayTime] as? UInt64
         let elapsed: TimeInterval =
-            displayed
-            .map { displayed in (CMClock.hostTimeClock.time - CMClock.convertSystemUnitsToHostTime(displayed)).seconds }
-            .flatMap { seconds in seconds.isFinite ? seconds : nil } ?? 0
+            displayed.map { displayed in (CMClock.hostTimeClock.time - CMClock.convertSystemUnitsToHostTime(displayed)).seconds }.flatMap { seconds in seconds.isFinite ? seconds : nil } ?? 0
         let timestamp = Date(timeIntervalSinceNow: -elapsed)
         let frame = Frame(status: status, at: timestamp, dirty: dirty, image: image)
-        if image != nil, case .enqueued = first.continuation.yield(frame) {
-            first.continuation.finish()
-        } else {
-            delivered.continuation.yield(frame)
-        }
+        if image != nil, case .enqueued = first.continuation.yield(frame) { first.continuation.finish() } else { delivered.continuation.yield(frame) }
     }
 
-    func stream(_: SCStream, didStopWithError error: any Error) {
-        fail(.foundation(error as NSError))
-    }
+    func stream(_: SCStream, didStopWithError error: any Error) { fail(.foundation(error as NSError)) }
 
-    func recordingOutputDidStartRecording(_: SCRecordingOutput) {
-        recording.withLock { $0 = true }
-    }
+    func recordingOutputDidStartRecording(_: SCRecordingOutput) { recording.withLock { $0 = true } }
 
     func recordingOutputDidFinishRecording(_: SCRecordingOutput) {
         recordingDone.continuation.yield(())

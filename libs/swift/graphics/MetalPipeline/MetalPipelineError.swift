@@ -4,8 +4,7 @@ public import Foundation
 // --- [ERRORS] --------------------------------------------------------------------------
 
 public struct MetalPipelineError: ModuleError, Equatable {
-    @ErrorReason
-    public enum Reason: Equatable, Sendable {
+    @ErrorReason public enum Reason: Equatable, Sendable {
         case metal4Unsupported
         case resourceCreationFailed(String)
         case libraryNotFound(String)
@@ -30,14 +29,6 @@ public struct MetalPipelineError: ModuleError, Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal func mapMetalError<T>(
-    subject: String,
-    _ reason: (any Error) -> MetalPipelineError.Reason,
-    _ operation: () throws -> T,
-) throws(MetalPipelineError) -> T {
-    do {
-        return try operation()
-    } catch {
-        throw MetalPipelineError(subject: subject, reason: reason(error))
-    }
+internal func mapMetalError<T>(subject: String, _ reason: (any Error) -> MetalPipelineError.Reason, _ operation: () throws -> T) throws(MetalPipelineError) -> T {
+    do { return try operation() } catch { throw MetalPipelineError(subject: subject, reason: reason(error)) }
 }

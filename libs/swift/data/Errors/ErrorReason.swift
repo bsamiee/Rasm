@@ -10,23 +10,18 @@ public protocol ErrorReason: Equatable {
 extension ErrorReason {
     public static var errorTag: String {
         let name = String(describing: Self.self).prefix { character in character != "<" }
-        guard name == "Reason" else {
-            return name.hasSuffix("Reason") ? "\(name.dropLast("Reason".count))Error" : "\(name)Error"
-        }
+        guard name == "Reason" else { return name.hasSuffix("Reason") ? "\(name.dropLast("Reason".count))Error" : "\(name)Error" }
         let qualification = String(reflecting: Self.self).split(separator: ".")
-        return (qualification.count > 2 ? qualification.dropLast().last : nil)
-            .flatMap { owner in
-                owner.allSatisfy { character in character.isLetter || character.isNumber || character == "_" } ? String(owner) : nil
-            } ?? "ReasonError"
+        return (qualification.count > 2 ? qualification.dropLast().last : nil).flatMap { owner in
+            owner.allSatisfy { character in character.isLetter || character.isNumber || character == "_" } ? String(owner) : nil
+        } ?? "ReasonError"
     }
 
     public var underlyingErrors: [any Error] { [] }
 
     public func recoverySuggestion(for _: String) -> String? { nil }
 
-    static func formatDescription(words: String, values: [String]) -> String {
-        values.isEmpty ? words : "\(words) \(values.joined(separator: ", "))"
-    }
+    static func formatDescription(words: String, values: [String]) -> String { values.isEmpty ? words : "\(words) \(values.joined(separator: ", "))" }
 
     var formattedDescription: String {
         let (_, words, values) = wireCase
@@ -36,5 +31,5 @@ extension ErrorReason {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@attached(extension, conformances: ErrorReason, Equatable, Sendable, names: named(wireCase), named(underlyingErrors))
-public macro ErrorReason() = #externalMacro(module: "SyntaxMacros", type: "ErrorReasonMacro")
+@attached(extension, conformances: ErrorReason, Equatable, Sendable, names: named(wireCase), named(underlyingErrors)) public macro ErrorReason() =
+    #externalMacro(module: "SyntaxMacros", type: "ErrorReasonMacro")

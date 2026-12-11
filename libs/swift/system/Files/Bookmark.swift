@@ -15,14 +15,10 @@ package struct Bookmark: Equatable, Sendable {
     package static func create(for url: URL, access: Access = .readWrite) throws(DomainError<FileReason>) -> Data {
         let options: URL.BookmarkCreationOptions =
             switch access {
-                case .readWrite: [.withSecurityScope]
-                case .readOnly: [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
+            case .readWrite: [.withSecurityScope]
+            case .readOnly: [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
             }
-        do {
-            return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
-        } catch {
-            throw DomainError<FileReason>(file: url, error)
-        }
+        do { return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil) } catch { throw DomainError<FileReason>(file: url, error) }
     }
 
     package static func resolve(_ data: Data, options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]) throws(DomainError<FileReason>) -> Self {
@@ -30,9 +26,7 @@ package struct Bookmark: Equatable, Sendable {
         do {
             let url = try URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &isStale)
             return Self(url: url, isStale: isStale)
-        } catch {
-            throw DomainError<FileReason>(subject: "bookmark", reason: .filesystem(error as NSError))
-        }
+        } catch { throw DomainError<FileReason>(subject: "bookmark", reason: .filesystem(error as NSError)) }
     }
 
     package func withAccess<Value, Failure: Error>(_ body: (URL) throws(Failure) -> Value) throws(Failure) -> Value {

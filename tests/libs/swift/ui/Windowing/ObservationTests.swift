@@ -2,12 +2,10 @@ internal import AppKit
 internal import Testing
 internal import Windowing
 
-@Suite("Windowing Observation")
-struct ObservationTests {
+@Suite("Windowing Observation") struct ObservationTests {
     // --- [OPERATIONS] ------------------------------------------------------------------
 
-    @Test
-    func detachedWindowStateAndChromeHeightMath() {
+    @Test func detachedWindowStateAndChromeHeightMath() {
         let detached = WindowState.detached
         let detachedWindowNumberZero = detached.windowNumber == 0
         let detachedChromeZero = detached.chromeHeight == 0
@@ -18,34 +16,18 @@ struct ObservationTests {
         #expect(detached.isOccluded)
 
         let state = WindowState(
-            windowNumber: 42,
-            frame: CGRect(x: 0, y: 0, width: 800, height: 600),
-            contentLayoutRect: CGRect(x: 0, y: 0, width: 800, height: 562),
-            screenFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-            screenVisibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 876),
-            backingScaleFactor: 2,
-            isKey: true,
-            isMain: true,
-            isVisible: true,
-            isOccluded: false,
-            isActiveApplication: true,
-        )
+            windowNumber: 42, frame: CGRect(x: 0, y: 0, width: 800, height: 600), contentLayoutRect: CGRect(x: 0, y: 0, width: 800, height: 562),
+            screenFrame: CGRect(x: 0, y: 0, width: 1440, height: 900), screenVisibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 876), backingScaleFactor: 2, isKey: true, isMain: true,
+            isVisible: true, isOccluded: false, isActiveApplication: true)
         let chromeHeight38 = state.chromeHeight == 38
         let availableHeight838 = state.availableScreenHeight == 838
         #expect(chromeHeight38)
         #expect(availableHeight838)
     }
 
-    @MainActor
-    @Test
-    func observerRegistryDeduplicatesPerWindowAndTearsDownOnClose() {
+    @MainActor @Test func observerRegistryDeduplicatesPerWindowAndTearsDownOnClose() {
         _ = NSApplication.shared
-        let window = NSWindow(
-            contentRect: NSRect(x: 40, y: 40, width: 400, height: 300),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false,
-        )
+        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 400, height: 300), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let firstObserver = WindowObserver.for(window)
         let secondObserver = WindowObserver.for(window)
@@ -59,16 +41,12 @@ struct ObservationTests {
         #expect(hasChromeHeight)
 
         var recordedEvents: [WindowEvent] = []
-        let token = firstObserver.addHandler { event, _ in
-            recordedEvents.append(event)
-        }
+        let token = firstObserver.addHandler { event, _ in recordedEvents.append(event) }
         window.setFrame(NSRect(x: 60, y: 80, width: 480, height: 320), display: false)
         firstObserver.synchronize()
         let resizedMatches = firstObserver.state.frame.size == CGSize(width: 480, height: 320)
         let recordedWidthChange = recordedEvents.contains { event in
-            if case .stateChanged(let next) = event {
-                return next.frame.width == 480
-            }
+            if case .stateChanged(let next) = event { return next.frame.width == 480 }
             return false
         }
         #expect(resizedMatches)
@@ -82,15 +60,9 @@ struct ObservationTests {
         #expect(countUnchanged)
 
         var frameChangeObserved = false
-        let frameToken = firstObserver.addHandler { event, state in
-            if case .stateChanged = event, state.frame.width == 540 {
-                frameChangeObserved = true
-            }
-        }
+        let frameToken = firstObserver.addHandler { event, state in if case .stateChanged = event, state.frame.width == 540 { frameChangeObserved = true } }
         window.setFrame(NSRect(x: 60, y: 80, width: 540, height: 320), display: false)
-        if let contentView = window.contentView {
-            NotificationCenter.default.post(NSView.FrameDidChangeMessage(view: contentView), subject: contentView)
-        }
+        if let contentView = window.contentView { NotificationCenter.default.post(NSView.FrameDidChangeMessage(view: contentView), subject: contentView) }
         #expect(frameChangeObserved)
         firstObserver.removeHandler(frameToken)
 
@@ -99,9 +71,7 @@ struct ObservationTests {
         #expect(observerCleared)
     }
 
-    @MainActor
-    @Test
-    func observerDeliversPretransitionEventsSynchronously() {
+    @MainActor @Test func observerDeliversPretransitionEventsSynchronously() {
         let application = NSApplication.shared
         let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -127,9 +97,7 @@ struct ObservationTests {
         #expect(matched)
     }
 
-    @MainActor
-    @Test(.timeLimit(.minutes(1)))
-    func observerReceivesActiveSpaceChangesFromWorkspaceCenter() async {
+    @MainActor @Test(.timeLimit(.minutes(1))) func observerReceivesActiveSpaceChangesFromWorkspaceCenter() async {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -145,28 +113,13 @@ struct ObservationTests {
         #expect(receivedActiveSpace)
     }
 
-    @MainActor
-    @Test
-    func chromeConfigurationAppliesPropertiesAndEditMenuInstallsOnce() {
+    @MainActor @Test func chromeConfigurationAppliesPropertiesAndEditMenuInstallsOnce() {
         _ = NSApplication.shared
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
-            styleMask: [.titled, .closable, .miniaturizable],
-            backing: .buffered,
-            defer: false,
-        )
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let chrome = WindowChromeConfiguration(
-            titlebarAppearsTransparent: true,
-            titleVisibility: false,
-            isMovableByWindowBackground: true,
-            allowsToolTipsWhenApplicationIsInactive: true,
-            hiddenButtons: [.miniaturize],
-            disabledButtons: [.close],
-            toolbarStyle: .unifiedCompact,
-            hasShadow: false,
-            ignoresMouseEvents: true,
-        )
+            titlebarAppearsTransparent: true, titleVisibility: false, isMovableByWindowBackground: true, allowsToolTipsWhenApplicationIsInactive: true, hiddenButtons: [.miniaturize],
+            disabledButtons: [.close], toolbarStyle: .unifiedCompact, hasShadow: false, ignoresMouseEvents: true)
         WindowChrome.apply(chrome, to: window)
         let titleVisibilityHidden = window.titleVisibility == .hidden
         let miniaturizeHidden = window.standardWindowButton(.miniaturizeButton)?.isHidden == true

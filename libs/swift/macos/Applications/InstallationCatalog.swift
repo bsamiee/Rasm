@@ -30,8 +30,7 @@ private struct DidUpdateMessage: NotificationCenter.AsyncMessage {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation {
-    @MainActor
-    package static func search(_ predicate: NSPredicate, in directories: [URL]) -> some AsyncSequence<Listing, Never> & Sendable {
+    @MainActor package static func search(_ predicate: NSPredicate, in directories: [URL]) -> some AsyncSequence<Listing, Never> & Sendable {
         let (listings, continuation) = AsyncStream<Listing>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let following = Task { @MainActor in
             defer { continuation.finish() }
@@ -47,9 +46,7 @@ extension Installation {
             guard await gathered.next(isolation: #isolation) != nil else { return }
             let (workspaceChanges, workspaceChanged) = AsyncStream<DomainError<ApplicationReason>?>.makeStream(bufferingPolicy: .bufferingNewest(1))
             let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { _, change in
-                if [change.oldValue, change.newValue].compactMap(\.self).joined().contains(where: { application in application.activationPolicy == .regular }) {
-                    workspaceChanged.yield(nil)
-                }
+                if [change.oldValue, change.newValue].compactMap(\.self).joined().contains(where: { application in application.activationPolicy == .regular }) { workspaceChanged.yield(nil) }
             }
             defer {
                 observation.invalidate()
@@ -57,17 +54,15 @@ extension Installation {
             }
             let fileEvents = FileEvent.events(of: directories).compactMap { delivery -> DomainError<ApplicationReason>?? in
                 switch delivery {
-                    case .success(.events(let batch, _)):
-                        let relevant = batch.contains { event in
-                            let moved: Bool = event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
-                            let plist: Bool = event.url.pathComponents.suffix(2).elementsEqual(["Contents", "Info.plist"])
-                            return event.mustScanSubDirs || plist || moved && directories.contains(event.url.deletingLastPathComponent())
-                        }
-                        return relevant ? .some(nil) : nil
-                    case .success(.fresh), .success(.resumed):
-                        return nil
-                    case .failure(let failure):
-                        return .some(DomainError<ApplicationReason>(subject: failure.subject, reason: .file(failure)))
+                case .success(.events(let batch, _)):
+                    let relevant = batch.contains { event in
+                        let moved: Bool = event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
+                        let plist: Bool = event.url.pathComponents.suffix(2).elementsEqual(["Contents", "Info.plist"])
+                        return event.mustScanSubDirs || plist || moved && directories.contains(event.url.deletingLastPathComponent())
+                    }
+                    return relevant ? .some(nil) : nil
+                case .success(.fresh), .success(.resumed): return nil
+                case .failure(let failure): return .some(DomainError<ApplicationReason>(subject: failure.subject, reason: .file(failure)))
                 }
             }
             let queryUpdates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage.self, bufferSize: 1).map { _ in DomainError<ApplicationReason>?.none }
@@ -85,13 +80,10 @@ extension Installation {
                 }
                 query.enableUpdates()
                 let bundles: [URL] = indexed.compactMap { result in result[case: \.success] }
-                let running: [URL] =
-                    NSWorkspace.shared.runningApplications
-                    .filter { application in
-                        application.activationPolicy == .regular
-                            && matches(predicate, bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
-                    }
-                    .compactMap(\.bundleURL)
+                let running: [URL] = NSWorkspace.shared.runningApplications.filter { application in
+                    application.activationPolicy == .regular
+                        && matches(predicate, bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
+                }.compactMap(\.bundleURL)
                 let (listing, reads) = await read(bundles + running, reusing: held)
                 held = reads
                 let matched: [Self] = listing.installations.filter { installation in
@@ -112,26 +104,17 @@ extension Installation {
         let matched = listing.installations.filter { installation in matches(predicate, bundleIdentifier: installation.identifier, displayName: installation.name, bundle: installation.url) }
         guard !matched.isEmpty else {
             throw DomainError<ApplicationReason>(
-                subject: subject,
-                reason: .unmatched(SearchError(subject: "application opening \(subject)", query: nil, candidates: listing.installations.map(\.name))),
-            )
+                subject: subject, reason: .unmatched(SearchError(subject: "application opening \(subject)", query: nil, candidates: listing.installations.map(\.name))))
         }
         return Listing(installations: matched, unreadable: listing.unreadable)
     }
 
     private static func verifyReachable(_ document: URL, subject: String) throws(DomainError<ApplicationReason>) {
-        do {
-            _ = try document.checkResourceIsReachable()
-        } catch {
-            throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError))
-        }
+        do { _ = try document.checkResourceIsReachable() } catch { throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError)) }
     }
 
-    @concurrent
-    private static func read(_ candidates: [URL], reusing held: [URL: HeldInstallation] = [:]) async -> (listing: Listing, held: [URL: HeldInstallation]) {
-        let resolved = candidates.uniqued().map { candidate in
-            Result { () throws(DomainError<ApplicationReason>) in try resolvedBundle(candidate) }
-        }
+    @concurrent private static func read(_ candidates: [URL], reusing held: [URL: HeldInstallation] = [:]) async -> (listing: Listing, held: [URL: HeldInstallation]) {
+        let resolved = candidates.uniqued().map { candidate in Result { () throws(DomainError<ApplicationReason>) in try resolvedBundle(candidate) } }
         let bundles = Array(resolved.compactMap { $0[case: \.success] }.uniqued())
         let reads = await withTaskGroup(of: (URL, HeldInstallation?).self) { group in
             for url in bundles {
@@ -147,14 +130,11 @@ extension Installation {
                     }
                     let entry: HeldInstallation? =
                         switch (stamp, kept) {
-                            case (.success(nil), _):
-                                nil
-                            case (.success(.some(let stamp?)), let kept?) where kept.modified == stamp:
-                                kept
-                            case (.success(.some(let stamp)), _):
-                                HeldInstallation(modified: stamp, read: Result { () throws(DomainError<ApplicationReason>) in try Self(resolvedDirectory: url) })
-                            case (.failure(let error), _):
-                                HeldInstallation(modified: nil, read: .failure(DomainError<ApplicationReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))))
+                        case (.success(nil), _): nil
+                        case (.success(.some(let stamp?)), let kept?) where kept.modified == stamp: kept
+                        case (.success(.some(let stamp)), _): HeldInstallation(modified: stamp, read: Result { () throws(DomainError<ApplicationReason>) in try Self(resolvedDirectory: url) })
+                        case (.failure(let error), _):
+                            HeldInstallation(modified: nil, read: .failure(DomainError<ApplicationReason>(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))))
                         }
                     return (url, entry)
                 }
@@ -178,15 +158,15 @@ extension Installation {
                 return operands && ![.matches, .customSelector, .between, .in].contains(comparison.predicateOperatorType)
             } ?? false
         return switch (compound?.compoundPredicateType, subpredicates.first, subpredicates.count) {
-            case (.not, let subpredicate?, _): NSCompoundPredicate(notPredicateWithSubpredicate: subpredicate)
-            case (.and, _, 0): candidates
-            case (.or, _, 0): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
-            case (_?, let subpredicate?, 1): subpredicate
-            case (let type?, _, _): NSCompoundPredicate(type: type, subpredicates: subpredicates)
-            case (nil, _, _) where predicate == NSPredicate(value: true): candidates
-            case (nil, _, _) where predicate == NSPredicate(value: false): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
-            case (nil, _, _) where queried: predicate
-            case (nil, _, _): negated ? NSCompoundPredicate(notPredicateWithSubpredicate: candidates) : candidates
+        case (.not, let subpredicate?, _): NSCompoundPredicate(notPredicateWithSubpredicate: subpredicate)
+        case (.and, _, 0): candidates
+        case (.or, _, 0): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
+        case (_?, let subpredicate?, 1): subpredicate
+        case (let type?, _, _): NSCompoundPredicate(type: type, subpredicates: subpredicates)
+        case (nil, _, _) where predicate == NSPredicate(value: true): candidates
+        case (nil, _, _) where predicate == NSPredicate(value: false): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
+        case (nil, _, _) where queried: predicate
+        case (nil, _, _): negated ? NSCompoundPredicate(notPredicateWithSubpredicate: candidates) : candidates
         }
     }
 }

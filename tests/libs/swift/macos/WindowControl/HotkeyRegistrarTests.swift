@@ -11,8 +11,7 @@ internal import Testing
 
 // --- [DOUBLES] -------------------------------------------------------------------------
 
-@MainActor
-private final class TestHotKeyState {
+@MainActor private final class TestHotKeyState {
     private final class Token {}
 
     var reserved: Set<SystemShortcut> = []
@@ -29,39 +28,27 @@ private final class TestHotKeyState {
             reservedShortcuts: { [self] () throws(DomainError<KeyLayoutReason>) -> Set<SystemShortcut> in
                 reservedQueryCount += 1
                 return reserved
-            },
-            isSecureInputActive: { [self] in secureInput },
-            setSuspended: { [self] suspended in suspendedCalls.append(suspended) },
+            }, isSecureInputActive: { [self] in secureInput }, setSuspended: { [self] suspended in suspendedCalls.append(suspended) },
             isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
             setSymbolicHotKey: { [self] hotKeyID, enabled in
                 symbolicUpdates.append((hotKeyID, enabled))
                 guard !failingSymbolic.contains(hotKeyID) else { return false }
-                if enabled {
-                    enabledSymbolic.insert(hotKeyID)
-                } else {
-                    enabledSymbolic.remove(hotKeyID)
-                }
+                if enabled { enabledSymbolic.insert(hotKeyID) } else { enabledSymbolic.remove(hotKeyID) }
                 return true
             },
             register: { [self] shortcut, handler in
                 handlers[shortcut] = handler
                 return Token()
-            },
-        )
+            })
     }
 
-    func trigger(_ shortcut: SystemShortcut, kind: GlobalHotKeyEventKind = .pressed) {
-        handlers[shortcut]?(kind)
-    }
+    func trigger(_ shortcut: SystemShortcut, kind: GlobalHotKeyEventKind = .pressed) { handlers[shortcut]?(kind) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite
-@MainActor
-struct HotkeyRegistrarTests {
-    @Test
-    func rejectsReservedAndDuplicateShortcutsAndReconcilesConfigChanges() throws {
+@Suite @MainActor struct HotkeyRegistrarTests {
+    @Test func rejectsReservedAndDuplicateShortcutsAndReconcilesConfigChanges() throws {
         let double = TestHotKeyState()
         let reservedShortcut = SystemShortcut(keyCode: 48, modifiers: [.command])
         let tileLeft = SystemShortcut(keyCode: 123, modifiers: [.control, .option])
@@ -75,16 +62,13 @@ struct HotkeyRegistrarTests {
         }
 
         try registrar.register(HotKeyBinding(id: "left", shortcut: tileLeft))
-        #expect(throws: DomainError<DesktopInputReason>(subject: "binding left", reason: .duplicateBinding(tileLeft))) {
-            try registrar.register(HotKeyBinding(id: "left-dup", shortcut: tileLeft))
-        }
+        #expect(throws: DomainError<DesktopInputReason>(subject: "binding left", reason: .duplicateBinding(tileLeft))) { try registrar.register(HotKeyBinding(id: "left-dup", shortcut: tileLeft)) }
 
         try registrar.reconcile([HotKeyBinding(id: "right", shortcut: tileRight)])
         expectNoDifference(registrar.registeredBindings.map(\.id), ["right"])
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func deliversRegisteredHotKeysDuringSecureInputAndReportsStateChanges() async throws {
+    @Test(.timeLimit(.minutes(1))) func deliversRegisteredHotKeysDuringSecureInputAndReportsStateChanges() async throws {
         let double = TestHotKeyState()
         let shortcut = SystemShortcut(keyCode: 18, modifiers: [.control])
         let registrar = HotkeyRegistrar(client: double.makeClient())
@@ -102,38 +86,24 @@ struct HotkeyRegistrarTests {
         expectNoDifference(
             collected,
             [
-                .secureInputChanged(enabled: true),
-                .hotKey(bindingID: "space-1", event: GlobalHotKeyEvent(shortcut: shortcut, kind: .pressed)),
-                .hotKey(bindingID: "space-1", event: GlobalHotKeyEvent(shortcut: shortcut, kind: .released)),
-                .secureInputChanged(enabled: false),
-                .hotKey(bindingID: "space-1", event: GlobalHotKeyEvent(shortcut: shortcut, kind: .pressed)),
-            ],
-        )
+                .secureInputChanged(enabled: true), .hotKey(bindingID: "space-1", event: GlobalHotKeyEvent(shortcut: shortcut, kind: .pressed)),
+                .hotKey(bindingID: "space-1", event: GlobalHotKeyEvent(shortcut: shortcut, kind: .released)), .secureInputChanged(enabled: false),
+                .hotKey(bindingID: "space-1", event: GlobalHotKeyEvent(shortcut: shortcut, kind: .pressed))
+            ])
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func cachesReservedShortcutsSuppressesMenuTrackingAndRecoversSymbolicHotKeyJournal() async throws {
+    @Test(.timeLimit(.minutes(1))) func cachesReservedShortcutsSuppressesMenuTrackingAndRecoversSymbolicHotKeyJournal() async throws {
         let double = TestHotKeyState()
         let journalDir = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
         try FileManager.default.createDirectory(at: journalDir, withIntermediateDirectories: true)
-        defer {
-            do {
-                try FileManager.default.removeItem(at: journalDir)
-            } catch {
-                Issue.record(error)
-            }
-        }
+        defer { do { try FileManager.default.removeItem(at: journalDir) } catch { Issue.record(error) } }
         let stateDirectory = FilePath(journalDir.path(percentEncoded: false))
         let journalURL = journalDir.appending(component: "hotkeys-journal.json")
         let currentNow = Mutex<Duration>(.seconds(100))
         let menuOpen = Mutex(false)
         let registrar = HotkeyRegistrar(
-            client: double.makeClient(),
-            stateDirectory: stateDirectory,
-            policy: HotkeyPolicy(reservedCacheTTL: .seconds(30)),
-            clockNow: { currentNow.withLock { $0 } },
-            isMenuTrackingActive: { menuOpen.withLock { $0 } },
-        )
+            client: double.makeClient(), stateDirectory: stateDirectory, policy: HotkeyPolicy(reservedCacheTTL: .seconds(30)), clockNow: { currentNow.withLock { $0 } },
+            isMenuTrackingActive: { menuOpen.withLock { $0 } })
 
         try registrar.register(HotKeyBinding(id: "left", shortcut: SystemShortcut(keyCode: 123, modifiers: [.control])))
         try registrar.register(HotKeyBinding(id: "right", shortcut: SystemShortcut(keyCode: 124, modifiers: [.control])))
@@ -150,10 +120,7 @@ struct HotkeyRegistrarTests {
         menuOpen.withLock { value in value = false }
         double.trigger(rightShortcut, kind: .released)
         let events = await Array(stream.prefix(1))
-        expectNoDifference(
-            events,
-            [.hotKey(bindingID: "right", event: GlobalHotKeyEvent(shortcut: rightShortcut, kind: .released))],
-        )
+        expectNoDifference(events, [.hotKey(bindingID: "right", event: GlobalHotKeyEvent(shortcut: rightShortcut, kind: .released))])
 
         double.enabledSymbolic = [79, 80]
         try registrar.takeOverSymbolicHotKeys([79, 81, 79])
@@ -165,19 +132,11 @@ struct HotkeyRegistrarTests {
         let captured = try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: journalData)
         expectNoDifference(
             captured,
-            [
-                SymbolicHotKeyJournalEntry(hotKeyID: 79, wasEnabled: true),
-                SymbolicHotKeyJournalEntry(hotKeyID: 80, wasEnabled: true),
-                SymbolicHotKeyJournalEntry(hotKeyID: 81, wasEnabled: false),
-            ],
-        )
+            [SymbolicHotKeyJournalEntry(hotKeyID: 79, wasEnabled: true), SymbolicHotKeyJournalEntry(hotKeyID: 80, wasEnabled: true), SymbolicHotKeyJournalEntry(hotKeyID: 81, wasEnabled: false)])
 
         try registrar.restoreSymbolicHotKeys()
         expectNoDifference(double.enabledSymbolic, Set([79, 80]))
-        expectNoDifference(
-            try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)),
-            [],
-        )
+        expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [])
 
         double.enabledSymbolic = []
         double.failingSymbolic = [80]
@@ -186,17 +145,11 @@ struct HotkeyRegistrarTests {
         let recoveredIDs = try relaunched.recoverPendingSymbolicHotKeyJournal()
         expectNoDifference(recoveredIDs, [79, 81])
         expectNoDifference(double.enabledSymbolic, Set([79]))
-        expectNoDifference(
-            try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)),
-            [SymbolicHotKeyJournalEntry(hotKeyID: 80, wasEnabled: true)],
-        )
+        expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [SymbolicHotKeyJournalEntry(hotKeyID: 80, wasEnabled: true)])
 
         double.failingSymbolic = []
         expectNoDifference(try relaunched.recoverPendingSymbolicHotKeyJournal(), [80])
         expectNoDifference(double.enabledSymbolic, Set([79, 80]))
-        expectNoDifference(
-            try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)),
-            [],
-        )
+        expectNoDifference(try JSONDecoder().decode([SymbolicHotKeyJournalEntry].self, from: Data(contentsOf: journalURL)), [])
     }
 }

@@ -16,17 +16,7 @@ public struct MultitouchContact: Equatable, Hashable, Sendable {
     public let angle: Double
     public let pressure: Double
 
-    public init(
-        pathID: Int32,
-        fingerID: Int32,
-        rawState: UInt32,
-        x: Double,
-        y: Double,
-        majorAxis: Double,
-        minorAxis: Double,
-        angle: Double,
-        pressure: Double,
-    ) {
+    public init(pathID: Int32, fingerID: Int32, rawState: UInt32, x: Double, y: Double, majorAxis: Double, minorAxis: Double, angle: Double, pressure: Double) {
         self.pathID = pathID
         self.fingerID = fingerID
         self.rawState = rawState
@@ -54,9 +44,7 @@ public struct MultitouchContact: Equatable, Hashable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 private enum MultitouchStreamRegistry {
-    struct Registration: Sendable {
-        let handler: @Sendable (UInt64, [MultitouchContact], Double, Int32) -> Void
-    }
+    struct Registration: Sendable { let handler: @Sendable (UInt64, [MultitouchContact], Double, Int32) -> Void }
 
     struct State: Sendable {
         var nextToken: UInt = 1
@@ -66,21 +54,14 @@ private enum MultitouchStreamRegistry {
     final class StreamBox: Sendable {
         private let slot: Mutex<MTStream?>
 
-        init(_ stream: consuming MTStream) {
-            slot = Mutex(stream)
-        }
+        init(_ stream: consuming MTStream) { slot = Mutex(stream) }
 
-        func stop() {
-            slot.withLock { current in current = nil }
-        }
+        func stop() { slot.withLock { current in current = nil } }
     }
 
     static let state = Mutex(State())
 
-    static func start(
-        deviceID: UInt64,
-        handler: @escaping @Sendable (UInt64, [MultitouchContact], Double, Int32) -> Void,
-    ) throws(DomainError<WindowServerReason>) -> @Sendable () -> Void {
+    static func start(deviceID: UInt64, handler: @escaping @Sendable (UInt64, [MultitouchContact], Double, Int32) -> Void) throws(DomainError<WindowServerReason>) -> @Sendable () -> Void {
         let token = state.withLock { current in
             let assigned = current.nextToken
             current.nextToken &+= 1
@@ -100,24 +81,11 @@ private enum MultitouchStreamRegistry {
         }
     }
 
-    @unsafe
-    static func dispatch(
-        deviceID: UInt64,
-        contacts: UnsafePointer<MTContact>?,
-        count: Int,
-        timestamp: Double,
-        frameNumber: Int32,
-        context: UnsafeMutableRawPointer?,
-    ) {
+    @unsafe static func dispatch(deviceID: UInt64, contacts: UnsafePointer<MTContact>?, count: Int, timestamp: Double, frameNumber: Int32, context: UnsafeMutableRawPointer?) {
         guard let context = unsafe context else { return }
         let token = UInt(bitPattern: context)
         guard let registration = state.withLock({ current in current.registrations[token] }) else { return }
-        let decoded: [MultitouchContact] =
-            if let contacts = unsafe contacts, count > 0 {
-                unsafe UnsafeBufferPointer(start: contacts, count: count).map(MultitouchContact.init)
-            } else {
-                []
-            }
+        let decoded: [MultitouchContact] = if let contacts = unsafe contacts, count > 0 { unsafe UnsafeBufferPointer(start: contacts, count: count).map(MultitouchContact.init) } else { [] }
         registration.handler(deviceID, decoded, timestamp, frameNumber)
     }
 }
@@ -125,9 +93,7 @@ private enum MultitouchStreamRegistry {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum MultitouchDevice: Sendable {
-    public static var isAvailable: Bool {
-        rasm_mt_available_check()
-    }
+    public static var isAvailable: Bool { rasm_mt_available_check() }
 
     public static func deviceIDs(builtInOnly: Bool = false) -> [UInt64] {
         guard isAvailable else { return [] }
@@ -150,48 +116,19 @@ public enum MultitouchDevice: Sendable {
         return unsafe rasm_mt_device_sender_id_get(deviceID, &senderID) ? senderID : nil
     }
 
-    public static func startStream(
-        deviceID: UInt64,
-        handler: @escaping @Sendable (UInt64, [MultitouchContact], Double, Int32) -> Void,
-    ) throws(DomainError<WindowServerReason>) -> @Sendable () -> Void {
-        try MultitouchStreamRegistry.start(deviceID: deviceID, handler: handler)
-    }
+    public static func startStream(deviceID: UInt64, handler: @escaping @Sendable (UInt64, [MultitouchContact], Double, Int32) -> Void) throws(DomainError<WindowServerReason>) -> @Sendable () -> Void
+    { try MultitouchStreamRegistry.start(deviceID: deviceID, handler: handler) }
 
-    @discardableResult
-    public static func actuateHaptic(
-        deviceID: UInt64,
-        actuationID: Int32,
-        flags: UInt32,
-        intensity: Float,
-        duration: Float,
-    ) -> Bool {
+    @discardableResult public static func actuateHaptic(deviceID: UInt64, actuationID: Int32, flags: UInt32, intensity: Float, duration: Float) -> Bool {
         rasm_mt_actuator_actuate(deviceID, actuationID, flags, intensity, duration)
     }
 
-    @discardableResult
-    public static func setUserKeyMapping(source: UInt64, destination: UInt64) -> Bool {
-        rasm_mt_user_key_mapping_set(source, destination)
-    }
+    @discardableResult public static func setUserKeyMapping(source: UInt64, destination: UInt64) -> Bool { rasm_mt_user_key_mapping_set(source, destination) }
 
-    @discardableResult
-    public static func removeUserKeyMapping(source: UInt64) -> Bool {
-        rasm_mt_user_key_mapping_remove(source)
-    }
+    @discardableResult public static func removeUserKeyMapping(source: UInt64) -> Bool { rasm_mt_user_key_mapping_remove(source) }
 }
 
 private let multitouchDeviceTrampoline: @Sendable @convention(c) (UInt64, UnsafePointer<MTContact>?, Int, Double, Int32, UnsafeMutableRawPointer?) -> Void = {
-    deviceID,
-    contacts,
-    count,
-    timestamp,
-    frameNumber,
-    context in
-    unsafe MultitouchStreamRegistry.dispatch(
-        deviceID: deviceID,
-        contacts: contacts,
-        count: count,
-        timestamp: timestamp,
-        frameNumber: frameNumber,
-        context: context,
-    )
+    deviceID, contacts, count, timestamp, frameNumber, context in
+    unsafe MultitouchStreamRegistry.dispatch(deviceID: deviceID, contacts: contacts, count: count, timestamp: timestamp, frameNumber: frameNumber, context: context)
 }

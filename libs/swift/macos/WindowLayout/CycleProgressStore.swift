@@ -43,10 +43,7 @@ public struct CycleProgressStore<WindowID: Hashable & Sendable, CycleID: Hashabl
     public let suppressScreenChangeCycle: Bool
     private var sequenceOrigins: [WindowID: ActionID] = [:]
 
-    public init(
-        cursors: [CycleKey<WindowID, CycleID>: CycleCursor<ActionID>] = [:],
-        suppressScreenChangeCycle: Bool = true,
-    ) {
+    public init(cursors: [CycleKey<WindowID, CycleID>: CycleCursor<ActionID>] = [:], suppressScreenChangeCycle: Bool = true) {
         self.cursors = cursors
         self.suppressScreenChangeCycle = suppressScreenChangeCycle
     }
@@ -54,11 +51,7 @@ public struct CycleProgressStore<WindowID: Hashable & Sendable, CycleID: Hashabl
     // --- [OPERATIONS]
 
     public consuming func stepping(
-        key: CycleKey<WindowID, CycleID>,
-        actionIDs: [ActionID],
-        transition: CycleTransition = .advance,
-        sequenceOriginActionID: ActionID? = nil,
-        triggeredFromScreenChange: Bool = false,
+        key: CycleKey<WindowID, CycleID>, actionIDs: [ActionID], transition: CycleTransition = .advance, sequenceOriginActionID: ActionID? = nil, triggeredFromScreenChange: Bool = false
     ) -> (store: Self, selectedIndex: Int?, actionID: ActionID?) {
         guard !actionIDs.isEmpty else {
             cursors[key] = nil
@@ -67,8 +60,7 @@ public struct CycleProgressStore<WindowID: Hashable & Sendable, CycleID: Hashabl
         let cursor = cursors[key]
         let currentIndex = cursor.flatMap { progress in
             actionIDs.indices.contains(progress.lastKnownIndex) && actionIDs[progress.lastKnownIndex] == progress.childActionID
-                ? progress.lastKnownIndex
-                : actionIDs.firstIndex(of: progress.childActionID)
+                ? progress.lastKnownIndex : actionIDs.firstIndex(of: progress.childActionID)
         }
         guard !triggeredFromScreenChange || !suppressScreenChangeCycle else {
             let index = currentIndex ?? 0
@@ -76,24 +68,18 @@ public struct CycleProgressStore<WindowID: Hashable & Sendable, CycleID: Hashabl
         }
 
         let activeOrigin = sequenceOrigins[key.windowID]
-        let sameSequence =
-            sequenceOriginActionID == nil
-            || (sequenceOriginActionID == cursor?.sequenceOriginActionID && (activeOrigin == nil || activeOrigin == sequenceOriginActionID))
+        let sameSequence = sequenceOriginActionID == nil || (sequenceOriginActionID == cursor?.sequenceOriginActionID && (activeOrigin == nil || activeOrigin == sequenceOriginActionID))
         let sequenceIndex = sameSequence ? currentIndex : nil
         let nextIndex =
             switch transition {
-                case .restart: 0
-                case .selectCurrent: sequenceIndex ?? 0
-                case .resumeCurrent: currentIndex ?? 0
-                case .advance: sequenceIndex.map { ($0 + 1) % actionIDs.count } ?? 0
-                case .reverse: sequenceIndex.map { ($0 - 1 + actionIDs.count) % actionIDs.count } ?? (actionIDs.count - 1)
+            case .restart: 0
+            case .selectCurrent: sequenceIndex ?? 0
+            case .resumeCurrent: currentIndex ?? 0
+            case .advance: sequenceIndex.map { ($0 + 1) % actionIDs.count } ?? 0
+            case .reverse: sequenceIndex.map { ($0 - 1 + actionIDs.count) % actionIDs.count } ?? (actionIDs.count - 1)
             }
         let chosenID = actionIDs[nextIndex]
-        cursors[key] = CycleCursor(
-            childActionID: chosenID,
-            lastKnownIndex: nextIndex,
-            sequenceOriginActionID: sequenceOriginActionID ?? cursor?.sequenceOriginActionID,
-        )
+        cursors[key] = CycleCursor(childActionID: chosenID, lastKnownIndex: nextIndex, sequenceOriginActionID: sequenceOriginActionID ?? cursor?.sequenceOriginActionID)
         sequenceOrigins[key.windowID] = sequenceOriginActionID ?? activeOrigin
         return (self, nextIndex, chosenID)
     }

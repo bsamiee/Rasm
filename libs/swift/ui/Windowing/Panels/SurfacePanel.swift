@@ -15,8 +15,7 @@ public enum PanelDismissReason: Hashable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@MainActor
-public struct SurfacePanelPresenter {
+@MainActor public struct SurfacePanelPresenter {
     public var activateApplication: @MainActor () -> NSRunningApplication?
     public var yieldActivation: @MainActor (NSRunningApplication) -> Void
     public var present: @MainActor (SurfacePanelWindow, PanelProfile) -> Void
@@ -27,28 +26,19 @@ public struct SurfacePanelPresenter {
             let previous = NSWorkspace.shared.frontmostApplication
             NSApp.activate()
             return previous
-        },
-        yieldActivation: { application in
-            NSApp.yieldActivation(to: application)
-        },
+        }, yieldActivation: { application in NSApp.yieldActivation(to: application) },
         present: { panel, profile in
             switch profile.allowsKeyWindow {
-                case true: panel.makeKeyAndOrderFront(nil)
-                case false: panel.orderFrontRegardless()
+            case true: panel.makeKeyAndOrderFront(nil)
+            case false: panel.orderFrontRegardless()
             }
-        },
-        dismiss: { panel in
-            panel.orderOut(nil)
-        },
-    )
+        }, dismiss: { panel in panel.orderOut(nil) })
 
     public static let headless = Self()
 
     public init(
-        activateApplication: @escaping @MainActor () -> NSRunningApplication? = { nil },
-        yieldActivation: @escaping @MainActor (NSRunningApplication) -> Void = { _ in },
-        present: @escaping @MainActor (SurfacePanelWindow, PanelProfile) -> Void = { _, _ in },
-        dismiss: @escaping @MainActor (SurfacePanelWindow) -> Void = { _ in },
+        activateApplication: @escaping @MainActor () -> NSRunningApplication? = { nil }, yieldActivation: @escaping @MainActor (NSRunningApplication) -> Void = { _ in },
+        present: @escaping @MainActor (SurfacePanelWindow, PanelProfile) -> Void = { _, _ in }, dismiss: @escaping @MainActor (SurfacePanelWindow) -> Void = { _ in }
     ) {
         self.activateApplication = activateApplication
         self.yieldActivation = yieldActivation
@@ -59,8 +49,7 @@ public struct SurfacePanelPresenter {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public final class SurfaceGlassView: NSGlassEffectView {
+@MainActor public final class SurfaceGlassView: NSGlassEffectView {
     public var cornerPolicy: SurfaceCornerPolicy {
         didSet {
             guard cornerPolicy != oldValue else { return }
@@ -86,28 +75,17 @@ public final class SurfaceGlassView: NSGlassEffectView {
         }
     }
 
-    public override var cornerConfiguration: NSViewCornerConfiguration? {
-        resolvedCornerConfiguration()
-    }
+    public override var cornerConfiguration: NSViewCornerConfiguration? { resolvedCornerConfiguration() }
 
-    public init(
-        frame: NSRect = .zero,
-        chrome: PanelChromeConfiguration = PanelChromeConfiguration(),
-        tintColor: NSColor? = nil,
-    ) {
+    public init(frame: NSRect = .zero, chrome: PanelChromeConfiguration = PanelChromeConfiguration(), tintColor: NSColor? = nil) {
         self.cornerPolicy = chrome.cornerPolicy
         super.init(frame: frame)
         apply(chrome, tintColor: tintColor)
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        nil
-    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
-    isolated deinit {
-        shadowInvalidationTask?.cancel()
-    }
+    isolated deinit { shadowInvalidationTask?.cancel() }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hitRegion else { return super.hitTest(point) }
@@ -120,15 +98,15 @@ public final class SurfaceGlassView: NSGlassEffectView {
         cornerPolicy = chrome.cornerPolicy
         style =
             switch chrome.glassStyle {
-                case .regular, nil: .regular
-                case .clear: .clear
+            case .regular, nil: .regular
+            case .clear: .clear
             }
         effectIsInteractive = chrome.isInteractiveGlass
         self.tintColor = tintColor ?? (chrome.tintOpacity > 0 ? NSColor.controlAccentColor.withAlphaComponent(chrome.tintOpacity) : nil)
         cornerRadius =
             switch (chrome.cornerPolicy, perCornerRadii) {
-                case (.fixed(let radius), nil): radius
-                default: 0
+            case (.fixed(let radius), nil): radius
+            default: 0
             }
         refreshCornerGeometry()
     }
@@ -146,21 +124,14 @@ public final class SurfaceGlassView: NSGlassEffectView {
     public func resolvedCornerConfiguration() -> NSViewCornerConfiguration {
         if let perCornerRadii {
             return .corners(
-                topLeftRadius: perCornerRadii.topLeft.map { value in .fixed(value) },
-                topRightRadius: perCornerRadii.topRight.map { value in .fixed(value) },
-                bottomLeftRadius: perCornerRadii.bottomLeft.map { value in .fixed(value) },
-                bottomRightRadius: perCornerRadii.bottomRight.map { value in .fixed(value) },
-            )
+                topLeftRadius: perCornerRadii.topLeft.map { value in .fixed(value) }, topRightRadius: perCornerRadii.topRight.map { value in .fixed(value) },
+                bottomLeftRadius: perCornerRadii.bottomLeft.map { value in .fixed(value) }, bottomRightRadius: perCornerRadii.bottomRight.map { value in .fixed(value) })
         }
         return switch cornerPolicy {
-            case .concentric:
-                .uniformCorners(radius: .containerConcentric)
-            case .concentricMinimum(let minimum):
-                .uniformCorners(radius: .containerConcentric(minimum))
-            case .fixed(let radius):
-                .uniformCorners(radius: .fixed(radius))
-            case .capsule(let maximumRadius):
-                maximumRadius.map { cap in NSViewCornerConfiguration.capsule(maximumRadius: cap) } ?? .capsule
+        case .concentric: .uniformCorners(radius: .containerConcentric)
+        case .concentricMinimum(let minimum): .uniformCorners(radius: .containerConcentric(minimum))
+        case .fixed(let radius): .uniformCorners(radius: .fixed(radius))
+        case .capsule(let maximumRadius): maximumRadius.map { cap in NSViewCornerConfiguration.capsule(maximumRadius: cap) } ?? .capsule
         }
     }
 
@@ -185,29 +156,15 @@ open class SurfacePanelWindow: NSPanel {
     public var onEscapeKey: (@MainActor () -> Bool)?
     public var onClickOutsideTextInput: (@MainActor () -> Void)?
 
-    public override var canBecomeKey: Bool {
-        allowsKeyFocus
-    }
+    public override var canBecomeKey: Bool { allowsKeyFocus }
 
-    public override var canBecomeMain: Bool {
-        allowsMainFocus
-    }
+    public override var canBecomeMain: Bool { allowsMainFocus }
 
-    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        constrainsToVisibleFrame ? super.constrainFrameRect(frameRect, to: screen) : frameRect
-    }
+    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { constrainsToVisibleFrame ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
 
     public override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown,
-            CGKeyCode(event.keyCode) == Key.Special.escape.codes.key,
-            onEscapeKey?() == true
-        {
-            return
-        }
-        if event.type == .leftMouseDown,
-            let textResponder = firstResponder as? NSTextView,
-            unsafe textResponder.window === self
-        {
+        if event.type == .keyDown, CGKeyCode(event.keyCode) == Key.Special.escape.codes.key, onEscapeKey?() == true { return }
+        if event.type == .leftMouseDown, let textResponder = firstResponder as? NSTextView, unsafe textResponder.window === self {
             let hitView = contentView?.hitTest(event.locationInWindow)
             if hitView?.isDescendant(of: textResponder) != true {
                 makeFirstResponder(nil)
@@ -218,23 +175,17 @@ open class SurfacePanelWindow: NSPanel {
     }
 }
 
-@MainActor
-public final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+@MainActor public final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     public var acceptsFirstMouseClick = true
 
-    public override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
-        acceptsFirstMouseClick
-    }
+    public override func acceptsFirstMouse(for _: NSEvent?) -> Bool { acceptsFirstMouseClick }
 }
 
-@MainActor
-public class RegionHostingView<Content: View>: NSHostingView<Content> {
+@MainActor public class RegionHostingView<Content: View>: NSHostingView<Content> {
     public var acceptsFirstMouseClick = true
     public var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
-    public override func acceptsFirstMouse(for _: NSEvent?) -> Bool {
-        acceptsFirstMouseClick
-    }
+    public override func acceptsFirstMouse(for _: NSEvent?) -> Bool { acceptsFirstMouseClick }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hitRegion else { return super.hitTest(point) }
@@ -244,32 +195,21 @@ public class RegionHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
-@MainActor
-public final class DragInterceptingView: NSView {
+@MainActor public final class DragInterceptingView: NSView {
     public var acceptsDrop: (@MainActor (any NSDraggingInfo) -> NSDragOperation)?
     public var performsDrop: (@MainActor (any NSDraggingInfo) -> Bool)?
 
-    public override func hitTest(_: NSPoint) -> NSView? {
-        nil
-    }
+    public override func hitTest(_: NSPoint) -> NSView? { nil }
 
-    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        acceptsDrop?(sender) ?? []
-    }
+    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { acceptsDrop?(sender) ?? [] }
 
-    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        performsDrop?(sender) ?? false
-    }
+    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { performsDrop?(sender) ?? false }
 }
 
-@MainActor
-@Observable
-public final class SurfacePanelContentBox<Content: View> {
+@MainActor @Observable public final class SurfacePanelContentBox<Content: View> {
     public var content: Content
 
-    public init(content: Content) {
-        self.content = content
-    }
+    public init(content: Content) { self.content = content }
 }
 
 private struct SurfacePanelRootView<Content: View>: View {
@@ -277,16 +217,10 @@ private struct SurfacePanelRootView<Content: View>: View {
     let sleepGate: SurfaceSleepGate
     let windowObserver: WindowObserver
 
-    var body: some View {
-        box.content
-            .environment(\.renderActivity, sleepGate.activity)
-            .environment(\.windowState, windowObserver.state)
-    }
+    var body: some View { box.content.environment(\.renderActivity, sleepGate.activity).environment(\.windowState, windowObserver.state) }
 }
 
-@MainActor
-@Observable
-public final class SurfacePanel<Content: View> {
+@MainActor @Observable public final class SurfacePanel<Content: View> {
     private enum PresentationPhase: Equatable {
         case hidden
         case presented
@@ -322,15 +256,9 @@ public final class SurfacePanel<Content: View> {
     private var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
     public init(
-        archetype: PanelArchetype,
-        profileOverride: PanelProfile? = nil,
-        transitionConfiguration: SurfaceTransitionConfiguration = .standard,
-        sleepGate: SurfaceSleepGate? = nil,
-        notchBehavior: NotchBehavior? = nil,
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
-        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live,
-        @ContentBuilder content: () -> Content,
+        archetype: PanelArchetype, profileOverride: PanelProfile? = nil, transitionConfiguration: SurfaceTransitionConfiguration = .standard, sleepGate: SurfaceSleepGate? = nil,
+        notchBehavior: NotchBehavior? = nil, makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
+        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live, @ContentBuilder content: () -> Content
     ) {
         let resolvedProfile = profileOverride ?? archetype.profile
         self.profile = resolvedProfile
@@ -353,9 +281,7 @@ public final class SurfacePanel<Content: View> {
         sleepGate.performTeardown()
     }
 
-    public func updateContent(_ content: Content) {
-        contentBox.content = content
-    }
+    public func updateContent(_ content: Content) { contentBox.content = content }
 
     public func setHitRegion(_ predicate: (@MainActor (CGPoint, CGRect) -> Bool)?) {
         hitRegion = predicate
@@ -379,33 +305,20 @@ public final class SurfacePanel<Content: View> {
     }
 
     public func show(
-        relativeToStatusAnchor anchorControl: NSControl?,
-        statusAnchor: inout PanelPlacement.StatusAnchor?,
-        placement: PanelPlacement = .center(),
-        size: CGSize? = nil,
-        referenceScreen: NSScreen? = nil,
+        relativeToStatusAnchor anchorControl: NSControl?, statusAnchor: inout PanelPlacement.StatusAnchor?, placement: PanelPlacement = .center(), size: CGSize? = nil, referenceScreen: NSScreen? = nil
     ) {
         let resolvedSize = resolvedPanelSize(explicit: size)
         let frame =
-            anchorControl.map { control in
-                PanelPlacementResolver.below(control, size: resolvedSize, fallbackScreen: referenceScreen, retaining: &statusAnchor)
-            } ?? PanelPlacementResolver.resolve(placement, size: resolvedSize, referenceScreen: referenceScreen)
+            anchorControl.map { control in PanelPlacementResolver.below(control, size: resolvedSize, fallbackScreen: referenceScreen, retaining: &statusAnchor) }
+            ?? PanelPlacementResolver.resolve(placement, size: resolvedSize, referenceScreen: referenceScreen)
         present(frame: frame)
     }
 
-    public func show(
-        at placement: PanelPlacement,
-        size: CGSize? = nil,
-        referenceScreen: NSScreen? = nil,
-    ) {
+    public func show(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil) {
         present(frame: resolvedFrame(for: placement, size: size, referenceScreen: referenceScreen))
     }
 
-    public func updateFrame(
-        at placement: PanelPlacement,
-        size: CGSize? = nil,
-        referenceScreen: NSScreen? = nil,
-    ) {
+    public func updateFrame(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil) {
         guard let panelWindow else { return }
         panelWindow.setFrame(resolvedFrame(for: placement, size: size, referenceScreen: referenceScreen), display: true)
     }
@@ -414,15 +327,13 @@ public final class SurfacePanel<Content: View> {
         guard let panelWindow else { return }
         let dismissalReason: PanelDismissReason
         switch (phase, animated) {
-            case (.hidden, _), (.closing, true):
-                return
-            case (.presented, _):
-                dismissalReason = reason
-                phase = .closing(reason)
-                tearDownMonitorsAndObservers()
-                notchBehavior?.stopMonitoring()
-            case (.closing(let pendingReason), false):
-                dismissalReason = pendingReason
+        case (.hidden, _), (.closing, true): return
+        case (.presented, _):
+            dismissalReason = reason
+            phase = .closing(reason)
+            tearDownMonitorsAndObservers()
+            notchBehavior?.stopMonitoring()
+        case (.closing(let pendingReason), false): dismissalReason = pendingReason
         }
 
         let effectiveConfiguration = animated ? transitionConfiguration : .instant
@@ -472,9 +383,7 @@ public final class SurfacePanel<Content: View> {
     }
 
     private func ensureWindow() -> SurfacePanelWindow {
-        if let existing = panelWindow {
-            return existing
-        }
+        if let existing = panelWindow { return existing }
 
         let panel = makePanel()
         panel.isReleasedWhenClosed = false
@@ -515,9 +424,7 @@ public final class SurfacePanel<Content: View> {
         panel.hasShadow = profile.chrome.hasShadow
         hostingView?.acceptsFirstMouseClick = profile.usesFirstMouse
 
-        panel.onClickOutsideTextInput = { [weak self] in
-            self?.onClickOutsideTextInput?()
-        }
+        panel.onClickOutsideTextInput = { [weak self] in self?.onClickOutsideTextInput?() }
         let escapeHandler: @MainActor () -> Bool = { [weak self] in
             self?.dismiss(reason: .escapeKey)
             return true
@@ -530,83 +437,53 @@ public final class SurfacePanel<Content: View> {
         observerToken = observer.addHandler { [weak self] event, _ in
             guard let self else { return }
             switch event {
-                case .resignedKey where profile.dismissal.dismissOnResignKey:
-                    dismiss(reason: .resignedKey)
-                case .changedScreen:
-                    if let notchBehavior, let screen = panelWindow?.screen {
-                        notchBehavior.bind(to: screen)
-                    }
-                case .willClose:
-                    dismiss(reason: .closed, animated: false)
-                default:
-                    break
+            case .resignedKey where profile.dismissal.dismissOnResignKey: dismiss(reason: .resignedKey)
+            case .changedScreen: if let notchBehavior, let screen = panelWindow?.screen { notchBehavior.bind(to: screen) }
+            case .willClose: dismiss(reason: .closed, animated: false)
+            default: break
             }
         }
 
         guard profile.dismissal.dismissOnOutsideClick else { return }
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.dismiss(reason: .outsideClick)
-            }
+            MainActor.assumeIsolated { self?.dismiss(reason: .outsideClick) }
         }
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             guard let self, let panelWindow else { return event }
-            if event.window !== panelWindow {
-                dismiss(reason: .outsideClick)
-            }
+            if event.window !== panelWindow { dismiss(reason: .outsideClick) }
             return event
         }
     }
 
     private func tearDownMonitorsAndObservers() {
-        if let observer, let observerToken {
-            observer.removeHandler(observerToken)
-        }
+        if let observer, let observerToken { observer.removeHandler(observerToken) }
         observerToken = nil
         globalMouseMonitor.take().map(NSEvent.removeMonitor)
         localMouseMonitor.take().map(NSEvent.removeMonitor)
     }
 
-    private func resolvedFrame(
-        for placement: PanelPlacement,
-        size: CGSize?,
-        referenceScreen: NSScreen?,
-    ) -> CGRect {
-        PanelPlacementResolver.resolve(
-            placement,
-            size: resolvedPanelSize(explicit: size),
-            referenceScreen: referenceScreen,
-        )
+    private func resolvedFrame(for placement: PanelPlacement, size: CGSize?, referenceScreen: NSScreen?) -> CGRect {
+        PanelPlacementResolver.resolve(placement, size: resolvedPanelSize(explicit: size), referenceScreen: referenceScreen)
     }
 
     private func restorePreviousApplicationActivation() {
-        guard profile.activatesApplication,
-            let previousActiveApplication,
-            previousActiveApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier
-        else { return }
+        guard profile.activatesApplication, let previousActiveApplication, previousActiveApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         presenter.yieldActivation(previousActiveApplication)
         self.previousActiveApplication = nil
     }
 
     private func resolvedPanelSize(explicit: CGSize?) -> CGSize {
-        explicit
-            ?? hostingView.flatMap { view in
-                let fitting = view.fittingSize
-                return (fitting.width > 0 && fitting.height > 0) ? fitting : nil
-            }
-            ?? Self.fallbackPanelSize
+        explicit ?? hostingView.flatMap { view in
+            let fitting = view.fittingSize
+            return (fitting.width > 0 && fitting.height > 0) ? fitting : nil
+        } ?? Self.fallbackPanelSize
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@MainActor
-public enum SurfaceChrome {
-    public static func makeGlassHost(
-        chrome: PanelChromeConfiguration,
-        contentView: NSView,
-        tintColor: NSColor? = nil,
-    ) -> NSView {
+@MainActor public enum SurfaceChrome {
+    public static func makeGlassHost(chrome: PanelChromeConfiguration, contentView: NSView, tintColor: NSColor? = nil) -> NSView {
         guard chrome.glassStyle != nil else { return contentView }
         let glassView = SurfaceGlassView(frame: contentView.bounds, chrome: chrome, tintColor: tintColor)
         glassView.contentView = contentView
@@ -614,10 +491,7 @@ public enum SurfaceChrome {
         return glassView
     }
 
-    public static func makeGlassContainer(
-        contentView: NSView,
-        spacing: CGFloat = 0,
-    ) -> NSGlassEffectContainerView {
+    public static func makeGlassContainer(contentView: NSView, spacing: CGFloat = 0) -> NSGlassEffectContainerView {
         let container = NSGlassEffectContainerView(frame: contentView.bounds)
         container.spacing = spacing
         container.contentView = contentView

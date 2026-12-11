@@ -44,31 +44,25 @@ public final class ScriptingDictionary: Encodable, Sendable {
         case primitive(Primitive)
         case named(String)
 
-        public init(_ rawValue: String) {
-            self = Primitive(rawValue: rawValue).map(Self.primitive) ?? .named(rawValue)
-        }
+        public init(_ rawValue: String) { self = Primitive(rawValue: rawValue).map(Self.primitive) ?? .named(rawValue) }
 
-        public init(stringLiteral value: String) {
-            self.init(value)
-        }
+        public init(stringLiteral value: String) { self.init(value) }
 
         public var rawValue: String {
             switch self {
-                case .primitive(let primitive): primitive.rawValue
-                case .named(let name): name
+            case .primitive(let primitive): primitive.rawValue
+            case .named(let name): name
             }
         }
 
         public var primitive: Primitive? {
             switch self {
-                case .primitive(let primitive): primitive
-                case .named: nil
+            case .primitive(let primitive): primitive
+            case .named: nil
             }
         }
 
-        public static func < (lhs: Self, rhs: Self) -> Bool {
-            lhs.rawValue < rhs.rawValue
-        }
+        public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
     public struct Term: Encodable, Hashable, Sendable {
@@ -84,16 +78,8 @@ public final class ScriptingDictionary: Encodable, Sendable {
         public let respondsTo: [String]
 
         init(
-            name: String,
-            code: FourCharCode,
-            types: Set<TypeName>,
-            list: Bool,
-            members: [Self],
-            synonyms: [String] = [],
-            codes: [FourCharCode] = [],
-            hidden: Bool = false,
-            elements: [String] = [],
-            respondsTo: [String] = [],
+            name: String, code: FourCharCode, types: Set<TypeName>, list: Bool, members: [Self], synonyms: [String] = [], codes: [FourCharCode] = [], hidden: Bool = false, elements: [String] = [],
+            respondsTo: [String] = []
         ) {
             self.name = name
             self.code = code
@@ -107,9 +93,7 @@ public final class ScriptingDictionary: Encodable, Sendable {
             self.respondsTo = respondsTo
         }
 
-        static func direct(_ type: (types: Set<TypeName>, list: Bool)) -> Self {
-            Self(name: "direct", code: AEKeyword(keyDirectObject), types: type.types, list: type.list, members: [])
-        }
+        static func direct(_ type: (types: Set<TypeName>, list: Bool)) -> Self { Self(name: "direct", code: AEKeyword(keyDirectObject), types: type.types, list: type.list, members: []) }
 
         var isDirect: Bool { code == AEKeyword(keyDirectObject) }
         var acceptsText: Bool { types.contains(.primitive(.text)) || types.contains(.primitive(.any)) }
@@ -131,8 +115,8 @@ public final class ScriptingDictionary: Encodable, Sendable {
 
             public var description: String {
                 switch self {
-                    case .name(let name): name
-                    case .code(let code): code.codeString
+                case .name(let name): name
+                case .code(let code): code.codeString
                 }
             }
         }
@@ -140,11 +124,8 @@ public final class ScriptingDictionary: Encodable, Sendable {
         static let language: [Self] = [
             Self(name: "get", eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAEGetData), parameters: [.direct(([.primitive(.specifier)], false))]),
             Self(
-                name: "set",
-                eventClass: AEEventClass(kAECoreSuite),
-                eventID: AEEventID(kAESetData),
-                parameters: [.direct(([.primitive(.specifier)], false)), Term(name: "to", code: AEKeyword(keyAEData), types: [.primitive(.any)], list: false, members: [])],
-            ),
+                name: "set", eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAESetData),
+                parameters: [.direct(([.primitive(.specifier)], false)), Term(name: "to", code: AEKeyword(keyAEData), types: [.primitive(.any)], list: false, members: [])])
         ]
 
         public let name: String
@@ -156,16 +137,7 @@ public final class ScriptingDictionary: Encodable, Sendable {
         let synonyms: [String]
         let hidden: Bool
 
-        init(
-            name: String,
-            eventClass: AEEventClass,
-            eventID: AEEventID,
-            parameters: [Term],
-            resultTypes: Set<TypeName> = [],
-            resultList: Bool = false,
-            synonyms: [String] = [],
-            hidden: Bool = false,
-        ) {
+        init(name: String, eventClass: AEEventClass, eventID: AEEventID, parameters: [Term], resultTypes: Set<TypeName> = [], resultList: Bool = false, synonyms: [String] = [], hidden: Bool = false) {
             self.name = name
             self.eventClass = eventClass
             self.eventID = eventID
@@ -218,9 +190,7 @@ public final class ScriptingDictionary: Encodable, Sendable {
             visibleNames = OrderedSet(terms.filter { term in !term.hidden }.map(\.name)).elements
         }
 
-        func contains(_ text: String) -> Bool {
-            byName[text] != nil || FourCharCode(codeString: text).flatMap { code in byCode[code] } != nil
-        }
+        func contains(_ text: String) -> Bool { byName[text] != nil || FourCharCode(codeString: text).flatMap { code in byCode[code] } != nil }
     }
 
     struct DeclaredClass {
@@ -268,13 +238,9 @@ public final class ScriptingDictionary: Encodable, Sendable {
             sequence(state: (frontier: [root], seen: Set([root.term.name]))) { state -> [DeclaredClass]? in
                 guard !state.frontier.isEmpty else { return nil }
                 let level = state.frontier
-                state.frontier =
-                    level
-                    .flatMap { current in current.inherits.flatMap { name in classesByName[name] } ?? [] }
-                    .filter { parent in state.seen.insert(parent.term.name).inserted }
+                state.frontier = level.flatMap { current in current.inherits.flatMap { name in classesByName[name] } ?? [] }.filter { parent in state.seen.insert(parent.term.name).inserted }
                 return level
-            }
-            .flatMap(\.self)
+            }.flatMap(\.self)
         }
         let classTerms: [Term] = OrderedSet(
             parsed.classes.map { cls in
@@ -284,25 +250,13 @@ public final class ScriptingDictionary: Encodable, Sendable {
                 let responds = OrderedSet(ancestors.flatMap { ancestor in ancestor.term.respondsTo + (parsed.extensions[ancestor.term.name]?.respondsTo ?? []) }).elements
                 let plurals: [String] = ([(name: cls.term.name, plural: cls.plural)] + cls.synonymPlurals).map { entry in entry.plural ?? entry.name + "s" }
                 return Term(
-                    name: cls.term.name,
-                    code: cls.term.code,
-                    types: [],
-                    list: false,
-                    members: props,
-                    synonyms: cls.synonymPlurals.map(\.name) + plurals,
-                    codes: cls.term.codes,
-                    hidden: cls.term.hidden,
-                    elements: elems,
-                    respondsTo: responds,
-                )
+                    name: cls.term.name, code: cls.term.code, types: [], list: false, members: props, synonyms: cls.synonymPlurals.map(\.name) + plurals, codes: cls.term.codes,
+                    hidden: cls.term.hidden, elements: elems, respondsTo: responds)
             }
         ).elements
         let declared: OrderedDictionary<Kind, [Term]> = [
-            .suite: OrderedSet(parsed.suites).elements,
-            .class: classTerms,
-            .recordType: OrderedSet(parsed.recordTypes).elements,
-            .valueType: OrderedSet(parsed.valueTypes).elements,
-            .enumeration: OrderedSet(parsed.enumerations).elements,
+            .suite: OrderedSet(parsed.suites).elements, .class: classTerms, .recordType: OrderedSet(parsed.recordTypes).elements, .valueType: OrderedSet(parsed.valueTypes).elements,
+            .enumeration: OrderedSet(parsed.enumerations).elements
         ]
         let declaredTypes = [Kind.class, .recordType, .valueType].flatMap { kind in declared[kind, default: []] }
         let coded = Dictionary(grouping: declaredTypes, by: \.code)
@@ -320,9 +274,7 @@ public final class ScriptingDictionary: Encodable, Sendable {
         self.enumerations = parsed.enumerated.mapValues(Scope.init)
     }
 
-    public convenience init(definition data: Data) throws(DomainError<AppleEventReason>) {
-        self.init(try Self.parseSdef(data: data))
-    }
+    public convenience init(definition data: Data) throws(DomainError<AppleEventReason>) { self.init(try Self.parseSdef(data: data)) }
 
     public func encode(to encoder: any Encoder) throws {
         var listing = encoder.container(keyedBy: Kind.self)
@@ -343,8 +295,9 @@ extension ScriptingDictionary {
         let named = scopes.lazy.compactMap { scope in scope.byName[name] }.first ?? []
         let codes = named.isEmpty ? [FourCharCode(codeString: name)].compactMap(\.self) : OrderedSet(named.map(\.code)).elements
         return AggregateError.lift(
-            SearchError.single(codes, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString)
-                .map { code in Term(name: name, code: code, types: Set(named.flatMap(\.types)), list: named.contains(where: \.list), members: []) }
+            SearchError.single(codes, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements, named: \.codeString).map { code in
+                Term(name: name, code: code, types: Set(named.flatMap(\.types)), list: named.contains(where: \.list), members: [])
+            }
         ) { miss in DomainError<AppleEventReason>(subject: name, reason: .unmatched(miss)) }
     }
 
@@ -356,20 +309,15 @@ extension ScriptingDictionary {
         }?.name ?? code.codeString
     }
 
-    func scope(_ code: FourCharCode?) -> [Scope] {
-        [code.flatMap { code in members[code] }, properties].compactMap(\.self)
-    }
+    func scope(_ code: FourCharCode?) -> [Scope] { [code.flatMap { code in members[code] }, properties].compactMap(\.self) }
 
-    func classes(in code: FourCharCode?) -> [Scope] {
-        [code.flatMap { code in contained[code] }, types, properties].compactMap(\.self)
-    }
+    func classes(in code: FourCharCode?) -> [Scope] { [code.flatMap { code in contained[code] }, types, properties].compactMap(\.self) }
 
     func classCode(of value: AppleEventValue) -> FourCharCode? {
         switch value {
-            case .text(let name), .type(let name), .specifier(class: let name, form: _, key: _, container: _):
-                Self.resolve(name, in: [types])[case: \.success]?.code
-            case .null: FourCharCode(cApplication)
-            case .bool, .number, .list, .record, .enumerator, .date, .file, .opaque: nil
+        case .text(let name), .type(let name), .specifier(class: let name, form: _, key: _, container: _): Self.resolve(name, in: [types])[case: \.success]?.code
+        case .null: FourCharCode(cApplication)
+        case .bool, .number, .list, .record, .enumerator, .date, .file, .opaque: nil
         }
     }
 

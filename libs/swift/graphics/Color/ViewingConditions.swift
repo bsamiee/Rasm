@@ -20,46 +20,25 @@ public enum SurroundKind: String, CaseIterable, Codable, Hashable, Sendable {
 
     fileprivate var coefficients: (f: Double, c: Double, nc: Double) {
         switch self {
-            case .dark: (0.8, 0.525, 0.8)
-            case .dim: (0.9, 0.59, 0.9)
-            case .average: (1.0, 0.69, 1.0)
+        case .dark: (0.8, 0.525, 0.8)
+        case .dim: (0.9, 0.59, 0.9)
+        case .average: (1.0, 0.69, 1.0)
         }
     }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let cat16Matrix = simd_double3x3(
-    rows: [
-        SIMD3(0.401288, 0.650173, -0.051461),
-        SIMD3(-0.250268, 1.204414, 0.045854),
-        SIMD3(-0.002079, 0.048952, 0.953127),
-    ]
-)
+private let cat16Matrix = simd_double3x3(rows: [SIMD3(0.401288, 0.650173, -0.051461), SIMD3(-0.250268, 1.204414, 0.045854), SIMD3(-0.002079, 0.048952, 0.953127)])
 
-private let cat16InverseMatrix = simd_double3x3(
-    rows: [
-        SIMD3(1.8620678550872327, -1.0112546305316843, 0.14918677544445175),
-        SIMD3(0.38752654323613717, 0.6214474419314753, -0.008973985167612518),
-        SIMD3(-0.015841498849333856, -0.03412293802851557, 1.0499644368778496),
-    ]
-)
+private let cat16InverseMatrix = simd_double3x3(rows: [
+    SIMD3(1.8620678550872327, -1.0112546305316843, 0.14918677544445175), SIMD3(0.38752654323613717, 0.6214474419314753, -0.008973985167612518),
+    SIMD3(-0.015841498849333856, -0.03412293802851557, 1.0499644368778496)
+])
 
-private let m1Matrix = simd_double3x3(
-    rows: [
-        SIMD3(460.0, 451.0, 288.0),
-        SIMD3(460.0, -891.0, -261.0),
-        SIMD3(460.0, -220.0, -6300.0),
-    ]
-)
+private let m1Matrix = simd_double3x3(rows: [SIMD3(460.0, 451.0, 288.0), SIMD3(460.0, -891.0, -261.0), SIMD3(460.0, -220.0, -6300.0)])
 
-private let hueQuadratureTable: [(angle: Double, eccentricity: Double, stop: Double)] = [
-    (20.14, 0.8, 0.0),
-    (90.0, 0.7, 100.0),
-    (164.25, 1.0, 200.0),
-    (237.53, 1.2, 300.0),
-    (380.14, 0.8, 400.0),
-]
+private let hueQuadratureTable: [(angle: Double, eccentricity: Double, stop: Double)] = [(20.14, 0.8, 0.0), (90.0, 0.7, 100.0), (164.25, 1.0, 200.0), (237.53, 1.2, 300.0), (380.14, 0.8, 400.0)]
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -110,21 +89,13 @@ public struct CAMInput: Codable, Hashable, Sendable {
         self.hue = hue
     }
 
-    public init(j: Double, m: Double, h: Double) {
-        self.init(lightness: .j(j), chroma: .m(m), hue: .h(h))
-    }
+    public init(j: Double, m: Double, h: Double) { self.init(lightness: .j(j), chroma: .m(m), hue: .h(h)) }
 }
 
 public struct ViewingConditions: Codable, Hashable, Sendable {
     // --- [PRESETS]
 
-    public static let srgb = Self(
-        white: .white,
-        luminance: 80.0,
-        surround: (64.0 * 0.2) / .pi,
-        glare: 0.01,
-        background: PerceptualColor(gamut: .sRGB, linear: SIMD3(0.2, 0.2, 0.2)),
-    )
+    public static let srgb = Self(white: .white, luminance: 80.0, surround: (64.0 * 0.2) / .pi, glare: 0.01, background: PerceptualColor(gamut: .sRGB, linear: SIMD3(0.2, 0.2, 0.2)))
 
     // --- [PROPERTIES]
 
@@ -136,62 +107,28 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
     public let adaptation: AdaptationMode
     private let environment: CAMEnvironment
 
-    private enum CodingKeys: String, CodingKey {
-        case white, adapting, background, surround, glare, adaptation
-    }
+    private enum CodingKeys: String, CodingKey { case white, adapting, background, surround, glare, adaptation }
 
-    public init(
-        white: PerceptualColor,
-        adapting: Double,
-        background: Double,
-        surround: Double,
-        glare: Double,
-        adaptation: AdaptationMode = .partial,
-    ) {
+    public init(white: PerceptualColor, adapting: Double, background: Double, surround: Double, glare: Double, adaptation: AdaptationMode = .partial) {
         self.white = white
         self.adapting = adapting > 0 && adapting.isFinite ? adapting : 1.0
         self.background = background.isFinite ? min(max(background, 0), 1) : 0.2
         self.surround = surround >= 0 && surround.isFinite ? surround : 0.0
         self.glare = glare.isFinite ? min(max(glare, 0), 1) : 0.0
         self.adaptation = adaptation
-        self.environment = CAMEnvironment(
-            white: self.white,
-            adapting: self.adapting,
-            background: self.background,
-            surround: self.surround,
-            adaptation: self.adaptation,
-        )
+        self.environment = CAMEnvironment(white: self.white, adapting: self.adapting, background: self.background, surround: self.surround, adaptation: self.adaptation)
     }
 
-    public init(
-        white: PerceptualColor,
-        luminance: Double,
-        surround: Double,
-        glare: Double,
-        background: PerceptualColor,
-        adaptation: AdaptationMode = .partial,
-    ) {
+    public init(white: PerceptualColor, luminance: Double, surround: Double, glare: Double, background: PerceptualColor, adaptation: AdaptationMode = .partial) {
         let relative = background.luminance / max(white.luminance, 1e-12)
-        self.init(
-            white: white,
-            adapting: luminance * relative,
-            background: relative,
-            surround: surround / max(luminance, 1e-12),
-            glare: glare,
-            adaptation: adaptation,
-        )
+        self.init(white: white, adapting: luminance * relative, background: relative, surround: surround / max(luminance, 1e-12), glare: glare, adaptation: adaptation)
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(
-            white: values.decode(PerceptualColor.self, forKey: .white),
-            adapting: values.decode(Double.self, forKey: .adapting),
-            background: values.decode(Double.self, forKey: .background),
-            surround: values.decode(Double.self, forKey: .surround),
-            glare: values.decode(Double.self, forKey: .glare),
-            adaptation: values.decode(AdaptationMode.self, forKey: .adaptation),
-        )
+            white: values.decode(PerceptualColor.self, forKey: .white), adapting: values.decode(Double.self, forKey: .adapting), background: values.decode(Double.self, forKey: .background),
+            surround: values.decode(Double.self, forKey: .surround), glare: values.decode(Double.self, forKey: .glare), adaptation: values.decode(AdaptationMode.self, forKey: .adaptation))
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -212,16 +149,16 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
     public func correlates(of color: PerceptualColor, model: CAMModel = .cam16) -> CAMCorrelates {
         let xyz100 = color.xyz * 100.0
         return switch model {
-            case .cam16: environment.forwardCAM16(xyz100)
-            case .hellwig2022: environment.forwardHellwig2022(xyz100)
+        case .cam16: environment.forwardCAM16(xyz100)
+        case .hellwig2022: environment.forwardHellwig2022(xyz100)
         }
     }
 
     public func color(from input: CAMInput, model: CAMModel = .cam16) -> PerceptualColor {
         let xyz100: SIMD3<Double> =
             switch model {
-                case .cam16: environment.inverseCAM16(input)
-                case .hellwig2022: environment.inverseHellwig2022(input)
+            case .cam16: environment.inverseCAM16(input)
+            case .hellwig2022: environment.inverseHellwig2022(input)
             }
         return PerceptualColor(xyz: xyz100 / 100.0, alpha: 1.0)
     }
@@ -238,13 +175,9 @@ public struct ViewingConditions: Codable, Hashable, Sendable {
         return SIMD3(jPrime, mPrime * cos(radians), mPrime * sin(radians))
     }
 
-    public func difference(_ lhs: PerceptualColor, _ rhs: PerceptualColor) -> Double {
-        simd_distance(ucs(of: lhs), ucs(of: rhs))
-    }
+    public func difference(_ lhs: PerceptualColor, _ rhs: PerceptualColor) -> Double { simd_distance(ucs(of: lhs), ucs(of: rhs)) }
 
-    public var sight: SightModel {
-        SightModel(conditions: self)
-    }
+    public var sight: SightModel { SightModel(conditions: self) }
 }
 
 public struct SightModel: Sendable {
@@ -258,25 +191,13 @@ public struct SightModel: Sendable {
         self.glare = conditions.glare
     }
 
-    public func seen(_ color: PerceptualColor) -> PerceptualColor {
-        veil(color, ratio: glare / (1.0 + glare))
-    }
+    public func seen(_ color: PerceptualColor) -> PerceptualColor { veil(color, ratio: glare / (1.0 + glare)) }
 
-    public func unseen(_ color: PerceptualColor) -> PerceptualColor {
-        veil(color, ratio: -glare)
-    }
+    public func unseen(_ color: PerceptualColor) -> PerceptualColor { veil(color, ratio: -glare) }
 
-    public func view(_ color: PerceptualColor) -> PerceptualColor {
-        Self.reference.unseen(seen(color))
-    }
+    public func view(_ color: PerceptualColor) -> PerceptualColor { Self.reference.unseen(seen(color)) }
 
-    public func distance(
-        from source: PerceptualColor,
-        to target: PerceptualColor,
-        method: ColorDifferenceMethod = .ok,
-    ) -> Double {
-        seen(source).deltaE(to: seen(target), method: method)
-    }
+    public func distance(from source: PerceptualColor, to target: PerceptualColor, method: ColorDifferenceMethod = .ok) -> Double { seen(source).deltaE(to: seen(target), method: method) }
 
     public func toward(_ source: PerceptualColor, _ target: PerceptualColor, step: Double) -> PerceptualColor {
         let separation = distance(from: source, to: target)
@@ -284,22 +205,12 @@ public struct SightModel: Sendable {
         return unseen(seen(source).mixed(with: seen(target), ratio: ratio))
     }
 
-    public func wash(
-        _ ink: PerceptualColor,
-        minimumDistance: Double,
-        over grounds: [PerceptualColor],
-    ) -> PerceptualColor {
+    public func wash(_ ink: PerceptualColor, minimumDistance: Double, over grounds: [PerceptualColor]) -> PerceptualColor {
         let seenGrounds = grounds.map { ground in (ground: ground, seen: seen(ground)) }
         return PerceptualColor.solve(
             curve: { alpha in ink.withAlpha(alpha) },
-            accepts: { washed in
-                seenGrounds.allSatisfy { pair in
-                    pair.seen.deltaE(to: seen(washed.composited(over: pair.ground)), method: .ok) >= minimumDistance
-                }
-            },
-            from: 0.0,
-            to: 1.0,
-        ) ?? ink.withAlpha(1.0)
+            accepts: { washed in seenGrounds.allSatisfy { pair in pair.seen.deltaE(to: seen(washed.composited(over: pair.ground)), method: .ok) >= minimumDistance } }, from: 0.0, to: 1.0)
+            ?? ink.withAlpha(1.0)
     }
 
     private func veil(_ color: PerceptualColor, ratio: Double) -> PerceptualColor {
@@ -336,9 +247,9 @@ private struct CAMEnvironment: Sendable {
         let yb = background * yw
         let surroundKind: SurroundKind =
             switch surround {
-                case 0: .dark
-                case ..<0.2: .dim
-                default: .average
+            case 0: .dark
+            case ..<0.2: .dim
+            default: .average
             }
         let coeff = surroundKind.coefficients
         self.c = coeff.c
@@ -357,14 +268,10 @@ private struct CAMEnvironment: Sendable {
         let rgbW = cat16Matrix * xyzW
         let d: Double =
             switch adaptation {
-                case .discounted: 1.0
-                case .partial: max(min(coeff.f * (1.0 - (1.0 / 3.6) * exp((-la - 42.0) / 92.0)), 1.0), 0.0)
+            case .discounted: 1.0
+            case .partial: max(min(coeff.f * (1.0 - (1.0 / 3.6) * exp((-la - 42.0) / 92.0)), 1.0), 0.0)
             }
-        let dRgbValue = SIMD3(
-            1.0 + (yw / rgbW.x - 1.0) * d,
-            1.0 + (yw / rgbW.y - 1.0) * d,
-            1.0 + (yw / rgbW.z - 1.0) * d,
-        )
+        let dRgbValue = SIMD3(1.0 + (yw / rgbW.x - 1.0) * d, 1.0 + (yw / rgbW.y - 1.0) * d, 1.0 + (yw / rgbW.z - 1.0) * d)
         self.dRgb = dRgbValue
         self.dRgbInv = 1.0 / dRgbValue
         let rgbAW = adaptCAM(rgbW * dRgbValue, fl: flValue)
@@ -391,43 +298,35 @@ private struct CAMEnvironment: Sendable {
         let colorfulness = chroma * flRoot
         let h = constrainAngle(normalizedRad * 180.0 / .pi)
         let saturation = 50.0 * signedPow((c * alpha) / (achromaticWhite + 4.0), 0.5)
-        return CAMCorrelates(
-            j: j,
-            c: chroma,
-            h: h,
-            s: saturation,
-            q: q,
-            m: colorfulness,
-            hueQuadrature: computeHueQuadrature(h),
-        )
+        return CAMCorrelates(j: j, c: chroma, h: h, s: saturation, q: q, m: colorfulness, hueQuadrature: computeHueQuadrature(h))
     }
 
     func inverseCAM16(_ input: CAMInput) -> SIMD3<Double> {
         let isBlack: Bool =
             switch input.lightness {
-                case .j(let j): j == 0.0
-                case .q(let q): q == 0.0
+            case .j(let j): j == 0.0
+            case .q(let q): q == 0.0
             }
         guard !isBlack else { return .zero }
         let hDeg: Double =
             switch input.hue {
-                case .h(let h): constrainAngle(h)
-                case .quadrature(let q): inverseHueQuadrature(q)
+            case .h(let h): constrainAngle(h)
+            case .quadrature(let q): inverseHueQuadrature(q)
             }
         let hRad = hDeg * .pi / 180.0
         let cosH = cos(hRad)
         let sinH = sin(hRad)
         let jRoot: Double =
             switch input.lightness {
-                case .j(let j): signedPow(j, 0.5) * 0.1
-                case .q(let q): (0.25 * c * q) / ((achromaticWhite + 4.0) * flRoot)
+            case .j(let j): signedPow(j, 0.5) * 0.1
+            case .q(let q): (0.25 * c * q) / ((achromaticWhite + 4.0) * flRoot)
             }
         guard jRoot > 0 else { return .zero }
         let alpha: Double =
             switch input.chroma {
-                case .c(let chroma): chroma / jRoot
-                case .m(let colorfulness): colorfulness / flRoot / jRoot
-                case .s(let saturation): (0.0004 * saturation * saturation * (achromaticWhite + 4.0)) / c
+            case .c(let chroma): chroma / jRoot
+            case .m(let colorfulness): colorfulness / flRoot / jRoot
+            case .s(let saturation): (0.0004 * saturation * saturation * (achromaticWhite + 4.0)) / c
             }
         let t = signedPow(alpha / chromaFactor, 10.0 / 9.0)
         let et = 0.25 * (cos(hRad + 2.0) + 3.8)
@@ -451,33 +350,25 @@ private struct CAMEnvironment: Sendable {
         let q = (2.0 / c) * (j / 100.0) * whiteResponse
         let chroma = 35.0 * m / whiteResponse
         let saturation = q == 0 ? 0.0 : 100.0 * m / q
-        return CAMCorrelates(
-            j: j,
-            c: chroma,
-            h: h,
-            s: saturation,
-            q: q,
-            m: m,
-            hueQuadrature: computeHueQuadrature(h),
-        )
+        return CAMCorrelates(j: j, c: chroma, h: h, s: saturation, q: q, m: m, hueQuadrature: computeHueQuadrature(h))
     }
 
     func inverseHellwig2022(_ input: CAMInput) -> SIMD3<Double> {
         let j: Double =
             switch input.lightness {
-                case .j(let j): j
-                case .q(let q): 100.0 * q * c / (2.0 * whiteResponse)
+            case .j(let j): j
+            case .q(let q): 100.0 * q * c / (2.0 * whiteResponse)
             }
         let m: Double =
             switch input.chroma {
-                case .m(let colorfulness): colorfulness
-                case .c(let chroma): chroma * whiteResponse / 35.0
-                case .s(let saturation): saturation * (2.0 / c) * (j / 100.0) * whiteResponse / 100.0
+            case .m(let colorfulness): colorfulness
+            case .c(let chroma): chroma * whiteResponse / 35.0
+            case .s(let saturation): saturation * (2.0 / c) * (j / 100.0) * whiteResponse / 100.0
             }
         let h: Double =
             switch input.hue {
-                case .h(let angle): constrainAngle(angle)
-                case .quadrature(let q): inverseHueQuadrature(q)
+            case .h(let angle): constrainAngle(angle)
+            case .quadrature(let q): inverseHueQuadrature(q)
             }
         let hr = h * .pi / 180.0
         let achromatic = whiteResponse * signedPow(j / 100.0, 1.0 / (c * z))
@@ -513,15 +404,8 @@ private func unadaptCAM(_ adapted: SIMD3<Double>, fl: Double) -> SIMD3<Double> {
 }
 
 private func hellwigEccentricity(_ hRad: Double) -> Double {
-    -0.0582 * cos(hRad)
-        - 0.0258 * cos(2.0 * hRad)
-        - 0.1347 * cos(3.0 * hRad)
-        + 0.0289 * cos(4.0 * hRad)
-        - 0.1475 * sin(hRad)
-        - 0.0308 * sin(2.0 * hRad)
-        + 0.0385 * sin(3.0 * hRad)
-        + 0.0096 * sin(4.0 * hRad)
-        + 1.0
+    -0.0582 * cos(hRad) - 0.0258 * cos(2.0 * hRad) - 0.1347 * cos(3.0 * hRad) + 0.0289 * cos(4.0 * hRad) - 0.1475 * sin(hRad) - 0.0308 * sin(2.0 * hRad) + 0.0385 * sin(3.0 * hRad) + 0.0096
+        * sin(4.0 * hRad) + 1.0
 }
 
 private func computeHueQuadrature(_ h: Double) -> Double {
@@ -542,6 +426,5 @@ private func inverseHueQuadrature(_ quadrature: Double) -> Double {
     let upper = hueQuadratureTable[index + 1]
     return constrainAngle(
         (hp * (upper.eccentricity * lower.angle - lower.eccentricity * upper.angle) - 100.0 * lower.angle * upper.eccentricity)
-            / (hp * (upper.eccentricity - lower.eccentricity) - 100.0 * upper.eccentricity)
-    )
+            / (hp * (upper.eccentricity - lower.eccentricity) - 100.0 * upper.eccentricity))
 }

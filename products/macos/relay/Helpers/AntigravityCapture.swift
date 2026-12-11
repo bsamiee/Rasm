@@ -24,24 +24,13 @@ private struct Status: Decodable {
         let disabled: Bool?
 
         func resolvingReset(at date: Date, previous: Self?) -> Self {
-            let time: String? =
-                if let reset {
-                    reset
-                } else if let countdown, countdown >= 0 {
-                    Self.reset(from: date.addingTimeInterval(countdown), previous: previous?.reset)
-                } else {
-                    nil
-                }
+            let time: String? = if let reset { reset } else if let countdown, countdown >= 0 { Self.reset(from: date.addingTimeInterval(countdown), previous: previous?.reset) } else { nil }
             return Self(fraction: fraction, amount: amount, reset: time, countdown: nil, disabled: disabled)
         }
 
         private static func reset(from date: Date, previous: String?) -> String {
             let rounded = Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded())
-            return if let previous, let prior = try? Date.ISO8601FormatStyle().parse(previous), abs(prior.timeIntervalSince(rounded)) <= 1 {
-                previous
-            } else {
-                rounded.ISO8601Format()
-            }
+            return if let previous, let prior = try? Date.ISO8601FormatStyle().parse(previous), abs(prior.timeIntervalSince(rounded)) <= 1 { previous } else { rounded.ISO8601Format() }
         }
     }
 
@@ -115,19 +104,16 @@ private struct Snapshot: Codable {
 
     func publishes(_ sample: Sample, email: String, repeated: Bool) -> Bool {
         switch (sample.observedAt >= capturedAt, self.email == email && plan == sample.plan && quota == sample.quota) {
-            case (false, _): false
-            case (true, true): sample.observedAt.timeIntervalSince(capturedAt) >= Self.observationSpacing
-            case (true, false): !repeated
+        case (false, _): false
+        case (true, true): sample.observedAt.timeIntervalSince(capturedAt) >= Self.observationSpacing
+        case (true, false): !repeated
         }
     }
 
     static func recording(_ update: Update, from source: Source, email: String, after previous: Self?) -> Self {
         let sample = update.sample
-        let samples = (previous?.samples?.filter { pid, entry in pid != source.pid && Source(pid: pid)?.started == entry.started } ?? [:])
-            .merging([source.pid: sample]) { _, current in current }
-        return if let previous, !update.publishes {
-            Self(email: previous.email, plan: previous.plan, quota: previous.quota, capturedAt: previous.capturedAt, samples: samples)
-        } else {
+        let samples = (previous?.samples?.filter { pid, entry in pid != source.pid && Source(pid: pid)?.started == entry.started } ?? [:]).merging([source.pid: sample]) { _, current in current }
+        return if let previous, !update.publishes { Self(email: previous.email, plan: previous.plan, quota: previous.quota, capturedAt: previous.capturedAt, samples: samples) } else {
             Self(email: email, plan: sample.plan, quota: sample.quota, capturedAt: sample.observedAt, samples: samples)
         }
     }
@@ -139,9 +125,7 @@ private func readAll(from descriptor: FileDescriptor) throws -> Data {
     var data = Data()
     var chunk = [UInt8](repeating: 0, count: 64 << 10)
     while true {
-        let count = try chunk.withUnsafeMutableBytes { buffer in
-            try unsafe descriptor.read(into: buffer)
-        }
+        let count = try chunk.withUnsafeMutableBytes { buffer in try unsafe descriptor.read(into: buffer) }
         guard count > 0 else { return data }
         data.append(contentsOf: chunk.prefix(count))
     }
@@ -157,8 +141,7 @@ private func readSnapshot(in folder: FileDescriptor, named name: String, decoder
 
 private func capture(_ data: Data, from source: Source, at observedAt: Date, under directory: URL) throws {
     let decoder = JSONDecoder()
-    guard let status = try? decoder.decode(Status.self, from: data), !status.quota.isEmpty,
-        let email = status.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !email.isEmpty
+    guard let status = try? decoder.decode(Status.self, from: data), !status.quota.isEmpty, let email = status.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !email.isEmpty
     else { return }
     let account = SHA256.hash(data: Data(email.utf8)).map { byte in String(byte >> 4, radix: 16) + String(byte & 0x0F, radix: 16) }.joined()
     let folder = FilePath(directory.appending(path: account, directoryHint: .isDirectory).path(percentEncoded: false))
@@ -176,17 +159,14 @@ private func capture(_ data: Data, from source: Source, at observedAt: Date, und
         guard outputHandle >= 0 else { return }
         defer { _ = unsafe unlinkat(descriptor.rawValue, temporary, 0) }
         let output = FileDescriptor(rawValue: outputHandle)
-        try output.closeAfter {
-            _ = try output.writeAll(encoded)
-        }
+        try output.closeAfter { _ = try output.writeAll(encoded) }
         _ = unsafe renameat(descriptor.rawValue, temporary, descriptor.rawValue, name)
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@main
-private enum AntigravityCapture {
+@main private enum AntigravityCapture {
     static func main() {
         let arguments = CommandLine.arguments.dropFirst()
         guard let directory = arguments.last, arguments.count == 1 || arguments.count == 2 && arguments.first == "--pass-through" else { return }

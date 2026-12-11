@@ -24,12 +24,12 @@ public struct Quarantine: Encodable, Hashable, Sendable {
         public var rawValue: String {
             let constant: CFString =
                 switch self {
-                    case .webDownload: kLSQuarantineTypeWebDownload
-                    case .otherDownload: kLSQuarantineTypeOtherDownload
-                    case .emailAttachment: kLSQuarantineTypeEmailAttachment
-                    case .instantMessageAttachment: kLSQuarantineTypeInstantMessageAttachment
-                    case .calendarEventAttachment: kLSQuarantineTypeCalendarEventAttachment
-                    case .otherAttachment: kLSQuarantineTypeOtherAttachment
+                case .webDownload: kLSQuarantineTypeWebDownload
+                case .otherDownload: kLSQuarantineTypeOtherDownload
+                case .emailAttachment: kLSQuarantineTypeEmailAttachment
+                case .instantMessageAttachment: kLSQuarantineTypeInstantMessageAttachment
+                case .calendarEventAttachment: kLSQuarantineTypeCalendarEventAttachment
+                case .otherAttachment: kLSQuarantineTypeOtherAttachment
                 }
             return constant as String
         }
@@ -39,27 +39,19 @@ public struct Quarantine: Encodable, Hashable, Sendable {
     public let agentName: String?
     public let timeStamp: Date?
 
-    public init(type: Lenient<Kind>?, agentName: String?, timeStamp: Date?) {
-        (self.type, self.agentName, self.timeStamp) = (type, agentName, timeStamp)
-    }
+    public init(type: Lenient<Kind>?, agentName: String?, timeStamp: Date?) { (self.type, self.agentName, self.timeStamp) = (type, agentName, timeStamp) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Quarantine {
-    public static var extendedAttributeName: String {
-        unsafe quarantineExtendedAttributeName().map { pointer in unsafe String(cString: pointer) } ?? "com.apple.quarantine"
-    }
+    public static var extendedAttributeName: String { unsafe quarantineExtendedAttributeName().map { pointer in unsafe String(cString: pointer) } ?? "com.apple.quarantine" }
 
-    public static func isExtendedAttribute(_ name: String) -> Bool {
-        name == extendedAttributeName
-    }
+    public static func isExtendedAttribute(_ name: String) -> Bool { name == extendedAttributeName }
 
     public init(_ properties: [String: Any]) {
         self.init(
-            type: (properties[kLSQuarantineTypeKey as String] as? String).map(Lenient.init(rawValue:)),
-            agentName: properties[kLSQuarantineAgentNameKey as String] as? String,
-            timeStamp: properties[kLSQuarantineTimeStampKey as String] as? Date,
-        )
+            type: (properties[kLSQuarantineTypeKey as String] as? String).map(Lenient.init(rawValue:)), agentName: properties[kLSQuarantineAgentNameKey as String] as? String,
+            timeStamp: properties[kLSQuarantineTimeStampKey as String] as? Date)
     }
 }

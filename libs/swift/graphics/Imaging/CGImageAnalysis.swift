@@ -17,22 +17,15 @@ private let lumaDivisor = lumaScale * Float(UInt8.max)
 
 extension CGImage {
     public func scaled(longestSide: Int, using context: CIContext? = nil) throws(DomainError<ImagingReason>) -> CGImage {
-        guard width > 0, height > 0 else {
-            throw DomainError<ImagingReason>(subject: "Scale \(width)x\(height)", reason: .invalidInput("invalid image dimensions \(width)x\(height)"))
-        }
-        guard longestSide > 0 else {
-            throw DomainError<ImagingReason>(subject: "Scale \(width)x\(height)", reason: .invalidInput("longest side \(longestSide) must be positive"))
-        }
+        guard width > 0, height > 0 else { throw DomainError<ImagingReason>(subject: "Scale \(width)x\(height)", reason: .invalidInput("invalid image dimensions \(width)x\(height)")) }
+        guard longestSide > 0 else { throw DomainError<ImagingReason>(subject: "Scale \(width)x\(height)", reason: .invalidInput("longest side \(longestSide) must be positive")) }
         let longest = max(width, height)
         guard longest > longestSide else { return self }
         let factor = CGFloat(longestSide) / CGFloat(longest)
         let targetWidth = max(1, Int((CGFloat(width) * factor).rounded()))
         let targetHeight = max(1, Int((CGFloat(height) * factor).rounded()))
         let source = CIImage(cgImage: self)
-        let placed = source.transformed(
-            by: CGAffineTransform(scaleX: CGFloat(targetWidth) / source.extent.width, y: CGFloat(targetHeight) / source.extent.height),
-            highQualityDownsample: true,
-        )
+        let placed = source.transformed(by: CGAffineTransform(scaleX: CGFloat(targetWidth) / source.extent.width, y: CGFloat(targetHeight) / source.extent.height), highQualityDownsample: true)
         let outputFormat: CIFormat = bitsPerComponent > 8 ? .RGBAh : .RGBA8
         let activeContext = context ?? ImagingContextCache.displayP3
         guard let scaled = activeContext.createCGImage(placed, from: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight), format: outputFormat, colorSpace: colorSpace) else {
@@ -45,8 +38,8 @@ extension CGImage {
         guard first.width == width, first.height == height, second.width == width, second.height == height else { return true }
         guard self !== second, width > 0, height > 0 else { return false }
         return switch fastDrewSIMD8(after: first, second) {
-            case let result?: result
-            case nil: try drewWithCoreImage(after: first, second, context: context ?? ImagingContextCache.displayP3)
+        case let result?: result
+        case nil: try drewWithCoreImage(after: first, second, context: context ?? ImagingContextCache.displayP3)
         }
     }
 
@@ -54,47 +47,25 @@ extension CGImage {
         guard !regions.isEmpty else { return [] }
         guard width > 0, height > 0 else { return Array(repeating: 0, count: regions.count) }
         let fast = Self.rgbByteOffsets(for: bitmapInfo).flatMap { offsets in
-            withRGBA8Span { span in
-                Self.contrastsFast(
-                    span: span,
-                    stride: bytesPerRow,
-                    width: width,
-                    height: height,
-                    offsets: offsets,
-                    regions: regions,
-                )
-            }
+            withRGBA8Span { span in Self.contrastsFast(span: span, stride: bytesPerRow, width: width, height: height, offsets: offsets, regions: regions) }
         }
         return switch fast {
-            case let result?: result
-            case nil: try contrastsWithCoreImage(in: regions, context: context ?? ImagingContextCache.displayP3)
+        case let result?: result
+        case nil: try contrastsWithCoreImage(in: regions, context: context ?? ImagingContextCache.displayP3)
         }
     }
 
     // --- [FAST_PATHS]
 
     private func fastDrewSIMD8(after first: CGImage, _ second: CGImage) -> Bool? {
-        guard
-            first.bitmapInfo == bitmapInfo, first.colorSpace == colorSpace,
-            second.bitmapInfo == bitmapInfo, second.colorSpace == colorSpace,
-            let mask = Self.pixelMask(for: bitmapInfo)
-        else {
+        guard first.bitmapInfo == bitmapInfo, first.colorSpace == colorSpace, second.bitmapInfo == bitmapInfo, second.colorSpace == colorSpace, let mask = Self.pixelMask(for: bitmapInfo) else {
             return nil
         }
         return first.withRGBA8Span { spanA in
             second.withRGBA8Span { spanB in
                 withRGBA8Span { spanC in
                     Self.drewFastSIMD8(
-                        spanA: spanA,
-                        strideA: first.bytesPerRow,
-                        spanB: spanB,
-                        strideB: second.bytesPerRow,
-                        spanC: spanC,
-                        strideC: bytesPerRow,
-                        width: width,
-                        height: height,
-                        mask: mask,
-                    )
+                        spanA: spanA, strideA: first.bytesPerRow, spanB: spanB, strideB: second.bytesPerRow, spanC: spanC, strideC: bytesPerRow, width: width, height: height, mask: mask)
                 }
             }
         }
@@ -104,32 +75,16 @@ extension CGImage {
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: MemoryLayout<UInt32>.size)
         let (priorRowsBytes, priorOverflow) = (height - 1).multipliedReportingOverflow(by: bytesPerRow)
         let (required, totalOverflow) = priorRowsBytes.addingReportingOverflow(rowBytes)
-        guard
-            bitsPerPixel == UInt32.bitWidth, bitsPerComponent == UInt8.bitWidth,
-            !rowOverflow, !priorOverflow, !totalOverflow, bytesPerRow >= rowBytes,
-            let data = dataProvider?.data,
-            CFDataGetLength(data) >= required,
-            let base = unsafe CFDataGetBytePtr(data)
-        else {
-            return nil
-        }
+        guard bitsPerPixel == UInt32.bitWidth, bitsPerComponent == UInt8.bitWidth, !rowOverflow, !priorOverflow, !totalOverflow, bytesPerRow >= rowBytes, let data = dataProvider?.data,
+            CFDataGetLength(data) >= required, let base = unsafe CFDataGetBytePtr(data)
+        else { return nil }
         return withExtendedLifetime(data) {
             let span = unsafe RawSpan(_unsafeBytes: UnsafeRawBufferPointer(start: base, count: CFDataGetLength(data)))
             return body(span)
         }
     }
 
-    private static func drewFastSIMD8(
-        spanA: RawSpan,
-        strideA: Int,
-        spanB: RawSpan,
-        strideB: Int,
-        spanC: RawSpan,
-        strideC: Int,
-        width: Int,
-        height: Int,
-        mask: UInt32,
-    ) -> Bool {
+    private static func drewFastSIMD8(spanA: RawSpan, strideA: Int, spanB: RawSpan, strideB: Int, spanC: RawSpan, strideC: Int, width: Int, height: Int, mask: UInt32) -> Bool {
         let vectorCount = width / SIMD8<UInt32>.scalarCount
         let tailStart = vectorCount * SIMD8<UInt32>.scalarCount
         let vecMask = SIMD8<UInt32>(repeating: mask)
@@ -158,14 +113,7 @@ extension CGImage {
         return false
     }
 
-    private static func contrastsFast(
-        span: RawSpan,
-        stride: Int,
-        width: Int,
-        height: Int,
-        offsets: (r: Int, g: Int, b: Int),
-        regions: [CGRect],
-    ) -> [Float] {
+    private static func contrastsFast(span: RawSpan, stride: Int, width: Int, height: Int, offsets: (r: Int, g: Int, b: Int), regions: [CGRect]) -> [Float] {
         let imageBounds = CGRect(x: 0, y: 0, width: width, height: height)
         let (rOff, gOff, bOff) = offsets
         return regions.map { region in
@@ -201,34 +149,22 @@ extension CGImage {
     private static func pixelMask(for info: CGBitmapInfo) -> UInt32? {
         guard let offsets = rgbByteOffsets(for: info) else { return nil }
         return switch info.alpha {
-            case .noneSkipFirst, .noneSkipLast:
-                UInt32(
-                    littleEndian: [offsets.r, offsets.g, offsets.b].reduce(0) { mask, byte in
-                        mask | (UInt32(UInt8.max) << (byte * UInt8.bitWidth))
-                    }
-                )
-            case .premultipliedFirst, .first, .premultipliedLast, .last:
-                UInt32.max
-            default:
-                nil
+        case .noneSkipFirst, .noneSkipLast: UInt32(littleEndian: [offsets.r, offsets.g, offsets.b].reduce(0) { mask, byte in mask | (UInt32(UInt8.max) << (byte * UInt8.bitWidth)) })
+        case .premultipliedFirst, .first, .premultipliedLast, .last: UInt32.max
+        default: nil
         }
     }
 
     private static func rgbByteOffsets(for info: CGBitmapInfo) -> (r: Int, g: Int, b: Int)? {
         guard info.component == .integer else { return nil }
         return switch (info.byteOrder, info.alpha) {
-            case (.order32Little, .premultipliedFirst), (.order32Little, .first), (.order32Little, .noneSkipFirst):
-                (r: 2, g: 1, b: 0)
-            case (.order32Little, .premultipliedLast), (.order32Little, .last), (.order32Little, .noneSkipLast):
-                (r: 3, g: 2, b: 1)
-            case (.order32Big, .premultipliedLast), (.order32Big, .last), (.order32Big, .noneSkipLast),
-                (.orderDefault, .premultipliedLast), (.orderDefault, .last), (.orderDefault, .noneSkipLast):
-                (r: 0, g: 1, b: 2)
-            case (.order32Big, .premultipliedFirst), (.order32Big, .first), (.order32Big, .noneSkipFirst),
-                (.orderDefault, .premultipliedFirst), (.orderDefault, .first), (.orderDefault, .noneSkipFirst):
-                (r: 1, g: 2, b: 3)
-            default:
-                nil
+        case (.order32Little, .premultipliedFirst), (.order32Little, .first), (.order32Little, .noneSkipFirst): (r: 2, g: 1, b: 0)
+        case (.order32Little, .premultipliedLast), (.order32Little, .last), (.order32Little, .noneSkipLast): (r: 3, g: 2, b: 1)
+        case (.order32Big, .premultipliedLast), (.order32Big, .last), (.order32Big, .noneSkipLast), (.orderDefault, .premultipliedLast), (.orderDefault, .last), (.orderDefault, .noneSkipLast):
+            (r: 0, g: 1, b: 2)
+        case (.order32Big, .premultipliedFirst), (.order32Big, .first), (.order32Big, .noneSkipFirst), (.orderDefault, .premultipliedFirst), (.orderDefault, .first), (.orderDefault, .noneSkipFirst):
+            (r: 1, g: 2, b: 3)
+        default: nil
         }
     }
 
@@ -236,9 +172,7 @@ extension CGImage {
         let stripHeight = min(height, 32)
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: MemoryLayout<SIMD4<Float>>.stride)
         let (stripPixels, pixelOverflow) = width.multipliedReportingOverflow(by: stripHeight)
-        guard !rowOverflow, !pixelOverflow else {
-            throw DomainError<ImagingReason>(subject: "Drawn \(width)x\(height)", reason: .invalidInput("image dimensions overflow fallback buffer"))
-        }
+        guard !rowOverflow, !pixelOverflow else { throw DomainError<ImagingReason>(subject: "Drawn \(width)x\(height)", reason: .invalidInput("image dimensions overflow fallback buffer")) }
         let firstImage = CIImage(cgImage: first)
         let secondImage = CIImage(cgImage: second)
         let afterImage = CIImage(cgImage: self)
@@ -252,24 +186,14 @@ extension CGImage {
             Self.renderRGBAf(secondImage, into: &secondBuffer, rowBytes: rowBytes, bounds: stripBounds, context: context)
             Self.renderRGBAf(afterImage, into: &afterBuffer, rowBytes: rowBytes, bounds: stripBounds, context: context)
             guard (0..<count).contains(where: { index in any(secondBuffer[index] .!= afterBuffer[index]) }) else { continue }
-            if firstBuffer.isEmpty {
-                firstBuffer = [SIMD4<Float>](repeating: .zero, count: stripPixels)
-            }
+            if firstBuffer.isEmpty { firstBuffer = [SIMD4<Float>](repeating: .zero, count: stripPixels) }
             Self.renderRGBAf(firstImage, into: &firstBuffer, rowBytes: rowBytes, bounds: stripBounds, context: context)
-            if (0..<count).contains(where: { index in any(secondBuffer[index] .!= afterBuffer[index]) && all(firstBuffer[index] .== secondBuffer[index]) }) {
-                return true
-            }
+            if (0..<count).contains(where: { index in any(secondBuffer[index] .!= afterBuffer[index]) && all(firstBuffer[index] .== secondBuffer[index]) }) { return true }
         }
         return false
     }
 
-    private static func renderRGBAf(
-        _ image: CIImage,
-        into buffer: inout [SIMD4<Float>],
-        rowBytes: Int,
-        bounds: CGRect,
-        context: CIContext,
-    ) {
+    private static func renderRGBAf(_ image: CIImage, into buffer: inout [SIMD4<Float>], rowBytes: Int, bounds: CGRect, context: CIContext) {
         buffer.withUnsafeMutableBytes { raw in
             guard let base = raw.baseAddress else { return }
             unsafe context.render(image, toBitmap: base, rowBytes: rowBytes, bounds: bounds, format: .RGBAf, colorSpace: nil)

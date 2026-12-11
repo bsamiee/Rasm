@@ -27,19 +27,13 @@ public struct MeshStop: Codable, Hashable, Sendable {
     public let color: PerceptualColor
 
     public init(position: SIMD2<Double>, color: PerceptualColor) {
-        self.position = SIMD2(
-            position.x.isFinite ? min(max(position.x, 0.0), 1.0) : 0.0,
-            position.y.isFinite ? min(max(position.y, 0.0), 1.0) : 0.0,
-        )
+        self.position = SIMD2(position.x.isFinite ? min(max(position.x, 0.0), 1.0) : 0.0, position.y.isFinite ? min(max(position.y, 0.0), 1.0) : 0.0)
         self.color = color
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            position: values.decode(SIMD2<Double>.self, forKey: .position),
-            color: values.decode(PerceptualColor.self, forKey: .color),
-        )
+        try self.init(position: values.decode(SIMD2<Double>.self, forKey: .position), color: values.decode(PerceptualColor.self, forKey: .color))
     }
 }
 
@@ -58,12 +52,7 @@ public struct MeshGrid: Codable, Hashable, Sendable {
 
     public static func uniform(rows: Int, columns: Int, color: PerceptualColor) -> Self? {
         guard rows >= 2, columns >= 2, !rows.multipliedReportingOverflow(by: columns).overflow else { return nil }
-        let points = product(0..<rows, 0..<columns).map { row, column in
-            MeshStop(
-                position: SIMD2(Double(column) / Double(columns - 1), Double(row) / Double(rows - 1)),
-                color: color,
-            )
-        }
+        let points = product(0..<rows, 0..<columns).map { row, column in MeshStop(position: SIMD2(Double(column) / Double(columns - 1), Double(row) / Double(rows - 1)), color: color) }
         return Self(rows: rows, columns: columns, points: points)
     }
 
@@ -95,24 +84,14 @@ public struct ColorGradient: Codable, Hashable, Sendable {
 
         public init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
-            try self.init(
-                color: values.decode(PerceptualColor.self, forKey: .color),
-                location: values.decode(Double.self, forKey: .location),
-                id: values.decode(UUID.self, forKey: .id),
-            )
+            try self.init(color: values.decode(PerceptualColor.self, forKey: .color), location: values.decode(Double.self, forKey: .location), id: values.decode(UUID.self, forKey: .id))
         }
 
-        public func withColor(_ color: PerceptualColor) -> Self {
-            Self(color: color, location: location, id: id)
-        }
+        public func withColor(_ color: PerceptualColor) -> Self { Self(color: color, location: location, id: id) }
 
-        public func withLocation(_ location: Double) -> Self {
-            Self(color: color, location: location, id: id)
-        }
+        public func withLocation(_ location: Double) -> Self { Self(color: color, location: location, id: id) }
 
-        public static func normalizedLocation(_ location: Double) -> Double {
-            location.isFinite ? min(max(location, 0.0), 1.0) : 0.0
-        }
+        public static func normalizedLocation(_ location: Double) -> Double { location.isFinite ? min(max(location, 0.0), 1.0) : 0.0 }
     }
 
     // --- [VALUES]
@@ -121,35 +100,21 @@ public struct ColorGradient: Codable, Hashable, Sendable {
     public var geometry: GradientGeometry
     public var interpolation: GradientInterpolationSpace
 
-    public init(
-        stops: [Stop] = [],
-        geometry: GradientGeometry = .linear(angleDegrees: 90.0),
-        interpolation: GradientInterpolationSpace = .oklch(.shorter),
-    ) {
+    public init(stops: [Stop] = [], geometry: GradientGeometry = .linear(angleDegrees: 90.0), interpolation: GradientInterpolationSpace = .oklch(.shorter)) {
         self.stops = stops.uniqued(on: \.id).sorted { lhs, rhs in lhs.location < rhs.location }
         self.geometry = geometry
         self.interpolation = interpolation
     }
 
-    public init(
-        stops: [Stop],
-        angleDegrees: Double,
-        interpolation: GradientInterpolationSpace = .oklch(.shorter),
-    ) {
-        self.init(
-            stops: stops,
-            geometry: .linear(angleDegrees: Self.normalizedAngle(angleDegrees)),
-            interpolation: interpolation,
-        )
+    public init(stops: [Stop], angleDegrees: Double, interpolation: GradientInterpolationSpace = .oklch(.shorter)) {
+        self.init(stops: stops, geometry: .linear(angleDegrees: Self.normalizedAngle(angleDegrees)), interpolation: interpolation)
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
-            stops: try values.decode([Stop].self, forKey: .stops),
-            geometry: try values.decodeIfPresent(GradientGeometry.self, forKey: .geometry) ?? .linear(angleDegrees: 90.0),
-            interpolation: try values.decodeIfPresent(GradientInterpolationSpace.self, forKey: .interpolation) ?? .oklch(.shorter),
-        )
+            stops: try values.decode([Stop].self, forKey: .stops), geometry: try values.decodeIfPresent(GradientGeometry.self, forKey: .geometry) ?? .linear(angleDegrees: 90.0),
+            interpolation: try values.decodeIfPresent(GradientInterpolationSpace.self, forKey: .interpolation) ?? .oklch(.shorter))
     }
 
     public subscript(id id: Stop.ID) -> Stop? {
@@ -182,9 +147,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
 
     public func approximateAverageColor(ignoreAlpha: Bool = false) -> PerceptualColor? {
         guard let first = stops.first, let last = stops.last else { return nil }
-        guard stops.count > 1 else {
-            return ignoreAlpha ? first.color.withAlpha(1.0) : first.color
-        }
+        guard stops.count > 1 else { return ignoreAlpha ? first.color.withAlpha(1.0) : first.color }
         let prefixSpan = first.location
         let suffixSpan = 1.0 - last.location
         let inner = stops.adjacentPairs().reduce((xyz: first.color.xyz * prefixSpan, alpha: first.color.alpha * prefixSpan)) { acc, pair in
@@ -201,10 +164,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
     public func cgGradient(in colorSpace: CGColorSpace? = nil, subdivisionsPerSegment: Int = 8) -> CGGradient? {
         guard let first = stops.first else { return nil }
         guard let space = colorSpace ?? extendedLinearDisplayP3Space else { return nil }
-        let samples: [(color: PerceptualColor, location: Double)] =
-            stops.count == 1
-            ? [(first.color, 0.0), (first.color, 1.0)]
-            : sampledColors(subdivisionsPerSegment: subdivisionsPerSegment)
+        let samples: [(color: PerceptualColor, location: Double)] = stops.count == 1 ? [(first.color, 0.0), (first.color, 1.0)] : sampledColors(subdivisionsPerSegment: subdivisionsPerSegment)
         let cgColors = samples.map(\.color.cgColor) as CFArray
         let locations = samples.map { sample in CGFloat(sample.location) }
         return unsafe CGGradient(colorsSpace: space, colors: cgColors, locations: locations)
@@ -228,14 +188,10 @@ public struct ColorGradient: Codable, Hashable, Sendable {
 
     private func interpolate(_ lhs: PerceptualColor, _ rhs: PerceptualColor, ratio: Double) -> PerceptualColor {
         switch interpolation {
-            case .oklch(let hueMode):
-                lhs.mixed(with: rhs, ratio: ratio, in: .oklch, hue: hueMode, premultiplied: true)
-            case .oklab:
-                lhs.mixed(with: rhs, ratio: ratio, in: .oklab, premultiplied: true)
-            case .displayP3Linear:
-                lhs.mixed(with: rhs, ratio: ratio, in: .displayP3Linear, premultiplied: true)
-            case .sRGBLinear:
-                lhs.mixed(with: rhs, ratio: ratio, in: .sRGBLinear, premultiplied: true)
+        case .oklch(let hueMode): lhs.mixed(with: rhs, ratio: ratio, in: .oklch, hue: hueMode, premultiplied: true)
+        case .oklab: lhs.mixed(with: rhs, ratio: ratio, in: .oklab, premultiplied: true)
+        case .displayP3Linear: lhs.mixed(with: rhs, ratio: ratio, in: .displayP3Linear, premultiplied: true)
+        case .sRGBLinear: lhs.mixed(with: rhs, ratio: ratio, in: .sRGBLinear, premultiplied: true)
         }
     }
 

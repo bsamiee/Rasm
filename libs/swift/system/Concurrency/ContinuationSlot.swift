@@ -28,7 +28,5 @@ internal final class ContinuationSlot<Value: Sendable, Failure: Error>: Sendable
         pending?.resume(throwing: failure)
     }
 
-    func take() -> Continuation<Value, Failure>? {
-        state.withLock { held in held.continuation.take() }
-    }
+    func take() -> Continuation<Value, Failure>? { state.withLock { held in held.continuation.take() } }
 }

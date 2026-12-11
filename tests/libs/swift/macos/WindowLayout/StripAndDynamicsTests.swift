@@ -5,36 +5,20 @@ internal import WindowLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct StripAndDynamicsTests {
-    @Test
-    func waterFillsRemainingSpaceRespectingMinMaxCapsAndResolvesHiddenPeek() {
+@Suite struct StripAndDynamicsTests {
+    @Test func waterFillsRemainingSpaceRespectingMinMaxCapsAndResolvesHiddenPeek() {
         let solved = StripAxisSolver.solve(
-            [
-                AxisSolveRequest(min: 100, max: 250, weight: 1),
-                AxisSolveRequest(min: 100, max: 1000, weight: 1),
-                AxisSolveRequest(min: 100, max: 1000, weight: 1),
-            ],
-            availableSpace: 1000,
-            gap: 50,
-            isTabbed: false,
-        )
+            [AxisSolveRequest(min: 100, max: 250, weight: 1), AxisSolveRequest(min: 100, max: 1000, weight: 1), AxisSolveRequest(min: 100, max: 1000, weight: 1)], availableSpace: 1000, gap: 50,
+            isTabbed: false)
         expectNoDifference(solved, [250, 325, 325])
 
         let main = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let leftMonitor = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
-        let hidden = HiddenWindowPlacementResolver.resolve(
-            offscreenEdge: .minXEdge,
-            windowSize: CGSize(width: 800, height: 600),
-            displayFrame: main,
-            otherDisplayFrames: [leftMonitor],
-            peekSize: 1,
-        )
+        let hidden = HiddenWindowPlacementResolver.resolve(offscreenEdge: .minXEdge, windowSize: CGSize(width: 800, height: 600), displayFrame: main, otherDisplayFrames: [leftMonitor], peekSize: 1)
         expectNoDifference(hidden.minX, main.maxX - 1)
     }
 
-    @Test
-    func criticallyDampedSpringConvergesRebasesSmoothlyAndEvaluatesCubicBezier() {
+    @Test func criticallyDampedSpringConvergesRebasesSmoothlyAndEvaluatesCubicBezier() {
         let spring = SpringOscillator(value: 0, target: 400, velocity: 0, response: 0.35, dampingRatio: 1.0)
         let duration = spring.settlingDuration(threshold: 0.5)
         #expect(duration > 0.1 && duration < 3.0)
@@ -54,16 +38,8 @@ struct StripAndDynamicsTests {
         #expect(clamped < 0 && clamped > -120)
     }
 
-    @Test
-    func consumesExpelsReordersAndCentersScrollableStripColumns() {
-        let initial = StripWorkspace<Int>(
-            columns: [
-                StripColumn(members: [1]),
-                StripColumn(members: [2]),
-                StripColumn(members: [3]),
-            ],
-            viewport: ViewportState(activeColumnIndex: 1, viewOffset: 0),
-        )
+    @Test func consumesExpelsReordersAndCentersScrollableStripColumns() {
+        let initial = StripWorkspace<Int>(columns: [StripColumn(members: [1]), StripColumn(members: [2]), StripColumn(members: [3])], viewport: ViewportState(activeColumnIndex: 1, viewOffset: 0))
         let consumed = initial.consumingNeighbor(direction: .right)
         expectNoDifference(consumed.columns.map(\.members), [[1], [2, 3]])
         expectNoDifference(consumed.viewport.activeColumnIndex, 1)
@@ -83,48 +59,27 @@ struct StripAndDynamicsTests {
         expectNoDifference(centered.viewport.viewOffset, 0)
     }
 
-    @Test
-    func reallocatesAfterOpposingCapsInsteadOfFreezingAnIncorrectShare() {
-        let requests = [
-            AxisSolveRequest(min: 40, max: 100),
-            AxisSolveRequest(min: 0, max: 10),
-            AxisSolveRequest(min: 0, max: 100),
-        ]
+    @Test func reallocatesAfterOpposingCapsInsteadOfFreezingAnIncorrectShare() {
+        let requests = [AxisSolveRequest(min: 40, max: 100), AxisSolveRequest(min: 0, max: 10), AxisSolveRequest(min: 0, max: 100)]
         let spans = StripAxisSolver.solve(requests, availableSpace: 100, gap: 0, isTabbed: false)
         expectNoDifference(spans, [45, 10, 45])
     }
 
-    @Test
-    func shrinksPreferredSpansWhenOnlyTheirMinimaAndRemainingMemberCanFit() {
-        let requests = [
-            AxisSolveRequest(preferred: 80, min: 30),
-            AxisSolveRequest(preferred: 40, min: 30),
-            AxisSolveRequest(min: 20),
-        ]
+    @Test func shrinksPreferredSpansWhenOnlyTheirMinimaAndRemainingMemberCanFit() {
+        let requests = [AxisSolveRequest(preferred: 80, min: 30), AxisSolveRequest(preferred: 40, min: 30), AxisSolveRequest(min: 20)]
         let spans = StripAxisSolver.solve(requests, availableSpace: 100, gap: 5, isTabbed: false)
         expectNoDifference(spans, [40, 30, 20])
     }
 
-    @Test
-    func gridAndStripRespectTheSameBoundedAllocation() {
-        let constraints = [
-            SpanConstraint(min: 40, max: 100),
-            SpanConstraint(min: 0, max: 10),
-            SpanConstraint(min: 0, max: 100),
-        ]
+    @Test func gridAndStripRespectTheSameBoundedAllocation() {
+        let constraints = [SpanConstraint(min: 40, max: 100), SpanConstraint(min: 0, max: 10), SpanConstraint(min: 0, max: 100)]
         expectNoDifference(GridTileSolver.allocateSpans(total: 120, constraints: constraints, gap: 10), [45, 10, 45])
         expectNoDifference(GridTileSolver.allocateSpans(total: 20, constraints: constraints), [40, 0, 0])
         expectNoDifference(GridTileSolver.allocateSpans(total: 240, constraints: constraints), [100, 10, 100])
     }
 
-    @Test
-    func focusesMembersCyclesWidthAndAlignsColumnsWithoutInvalidatingHeightCache() {
-        let workspace = StripWorkspace(
-            columns: [
-                StripColumn(members: [1, 2], widthPolicy: .points(value: 300)),
-                StripColumn(members: [3], widthPolicy: .points(value: 200)),
-            ]
-        )
+    @Test func focusesMembersCyclesWidthAndAlignsColumnsWithoutInvalidatingHeightCache() {
+        let workspace = StripWorkspace(columns: [StripColumn(members: [1, 2], widthPolicy: .points(value: 300)), StripColumn(members: [3], widthPolicy: .points(value: 200))])
         let bounds = CGRect(x: 10, y: 20, width: 500, height: 400)
         let leading = workspace.focusingColumn(1, viewportWidth: 500, gap: 10, alignment: .leading)
         let centered = workspace.focusingColumn(1, viewportWidth: 500, gap: 10, alignment: .center)
@@ -150,24 +105,10 @@ struct StripAndDynamicsTests {
         expectNoDifference(refreshed.frames[1], CGRect(x: 10, y: 20, width: 400, height: 195))
     }
 
-    @Test
-    func activeApplicationTilesOnlySelectedWindowsAcrossRowsAndOuterInsets() {
+    @Test func activeApplicationTilesOnlySelectedWindowsAcrossRowsAndOuterInsets() {
         let entries = (1...5).map { TileEntry(id: $0) }
         let tiled = GridTileSolver.tileActiveApp(
-            entries,
-            activeWindowIDs: [1, 3, 4],
-            in: CGRect(x: 10, y: 20, width: 500, height: 300),
-            columns: 2,
-            gap: 10,
-            padding: PaddingInsets(top: 20, bottom: 30, left: 40, right: 50),
-        )
-        expectNoDifference(
-            tiled,
-            [
-                1: CGRect(x: 50, y: 40, width: 200, height: 120),
-                3: CGRect(x: 260, y: 40, width: 200, height: 120),
-                4: CGRect(x: 50, y: 170, width: 410, height: 120),
-            ],
-        )
+            entries, activeWindowIDs: [1, 3, 4], in: CGRect(x: 10, y: 20, width: 500, height: 300), columns: 2, gap: 10, padding: PaddingInsets(top: 20, bottom: 30, left: 40, right: 50))
+        expectNoDifference(tiled, [1: CGRect(x: 50, y: 40, width: 200, height: 120), 3: CGRect(x: 260, y: 40, width: 200, height: 120), 4: CGRect(x: 50, y: 170, width: 410, height: 120)])
     }
 }

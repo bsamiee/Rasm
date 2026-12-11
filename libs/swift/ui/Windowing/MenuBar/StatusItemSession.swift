@@ -4,8 +4,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor
-public enum StatusItemMode {
+@MainActor public enum StatusItemMode {
     case panel(archetype: PanelArchetype)
     case menu(NSMenu)
     case action(@MainActor () -> Void)
@@ -19,41 +18,20 @@ public enum StatusItemVisibility: Hashable, Sendable {
 }
 
 public enum StatusItemPreferenceKeys: Sendable {
-    public static func visibleKey(autosaveName: String) -> String {
-        "NSStatusItem Visible \(autosaveName)"
-    }
+    public static func visibleKey(autosaveName: String) -> String { "NSStatusItem Visible \(autosaveName)" }
 
-    public static func visibleCCKey(autosaveName: String) -> String {
-        "NSStatusItem VisibleCC \(autosaveName)"
-    }
+    public static func visibleCCKey(autosaveName: String) -> String { "NSStatusItem VisibleCC \(autosaveName)" }
 
-    public static func preferredPositionKey(autosaveName: String) -> String {
-        "NSStatusItem Preferred Position \(autosaveName)"
-    }
+    public static func preferredPositionKey(autosaveName: String) -> String { "NSStatusItem Preferred Position \(autosaveName)" }
 
-    public static func preservedValues(
-        for autosaveName: String,
-        in defaults: UserDefaults = .standard,
-    ) -> [String: Any] {
+    public static func preservedValues(for autosaveName: String, in defaults: UserDefaults = .standard) -> [String: Any] {
         Dictionary(
-            uniqueKeysWithValues: [
-                visibleKey(autosaveName: autosaveName),
-                visibleCCKey(autosaveName: autosaveName),
-                preferredPositionKey(autosaveName: autosaveName),
-            ].compactMap { key in
+            uniqueKeysWithValues: [visibleKey(autosaveName: autosaveName), visibleCCKey(autosaveName: autosaveName), preferredPositionKey(autosaveName: autosaveName)].compactMap { key in
                 defaults.object(forKey: key).map { value in (key, value) }
-            }
-        )
+            })
     }
 
-    public static func restore(
-        _ values: [String: Any],
-        into defaults: UserDefaults = .standard,
-    ) {
-        for (key, value) in values {
-            defaults.set(value, forKey: key)
-        }
-    }
+    public static func restore(_ values: [String: Any], into defaults: UserDefaults = .standard) { for (key, value) in values { defaults.set(value, forKey: key) } }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -84,9 +62,7 @@ public struct DisplayMenuBarStrip: Equatable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-@Observable
-public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStatusItemExpandedInterfaceDelegate {
+@MainActor @Observable public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStatusItemExpandedInterfaceDelegate {
     // --- [SESSION]
 
     private static var contextMenuVerticalOffset: CGFloat { 4 }
@@ -114,37 +90,21 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
     private var expandedSession: NSStatusItemExpandedInterfaceSession?
 
     public init(
-        autosaveName: String,
-        length: CGFloat = NSStatusItem.variableLength,
-        archetype: PanelArchetype = .popover,
-        defaults: UserDefaults = .standard,
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
-        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        @ContentBuilder content: () -> Content,
+        autosaveName: String, length: CGFloat = NSStatusItem.variableLength, archetype: PanelArchetype = .popover, defaults: UserDefaults = .standard,
+        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
+        @ContentBuilder content: () -> Content
     ) {
         self.autosaveName = autosaveName
         self.targetLength = length
         self.defaults = defaults
-        let panelHost = SurfacePanel(
-            archetype: archetype,
-            makePanel: makePanel,
-            spaceBinder: spaceBinder,
-            content: content,
-        )
+        let panelHost = SurfacePanel(archetype: archetype, makePanel: makePanel, spaceBinder: spaceBinder, content: content)
         self.panel = panelHost
         self.mode = .panel(archetype: archetype)
         super.init()
-        panelHost.onDismiss = { [weak self] _ in
-            self?.handlePanelDismissed()
-        }
+        panelHost.onDismiss = { [weak self] _ in self?.handlePanelDismissed() }
     }
 
-    public init(
-        autosaveName: String,
-        menu: NSMenu,
-        length: CGFloat = NSStatusItem.variableLength,
-        defaults: UserDefaults = .standard,
-    ) where Content == EmptyView {
+    public init(autosaveName: String, menu: NSMenu, length: CGFloat = NSStatusItem.variableLength, defaults: UserDefaults = .standard) where Content == EmptyView {
         self.autosaveName = autosaveName
         self.targetLength = length
         self.defaults = defaults
@@ -153,12 +113,7 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
         super.init()
     }
 
-    public init(
-        autosaveName: String,
-        length: CGFloat = NSStatusItem.variableLength,
-        defaults: UserDefaults = .standard,
-        action: @escaping @MainActor () -> Void,
-    ) where Content == EmptyView {
+    public init(autosaveName: String, length: CGFloat = NSStatusItem.variableLength, defaults: UserDefaults = .standard, action: @escaping @MainActor () -> Void) where Content == EmptyView {
         self.autosaveName = autosaveName
         self.targetLength = length
         self.defaults = defaults
@@ -167,14 +122,9 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
         super.init()
     }
 
-    isolated deinit {
-        tearDownSession()
-    }
+    isolated deinit { tearDownSession() }
 
-    public func install(
-        glyph: NSImage? = nil,
-        accessibilityTitle: String? = nil,
-    ) {
+    public func install(glyph: NSImage? = nil, accessibilityTitle: String? = nil) {
         guard statusItem == nil else { return }
         let preserved = StatusItemPreferenceKeys.preservedValues(for: autosaveName, in: defaults)
         let item = NSStatusBar.system.statusItem(withLength: 0)
@@ -203,27 +153,19 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
 
     public func updateGlyph(_ image: NSImage?, title: String? = nil) {
         statusItem?.button?.image = image
-        if let title {
-            statusItem?.button?.title = title
-        }
+        if let title { statusItem?.button?.title = title }
     }
 
-    public func updateContent(_ content: Content) {
-        panel?.updateContent(content)
-    }
+    public func updateContent(_ content: Content) { panel?.updateContent(content) }
 
-    public func setHighlight(_ highlighted: Bool) {
-        statusItem?.button?.highlight(highlighted)
-    }
+    public func setHighlight(_ highlighted: Bool) { statusItem?.button?.highlight(highlighted) }
 
     public func visibilityState() -> StatusItemVisibility {
         guard let statusItem else { return .hiddenNoProxy }
         return StatusItemVisibilityProbe.probe(isItemVisible: statusItem.isVisible)
     }
 
-    public func dismissPanel(animated: Bool = true) {
-        finishPanelDismissal(animated: animated, cancelSession: true)
-    }
+    public func dismissPanel(animated: Bool = true) { finishPanelDismissal(animated: animated, cancelSession: true) }
 
     public func tearDownSession() {
         clickMonitor.take().map(NSEvent.removeMonitor)
@@ -241,10 +183,7 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
 
     // --- [DELEGATE]
 
-    public func statusItem(
-        _ statusItem: NSStatusItem,
-        didBegin session: NSStatusItemExpandedInterfaceSession,
-    ) {
+    public func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
         guard isEnabled else {
             session.cancel()
             return
@@ -253,29 +192,21 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
         presentAttachedPanel(relativeTo: statusItem.button)
     }
 
-    public func statusItemDidEndExpandedInterfaceSession(
-        _: NSStatusItem,
-        animated: Bool,
-    ) {
+    public func statusItemDidEndExpandedInterfaceSession(_: NSStatusItem, animated: Bool) {
         expandedSession = nil
         finishPanelDismissal(animated: animated, cancelSession: false)
     }
 
     private func finishPanelDismissal(animated: Bool, cancelSession: Bool) {
         panel?.dismiss(reason: .programmatic, animated: animated)
-        if cancelSession {
-            cancelExpandedSession()
-        }
+        if cancelSession { cancelExpandedSession() }
         isPresented = false
         setHighlight(false)
     }
 
-    @objc
-    private func handlePrimaryAction() {
+    @objc private func handlePrimaryAction() {
         guard isEnabled else { return }
-        if case .action(let handler) = mode {
-            handler()
-        }
+        if case .action(let handler) = mode { handler() }
     }
 
     private func presentAttachedPanel(relativeTo button: NSStatusBarButton?) {
@@ -299,16 +230,16 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
 
     private func configureMode(on item: NSStatusItem) {
         switch mode {
-            case .panel:
-                item.menu = nil
-                item.expandedInterfaceDelegate = self
-            case .menu(let menu):
-                item.expandedInterfaceDelegate = nil
-                item.menu = menu
-            case .action:
-                item.expandedInterfaceDelegate = nil
-                item.menu = nil
-                item.button?.addTarget(self, action: #selector(handlePrimaryAction), for: .primaryActionTriggered)
+        case .panel:
+            item.menu = nil
+            item.expandedInterfaceDelegate = self
+        case .menu(let menu):
+            item.expandedInterfaceDelegate = nil
+            item.menu = menu
+        case .action:
+            item.expandedInterfaceDelegate = nil
+            item.menu = nil
+            item.button?.addTarget(self, action: #selector(handlePrimaryAction), for: .primaryActionTriggered)
         }
     }
 
@@ -327,30 +258,24 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
 
     private func installAccessibilityAction(on button: NSStatusBarButton) {
         let actionTitle = String(localized: "Show Menu", bundle: .module)
-        let customAction = NSAccessibilityCustomAction(name: actionTitle) { [weak self] in
-            MainActor.assumeIsolated {
-                self?.triggerContextMenuOrPrimaryAction() ?? false
-            }
-        }
+        let customAction = NSAccessibilityCustomAction(name: actionTitle) { [weak self] in MainActor.assumeIsolated { self?.triggerContextMenuOrPrimaryAction() ?? false } }
         button.setAccessibilityCustomActions([customAction])
     }
 
-    @discardableResult
-    private func triggerContextMenuOrPrimaryAction() -> Bool {
+    @discardableResult private func triggerContextMenuOrPrimaryAction() -> Bool {
         guard isEnabled, let button = statusItem?.button else { return false }
         if let contextMenu {
             contextMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height), in: button)
             return true
         }
         switch mode {
-            case .action(let handler):
-                handler()
-                return true
-            case .panel:
-                presentAttachedPanel(relativeTo: button)
-                return true
-            case .menu:
-                return false
+        case .action(let handler):
+            handler()
+            return true
+        case .panel:
+            presentAttachedPanel(relativeTo: button)
+            return true
+        case .menu: return false
         }
     }
 
@@ -359,28 +284,16 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             guard let self, isEnabled, let button = statusItem?.button, let buttonWindow = unsafe button.window else { return event }
             guard event.window === buttonWindow else { return event }
-            let isRightOrControlClick =
-                event.type == .rightMouseDown
-                || event.type == .otherMouseDown
-                || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            let isRightOrControlClick = event.type == .rightMouseDown || event.type == .otherMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
             guard isRightOrControlClick, let contextMenu else { return event }
-            contextMenu.popUp(
-                positioning: nil,
-                at: NSPoint(x: 0, y: button.bounds.height + Self.contextMenuVerticalOffset),
-                in: button,
-            )
+            contextMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + Self.contextMenuVerticalOffset), in: button)
             return nil
         }
     }
 
     private func installTerminationObserver() {
         guard terminationObserver == nil else { return }
-        terminationObserver = NotificationCenter.default.addObserver(
-            of: NSApplication.shared,
-            for: NSApplication.WillTerminateMessage.self,
-        ) { [weak self] _ in
-            self?.tearDownSession()
-        }
+        terminationObserver = NotificationCenter.default.addObserver(of: NSApplication.shared, for: NSApplication.WillTerminateMessage.self) { [weak self] _ in self?.tearDownSession() }
     }
 }
 
@@ -406,71 +319,43 @@ public enum StatusItemVisibilityProbe: Sendable {
 
     public static func liveStatusWindows() -> [StatusLayerWindowSnapshot] {
         let targetLayer = Int(CGWindowLevelForKey(.statusWindow))
-        guard let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
-            return []
-        }
+        guard let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return [] }
         let layerKey = kCGWindowLayer as String
         let pidKey = kCGWindowOwnerPID as String
         let boundsKey = kCGWindowBounds as String
         let alphaKey = kCGWindowAlpha as String
         return windowList.enumerated().compactMap { index, entry in
-            guard let layer = entry[layerKey] as? Int, layer == targetLayer,
-                let ownerPID = entry[pidKey] as? pid_t,
-                let boundsMap = entry[boundsKey] as? [String: Any],
+            guard let layer = entry[layerKey] as? Int, layer == targetLayer, let ownerPID = entry[pidKey] as? pid_t, let boundsMap = entry[boundsKey] as? [String: Any],
                 let bounds = CGRect(dictionaryRepresentation: boundsMap as CFDictionary)
-            else {
-                return nil
-            }
+            else { return nil }
             let alpha = (entry[alphaKey] as? Double) ?? 1
             return StatusLayerWindowSnapshot(ownerPID: ownerPID, bounds: bounds, alpha: alpha, zOrder: index)
         }
     }
 
-    @MainActor
-    public static func probe(
-        isItemVisible: Bool,
-        barHeight: CGFloat = NSStatusBar.system.thickness,
-    ) -> StatusItemVisibility {
-        classify(
-            isItemVisible: isItemVisible,
-            ownerPID: ProcessInfo.processInfo.processIdentifier,
-            statusWindows: liveStatusWindows(),
-            menuBarStrips: activeMenuBarStrips(barHeight: barHeight),
-        )
+    @MainActor public static func probe(isItemVisible: Bool, barHeight: CGFloat = NSStatusBar.system.thickness) -> StatusItemVisibility {
+        classify(isItemVisible: isItemVisible, ownerPID: ProcessInfo.processInfo.processIdentifier, statusWindows: liveStatusWindows(), menuBarStrips: activeMenuBarStrips(barHeight: barHeight))
     }
 
-    public static func classify(
-        isItemVisible: Bool,
-        ownerPID: pid_t,
-        statusWindows: [StatusLayerWindowSnapshot],
-        menuBarStrips: [DisplayMenuBarStrip],
-    ) -> StatusItemVisibility {
+    public static func classify(isItemVisible: Bool, ownerPID: pid_t, statusWindows: [StatusLayerWindowSnapshot], menuBarStrips: [DisplayMenuBarStrip]) -> StatusItemVisibility {
         guard isItemVisible else { return .hiddenNoProxy }
 
-        let ownWindows = statusWindows.filter { window in
-            window.ownerPID == ownerPID && window.alpha > 0 && !window.bounds.isEmpty
-        }
+        let ownWindows = statusWindows.filter { window in window.ownerPID == ownerPID && window.alpha > 0 && !window.bounds.isEmpty }
         guard !ownWindows.isEmpty else { return .blockedBySystem }
 
-        let foreignWindows = statusWindows.filter { window in
-            window.ownerPID != ownerPID && !systemStatusOwnerBlacklist.contains(window.ownerPID) && window.alpha > 0
-        }
+        let foreignWindows = statusWindows.filter { window in window.ownerPID != ownerPID && !systemStatusOwnerBlacklist.contains(window.ownerPID) && window.alpha > 0 }
 
         let hasVisibleUnoccluded = ownWindows.contains { own in
             let onMenuBar = menuBarStrips.contains { strip in strip.quartzRect.intersects(own.bounds) }
             guard onMenuBar else { return false }
             let center = CGPoint(x: own.bounds.midX, y: own.bounds.midY)
-            let occluded = foreignWindows.contains { foreign in
-                foreign.zOrder < own.zOrder && foreign.bounds.contains(center)
-            }
+            let occluded = foreignWindows.contains { foreign in foreign.zOrder < own.zOrder && foreign.bounds.contains(center) }
             return !occluded
         }
         return hasVisibleUnoccluded ? .visible : .displacedByManager
     }
 
-    @MainActor
-    @discardableResult
-    public static func openMenuBarSystemSettings() -> Bool {
+    @MainActor @discardableResult public static func openMenuBarSystemSettings() -> Bool {
         guard let url = URL(string: controlCenterExtensionURLString) else { return false }
         return NSWorkspace.shared.open(url)
     }

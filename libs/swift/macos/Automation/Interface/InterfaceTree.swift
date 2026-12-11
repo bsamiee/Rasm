@@ -8,8 +8,7 @@ internal import WindowServer
 package struct InterfaceTree: Encodable, Sendable {
     // --- [TYPES]
 
-    @TaggedDecodable
-    package enum ReadScope: Sendable {
+    @TaggedDecodable package enum ReadScope: Sendable {
         case application
         case container(ref: Int)
         case menu(ref: Int)
@@ -37,29 +36,25 @@ package struct InterfaceTree: Encodable, Sendable {
         func encode(to encoder: any Encoder) throws {
             var fields = encoder.container(keyedBy: Key.self)
             switch self {
-                case .container(let held, let children):
-                    try fields.encode("container", forKey: .tag)
-                    try held.encode(to: encoder)
-                    try fields.encode(children, forKey: .children)
-                case .control(let held, let children):
-                    try fields.encode("control", forKey: .tag)
-                    try held.encode(to: encoder)
-                    try fields.encode(children, forKey: .children)
-                case .option(let held):
-                    try fields.encode("option", forKey: .tag)
-                    try held.encode(to: encoder)
-                    try fields.encode([Self](), forKey: .children)
+            case .container(let held, let children):
+                try fields.encode("container", forKey: .tag)
+                try held.encode(to: encoder)
+                try fields.encode(children, forKey: .children)
+            case .control(let held, let children):
+                try fields.encode("control", forKey: .tag)
+                try held.encode(to: encoder)
+                try fields.encode(children, forKey: .children)
+            case .option(let held):
+                try fields.encode("option", forKey: .tag)
+                try held.encode(to: encoder)
+                try fields.encode([Self](), forKey: .children)
             }
         }
     }
 
-    private enum CodingKeys: CodingKey {
-        case sequence, elements, pointer
-    }
+    private enum CodingKeys: CodingKey { case sequence, elements, pointer }
 
-    private enum PointerKeys: CodingKey {
-        case cursor, draggingFrame
-    }
+    private enum PointerKeys: CodingKey { case cursor, draggingFrame }
 
     // --- [PROPERTIES]
 
@@ -72,14 +67,7 @@ package struct InterfaceTree: Encodable, Sendable {
 
     // --- [INITIALIZATION]
 
-    init(
-        sequence: Int,
-        containers: [Container],
-        located: [Int: Int],
-        drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:],
-        cursor: DesktopCursor.Shape? = nil,
-        draggingFrame: CGRect? = nil,
-    ) {
+    init(sequence: Int, containers: [Container], located: [Int: Int], drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:], cursor: DesktopCursor.Shape? = nil, draggingFrame: CGRect? = nil) {
         self.sequence = sequence
         self.containers = containers
         self.located = located
@@ -89,42 +77,16 @@ package struct InterfaceTree: Encodable, Sendable {
     }
 
     init(
-        _ snapshot: AccessibilitySnapshot,
-        sequence: Int,
-        under: [Int: Locator] = [:],
-        locale: Locale = .autoupdatingCurrent,
-        cursor: DesktopCursor.Shape? = nil,
-        draggingFrame: CGRect? = nil,
-        ref intern: (Locator) -> Int,
+        _ snapshot: AccessibilitySnapshot, sequence: Int, under: [Int: Locator] = [:], locale: Locale = .autoupdatingCurrent, cursor: DesktopCursor.Shape? = nil, draggingFrame: CGRect? = nil,
+        ref intern: (Locator) -> Int
     ) {
         let read: [Int: AccessibilityElement] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
         let (regions, held, roots, recognizedLabels) = InterfaceHierarchy.synthesizeDrawnElements(snapshot: snapshot, read: read)
         let withheld: (String) -> URL? = InterfaceHierarchy.buildRedactionMatcher(snapshot: snapshot, held: held)
-        let hierarchy = InterfaceHierarchy.walk(
-            roots: roots,
-            held: held,
-            snapshot: snapshot,
-            recognizedLabels: recognizedLabels,
-            under: under,
-            withheld: withheld,
-            intern: intern,
-        )
-        let built = ControlBuilder(
-            snapshot: snapshot,
-            held: held,
-            hierarchy: hierarchy,
-            recognizedLabels: recognizedLabels,
-            locale: locale,
-        ).build(withheld: withheld, intern: intern)
+        let hierarchy = InterfaceHierarchy.walk(roots: roots, held: held, snapshot: snapshot, recognizedLabels: recognizedLabels, under: under, withheld: withheld, intern: intern)
+        let built = ControlBuilder(snapshot: snapshot, held: held, hierarchy: hierarchy, recognizedLabels: recognizedLabels, locale: locale).build(withheld: withheld, intern: intern)
         let heads: Set<Int> = Set(regions.map(\.head.id))
-        let assembled: [Container] = InterfaceHierarchy.buildContainers(
-            snapshot: snapshot,
-            held: held,
-            hierarchy: hierarchy,
-            recognizedLabels: recognizedLabels,
-            heads: heads,
-            controls: built,
-        )
+        let assembled: [Container] = InterfaceHierarchy.buildContainers(snapshot: snapshot, held: held, hierarchy: hierarchy, recognizedLabels: recognizedLabels, heads: heads, controls: built)
         let shownElements: [AccessibilityElement] = regions.flatMap { region in region.hosted ? region.members : [region.head] + region.members }
         let shown: Set<Int> = Set(shownElements.map(\.id))
         let locatedPairs: [(ref: Int, element: Int)] = hierarchy.scopes.map { scope in (ref: scope.ref, element: scope.element.id) } + built.located
@@ -171,8 +133,7 @@ package struct InterfaceTree: Encodable, Sendable {
                     let rows = Array(slice.prefix(rowCount))
                     slice = slice.dropFirst(rowCount)
                     return (head, rows)
-                }
-            )
+                })
             let controlNodes: [Node] = runs.map { run in control(run.held, cells: cells, rows: run.rows) }
             let childContainers: [Node] = (nested[held.ref] ?? []).map(container)
             return .container(held, children: controlNodes + childContainers)

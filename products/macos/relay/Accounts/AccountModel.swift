@@ -11,11 +11,8 @@ enum StorageState: Equatable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@Observable
-final class AccountModel: Codable {
-    private enum CodingKeys: CodingKey {
-        case signIn, usage
-    }
+@Observable final class AccountModel: Codable {
+    private enum CodingKeys: CodingKey { case signIn, usage }
 
     static let usageReadSpacing: (active: Duration, inactive: Duration) = (.seconds(180), .seconds(1800))
 
@@ -26,19 +23,13 @@ final class AccountModel: Codable {
     var running: (token: UUID, kind: AccountOperation, task: Task<Void, Never>)?
     @ObservationIgnored var failure: FailureRecord?
 
-    init(account: Account, usage: UsageState, signIn: SignInCause? = nil) {
-        (self.account, self.usage, self.signIn) = (account, usage, signIn)
-    }
+    init(account: Account, usage: UsageState, signIn: SignInCause? = nil) { (self.account, self.usage, self.signIn) = (account, usage, signIn) }
 
     convenience init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
         let usage = try fields.decodeIfPresent(AccountUsage.self, forKey: .usage)
-        try self.init(
-            account: Account(from: decoder),
-            usage: usage.map(signIn == nil ? UsageState.current : UsageState.stale) ?? .unavailable,
-            signIn: signIn,
-        )
+        try self.init(account: Account(from: decoder), usage: usage.map(signIn == nil ? UsageState.current : UsageState.stale) ?? .unavailable, signIn: signIn)
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -60,9 +51,7 @@ final class AccountModel: Codable {
         }
     }
 
-    func needsUsage(at now: Date) -> Bool {
-        !isBusy && (!isConnected || usageReadAfter.map { $0 <= now } ?? true)
-    }
+    func needsUsage(at now: Date) -> Bool { !isBusy && (!isConnected || usageReadAfter.map { $0 <= now } ?? true) }
 }
 
 struct FailureRecord {

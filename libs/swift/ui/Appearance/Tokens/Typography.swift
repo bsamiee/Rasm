@@ -41,36 +41,34 @@ public struct Typography: Codable, Hashable, Sendable {
 
         public var textStyle: Font.TextStyle {
             switch self {
-                case .largeTitle: .largeTitle
-                case .title: .title
-                case .title2: .title2
-                case .title3: .title3
-                case .headline: .headline
-                case .subheadline: .subheadline
-                case .body, .reading, .code: .body
-                case .callout: .callout
-                case .footnote: .footnote
-                case .caption: .caption
-                case .caption2: .caption2
+            case .largeTitle: .largeTitle
+            case .title: .title
+            case .title2: .title2
+            case .title3: .title3
+            case .headline: .headline
+            case .subheadline: .subheadline
+            case .body, .reading, .code: .body
+            case .callout: .callout
+            case .footnote: .footnote
+            case .caption: .caption
+            case .caption2: .caption2
             }
         }
 
         public var defaultPointSize: CGFloat {
             switch self {
-                case .largeTitle: 26.0
-                case .title: 22.0
-                case .title2: 17.0
-                case .title3: 15.0
-                case .headline, .body, .reading, .code: 13.0
-                case .callout: 12.0
-                case .subheadline: 11.0
-                case .footnote, .caption, .caption2: 10.0
+            case .largeTitle: 26.0
+            case .title: 22.0
+            case .title2: 17.0
+            case .title3: 15.0
+            case .headline, .body, .reading, .code: 13.0
+            case .callout: 12.0
+            case .subheadline: 11.0
+            case .footnote, .caption, .caption2: 10.0
             }
         }
 
-        public var design: Font.Design? {
-            self == .code ? .monospaced : nil
-        }
+        public var design: Font.Design? { self == .code ? .monospaced : nil }
     }
 
     public enum Face: Codable, Hashable, Sendable {
@@ -84,24 +82,21 @@ public struct Typography: Codable, Hashable, Sendable {
 
         private enum SystemCodingKeys: CodingKey {}
 
-        private enum CustomCodingKeys: String, CodingKey {
-            case postScriptName
-        }
+        private enum CustomCodingKeys: String, CodingKey { case postScriptName }
 
         public init(from decoder: any Decoder) throws {
             try decoder.rejectUnknownKeys(CodingKeys.self)
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             switch fields.allKeys {
-                case [.system]:
-                    try fields.superDecoder(forKey: .system).rejectUnknownKeys(SystemCodingKeys.self)
-                    self = .system
-                case [.custom]:
-                    let payload = try fields.superDecoder(forKey: .custom)
-                    try payload.rejectUnknownKeys(CustomCodingKeys.self)
-                    let custom = try payload.container(keyedBy: CustomCodingKeys.self)
-                    self = .custom(postScriptName: try custom.decode(String.self, forKey: .postScriptName))
-                default:
-                    throw DecodingError.dataCorrupted(.init(codingPath: fields.codingPath, debugDescription: "Expected one font face."))
+            case [.system]:
+                try fields.superDecoder(forKey: .system).rejectUnknownKeys(SystemCodingKeys.self)
+                self = .system
+            case [.custom]:
+                let payload = try fields.superDecoder(forKey: .custom)
+                try payload.rejectUnknownKeys(CustomCodingKeys.self)
+                let custom = try payload.container(keyedBy: CustomCodingKeys.self)
+                self = .custom(postScriptName: try custom.decode(String.self, forKey: .postScriptName))
+            default: throw DecodingError.dataCorrupted(.init(codingPath: fields.codingPath, debugDescription: "Expected one font face."))
             }
         }
     }
@@ -129,10 +124,7 @@ public struct Typography: Codable, Hashable, Sendable {
     public init(from decoder: any Decoder) throws {
         try decoder.rejectUnknownKeys(TypographyCodingKey.self)
         let fields = try decoder.container(keyedBy: TypographyCodingKey.self)
-        self.init(
-            faces: try fields.decodeIfPresent([Role: Face].self, forKey: .faces) ?? [:],
-            scale: try fields.decodeIfPresent(Scale.self, forKey: .scale),
-        )
+        self.init(faces: try fields.decodeIfPresent([Role: Face].self, forKey: .faces) ?? [:], scale: try fields.decodeIfPresent(Scale.self, forKey: .scale))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -143,10 +135,7 @@ public struct Typography: Codable, Hashable, Sendable {
 
     public func merging(over inherited: Self?) -> Self {
         guard let inherited else { return self }
-        return Self(
-            faces: inherited.faces.merging(faces) { _, child in child },
-            scale: scale ?? inherited.scale,
-        )
+        return Self(faces: inherited.faces.merging(faces) { _, child in child }, scale: scale ?? inherited.scale)
     }
 
     // --- [FONTS]
@@ -167,9 +156,7 @@ public struct Typography: Codable, Hashable, Sendable {
     public var heading: Font { font(for: .headline) }
     public var code: Font { font(for: .code) }
 
-    public func reading(in inherited: Font?) -> Font? {
-        faces[.reading] == nil && (scale?.rawValue ?? 1.0) == 1.0 ? inherited : font(for: .reading, inheriting: inherited)
-    }
+    public func reading(in inherited: Font?) -> Font? { faces[.reading] == nil && (scale?.rawValue ?? 1.0) == 1.0 ? inherited : font(for: .reading, inheriting: inherited) }
 
     public func font(for role: Role, inheriting inherited: Font? = nil) -> Font {
         let style = role.textStyle
@@ -177,14 +164,9 @@ public struct Typography: Codable, Hashable, Sendable {
         let choice = faces[role]
         let selected: Font =
             switch choice {
-                case .custom(let name):
-                    Self.validatedFont(named: name, for: role)
-                        .map { validated in Font.custom(validated, size: role.defaultPointSize, relativeTo: style) }
-                        ?? semantic
-                case .system:
-                    semantic
-                case nil:
-                    inherited ?? semantic
+            case .custom(let name): Self.validatedFont(named: name, for: role).map { validated in Font.custom(validated, size: role.defaultPointSize, relativeTo: style) } ?? semantic
+            case .system: semantic
+            case nil: inherited ?? semantic
             }
         guard let scale, scale.rawValue != 1.0 else { return selected }
         return selected.scaled(by: CGFloat(scale.rawValue))
@@ -201,10 +183,7 @@ public struct Typography: Codable, Hashable, Sendable {
             validatedFontCache.withLock { cache in cache[postScriptName] }
             ?? {
                 let candidate = CTFontCreateWithName(postScriptName as CFString, 0, nil)
-                let result = (
-                    matches: CTFontCopyPostScriptName(candidate) as String == postScriptName,
-                    fixedPitch: CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace),
-                )
+                let result = (matches: CTFontCopyPostScriptName(candidate) as String == postScriptName, fixedPitch: CTFontGetSymbolicTraits(candidate).contains(.traitMonoSpace))
                 validatedFontCache.withLock { cache in cache[postScriptName] = result }
                 return result
             }()

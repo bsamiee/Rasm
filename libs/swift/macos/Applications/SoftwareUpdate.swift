@@ -8,8 +8,7 @@ internal import Trust
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-package struct SoftwareUpdate {
+@MainActor package struct SoftwareUpdate {
     private final class Delegate: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
         // --- [UPDATE_CYCLE]
 
@@ -21,9 +20,7 @@ package struct SoftwareUpdate {
         }
 
         func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error _: (any Error)?) {
-            do {
-                guard try !CodeSignature.runsInstalledCode(ProcessInstance.current()) else { return }
-            } catch {
+            do { guard try !CodeSignature.runsInstalledCode(ProcessInstance.current()) else { return } } catch {
                 logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error)
                 return
             }
@@ -58,9 +55,7 @@ package struct SoftwareUpdate {
             tile.badgeLabel = label
         }
 
-        func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
-            if reminderBadge?.update === update { dismissReminderBadge() }
-        }
+        func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) { if reminderBadge?.update === update { dismissReminderBadge() } }
 
         func standardUserDriverWillFinishUpdateSession() {
             let application = NSApplication.shared

@@ -20,30 +20,15 @@ public struct MotionPolicy: Equatable, Sendable {
 
     // --- [INITIALIZATION]
 
-    public init(
-        duration: Duration = .milliseconds(180),
-        stepInterval: Duration = .milliseconds(16),
-        curve: CubicBezierCurve = .easeOut,
-        reducedMotion: Bool = false,
-    ) {
+    public init(duration: Duration = .milliseconds(180), stepInterval: Duration = .milliseconds(16), curve: CubicBezierCurve = .easeOut, reducedMotion: Bool = false) {
         self.duration = duration
         self.stepInterval = stepInterval
         self.curve = curve
         self.reducedMotion = reducedMotion
     }
 
-    @MainActor
-    public static func system(
-        duration: Duration = .milliseconds(180),
-        stepInterval: Duration = .milliseconds(16),
-        curve: CubicBezierCurve = .easeOut,
-    ) -> Self {
-        Self(
-            duration: duration,
-            stepInterval: stepInterval,
-            curve: curve,
-            reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-        )
+    @MainActor public static func system(duration: Duration = .milliseconds(180), stepInterval: Duration = .milliseconds(16), curve: CubicBezierCurve = .easeOut) -> Self {
+        Self(duration: duration, stepInterval: stepInterval, curve: curve, reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 }
 
@@ -64,17 +49,14 @@ public struct FrameTiming: Equatable, Sendable {
     }
 
     public static func schedule(policy: MotionPolicy) -> [(stepDelay: Duration, timing: Self)] {
-        guard !policy.reducedMotion, policy.duration > .zero, policy.stepInterval > .zero else {
-            return [(.zero, Self(progress: 1, curve: policy.curve))]
-        }
+        guard !policy.reducedMotion, policy.duration > .zero, policy.stepInterval > .zero else { return [(.zero, Self(progress: 1, curve: policy.curve))] }
         return Array(
             sequence(state: Duration.zero) { elapsed -> (stepDelay: Duration, timing: Self)? in
                 guard elapsed < policy.duration else { return nil }
                 let delay = min(policy.stepInterval, policy.duration - elapsed)
                 elapsed += delay
                 return (delay, Self(progress: elapsed / policy.duration, curve: policy.curve))
-            }
-        )
+            })
     }
 }
 
@@ -114,9 +96,7 @@ public struct FrameMotion: Equatable, Sendable {
                 let deadline = started.advanced(by: policy.duration)
                 var wake = min(started.advanced(by: policy.stepInterval), deadline)
                 while !Task.isCancelled {
-                    do {
-                        try await clock.sleep(until: wake, tolerance: nil)
-                    } catch { return }
+                    do { try await clock.sleep(until: wake, tolerance: nil) } catch { return }
                     guard !Task.isCancelled else { return }
                     let now = clock.now
                     let elapsed = started.duration(to: now)
@@ -125,9 +105,7 @@ public struct FrameMotion: Equatable, Sendable {
                     wake = min(now.advanced(by: policy.stepInterval), deadline)
                 }
             }
-            continuation.onTermination = { @Sendable _ in
-                task.cancel()
-            }
+            continuation.onTermination = { @Sendable _ in task.cancel() }
         }
     }
 }
@@ -153,18 +131,12 @@ public final class FrameMotionCoordinator: Sendable {
 
     public init() {}
 
-    deinit {
-        cancelAll()
-    }
+    deinit { cancelAll() }
 
     // --- [MOTION]
 
-    @discardableResult
-    public func start<ClockType: Clock>(
-        windowID: CGWindowID,
-        motion: FrameMotion,
-        clock: ClockType = ContinuousClock(),
-        applyFrame: @escaping @Sendable (CGRect) async -> Void,
+    @discardableResult public func start<ClockType: Clock>(
+        windowID: CGWindowID, motion: FrameMotion, clock: ClockType = ContinuousClock(), applyFrame: @escaping @Sendable (CGRect) async -> Void
     ) -> Task<Void, Never> where ClockType.Duration == Duration {
         let (task, prior) = state.withLock { current -> (Task<Void, Never>, Task<Void, Never>?) in
             let token = current.nextToken
@@ -193,9 +165,7 @@ public final class FrameMotionCoordinator: Sendable {
 
     public func cancelAll() {
         let tasks = state.withLock { current in current.entries.values.map(\.task) }
-        for task in tasks {
-            task.cancel()
-        }
+        for task in tasks { task.cancel() }
     }
 
     private func clearIfMatching(windowID: CGWindowID, expectedToken: UInt64) {
@@ -210,9 +180,6 @@ public final class FrameMotionCoordinator: Sendable {
 
 private func interpolate(from: CGRect, to: CGRect, factor: Double) -> CGRect {
     CGRect(
-        x: from.origin.x + (to.origin.x - from.origin.x) * factor,
-        y: from.origin.y + (to.origin.y - from.origin.y) * factor,
-        width: from.width + (to.width - from.width) * factor,
-        height: from.height + (to.height - from.height) * factor,
-    )
+        x: from.origin.x + (to.origin.x - from.origin.x) * factor, y: from.origin.y + (to.origin.y - from.origin.y) * factor, width: from.width + (to.width - from.width) * factor,
+        height: from.height + (to.height - from.height) * factor)
 }

@@ -10,9 +10,7 @@ private let displayBounds = CGRect(x: 0, y: 0, width: 3_840, height: 2_160)
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private struct FillFixture: Sendable {
-    let obstacles: [CGRect]
-}
+private struct FillFixture: Sendable { let obstacles: [CGRect] }
 
 private struct StripFixture: Sendable {
     let requests: [AxisSolveRequest]
@@ -52,8 +50,8 @@ private struct DynamicsFixture: Sendable {
 private func makeFillFixture(for regime: Regime) -> FillFixture {
     let count: Int =
         switch regime {
-            case .easy: 8
-            case .hard: 64
+        case .easy: 8
+        case .hard: 64
         }
     var prng = DeterministicPRNG(seed: 0x1A70_0001)
     let obstacles: [CGRect] = (0..<count).map { _ in
@@ -69,25 +67,16 @@ private func makeFillFixture(for regime: Regime) -> FillFixture {
 private func makeStripFixture(for regime: Regime) -> StripFixture {
     let columnCount: Int =
         switch regime {
-            case .easy: 4
-            case .hard: 32
+        case .easy: 4
+        case .hard: 32
         }
     var prng = DeterministicPRNG(seed: 0x1A70_0002)
     let requests: [AxisSolveRequest] = (0..<columnCount).map { index in
         let preferred: Double? = index.isMultiple(of: 3) ? prng.nextDouble(in: 120...420) : nil
-        return AxisSolveRequest(
-            preferred: preferred,
-            min: 80,
-            max: prng.nextDouble(in: 300...900),
-            weight: prng.nextDouble(in: 0.5...3.0),
-        )
+        return AxisSolveRequest(preferred: preferred, min: 80, max: prng.nextDouble(in: 300...900), weight: prng.nextDouble(in: 0.5...3.0))
     }
     let columns: [StripColumn<Int>] = (0..<columnCount).map { index in
-        StripColumn(
-            members: [index * 2, index * 2 + 1],
-            style: index.isMultiple(of: 4) ? .tabbed : .normal,
-            widthPolicy: index.isMultiple(of: 2) ? .fraction(ratio: 0.35) : .points(value: 640),
-        )
+        StripColumn(members: [index * 2, index * 2 + 1], style: index.isMultiple(of: 4) ? .tabbed : .normal, widthPolicy: index.isMultiple(of: 2) ? .fraction(ratio: 0.35) : .points(value: 640))
     }
     let workspace = StripWorkspace(columns: columns)
     let initial = workspace.resolveLayout(in: displayBounds, reusing: [:], gap: 8, columnGap: 10)
@@ -97,8 +86,8 @@ private func makeStripFixture(for regime: Regime) -> StripFixture {
 private func makeTilingFixture(for regime: Regime) -> TilingFixture {
     let leafCount: Int =
         switch regime {
-            case .easy: 8
-            case .hard: 64
+        case .easy: 8
+        case .hard: 64
         }
     let workspace: TilingWorkspace<Int> = (1...leafCount).reduce(TilingWorkspace<Int>()) { current, id in
         let axis: LayoutAxis = id.isMultiple(of: 2) ? .horizontal : .vertical
@@ -106,41 +95,27 @@ private func makeTilingFixture(for regime: Regime) -> TilingFixture {
         return current.inserting(id, beside: target, axis: axis, ratio: 0.48)
     }
     var prng = DeterministicPRNG(seed: 0x1A70_0003)
-    let probes: [CGPoint] = (0..<16).map { _ in
-        CGPoint(
-            x: prng.nextDouble(in: 40...(displayBounds.width - 40)),
-            y: prng.nextDouble(in: 40...(displayBounds.height - 40)),
-        )
-    }
+    let probes: [CGPoint] = (0..<16).map { _ in CGPoint(x: prng.nextDouble(in: 40...(displayBounds.width - 40)), y: prng.nextDouble(in: 40...(displayBounds.height - 40))) }
     return TilingFixture(workspace: workspace, probePoints: probes, leafCount: leafCount)
 }
 
 private func makeZoneFixture(for regime: Regime) -> ZoneFixture {
     let zoneCount: Int =
         switch regime {
-            case .easy: 4
-            case .hard: 32
+        case .easy: 4
+        case .hard: 32
         }
-    let layout = ZoneLayout(
-        name: "bench-\(zoneCount)",
-        kind: .grid(GridZoneModel.priorityGrid(count: zoneCount)),
-        overlappingAlgorithm: .closestCenter,
-    )
+    let layout = ZoneLayout(name: "bench-\(zoneCount)", kind: .grid(GridZoneModel.priorityGrid(count: zoneCount)), overlappingAlgorithm: .closestCenter)
     var prng = DeterministicPRNG(seed: 0x1A70_0004)
-    let probes: [CGPoint] = (0..<32).map { _ in
-        CGPoint(
-            x: prng.nextDouble(in: 0...displayBounds.width),
-            y: prng.nextDouble(in: 0...displayBounds.height),
-        )
-    }
+    let probes: [CGPoint] = (0..<32).map { _ in CGPoint(x: prng.nextDouble(in: 0...displayBounds.width), y: prng.nextDouble(in: 0...displayBounds.height)) }
     return ZoneFixture(layout: layout, zoneCount: zoneCount, probes: probes)
 }
 
 private func makeStashFixture(for regime: Regime) -> StashFixture {
     let count: Int =
         switch regime {
-            case .easy: 4
-            case .hard: 64
+        case .easy: 4
+        case .hard: 64
         }
     let display = DisplayFrame(id: 1, bounds: displayBounds, isMain: true)
     let edges = LayoutEdge.allCases
@@ -150,20 +125,15 @@ private func makeStashFixture(for regime: Regime) -> StashFixture {
         let x = Double((index * 211) % 3_000)
         return (id: index, edge: edge, rect: CGRect(x: x, y: y, width: 640, height: 420))
     }
-    let cursors: [CGPoint] = [
-        CGPoint(x: 4, y: 200),
-        CGPoint(x: displayBounds.maxX - 4, y: 400),
-        CGPoint(x: 1_920, y: 1_080),
-        CGPoint(x: 600, y: 4),
-    ]
+    let cursors: [CGPoint] = [CGPoint(x: 4, y: 200), CGPoint(x: displayBounds.maxX - 4, y: 400), CGPoint(x: 1_920, y: 1_080), CGPoint(x: 600, y: 4)]
     return StashFixture(display: display, frames: frames, cursors: cursors)
 }
 
 private func makeDynamicsFixture(for regime: Regime) -> DynamicsFixture {
     let steps: Int =
         switch regime {
-            case .easy: 16
-            case .hard: 512
+        case .easy: 16
+        case .hard: 512
         }
     let origin = CGPoint(x: 1_920, y: 1_080)
     let pointers: [CGPoint] = (0..<steps).map { index in
@@ -183,9 +153,7 @@ private func measureHistogramFill(_ fixture: FillFixture) -> Digest {
     let resolved = WindowPlacement.resolve(.fill(avoiding: fixture.obstacles), in: displayBounds, padding: padding)
     return Digest.compute { digest in
         digest.combine(resolved != nil)
-        if let frame = resolved?.frame {
-            digest.combine(frame)
-        }
+        if let frame = resolved?.frame { digest.combine(frame) }
     }
 }
 
@@ -196,13 +164,9 @@ private func measureStripSolver(_ fixture: StripFixture) -> Digest {
     verifyCondition(cold.frames.count == warm.frames.count, label: "Strip memoization parity")
     return Digest.compute { digest in
         digest.combine(spans.count)
-        for span in spans {
-            digest.combine(span)
-        }
+        for span in spans { digest.combine(span) }
         digest.combine(warm.frames.count)
-        if let first = warm.frames[0] {
-            digest.combine(first)
-        }
+        if let first = warm.frames[0] { digest.combine(first) }
     }
 }
 
@@ -213,11 +177,7 @@ private func measureTilingTree(_ fixture: TilingFixture) -> Digest {
     return Digest.compute { digest in
         digest.combine(frames.count)
         digest.combine(neighbor ?? -1)
-        for id in 1...min(8, fixture.leafCount) {
-            if let rect = frames[id] {
-                digest.combine(rect)
-            }
-        }
+        for id in 1...min(8, fixture.leafCount) { if let rect = frames[id] { digest.combine(rect) } }
         for point in fixture.probePoints {
             let hit = balanced.root?.splitBoundaryHit(at: point, in: displayBounds, gap: 8)
             digest.combine(hit?.path.count ?? -1)
@@ -233,12 +193,8 @@ private func measureZoneSnapping(_ fixture: ZoneFixture) -> Digest {
     return Digest.compute { digest in
         digest.combine(rects.count)
         digest.combine(spanIndices.count)
-        if let combined {
-            digest.combine(combined)
-        }
-        for point in fixture.probes {
-            digest.combine(fixture.layout.selectZone(at: point, in: displayBounds) ?? -1)
-        }
+        if let combined { digest.combine(combined) }
+        for point in fixture.probes { digest.combine(fixture.layout.selectZone(at: point, in: displayBounds) ?? -1) }
     }
 }
 
@@ -248,18 +204,12 @@ private func measureStashLedger(_ fixture: StashFixture) -> Digest {
         return (step.ledger, state.evicted + step.evicted.count)
     }
     let revealed = fixture.cursors.reduce(populated.ledger) { ledger, cursor in
-        populated.ledger.entries.keys.prefix(4).reduce(ledger) { current, id in
-            current.updatingReveal(for: id, cursor: cursor, in: fixture.display.usableBounds)
-        }
+        populated.ledger.entries.keys.prefix(4).reduce(ledger) { current, id in current.updatingReveal(for: id, cursor: cursor, in: fixture.display.usableBounds) }
     }
     return Digest.compute { digest in
         digest.combine(populated.evicted)
         digest.combine(revealed.entries.count)
-        for id in revealed.entries.keys.sorted().prefix(8) {
-            if let frame = revealed.stashedFrame(for: id, in: fixture.display.usableBounds) {
-                digest.combine(frame)
-            }
-        }
+        for id in revealed.entries.keys.sorted().prefix(8) { if let frame = revealed.stashedFrame(for: id, in: fixture.display.usableBounds) { digest.combine(frame) } }
     }
 }
 
@@ -271,10 +221,10 @@ private func measureRadialAndSpringDynamics(_ fixture: DynamicsFixture) -> Diges
         let stepped = RadialGeometry.step(acc.state, pointer: pointer)
         let contribution: Int =
             switch stepped.outcome {
-                case .slot(let index, let ring): index + ring * 16
-                case .center: 1
-                case .resumeCurrent: 2
-                case .cancelled: 3
+            case .slot(let index, let ring): index + ring * 16
+            case .center: 1
+            case .resumeCurrent: 2
+            case .cancelled: 3
             }
         return (stepped.state, acc.slotSum &+ contribution)
     }
@@ -292,46 +242,10 @@ private func measureRadialAndSpringDynamics(_ fixture: DynamicsFixture) -> Diges
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    registerRegimes(
-        "WindowLayout/HistogramFill",
-        profile: .alloc,
-        maxIterations: 500,
-        build: makeFillFixture,
-        measure: measureHistogramFill,
-    )
-    registerRegimes(
-        "WindowLayout/StripAxisSolver",
-        profile: .alloc,
-        maxIterations: 500,
-        build: makeStripFixture,
-        measure: measureStripSolver,
-    )
-    registerRegimes(
-        "WindowLayout/TilingWorkspace",
-        profile: .alloc,
-        maxIterations: 500,
-        build: makeTilingFixture,
-        measure: measureTilingTree,
-    )
-    registerRegimes(
-        "WindowLayout/ZoneSnapping",
-        profile: .alloc,
-        maxIterations: 500,
-        build: makeZoneFixture,
-        measure: measureZoneSnapping,
-    )
-    registerRegimes(
-        "WindowLayout/StashLedger",
-        profile: .alloc,
-        maxIterations: 500,
-        build: makeStashFixture,
-        measure: measureStashLedger,
-    )
-    registerRegimes(
-        "WindowLayout/RadialAndSpring",
-        profile: .cpu,
-        maxIterations: 1_000,
-        build: makeDynamicsFixture,
-        measure: measureRadialAndSpringDynamics,
-    )
+    registerRegimes("WindowLayout/HistogramFill", profile: .alloc, maxIterations: 500, build: makeFillFixture, measure: measureHistogramFill)
+    registerRegimes("WindowLayout/StripAxisSolver", profile: .alloc, maxIterations: 500, build: makeStripFixture, measure: measureStripSolver)
+    registerRegimes("WindowLayout/TilingWorkspace", profile: .alloc, maxIterations: 500, build: makeTilingFixture, measure: measureTilingTree)
+    registerRegimes("WindowLayout/ZoneSnapping", profile: .alloc, maxIterations: 500, build: makeZoneFixture, measure: measureZoneSnapping)
+    registerRegimes("WindowLayout/StashLedger", profile: .alloc, maxIterations: 500, build: makeStashFixture, measure: measureStashLedger)
+    registerRegimes("WindowLayout/RadialAndSpring", profile: .cpu, maxIterations: 1_000, build: makeDynamicsFixture, measure: measureRadialAndSpringDynamics)
 }

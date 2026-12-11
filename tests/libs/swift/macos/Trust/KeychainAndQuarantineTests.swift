@@ -12,10 +12,8 @@ import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct KeychainAndQuarantineTests {
-    @Test
-    func keychainProtocolAndAccessibilityCasesProduceDistinctSecurityConstants() {
+@Suite struct KeychainAndQuarantineTests {
+    @Test func keychainProtocolAndAccessibilityCasesProduceDistinctSecurityConstants() {
         let protocols = KeychainStore.InternetProtocol.allCases
         let protocolNames = Set(protocols.map { proto in proto.rawValue as String })
         expectNoDifference(protocols.count, 31)
@@ -27,8 +25,7 @@ struct KeychainAndQuarantineTests {
         expectNoDifference(accessibilityNames.count, 5)
     }
 
-    @Test
-    func keychainItemAttributesAndOptionsBuildDataProtectionAndLegacyQueries() throws {
+    @Test func keychainItemAttributesAndOptionsBuildDataProtectionAndLegacyQueries() throws {
         let defaultStore = KeychainStore()
         expectNoDifference(defaultStore, KeychainStore(protection: .dataProtection, accessGroup: nil, synchronizable: false))
 
@@ -65,11 +62,7 @@ struct KeychainAndQuarantineTests {
         expectNoDifference(protectedQuery[kSecReturnData as String] as? Bool, true)
         #expect(protectedQuery[kSecUseAuthenticationContext as String] as? LAContext === context)
 
-        let biometricAttrs = try protected.protectionAttributes(
-            accessibility: .whenUnlockedThisDeviceOnly,
-            accessControlFlags: [.biometryCurrentSet],
-            subject: generic.subject,
-        )
+        let biometricAttrs = try protected.protectionAttributes(accessibility: .whenUnlockedThisDeviceOnly, accessControlFlags: [.biometryCurrentSet], subject: generic.subject)
         let hasAccessControl = biometricAttrs[kSecAttrAccessControl as String] != nil
         let hasAccessible = biometricAttrs[kSecAttrAccessible as String] != nil
         #expect(hasAccessControl)
@@ -84,29 +77,20 @@ struct KeychainAndQuarantineTests {
         #expect(!legacyKeys.contains(kSecUseAuthenticationContext as String))
     }
 
-    @Test
-    func quarantineDecodesKnownAndUnknownKindsAndMatchesExtendedAttributeName() throws {
-        for kind in Quarantine.Kind.allCases {
-            expectNoDifference(Quarantine.Kind(rawValue: kind.rawValue), kind)
-        }
+    @Test func quarantineDecodesKnownAndUnknownKindsAndMatchesExtendedAttributeName() throws {
+        for kind in Quarantine.Kind.allCases { expectNoDifference(Quarantine.Kind(rawValue: kind.rawValue), kind) }
         expectNoDifference(Quarantine.Kind(rawValue: "invalid"), nil)
 
         let empty = Quarantine([:])
         expectNoDifference(empty, Quarantine(type: nil, agentName: nil, timeStamp: nil))
 
         let timestamp = Date(timeIntervalSince1970: 1_700_000_000)
-        let known = Quarantine([
-            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
-            kLSQuarantineAgentNameKey as String: "Safari",
-            kLSQuarantineTimeStampKey as String: timestamp,
-        ])
+        let known = Quarantine([kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String, kLSQuarantineAgentNameKey as String: "Safari", kLSQuarantineTimeStampKey as String: timestamp])
         expectNoDifference(known.type, .known(.webDownload))
         expectNoDifference(known.agentName, "Safari")
         expectNoDifference(known.timeStamp, timestamp)
 
-        let unknown = Quarantine([
-            kLSQuarantineTypeKey as String: "LSQuarantineTypeFuture"
-        ])
+        let unknown = Quarantine([kLSQuarantineTypeKey as String: "LSQuarantineTypeFuture"])
         expectNoDifference(unknown.type, .unknown("LSQuarantineTypeFuture"))
 
         expectNoDifference(Quarantine.extendedAttributeName, "com.apple.quarantine")
@@ -114,14 +98,11 @@ struct KeychainAndQuarantineTests {
         #expect(!Quarantine.isExtendedAttribute("com.apple.FinderInfo"))
     }
 
-    @Test
-    func processResponsibilityResolvesSelfAndThrowsErrnoOnInvalidPID() throws {
+    @Test func processResponsibilityResolvesSelfAndThrowsErrnoOnInvalidPID() throws {
         let responsible = try ProcessResponsibility.responsible(for: getpid())
         #expect(responsible > 0)
 
-        let thrown = #expect(throws: Errno.self) {
-            _ = try ProcessResponsibility.responsible(for: -1)
-        }
+        let thrown = #expect(throws: Errno.self) { _ = try ProcessResponsibility.responsible(for: -1) }
         #expect(thrown != nil)
     }
 }

@@ -9,8 +9,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct ProcessInstanceTests {
+@Suite struct ProcessInstanceTests {
     private static func makeSocket(kind: Int32, state: Int32, port: UInt16) -> socket_fdinfo {
         var info = socket_fdinfo()
         info.psi.soi_kind = kind
@@ -19,20 +18,16 @@ struct ProcessInstanceTests {
         return info
     }
 
-    @Test
-    func parsesListeningTCPPortsSortedAndDeduplicated() {
+    @Test func parsesListeningTCPPortsSortedAndDeduplicated() {
         let sockets: [socket_fdinfo] = [
-            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8443),
-            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_ESTABLISHED, port: 9000),
-            Self.makeSocket(kind: Int32(SOCKINFO_IN), state: TSI_S_LISTEN, port: 53),
-            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8080),
-            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8443),
+            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8443), Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_ESTABLISHED, port: 9000),
+            Self.makeSocket(kind: Int32(SOCKINFO_IN), state: TSI_S_LISTEN, port: 53), Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8080),
+            Self.makeSocket(kind: Int32(SOCKINFO_TCP), state: TSI_S_LISTEN, port: 8443)
         ]
         expectNoDifference(ProcessInstance.parseListeningPorts(from: sockets), [8080, 8443])
     }
 
-    @Test
-    func parsesArgumentsAndEnvironmentFromKernelProcsArgsBuffer() throws {
+    @Test func parsesArgumentsAndEnvironmentFromKernelProcsArgsBuffer() throws {
         var bytes = Data()
         let argc = Int32(2)
         withUnsafeBytes(of: argc) { buffer in unsafe bytes.append(contentsOf: buffer) }
@@ -45,30 +40,17 @@ struct ProcessInstanceTests {
         expectNoDifference(invocation.arguments, ["/usr/bin/env", "-i"])
         let fooKey = try #require(Environment.Key(rawValue: "FOO"))
         let emptyKey = try #require(Environment.Key(rawValue: "EMPTY"))
-        expectNoDifference(
-            invocation.environment,
-            [
-                fooKey: "bar",
-                emptyKey: "",
-            ],
-        )
+        expectNoDifference(invocation.environment, [fooKey: "bar", emptyKey: ""])
     }
 
     @Test(
         arguments: [
-            (SSTOP, PROC_FLAG_TRACED, TH_STATE_RUNNING, .traced),
-            (SRUN, PROC_FLAG_TRACED, TH_STATE_STOPPED, .traced),
-            (SRUN, PROC_FLAG_TRACED, TH_STATE_RUNNING, .running),
-            (SRUN, PROC_FLAG_PA_SUSP, TH_STATE_STOPPED, .throttled),
-            (SSTOP, PROC_FLAG_PA_THROTTLE, TH_STATE_RUNNING, .stopped),
-        ] as [(Int32, Int32, Int32, MainThread.Status)]
-    )
-    func readsTheMainThreadStateWithStopsUnderADebuggerAndStarvationAheadOfTheThreadRunState(
-        status: Int32,
-        flags: Int32,
-        run: Int32,
-        state: MainThread.Status,
-    ) {
+            (SSTOP, PROC_FLAG_TRACED, TH_STATE_RUNNING, .traced), (SRUN, PROC_FLAG_TRACED, TH_STATE_STOPPED, .traced), (SRUN, PROC_FLAG_TRACED, TH_STATE_RUNNING, .running),
+            (SRUN, PROC_FLAG_PA_SUSP, TH_STATE_STOPPED, .throttled), (SSTOP, PROC_FLAG_PA_THROTTLE, TH_STATE_RUNNING, .stopped)
+        ] as [(Int32, Int32, Int32, MainThread.Status)]) func readsTheMainThreadStateWithStopsUnderADebuggerAndStarvationAheadOfTheThreadRunState(
+            status: Int32, flags: Int32, run: Int32, state: MainThread.Status
+        )
+    {
         var process = proc_bsdinfo()
         (process.pbi_status, process.pbi_flags) = (UInt32(status), UInt32(flags))
         var thread = proc_threadinfo()
@@ -77,8 +59,7 @@ struct ProcessInstanceTests {
         expectNoDifference(MainThread(process, thread, at: instant).state, state)
     }
 
-    @Test
-    func computesMainThreadStatusTransitionsFromElapsedTime() {
+    @Test func computesMainThreadStatusTransitionsFromElapsedTime() {
         let t0 = SuspendingClock().systemEpoch
         let t1 = t0.advanced(by: .milliseconds(100))
         var runningProcess = proc_bsdinfo()
@@ -97,38 +78,24 @@ struct ProcessInstanceTests {
         expectNoDifference(MainThread(runningProcess, activeLater, at: t1).status(since: earlier), .running)
     }
 
-    @Test
-    func roundTripsRawValueAndRejectsMalformedStrings() {
+    @Test func roundTripsRawValueAndRejectsMalformedStrings() {
         let valid = ProcessInstance(rawValue: "42@123456")
         expectNoDifference(valid, ProcessInstance(pid: 42, started: 123_456))
         expectNoDifference(valid?.rawValue, "42@123456")
-        for malformed in ["0@123", "42", "abc@123"] {
-            expectNoDifference(ProcessInstance(rawValue: malformed), nil)
-        }
+        for malformed in ["0@123", "42", "abc@123"] { expectNoDifference(ProcessInstance(rawValue: malformed), nil) }
     }
 
-    @Test
-    func queriesTypedKernelInformationForTheCurrentProcess() throws {
+    @Test func queriesTypedKernelInformationForTheCurrentProcess() throws {
         let instance = try ProcessInstance.current()
         let record = try information(of: instance.pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self)
         expectNoDifference(record.pbsi_pid, UInt32(getpid()))
     }
 
     private static let crashReportCases: [(ProcessExit, Bool?)] = [
-        (.exited(.signaled(SIGSEGV), detail: []), true),
-        (.exited(.signaled(SIGABRT), detail: []), true),
-        (.exited(.signaled(SIGXCPU), detail: []), false),
-        (.exited(.signaled(SIGXFSZ), detail: []), false),
-        (.exited(.signaled(SIGKILL), detail: []), false),
-        (.exited(.exited(0), detail: [.codeSigning]), true),
-        (.statusWithheld(detail: []), nil),
-        (.unobserved(.exited(3)), false),
-        (.unobserved(.signaled(SIGSEGV)), true),
-        (.unobserved(.signaled(SIGTERM)), nil),
+        (.exited(.signaled(SIGSEGV), detail: []), true), (.exited(.signaled(SIGABRT), detail: []), true), (.exited(.signaled(SIGXCPU), detail: []), false),
+        (.exited(.signaled(SIGXFSZ), detail: []), false), (.exited(.signaled(SIGKILL), detail: []), false), (.exited(.exited(0), detail: [.codeSigning]), true), (.statusWithheld(detail: []), nil),
+        (.unobserved(.exited(3)), false), (.unobserved(.signaled(SIGSEGV)), true), (.unobserved(.signaled(SIGTERM)), nil)
     ]
 
-    @Test(arguments: crashReportCases)
-    func expectsACrashReportFromACrashingSignalOrACodeSigningKillAlone(exit: ProcessExit, reports: Bool?) {
-        expectNoDifference(exit.producesReport, reports)
-    }
+    @Test(arguments: crashReportCases) func expectsACrashReportFromACrashingSignalOrACodeSigningKillAlone(exit: ProcessExit, reports: Bool?) { expectNoDifference(exit.producesReport, reports) }
 }

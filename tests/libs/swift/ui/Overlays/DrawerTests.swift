@@ -7,8 +7,7 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Test
-func drawerExtentValidatesAndResolvesWithinLimit() {
+@Test func drawerExtentValidatesAndResolvesWithinLimit() {
     let exactPoints = DrawerExtent.points(120).resolve(in: 400) == 120
     let clampedPoints = DrawerExtent.points(500).resolve(in: 400) == 400
     let quarterFraction = DrawerExtent.fraction(0.25).resolve(in: 400) == 100
@@ -25,14 +24,8 @@ func drawerExtentValidatesAndResolvesWithinLimit() {
     #expect(zeroFractionInvalid)
 }
 
-@Test
-func drawerStopsResolvesDetentsRubberBandAndDimmingProgress() {
-    let stops = DrawerStops(
-        [.fraction(0.25), .fraction(0.5), .fraction(0.9)],
-        selection: .fraction(0.5),
-        limit: 424,
-        allowsDismissal: true,
-    )
+@Test func drawerStopsResolvesDetentsRubberBandAndDimmingProgress() {
+    let stops = DrawerStops([.fraction(0.25), .fraction(0.5), .fraction(0.9)], selection: .fraction(0.5), limit: 424, allowsDismissal: true)
     let matchesGrip = stops.gripDepth == 24
     let matchesSelected = stops.selected.extent == 224
     let matchesMinimum = stops.minimum == 124
@@ -53,12 +46,7 @@ func drawerStopsResolvesDetentsRubberBandAndDimmingProgress() {
     #expect(exceedsMaximum)
     #expect(dampedBelowLinear)
 
-    let nonDismissible = DrawerStops(
-        [.fraction(0.25), .fraction(0.5)],
-        selection: .fraction(0.25),
-        limit: 424,
-        allowsDismissal: false,
-    )
+    let nonDismissible = DrawerStops([.fraction(0.25), .fraction(0.5)], selection: .fraction(0.25), limit: 424, allowsDismissal: false)
     let clampedUndershoot = nonDismissible.visibleExtent(outwardOffset: 200, canDismiss: false)
     let staysPositive = clampedUndershoot > 0
     let belowMinimum = clampedUndershoot < nonDismissible.minimum
@@ -66,30 +54,14 @@ func drawerStopsResolvesDetentsRubberBandAndDimmingProgress() {
     #expect(belowMinimum)
 }
 
-@Test
-func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
-    let stops = DrawerStops(
-        [.points(150), .points(300)],
-        selection: .points(300),
-        limit: 500,
-        allowsDismissal: true,
-    )
+@Test func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
+    let stops = DrawerStops([.points(150), .points(300)], selection: .points(300), limit: 500, allowsDismissal: true)
 
-    let snap = stops.resolveDragEnd(
-        outwardOffset: 110,
-        outwardVelocity: 120,
-        canDismiss: true,
-        canResize: true,
-    )
+    let snap = stops.resolveDragEnd(outwardOffset: 110, outwardVelocity: 120, canDismiss: true, canResize: true)
     let snappedToMinimum = snap == .snap(detent: .points(150), velocity: 3)
     #expect(snappedToMinimum)
 
-    let dismissByVelocity = stops.resolveDragEnd(
-        outwardOffset: 140,
-        outwardVelocity: 500,
-        canDismiss: true,
-        canResize: true,
-    )
+    let dismissByVelocity = stops.resolveDragEnd(outwardOffset: 140, outwardVelocity: 500, canDismiss: true, canResize: true)
     if case .dismiss(let departure, let velocity) = dismissByVelocity {
         let matchesDeparture = departure == 184
         let matchesVelocity = velocity == 500.0 / 184.0
@@ -99,12 +71,7 @@ func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
         Issue.record("Expected dismiss resolution under high outward velocity")
     }
 
-    let refusedDismiss = stops.resolveDragEnd(
-        outwardOffset: 260,
-        outwardVelocity: 500,
-        canDismiss: false,
-        canResize: true,
-    )
+    let refusedDismiss = stops.resolveDragEnd(outwardOffset: 260, outwardVelocity: 500, canDismiss: false, canResize: true)
     if case .snap(let detent, let velocity) = refusedDismiss {
         let matchesMinimumDetent = detent == .points(150)
         let movingBack = velocity < 0
@@ -115,8 +82,7 @@ func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
     }
 }
 
-@Test
-func drawerScrollHandoffOnlyBeginsOutwardDragAtBoundary() {
+@Test func drawerScrollHandoffOnlyBeginsOutwardDragAtBoundary() {
     var handoff = DrawerScrollHandoff(isAtScrollBoundary: true)
     #expect(handoff.canBeginDrawerDrag(outwardDelta: 12))
     #expect(!handoff.canBeginDrawerDrag(outwardDelta: -12))
@@ -125,16 +91,12 @@ func drawerScrollHandoffOnlyBeginsOutwardDragAtBoundary() {
     #expect(!handoff.canBeginDrawerDrag(outwardDelta: 12))
 }
 
-@Test
-func drawerScrollHandoffUpdatesBoundaryAcrossEdges() {
+@Test func drawerScrollHandoffUpdatesBoundaryAcrossEdges() {
     var handoff = DrawerScrollHandoff(isAtScrollBoundary: false)
 
     let atTop = ScrollGeometry(
-        contentOffset: CGPoint(x: 0, y: -10),
-        contentSize: CGSize(width: 200, height: 600),
-        contentInsets: EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0),
-        containerSize: CGSize(width: 200, height: 300),
-    )
+        contentOffset: CGPoint(x: 0, y: -10), contentSize: CGSize(width: 200, height: 600), contentInsets: EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0),
+        containerSize: CGSize(width: 200, height: 300))
     handoff.updateScrollGeometry(atTop, edge: .bottom)
     #expect(handoff.isAtScrollBoundary)
 
@@ -143,29 +105,16 @@ func drawerScrollHandoffUpdatesBoundaryAcrossEdges() {
     #expect(topEdgeBlockedWhenNotAtBottom)
 
     let atBottom = ScrollGeometry(
-        contentOffset: CGPoint(x: 0, y: 320),
-        contentSize: CGSize(width: 200, height: 600),
-        contentInsets: EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0),
-        containerSize: CGSize(width: 200, height: 300),
-    )
+        contentOffset: CGPoint(x: 0, y: 320), contentSize: CGSize(width: 200, height: 600), contentInsets: EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0),
+        containerSize: CGSize(width: 200, height: 300))
     handoff.updateScrollGeometry(atBottom, edge: .top)
     #expect(handoff.isAtScrollBoundary)
 
-    let fittingContent = ScrollGeometry(
-        contentOffset: .zero,
-        contentSize: CGSize(width: 100, height: 100),
-        contentInsets: EdgeInsets(),
-        containerSize: CGSize(width: 200, height: 300),
-    )
+    let fittingContent = ScrollGeometry(contentOffset: .zero, contentSize: CGSize(width: 100, height: 100), contentInsets: EdgeInsets(), containerSize: CGSize(width: 200, height: 300))
     handoff.updateScrollGeometry(fittingContent, edge: .leading, layoutDirection: .leftToRight)
     #expect(handoff.isAtScrollBoundary)
 
-    let scrolledAway = ScrollGeometry(
-        contentOffset: CGPoint(x: 50, y: 0),
-        contentSize: CGSize(width: 500, height: 200),
-        contentInsets: EdgeInsets(),
-        containerSize: CGSize(width: 200, height: 200),
-    )
+    let scrolledAway = ScrollGeometry(contentOffset: CGPoint(x: 50, y: 0), contentSize: CGSize(width: 500, height: 200), contentInsets: EdgeInsets(), containerSize: CGSize(width: 200, height: 200))
     handoff.updateScrollGeometry(scrolledAway, edge: .trailing, layoutDirection: .leftToRight)
     let trailingBlocked = !handoff.isAtScrollBoundary
     #expect(trailingBlocked)
@@ -175,74 +124,38 @@ func drawerScrollHandoffUpdatesBoundaryAcrossEdges() {
     #expect(rtlLeadingBlocked)
 }
 
-@Test
-func drawerScrollHandoffTracksWheelSequenceThroughUpdateFinishAndCancel() throws {
+@Test func drawerScrollHandoffTracksWheelSequenceThroughUpdateFinishAndCancel() throws {
     let handoff = DrawerScrollHandoff()
     var sequence = WheelSequence<CGFloat>.idle
 
-    let began = try #require(
-        handoff.evaluateWheel(
-            sample: WheelSample(delta: 20, isPrecise: true, phase: .began, timestamp: 1),
-            sequence: sequence,
-            outwardOffset: 0,
-            sign: 1,
-        )
-    )
+    let began = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 20, isPrecise: true, phase: .began, timestamp: 1), sequence: sequence, outwardOffset: 0, sign: 1))
     sequence = began.sequence
     let beganUpdated = began.step == .update(outwardOffset: 20)
     #expect(beganUpdated)
     #expect(began.consumed)
 
-    let changed = try #require(
-        handoff.evaluateWheel(
-            sample: WheelSample(delta: 35, isPrecise: true, phase: .changed, timestamp: 1.02),
-            sequence: sequence,
-            outwardOffset: 20,
-            sign: 1,
-        )
-    )
+    let changed = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 35, isPrecise: true, phase: .changed, timestamp: 1.02), sequence: sequence, outwardOffset: 20, sign: 1))
     sequence = changed.sequence
     let changedUpdated = changed.step == .update(outwardOffset: 55)
     #expect(changedUpdated)
 
-    let ended = try #require(
-        handoff.evaluateWheel(
-            sample: WheelSample(delta: 0, isPrecise: true, phase: .ended, timestamp: 1.04),
-            sequence: sequence,
-            outwardOffset: 55,
-            sign: 1,
-        )
-    )
+    let ended = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 0, isPrecise: true, phase: .ended, timestamp: 1.04), sequence: sequence, outwardOffset: 55, sign: 1))
     let endedFinished = ended.step == .finish(outwardOffset: 55)
     let resetToIdle = ended.sequence == .idle
     #expect(endedFinished)
     #expect(resetToIdle)
 
-    let cancelledStart = try #require(
-        handoff.evaluateWheel(
-            sample: WheelSample(delta: 15, isPrecise: true, phase: .began, timestamp: 2),
-            sequence: .idle,
-            outwardOffset: 55,
-            sign: 1,
-        )
-    )
+    let cancelledStart = try #require(handoff.evaluateWheel(sample: WheelSample(delta: 15, isPrecise: true, phase: .began, timestamp: 2), sequence: .idle, outwardOffset: 55, sign: 1))
     let restartedFromZero = cancelledStart.step == .update(outwardOffset: 15)
     #expect(restartedFromZero)
 
     let cancelled = try #require(
-        handoff.evaluateWheel(
-            sample: WheelSample(delta: 0, isPrecise: true, phase: .cancelled, timestamp: 2.02),
-            sequence: cancelledStart.sequence,
-            outwardOffset: 15,
-            sign: 1,
-        )
-    )
+        handoff.evaluateWheel(sample: WheelSample(delta: 0, isPrecise: true, phase: .cancelled, timestamp: 2.02), sequence: cancelledStart.sequence, outwardOffset: 15, sign: 1))
     let cancelledStep = cancelled.step == .cancel
     #expect(cancelledStep)
 }
 
-@Test
-func drawerStopsHandlesZeroLimitAndNearestPredicateFiltering() {
+@Test func drawerStopsHandlesZeroLimitAndNearestPredicateFiltering() {
     let empty = DrawerStops([.points(120), .points(240)], selection: .points(120), limit: 0, allowsDismissal: true)
     let zeroLimit = empty.limit == 0
     let zeroGrip = empty.gripDepth == 0
@@ -251,12 +164,7 @@ func drawerStopsHandlesZeroLimitAndNearestPredicateFiltering() {
     #expect(zeroGrip)
     #expect(cannotResize)
 
-    let stops = DrawerStops(
-        [.points(100), .points(200), .points(300)],
-        selection: .points(200),
-        limit: 424,
-        allowsDismissal: true,
-    )
+    let stops = DrawerStops([.points(100), .points(200), .points(300)], selection: .points(200), limit: 424, allowsDismissal: true)
     let nextLarger = stops.nearest(to: stops.selected.extent) { extent in extent > stops.selected.extent }
     let nextSmaller = stops.nearest(to: stops.selected.extent) { extent in extent < stops.selected.extent }
     let nothingBeyondMax = stops.nearest(to: stops.maximum) { extent in extent > stops.maximum }

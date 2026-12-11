@@ -12,36 +12,25 @@ internal import struct os.OSLogType
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct JSONLogHandlerTests {
-    @Test
-    func leavesFilteredErrorsUnevaluatedWhenBothRecordAndUnifiedSinksRefuseThem() {
+@Suite struct JSONLogHandlerTests {
+    @Test func leavesFilteredErrorsUnevaluatedWhenBothRecordAndUnifiedSinksRefuseThem() {
         let metadataReads = Mutex(0)
         let export = InMemoryLogHandler()
         let label = String(reflecting: Self.self)
         let handler = JSONLogHandler(
-            label: label,
-            to: (nil, export, nil),
-            filter: LogFilter(roots: [Self.self], rules: .init(level: .critical)),
-            resource: ["service.name": "tests"],
-            trace: .default,
+            label: label, to: (nil, export, nil), filter: LogFilter(roots: [Self.self], rules: .init(level: .critical)), resource: ["service.name": "tests"], trace: .default,
             metadataProvider: .init {
                 metadataReads.withLock { reads in reads += 1 }
                 return [:]
-            },
-            unifiedLog: { _, _ in .init(isEnabled: { _ in false }, write: { _, _, _, _ in Issue.record("Filtered log was written") }) },
-        )
+            }, unifiedLog: { _, _ in .init(isEnabled: { _ in false }, write: { _, _, _, _ in Issue.record("Filtered log was written") }) })
         handler.log(event: .init(level: .error, message: "discarded", error: CancellationError(), metadata: nil, source: nil, file: #fileID, function: #function, line: #line))
         expectNoDifference(metadataReads.withLock { $0 }, 0)
         #expect(export.entries.isEmpty)
     }
 
-    @Test
-    func writesAnOpenTelemetryRecordAndExportsPrivateFieldsMasked() throws {
+    @Test func writesAnOpenTelemetryRecordAndExportsPrivateFieldsMasked() throws {
         let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-        defer {
-            do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) }
-        }
+        defer { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
         let file = RotatingFile(folder.appending(component: "records.log"))
         let export = InMemoryLogHandler()
         var terminal = InMemoryLogHandler()
@@ -56,7 +45,7 @@ struct JSONLogHandlerTests {
             [
                 "severity_text": .string("INFO"), "severity_number": .integer(9), "body": .string("opened"), "scope": .string(label), "trace_id": .string("4bf92f3577b34da6"),
                 "span_id": .string("00f067aa0ba902b7"), "attributes": .object(["count": .integer(3), "path": .string("/Users/a/b"), "tool": .string("view")]),
-                "resource": .object(["service.name": .string("tests")]),
+                "resource": .object(["service.name": .string("tests")])
             ]
         ]
         expectNoDifference(lines.map { line in line.filter { key, _ in key != "timestamp" } }, expected)
@@ -65,31 +54,20 @@ struct JSONLogHandlerTests {
         expectNoDifference(terminal.entries.count, 0)
     }
 
-    @Test
-    func writesEachLineToTheUnifiedLogUnderItsServiceWithItsPublicFieldsInTheClear() throws {
+    @Test func writesEachLineToTheUnifiedLogUnderItsServiceWithItsPublicFieldsInTheClear() throws {
         let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-        defer {
-            do { if try folder.checkResourceIsReachable() { try FileManager.default.removeItem(at: folder) } } catch CocoaError.fileReadNoSuchFile {} catch { Issue.record(error) }
-        }
+        defer { do { if try folder.checkResourceIsReachable() { try FileManager.default.removeItem(at: folder) } } catch CocoaError.fileReadNoSuchFile {} catch { Issue.record(error) } }
         let service = "\(String(reflecting: Self.self)).\(UUID().uuidString)"
         let label = String(reflecting: Self.self)
         let file = RotatingFile(folder.appending(component: "records.log"))
         let logged = Mutex<[(subsystem: String?, category: String, level: OSLogType, message: String, publicFields: String, privateFields: String)]>([])
         let handler = JSONLogHandler(
-            label: label,
-            to: (file, nil, nil),
-            filter: LogFilter(roots: []),
-            resource: ["service.name": .string(service)],
-            trace: .default,
+            label: label, to: (file, nil, nil), filter: LogFilter(roots: []), resource: ["service.name": .string(service)], trace: .default,
             unifiedLog: { subsystem, category in
                 UnifiedLogSink(
                     isEnabled: { type in type == .default || type == .error || type == .fault },
-                    write: { level, message, publicFields, privateFields in
-                        logged.withLock { entries in entries.append((subsystem, category, level, message, publicFields, privateFields)) }
-                    },
-                )
-            },
-        )
+                    write: { level, message, publicFields, privateFields in logged.withLock { entries in entries.append((subsystem, category, level, message, publicFields, privateFields)) } })
+            })
         let logger = Logging.Logger(label: label) { _ in handler }
         logger.notice("dropped", metadata: ["count": .stringConvertible(3), "path": "/Users/a/b", "tool": "\("view", privacy: .public)"])
         let entries = logged.withLock { entries in entries }
@@ -100,12 +78,9 @@ struct JSONLogHandlerTests {
         expectNoDifference(entries.map(\.privateFields), [" path=/Users/a/b"])
     }
 
-    @Test
-    func recordsErrorCauseChainsCappedAtDepthTwoViaErrorCauseWalker() throws {
+    @Test func recordsErrorCauseChainsCappedAtDepthTwoViaErrorCauseWalker() throws {
         let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-        defer {
-            do { if try folder.checkResourceIsReachable() { try FileManager.default.removeItem(at: folder) } } catch CocoaError.fileReadNoSuchFile {} catch { Issue.record(error) }
-        }
+        defer { do { if try folder.checkResourceIsReachable() { try FileManager.default.removeItem(at: folder) } } catch CocoaError.fileReadNoSuchFile {} catch { Issue.record(error) } }
         let depth3 = NSError(domain: "Depth", code: 3, userInfo: [NSLocalizedDescriptionKey: "depth-three"])
         let depth2 = NSError(domain: "Depth", code: 2, userInfo: [NSLocalizedDescriptionKey: "depth-two", NSUnderlyingErrorKey: depth3])
         let depth1 = NSError(domain: "Depth", code: 1, userInfo: [NSLocalizedDescriptionKey: "depth-one", NSUnderlyingErrorKey: depth2])

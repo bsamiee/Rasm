@@ -35,9 +35,7 @@ public struct HoverIntentState: Equatable, Sendable {
         public let state: HoverIntentState
     }
 
-    private enum Engagement: Equatable, Sendable {
-        case idle, entering, engaged, exiting
-    }
+    private enum Engagement: Equatable, Sendable { case idle, entering, engaged, exiting }
 
     // --- [STATE]
 
@@ -45,56 +43,42 @@ public struct HoverIntentState: Equatable, Sendable {
     public private(set) var isAllowed: Bool
     private var engagement: Engagement = .idle
 
-    public var isEngaged: Bool {
-        engagement == .engaged || engagement == .exiting
-    }
+    public var isEngaged: Bool { engagement == .engaged || engagement == .exiting }
 
     public var pendingTarget: Bool? {
         switch engagement {
-            case .entering: true
-            case .exiting: false
-            case .idle, .engaged: nil
+        case .entering: true
+        case .exiting: false
+        case .idle, .engaged: nil
         }
     }
 
-    public init(isAllowed: Bool = true) {
-        self.isAllowed = isAllowed
-    }
+    public init(isAllowed: Bool = true) { self.isAllowed = isAllowed }
 
     // --- [TRANSITIONS]
 
     public func next(on event: Event, dwell: HoverDwell) -> Step {
         var next = self
         switch event {
-            case .pointerChanged(let inside):
-                next.isInside = inside
-            case .eligibilityChanged(let allowed):
-                next.isAllowed = allowed
-            case .dwellCompleted(let target):
-                guard pendingTarget == target else {
-                    return Step(engagementChanged: nil, scheduleDelay: nil, state: self)
-                }
-            case .disappeared:
-                next.isInside = false
+        case .pointerChanged(let inside): next.isInside = inside
+        case .eligibilityChanged(let allowed): next.isAllowed = allowed
+        case .dwellCompleted(let target): guard pendingTarget == target else { return Step(engagementChanged: nil, scheduleDelay: nil, state: self) }
+        case .disappeared: next.isInside = false
         }
 
         let desired = next.isAllowed && next.isInside
         let delay = desired ? dwell.enterDelay : dwell.exitDelay
         next.engagement =
             switch (next.isAllowed, event, desired, isEngaged, delay > .zero) {
-                case (false, _, _, _, _), (_, .disappeared, _, _, _): .idle
-                case (_, .dwellCompleted, true, _, _): .engaged
-                case (_, .dwellCompleted, false, _, _): .idle
-                case (_, _, true, true, _), (_, _, true, false, false): .engaged
-                case (_, _, false, false, _), (_, _, false, true, false): .idle
-                case (_, _, true, false, true): .entering
-                case (_, _, false, true, true): .exiting
+            case (false, _, _, _, _), (_, .disappeared, _, _, _): .idle
+            case (_, .dwellCompleted, true, _, _): .engaged
+            case (_, .dwellCompleted, false, _, _): .idle
+            case (_, _, true, true, _), (_, _, true, false, false): .engaged
+            case (_, _, false, false, _), (_, _, false, true, false): .idle
+            case (_, _, true, false, true): .entering
+            case (_, _, false, true, true): .exiting
             }
-        return Step(
-            engagementChanged: next.isEngaged != isEngaged ? next.isEngaged : nil,
-            scheduleDelay: next.pendingTarget.map { $0 ? dwell.enterDelay : dwell.exitDelay },
-            state: next,
-        )
+        return Step(engagementChanged: next.isEngaged != isEngaged ? next.isEngaged : nil, scheduleDelay: next.pendingTarget.map { $0 ? dwell.enterDelay : dwell.exitDelay }, state: next)
     }
 }
 
@@ -104,9 +88,7 @@ public struct RestFilter: Equatable, Sendable {
 
     public var isSuppressed: Bool { origin != nil }
 
-    public init(threshold: CGFloat = 2) {
-        self.threshold = threshold.isFinite ? max(0, threshold) : 2
-    }
+    public init(threshold: CGFloat = 2) { self.threshold = threshold.isFinite ? max(0, threshold) : 2 }
 
     public func evaluating(_ point: CGPoint) -> (accepted: Bool, next: Self) {
         guard point.isFinite else { return (false, self) }
@@ -128,13 +110,9 @@ public struct RestFilter: Equatable, Sendable {
         return accepted
     }
 
-    public mutating func reset() {
-        origin = nil
-    }
+    public mutating func reset() { origin = nil }
 
-    fileprivate mutating func updateThreshold(_ value: CGFloat) {
-        threshold = Self(threshold: value).threshold
-    }
+    fileprivate mutating func updateThreshold(_ value: CGFloat) { threshold = Self(threshold: value).threshold }
 }
 
 public struct TrackingHoverSample: Equatable, Sendable {
@@ -154,23 +132,22 @@ public struct TrackingHoverSample: Equatable, Sendable {
 
     public var location: CGPoint? {
         switch phase {
-            case .entered(let point), .moved(let point): point
-            case .exited: nil
+        case .entered(let point), .moved(let point): point
+        case .exited: nil
         }
     }
 
     public var isInside: Bool {
         switch phase {
-            case .entered, .moved: true
-            case .exited: false
+        case .entered, .moved: true
+        case .exited: false
         }
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public final class TrackingHoverView: NSView {
+@MainActor public final class TrackingHoverView: NSView {
     // --- [STATE]
 
     public var isTrackingEnabled = true {
@@ -194,23 +171,16 @@ public final class TrackingHoverView: NSView {
 
     private var activeArea: NSTrackingArea?
 
-    public init(
-        frame: NSRect = .zero,
-        options: NSTrackingArea.Options = [.activeAlways, .inVisibleRect],
-        onHover: (@MainActor (TrackingHoverSample) -> Void)? = nil,
-    ) {
+    public init(frame: NSRect = .zero, options: NSTrackingArea.Options = [.activeAlways, .inVisibleRect], onHover: (@MainActor (TrackingHoverSample) -> Void)? = nil) {
         self.options = options.hoverTracking
         self.onHover = onHover
         super.init(frame: frame)
         setAccessibilityElement(false)
     }
 
-    @available(*, unavailable)
-    public required init?(coder _: NSCoder) { nil }
+    @available(*, unavailable) public required init?(coder _: NSCoder) { nil }
 
-    isolated deinit {
-        if let activeArea { removeTrackingArea(activeArea) }
-    }
+    isolated deinit { if let activeArea { removeTrackingArea(activeArea) } }
 
     // --- [GEOMETRY]
 
@@ -266,9 +236,7 @@ public final class TrackingHoverView: NSView {
 
     // --- [EVENTS]
 
-    public override func mouseEntered(with event: NSEvent) {
-        mouseMoved(with: event)
-    }
+    public override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
 
     public override func mouseMoved(with event: NSEvent) {
         guard isTrackingEnabled else { return }
@@ -278,9 +246,7 @@ public final class TrackingHoverView: NSView {
         onHover?(TrackingHoverSample(phase: phase, modifiers: EventModifiers(appKitFlags: event.modifierFlags)))
     }
 
-    public override func mouseExited(with event: NSEvent) {
-        emitExitIfNeeded(modifiers: EventModifiers(appKitFlags: event.modifierFlags))
-    }
+    public override func mouseExited(with event: NSEvent) { emitExitIfNeeded(modifiers: EventModifiers(appKitFlags: event.modifierFlags)) }
 
     public func resetTracking() {
         emitExitIfNeeded()
@@ -304,58 +270,25 @@ extension NSTrackingArea.Options {
     }
 }
 
-extension EnvironmentValues {
-    @Entry public var suppressesPointerHover = false
-}
+extension EnvironmentValues { @Entry public var suppressesPointerHover = false }
 
 extension View {
     public func onHoverIntent(
-        dwell: HoverDwell = .immediate,
-        coordinateSpace: some CoordinateSpaceProtocol = .local,
-        onSample: (@MainActor (PointerSample) -> Void)? = nil,
-        _ action: @escaping @MainActor (Bool) -> Void,
-    ) -> some View {
-        modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: dwell, engagementChanged: action, perform: onSample))
-    }
+        dwell: HoverDwell = .immediate, coordinateSpace: some CoordinateSpaceProtocol = .local, onSample: (@MainActor (PointerSample) -> Void)? = nil, _ action: @escaping @MainActor (Bool) -> Void
+    ) -> some View { modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: dwell, engagementChanged: action, perform: onSample)) }
 
     public func onPointerSample(
-        coordinateSpace: some CoordinateSpaceProtocol = .local,
-        channel: SurfaceInteractionChannel? = nil,
-        perform: @escaping @MainActor (PointerSample) -> Void = { _ in },
-    ) -> some View {
-        modifier(
-            PointerHoverModifier(
-                coordinateSpace: coordinateSpace,
-                dwell: .immediate,
-                explicitChannel: channel,
-                perform: perform,
-            )
-        )
-    }
+        coordinateSpace: some CoordinateSpaceProtocol = .local, channel: SurfaceInteractionChannel? = nil, perform: @escaping @MainActor (PointerSample) -> Void = { _ in }
+    ) -> some View { modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: .immediate, explicitChannel: channel, perform: perform)) }
 
-    public func suppressesPointerHover(_ suppressed: Bool = true) -> some View {
-        environment(\.suppressesPointerHover, suppressed)
-    }
+    public func suppressesPointerHover(_ suppressed: Bool = true) -> some View { environment(\.suppressesPointerHover, suppressed) }
 
     public func onRestFilteredHover(
-        threshold: CGFloat = 2,
-        coordinateSpace: some CoordinateSpaceProtocol = .local,
-        suppress: Bool = false,
-        perform: @escaping @MainActor (HoverPhase) -> Void,
-    ) -> some View {
-        modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: .immediate, rest: (threshold, suppress, perform)))
-    }
+        threshold: CGFloat = 2, coordinateSpace: some CoordinateSpaceProtocol = .local, suppress: Bool = false, perform: @escaping @MainActor (HoverPhase) -> Void
+    ) -> some View { modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: .immediate, rest: (threshold, suppress, perform))) }
 
-    public func onTrackingHover(
-        isEnabled: Bool = true,
-        options: NSTrackingArea.Options = [.activeAlways, .inVisibleRect],
-        perform: @escaping @MainActor (TrackingHoverSample) -> Void,
-    ) -> some View {
-        overlay {
-            TrackingHoverRepresentable(isEnabled: isEnabled, options: options, perform: perform)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+    public func onTrackingHover(isEnabled: Bool = true, options: NSTrackingArea.Options = [.activeAlways, .inVisibleRect], perform: @escaping @MainActor (TrackingHoverSample) -> Void) -> some View {
+        overlay { TrackingHoverRepresentable(isEnabled: isEnabled, options: options, perform: perform).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }
 
@@ -368,8 +301,7 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
         let delay: Duration
     }
 
-    @MainActor
-    private final class Tracker {
+    @MainActor private final class Tracker {
         var machine = HoverIntentState()
         var generation: UInt64 = 0
         var velocityFilter = PointerVelocityFilter()
@@ -380,20 +312,11 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
         var isRestActive = false
         private weak var activeChannel: SurfaceInteractionChannel?
 
-        func sample(
-            _ location: CGPoint,
-            channel: SurfaceInteractionChannel?,
-            perform: @MainActor (PointerSample) -> Void,
-        ) {
+        func sample(_ location: CGPoint, channel: SurfaceInteractionChannel?, perform: @MainActor (PointerSample) -> Void) {
             if let activeChannel, activeChannel !== channel { activeChannel.reset() }
             activeChannel = channel
             let sample = PointerSample(
-                location: location,
-                velocity: velocityFilter.velocity,
-                modifiers: modifiers,
-                pressedButtons: MouseButton.Mask(appKitPressedButtons: NSEvent.pressedMouseButtons),
-                isInside: true,
-            )
+                location: location, velocity: velocityFilter.velocity, modifiers: modifiers, pressedButtons: MouseButton.Mask(appKitPressedButtons: NSEvent.pressedMouseButtons), isInside: true)
             channel?.update(sample.surfaceInteraction(in: boundsSize))
             perform(sample)
         }
@@ -436,20 +359,14 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
     @State private var tracker = Tracker()
     @State private var pending: PendingSchedule?
 
-    private var channel: SurfaceInteractionChannel? {
-        engagementChanged == nil ? explicitChannel ?? environmentChannel : nil
-    }
+    private var channel: SurfaceInteractionChannel? { engagementChanged == nil ? explicitChannel ?? environmentChannel : nil }
     private var allowed: Bool { isEnabled && !suppressed }
 
     private func apply(_ event: HoverIntentState.Event) {
         guard let engagementChanged else { return }
         let step = tracker.machine.next(on: event, dwell: dwell)
         tracker.machine = step.state
-        pending = step.scheduleDelay.flatMap { delay in
-            step.state.pendingTarget.map { target in
-                PendingSchedule(generation: tracker.generation, target: target, delay: delay)
-            }
-        }
+        pending = step.scheduleDelay.flatMap { delay in step.state.pendingTarget.map { target in PendingSchedule(generation: tracker.generation, target: target, delay: delay) } }
         tracker.generation &+= 1
         if let engaged = step.engagementChanged { engagementChanged(engaged) }
     }
@@ -463,80 +380,54 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
     }
 
     private func receive(_ phase: HoverPhase) {
-        if tracker.machine.isAllowed != allowed {
-            apply(.eligibilityChanged(allowed: allowed))
-        }
+        if tracker.machine.isAllowed != allowed { apply(.eligibilityChanged(allowed: allowed)) }
         let inside =
             switch phase {
-                case .active: true
-                case .ended: false
+            case .active: true
+            case .ended: false
             }
         switch (isEnabled, phase) {
-            case (true, .active(let location)):
-                tracker.lastLocation = location
-                if let rest {
-                    tracker.filter(location, suppress: rest.suppress, perform: rest.perform)
-                }
-                if let perform {
-                    _ = tracker.velocityFilter.sample(location: location, timestamp: ProcessInfo.processInfo.systemUptime)
-                    tracker.sample(location, channel: channel, perform: perform)
-                }
-            case (false, _), (_, .ended):
-                endHover()
+        case (true, .active(let location)):
+            tracker.lastLocation = location
+            if let rest { tracker.filter(location, suppress: rest.suppress, perform: rest.perform) }
+            if let perform {
+                _ = tracker.velocityFilter.sample(location: location, timestamp: ProcessInfo.processInfo.systemUptime)
+                tracker.sample(location, channel: channel, perform: perform)
+            }
+        case (false, _), (_, .ended): endHover()
         }
-        if tracker.machine.isInside != inside {
-            apply(.pointerChanged(inside: inside))
-        }
+        if tracker.machine.isInside != inside { apply(.pointerChanged(inside: inside)) }
     }
 
     func body(content: Content) -> some View {
-        let tracking =
-            content
-            .onContinuousHover(coordinateSpace: coordinateSpace) { receive($0) }
-            .onChange(of: allowed, initial: true) { _, allowed in
-                apply(.eligibilityChanged(allowed: allowed))
-            }
-            .onChange(of: dwell) { _, _ in
-                apply(.eligibilityChanged(allowed: allowed))
-            }
-            .task(id: pending) {
+        let tracking = content.onContinuousHover(coordinateSpace: coordinateSpace) { receive($0) }.onChange(of: allowed, initial: true) { _, allowed in apply(.eligibilityChanged(allowed: allowed)) }
+            .onChange(of: dwell) { _, _ in apply(.eligibilityChanged(allowed: allowed)) }.task(id: pending) {
                 guard let current = pending else { return }
                 do { try await ContinuousClock.continuous.sleep(for: current.delay) } catch { return }
                 guard pending == current else { return }
                 apply(.dwellCompleted(target: current.target))
-            }
-            .onChange(of: isEnabled) { _, enabled in
-                if !enabled { endHover() }
-            }
-            .onChange(of: rest?.threshold, initial: true) { _, threshold in
+            }.onChange(of: isEnabled) { _, enabled in if !enabled { endHover() } }.onChange(of: rest?.threshold, initial: true) { _, threshold in
                 if let threshold { tracker.restFilter.updateThreshold(threshold) }
-            }
-            .onChange(of: rest?.suppress) { _, suppressed in
+            }.onChange(of: rest?.suppress) { _, suppressed in
                 guard suppressed == true, let rest else { return }
                 if let location = tracker.lastLocation { tracker.restFilter.suppress(at: location) }
                 tracker.endRest(perform: rest.perform)
-            }
-            .onDisappear {
+            }.onDisappear {
                 apply(.disappeared)
                 endHover()
             }
 
         switch perform {
-            case let perform?:
-                tracking
-                    .onGeometryChange(for: CGSize.self) { proxy in
-                        proxy.size.finiteOrZero
-                    } action: { size in
-                        tracker.boundsSize = size
-                    }
-                    .onModifierKeysChanged(mask: .all, initial: true) { _, updated in
-                        tracker.modifiers = updated
-                        if isEnabled, let location = tracker.lastLocation {
-                            tracker.sample(location, channel: channel, perform: perform)
-                        }
-                    }
-            case nil:
-                tracking
+        case let perform?:
+            tracking.onGeometryChange(for: CGSize.self) { proxy in
+                proxy.size.finiteOrZero
+            } action: { size in
+                tracker.boundsSize = size
+            }.onModifierKeysChanged(mask: .all, initial: true) { _, updated in
+                tracker.modifiers = updated
+                if isEnabled, let location = tracker.lastLocation { tracker.sample(location, channel: channel, perform: perform) }
+            }
+        case nil: tracking
         }
     }
 }
@@ -558,7 +449,5 @@ private struct TrackingHoverRepresentable: NSViewRepresentable {
         view.isTrackingEnabled = isEnabled && context.environment.isEnabled
     }
 
-    static func dismantleNSView(_ view: TrackingHoverView, coordinator _: Void) {
-        view.resetTracking()
-    }
+    static func dismantleNSView(_ view: TrackingHoverView, coordinator _: Void) { view.resetTracking() }
 }

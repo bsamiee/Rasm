@@ -15,19 +15,10 @@ public struct WheelPhase: OptionSet, Hashable, Sendable {
 
     public let rawValue: UInt8
 
-    public init(rawValue: UInt8) {
-        self.rawValue = rawValue
-    }
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
 
     public init(appKitPhase phase: NSEvent.Phase) {
-        let flags: [(NSEvent.Phase, Self)] = [
-            (.began, .began),
-            (.stationary, .stationary),
-            (.changed, .changed),
-            (.ended, .ended),
-            (.cancelled, .cancelled),
-            (.mayBegin, .mayBegin),
-        ]
+        let flags: [(NSEvent.Phase, Self)] = [(.began, .began), (.stationary, .stationary), (.changed, .changed), (.ended, .ended), (.cancelled, .cancelled), (.mayBegin, .mayBegin)]
         self = Self(flags.compactMap { appKit, wheel in phase.contains(appKit) ? wheel : nil })
     }
 }
@@ -46,14 +37,7 @@ public struct WheelSample: Equatable, Sendable {
     public let isMomentum: Bool
     public let timestamp: TimeInterval
 
-    public init(
-        delta: CGFloat,
-        isPrecise: Bool,
-        isOnAxis: Bool = true,
-        phase: WheelPhase = [],
-        isMomentum: Bool = false,
-        timestamp: TimeInterval = 0,
-    ) {
+    public init(delta: CGFloat, isPrecise: Bool, isOnAxis: Bool = true, phase: WheelPhase = [], isMomentum: Bool = false, timestamp: TimeInterval = 0) {
         self.delta = delta
         self.isPrecise = isPrecise
         self.isOnAxis = isOnAxis
@@ -64,30 +48,16 @@ public struct WheelSample: Equatable, Sendable {
 
     public init?(_ event: NSEvent, axis: Axis) {
         guard event.type == .scrollWheel else { return nil }
-        let (along, across) =
-            axis == .horizontal
-            ? (event.scrollingDeltaX, event.scrollingDeltaY)
-            : (event.scrollingDeltaY, event.scrollingDeltaX)
+        let (along, across) = axis == .horizontal ? (event.scrollingDeltaX, event.scrollingDeltaY) : (event.scrollingDeltaY, event.scrollingDeltaX)
         let momentum = WheelPhase(appKitPhase: event.momentumPhase)
         let phase = momentum.isEmpty ? WheelPhase(appKitPhase: event.phase) : momentum
         guard along.isFinite, across.isFinite, phase.isDisjoint(with: .mayBegin) else { return nil }
-        self.init(
-            delta: along,
-            isPrecise: event.hasPreciseScrollingDeltas,
-            isOnAxis: abs(along) >= abs(across),
-            phase: phase,
-            isMomentum: !momentum.isEmpty,
-            timestamp: event.timestamp,
-        )
+        self.init(delta: along, isPrecise: event.hasPreciseScrollingDeltas, isOnAxis: abs(along) >= abs(across), phase: phase, isMomentum: !momentum.isEmpty, timestamp: event.timestamp)
     }
 
-    public var startsSequence: Bool {
-        phase.isEmpty || (!isMomentum && begins)
-    }
+    public var startsSequence: Bool { phase.isEmpty || (!isMomentum && begins) }
 
-    var begins: Bool {
-        phase.contains(.began) && phase.isDisjoint(with: [.ended, .cancelled])
-    }
+    var begins: Bool { phase.contains(.began) && phase.isDisjoint(with: [.ended, .cancelled]) }
 }
 
 public enum WheelSequence<Position: Equatable> {
@@ -102,39 +72,32 @@ public enum WheelSequence<Position: Equatable> {
 
     public var pendingSnap: Self? {
         switch self {
-            case .handoff: self
-            case .idle, .direct, .momentum: nil
+        case .handoff: self
+        case .idle, .direct, .momentum: nil
         }
     }
 
     public var pendingPosition: Position? {
         switch self {
-            case .direct(let position, _), .handoff(let position, _), .momentum(let position): position
-            case .idle: nil
+        case .direct(let position, _), .handoff(let position, _), .momentum(let position): position
+        case .idle: nil
         }
     }
 
     public var withoutPosition: Self {
         switch self {
-            case .idle: .idle
-            case .direct(_, let timestamp): .direct(position: nil, timestamp: timestamp)
-            case .handoff(_, let timestamp): .handoff(position: nil, timestamp: timestamp)
-            case .momentum: .momentum(position: nil)
+        case .idle: .idle
+        case .direct(_, let timestamp): .direct(position: nil, timestamp: timestamp)
+        case .handoff(_, let timestamp): .handoff(position: nil, timestamp: timestamp)
+        case .momentum: .momentum(position: nil)
         }
     }
 
     // --- [TRANSITIONS]
 
-    public func rejectingWrite(for sample: WheelSample, committed: Bool) -> Self {
-        sample.startsSequence && !committed ? .idle : withoutPosition
-    }
+    public func rejectingWrite(for sample: WheelSample, committed: Bool) -> Self { sample.startsSequence && !committed ? .idle : withoutPosition }
 
-    public func receiving(
-        _ sample: WheelSample,
-        position: Position,
-        advance: (Position) -> Position?,
-        finalize: (Position) -> Position,
-    ) -> (sequence: Self, position: Position, consumed: Bool)? {
+    public func receiving(_ sample: WheelSample, position: Position, advance: (Position) -> Position?, finalize: (Position) -> Position) -> (sequence: Self, position: Position, consumed: Bool)? {
         let phase = sample.phase
         guard phase.isDisjoint(with: .mayBegin) else { return nil }
         let canStart = sample.isOnAxis && sample.delta != 0
@@ -147,37 +110,30 @@ public enum WheelSequence<Position: Equatable> {
         let cancelled = phase.contains(.cancelled)
         let ended = phase.contains(.ended)
         if sample.startsSequence {
-            guard canStart, let next = advance(position) else {
-                return (.idle, pendingPosition == position ? finalize(position) : position, false)
-            }
+            guard canStart, let next = advance(position) else { return (.idle, pendingPosition == position ? finalize(position) : position, false) }
             return (.direct(position: next, timestamp: sample.timestamp), next, true)
         }
 
         let expected: Position?
         switch (sample.isMomentum, self) {
-            case (false, .direct(let previousPosition, _)):
-                expected = previousPosition
-            case (true, .momentum) where sample.begins:
-                return (.idle, pendingPosition == position ? finalize(position) : position, false)
-            case (true, .momentum(let previousPosition)):
-                expected = previousPosition
-            case (true, .handoff(let previousPosition, let timestamp)),
-                (true, .direct(let previousPosition, let timestamp)):
-                let elapsed = sample.timestamp - timestamp
-                guard sample.begins || cancelled, elapsed >= 0, elapsed <= momentumHandoffDelay else { return nil }
-                expected = previousPosition
-            default:
-                return nil
+        case (false, .direct(let previousPosition, _)): expected = previousPosition
+        case (true, .momentum) where sample.begins: return (.idle, pendingPosition == position ? finalize(position) : position, false)
+        case (true, .momentum(let previousPosition)): expected = previousPosition
+        case (true, .handoff(let previousPosition, let timestamp)), (true, .direct(let previousPosition, let timestamp)):
+            let elapsed = sample.timestamp - timestamp
+            guard sample.begins || cancelled, elapsed >= 0, elapsed <= momentumHandoffDelay else { return nil }
+            expected = previousPosition
+        default: return nil
         }
         let ownsPosition = expected == position
         if cancelled { return (.idle, ownsPosition ? finalize(position) : position, true) }
         let next = ownsPosition && sample.delta != 0 ? advance(position) ?? position : position
         let continued = ownsPosition ? next : nil
         return switch (sample.isMomentum, ended) {
-            case (false, false): (.direct(position: continued, timestamp: sample.timestamp), next, true)
-            case (false, true): (.handoff(position: continued, timestamp: sample.timestamp), next, true)
-            case (true, false): (.momentum(position: continued), next, true)
-            case (true, true): (.idle, ownsPosition ? finalize(next) : position, true)
+        case (false, false): (.direct(position: continued, timestamp: sample.timestamp), next, true)
+        case (false, true): (.handoff(position: continued, timestamp: sample.timestamp), next, true)
+        case (true, false): (.momentum(position: continued), next, true)
+        case (true, true): (.idle, ownsPosition ? finalize(next) : position, true)
         }
     }
 }
@@ -187,17 +143,12 @@ extension WheelSequence: Sendable where Position: Sendable {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-public final class WheelReceiver: NSView {
-    public var onScroll: (@MainActor (NSEvent) -> Bool)? {
-        didSet { reconcileMonitor() }
-    }
+@MainActor public final class WheelReceiver: NSView {
+    public var onScroll: (@MainActor (NSEvent) -> Bool)? { didSet { reconcileMonitor() } }
 
     private var monitor: Any?
 
-    isolated deinit {
-        removeMonitor()
-    }
+    isolated deinit { removeMonitor() }
 
     public override func hitTest(_: NSPoint) -> NSView? { nil }
 
@@ -218,31 +169,19 @@ public final class WheelReceiver: NSView {
         }
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, let window = unsafe window,
-                event.window === window, !isHiddenOrHasHiddenAncestor,
-                bounds.intersection(visibleRect).contains(convert(event.locationInWindow, from: nil))
+            guard let self, let window = unsafe window, event.window === window, !isHiddenOrHasHiddenAncestor, bounds.intersection(visibleRect).contains(convert(event.locationInWindow, from: nil))
             else { return event }
             return onScroll?(event) == true ? nil : event
         }
     }
 
-    private func removeMonitor() {
-        if let monitor = monitor.take() {
-            NSEvent.removeMonitor(monitor)
-        }
-    }
+    private func removeMonitor() { if let monitor = monitor.take() { NSEvent.removeMonitor(monitor) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
-    public func onWheelScroll(_ onScroll: @escaping @MainActor (NSEvent) -> Bool) -> some View {
-        background {
-            WheelInput(onScroll: onScroll)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
+    public func onWheelScroll(_ onScroll: @escaping @MainActor (NSEvent) -> Bool) -> some View { background { WheelInput(onScroll: onScroll).allowsHitTesting(false).accessibilityHidden(true) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -250,19 +189,11 @@ extension View {
 public struct WheelInput: NSViewRepresentable {
     public let onScroll: @MainActor (NSEvent) -> Bool
 
-    public init(onScroll: @escaping @MainActor (NSEvent) -> Bool) {
-        self.onScroll = onScroll
-    }
+    public init(onScroll: @escaping @MainActor (NSEvent) -> Bool) { self.onScroll = onScroll }
 
-    public func makeNSView(context _: Context) -> WheelReceiver {
-        WheelReceiver()
-    }
+    public func makeNSView(context _: Context) -> WheelReceiver { WheelReceiver() }
 
-    public func updateNSView(_ view: WheelReceiver, context _: Context) {
-        view.onScroll = onScroll
-    }
+    public func updateNSView(_ view: WheelReceiver, context _: Context) { view.onScroll = onScroll }
 
-    public static func dismantleNSView(_ view: WheelReceiver, coordinator _: Void) {
-        view.onScroll = nil
-    }
+    public static func dismantleNSView(_ view: WheelReceiver, coordinator _: Void) { view.onScroll = nil }
 }

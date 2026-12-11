@@ -31,17 +31,8 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
     // --- [INITIALIZATION]
 
     public init(
-        outerRadius: Double = 110,
-        innerRadius: Double = 34,
-        deadzoneRadius: Double = 18,
-        cardinalBiasDegrees: Double = 6,
-        swipeStepThreshold: Double = 40,
-        magnifyStepThreshold: Double = 0.15,
-        antiSpinCutoffDegrees: Double = 179,
-        ringStepWidth: Double = 44,
-        commitRadius: Double? = nil,
-        cancelRadius: Double? = nil,
-        originCrossingDegrees: Double? = nil,
+        outerRadius: Double = 110, innerRadius: Double = 34, deadzoneRadius: Double = 18, cardinalBiasDegrees: Double = 6, swipeStepThreshold: Double = 40, magnifyStepThreshold: Double = 0.15,
+        antiSpinCutoffDegrees: Double = 179, ringStepWidth: Double = 44, commitRadius: Double? = nil, cancelRadius: Double? = nil, originCrossingDegrees: Double? = nil
     ) {
         self.outerRadius = max(1, outerRadius)
         self.innerRadius = max(0, innerRadius)
@@ -67,9 +58,7 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
     }
 }
 
-@TaggedEncodable
-@TaggedDecodable
-public enum RadialOutcome: Hashable, Sendable {
+@TaggedEncodable @TaggedDecodable public enum RadialOutcome: Hashable, Sendable {
     case center
     case slot(index: Int, ring: Int)
     case resumeCurrent
@@ -93,23 +82,13 @@ public struct RadialState: Hashable, Codable, Sendable {
     // --- [QUERIES]
 
     public var accumulatedDelta: CGVector { displacement ?? .zero }
-    public var virtualPointer: CGPoint {
-        CGPoint(x: origin.x + accumulatedDelta.dx, y: origin.y + accumulatedDelta.dy)
-    }
+    public var virtualPointer: CGPoint { CGPoint(x: origin.x + accumulatedDelta.dx, y: origin.y + accumulatedDelta.dy) }
 
     // --- [INITIALIZATION]
 
     public init(
-        origin: CGPoint,
-        slotCount: Int = 8,
-        lastAngleDegrees: Double? = nil,
-        unwrappedAngleDegrees: Double = 0,
-        currentSlot: Int? = nil,
-        ringIndex: Int = 0,
-        maxVisitedRing: Int = 0,
-        cancelled: Bool = false,
-        pointer: CGPoint? = nil,
-        accumulatedDelta: CGVector? = nil,
+        origin: CGPoint, slotCount: Int = 8, lastAngleDegrees: Double? = nil, unwrappedAngleDegrees: Double = 0, currentSlot: Int? = nil, ringIndex: Int = 0, maxVisitedRing: Int = 0,
+        cancelled: Bool = false, pointer: CGPoint? = nil, accumulatedDelta: CGVector? = nil
     ) {
         self.origin = origin
         self.slotCount = max(1, slotCount)
@@ -154,9 +133,9 @@ public enum RadialGeometry: Sendable {
     public static func shortestAngleDelta(from previous: Double, to current: Double) -> Double {
         let difference = (current - previous).truncatingRemainder(dividingBy: 360)
         return switch difference {
-            case let value where value > 180: value - 360
-            case let value where value <= -180: value + 360
-            default: difference
+        case let value where value > 180: value - 360
+        case let value where value <= -180: value + 360
+        default: difference
         }
     }
 
@@ -169,22 +148,13 @@ public enum RadialGeometry: Sendable {
         let distFromCardinal = abs(normalized - nearestCardinal)
         let shifted = (normalized + sector / 2).truncatingRemainder(dividingBy: 360)
         return cardinalBiasDegrees > 0 && count.isMultiple(of: 4) && distFromCardinal <= sector / 2 + bias
-            ? (Int(round(normalized / 90.0)) * (count / 4)) % count
-            : Int(floor(shifted / sector)) % count
+            ? (Int(round(normalized / 90.0)) * (count / 4)) % count : Int(floor(shifted / sector)) % count
     }
 
-    public static func step(
-        _ state: RadialState,
-        pointer: CGPoint,
-        movement: CGVector? = nil,
-        metrics: RadialMetrics = .standard,
-    ) -> (state: RadialState, outcome: RadialOutcome) {
+    public static func step(_ state: RadialState, pointer: CGPoint, movement: CGVector? = nil, metrics: RadialMetrics = .standard) -> (state: RadialState, outcome: RadialOutcome) {
         let previousPointer = state.physicalPointer ?? state.origin
         let deltaPointer = movement ?? CGVector(dx: pointer.x - previousPointer.x, dy: pointer.y - previousPointer.y)
-        let displacement = CGVector(
-            dx: state.accumulatedDelta.dx + deltaPointer.dx,
-            dy: state.accumulatedDelta.dy + deltaPointer.dy,
-        )
+        let displacement = CGVector(dx: state.accumulatedDelta.dx + deltaPointer.dx, dy: state.accumulatedDelta.dy + deltaPointer.dy)
         let virtualPointer = CGPoint(x: state.origin.x + displacement.dx, y: state.origin.y + displacement.dy)
         let distance = Double(hypot(displacement.dx, displacement.dy))
         let angle = clockwiseDegrees(from: state.origin, to: virtualPointer)
@@ -197,70 +167,38 @@ public enum RadialGeometry: Sendable {
 
         let outcome: RadialOutcome =
             switch (distance, state.currentSlot, state.cancelled) {
-                case (..<metrics.cancelRadius, _, true), (..<metrics.cancelRadius, _?, false):
-                    .cancelled
-                case (..<metrics.commitRadius, _, true):
-                    .cancelled
-                case (..<metrics.commitRadius, nil, false):
-                    .center
-                case (..<metrics.commitRadius, _?, false):
-                    .resumeCurrent
-                case (_, _?, false) where ring < state.maxVisitedRing && !originCrossed:
-                    .resumeCurrent
-                case (_, _, _):
-                    .slot(index: slot, ring: ring)
+            case (..<metrics.cancelRadius, _, true), (..<metrics.cancelRadius, _?, false): .cancelled
+            case (..<metrics.commitRadius, _, true): .cancelled
+            case (..<metrics.commitRadius, nil, false): .center
+            case (..<metrics.commitRadius, _?, false): .resumeCurrent
+            case (_, _?, false) where ring < state.maxVisitedRing && !originCrossed: .resumeCurrent
+            case (_, _, _): .slot(index: slot, ring: ring)
             }
         let selection: (slot: Int?, ring: Int, maxRing: Int) =
             switch outcome {
-                case .center, .cancelled: (nil, 0, state.maxVisitedRing)
-                case .resumeCurrent: (state.currentSlot, state.ringIndex, state.maxVisitedRing)
-                case .slot(let index, let selectedRing):
-                    (index, selectedRing, originCrossed || state.cancelled ? selectedRing : max(state.maxVisitedRing, selectedRing))
+            case .center, .cancelled: (nil, 0, state.maxVisitedRing)
+            case .resumeCurrent: (state.currentSlot, state.ringIndex, state.maxVisitedRing)
+            case .slot(let index, let selectedRing): (index, selectedRing, originCrossed || state.cancelled ? selectedRing : max(state.maxVisitedRing, selectedRing))
             }
         let nextState = RadialState(
-            origin: state.origin,
-            slotCount: state.slotCount,
-            lastAngleDegrees: distance < metrics.commitRadius ? state.lastAngleDegrees : angle,
-            unwrappedAngleDegrees: nextUnwrapped,
-            currentSlot: selection.slot,
-            ringIndex: selection.ring,
-            maxVisitedRing: selection.maxRing,
-            cancelled: outcome == .cancelled,
-            pointer: pointer,
-            accumulatedDelta: displacement,
-        )
+            origin: state.origin, slotCount: state.slotCount, lastAngleDegrees: distance < metrics.commitRadius ? state.lastAngleDegrees : angle, unwrappedAngleDegrees: nextUnwrapped,
+            currentSlot: selection.slot, ringIndex: selection.ring, maxVisitedRing: selection.maxRing, cancelled: outcome == .cancelled, pointer: pointer, accumulatedDelta: displacement)
         return (nextState, outcome)
     }
 
-    public static func stepMultitouch(
-        _ state: RadialState,
-        delta: CGVector,
-        magnification: Double = 0,
-        metrics: RadialMetrics = .standard,
-    ) -> RadialState {
+    public static func stepMultitouch(_ state: RadialState, delta: CGVector, magnification: Double = 0, metrics: RadialMetrics = .standard) -> RadialState {
         let nextRing: Int =
             switch magnification {
-                case let delta where delta >= metrics.magnifyStepThreshold: state.ringIndex + 1
-                case let delta where delta <= -metrics.magnifyStepThreshold: max(0, state.ringIndex - 1)
-                default: state.ringIndex
+            case let delta where delta >= metrics.magnifyStepThreshold: state.ringIndex + 1
+            case let delta where delta <= -metrics.magnifyStepThreshold: max(0, state.ringIndex - 1)
+            default: state.ringIndex
             }
         let moved = hypot(delta.dx, delta.dy) >= metrics.swipeStepThreshold
-        let angle =
-            moved
-            ? clockwiseDegrees(from: state.origin, to: CGPoint(x: state.origin.x + delta.dx, y: state.origin.y + delta.dy))
-            : nil
+        let angle = moved ? clockwiseDegrees(from: state.origin, to: CGPoint(x: state.origin.x + delta.dx, y: state.origin.y + delta.dy)) : nil
         let slot = angle.map { slotIndex(forAngleDegrees: $0, slotCount: state.slotCount, cardinalBiasDegrees: metrics.cardinalBiasDegrees) }
         return RadialState(
-            origin: state.origin,
-            slotCount: state.slotCount,
-            lastAngleDegrees: angle ?? state.lastAngleDegrees,
-            unwrappedAngleDegrees: state.unwrappedAngleDegrees,
-            currentSlot: slot ?? state.currentSlot,
-            ringIndex: nextRing,
-            maxVisitedRing: max(state.maxVisitedRing, nextRing),
-            cancelled: state.cancelled && !moved,
-            pointer: state.physicalPointer,
-            accumulatedDelta: moved ? delta : state.accumulatedDelta,
-        )
+            origin: state.origin, slotCount: state.slotCount, lastAngleDegrees: angle ?? state.lastAngleDegrees, unwrappedAngleDegrees: state.unwrappedAngleDegrees,
+            currentSlot: slot ?? state.currentSlot, ringIndex: nextRing, maxVisitedRing: max(state.maxVisitedRing, nextRing), cancelled: state.cancelled && !moved, pointer: state.physicalPointer,
+            accumulatedDelta: moved ? delta : state.accumulatedDelta)
     }
 }

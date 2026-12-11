@@ -17,8 +17,7 @@ private func sdef(command name: String, code: String) -> Data {
                 <command name="\(name)" code="\(code)"/>
             </suite>
         </dictionary>
-        """.utf8
-    )
+        """.utf8)
 }
 
 private func withTemporaryDirectory(_ body: (URL) async throws -> Void) async throws {
@@ -30,10 +29,8 @@ private func withTemporaryDirectory(_ body: (URL) async throws -> Void) async th
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite
-struct DictionaryCacheTests {
-    @Test
-    func cachesStaticFilesAndInvalidatesWhenModificationDateAdvances() async throws {
+@Suite struct DictionaryCacheTests {
+    @Test func cachesStaticFilesAndInvalidatesWhenModificationDateAdvances() async throws {
         try await withTemporaryDirectory { directory in
             let file = directory.appending(component: "app.sdef")
             let initialDate = Date(timeIntervalSince1970: 1_700_000_000)
@@ -55,17 +52,14 @@ struct DictionaryCacheTests {
         }
     }
 
-    @Test
-    func evictsFailedBundleLoadAndSucceedsOnceFallbackAppears() async throws {
+    @Test func evictsFailedBundleLoadAndSucceedsOnceFallbackAppears() async throws {
         try await withTemporaryDirectory { directory in
             let bundle = directory.appending(component: "Missing.app", directoryHint: .isDirectory)
             let fallback = directory.appending(component: "fallback.sdef")
             let descriptor = DictionaryCache.Descriptor(url: bundle, identifier: "com.rasm.missing", build: "100")
             let cache = DictionaryCache()
 
-            let failure = try await #require(throws: DomainError<AppleEventReason>.self) {
-                try await cache.dictionary(for: descriptor, fallbackDefinition: fallback)
-            }
+            let failure = try await #require(throws: DomainError<AppleEventReason>.self) { try await cache.dictionary(for: descriptor, fallbackDefinition: fallback) }
             #expect(failure.reason.is(\.undeclared))
 
             try sdef(command: "open", code: "aevtodoc").write(to: fallback)

@@ -18,17 +18,17 @@ enum Reason: Encodable, Sendable {
 
     var cause: any Error {
         switch self {
-            case .fail(let error), .die(let error): error
-            case .interrupt: CancellationError()
+        case .fail(let error), .die(let error): error
+        case .interrupt: CancellationError()
         }
     }
 
     func encode(to encoder: any Encoder) throws {
         let (tag, key, error): (String, CodingKeys, (any Error)?) =
             switch self {
-                case .fail(let error): ("Fail", .error, error)
-                case .die(let error): ("Die", .defect, error)
-                case .interrupt: ("Interrupt", .fiberId, nil)
+            case .fail(let error): ("Fail", .error, error)
+            case .die(let error): ("Die", .defect, error)
+            case .interrupt: ("Interrupt", .fiberId, nil)
             }
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(tag, forKey: .tag)
@@ -42,9 +42,9 @@ struct Cause: Encodable, Sendable {
     func encode(to encoder: any Encoder) throws {
         let reasons: [Reason] =
             switch error {
-                case let aggregate as AggregateError<Reason>: aggregate.errors
-                case is CancellationError: [.interrupt]
-                default: [.fail(error)]
+            case let aggregate as AggregateError<Reason>: aggregate.errors
+            case is CancellationError: [.interrupt]
+            default: [.fail(error)]
             }
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode("Cause", forKey: .tag)

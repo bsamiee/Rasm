@@ -26,23 +26,14 @@ private func makeSearchItems(count: Int) -> [SearchItem] {
     let domains = ["window", "layout", "shader", "overlay", "contrast", "motion", "desktop", "render"]
     return (0..<count).map { index in
         let domain = domains[index % domains.count]
-        return SearchItem(
-            id: index,
-            title: "\(domain.capitalized) Action \(index)",
-            keywords: [domain, "bucket-\(index % 16)"],
-        )
+        return SearchItem(id: index, title: "\(domain.capitalized) Action \(index)", keywords: [domain, "bucket-\(index % 16)"])
     }
 }
 
 private func makeAxisRequests(count: Int) -> [AxisSolveRequest] {
     var prng = DeterministicPRNG(seed: 0x5CA1_0001)
     return (0..<count).map { index in
-        AxisSolveRequest(
-            preferred: index.isMultiple(of: 4) ? prng.nextDouble(in: 100...400) : nil,
-            min: 60,
-            max: prng.nextDouble(in: 240...800),
-            weight: prng.nextDouble(in: 0.5...4.0),
-        )
+        AxisSolveRequest(preferred: index.isMultiple(of: 4) ? prng.nextDouble(in: 100...400) : nil, min: 60, max: prng.nextDouble(in: 240...800), weight: prng.nextDouble(in: 0.5...4.0))
     }
 }
 
@@ -71,7 +62,7 @@ private func makeColorPairs(count: Int) -> [(PerceptualColor, PerceptualColor)] 
     return (0..<count).map { _ in
         (
             PerceptualColor(oklchLightness: prng.nextDouble(in: 0.15...0.9), chroma: prng.nextDouble(in: 0.02...0.22), hue: prng.nextDouble(in: 0...360)),
-            PerceptualColor(oklchLightness: prng.nextDouble(in: 0.15...0.9), chroma: prng.nextDouble(in: 0.02...0.22), hue: prng.nextDouble(in: 0...360)),
+            PerceptualColor(oklchLightness: prng.nextDouble(in: 0.15...0.9), chroma: prng.nextDouble(in: 0.02...0.22), hue: prng.nextDouble(in: 0...360))
         )
     }
 }
@@ -80,14 +71,10 @@ private func makeColorPairs(count: Int) -> [(PerceptualColor, PerceptualColor)] 
 
 private func measureScalingSearch(_ items: [SearchItem]) -> Digest {
     let matcher = SearchMatcher("window act", locale: Locale(identifier: "en_US_POSIX"))
-    let ranked = matcher.ranked(items, limit: 25) { item in
-        (title: item.title, keywords: item.keywords, subtitle: nil)
-    }
+    let ranked = matcher.ranked(items, limit: 25) { item in (title: item.title, keywords: item.keywords, subtitle: nil) }
     return Digest.compute { digest in
         digest.combine(ranked.count)
-        for item in ranked.prefix(8) {
-            digest.combine(item.id)
-        }
+        for item in ranked.prefix(8) { digest.combine(item.id) }
     }
 }
 
@@ -95,9 +82,7 @@ private func measureScalingStripAxis(_ requests: [AxisSolveRequest]) -> Digest {
     let spans = StripAxisSolver.solve(requests, availableSpace: canvasBounds.width, gap: 4, isTabbed: false)
     return Digest.compute { digest in
         digest.combine(spans.count)
-        for span in spans.prefix(16) {
-            digest.combine(span)
-        }
+        for span in spans.prefix(16) { digest.combine(span) }
     }
 }
 
@@ -105,11 +90,7 @@ private func measureScalingTiling(_ root: TilingNode<Int>) -> Digest {
     let frames = root.resolveFrames(in: canvasBounds, gap: 6)
     return Digest.compute { digest in
         digest.combine(frames.count)
-        for id in frames.keys.sorted().prefix(16) {
-            if let rect = frames[id] {
-                digest.combine(rect)
-            }
-        }
+        for id in frames.keys.sorted().prefix(16) { if let rect = frames[id] { digest.combine(rect) } }
     }
 }
 
@@ -117,61 +98,20 @@ private func measureScalingFill(_ obstacles: [CGRect]) -> Digest {
     let resolved = WindowPlacement.resolve(.fill(avoiding: obstacles), in: canvasBounds)
     return Digest.compute { digest in
         digest.combine(resolved != nil)
-        if let rect = resolved?.frame {
-            digest.combine(rect)
-        }
+        if let rect = resolved?.frame { digest.combine(rect) }
     }
 }
 
 private func measureScalingDeltaE(_ pairs: [(PerceptualColor, PerceptualColor)]) -> Digest {
-    Digest.compute { digest in
-        for (lhs, rhs) in pairs {
-            digest.combine(lhs.deltaE(to: rhs, method: .cie2000))
-        }
-    }
+    Digest.compute { digest in for (lhs, rhs) in pairs { digest.combine(lhs.deltaE(to: rhs, method: .cie2000)) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    registerScaling(
-        "Scaling/SearchMatcherRanked",
-        sizes: ScalingSchedule.linear,
-        profile: .alloc,
-        maxIterations: 200,
-        build: makeSearchItems,
-        measure: measureScalingSearch,
-    )
-    registerScaling(
-        "Scaling/StripAxisSolver",
-        sizes: [16, 64, 256, 1_024],
-        profile: .alloc,
-        maxIterations: 200,
-        build: makeAxisRequests,
-        measure: measureScalingStripAxis,
-    )
-    registerScaling(
-        "Scaling/TilingNodeResolveFrames",
-        sizes: [8, 16, 32, 64, 128],
-        profile: .alloc,
-        maxIterations: 200,
-        build: makeTilingTree,
-        measure: measureScalingTiling,
-    )
-    registerScaling(
-        "Scaling/WindowPlacementFill",
-        sizes: ScalingSchedule.quadratic,
-        profile: .alloc,
-        maxIterations: 200,
-        build: makeObstacles,
-        measure: measureScalingFill,
-    )
-    registerScaling(
-        "Scaling/PerceptualColorDeltaE2000",
-        sizes: ScalingSchedule.linear,
-        profile: .cpu,
-        maxIterations: 200,
-        build: makeColorPairs,
-        measure: measureScalingDeltaE,
-    )
+    registerScaling("Scaling/SearchMatcherRanked", sizes: ScalingSchedule.linear, profile: .alloc, maxIterations: 200, build: makeSearchItems, measure: measureScalingSearch)
+    registerScaling("Scaling/StripAxisSolver", sizes: [16, 64, 256, 1_024], profile: .alloc, maxIterations: 200, build: makeAxisRequests, measure: measureScalingStripAxis)
+    registerScaling("Scaling/TilingNodeResolveFrames", sizes: [8, 16, 32, 64, 128], profile: .alloc, maxIterations: 200, build: makeTilingTree, measure: measureScalingTiling)
+    registerScaling("Scaling/WindowPlacementFill", sizes: ScalingSchedule.quadratic, profile: .alloc, maxIterations: 200, build: makeObstacles, measure: measureScalingFill)
+    registerScaling("Scaling/PerceptualColorDeltaE2000", sizes: ScalingSchedule.linear, profile: .cpu, maxIterations: 200, build: makeColorPairs, measure: measureScalingDeltaE)
 }

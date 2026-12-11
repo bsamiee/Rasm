@@ -13,17 +13,15 @@ public enum SessionAvailability: Equatable, Sendable {
     case screenLocked
     case displayAsleep
 
-    public var allowsRendering: Bool {
-        self == .available
-    }
+    public var allowsRendering: Bool { self == .available }
 
     init(_ availability: LoginSession.Availability) {
         self =
             switch availability {
-                case .available: .available
-                case .notOnConsole: .notOnConsole
-                case .screenLocked: .screenLocked
-                case .displayAsleep: .displayAsleep
+            case .available: .available
+            case .notOnConsole: .notOnConsole
+            case .screenLocked: .screenLocked
+            case .displayAsleep: .displayAsleep
             }
     }
 }
@@ -45,13 +43,7 @@ public struct SurfaceSleepState: Equatable, Sendable {
 
     public static let awake = Self()
 
-    public init(
-        session: SessionAvailability = .available,
-        isSystemSleeping: Bool = false,
-        isWindowOccluded: Bool = false,
-        isWindowMiniaturized: Bool = false,
-        requestedThrottleHz: Int? = nil,
-    ) {
+    public init(session: SessionAvailability = .available, isSystemSleeping: Bool = false, isWindowOccluded: Bool = false, isWindowMiniaturized: Bool = false, requestedThrottleHz: Int? = nil) {
         self.session = session
         self.isSystemSleeping = isSystemSleeping
         self.isWindowOccluded = isWindowOccluded
@@ -61,18 +53,16 @@ public struct SurfaceSleepState: Equatable, Sendable {
 
     public func resolveRenderActivity() -> RenderActivity {
         switch (!session.allowsRendering || isSystemSleeping || isWindowOccluded || isWindowMiniaturized, requestedThrottleHz) {
-            case (true, _): .paused
-            case (false, let hz?) where hz > 0: .throttled(hz: hz)
-            case (false, _): .active
+        case (true, _): .paused
+        case (false, let hz?) where hz > 0: .throttled(hz: hz)
+        case (false, _): .active
         }
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor
-@Observable
-public final class SurfaceSleepGate {
+@MainActor @Observable public final class SurfaceSleepGate {
     public private(set) var state: SurfaceSleepState {
         didSet {
             let next = state.resolveRenderActivity()
@@ -96,13 +86,9 @@ public final class SurfaceSleepGate {
         self.activity = seed.resolveRenderActivity()
     }
 
-    isolated deinit {
-        performTeardown()
-    }
+    isolated deinit { performTeardown() }
 
-    public func activities() -> AsyncStream<RenderActivity> {
-        broadcast.stream()
-    }
+    public func activities() -> AsyncStream<RenderActivity> { broadcast.stream() }
 
     public func startMonitoring() {
         guard monitorTask == nil else { return }
@@ -119,10 +105,8 @@ public final class SurfaceSleepGate {
                     for await outcome in SystemSleep.powerChanges() {
                         guard !Task.isCancelled else { return }
                         switch outcome {
-                            case .success(let change):
-                                await self?.applyPowerChange(change)
-                            case .failure(let error):
-                                await self?.recordPowerFailure(error)
+                        case .success(let change): await self?.applyPowerChange(change)
+                        case .failure(let error): await self?.recordPowerFailure(error)
                         }
                     }
                 }
@@ -143,10 +127,8 @@ public final class SurfaceSleepGate {
         windowToken = observer.addHandler { [weak self] event, windowState in
             guard let self else { return }
             switch event {
-                case .willClose:
-                    setOccluded(true)
-                default:
-                    applyWindowState(windowState)
+            case .willClose: setOccluded(true)
+            default: applyWindowState(windowState)
             }
         }
     }
@@ -156,32 +138,18 @@ public final class SurfaceSleepGate {
         broadcast.finishAll()
     }
 
-    public func setThrottleHz(_ hz: Int?) {
-        state.requestedThrottleHz = hz
-    }
+    public func setThrottleHz(_ hz: Int?) { state.requestedThrottleHz = hz }
 
-    public func setOccluded(_ isOccluded: Bool) {
-        state.isWindowOccluded = isOccluded
-    }
+    public func setOccluded(_ isOccluded: Bool) { state.isWindowOccluded = isOccluded }
 
-    public func setSession(_ availability: SessionAvailability) {
-        state.session = availability
-    }
+    public func setSession(_ availability: SessionAvailability) { state.session = availability }
 
-    public func setSystemSleeping(_ isSleeping: Bool) {
-        state.isSystemSleeping = isSleeping
-    }
+    public func setSystemSleeping(_ isSleeping: Bool) { state.isSystemSleeping = isSleeping }
 
-    private func applySession(_ availability: SessionAvailability) {
-        state.session = availability
-    }
+    private func applySession(_ availability: SessionAvailability) { state.session = availability }
 
     private func recordPowerFailure(_ error: DomainError<HostReason>) {
-        lastPowerAllowanceDiagnostic = SystemMonitorDiagnostic(
-            domain: (error as NSError).domain,
-            reason: error.reason.wireCase.label,
-            message: error.localizedDescription,
-        )
+        lastPowerAllowanceDiagnostic = SystemMonitorDiagnostic(domain: (error as NSError).domain, reason: error.reason.wireCase.label, message: error.localizedDescription)
     }
 
     private func applyWindowState(_ windowState: WindowState) {
@@ -191,31 +159,21 @@ public final class SurfaceSleepGate {
 
     private func applyPowerChange(_ change: SystemSleep.PowerChange) {
         switch change.message {
-            case .canSleep:
-                allowPowerChange(change)
-            case .willSleep:
-                state.isSystemSleeping = true
-                allowPowerChange(change)
-            case .willNotSleep, .willPowerOn, .hasPoweredOn:
-                state.isSystemSleeping = false
+        case .canSleep: allowPowerChange(change)
+        case .willSleep:
+            state.isSystemSleeping = true
+            allowPowerChange(change)
+        case .willNotSleep, .willPowerOn, .hasPoweredOn: state.isSystemSleeping = false
         }
     }
 
     private func detachWindowObserver() {
-        if let observedWindowObserver, let windowToken {
-            observedWindowObserver.removeHandler(windowToken)
-        }
+        if let observedWindowObserver, let windowToken { observedWindowObserver.removeHandler(windowToken) }
         windowToken = nil
         observedWindowObserver = nil
     }
 
-    private func allowPowerChange(_ change: SystemSleep.PowerChange) {
-        do throws(DomainError<HostReason>) {
-            try change.allow()
-        } catch {
-            recordPowerFailure(error)
-        }
-    }
+    private func allowPowerChange(_ change: SystemSleep.PowerChange) { do throws(DomainError<HostReason>) { try change.allow() } catch { recordPowerFailure(error) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -242,21 +200,12 @@ public struct ActivityTimelineView<Schedule: TimelineSchedule, Content: View>: V
     private let schedule: Schedule
     private let content: (TimelineViewDefaultContext) -> Content
 
-    public init(
-        _ schedule: Schedule,
-        @ContentBuilder content: @escaping (TimelineViewDefaultContext) -> Content,
-    ) {
+    public init(_ schedule: Schedule, @ContentBuilder content: @escaping (TimelineViewDefaultContext) -> Content) {
         self.schedule = schedule
         self.content = content
     }
 
-    public var body: some View {
-        TimelineView(PausedTimelineSchedule(base: schedule, isPaused: renderActivity.isPaused), content: content)
-    }
+    public var body: some View { TimelineView(PausedTimelineSchedule(base: schedule, isPaused: renderActivity.isPaused), content: content) }
 }
 
-extension View {
-    public func surfaceSleepGate(_ gate: SurfaceSleepGate) -> some View {
-        renderActivity(gate.activity)
-    }
-}
+extension View { public func surfaceSleepGate(_ gate: SurfaceSleepGate) -> some View { renderActivity(gate.activity) } }

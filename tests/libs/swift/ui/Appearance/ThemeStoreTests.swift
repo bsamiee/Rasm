@@ -9,40 +9,18 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct ThemeStoreTests {
-    @Test
-    func documentRoundTripsDagDiamondSelfAndMultiHopCyclesAndUnknownKeys() throws {
+@Suite struct ThemeStoreTests {
+    @Test func documentRoundTripsDagDiamondSelfAndMultiHopCyclesAndUnknownKeys() throws {
         let rootID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10))
         let leftID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11))
         let rightID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12))
         let leafID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13))
         let customAccent = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.2, 0.55, 0.95))
         let darkSurface = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.1, 0.12, 0.15))
-        let root = ThemeDocument(
-            name: "Base",
-            id: rootID,
-            colors: [.all: [.accent: customAccent]],
-            metrics: MetricsOverride(density: .compact, itemSpacing: 6),
-        )
-        let left = ThemeDocument(
-            name: "LeftBranch",
-            id: leftID,
-            parent: rootID,
-            metrics: MetricsOverride(contentPadding: 14),
-        )
-        let right = ThemeDocument(
-            name: "RightBranch",
-            id: rightID,
-            parent: rootID,
-            metrics: MetricsOverride(cornerRadius: 12),
-        )
-        let leaf = ThemeDocument(
-            name: "Leaf",
-            id: leafID,
-            parent: leftID,
-            colors: [.dark: [.surface: darkSurface]],
-        )
+        let root = ThemeDocument(name: "Base", id: rootID, colors: [.all: [.accent: customAccent]], metrics: MetricsOverride(density: .compact, itemSpacing: 6))
+        let left = ThemeDocument(name: "LeftBranch", id: leftID, parent: rootID, metrics: MetricsOverride(contentPadding: 14))
+        let right = ThemeDocument(name: "RightBranch", id: rightID, parent: rootID, metrics: MetricsOverride(cornerRadius: 12))
+        let leaf = ThemeDocument(name: "Leaf", id: leafID, parent: leftID, colors: [.dark: [.surface: darkSurface]])
         let dagMap = [rootID: root, leftID: left, rightID: right, leafID: leaf]
         var memo: [UUID: Result<ThemeDocument.Resolved, ThemeError>] = [:]
         let leafResolved = try leaf.resolve(lookingUp: { id in dagMap[id] }, memo: &memo).get()
@@ -58,11 +36,7 @@ struct ThemeStoreTests {
         let cycleMap = [rootID: cycleA, leftID: cycleB, rightID: cycleC]
 
         let nonFiniteDoc = ThemeDocument(
-            name: "Sanitized",
-            id: leafID,
-            colors: [.light: [.accent: PerceptualColor(xyz: SIMD3(.nan, .infinity, 0.2), alpha: .nan)]],
-            metrics: MetricsOverride(itemSpacing: .nan),
-        )
+            name: "Sanitized", id: leafID, colors: [.light: [.accent: PerceptualColor(xyz: SIMD3(.nan, .infinity, 0.2), alpha: .nan)]], metrics: MetricsOverride(itemSpacing: .nan))
         let sanitizedBytes = try nonFiniteDoc.encoded()
         let sanitizedJSON = String(decoding: sanitizedBytes, as: UTF8.self)
         let sanitizedDecoded = try JSONDecoder().decode(ThemeDocument.self, from: sanitizedBytes)
@@ -79,11 +53,7 @@ struct ThemeStoreTests {
         let metadataMatches = decoded.id == leaf.id && decoded.name == leaf.name && decoded.parent == leaf.parent
         let decodedSurface = decoded.colors[.dark]?[.surface]
         let surfaceRoundTripped =
-            decodedSurface.map { color in
-                abs(color.xyz.x - darkSurface.xyz.x) < 1e-6
-                    && abs(color.xyz.y - darkSurface.xyz.y) < 1e-6
-                    && abs(color.xyz.z - darkSurface.xyz.z) < 1e-6
-            } ?? false
+            decodedSurface.map { color in abs(color.xyz.x - darkSurface.xyz.x) < 1e-6 && abs(color.xyz.y - darkSurface.xyz.y) < 1e-6 && abs(color.xyz.z - darkSurface.xyz.z) < 1e-6 } ?? false
 
         #expect(metadataMatches)
         #expect(surfaceRoundTripped)
@@ -91,28 +61,15 @@ struct ThemeStoreTests {
         #expect(rightInheritedIndependently)
         #expect(memoPopulatedForAll)
         #expect(sanitizedClean)
-        #expect(throws: ThemeError(document: rootID, reason: .inheritanceCycle(document: rootID, ancestor: rootID))) {
-            try selfCycle.resolve { id in id == rootID ? selfCycle : nil }
-        }
-        #expect(throws: ThemeError(document: rightID, reason: .inheritanceCycle(document: rightID, ancestor: rootID))) {
-            try cycleA.resolve { id in cycleMap[id] }
-        }
-        #expect(throws: ThemeError(document: leftID, reason: .missingParent(document: leftID, parent: rootID))) {
-            try left.resolve { _ in nil }
-        }
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(ThemeDocument.self, from: unknownKeyJSON)
-        }
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(ThemeDocument.self, from: unsupportedVersionJSON)
-        }
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(ThemeDocument.self, from: blankNameJSON)
-        }
+        #expect(throws: ThemeError(document: rootID, reason: .inheritanceCycle(document: rootID, ancestor: rootID))) { try selfCycle.resolve { id in id == rootID ? selfCycle : nil } }
+        #expect(throws: ThemeError(document: rightID, reason: .inheritanceCycle(document: rightID, ancestor: rootID))) { try cycleA.resolve { id in cycleMap[id] } }
+        #expect(throws: ThemeError(document: leftID, reason: .missingParent(document: leftID, parent: rootID))) { try left.resolve { _ in nil } }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unknownKeyJSON) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unsupportedVersionJSON) }
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: blankNameJSON) }
     }
 
-    @Test
-    func importingTheSameThemeTwicePreservesBothCopies() async throws {
+    @Test func importingTheSameThemeTwicePreservesBothCopies() async throws {
         try await withTemporaryDirectory { folder in
             let source = folder.appending(component: "Calm.json")
             let themeID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20))
@@ -135,8 +92,7 @@ struct ThemeStoreTests {
         }
     }
 
-    @Test
-    func storeCrudConcurrentWritesStaleOverwriteAndCorruptAndOversizedTrashing() async throws {
+    @Test func storeCrudConcurrentWritesStaleOverwriteAndCorruptAndOversizedTrashing() async throws {
         try await withTemporaryDirectory { folder in
             let library = folder.appending(component: "Themes")
             let store = ThemeStore(directory: library) { file in try FileManager.default.removeItem(at: file) }
@@ -156,15 +112,11 @@ struct ThemeStoreTests {
 
             #expect(updatePersisted)
 
-            let staleOverwriteError = await #expect(throws: ThemeError.self) {
-                try await store.update(ThemeDocument(name: "Stale", id: docID), replacing: saved)
-            }
+            let staleOverwriteError = await #expect(throws: ThemeError.self) { try await store.update(ThemeDocument(name: "Stale", id: docID), replacing: saved) }
             let isStaleReason = staleOverwriteError?.reason.is(\.staleDocument) == true
             #expect(isStaleReason)
 
-            let mismatchError = await #expect(throws: ThemeError.self) {
-                try await store.update(ThemeDocument(name: "Wrong", id: otherID), replacing: updatedSaved)
-            }
+            let mismatchError = await #expect(throws: ThemeError.self) { try await store.update(ThemeDocument(name: "Wrong", id: otherID), replacing: updatedSaved) }
             let isMismatchReason = mismatchError?.reason.is(\.mismatchedReplacement) == true
             #expect(isMismatchReason)
 
@@ -181,9 +133,7 @@ struct ThemeStoreTests {
                 }
                 return await Array(group)
             }
-            let allConcurrentSucceeded =
-                concurrentResults.count == batchIDs.count
-                && concurrentResults.allSatisfy { outcome in outcome.is(\.success) }
+            let allConcurrentSucceeded = concurrentResults.count == batchIDs.count && concurrentResults.allSatisfy { outcome in outcome.is(\.success) }
             #expect(allConcurrentSucceeded)
 
             let corruptFile = library.appending(component: "broken.json")
@@ -211,8 +161,7 @@ struct ThemeStoreTests {
         }
     }
 
-    @Test
-    func updatesStreamYieldsInitialAndSubsequentMutationsDeterministically() async throws {
+    @Test func updatesStreamYieldsInitialAndSubsequentMutationsDeterministically() async throws {
         try await withTemporaryDirectory { folder in
             let store = ThemeStore(directory: folder.appending(component: "StreamThemes")) { file in try FileManager.default.removeItem(at: file) }
             let docID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40))

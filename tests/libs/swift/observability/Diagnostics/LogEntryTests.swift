@@ -18,16 +18,12 @@ private let logger = Logger(subsystem: String(reflecting: LogEntryTests.self), c
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct LogEntryTests {
-    @Test
-    func decodesLogRecordIntoOSLogFields() throws {
+@Suite struct LogEntryTests {
+    @Test func decodesLogRecordIntoOSLogFields() throws {
         let entry = try JSONDecoder().decode(LogEntry.self, from: Data(record.utf8))
         let written = try #require(
             Calendar(identifier: .gregorian).date(
-                from: DateComponents(timeZone: TimeZone(secondsFromGMT: -6 * 3600), year: 2026, month: 11, day: 26, hour: 4, minute: 14, second: 55, nanosecond: 319_344_000)
-            )
-        )
+                from: DateComponents(timeZone: TimeZone(secondsFromGMT: -6 * 3600), year: 2026, month: 11, day: 26, hour: 4, minute: 14, second: 55, nanosecond: 319_344_000)))
         let drift: TimeInterval = abs(entry.date.timeIntervalSince(written))
         #expect(drift.isLess(than: 1e-6))
         expectNoDifference(entry.level, .notice)
@@ -37,8 +33,7 @@ struct LogEntryTests {
         expectNoDifference(encoded["level"], .string("notice"))
     }
 
-    @Test
-    func readsOwnErrorsAndFaultsNewestFirst() async throws {
+    @Test func readsOwnErrorsAndFaultsNewestFirst() async throws {
         let token = UUID().uuidString
         logger.error("error \(token, privacy: .public)")
         logger.fault("fault \(token, privacy: .public)")
@@ -47,20 +42,16 @@ struct LogEntryTests {
         expectNoDifference(entries.map(\.composedMessage), ["fault \(token)", "error \(token)"])
     }
 
-    @Test
-    func signatureLookupFailureIsPropagatedOnlyForDefaultScope() async throws {
+    @Test func signatureLookupFailureIsPropagatedOnlyForDefaultScope() async throws {
         let own: LogEntry.Source = try .process(ProcessInstance.current())
         let since = Date(timeIntervalSinceReferenceDate: 0)
         let rejected = DomainError<DiagnosticReason>(subject: "signature-lookup", reason: .system(.permissionDenied))
         let lookup: @Sendable (FilePath) throws(DomainError<DiagnosticReason>) -> CodeSignatureInfo? = { _ throws(DomainError<DiagnosticReason>) in throw rejected }
-        await #expect(throws: rejected) {
-            try await LogEntry.history(of: own, since: since, limit: 1, codeSignature: lookup)
-        }
+        await #expect(throws: rejected) { try await LogEntry.history(of: own, since: since, limit: 1, codeSignature: lookup) }
         _ = try await LogEntry.history(of: own, since: since, limit: 1, levels: [.fault], codeSignature: lookup)
     }
 
-    @Test
-    func historyExcludesEntriesBeforeItsStart() async throws {
+    @Test func historyExcludesEntriesBeforeItsStart() async throws {
         let token = UUID().uuidString
         let own: LogEntry.Source = try .process(ProcessInstance.current())
         logger.error("before \(token, privacy: .public)")
@@ -72,8 +63,7 @@ struct LogEntryTests {
         expectNoDifference(entries.map(\.composedMessage), ["after \(token)"])
     }
 
-    @Test
-    func historyKeepsTheNewestEntriesUpToItsLimit() async throws {
+    @Test func historyKeepsTheNewestEntriesUpToItsLimit() async throws {
         let token = UUID().uuidString
         for index in 1...3 { logger.error("\(index, privacy: .public) \(token, privacy: .public)") }
         let entries = try await LogEntry.history(of: .process(ProcessInstance.current()), since: .distantPast, limit: 2, containing: token)

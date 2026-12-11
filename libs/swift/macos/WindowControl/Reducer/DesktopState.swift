@@ -16,9 +16,7 @@ public enum LayoutMode: String, Hashable, Codable, Sendable, CaseIterable {
     case strip
 }
 
-@TaggedEncodable
-@TaggedDecodable
-public enum WindowTarget: Equatable, Hashable, Sendable {
+@TaggedEncodable @TaggedDecodable public enum WindowTarget: Equatable, Hashable, Sendable {
     case focused
     case window(id: CGWindowID)
     case frontmost
@@ -26,8 +24,7 @@ public enum WindowTarget: Equatable, Hashable, Sendable {
     case application(bundleID: String)
 }
 
-@CasePathable
-public enum InteractionMode: Equatable, Sendable {
+@CasePathable public enum InteractionMode: Equatable, Sendable {
     case idle
     case radial(RadialState)
     case dragging(DragSession)
@@ -36,18 +33,18 @@ public enum InteractionMode: Equatable, Sendable {
 
     public var wireName: String {
         switch self {
-            case .idle: "idle"
-            case .radial: "radial"
-            case .dragging: "dragging"
-            case .switcher: "switcher"
-            case .zoneEditing: "zoneEditing"
+        case .idle: "idle"
+        case .radial: "radial"
+        case .dragging: "dragging"
+        case .switcher: "switcher"
+        case .zoneEditing: "zoneEditing"
         }
     }
 
     public var isModal: Bool {
         switch self {
-            case .switcher, .zoneEditing: true
-            case .idle, .radial, .dragging: false
+        case .switcher, .zoneEditing: true
+        case .idle, .radial, .dragging: false
         }
     }
 }
@@ -66,18 +63,17 @@ public enum GestureBinding: Hashable, Codable, Sendable {
 
     init?(_ kind: TrackpadGestureEvent.Kind) {
         switch kind {
-            case .swipe(let direction, let fingers): self = .swipe(direction: direction, fingerCount: fingers)
-            case .pinch(let scale, let fingers) where scale < 1: self = .pinchIn(fingerCount: fingers)
-            case .pinch(let scale, let fingers) where scale > 1: self = .pinchOut(fingerCount: fingers)
-            case .rotation(let angle, let fingers) where angle < 0: self = .rotateClockwise(fingerCount: fingers)
-            case .rotation(let angle, let fingers) where angle > 0: self = .rotateCounterclockwise(fingerCount: fingers)
-            case .pinch, .rotation: return nil
+        case .swipe(let direction, let fingers): self = .swipe(direction: direction, fingerCount: fingers)
+        case .pinch(let scale, let fingers) where scale < 1: self = .pinchIn(fingerCount: fingers)
+        case .pinch(let scale, let fingers) where scale > 1: self = .pinchOut(fingerCount: fingers)
+        case .rotation(let angle, let fingers) where angle < 0: self = .rotateClockwise(fingerCount: fingers)
+        case .rotation(let angle, let fingers) where angle > 0: self = .rotateCounterclockwise(fingerCount: fingers)
+        case .pinch, .rotation: return nil
         }
     }
 }
 
-@CasePathable
-public enum DesktopEvent: Equatable, Sendable {
+@CasePathable public enum DesktopEvent: Equatable, Sendable {
     case execute(command: WindowCommand, target: WindowTarget = .focused, shiftHeld: Bool = false)
     case input(InputEvent)
     case windowServer(WindowServerEvent)
@@ -118,8 +114,7 @@ public enum DesktopEvent: Equatable, Sendable {
     case shutdown
 }
 
-@CasePathable
-public enum DesktopEffect: Equatable, Sendable {
+@CasePathable public enum DesktopEffect: Equatable, Sendable {
     case writeFrames([FrameWriteRequest])
     case focusWindow(windowID: CGWindowID, pid: pid_t, sameAppHandoff: Bool)
     case warpCursor(CGPoint)
@@ -178,25 +173,9 @@ public struct WindowSnapshot: Equatable, Hashable, Codable, Sendable {
     // --- [INITIALIZATION]
 
     public init(
-        id: CGWindowID,
-        pid: pid_t,
-        bundleID: String,
-        appName: String,
-        title: String,
-        frame: CGRect,
-        displayID: UInt32,
-        spaceID: UInt64,
-        role: String? = nil,
-        subrole: String? = nil,
-        cornerRadii: BezelRadii = .uniform(BezelRadii.standardWindowCorner),
-        isMinimized: Bool = false,
-        isHidden: Bool = false,
-        isFullscreen: Bool = false,
-        isSticky: Bool = false,
-        opacity: Float = 1,
-        mruRank: Int = 0,
-        creationRank: Int = 0,
-        tabGroupID: String? = nil,
+        id: CGWindowID, pid: pid_t, bundleID: String, appName: String, title: String, frame: CGRect, displayID: UInt32, spaceID: UInt64, role: String? = nil, subrole: String? = nil,
+        cornerRadii: BezelRadii = .uniform(BezelRadii.standardWindowCorner), isMinimized: Bool = false, isHidden: Bool = false, isFullscreen: Bool = false, isSticky: Bool = false, opacity: Float = 1,
+        mruRank: Int = 0, creationRank: Int = 0, tabGroupID: String? = nil
     ) {
         self.id = id
         self.pid = pid
@@ -221,26 +200,12 @@ public struct WindowSnapshot: Equatable, Hashable, Codable, Sendable {
 
     // --- [PROJECTIONS]
 
-    public var ruleTarget: RuleTarget {
-        RuleTarget(appBundleID: bundleID, title: title, role: role, subrole: subrole)
-    }
+    public var ruleTarget: RuleTarget { RuleTarget(appBundleID: bundleID, title: title, role: role, subrole: subrole) }
 
     public var switcherCandidate: SwitcherCandidate<CGWindowID> {
         SwitcherCandidate(
-            id: id,
-            appBundleID: bundleID,
-            appName: appName,
-            title: title,
-            tabGroupID: tabGroupID,
-            spaceID: spaceID,
-            displayID: displayID,
-            mruRank: mruRank,
-            creationRank: creationRank,
-            isMinimized: isMinimized,
-            isHidden: isHidden,
-            isFullscreen: isFullscreen,
-            isWindowless: false,
-        )
+            id: id, appBundleID: bundleID, appName: appName, title: title, tabGroupID: tabGroupID, spaceID: spaceID, displayID: displayID, mruRank: mruRank, creationRank: creationRank,
+            isMinimized: isMinimized, isHidden: isHidden, isFullscreen: isFullscreen, isWindowless: false)
     }
 
     public consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
@@ -269,23 +234,9 @@ public struct DragSession: Equatable, Hashable, Sendable {
     public var hoveredStashWindowID: CGWindowID?
 
     public init(
-        windowID: CGWindowID,
-        originFrame: CGRect,
-        currentCursor: CGPoint,
-        originCursor: CGPoint? = nil,
-        cooperativeResizeFrames: [CGWindowID: CGRect] = [:],
-        isModifierDrag: Bool = false,
-        velocity: CGVector = .zero,
-        dragKind: DragKind = .move,
-        activeDisplayID: UInt32? = nil,
-        snapPreview: EdgeSnapState<UInt32>? = nil,
-        zonePreview: ZonePreview? = nil,
-        anchorZoneIndex: Int? = nil,
-        anchorDisplayID: UInt32? = nil,
-        dropZone: DropZone? = nil,
-        originalOpacity: Float? = nil,
-        restoredOnDragStart: Bool = false,
-        hoveredStashWindowID: CGWindowID? = nil,
+        windowID: CGWindowID, originFrame: CGRect, currentCursor: CGPoint, originCursor: CGPoint? = nil, cooperativeResizeFrames: [CGWindowID: CGRect] = [:], isModifierDrag: Bool = false,
+        velocity: CGVector = .zero, dragKind: DragKind = .move, activeDisplayID: UInt32? = nil, snapPreview: EdgeSnapState<UInt32>? = nil, zonePreview: ZonePreview? = nil, anchorZoneIndex: Int? = nil,
+        anchorDisplayID: UInt32? = nil, dropZone: DropZone? = nil, originalOpacity: Float? = nil, restoredOnDragStart: Bool = false, hoveredStashWindowID: CGWindowID? = nil
     ) {
         self.windowID = windowID
         self.originFrame = originFrame
@@ -319,13 +270,7 @@ public struct ZoneEditState: Equatable, Hashable, Sendable {
     public let layout: ZoneLayout
     public let selectedZoneIndices: Set<Int>
 
-    public init(
-        surface: ZoneSurfaceKey,
-        displayID: UInt32,
-        displayBounds: CGRect,
-        layout: ZoneLayout,
-        selectedZoneIndices: Set<Int> = [],
-    ) {
+    public init(surface: ZoneSurfaceKey, displayID: UInt32, displayBounds: CGRect, layout: ZoneLayout, selectedZoneIndices: Set<Int> = []) {
         self.surface = surface
         self.displayID = displayID
         self.displayBounds = displayBounds
@@ -363,9 +308,7 @@ public struct InZoneTabGroup: Equatable, Hashable, Codable, Sendable {
     }
 
     public func adding(_ windowID: CGWindowID) -> Self {
-        if let existingIndex = windowIDs.firstIndex(of: windowID) {
-            return Self(windowIDs: windowIDs, activeIndex: existingIndex)
-        }
+        if let existingIndex = windowIDs.firstIndex(of: windowID) { return Self(windowIDs: windowIDs, activeIndex: existingIndex) }
         return Self(windowIDs: windowIDs + [windowID], activeIndex: windowIDs.count)
     }
 
@@ -395,12 +338,8 @@ public struct StashInteractionPolicy: Equatable, Hashable, Codable, Sendable {
     public static let standard = Self()
 
     public init(
-        geometry: StashPolicy = .standard,
-        peekSize: Double = 24,
-        hoverRevealDebounce: Duration = .milliseconds(80),
-        hoverThrottle: Duration = .milliseconds(32),
-        revealOnApplicationActivate: Bool = true,
-        restoreOnShutdown: Bool = true,
+        geometry: StashPolicy = .standard, peekSize: Double = 24, hoverRevealDebounce: Duration = .milliseconds(80), hoverThrottle: Duration = .milliseconds(32),
+        revealOnApplicationActivate: Bool = true, restoreOnShutdown: Bool = true
     ) {
         self.geometry = geometry
         self.peekSize = max(1, peekSize)
@@ -415,36 +354,30 @@ public struct DesktopPolicy: Equatable, Hashable, Codable, Sendable {
     // --- [CONSTANTS]
 
     public static let standardRadialSlotCommands: [Int: WindowCommand] = [
-        0: .place(action: .region(rect: WindowPlacement.topHalf)),
-        1: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0))),
-        2: .place(action: .region(rect: WindowPlacement.rightHalf)),
-        3: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 1))),
-        4: .place(action: .region(rect: WindowPlacement.bottomHalf)),
-        5: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 0, row: 1))),
-        6: .place(action: .region(rect: WindowPlacement.leftHalf)),
-        7: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 0, row: 0))),
+        0: .place(action: .region(rect: WindowPlacement.topHalf)), 1: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0))),
+        2: .place(action: .region(rect: WindowPlacement.rightHalf)), 3: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 1))),
+        4: .place(action: .region(rect: WindowPlacement.bottomHalf)), 5: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 0, row: 1))),
+        6: .place(action: .region(rect: WindowPlacement.leftHalf)), 7: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 0, row: 0)))
     ]
 
     public static let standardSwitcherProfiles: [SwitcherProfile] = [
         SwitcherProfile(slot: 1, title: "All Windows", filter: .allWindows, order: .recentlyUsed),
         SwitcherProfile(slot: 2, title: "Active App", filter: SwitcherFilter(activeAppOnly: true), order: .recentlyUsed),
-        SwitcherProfile(slot: 3, title: "Active Space", filter: SwitcherFilter(activeSpaceOnly: true), order: .spaceOrder),
+        SwitcherProfile(slot: 3, title: "Active Space", filter: SwitcherFilter(activeSpaceOnly: true), order: .spaceOrder)
     ]
 
-    public static let standardGestureBindings: [GestureBinding: GestureBinding.Action] =
-        Dictionary(
-            uniqueKeysWithValues: (3...5).flatMap { count in
-                DisplayDirection.allCases.map { direction in
-                    let command = WindowCommand.tileFocus(direction: direction)
-                    let action: GestureBinding.Action =
-                        switch (count, direction) {
-                            case (3, .left), (3, .right): .stripViewport(fallback: command)
-                            case (_, _): .execute(command)
-                        }
-                    return (GestureBinding.swipe(direction: direction, fingerCount: count), action)
-                }
+    public static let standardGestureBindings: [GestureBinding: GestureBinding.Action] = Dictionary(
+        uniqueKeysWithValues: (3...5).flatMap { count in
+            DisplayDirection.allCases.map { direction in
+                let command = WindowCommand.tileFocus(direction: direction)
+                let action: GestureBinding.Action =
+                    switch (count, direction) {
+                    case (3, .left), (3, .right): .stripViewport(fallback: command)
+                    case (_, _): .execute(command)
+                    }
+                return (GestureBinding.swipe(direction: direction, fingerCount: count), action)
             }
-        )
+        })
 
     public static let standard = Self()
 
@@ -477,29 +410,13 @@ public struct DesktopPolicy: Equatable, Hashable, Codable, Sendable {
     // --- [INITIALIZATION]
 
     public init(
-        padding: PaddingPolicy = .standard,
-        edgeSnap: EdgeSnapPolicy = .standard,
-        radialMetrics: RadialMetrics = .standard,
-        radialSlotCount: Int = 8,
-        radialSlotCommands: [Int: WindowCommand] = Self.standardRadialSlotCommands,
-        radialCenterCommand: WindowCommand? = .place(action: .region(rect: WindowPlacement.maximize)),
-        lockRadialMenuToCenter: Bool = false,
-        hideOnNoSelection: Bool = false,
-        gestureBindings: [GestureBinding: GestureBinding.Action] = Self.standardGestureBindings,
-        stripDynamics: StripDynamicsPolicy = .standard,
-        stash: StashInteractionPolicy = .standard,
-        switcherProfiles: [SwitcherProfile] = Self.standardSwitcherProfiles,
-        switcherColumns: Int = 4,
-        dragOpacity: Float = 0.65,
-        makeDraggedWindowTransparent: Bool = false,
-        restoreWindowFrameOnDrag: Bool = false,
-        repositionOnDisplayChange: Bool = true,
-        openWindowOnActiveMonitor: Bool = false,
-        cursorFollowFocus: Bool = false,
-        cooperativeResizeTolerance: Double = 6,
-        minimumWindowSize: CGSize = CGSize(width: 100, height: 100),
-        flashDuration: Duration = .milliseconds(1_200),
-        defaultLayoutMode: LayoutMode = .float,
+        padding: PaddingPolicy = .standard, edgeSnap: EdgeSnapPolicy = .standard, radialMetrics: RadialMetrics = .standard, radialSlotCount: Int = 8,
+        radialSlotCommands: [Int: WindowCommand] = Self.standardRadialSlotCommands, radialCenterCommand: WindowCommand? = .place(action: .region(rect: WindowPlacement.maximize)),
+        lockRadialMenuToCenter: Bool = false, hideOnNoSelection: Bool = false, gestureBindings: [GestureBinding: GestureBinding.Action] = Self.standardGestureBindings,
+        stripDynamics: StripDynamicsPolicy = .standard, stash: StashInteractionPolicy = .standard, switcherProfiles: [SwitcherProfile] = Self.standardSwitcherProfiles, switcherColumns: Int = 4,
+        dragOpacity: Float = 0.65, makeDraggedWindowTransparent: Bool = false, restoreWindowFrameOnDrag: Bool = false, repositionOnDisplayChange: Bool = true, openWindowOnActiveMonitor: Bool = false,
+        cursorFollowFocus: Bool = false, cooperativeResizeTolerance: Double = 6, minimumWindowSize: CGSize = CGSize(width: 100, height: 100), flashDuration: Duration = .milliseconds(1_200),
+        defaultLayoutMode: LayoutMode = .float
     ) {
         self.padding = padding
         self.edgeSnap = edgeSnap
@@ -562,33 +479,13 @@ public struct DesktopState: Equatable, Sendable {
     // --- [INITIALIZATION]
 
     public init(
-        displays: [DisplayFrame] = [],
-        activeDisplayID: UInt32? = nil,
-        activeSpaceByDisplay: [UUID: UInt64] = [:],
-        windows: [CGWindowID: WindowSnapshot] = [:],
-        focusedWindowID: CGWindowID? = nil,
-        layoutModes: [UInt64: LayoutMode] = [:],
-        tilingWorkspaces: [UInt64: TilingWorkspace<CGWindowID>] = [:],
-        stripWorkspaces: [UInt64: StripWorkspace<CGWindowID>] = [:],
-        ledger: WindowLedger<CGWindowID> = WindowLedger(),
-        cycles: CycleProgressStore<CGWindowID, String, String> = CycleProgressStore(),
-        stash: StashLedger<CGWindowID> = StashLedger(),
-        pendingStashReveals: Set<CGWindowID> = [],
-        deferredUnstashFrames: [CGWindowID: CGRect] = [:],
-        lastStashHoverTimestamp: Duration? = nil,
-        zones: ZoneStore = ZoneStore(),
-        zoneTabs: [ZoneSlotKey: InZoneTabGroup] = [:],
-        rules: RuleMatcher = RuleMatcher(),
-        consumedOneShotRuleIDs: Set<UUID> = [],
-        scratchpads: [String: CGWindowID] = [:],
-        workspaceLayouts: [UUID: WorkspaceLayoutSnapshot] = [:],
-        virtualWorkspaces: [Int: Set<CGWindowID>] = [:],
-        activeVirtualWorkspace: Int = 1,
-        bindings: BindingStore<SystemShortcut> = BindingStore(),
-        interactionMode: InteractionMode = .idle,
-        policy: DesktopPolicy = .standard,
-        nextMRURank: Int = 1,
-        nextCreationRank: Int = 1,
+        displays: [DisplayFrame] = [], activeDisplayID: UInt32? = nil, activeSpaceByDisplay: [UUID: UInt64] = [:], windows: [CGWindowID: WindowSnapshot] = [:], focusedWindowID: CGWindowID? = nil,
+        layoutModes: [UInt64: LayoutMode] = [:], tilingWorkspaces: [UInt64: TilingWorkspace<CGWindowID>] = [:], stripWorkspaces: [UInt64: StripWorkspace<CGWindowID>] = [:],
+        ledger: WindowLedger<CGWindowID> = WindowLedger(), cycles: CycleProgressStore<CGWindowID, String, String> = CycleProgressStore(), stash: StashLedger<CGWindowID> = StashLedger(),
+        pendingStashReveals: Set<CGWindowID> = [], deferredUnstashFrames: [CGWindowID: CGRect] = [:], lastStashHoverTimestamp: Duration? = nil, zones: ZoneStore = ZoneStore(),
+        zoneTabs: [ZoneSlotKey: InZoneTabGroup] = [:], rules: RuleMatcher = RuleMatcher(), consumedOneShotRuleIDs: Set<UUID> = [], scratchpads: [String: CGWindowID] = [:],
+        workspaceLayouts: [UUID: WorkspaceLayoutSnapshot] = [:], virtualWorkspaces: [Int: Set<CGWindowID>] = [:], activeVirtualWorkspace: Int = 1,
+        bindings: BindingStore<SystemShortcut> = BindingStore(), interactionMode: InteractionMode = .idle, policy: DesktopPolicy = .standard, nextMRURank: Int = 1, nextCreationRank: Int = 1
     ) {
         self.displays = displays
         self.activeDisplayID = activeDisplayID ?? displays.first(where: \.isMain)?.id ?? displays.first?.id
@@ -621,100 +518,53 @@ public struct DesktopState: Equatable, Sendable {
 
     // --- [QUERIES]
 
-    public var activeDisplay: DisplayFrame? {
-        activeDisplayID.flatMap { id in displays.first { display in display.id == id } }
-            ?? displays.first(where: \.isMain)
-            ?? displays.first
-    }
+    public var activeDisplay: DisplayFrame? { activeDisplayID.flatMap { id in displays.first { display in display.id == id } } ?? displays.first(where: \.isMain) ?? displays.first }
 
-    public var activeSpaceID: UInt64? {
-        activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] }
-            ?? activeSpaceByDisplay.values.first
-    }
+    public var activeSpaceID: UInt64? { activeDisplay.flatMap { display in activeSpaceByDisplay[display.uuid] } ?? activeSpaceByDisplay.values.first }
 
     public var placementPadding: PlacementPadding {
-        PlacementPadding(
-            outer: policy.padding.outer,
-            windowGap: policy.padding.windowGap,
-            skipInnerGapForCentering: policy.padding.skipInnerGapForCentering,
-        )
+        PlacementPadding(outer: policy.padding.outer, windowGap: policy.padding.windowGap, skipInnerGapForCentering: policy.padding.skipInnerGapForCentering)
     }
 
-    public func display(id: UInt32) -> DisplayFrame? {
-        displays.first { display in display.id == id }
-    }
+    public func display(id: UInt32) -> DisplayFrame? { displays.first { display in display.id == id } }
 
-    public func display(uuid: UUID) -> DisplayFrame? {
-        displays.first { display in display.uuid == uuid }
-    }
+    public func display(uuid: UUID) -> DisplayFrame? { displays.first { display in display.uuid == uuid } }
 
     public func display(containing point: CGPoint) -> DisplayFrame? {
-        displays.first { display in display.isUsable && display.bounds.contains(point) }
-            ?? DisplayFrame.greatestOverlap(for: CGRect(origin: point, size: CGSize(width: 1, height: 1)), in: displays)
+        displays.first { display in display.isUsable && display.bounds.contains(point) } ?? DisplayFrame.greatestOverlap(for: CGRect(origin: point, size: CGSize(width: 1, height: 1)), in: displays)
             ?? activeDisplay
     }
 
-    public func display(for window: WindowSnapshot) -> DisplayFrame? {
-        display(id: window.displayID)
-            ?? DisplayFrame.greatestOverlap(for: window.frame, in: displays)
-            ?? activeDisplay
-    }
+    public func display(for window: WindowSnapshot) -> DisplayFrame? { display(id: window.displayID) ?? DisplayFrame.greatestOverlap(for: window.frame, in: displays) ?? activeDisplay }
 
-    public func surfaceKey(for display: DisplayFrame) -> ZoneSurfaceKey {
-        ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0)
-    }
+    public func surfaceKey(for display: DisplayFrame) -> ZoneSurfaceKey { ZoneSurfaceKey(displayUUID: display.uuid, spaceID: activeSpaceByDisplay[display.uuid] ?? 0) }
 
-    public func layoutMode(for spaceID: UInt64) -> LayoutMode {
-        layoutModes[spaceID] ?? policy.defaultLayoutMode
-    }
+    public func layoutMode(for spaceID: UInt64) -> LayoutMode { layoutModes[spaceID] ?? policy.defaultLayoutMode }
 
     public func resolveWindow(for target: WindowTarget) -> WindowSnapshot? {
         switch target {
-            case .focused:
-                focusedWindowID.flatMap { id in windows[id] } ?? frontmostWindow
-            case .window(let id):
-                windows[id]
-            case .frontmost:
-                frontmostWindow
-            case .underCursor(let point):
-                orderedWindows.first { window in !window.isMinimized && !window.isHidden && window.frame.contains(point) }
-            case .application(let bundleID):
-                orderedWindows.first { window in window.bundleID == bundleID }
+        case .focused: focusedWindowID.flatMap { id in windows[id] } ?? frontmostWindow
+        case .window(let id): windows[id]
+        case .frontmost: frontmostWindow
+        case .underCursor(let point): orderedWindows.first { window in !window.isMinimized && !window.isHidden && window.frame.contains(point) }
+        case .application(let bundleID): orderedWindows.first { window in window.bundleID == bundleID }
         }
     }
 
-    public var orderedWindows: [WindowSnapshot] {
-        windows.values.sorted { lhs, rhs in
-            lhs.mruRank != rhs.mruRank ? lhs.mruRank < rhs.mruRank : lhs.id < rhs.id
-        }
-    }
+    public var orderedWindows: [WindowSnapshot] { windows.values.sorted { lhs, rhs in lhs.mruRank != rhs.mruRank ? lhs.mruRank < rhs.mruRank : lhs.id < rhs.id } }
 
-    public var frontmostWindow: WindowSnapshot? {
-        orderedWindows.first { window in !window.isMinimized && !window.isHidden }
-    }
+    public var frontmostWindow: WindowSnapshot? { orderedWindows.first { window in !window.isMinimized && !window.isHidden } }
 
-    public var switcherCandidates: [SwitcherCandidate<CGWindowID>] {
-        orderedWindows.map(\.switcherCandidate)
-    }
+    public var switcherCandidates: [SwitcherCandidate<CGWindowID>] { orderedWindows.map(\.switcherCandidate) }
 
     public func focusBorderTarget(for windowID: CGWindowID?) -> FocusBorderTarget? {
-        guard let windowID, let window = windows[windowID], !window.isMinimized, !window.isHidden else {
-            return nil
-        }
-        return FocusBorderTarget(
-            frame: window.frame,
-            relativeWindowID: window.id,
-            cornerRadii: window.cornerRadii,
-        )
+        guard let windowID, let window = windows[windowID], !window.isMinimized, !window.isHidden else { return nil }
+        return FocusBorderTarget(frame: window.frame, relativeWindowID: window.id, cornerRadii: window.cornerRadii)
     }
 
-    var focusedBorderEffects: [DesktopEffect] {
-        focusBorderTarget(for: focusedWindowID).map { target in [.presentFocusBorder(target)] } ?? []
-    }
+    var focusedBorderEffects: [DesktopEffect] { focusBorderTarget(for: focusedWindowID).map { target in [.presentFocusBorder(target)] } ?? [] }
 
-    var focusedBorderOrHideEffect: DesktopEffect {
-        focusBorderTarget(for: focusedWindowID).map(DesktopEffect.presentFocusBorder) ?? .hideFocusBorder
-    }
+    var focusedBorderOrHideEffect: DesktopEffect { focusBorderTarget(for: focusedWindowID).map(DesktopEffect.presentFocusBorder) ?? .hideFocusBorder }
 
     func focusBorderEffects(affecting windowIDs: Set<CGWindowID>) -> [DesktopEffect] {
         guard let focusedWindowID, windowIDs.contains(focusedWindowID) else { return [] }

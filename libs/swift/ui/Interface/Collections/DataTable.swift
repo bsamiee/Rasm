@@ -4,8 +4,7 @@ public import SwiftUI
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnContent<Row, KeyPathComparator<Row>>>: View
-where Row.ID: Hashable & Sendable {
+public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnContent<Row, KeyPathComparator<Row>>>: View where Row.ID: Hashable & Sendable {
     private let rows: [Row]
     private let selection: Binding<Set<Row.ID>>
     private let sortOrder: Binding<[KeyPathComparator<Row>]>
@@ -16,11 +15,8 @@ where Row.ID: Hashable & Sendable {
     @Environment(\.appearsActive) private var appearsActive
 
     public init(
-        _ rows: [Row],
-        selection: Binding<Set<Row.ID>>,
-        sortOrder: Binding<[KeyPathComparator<Row>]>,
-        onActivate: (@MainActor (Row.ID) -> Void)? = nil,
-        @TableColumnBuilder<Row, KeyPathComparator<Row>> columns: @escaping () -> Columns,
+        _ rows: [Row], selection: Binding<Set<Row.ID>>, sortOrder: Binding<[KeyPathComparator<Row>]>, onActivate: (@MainActor (Row.ID) -> Void)? = nil,
+        @TableColumnBuilder<Row, KeyPathComparator<Row>> columns: @escaping () -> Columns
     ) {
         self.rows = rows.sorted(using: sortOrder.wrappedValue)
         self.selection = selection
@@ -34,9 +30,7 @@ where Row.ID: Hashable & Sendable {
         Group {
             if let onActivate {
                 table.contextMenu(forSelectionType: Row.ID.self) { selected in
-                    if let target = rows.first(where: { row in selected.contains(row.id) }) {
-                        Button(LocalizedStringResource("Open", bundle: .module)) { onActivate(target.id) }
-                    }
+                    if let target = rows.first(where: { row in selected.contains(row.id) }) { Button(LocalizedStringResource("Open", bundle: .module)) { onActivate(target.id) } }
                 } primaryAction: { selected in
                     guard appearsActive, let target = rows.first(where: { row in selected.contains(row.id) }) else { return }
                     onActivate(target.id)
@@ -44,11 +38,9 @@ where Row.ID: Hashable & Sendable {
             } else {
                 table
             }
-        }
-        .onChange(of: rows.map(\.id), initial: true) { _, validIDs in
+        }.onChange(of: rows.map(\.id), initial: true) { _, validIDs in
             let pruned = selection.wrappedValue.intersection(validIDs)
             if pruned != selection.wrappedValue { selection.wrappedValue = pruned }
-        }
-        .background(theme.colors.canvas)
+        }.background(theme.colors.canvas)
     }
 }

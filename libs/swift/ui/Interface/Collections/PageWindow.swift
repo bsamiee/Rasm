@@ -54,26 +54,15 @@ public struct Pagination: View {
         source = .pages(max(0, pageCount))
     }
 
-    public init(
-        page: Binding<Int>,
-        itemCount: Int,
-        pageSize: Binding<Int>,
-        pageSizes: [Int] = [25, 50, 100],
-    ) {
+    public init(page: Binding<Int>, itemCount: Int, pageSize: Binding<Int>, pageSizes: [Int] = [25, 50, 100]) {
         _page = page
-        source = .items(
-            count: max(0, itemCount),
-            pageSize: pageSize,
-            choices: Set(pageSizes.filter { size in size > 0 }).sorted(),
-        )
+        source = .items(count: max(0, itemCount), pageSize: pageSize, choices: Set(pageSizes.filter { size in size > 0 }).sorted())
     }
 
     private var request: Request {
         switch source {
-            case .pages(let count):
-                Request(page: page, count: count, pageSize: 1, defaultPageSize: 1)
-            case .items(let count, let size, let choices):
-                Request(page: page, count: count, pageSize: size.wrappedValue, defaultPageSize: choices.first ?? 1)
+        case .pages(let count): Request(page: page, count: count, pageSize: 1, defaultPageSize: 1)
+        case .items(let count, let size, let choices): Request(page: page, count: count, pageSize: size.wrappedValue, defaultPageSize: choices.first ?? 1)
         }
     }
 
@@ -84,24 +73,12 @@ public struct Pagination: View {
         FlowLayout(spacing: 8, lineSpacing: 6) {
             if case .items(let count, _, _) = source {
                 let range = window.itemIndices
-                if range.isEmpty {
-                    Text("0 of \(count)", bundle: .module)
-                } else {
-                    Text("\(range.lowerBound + 1)–\(range.upperBound) of \(count)", bundle: .module)
-                }
+                if range.isEmpty { Text("0 of \(count)", bundle: .module) } else { Text("\(range.lowerBound + 1)–\(range.upperBound) of \(count)", bundle: .module) }
             }
-            if window.pageCount > 1 {
-                navigation(window)
-            }
-            if case .items(_, let size, let choices) = source, !choices.isEmpty {
-                sizePicker(size, choices: choices)
-            }
-        }
-        .monospacedDigit()
-        .onChange(of: currentRequest, initial: true) {
-            if case .items(_, let size, _) = source, currentRequest.pageSize != currentRequest.capacity {
-                size.wrappedValue = currentRequest.capacity
-            }
+            if window.pageCount > 1 { navigation(window) }
+            if case .items(_, let size, let choices) = source, !choices.isEmpty { sizePicker(size, choices: choices) }
+        }.monospacedDigit().onChange(of: currentRequest, initial: true) {
+            if case .items(_, let size, _) = source, currentRequest.pageSize != currentRequest.capacity { size.wrappedValue = currentRequest.capacity }
             let clampedPage = request.window.page
             if page != clampedPage { page = clampedPage }
         }
@@ -110,14 +87,9 @@ public struct Pagination: View {
     private func sizePicker(_ size: Binding<Int>, choices: [Int]) -> some View {
         let capacity = request.capacity
         let options = choices.contains(capacity) ? choices : (choices + [capacity]).sorted()
-        let selection = Binding(
-            get: { request.capacity },
-            set: { choice, transaction in size.transaction(transaction).wrappedValue = choice },
-        )
+        let selection = Binding(get: { request.capacity }, set: { choice, transaction in size.transaction(transaction).wrappedValue = choice })
         return Picker(selection: selection) {
-            ForEach(options, id: \.self) { choice in
-                Text(choice, format: .number).tag(choice)
-            }
+            ForEach(options, id: \.self) { choice in Text(choice, format: .number).tag(choice) }
         } label: {
             Text("Per page", bundle: .module)
         }
@@ -133,9 +105,9 @@ public struct Pagination: View {
             [Slot.page(1)]
             + visible.adjacentPairs().flatMap { before, number -> [Slot] in
                 switch number - before {
-                    case 1: [.page(number)]
-                    case 2: [.page(before + 1), .page(number)]
-                    default: [.gap(after: before), .page(number)]
+                case 1: [.page(number)]
+                case 2: [.page(before + 1), .page(number)]
+                default: [.gap(after: before), .page(number)]
                 }
             }
 
@@ -143,36 +115,27 @@ public struct Pagination: View {
             Button {
                 page = previous
             } label: {
-                Image(systemName: "chevron.backward")
-                    .accessibilityLabel(Text("Previous page", bundle: .module))
-            }
-            .disabled(previous == current)
+                Image(systemName: "chevron.backward").accessibilityLabel(Text("Previous page", bundle: .module))
+            }.disabled(previous == current)
 
             ForEach(slots, id: \.self) { slot in
                 switch slot {
-                    case .page(let number):
-                        Button {
-                            page = number
-                        } label: {
-                            Text(number, format: .number)
-                                .fontWeight(number == current ? .bold : .regular)
-                                .accessibilityLabel(Text("Page \(number)", bundle: .module))
-                        }
-                        .accessibilityAddTraits(number == current ? .isSelected : [])
-                    case .gap:
-                        Text(verbatim: "…").accessibilityHidden(true)
+                case .page(let number):
+                    Button {
+                        page = number
+                    } label: {
+                        Text(number, format: .number).fontWeight(number == current ? .bold : .regular).accessibilityLabel(Text("Page \(number)", bundle: .module))
+                    }.accessibilityAddTraits(number == current ? .isSelected : [])
+                case .gap: Text(verbatim: "…").accessibilityHidden(true)
                 }
             }
 
             Button {
                 page = next
             } label: {
-                Image(systemName: "chevron.forward")
-                    .accessibilityLabel(Text("Next page", bundle: .module))
-            }
-            .disabled(next == current)
-        }
-        .accessibilityElement(children: .contain)
+                Image(systemName: "chevron.forward").accessibilityLabel(Text("Next page", bundle: .module))
+            }.disabled(next == current)
+        }.accessibilityElement(children: .contain)
     }
 }
 
@@ -198,8 +161,8 @@ public struct PageIndicator: View {
                 let last = first + (length - 1)
                 let layout =
                     switch axis {
-                        case .horizontal: AnyLayout(HStackLayout(spacing: 2))
-                        case .vertical: AnyLayout(VStackLayout(spacing: 2))
+                    case .horizontal: AnyLayout(HStackLayout(spacing: 2))
+                    case .vertical: AnyLayout(VStackLayout(spacing: 2))
                     }
                 layout {
                     ForEach(first...last, id: \.self) { number in
@@ -207,25 +170,17 @@ public struct PageIndicator: View {
                         let isEdge = (number == first && first > 1) || (number == last && last < count)
                         let diameter: CGFloat =
                             switch (isCurrent, isEdge) {
-                                case (true, _): 9
-                                case (false, true): 4
-                                case (false, false): 7
+                            case (true, _): 9
+                            case (false, true): 4
+                            case (false, false): 7
                             }
                         Button {
                             page = number
                         } label: {
-                            Circle()
-                                .fill(isCurrent ? theme.colors.accent : theme.colors.secondary)
-                                .frame(width: diameter, height: diameter)
-                                .frame(width: 22, height: 22)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("Page \(number) of \(count)", bundle: .module))
-                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                            Circle().fill(isCurrent ? theme.colors.accent : theme.colors.secondary).frame(width: diameter, height: diameter).frame(width: 22, height: 22).contentShape(.rect)
+                        }.buttonStyle(.plain).accessibilityLabel(Text("Page \(number) of \(count)", bundle: .module)).accessibilityAddTraits(isCurrent ? .isSelected : [])
                     }
-                }
-                .accessibilityElement(children: .contain)
+                }.accessibilityElement(children: .contain)
             }
         }
     }

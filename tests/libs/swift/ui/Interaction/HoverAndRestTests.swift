@@ -7,10 +7,8 @@ internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct HoverAndRestTests {
-    @Test
-    func restSuppressesJitterWithinThresholdAndReleasesBeyondIt() {
+@Suite struct HoverAndRestTests {
+    @Test func restSuppressesJitterWithinThresholdAndReleasesBeyondIt() {
         var rest = RestFilter(threshold: 3)
         #expect(!rest.isSuppressed)
         let initialAccepted = rest.accepts(CGPoint(x: 10, y: 10))
@@ -45,8 +43,7 @@ struct HoverAndRestTests {
         #expect(!rest.isSuppressed)
     }
 
-    @Test
-    func hoverIntentSchedulesAsymmetricDwellAndCancelsOnReentryOrRevocation() {
+    @Test func hoverIntentSchedulesAsymmetricDwellAndCancelsOnReentryOrRevocation() {
         let dwell = HoverDwell.asymmetric
         var state = HoverIntentState(isAllowed: true)
 
@@ -80,31 +77,15 @@ struct HoverAndRestTests {
         #expect(!revoked.state.isEngaged)
         #expect(!revoked.state.isAllowed)
 
-        let immediate = HoverIntentState(isAllowed: true).next(
-            on: .pointerChanged(inside: true),
-            dwell: .immediate,
-        )
+        let immediate = HoverIntentState(isAllowed: true).next(on: .pointerChanged(inside: true), dwell: .immediate)
         expectNoDifference(immediate.engagementChanged, true)
         expectNoDifference(immediate.scheduleDelay, nil)
     }
 
-    @Test
-    @MainActor
-    func cursorStyleCoversAllStandardStylesAndAppKitEquivalents() {
+    @Test @MainActor func cursorStyleCoversAllStandardStylesAndAppKitEquivalents() {
         let cases: [CursorStyle] = [
-            .default,
-            .horizontalText,
-            .verticalText,
-            .rectSelection,
-            .grabIdle,
-            .grabActive,
-            .link,
-            .zoomIn,
-            .zoomOut,
-            .columnResize(directions: .all),
-            .rowResize(directions: .all),
-            .frameResize(position: .topTrailing, directions: .all),
-            .image(Image(systemName: "plus"), hotSpot: .center),
+            .default, .horizontalText, .verticalText, .rectSelection, .grabIdle, .grabActive, .link, .zoomIn, .zoomOut, .columnResize(directions: .all), .rowResize(directions: .all),
+            .frameResize(position: .topTrailing, directions: .all), .image(Image(systemName: "plus"), hotSpot: .center)
         ]
 
         let missingCursors = cases.dropLast().filter { style in style.appKitCursor == nil }
@@ -119,30 +100,17 @@ struct HoverAndRestTests {
         expectNoDifference(EnvironmentValues().cursorStyle, nil)
     }
 
-    @Test
-    @MainActor
-    func trackingHoverOptionsViewAndSampleEmitExpectedPhases() throws {
+    @Test @MainActor func trackingHoverOptionsViewAndSampleEmitExpectedPhases() throws {
         let options: NSTrackingArea.Options = [.activeInKeyWindow, .inVisibleRect, .assumeInside]
         var samples: [TrackingHoverSample] = []
-        let view = TrackingHoverView(frame: NSRect(x: 0, y: 0, width: 100, height: 100), options: options) { sample in
-            samples.append(sample)
-        }
+        let view = TrackingHoverView(frame: NSRect(x: 0, y: 0, width: 100, height: 100), options: options) { sample in samples.append(sample) }
         expectNoDifference(view.options, options.union([.mouseEnteredAndExited, .mouseMoved]))
         #expect(view.isFlipped)
         let hitTestIgnored = view.hitTest(NSPoint(x: 10, y: 10)) == nil
         #expect(hitTestIgnored)
 
         let move = NSEvent.mouseEvent(
-            with: .mouseMoved,
-            location: NSPoint(x: 12, y: 24),
-            modifierFlags: [.option],
-            timestamp: 1.0,
-            windowNumber: 0,
-            context: nil,
-            eventNumber: 1,
-            clickCount: 0,
-            pressure: 0,
-        )
+            with: .mouseMoved, location: NSPoint(x: 12, y: 24), modifierFlags: [.option], timestamp: 1.0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0)
         let moveEvent = try #require(move)
         view.mouseEntered(with: moveEvent)
         view.mouseEntered(with: moveEvent)
@@ -153,12 +121,9 @@ struct HoverAndRestTests {
         expectNoDifference(
             samples,
             [
-                TrackingHoverSample(phase: .entered(CGPoint(x: 12, y: 76)), modifiers: [.option]),
-                TrackingHoverSample(phase: .moved(CGPoint(x: 12, y: 76)), modifiers: [.option]),
-                TrackingHoverSample(phase: .moved(CGPoint(x: 12, y: 76)), modifiers: [.option]),
-                TrackingHoverSample(phase: .exited, modifiers: []),
-            ],
-        )
+                TrackingHoverSample(phase: .entered(CGPoint(x: 12, y: 76)), modifiers: [.option]), TrackingHoverSample(phase: .moved(CGPoint(x: 12, y: 76)), modifiers: [.option]),
+                TrackingHoverSample(phase: .moved(CGPoint(x: 12, y: 76)), modifiers: [.option]), TrackingHoverSample(phase: .exited, modifiers: [])
+            ])
         #expect(!view.isInside)
     }
 }

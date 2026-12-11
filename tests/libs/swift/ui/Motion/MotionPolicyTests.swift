@@ -7,21 +7,14 @@ internal import Testing
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 private let resolveCases: [(policy: MotionPolicy, fallback: MotionFallback, isTracking: Bool, expected: Animation?)] = [
-    (.system, .fade, false, .bouncy),
-    (.system, .cut, false, .bouncy),
-    (.reduced, .fade, false, MotionScale.reducedCrossfade),
-    (.reduced, .fade, true, nil),
-    (.reduced, .cut, false, nil),
-    (.disabled, .fade, false, nil),
-    (.disabled, .cut, true, nil),
+    (.system, .fade, false, .bouncy), (.system, .cut, false, .bouncy), (.reduced, .fade, false, MotionScale.reducedCrossfade), (.reduced, .fade, true, nil), (.reduced, .cut, false, nil),
+    (.disabled, .fade, false, nil), (.disabled, .cut, true, nil)
 ]
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite
-struct MotionPolicyTests {
-    @Test
-    func policyOrderingReflectsRestrictivenessLattice() {
+@Suite struct MotionPolicyTests {
+    @Test func policyOrderingReflectsRestrictivenessLattice() {
         let sorted = [MotionPolicy.disabled, .system, .reduced].sorted()
         let matchesOrder = sorted == [.system, .reduced, .disabled]
         let reducedBeatsSystem = max(MotionPolicy.system, .reduced) == .reduced
@@ -37,20 +30,13 @@ struct MotionPolicyTests {
         #expect(disabledBlocksAll)
     }
 
-    @Test(arguments: resolveCases)
-    func resolveSelectsCrossfadeForReducedAndPreservesTracking(
-        policy: MotionPolicy,
-        fallback: MotionFallback,
-        isTracking: Bool,
-        expected: Animation?,
-    ) {
+    @Test(arguments: resolveCases) func resolveSelectsCrossfadeForReducedAndPreservesTracking(policy: MotionPolicy, fallback: MotionFallback, isTracking: Bool, expected: Animation?) {
         let resolved = policy.resolve(.bouncy, fallback: fallback, isTracking: isTracking)
         let matchesExpectation = resolved == expected
         #expect(matchesExpectation)
     }
 
-    @Test
-    func effectivePolicyCollapsesReducedCutToDisabled() {
+    @Test func effectivePolicyCollapsesReducedCutToDisabled() {
         let systemFade = MotionPolicy.system.effectivePolicy(for: .fade) == .system
         let systemCut = MotionPolicy.system.effectivePolicy(for: .cut) == .system
         let reducedFade = MotionPolicy.reduced.effectivePolicy(for: .fade) == .reduced
@@ -63,8 +49,7 @@ struct MotionPolicyTests {
         #expect(disabledFade)
     }
 
-    @Test
-    func applyRespectsDisablesAnimationsAndDisabledPolicy() {
+    @Test func applyRespectsDisablesAnimationsAndDisabledPolicy() {
         var locked = Transaction(animation: .smooth)
         locked.disablesAnimations = true
         locked.tracksVelocity = true
@@ -107,16 +92,13 @@ struct MotionPolicyTests {
         #expect(disabledTracksVelocity)
     }
 
-    @Test
-    func motionScaleReducedDurationAndTokensArePositiveAndOrdered() {
+    @Test func motionScaleReducedDurationAndTokensArePositiveAndOrdered() {
         let positiveReduced = MotionScale.reducedDuration > 0
         #expect(positiveReduced)
         let scale = MotionScale.standard
         let instantIsNil = scale.spring(for: .instant) == nil
         #expect(instantIsNil)
-        let durations = [MotionScale.Token.micro, .snappy, .smooth, .gentle].compactMap { token in
-            scale.spring(for: token)?.duration
-        }
+        let durations = [MotionScale.Token.micro, .snappy, .smooth, .gentle].compactMap { token in scale.spring(for: token)?.duration }
         let hasFourTokens = durations.count == 4
         #expect(hasFourTokens)
         let strictlyIncreasing = zip(durations, durations.dropFirst()).allSatisfy { lhs, rhs in lhs < rhs }
@@ -136,8 +118,7 @@ struct MotionPolicyTests {
         #expect(nanVelocity)
     }
 
-    @Test
-    func renderActivityMergeSelectsStrictestActivity() {
+    @Test func renderActivityMergeSelectsStrictestActivity() {
         let activeMerged = RenderActivity.active.merged(with: .active) == .active
         let throttled60 = RenderActivity.active.merged(with: .throttled(hz: 60)) == .throttled(hz: 60)
         let throttled30 = RenderActivity.throttled(hz: 60).merged(with: .throttled(hz: 30)) == .throttled(hz: 30)
@@ -156,17 +137,11 @@ struct MotionPolicyTests {
         #expect(interval40)
     }
 
-    @MainActor
-    @Test
-    func surfaceInteractionChannelClampsAndResets() {
+    @MainActor @Test func surfaceInteractionChannelClampsAndResets() {
         let channel = SurfaceInteractionChannel()
         let startsIdle = channel.current == .idle
         #expect(startsIdle)
-        let outOfBounds = SurfaceInteraction(
-            phase: .dragging,
-            normalizedLocation: CGPoint(x: 1.5, y: -0.2),
-            velocity: CGVector(dx: 24, dy: -12),
-        )
+        let outOfBounds = SurfaceInteraction(phase: .dragging, normalizedLocation: CGPoint(x: 1.5, y: -0.2), velocity: CGVector(dx: 24, dy: -12))
         channel.update(outOfBounds)
         let isDragging = channel.current.phase == .dragging
         let clampedLocation = channel.current.normalizedLocation == CGPoint(x: 1, y: 0)
@@ -175,11 +150,7 @@ struct MotionPolicyTests {
         #expect(clampedLocation)
         #expect(isPressed)
 
-        let nonFinite = SurfaceInteraction(
-            phase: .hovered,
-            normalizedLocation: CGPoint(x: CGFloat.nan, y: .infinity),
-            velocity: CGVector(dx: .nan, dy: -.infinity),
-        )
+        let nonFinite = SurfaceInteraction(phase: .hovered, normalizedLocation: CGPoint(x: CGFloat.nan, y: .infinity), velocity: CGVector(dx: .nan, dy: -.infinity))
         channel.update(nonFinite)
         let centerFallback = channel.current.normalizedLocation == CGPoint(x: 0.5, y: 0.5)
         let zeroVelocityFallback = channel.current.velocity == .zero
@@ -195,8 +166,7 @@ struct MotionPolicyTests {
         #expect(inactive)
     }
 
-    @Test
-    func motionEffectScheduleSuppressesWithinCooldown() {
+    @Test func motionEffectScheduleSuppressesWithinCooldown() {
         var schedule = MotionEffectSchedule()
         let t0 = ContinuousClock.now
         let acceptedFirst = schedule.acceptTrigger(at: t0, cooldown: .milliseconds(50))
@@ -207,9 +177,7 @@ struct MotionPolicyTests {
         #expect(acceptedAfterCooldown)
     }
 
-    @MainActor
-    @Test
-    func transitionAndCoreAnimationClampInvalidInputs() {
+    @MainActor @Test func transitionAndCoreAnimationClampInvalidInputs() {
         let scaleFade = ScaleFadeTransition(scale: -1, blur: -4)
         let slideFade = SlideFadeTransition(edge: .leading, offset: .nan)
         let scaleClamped = scaleFade.scale == 0.92 && scaleFade.blur == 0

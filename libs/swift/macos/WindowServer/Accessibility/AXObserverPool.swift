@@ -10,9 +10,7 @@ internal import Synchronization
 // --- [SERVICES] ------------------------------------------------------------------------
 
 private enum LiveAXObserverRegistry {
-    struct Entry: Sendable {
-        let handler: @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
-    }
+    struct Entry: Sendable { let handler: @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void }
 
     struct State: Sendable {
         var nextToken: UInt = 1
@@ -30,27 +28,15 @@ private enum LiveAXObserverRegistry {
         }
     }
 
-    static func unregister(token: UInt) {
-        _ = state.withLock { current in current.entries.removeValue(forKey: token) }
-    }
+    static func unregister(token: UInt) { _ = state.withLock { current in current.entries.removeValue(forKey: token) } }
 
-    @unsafe
-    static func dispatch(
-        element: AXUIElement,
-        notification: CFString,
-        info: CFDictionary?,
-        context: UnsafeMutableRawPointer?,
-    ) {
+    @unsafe static func dispatch(element: AXUIElement, notification: CFString, info: CFDictionary?, context: UnsafeMutableRawPointer?) {
         guard let context = unsafe context else { return }
         let token = UInt(bitPattern: context)
         let handler = state.withLock { current in current.entries[token]?.handler }
         guard let handler else { return }
         let rawInfo = info as? [String: Any] ?? [:]
-        let details = Dictionary(
-            uniqueKeysWithValues: rawInfo.map { key, value in
-                (NSAccessibility.NotificationUserInfoKey(rawValue: key), value)
-            }
-        )
+        let details = Dictionary(uniqueKeysWithValues: rawInfo.map { key, value in (NSAccessibility.NotificationUserInfoKey(rawValue: key), value) })
         handler(element, NSAccessibility.Notification(rawValue: notification as String), details)
     }
 }
@@ -81,31 +67,21 @@ package final class AXObserverSession: Sendable {
     // --- [INITIALIZATION]
 
     package convenience init(
-        pid: pid_t,
-        runLoop: CFRunLoop,
-        detachTimeout: Duration = AXWorkerPolicy.default.observerDetachTimeout,
-        handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void,
-    ) throws(DomainError<WindowServerReason>) {
-        try self.init(pid: pid, runLoop: runLoop, ownedThread: nil, detachTimeout: detachTimeout, handler: handler)
-    }
+        pid: pid_t, runLoop: CFRunLoop, detachTimeout: Duration = AXWorkerPolicy.default.observerDetachTimeout,
+        handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
+    ) throws(DomainError<WindowServerReason>) { try self.init(pid: pid, runLoop: runLoop, ownedThread: nil, detachTimeout: detachTimeout, handler: handler) }
 
     package convenience init(
-        pid: pid_t,
-        detachTimeout: Duration = AXWorkerPolicy.default.observerDetachTimeout,
-        handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void,
+        pid: pid_t, detachTimeout: Duration = AXWorkerPolicy.default.observerDetachTimeout,
+        handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
     ) throws(DomainError<WindowServerReason>) {
-        guard let thread = DedicatedRunLoopThread(name: "rasm.ax.observer.\(pid)") else {
-            throw DomainError<WindowServerReason>(subject: "AXObserverRunLoop(\(pid))", reason: .notOpen)
-        }
+        guard let thread = DedicatedRunLoopThread(name: "rasm.ax.observer.\(pid)") else { throw DomainError<WindowServerReason>(subject: "AXObserverRunLoop(\(pid))", reason: .notOpen) }
         try self.init(pid: pid, runLoop: thread.runLoop, ownedThread: thread, detachTimeout: detachTimeout, handler: handler)
     }
 
     private init(
-        pid: pid_t,
-        runLoop: CFRunLoop,
-        ownedThread: DedicatedRunLoopThread?,
-        detachTimeout: Duration,
-        handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void,
+        pid: pid_t, runLoop: CFRunLoop, ownedThread: DedicatedRunLoopThread?, detachTimeout: Duration,
+        handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
     ) throws(DomainError<WindowServerReason>) {
         var observerRef: AXObserver?
         let createError = unsafe AXObserverCreateWithInfoCallback(pid, liveAXObserverInfoTrampoline, &observerRef)
@@ -118,21 +94,14 @@ package final class AXObserverSession: Sendable {
         self.detachTimeout = detachTimeout
         self.ownedThread = ownedThread
         token = LiveAXObserverRegistry.register(handler: handler)
-        state = Mutex(
-            SessionState(
-                source: RunLoopSource(source: AXObserverGetRunLoopSource(observer), runLoop: runLoop)
-            )
-        )
+        state = Mutex(SessionState(source: RunLoopSource(source: AXObserverGetRunLoopSource(observer), runLoop: runLoop)))
     }
 
-    deinit {
-        invalidate()
-    }
+    deinit { invalidate() }
 
     // --- [OPERATIONS]
 
-    @discardableResult
-    package func addNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
+    @discardableResult package func addNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
         guard state.withLock({ current in !current.invalidated }) else { return .invalidUIElementObserver }
         let context = unsafe UnsafeMutableRawPointer(bitPattern: token)
         let status = unsafe AXObserverAddNotification(observer, element, notification.rawValue as CFString, context)
@@ -150,22 +119,16 @@ package final class AXObserverSession: Sendable {
         return status
     }
 
-    @discardableResult
-    package func removeNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
+    @discardableResult package func removeNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
         forgetNotification(notification, for: element)
         return AXObserverRemoveNotification(observer, element, notification.rawValue as CFString)
     }
 
     func forgetNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) {
-        _ = state.withLock { current in
-            current.tracked.remove(TrackedNotification(element: element, notification: notification))
-        }
+        _ = state.withLock { current in current.tracked.remove(TrackedNotification(element: element, notification: notification)) }
     }
 
-    func register(
-        _ notifications: [NSAccessibility.Notification],
-        for element: AXUIElement,
-    ) throws(DomainError<WindowServerReason>) -> @Sendable () -> Void {
+    func register(_ notifications: [NSAccessibility.Notification], for element: AXUIElement) throws(DomainError<WindowServerReason>) -> @Sendable () -> Void {
         for notification in notifications {
             let answer = addNotification(notification, for: element)
             guard answer == .success || answer == .notificationAlreadyRegistered else {
@@ -214,21 +177,15 @@ final class AXWindowIdentityCache: Sendable {
     private struct Key: Hashable, Sendable {
         let element: AXUIElement
 
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            CFEqual(lhs.element, rhs.element)
-        }
+        static func == (lhs: Self, rhs: Self) -> Bool { CFEqual(lhs.element, rhs.element) }
 
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(CFHash(element))
-        }
+        func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
     }
 
     private enum Observation: Sendable {
         case idle, unavailable, active(AXObserverSession), closed
 
-        var session: AXObserverSession? {
-            if case .active(let session) = self { session } else { nil }
-        }
+        var session: AXObserverSession? { if case .active(let session) = self { session } else { nil } }
     }
 
     private struct State: Sendable {
@@ -271,9 +228,7 @@ final class AXWindowIdentityCache: Sendable {
         }
     }
 
-    func id(of element: AXUIElement) -> CGWindowID? {
-        state.withLock { current in current.byElement[Key(element: element)] }
-    }
+    func id(of element: AXUIElement) -> CGWindowID? { state.withLock { current in current.byElement[Key(element: element)] } }
 
     func store(_ element: AXUIElement, for id: CGWindowID) {
         let key = Key(element: element)
@@ -282,9 +237,7 @@ final class AXWindowIdentityCache: Sendable {
             if current.byID[id] == key { return ([], false, false) }
             let conflicts = Set([id, current.byElement[key] ?? id])
             let replaced = conflicts.compactMap { current.remove($0) }
-            let overflow = current.recency.first.flatMap { oldest in
-                current.byID.count >= policy.windowCacheCapacity ? current.remove(oldest) : nil
-            }
+            let overflow = current.recency.first.flatMap { oldest in current.byID.count >= policy.windowCacheCapacity ? current.remove(oldest) : nil }
             current.destroyed.removeValue(forKey: key)
             if let index = current.destroyedRecency.firstIndex(of: key) { current.destroyedRecency.remove(at: index) }
             current.byID[id] = key
@@ -308,29 +261,22 @@ final class AXWindowIdentityCache: Sendable {
         let session = state.withLock { current in current.observation.session }
         removed.forEach { key in session?.removeNotification(.uiElementDestroyed, for: key.element) }
         session?.addNotification(.uiElementDestroyed, for: element)
-        if state.withLock({ current in current.byElement[key] == nil }) {
-            session?.forgetNotification(.uiElementDestroyed, for: element)
-        }
+        if state.withLock({ current in current.byElement[key] == nil }) { session?.forgetNotification(.uiElementDestroyed, for: element) }
     }
 
     func remove(_ id: CGWindowID) {
-        let (key, session) = state.withLock { current in
-            (current.remove(id), current.observation.session)
-        }
+        let (key, session) = state.withLock { current in (current.remove(id), current.observation.session) }
         if let key { session?.removeNotification(.uiElementDestroyed, for: key.element) }
     }
 
-    @discardableResult
-    func remove(_ element: AXUIElement) -> CGWindowID? {
+    @discardableResult func remove(_ element: AXUIElement) -> CGWindowID? {
         let key = Key(element: element)
         let (id, session) = state.withLock { current -> (CGWindowID?, AXObserverSession?) in
             guard let id = current.byElement[key] else { return (current.destroyed[key], nil) }
             _ = current.remove(id)
             current.destroyed[key] = id
             current.destroyedRecency.append(key)
-            if current.destroyed.count > policy.windowCacheCapacity, let oldest = current.destroyedRecency.popFirst() {
-                current.destroyed.removeValue(forKey: oldest)
-            }
+            if current.destroyed.count > policy.windowCacheCapacity, let oldest = current.destroyedRecency.popFirst() { current.destroyed.removeValue(forKey: oldest) }
             return (id, current.observation.session)
         }
         session?.forgetNotification(.uiElementDestroyed, for: element)
@@ -349,17 +295,8 @@ final class AXWindowIdentityCache: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private extension Duration {
-    var floatingSeconds: Float {
-        Float(components.seconds) + Float(components.attoseconds) * 1e-18
-    }
-}
+private extension Duration { var floatingSeconds: Float { Float(components.seconds) + Float(components.attoseconds) * 1e-18 } }
 
-private let liveAXObserverInfoTrampoline: AXObserverCallbackWithInfo = {
-    _,
-    element,
-    notification,
-    info,
-    context in
+private let liveAXObserverInfoTrampoline: AXObserverCallbackWithInfo = { _, element, notification, info, context in
     unsafe LiveAXObserverRegistry.dispatch(element: element, notification: notification, info: info, context: context)
 }

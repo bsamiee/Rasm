@@ -39,24 +39,12 @@ func switchExpression(subject: ExprSyntax, cases: SwitchCaseListSyntax) -> CodeB
             item: .expr(
                 ExprSyntax(
                     SwitchExprSyntax(
-                        switchKeyword: .keyword(.switch, trailingTrivia: .space),
-                        subject: subject,
-                        leftBrace: .leftBraceToken(leadingTrivia: .space, trailingTrivia: .newline),
-                        cases: cases,
-                        rightBrace: .rightBraceToken(leadingTrivia: .newline),
-                    )
-                )
-            )
-        )
+                        switchKeyword: .keyword(.switch, trailingTrivia: .space), subject: subject, leftBrace: .leftBraceToken(leadingTrivia: .space, trailingTrivia: .newline), cases: cases,
+                        rightBrace: .rightBraceToken(leadingTrivia: .newline)))))
     }
 }
 
-func extensionDeclaration(
-    of type: some TypeSyntaxProtocol,
-    conformingTo protocols: [TypeSyntax],
-    whereClause: String,
-    body: String,
-) throws -> ExtensionDeclSyntax {
+func extensionDeclaration(of type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax], whereClause: String, body: String) throws -> ExtensionDeclSyntax {
     let conformance = protocols.isEmpty ? "" : ": \(protocols.map(\.trimmedDescription).joined(separator: ", "))"
     let constraint = protocols.isEmpty ? "" : whereClause
     return try ExtensionDeclSyntax(
@@ -64,6 +52,5 @@ func extensionDeclaration(
         nonisolated extension \(raw: type.trimmedDescription)\(raw: conformance)\(raw: constraint) {
         \(raw: body)
         }
-        """
-    )
+        """)
 }

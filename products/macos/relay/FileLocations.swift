@@ -11,15 +11,10 @@ nonisolated struct FileLocations: Sendable {
     let home: URL
     let stateDirectory: URL
 
-    init(home: URL, stateDirectory: URL = AppIdentity.current.state) {
-        (self.home, self.stateDirectory) = (home, stateDirectory)
-    }
+    init(home: URL, stateDirectory: URL = AppIdentity.current.state) { (self.home, self.stateDirectory) = (home, stateDirectory) }
 
     init(environment: [Environment.Key: String], stateDirectory: URL = AppIdentity.current.state) {
-        self.init(
-            home: environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory,
-            stateDirectory: stateDirectory,
-        )
+        self.init(home: environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory, stateDirectory: stateDirectory)
     }
 
     var accountsFile: URL { stateDirectory.appending(path: "accounts.json") }
@@ -39,9 +34,8 @@ nonisolated extension URL {
     }
 
     func createDirectory(permissions: FilePermissions? = nil) throws(AccountError) {
-        do {
-            try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true, attributes: permissions.map { permissions in [.posixPermissions: Int(permissions.rawValue)] })
-        } catch { throw AccountError(subject: lastPathComponent, reason: .filesystem(error as NSError)) }
+        do { try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true, attributes: permissions.map { permissions in [.posixPermissions: Int(permissions.rawValue)] }) } catch
+        { throw AccountError(subject: lastPathComponent, reason: .filesystem(error as NSError)) }
     }
 
     func remove() throws(AccountError) {
@@ -50,14 +44,10 @@ nonisolated extension URL {
 }
 
 nonisolated extension Data {
-    @concurrent func write(to file: URL, permissions: FilePermissions = .ownerReadWrite) async throws(AccountError) {
-        try writeAtomically(to: file, permissions: permissions)
-    }
+    @concurrent func write(to file: URL, permissions: FilePermissions = .ownerReadWrite) async throws(AccountError) { try writeAtomically(to: file, permissions: permissions) }
 
     func writeAtomically(to file: URL, permissions: FilePermissions) throws(AccountError) {
-        do throws(DomainError<FileReason>) {
-            try file.writeAtomically(self, permissions: permissions)
-        } catch {
+        do throws(DomainError<FileReason>) { try file.writeAtomically(self, permissions: permissions) } catch {
             throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError))
         }
     }

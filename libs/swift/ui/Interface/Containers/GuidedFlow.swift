@@ -7,8 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable
-public enum GuidedFlowOutcome: Equatable, Hashable, Sendable {
+@CasePathable public enum GuidedFlowOutcome: Equatable, Hashable, Sendable {
     case completed
     case dismissed
 }
@@ -23,14 +22,7 @@ public struct GuidedStep<ID: Hashable & Sendable>: Identifiable, Equatable, Send
     public let canAdvance: Bool
     public let isOptional: Bool
 
-    public init(
-        id: ID,
-        title: LocalizedStringResource,
-        subtitle: LocalizedStringResource? = nil,
-        systemImage: String? = nil,
-        canAdvance: Bool = true,
-        isOptional: Bool = false,
-    ) {
+    public init(id: ID, title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, canAdvance: Bool = true, isOptional: Bool = false) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
@@ -53,11 +45,8 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
     @Environment(\.motionPolicy) private var motionPolicy
 
     public init(
-        steps: [GuidedStep<ID>],
-        currentStepID: Binding<ID>,
-        finishLabel: LocalizedStringResource? = nil,
-        onFinish: @escaping @MainActor (GuidedFlowOutcome) -> Void,
-        @ContentBuilder content: @escaping (GuidedStep<ID>) -> StepContent,
+        steps: [GuidedStep<ID>], currentStepID: Binding<ID>, finishLabel: LocalizedStringResource? = nil, onFinish: @escaping @MainActor (GuidedFlowOutcome) -> Void,
+        @ContentBuilder content: @escaping (GuidedStep<ID>) -> StepContent
     ) {
         self.steps = steps
         _currentStepID = currentStepID
@@ -74,50 +63,33 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         let isLast = activeIndex >= max(0, steps.count - 1)
 
         let style = ScrollViewportStyle(
-            scrollerChrome: .overlayNoSlot,
-            elasticity: .clamped,
-            sizing: .fitted(),
-            edgeFadeStyle: .soft,
-            floatingAccessories: steps.count > 1 ? [.topHeader, .bottomFooter] : [.bottomFooter],
-        )
+            scrollerChrome: .overlayNoSlot, elasticity: .clamped, sizing: .fitted(), edgeFadeStyle: .soft, floatingAccessories: steps.count > 1 ? [.topHeader, .bottomFooter] : [.bottomFooter])
 
         ScrollHost(style: style) {
             Group {
                 if let activeStep {
                     VStack(alignment: .leading, spacing: theme.spacing.md) {
                         stepHeader(activeStep)
-                        stepContent(activeStep)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .id(activeStep.id)
-                    .transition(.opacity)
+                        stepContent(activeStep).frame(maxWidth: .infinity, alignment: .leading)
+                    }.id(activeStep.id).transition(.opacity)
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .motionAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy), value: activeStep?.id)
+            }.frame(maxWidth: .infinity, alignment: .leading).motionAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy), value: activeStep?.id)
         } header: {
             if steps.count > 1 {
                 StepProgress(
-                    steps,
-                    layout: .horizontal,
+                    steps, layout: .horizontal,
                     status: { step in
                         switch indexByID[step.id] {
-                            case let index? where index < activeIndex: .complete
-                            case activeIndex: .current
-                            default: .upcoming
+                        case let index? where index < activeIndex: .complete
+                        case activeIndex: .current
+                        default: .upcoming
                         }
-                    },
-                ) { step in
-                    Text(step.title)
-                        .lineLimit(1)
-                }
-                .padding(.bottom, theme.spacing.md + theme.spacing.xs)
+                    }
+                ) { step in Text(step.title).lineLimit(1) }.padding(.bottom, theme.spacing.md + theme.spacing.xs)
             }
         } footer: {
             HStack(spacing: theme.spacing.sm) {
-                Button(LocalizedStringResource("Cancel", bundle: .module), role: .cancel) {
-                    onFinish(.dismissed)
-                }
+                Button(LocalizedStringResource("Cancel", bundle: .module), role: .cancel) { onFinish(.dismissed) }
 
                 Spacer(minLength: 0)
 
@@ -138,53 +110,29 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                 }
 
                 Button {
-                    if isLast {
-                        onFinish(.completed)
-                    } else {
-                        move(to: activeIndex + 1)
-                    }
+                    if isLast { onFinish(.completed) } else { move(to: activeIndex + 1) }
                 } label: {
                     Text(isLast ? finishLabel : LocalizedStringResource("Next", bundle: .module))
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!(activeStep?.canAdvance ?? false))
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding(.top, theme.spacing.md)
-        }
-        .padding(theme.spacing.contentPadding)
-        .onChange(of: [Optional(currentStepID), activeStep?.id], initial: true) {
+                }.buttonStyle(.borderedProminent).disabled(!(activeStep?.canAdvance ?? false)).keyboardShortcut(.defaultAction)
+            }.padding(.top, theme.spacing.md)
+        }.padding(theme.spacing.contentPadding).onChange(of: [Optional(currentStepID), activeStep?.id], initial: true) {
             if let activeStep, currentStepID != activeStep.id { currentStepID = activeStep.id }
         }
     }
 
     private func stepHeader(_ step: GuidedStep<ID>) -> some View {
         HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
-            if let systemImage = step.systemImage {
-                Image(systemName: systemImage)
-                    .font(theme.typography.title2)
-                    .foregroundStyle(theme.colors.accent)
-                    .accessibilityHidden(true)
-            }
+            if let systemImage = step.systemImage { Image(systemName: systemImage).font(theme.typography.title2).foregroundStyle(theme.colors.accent).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                Text(step.title)
-                    .font(theme.typography.title2)
-                    .foregroundStyle(theme.colors.primary)
-                if let subtitle = step.subtitle {
-                    Text(subtitle)
-                        .font(theme.typography.callout)
-                        .foregroundStyle(theme.colors.secondary)
-                }
-            }
-            .firstTextMidlineGuide(role: .title2)
+                Text(step.title).font(theme.typography.title2).foregroundStyle(theme.colors.primary)
+                if let subtitle = step.subtitle { Text(subtitle).font(theme.typography.callout).foregroundStyle(theme.colors.secondary) }
+            }.firstTextMidlineGuide(role: .title2)
         }
     }
 
     private func move(to index: Int) {
         guard steps.indices.contains(index) else { return }
         let animation = theme.motion.animation(for: .snappy, policy: motionPolicy)
-        withAnimation(animation) {
-            currentStepID = steps[index].id
-        }
+        withAnimation(animation) { currentStepID = steps[index].id }
     }
 }
