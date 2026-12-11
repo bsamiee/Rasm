@@ -4,10 +4,20 @@ import { env } from 'node:process';
 import { readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { Array, Effect, Predicate, Result } from 'effect';
+import { Array, Effect, Function, Option, Predicate, Record, Result, Struct } from 'effect';
 import { isOnDaemon } from 'nx/src/daemon/is-on-daemon';
 import { findImports } from 'nx/src/native';
 import { paths } from '#/workspace/paths';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type PackageEdge = readonly [specifier: string, from: string];
+
+type PackageClosure = {
+    readonly workspace: readonly { readonly name: string; readonly root: string }[];
+    readonly packages: readonly string[];
+    readonly installed: readonly string[];
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -40,6 +50,68 @@ const packages = (input: { readonly workspaceRoot: string; readonly file: string
         return { installed, packages: Array.dedupe(external), projects: Array.dedupe(projects) };
     };
     return env['NX_DAEMON_PROCESS'] === 'true' || isOnDaemon() || env['VITEST'] === 'true' ? compute() : packageResolutions.getOrInsertComputed(`${input.workspaceRoot}\0${input.file}\0${input.specifiers.join('\0')}\0${input.loaded.join('\0')}`, compute);
+};
+
+const walkPackages = ({ workspaceRoot, pending, seen, acc }: { readonly workspaceRoot: string; readonly pending: readonly PackageEdge[]; readonly seen: ReadonlySet<string>; readonly acc: PackageClosure }): PackageClosure => {
+    const entries = Array.dedupeWith(
+        Array.filterMap(pending, ([specifier, from]) =>
+            !specifier.startsWith('#') && !specifier.startsWith('node:') && !specifier.startsWith('.')
+                ? Result.fromNullishOr(paths.findManifest(specifier, from), Function.constVoid).pipe(
+                      Result.map((manifestPath) => {
+                          const real = realpathSync(manifestPath);
+                          const rel = paths.relativize(workspaceRoot, real);
+                          return { manifestPath, real, rel, isWorkspace: paths.isWorkspacePath(rel) };
+                      }),
+                  )
+                : Result.failVoid,
+        ).filter(({ real }) => !seen.has(real)),
+        (left, right) => left.real === right.real,
+    );
+    return Array.match(entries, {
+        onEmpty: () => ({
+            workspace: acc.workspace,
+            packages: Array.dedupe(acc.packages),
+            installed: Array.dedupe(acc.installed),
+        }),
+        onNonEmpty: (fresh) => {
+            const loaded = fresh.map((entry) => ({ ...entry, manifest: readJsonFile<PackageJson>(entry.real) }));
+            const workspaceEntries = loaded.filter(({ isWorkspace }) => isWorkspace);
+            const nextPending = workspaceEntries.flatMap(({ real, manifest }) => Record.keys(manifest.dependencies ?? {}).map((dep): PackageEdge => [dep, real]));
+            return walkPackages({
+                workspaceRoot,
+                pending: nextPending,
+                seen: new Set([...seen, ...fresh.map(Struct.get('real'))]),
+                acc: {
+                    workspace: [...acc.workspace, ...workspaceEntries.map(({ rel, manifest }) => ({ name: manifest.name, root: posix.dirname(rel) }))],
+                    packages: [...acc.packages, ...loaded.filter(({ isWorkspace }) => !isWorkspace).map(({ manifest }) => manifest.name)],
+                    installed: [...acc.installed, ...fresh.map(Struct.get('manifestPath')).filter((at) => at.split(sep).includes('node_modules'))],
+                },
+            });
+        },
+    });
+};
+
+const imports = (input: { readonly workspaceRoot: string; readonly file: string; readonly specifiers?: readonly string[] }) => {
+    const at = joinPath(input.workspaceRoot, input.file);
+    const [found] = findImports({ [paths.library.name]: [at] });
+    const empty: PackageClosure = { workspace: [], packages: [], installed: [] };
+    const staticSpecs = [...(input.specifiers ?? []), ...(found?.staticImportExpressions ?? [])];
+    const dynamicSpecs = found?.dynamicImportExpressions ?? [];
+    return {
+        static: walkPackages({
+            workspaceRoot: input.workspaceRoot,
+            pending: staticSpecs.map((spec): PackageEdge => [spec, at]),
+            seen: new Set(),
+            acc: empty,
+        }),
+        dynamic: Array.filterMap(dynamicSpecs, (spec) => {
+            const closure = walkPackages({ workspaceRoot: input.workspaceRoot, pending: [[spec, at]], seen: new Set(), acc: empty });
+            return Array.head(closure.workspace).pipe(
+                Option.map(({ name }) => ({ name, ...closure })),
+                Result.fromOption(Function.constVoid),
+            );
+        }),
+    };
 };
 
 const config = Effect.fnUntraced(function* ({
@@ -99,6 +171,7 @@ const config = Effect.fnUntraced(function* ({
 
 const Inputs = {
     config,
+    imports,
     packages,
     join,
     platform,

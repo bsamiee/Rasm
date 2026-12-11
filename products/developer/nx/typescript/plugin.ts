@@ -9,7 +9,7 @@ import { hashFile, isRelativePath, type PackageJson } from '@nx/devkit/internal'
 import { Plugin } from '@rasm/nx/plugin';
 import { paths } from '@rasm/nx/workspace/paths';
 import type { API, ParsedCommandLine } from '@typescript/native/async';
-import { Array, Cause, Effect, FileSystem, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,6 +26,9 @@ const CLOUDFLARE = 'cloudflare.config.ts';
 const VITE_CONFIG_FILES = ['vite.config.ts', 'vite.config.mts', 'vite.config.cts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cjs'] as const;
 const VITE_CONFIG_GLOB = 'vite.config.{js,mjs,ts,cjs,mts,cts}';
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
+const WORKSPACE_SOURCES = '**/*.{ts,mts,cts,js,mjs,cjs,json}';
+const STYLESHEETS = '**/*.css';
+const THEME_CONFIG = 'theme.config.ts';
 const OXLINT_GLOB = '**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.config.mts}';
 const JSCPD_FILES = ['.jscpd.json', '.config/jscpd.json', '.config/.jscpd.json'] as const;
 
@@ -37,6 +40,7 @@ class Options extends Schema.Opaque<Options>()(
         compiler: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
         patches: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
         oxlintConfig: Schema.optionalKey(Schema.NonEmptyString),
+        stylelintConfig: Schema.optionalKey(Schema.NonEmptyString),
         knipConfig: Schema.optionalKey(Schema.NonEmptyString),
         supported: Schema.Record(Schema.String, Schema.Struct({ package: Schema.String, file: Schema.String, path: Schema.Array(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
@@ -77,6 +81,11 @@ const Oxlintrc = Schema.Struct({
         denyWarnings: Schema.optionalKey(Schema.Boolean),
         maxWarnings: Schema.optionalKey(Schema.Finite),
     }).pipe(Schema.optionalKey),
+});
+
+const StylelintConfig = Schema.Struct({
+    extends: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown), Schema.Array(Schema.Unknown)]).pipe(Schema.optionalKey),
+    plugins: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -123,16 +132,21 @@ const readCloudflareTarget = (file: string, { workspaceRoot, exec, relativize, r
     );
 };
 
-const makePublintTarget = ({ executor, targetGlob, exec, joinInputs }: Plugin<Options>, packInputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({
-    executor: executor('check'),
-    options: { publint: true },
-    dependsOn: [targetGlob('codegen'), targetGlob('build')],
-    cache: true,
-    inputs: joinInputs([...packInputs, { externalDependencies: ['publint'] }]),
-    metadata: {
-        description: 'Lints the tarball npm publish packs against its package.json, failing on a warning',
-        help: { command: `${exec()} publint run --help`, example: { args: ['--level', 'warning'] } },
-    },
+const makePublintTarget = ({ executor, targetGlob, exec, joinInputs }: Plugin<Options>, packInputs: NonNullable<TargetConfiguration['inputs']>, split: boolean) => ({
+    verb: 'check',
+    ...(split && { tool: 'publint' }),
+    technology: 'publint',
+    target: {
+        executor: executor('check'),
+        options: { publint: true },
+        dependsOn: [targetGlob('codegen'), targetGlob('build')],
+        cache: true,
+        inputs: joinInputs([...packInputs, { externalDependencies: ['publint'] }]),
+        metadata: {
+            description: 'Lints the tarball npm publish packs against its package.json, failing on a warning',
+            help: { command: `${exec()} publint run --help`, example: { args: ['--level', 'warning'] } },
+        },
+    } satisfies TargetConfiguration,
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -151,6 +165,7 @@ const plugin = Plugin({
         const manager = detectPackageManager(workspaceRoot);
         const base = join(workspaceRoot, MANIFEST);
         const roots = new Set([...new Set(context.configFiles.map(posix.dirname))].filter((root) => (root === '.' ? context.configFiles.includes(MANIFEST) : isProject(root))));
+        const owners = new Map([...roots].map((root) => [root, root] as const));
         const tsRoots = new Set(context.configFiles.filter((file) => posix.basename(file) === TSCONFIG && roots.has(posix.dirname(file))).map(posix.dirname));
         const manifestFiles = context.configFiles.filter((file) => posix.basename(file) === MANIFEST && roots.has(posix.dirname(file)));
         const rootMissed = missed.includes(MANIFEST);
@@ -176,7 +191,6 @@ const plugin = Plugin({
                     existsSync(at)
                         ? Effect.tryPromise({ try: () => parsedConfig(at), catch: unopened }).pipe(Effect.map(({ projectReferences = [] }) => projectReferences.map((reference) => (extname(reference.path) === '.json' ? reference.path : join(reference.path, TSCONFIG)))))
                         : Effect.succeed(Array.empty<string>());
-                const owners = new Map([...roots].map((root) => [root, root] as const));
                 const reads = Record.fromEntries(
                     yield* Effect.forEach(
                         configs,
@@ -276,8 +290,10 @@ const plugin = Plugin({
             }, Effect.scoped),
         });
         const oxlintManifest = Option.filter(Option.fromUndefinedOr(paths.findManifest('oxlint', base)), () => Array.isReadonlyArrayNonEmpty(missedTsconfigs) || rootMissed);
+        const stylelintConfig = Option.filter(Option.fromUndefinedOr(context.options.stylelintConfig), (config) => existsSync(join(workspaceRoot, config)));
+        const stylelintManifest = Option.all({ manifest: Option.fromUndefinedOr(paths.findManifest('stylelint', base)), config: stylelintConfig });
         const members = [...tsRoots].filter((root) => root !== '.');
-        const [discovered, scanned] = yield* Effect.all(
+        const [discovered, scanned, cssDiscovered] = yield* Effect.all(
             [
                 Effect.when(
                     Option.fromUndefinedOr(context.options.oxlintConfig).pipe(
@@ -295,9 +311,32 @@ const plugin = Plugin({
                     ),
                     Effect.succeed(Option.isSome(oxlintManifest) && rootMissed),
                 ),
+                Effect.when(glob([STYLESHEETS]), Effect.succeed(Option.isSome(stylelintManifest))),
             ],
             { concurrency: 'unbounded' },
         );
+        const cssRoots = new Set(Array.filterMap(Option.getOrElse(cssDiscovered, Array.empty).flat(), (at) => Result.fromNullishOr(findProjectForPath(at, owners), Function.constVoid)));
+        const stylelintData = yield* Option.map(
+            stylelintManifest,
+            Effect.fnUntraced(function* ({ manifest, config }) {
+                const at = join(workspaceRoot, config);
+                const loadedConfig = yield* Effect.tryPromise({
+                    try: (): Promise<{ readonly default: unknown }> => import(new URL(`?cache=${hashFile(at)}`, pathToFileURL(at)).href),
+                    catch: (cause) => new Cause.UnknownError(cause, `${config} does not parse as a stylelint configuration`),
+                }).pipe(Effect.map(Struct.get('default')), Effect.flatMap(Schema.decodeUnknownEffect(StylelintConfig)));
+                const configSpecifiers = [...Array.ensure(loadedConfig.extends ?? []), ...(loadedConfig.plugins ?? [])].filter(Predicate.isString);
+                const graph = Inputs.imports({ workspaceRoot, file: config, specifiers: ['stylelint', ...configSpecifiers] });
+                return {
+                    config,
+                    staticInputs: [paths.fileset(config), ...graph.static.workspace.map(({ root }) => paths.fileset(root, WORKSPACE_SOURCES))],
+                    staticSources: [config, ...graph.static.workspace.map(({ root }) => posix.join(escapeGlob(root), WORKSPACE_SOURCES))],
+                    staticExternal: Array.dedupe(['stylelint', ...graph.static.packages]),
+                    dynamic: graph.dynamic,
+                    installed: Array.dedupe([manifest, ...graph.static.installed, ...graph.dynamic.flatMap(Struct.get('installed'))]),
+                    help: { command: `${context.exec()} stylelint --help`, example: { args: ['--fix'] } },
+                };
+            }),
+        ).pipe(Effect.transposeOption);
         const unowned = Option.getOrElse(scanned, Array.empty).flat();
         const heads = Option.getOrElse(discovered, Array.empty).flat();
         const chain = (
@@ -342,6 +381,65 @@ const plugin = Plugin({
         const catalogInputs = (getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).map((file) => (file === MANIFEST ? { json: paths.fileset(file), fields: ['catalog', 'catalogs', 'workspaces'] } : paths.fileset(file)));
         const compilerDeps = [context.options.compiler, ...context.options.patches];
         const manifestRoots = new Set(manifestFiles.map(posix.dirname));
+        const projectAncestors = [...roots].filter((at) => at !== '.').map((at) => [at, new Set(paths.ancestors(at))] as const);
+        const emptyStylelint = { targets: [], sources: Array.empty<string>(), installed: Array.empty<string>() };
+        const stylelintTargets = (root: string) =>
+            stylelintData.pipe(
+                Option.filter(() => root !== '.' && cssRoots.has(root)),
+                Option.match({
+                    onNone: () => ({ ...emptyStylelint, sources: Option.isSome(stylelintData) && root !== '.' ? [posix.join(escapeGlob(root), STYLESHEETS)] : Array.empty<string>() }),
+                    onSome: ({ config, staticInputs, staticSources, staticExternal, dynamic, installed, help }) => {
+                        const nested = projectAncestors.filter(([, ancestors]) => ancestors.has(root)).map(([child]) => posix.relative(root, child));
+                        const themeConfig = posix.join(root, THEME_CONFIG);
+                        const hasThemeConfig = existsSync(join(workspaceRoot, themeConfig));
+                        const manifest = manifestRoots.has(root) ? manifestOf(root) : undefined;
+                        const declared = new Set([...Array.fromNullishOr(manifest?.name), ...(manifest === undefined ? [] : Schema.decodeOption(Dependencies)(manifest).pipe(Option.map(Dependencies.names), Option.getOrElse(Array.empty)))]);
+                        const matched = dynamic.filter(({ name }) => declared.has(name));
+                        const extra = hasThemeConfig ? Inputs.imports({ workspaceRoot, file: themeConfig }).static : { workspace: matched.flatMap(Struct.get('workspace')), packages: matched.flatMap(Struct.get('packages')), installed: matched.flatMap(Struct.get('installed')) };
+                        const extraRoots = Array.dedupe(extra.workspace.map(Struct.get('root')));
+                        const inputs = joinInputs([
+                            posix.join('{projectRoot}', STYLESHEETS),
+                            ...nested.map((child) => `!${posix.join('{projectRoot}', escapeGlob(child), '**')}`),
+                            `^${posix.join('{projectRoot}', STYLESHEETS)}`,
+                            ...(hasThemeConfig ? [posix.join('{projectRoot}', THEME_CONFIG)] : []),
+                            ...staticInputs,
+                            ...extraRoots.map((depRoot) => paths.fileset(depRoot, WORKSPACE_SOURCES)),
+                            { externalDependencies: [...staticExternal, ...extra.packages] },
+                        ]);
+                        const baseArgs = ['stylelint', '--config', posix.relative(root, config), '--max-warnings', '0', ...nested.flatMap((child) => ['--ignore-pattern', `${child}/**`])];
+                        const env = { NODE_OPTIONS: '--throw-deprecation' };
+                        return {
+                            targets: [
+                                {
+                                    verb: 'check',
+                                    tool: 'stylelint',
+                                    technology: 'stylelint',
+                                    target: {
+                                        executor: 'nx:run-commands',
+                                        options: { command: [...baseArgs, STYLESHEETS], cwd: root, env },
+                                        cache: true,
+                                        inputs,
+                                        metadata: { description: 'Lints project stylesheets with Stylelint, failing on any warning', help },
+                                    } satisfies TargetConfiguration,
+                                },
+                                {
+                                    verb: 'fix',
+                                    tool: 'stylelint',
+                                    technology: 'stylelint',
+                                    target: {
+                                        executor: 'nx:run-commands',
+                                        options: { command: [...baseArgs, '--fix', STYLESHEETS], cwd: root, env },
+                                        inputs,
+                                        metadata: { description: 'Applies Stylelint fixes to project stylesheets', help },
+                                    } satisfies TargetConfiguration,
+                                },
+                            ],
+                            sources: [posix.join(escapeGlob(root), STYLESHEETS), escapeGlob(themeConfig), ...staticSources, ...extraRoots.map((depRoot) => posix.join(escapeGlob(depRoot), WORKSPACE_SOURCES))],
+                            installed: Array.dedupe([...installed, ...extra.installed]),
+                        };
+                    },
+                }),
+            );
         const ancestorsByMember = members.map((at) => [at, new Set(paths.ancestors(at))] as const);
         const linter = Option.map(oxlintManifest, (manifest) => {
             const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => paths.findManifest(name, base) !== undefined);
@@ -390,14 +488,12 @@ const plugin = Plugin({
         const byPackageName = new Map(
             Array.filterMap(manifestFiles, (at) => {
                 const root = posix.dirname(at);
-                return Option.fromUndefinedOr(manifestOf(root).name).pipe(Option.match({ onNone: () => Result.failVoid, onSome: (name) => Result.succeed([name, root] as const) }));
+                return Result.fromNullishOr(manifestOf(root).name, Function.constVoid).pipe(Result.map((name) => [name, root] as const));
             }),
         );
         const checkedDepCache = new Map<string, { readonly depRoot: string; readonly project: string; readonly ts: ReturnType<typeof readTsconfigEmit>; readonly vite: boolean }>();
         const dependencyEdges = (root: string, externalRoots: readonly string[], generated: string | TargetDependencyConfig = `^${targetGlob('codegen')}`) => {
-            const declaredRoots = manifestRoots.has(root)
-                ? Array.filterMap(Schema.decodeOption(Dependencies)(manifestOf(root)).pipe(Option.map(Dependencies.names), Option.getOrElse(Array.empty)), (pkg) => Option.match(Option.fromUndefinedOr(byPackageName.get(pkg)), { onNone: () => Result.failVoid, onSome: Result.succeed }))
-                : [];
+            const declaredRoots = manifestRoots.has(root) ? Array.filterMap(Schema.decodeOption(Dependencies)(manifestOf(root)).pipe(Option.map(Dependencies.names), Option.getOrElse(Array.empty)), (pkg) => Result.fromNullishOr(byPackageName.get(pkg), Function.constVoid)) : [];
             const depRoots = Array.dedupe([...externalRoots, ...declaredRoots]).filter((depRoot) => depRoot !== root);
             const checkedDeps = depRoots.map((depRoot) =>
                 checkedDepCache.getOrInsertComputed(depRoot, (at) => ({
@@ -442,10 +538,13 @@ const plugin = Plugin({
                         const hybrid = emitting && hasViteConfig(root);
                         const publint = root !== '.' && manifestRoots.has(root) && isPublishable(manifestOf(root)) ? paths.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
                         const linted = Option.filter(linter, () => activeSub).pipe(Option.flatMap((forProject) => forProject(root)));
+                        const stylelint = stylelintTargets(root);
+                        const hasStylelint = Array.isReadonlyArrayNonEmpty(stylelint.targets);
                         const dep = dependencyEdges(root, program.externalRoots);
-                        const splitCheck = publint !== undefined && (!emitting || Option.isSome(linted));
-                        const checkEnabled = activeSub && (!emitting || Option.isSome(linted) || publint !== undefined);
-                        const includePublint = checkEnabled && !splitCheck && publint !== undefined;
+                        const hasTsCheck = !emitting || Option.isSome(linted);
+                        const splitCheck = hasStylelint || (publint !== undefined && hasTsCheck);
+                        const includePublint = activeSub && !splitCheck && publint !== undefined;
+                        const checkEnabled = activeSub && (hasTsCheck || includePublint);
                         const staticCheck = emitting
                             ? { options: {}, inputs: [], target: {} }
                             : {
@@ -510,11 +609,12 @@ const plugin = Plugin({
                                               },
                                           } satisfies TargetConfiguration,
                                       },
-                                      ...(splitCheck ? [{ verb: 'check', tool: 'publint', technology: 'publint', target: makePublintTarget(context, packInputs) }] : []),
                                   ]
                                 : []),
+                            ...(publint !== undefined && !includePublint ? [makePublintTarget(context, packInputs, checkEnabled || hasStylelint)] : []),
                             ...Option.toArray(linted).map((data) => ({
                                 verb: 'fix',
+                                ...(hasStylelint && { tool: 'oxlint' }),
                                 technology: 'oxlint',
                                 target: {
                                     executor: '@nx/oxlint:lint',
@@ -524,7 +624,7 @@ const plugin = Plugin({
                                     metadata: { description: 'Applies oxlint fixes to files of the project folder', help: data.help },
                                 } satisfies TargetConfiguration,
                             })),
-                            ...(!active && publint !== undefined ? [{ verb: 'check', technology: 'publint', target: makePublintTarget(context, packInputs) }] : []),
+                            ...stylelint.targets,
                         ];
                         return {
                             ...(Array.isReadonlyArrayNonEmpty(targets) && { projects: { [root]: { ...(!manifestRoots.has(root) && { metadata: { technologies: ['typescript'] } }), targets } } }),
@@ -535,24 +635,24 @@ const plugin = Plugin({
                                 ...dep.sources,
                                 ...Option.toArray(linted).flatMap(Struct.get('configFiles')),
                                 ...(context.options.oxlintConfig === undefined && Option.isSome(linted) ? [OXLINT_GLOB] : []),
+                                ...stylelint.sources,
                             ]),
-                            installed: Array.dedupe([...program.installed, ...dep.installed, ...Option.toArray(linted).flatMap(Struct.get('installed')), ...Array.fromNullishOr(publint)]),
+                            installed: Array.dedupe([...program.installed, ...dep.installed, ...Option.toArray(linted).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                         };
                     }),
                 ),
                 Match.when({ name: 'project.json', manifested: true }, () => Effect.succeed({ sources: [escapeGlob(file)], listings: [escapeGlob(posix.join(root, MANIFEST))] })),
                 Match.when({ name: 'project.json' }, () =>
                     readCloudflareTarget(file, context).pipe(
-                        Effect.map(
-                            Option.match({
-                                onNone: () => ({ sources: [escapeGlob(file), escapeGlob(posix.join(root, CLOUDFLARE))] }),
-                                onSome: (worker) => ({
-                                    projects: { [root]: { metadata: { technologies: ['cloudflare'] }, targets: [{ verb: 'typegen', technology: 'cloudflare', target: worker.target }] } },
-                                    sources: Array.dedupe([escapeGlob(file), ...worker.sources.map(escapeGlob)]),
-                                    installed: worker.installed,
-                                }),
-                            }),
-                        ),
+                        Effect.map((worker) => {
+                            const stylelint = tsRoots.has(root) ? emptyStylelint : stylelintTargets(root);
+                            const targets = [...Option.toArray(worker).map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })), ...stylelint.targets];
+                            return {
+                                ...(Array.isReadonlyArrayNonEmpty(targets) && { projects: { [root]: { ...(Option.isSome(worker) && { metadata: { technologies: ['cloudflare'] } }), targets } } }),
+                                sources: Array.dedupe([escapeGlob(file), escapeGlob(posix.join(root, CLOUDFLARE)), ...stylelint.sources, ...Option.toArray(worker).flatMap(Struct.get('sources')).map(escapeGlob)]),
+                                installed: Array.dedupe([...stylelint.installed, ...Option.toArray(worker).flatMap(Struct.get('installed'))]),
+                            };
+                        }),
                     ),
                 ),
                 Match.when(
@@ -699,13 +799,21 @@ const plugin = Plugin({
                                 ...JSCPD_FILES,
                                 `*/**/${MANIFEST}`,
                                 ...Array.fromNullishOr(context.options.knipConfig),
+                                ...Option.toArray(stylelintConfig),
                                 ...Option.toArray(rootProgram).flatMap(Struct.get('sources')),
                                 ...rootDeps.sources,
                                 ...Option.toArray(rootOxlint).flatMap(Struct.get('configFiles')),
                                 ...(context.options.oxlintConfig === undefined ? oxlintManifest.pipe(Option.as(OXLINT_GLOB), Option.toArray) : [context.options.oxlintConfig]),
                                 ...(Option.isSome(oxlintManifest) ? [`**/${TSCONFIG}`, SCRIPTS, ...[...tsRoots].filter((at) => at !== '.').map((at) => `!${posix.join(escapeGlob(at), '**')}`)] : []),
                             ]),
-                            installed: Array.dedupe([...Option.toArray(jscpd).flatMap(Struct.get('installed')), ...Option.toArray(knip).flatMap(Struct.get('installed')), ...Option.toArray(rootProgram).flatMap(Struct.get('installed')), ...rootDeps.installed, ...Option.toArray(oxlintManifest)]),
+                            installed: Array.dedupe([
+                                ...Option.toArray(jscpd).flatMap(Struct.get('installed')),
+                                ...Option.toArray(knip).flatMap(Struct.get('installed')),
+                                ...Option.toArray(rootProgram).flatMap(Struct.get('installed')),
+                                ...rootDeps.installed,
+                                ...Option.toArray(oxlintManifest),
+                                ...Option.toArray(stylelintData).flatMap(Struct.get('installed')),
+                            ]),
                         };
                     }),
                 ),
@@ -716,6 +824,7 @@ const plugin = Plugin({
                         const platforms = (manifest.os ?? []).filter((system) => !system.startsWith('!'));
                         const hasTs = tsRoots.has(root);
                         const publint = publishable && !hasTs ? paths.findManifest('publint', join(workspaceRoot, file)) : undefined;
+                        const stylelint = hasTs ? emptyStylelint : stylelintTargets(root);
                         const worker = yield* readCloudflareTarget(file, context);
                         const targets = [
                             ...(publishable
@@ -736,7 +845,8 @@ const plugin = Plugin({
                                       },
                                   ]
                                 : []),
-                            ...(publint === undefined ? [] : [{ verb: 'check', technology: 'publint', target: makePublintTarget(context, packInputs) }]),
+                            ...(publint === undefined ? [] : [makePublintTarget(context, packInputs, Array.isReadonlyArrayNonEmpty(stylelint.targets))]),
+                            ...stylelint.targets,
                             ...Option.toArray(worker).map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })),
                         ];
                         const technologies = [...(hasTs ? ['typescript'] : []), ...(publishable ? ['npm'] : []), ...worker.pipe(Option.as('cloudflare'), Option.toArray)];
@@ -748,8 +858,8 @@ const plugin = Plugin({
                                     targets,
                                 },
                             },
-                            sources: Array.dedupe([escapeGlob(file), escapeGlob(posix.join(root, TSCONFIG)), escapeGlob(posix.join(root, CLOUDFLARE)), ...Option.toArray(worker).flatMap(Struct.get('sources')).map(escapeGlob)]),
-                            installed: Array.dedupe([...Option.toArray(worker).flatMap(Struct.get('installed')), ...Array.fromNullishOr(publint)]),
+                            sources: Array.dedupe([escapeGlob(file), escapeGlob(posix.join(root, TSCONFIG)), escapeGlob(posix.join(root, CLOUDFLARE)), ...stylelint.sources, ...Option.toArray(worker).flatMap(Struct.get('sources')).map(escapeGlob)]),
+                            installed: Array.dedupe([...Option.toArray(worker).flatMap(Struct.get('installed')), ...stylelint.installed, ...Array.fromNullishOr(publint)]),
                         };
                     }),
                 ),

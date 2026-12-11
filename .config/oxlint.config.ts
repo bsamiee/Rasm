@@ -357,7 +357,7 @@ export default defineConfig({
         },
         {
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],
-            excludeFiles: ['**/*.node.ts', '**/node.ts', '**/bun.ts', '**/*.config.ts', '**/codegen.ts', '**/codegen/**', '**/*.test.ts', '**/*.spec.ts', '**/tests/**', '**/libs/typescript/messaging/schema-registry/**', '**/libs/typescript/network/ssh/**'],
+            excludeFiles: ['**/*.node.ts', '**/node.ts', '**/bun.ts', '**/*.config.ts', '**/vite*.ts', '**/codegen.ts', '**/codegen/**', '**/testing/**', '**/*.test.ts', '**/*.spec.ts', '**/tests/**', '**/libs/typescript/messaging/schema-registry/**', '**/libs/typescript/network/ssh/**'],
             rules: { 'import/no-nodejs-modules': 'error' },
         },
         {
@@ -397,22 +397,6 @@ export default defineConfig({
         {
             files: ['**/plugins/claude/*/workflows/*.js'],
             rules: { 'import/exports-last': 'off', 'unicorn/prefer-module': 'off' },
-        },
-        {
-            files: [
-                '**/products/apps/chrome/**/*.ts',
-                '**/libs/typescript/web/extension/**/*.ts',
-                '**/libs/typescript/web/media/**/*.ts',
-                '**/libs/typescript/documents/pdf/viewer/pdfjs.ts',
-                '**/libs/typescript/documents/pdf/viewer/reader.ts',
-                '**/libs/typescript/web/ui/**/*.ts',
-                '**/products/web/*/site/**/*.ts',
-                '**/products/web/*/media/**/*.ts',
-                '**/products/web/*/editor/**/*.ts',
-                '**/products/web/*/model/**/*.ts',
-            ],
-            excludeFiles: ['**/*.config.ts', '**/vite*.ts', '**/testing/**', '**/tests/**'],
-            rules: { 'import/no-nodejs-modules': 'error' },
         },
         {
             files: ['**/tools/ast-grep/grammars/*.js'],

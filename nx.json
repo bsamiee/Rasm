@@ -92,6 +92,7 @@
                 "compiler": "@typescript/native",
                 "patches": ["@effect/tsgo"],
                 "oxlintConfig": ".config/oxlint.config.ts",
+                "stylelintConfig": ".config/stylelint.config.ts",
                 "knipConfig": ".config/knip.config.ts",
                 "supported": {
                     "@typescript/native": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "typescript"] },

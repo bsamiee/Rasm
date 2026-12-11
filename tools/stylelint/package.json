@@ -1,0 +1,20 @@
+{
+    "name": "@rasm/stylelint",
+    "private": true,
+    "description": "Custom Stylelint rules and Chrome 158 syntax patches for workspace stylesheets",
+    "type": "module",
+    "exports": {
+        ".": "./plugin.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@csstools/css-parser-algorithms": "catalog:",
+        "@csstools/css-tokenizer": "catalog:",
+        "effect": "catalog:",
+        "postcss": "catalog:",
+        "stylelint": "catalog:"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:"
+    }
+}

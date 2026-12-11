@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-stylelint",
+    "private": true,
+    "description": "Tests custom Stylelint rules and Chrome 158 syntax configuration",
+    "type": "module",
+    "devDependencies": {
+        "@projectwallace/stylelint-plugin": "catalog:",
+        "@rasm/stylelint": "workspace:*",
+        "@types/node": "catalog:",
+        "stylelint": "catalog:",
+        "vitest": "catalog:"
+    }
+}

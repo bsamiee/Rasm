@@ -285,10 +285,22 @@ steps {
   ["shfmt"] = (Builtins.shfmt) { depends = "shellcheck" }
   ["stylelint"] = (Builtins.stylelint) {
     local stylelint =
-      List("stylelint", "--config", ".config/stylelint.config.ts", "--max-warnings", "0")
+      List(
+        "stylelint",
+        "--config",
+        typescript.stylelintConfig,
+        "--formatter",
+        "unix",
+        "--max-warnings",
+        "0",
+      )
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
     check { command { argv = stylelint + List("{{files}}") } }
     fix { command { argv = stylelint + List("--fix", "{{files}}") } }
+    diagnostic_format = "gcc"
+  }
+  ["stylelint-config"] = (everyFileCheck("stylelint")) {
+    glob = List(typescript.stylelintConfig, "tools/stylelint/**/*.ts")
   }
   ["tombi"] = (Builtins.tombi) {
     check {

@@ -1,0 +1,76 @@
+diff --git a/index.d.ts b/index.d.ts
+index 220fd67..29b0a16 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -14569,6 +14569,12 @@ interface Element extends Node, ARIAMixin, ARIANotifyMixin, Animatable, ChildNod
+      * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Element/setPointerCapture)
+      */
+     setPointerCapture(pointerId: number): void;
++    /**
++     * The **`startViewTransition()`** method of the Element interface starts a scoped view transition on this element and returns a ViewTransition object to represent it.
++     *
++     * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Document/startViewTransition)
++     */
++    startViewTransition?(callbackOptions?: ViewTransitionUpdateCallback | StartViewTransitionOptions): ViewTransition;
+     /**
+      * The **`toggleAttribute()`** method of the Element interface toggles a Boolean attribute on the given element, removing it if present and adding it if not present.
+      *
+@@ -23903,6 +23909,44 @@ interface KHR_parallel_shader_compile {
+     readonly COMPLETION_STATUS_KHR: 0x91B1;
+ }
+ 
++/**
++ * The **`KeyboardLayoutMap`** interface of the Keyboard API is a map-like object with functions for retrieving the string associated with specific physical keys.
++ *
++ * [MDN Reference](https://developer.mozilla.org/docs/Web/API/KeyboardLayoutMap)
++ */
++interface KeyboardLayoutMap extends ReadonlyMap<string, string> {}
++
++declare var KeyboardLayoutMap: {
++    prototype: KeyboardLayoutMap;
++    new(): KeyboardLayoutMap;
++};
++
++interface KeyboardEventMap {
++    "layoutchange": Event;
++}
++
++/**
++ * The **`Keyboard`** interface of the Keyboard API provides functions that retrieve keyboard layout maps and toggle capturing of key presses from the physical keyboard.
++ *
++ * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Keyboard)
++ */
++interface Keyboard extends EventTarget {
++    /** [MDN Reference](https://developer.mozilla.org/docs/Web/API/Keyboard/layoutchange_event) */
++    onlayoutchange: ((this: Keyboard, ev: Event) => any) | null;
++    getLayoutMap(): Promise<KeyboardLayoutMap>;
++    lock(keyCodes?: Iterable<string>): Promise<void>;
++    unlock(): void;
++    addEventListener<K extends keyof KeyboardEventMap>(type: K, listener: (this: Keyboard, ev: KeyboardEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;
++    addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;
++    removeEventListener<K extends keyof KeyboardEventMap>(type: K, listener: (this: Keyboard, ev: KeyboardEventMap[K]) => any, options?: boolean | EventListenerOptions): void;
++    removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;
++}
++
++declare var Keyboard: {
++    prototype: Keyboard;
++    new(): Keyboard;
++};
++
+ /**
+  * **`KeyboardEvent`** objects describe a user interaction with the keyboard; each event describes a single interaction between the user and a key (or combination of a key with modifier keys) on the keyboard. The event type (keydown, keypress, or keyup) identifies what kind of keyboard activity occurred.
+  *
+@@ -26562,6 +26606,13 @@ interface Navigator extends NavigatorAutomationInformation, NavigatorBadge, Navi
+      * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Navigator/geolocation)
+      */
+     readonly geolocation: Geolocation;
++    /**
++     * The **`keyboard`** read-only property of the Navigator interface returns a Keyboard object which provides access to functions that retrieve keyboard layout maps and toggle capturing of key presses from the physical keyboard.
++     * Available only in secure contexts.
++     *
++     * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Navigator/keyboard)
++     */
++    readonly keyboard?: Keyboard;
+     /**
+      * The **`login`** read-only property of the Navigator interface provides access to the browser's NavigatorLogin object, which a federated identity provider (IdP) can use to set its login status when a user signs into or out of the IdP.
+      * Available only in secure contexts.

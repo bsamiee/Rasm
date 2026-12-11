@@ -13,9 +13,9 @@
     }
 
     [data-media-gallery-tile] {
-        flex: var(--media-ratio) 1 calc(var(--media-ratio) * var(--media-gallery-row));
-        aspect-ratio: var(--media-ratio);
-        contain-intrinsic-size: auto calc(var(--media-ratio) * var(--media-gallery-row)) auto var(--media-gallery-row);
+        flex: var(--media-ratio, 1) 1 calc(var(--media-ratio, 1) * var(--media-gallery-row, 16rem));
+        aspect-ratio: var(--media-ratio, 1);
+        contain-intrinsic-size: auto calc(var(--media-ratio, 1) * var(--media-gallery-row, 16rem)) auto var(--media-gallery-row, 16rem);
         content-visibility: auto;
         overflow: clip;
         cursor: zoom-in;

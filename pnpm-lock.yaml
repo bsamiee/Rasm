@@ -60,12 +60,21 @@ catalogs:
     '@confluentinc/schemaregistry':
       specifier: 1.11.0
       version: 1.11.0
+    '@csstools/css-parser-algorithms':
+      specifier: 4.0.3
+      version: 4.0.3
     '@csstools/css-syntax-patches-for-csstree':
       specifier: 1.1.17
       version: 1.1.17
+    '@csstools/css-tokenizer':
+      specifier: 4.0.3
+      version: 4.0.3
     '@decimalturn/toml-patch':
       specifier: 3.3.5
       version: 3.3.5
+    '@double-great/stylelint-a11y':
+      specifier: 3.8.4
+      version: 3.8.4
     '@duckdb/node-api':
       specifier: 2.0.1-r.1
       version: 2.0.1-r.1
@@ -702,6 +711,12 @@ catalogs:
     stylelint-declaration-block-no-ignored-properties:
       specifier: 3.1.0
       version: 3.1.0
+    stylelint-gamut:
+      specifier: 2.0.2
+      version: 2.0.2
+    stylelint-high-performance-animation:
+      specifier: 2.1.0
+      version: 2.1.0
     stylelint-order:
       specifier: 9.0.0
       version: 9.0.0
@@ -803,10 +818,12 @@ patchedDependencies:
   '@leeoniya/ufuzzy@1.0.19': 0e3049ebb3beddbcb20a9da53f2ba459dbe663c8b9ca905f3a562d9d36d1a4c0
   '@libpdf/core@0.5.4': 086d36efc920501c973d45097efcb29372b52a287502f6282a2503d9e6aaea60
   '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
+  '@projectwallace/stylelint-plugin@1.1.1': 4384f1862a4358f748d01c2f962d0e73020dfdccd931476e4bf32b847fa13099
   '@texel/color@1.1.11': b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e
   '@types/node@26.6.11': 8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d
   '@types/opentype.js@1.3.10': 05a078795b95ff191d0e451f9682b122b3d6ed3e0743c967ca30ffd38ad60517
   '@types/photoshop@27.11.0': 450df30b5df87e13802e2777fe4bba797ea650b771718c9a04285de1af3900b0
+  '@types/web@0.0.369': a5fde3afb755aec8480f6f9a63a767de5b8ed29a703fdb388ff7fb8e817623ae
   clipper2-ts@3.0.0: d67d6fe7d06e4bf91282e60ab2a1bd91910746b6117c5399d70e4cadb46f2036
   color-space@3.6.0: 77521b08a5d219789a32d92ba07616e62cae3d664fd110d475b8725fc939e1fa
   colorjs.io@0.7.1: af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9
@@ -839,6 +856,9 @@ importers:
       '@csstools/css-syntax-patches-for-csstree':
         specifier: 'catalog:'
         version: 1.1.17(css-tree@3.2.1)
+      '@double-great/stylelint-a11y':
+        specifier: 'catalog:'
+        version: 3.8.4(stylelint@18.2.0)
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -868,7 +888,7 @@ importers:
         version: 1.66.0-alpha-2026-12-10
       '@projectwallace/stylelint-plugin':
         specifier: 'catalog:'
-        version: 1.1.1(stylelint@18.2.0)
+        version: 1.1.1(patch_hash=4384f1862a4358f748d01c2f962d0e73020dfdccd931476e4bf32b847fa13099)(stylelint@18.2.0)
       '@rasm/claude-harness':
         specifier: workspace:*
         version: link:libs/typescript/ai/claude-harness
@@ -932,6 +952,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:libs/typescript/system/process
+      '@rasm/stylelint':
+        specifier: workspace:*
+        version: link:tools/stylelint
       '@rasm/testing':
         specifier: workspace:*
         version: link:tests/support/typescript
@@ -941,9 +964,9 @@ importers:
       '@rasm/web-extension':
         specifier: workspace:*
         version: link:libs/typescript/web/extension
-      '@types/css-tree':
-        specifier: 'catalog:'
-        version: 3.2.0
+      '@rasm/web-ui':
+        specifier: workspace:*
+        version: link:libs/typescript/web/ui
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -962,9 +985,6 @@ importers:
       cf:
         specifier: 'catalog:'
         version: 1.0.0(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
-      css-tree:
-        specifier: 'catalog:'
-        version: 3.2.1
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
@@ -1004,6 +1024,12 @@ importers:
       stylelint-declaration-block-no-ignored-properties:
         specifier: 'catalog:'
         version: 3.1.0(stylelint@18.2.0)
+      stylelint-gamut:
+        specifier: 'catalog:'
+        version: 2.0.2(stylelint@18.2.0)
+      stylelint-high-performance-animation:
+        specifier: 'catalog:'
+        version: 2.1.0(stylelint@18.2.0)
       stylelint-order:
         specifier: 'catalog:'
         version: 9.0.0(stylelint@18.2.0)
@@ -2974,7 +3000,7 @@ importers:
         version: 0.3.10
       '@types/web':
         specifier: 'catalog:'
-        version: 0.0.369
+        version: 0.0.369(patch_hash=a5fde3afb755aec8480f6f9a63a767de5b8ed29a703fdb388ff7fb8e817623ae)
       vite:
         specifier: 'catalog:'
         version: 8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -3005,7 +3031,7 @@ importers:
         version: 0.3.10
       '@types/web':
         specifier: 'catalog:'
-        version: 0.0.369
+        version: 0.0.369(patch_hash=a5fde3afb755aec8480f6f9a63a767de5b8ed29a703fdb388ff7fb8e817623ae)
       vite:
         specifier: 'catalog:'
         version: 8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -5989,6 +6015,24 @@ importers:
         specifier: 'catalog:'
         version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
 
+  tests/tools/stylelint:
+    devDependencies:
+      '@projectwallace/stylelint-plugin':
+        specifier: 'catalog:'
+        version: 1.1.1(patch_hash=4384f1862a4358f748d01c2f962d0e73020dfdccd931476e4bf32b847fa13099)(stylelint@18.2.0)
+      '@rasm/stylelint':
+        specifier: workspace:*
+        version: link:../../../tools/stylelint
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+      stylelint:
+        specifier: 'catalog:'
+        version: 18.2.0
+      vitest:
+        specifier: 'catalog:'
+        version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
+
   tools/conformance:
     dependencies:
       '@nx/conformance':
@@ -6019,6 +6063,28 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
+
+  tools/stylelint:
+    dependencies:
+      '@csstools/css-parser-algorithms':
+        specifier: 'catalog:'
+        version: 4.0.3(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-tokenizer':
+        specifier: 'catalog:'
+        version: 4.0.3
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
+      postcss:
+        specifier: 'catalog:'
+        version: 8.5.34
+      stylelint:
+        specifier: 'catalog:'
+        version: 18.2.0
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
 
 packages:
 
@@ -7019,6 +7085,12 @@ packages:
   '@decimalturn/toml-patch@3.3.5':
     resolution: {integrity: sha512-wDpbuGijCxafoiTksxv8K85f/7KwRyd3+YegiwU5f3ztBZ7mr9YhA8J8wKq1lQmcXMuun2/cukTUQ5Rd+eJJ1g==}
     engines: {node: '>=16'}
+
+  '@double-great/stylelint-a11y@3.8.4':
+    resolution: {integrity: sha512-o2Qb0bWnhsnGOi/DSB7MYE1pbIqgVnRz1sED18BS9FTmtQ7k7Od3rb7zQdYh7xXTm2dTPEeh1Ieelt8bWiFwCg==}
+    engines: {node: '>=22.0.0'}
+    peerDependencies:
+      stylelint: '>=16.7.0'
 
   '@duckdb/node-api@2.0.1-r.1':
     resolution: {integrity: sha512-YAuAEZOgd511AZkXl0i3c7WFlTdIE6hEa5avih+fwJ+FYgkhgyis9IU7b++IEadT2+9tGRh8QZK9qALOtLwdXw==}
@@ -11666,6 +11738,9 @@ packages:
   colord@2.14.0:
     resolution: {integrity: sha512-eSdMel9EBvdFxnchObp7gljRoqYQLr+zXhaxjkym7syVphw1FIhfQwgsA5Bv3jArflZPJEa1rmQtGpa7NRc7Rw==}
 
+  colorjs.io@0.6.1:
+    resolution: {integrity: sha512-8lyR2wHzuIykCpqHKgluGsqQi5iDm3/a2IgP2GBZrasn2sBRkE4NOGsglZxWLs/jZQoNkmA/KM/8NV16rLUdBg==}
+
   colorjs.io@0.7.1:
     resolution: {integrity: sha512-LY7OHnJZxHwT5UlzNa9bbhHHDbzB6yE5+3MIPwJEQKRvSCt/T4G7epsj+9j2BExUIIfXFIJGsIXUKdfrK9Q5tA==}
 
@@ -13961,6 +14036,17 @@ packages:
     peerDependencies:
       stylelint: ^17.0.0 || ^18.0.0
 
+  stylelint-gamut@2.0.2:
+    resolution: {integrity: sha512-vKWMK7rj0O7pkgsI+Qv2orzIAMpM0aBe8eKoK8qHvmcP5mx3tDUeKBlKVP/gDqVWBZ7bvzxe0K1BJs1RjHxqNA==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      stylelint: ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0 || ^18.0.0
+
+  stylelint-high-performance-animation@2.1.0:
+    resolution: {integrity: sha512-VmWdi9ImcvwO45ub+rvrayYTnTdz582QTmFs+B0vG/JUtFwCnXQzhE/tQmdlnl9bL6r/ZNctSN/nytpHbncehA==}
+    peerDependencies:
+      stylelint: ^17.0.0 || ^18.0.0
+
   stylelint-order@9.0.0:
     resolution: {integrity: sha512-zcDFbwWU6yDpjkhsiZiv3T27nLYqleYZJS/pSe0pdwp3lHLeR8eXFjRUHyr0D/iEVkZ4yFSGoAS3nesPeggzTg==}
     engines: {node: '>=20.19.0'}
@@ -16088,6 +16174,12 @@ snapshots:
 
   '@decimalturn/toml-patch@3.3.5': {}
 
+  '@double-great/stylelint-a11y@3.8.4(stylelint@18.2.0)':
+    dependencies:
+      postcss: 8.5.34
+      postcss-selector-parser: 7.2.1
+      stylelint: 18.2.0
+
   '@duckdb/node-api@2.0.1-r.1':
     dependencies:
       '@duckdb/node-bindings': 2.0.1-r.1
@@ -17955,7 +18047,7 @@ snapshots:
 
   '@projectwallace/css-parser@0.20.0': {}
 
-  '@projectwallace/stylelint-plugin@1.1.1(stylelint@18.2.0)':
+  '@projectwallace/stylelint-plugin@1.1.1(patch_hash=4384f1862a4358f748d01c2f962d0e73020dfdccd931476e4bf32b847fa13099)(stylelint@18.2.0)':
     dependencies:
       '@projectwallace/css-analyzer': 10.1.0
       '@projectwallace/css-layer-tree': 2.2.0
@@ -19531,7 +19623,7 @@ snapshots:
 
   '@types/web-app-manifest@1.0.9': {}
 
-  '@types/web@0.0.369': {}
+  '@types/web@0.0.369(patch_hash=a5fde3afb755aec8480f6f9a63a767de5b8ed29a703fdb388ff7fb8e817623ae)': {}
 
   '@types/whatwg-mimetype@5.0.0': {}
 
@@ -20302,6 +20394,8 @@ snapshots:
   color-space@3.6.0(patch_hash=77521b08a5d219789a32d92ba07616e62cae3d664fd110d475b8725fc939e1fa): {}
 
   colord@2.14.0: {}
+
+  colorjs.io@0.6.1: {}
 
   colorjs.io@0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9): {}
 
@@ -22750,6 +22844,16 @@ snapshots:
 
   stylelint-declaration-block-no-ignored-properties@3.1.0(stylelint@18.2.0):
     dependencies:
+      stylelint: 18.2.0
+
+  stylelint-gamut@2.0.2(stylelint@18.2.0):
+    dependencies:
+      colorjs.io: 0.6.1
+      stylelint: 18.2.0
+
+  stylelint-high-performance-animation@2.1.0(stylelint@18.2.0):
+    dependencies:
+      postcss-value-parser: 4.2.0
       stylelint: 18.2.0
 
   stylelint-order@9.0.0(stylelint@18.2.0):

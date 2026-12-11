@@ -4,7 +4,7 @@ import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
 import { run } from '@rasm/process/child/run';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
-import { Array, Effect, FileSystem, Option, Predicate, Record, Result, Schema, String } from 'effect';
+import { Array, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, String } from 'effect';
 import type { KnipConfiguration } from 'knip';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,6 +12,25 @@ import type { KnipConfiguration } from 'knip';
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const NxConfig = Schema.fromJsonString(
+    Schema.Struct({
+        plugins: Schema.Array(
+            Schema.Union([
+                Schema.String,
+                Schema.Struct({
+                    plugin: Schema.String,
+                    options: Schema.optionalKey(
+                        Schema.Struct({
+                            oxlintConfig: Schema.optionalKey(Schema.String),
+                            stylelintConfig: Schema.optionalKey(Schema.String),
+                        }),
+                    ),
+                }),
+            ]),
+        ),
+    }),
+);
 
 const PackageManifest = Schema.fromJsonString(
     Schema.Struct({
@@ -37,7 +56,8 @@ const knip = () =>
         const fs = yield* FileSystem.FileSystem;
         const top = dirname(import.meta.dirname);
         const tracked = (file: string) => run(['git', 'ls-files', '-z', '--', `:(glob)**/${file}`], { cwd: top }).pipe(Effect.map(({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)));
-        const [manifests, packages, hostings, tsconfigs] = yield* Effect.all([tracked(Mod.manifest), tracked('package.json'), tracked('hosting.config.ts'), tracked('tsconfig.json')], { concurrency: 'unbounded' });
+        const [nxConfig, manifests, packages, hostings, tsconfigs] = yield* Effect.all([fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(Schema.decodeEffect(NxConfig))), tracked(Mod.manifest), tracked('package.json'), tracked('hosting.config.ts'), tracked('tsconfig.json')], { concurrency: 'unbounded' });
+        const typescript = Array.findFirst(nxConfig.plugins, (entry) => (Predicate.isObject(entry) && entry.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(entry.options) : Option.none()));
         const roots = new Set(packages.map(dirname));
         const tsconfigRoots = new Set(tsconfigs.map(dirname));
         const plugins = manifests.map((manifest) => join(manifest, relative(Mod.manifest, '.'))).filter((root) => roots.has(root));
@@ -55,11 +75,9 @@ const knip = () =>
                 ] as const;
             }),
         );
-        const extensions = yield* Effect.filterMapEffect(
-            roots,
-            (root) => chromeExtension.entries(join(top, root)).pipe(Effect.map((sources) => Option.match(sources, { onNone: () => Result.failVoid, onSome: (found) => Result.succeed([root, { entry: found.map((source) => relative(join(top, root), source)) }] as const) }))),
-            { concurrency: 'unbounded' },
-        );
+        const extensions = yield* Effect.filterMapEffect(roots, (root) => chromeExtension.entries(join(top, root)).pipe(Effect.map((sources) => Result.fromOption(sources, Function.constVoid).pipe(Result.map((found) => [root, { entry: found.map((source) => relative(join(top, root), source)) }] as const)))), {
+            concurrency: 'unbounded',
+        });
         const webApps = hostings
             .map(dirname)
             .filter((root) => roots.has(root))
@@ -82,12 +100,27 @@ const knip = () =>
             ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
             cycles: { dynamicImports: true },
             rules: { cycles: 'error' },
-            oxlint: { config: ['.config/oxlint.config.ts'] },
+            oxlint: {
+                config: typescript.pipe(
+                    Option.flatMap(({ oxlintConfig }) => Option.fromUndefinedOr(oxlintConfig)),
+                    Option.toArray,
+                ),
+            },
+            stylelint: {
+                config: typescript.pipe(
+                    Option.flatMap(({ stylelintConfig }) => Option.fromUndefinedOr(stylelintConfig)),
+                    Option.toArray,
+                ),
+            },
             compilers: {
-                css: (text: string) => [...text.matchAll(/@import\s+['"](?<imp>[^'"]+)['"]|url\(['"]?(?<asset>@[^'")]+)['"]?\)/gu)].map(({ groups }) => `import '${groups?.['imp'] ?? groups?.['asset']}';`).join('\n'),
+                css: (text: string) =>
+                    [...text.replaceAll(/\/\*[\s\S]*?\*\//gu, '').matchAll(/@import\s+(?:url\(\s*)?(?:['"](?<imp>[^'"]+)['"]|(?<impBare>[^'"\s)]+))\s*\)?|url\(\s*['"]?(?<asset>(?:@[^/'")\s]+\/|(?!data:|https?:|[./#])[^'"/)\s.:]+\/)[^'")\s]+)['"]?\s*\)/gu)]
+                        .flatMap(({ groups }) => Array.fromNullishOr(groups?.['imp'] ?? groups?.['impBare'] ?? groups?.['asset']))
+                        .map((specifier) => `import '${specifier}';`)
+                        .join('\n'),
             },
             ignoreIssues: {
-                'package.json': ['dependencies', 'devDependencies', 'optionalPeerDependencies'],
+                'package.json': ['devDependencies'],
                 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'],
             },
             wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },

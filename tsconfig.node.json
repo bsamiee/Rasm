@@ -8,7 +8,13 @@
     "include": ["vitest.config.ts", ".config/knip.config.ts", ".config/oxlint.config.ts", ".config/stylelint.config.ts", "tools/oxlint/plugin.ts", "plugins/shared/*/skills/*/scripts/*.ts", "tests/products/ai/derang/fixtures/javascript/*.ts"],
     "references": [
         {
+            "path": "./libs/typescript/web/ui"
+        },
+        {
             "path": "./tests/support/typescript"
+        },
+        {
+            "path": "./tools/stylelint"
         }
     ]
 }

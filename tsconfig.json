@@ -60,6 +60,9 @@
             "path": "./tools/conformance"
         },
         {
+            "path": "./tools/stylelint"
+        },
+        {
             "path": "./tests/libs/typescript/data/object-storage"
         },
         {
@@ -76,6 +79,9 @@
         },
         {
             "path": "./tests/tools/conformance"
+        },
+        {
+            "path": "./tests/tools/stylelint"
         },
         {
             "path": "./tests/e2e/portfolio"
