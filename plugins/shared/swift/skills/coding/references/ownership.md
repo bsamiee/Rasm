@@ -1,15 +1,15 @@
 # [OWNERSHIP]
 
-Unique noncopyable containers, `Span`/`RawSpan`/`OutputSpan`/`UTF8Span`, custom `~Escapable` lifetimes, `borrow`/`mutate` accessors, `Iterable` borrowing iteration, `discard self`, `System.Mach.Port`, and `.strictMemorySafety()`. Use `../SKILL.md` for `InlineArray` and typestate `Cart<Stage>` basics.
+Unique noncopyable containers, `Span`/`RawSpan`/`OutputSpan`/`UTF8Span`, custom `~Escapable` lifetimes, `borrow`/`mutate` accessors, `Iterable` borrowing iteration, `discard self`, `System.Mach.Port`, and `.strictMemorySafety()`.
 
 ## [01]-[UNIQUE_CONTAINERS_AND_SPANS]
 
-`UniqueBox<T>`, `UniqueArray<T>`, and `RigidArray<T>` (`BasicContainers`) own unique heap allocations without copy-on-write checks, while `Span<T>`, `RawSpan`, `MutableRawSpan`, `OutputSpan<T>`, and `UTF8Span` replace `UnsafeBufferPointer` with bounds-checked borrowed views:
+Standard library `UniqueBox<T>` and `UniqueArray<T>` own unique heap allocations without copy-on-write checks, while `Span<T>`, `RawSpan`, `MutableRawSpan`, `OutputSpan<T>`, and `UTF8Span` replace `UnsafeBufferPointer` with bounds-checked borrowed views:
 
 ```swift
 func serializeTileCounts(_ counts: [UInt16]) -> Data {
     withTemporaryAllocation(of: UInt8.self, capacity: counts.count * 2) { (out: inout OutputSpan<UInt8>) in
-        counts.forEach { count in
+        for count in counts {
             out.append(UInt8(truncatingIfNeeded: count >> 8))
             out.append(UInt8(truncatingIfNeeded: count))
         }
@@ -22,6 +22,8 @@ func isValidASCII(_ utf8Bytes: Span<UInt8>) -> Bool? {
 }
 ```
 
+- `UniqueBox` payloads make a `~Copyable` enum recursive (`case node(UniqueBox<Tree>, UniqueBox<Tree>)`), as it refuses `indirect`
+- `BasicContainers` adds fixed-capacity `RigidArray<T>` and its own `UniqueArray`, which shadows the standard library type in a file importing it
 - `OutputSpan.finalize(for:)` and `OutputRawSpan.finalize(for:)` freeze initialized capacity into a read-only span for safe byte extraction
 - `RawSpan.load(fromByteOffset:as:_:)` reads `ConvertibleFromBytes` values at any alignment, with `.littleEndian` or `.bigEndian` fixing byte order
 - `RawSpan.unsafeLoadUnaligned(fromByteOffset:as:)` reads other `BitwiseCopyable` structs under `unsafe` markers
@@ -63,7 +65,7 @@ struct FrameSlice: ~Escapable {
 
 ## [03]-[BORROWING_ITERATION_AND_INPLACE_ACCESSORS]
 
-Swift 6.4 `Iterable` and `BorrowingIteratorProtocol` expose batched span iteration (`nextSpan(maxCount:)`) so noncopyable or large elements iterate without ARC retain/release traffic or temporary copies:
+`borrow` and `mutate` accessors lend stored properties in place, and `Iterable` containers iterate noncopyable or large elements without retain, release, or copy traffic:
 
 ```swift
 struct SegmentTable: ~Copyable {
@@ -76,23 +78,17 @@ struct SegmentTable: ~Copyable {
         borrow { head }
         mutate { &head }
     }
-
-    func sum(maxBatch: Int) -> Int64 {
-        let span = entries.span
-        var iterator = span.makeBorrowingIterator()
-        var total: Int64 = 0
-        while case let chunk = iterator.nextSpan(maxCount: maxBatch), !chunk.isEmpty {
-            for index in chunk.indices { total &+= chunk[index] }
-        }
-        return total
-    }
 }
 ```
 
 - `borrow` accessors return read-only projections of stored properties directly without coroutine frame allocation
-- `mutate` accessors pair with `borrow` and return stored or `borrow`-accessor properties (`borrow { head } mutate { &head }`), not subscripts
+- `borrow` and `mutate` serve properties and subscripts, returning a stored property or another accessor's projection (`&rows[i]` over `UniqueArray`)
+- `Array` and `InlineArray` elements fail as `invalid return value from a borrow accessor` at compile time, which `-typecheck` misses
+- Key paths to a `borrow`-accessor property (`\Root.value`, `map(\.value)`, `@dynamicMemberLookup`) crash the compiler; read it in a closure
+- `BorrowingIteratorProtocol.nextSpan(maxCount:)` hands a batch kernel contiguous chunks, and an empty chunk ends iteration
 - Bind `let span = entries.span` before `span.makeBorrowingIterator()` so the `~Escapable` iterator outlives no temporary span or `@escaping` closure
 - `extension Container: Copyable where Element: Copyable {}` restores copyability conditionally on generic `~Copyable` containers
+- Unbound method references on a `~Copyable` type (`Handle.read`) crash the compiler or fail to compile; pass a closure (`{ $0.read() }`)
 - `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` hold `~Copyable` values; `Array` and tuples reject them
 
 ## [04]-[TRIVIAL_DISCARD_AND_RESOURCE_TEARDOWN]
@@ -120,8 +116,7 @@ struct OwnedFileDescriptor: ~Copyable, Sendable {
 ```
 
 - `discard self` requires all stored properties to be trivially destroyed (`BitwiseCopyable` scalars or non-managed handles)
-- `optional.take()` atomically moves a stored `~Copyable` or managed resource out of an `Optional` slot while setting it to `nil`
-- `exchange(&slot, with: replacement)` swaps a noncopyable or copyable field in one step without creating an uninitialized gap
+- `take()` and `exchange(_:with:)` move a `~Copyable` value out of a stored property, which a plain read refuses, and neither is atomic
 - SIL ownership verification (`swiftc -O -emit-sil`) catches move-after-consume and partial-move violations missed by `-typecheck`
 
 ## [05]-[DARWIN_MACH_PORTS_AND_LINEAR_RIGHTS]
@@ -174,4 +169,4 @@ func compareBuffers(_ lhs: UnsafeBufferPointer<UInt8>, _ rhs: UnsafeBufferPointe
 - Unnecessary `unsafe` markers on safe expressions fail under `.treatAllWarnings(as: .error)` via `#UnnecessaryUnsafe`
 - `UnsafeRawBufferPointer` and `OpaquePointer` require explicit `unsafe` at every reference site unless wrapped inside `@safe` functions
 - `@diagnose(<GroupID>, as: <error|warning|ignored>, reason: "<text>")` tunes warning groups per declaration (`reason:` forbids interpolation)
-- Run `swiftc -print-diagnostic-groups` to discover exact group identifiers (`StrictMemorySafety`, `UnnecessaryUnsafe`, `ExplicitSendable`)
+- Diagnostics print their group after the message (`[#StrictMemorySafety]`), the identifier `@diagnose` and `.treatWarning` take

@@ -6,14 +6,12 @@
 
 Select the `AsyncSequence` primitive matching event delivery, back pressure, and termination:
 
-| [INDEX] | [SOURCE_SHAPE]                             | [PRIMITIVE]                                              |
-| :-----: | :----------------------------------------- | :------------------------------------------------------- |
-|  [01]   | Host callback delivering events            | `AsyncStream.makeStream`, cleanup in `onTermination`     |
-|  [02]   | `AsyncMessage` system notifications        | `NotificationCenter.messages(of:for:bufferSize:)`        |
-|  [03]   | `@Observable` state changes                | `Observations { ... }`                                   |
-|  [04]   | Producer paced by slow consumer            | `AsyncChannel` (`await send(_:)`)                        |
-|  [05]   | Combining, debouncing, or batching streams | `merge`, `combineLatest`, `zip`, `debounce(for:clock:)`  |
-|  [06]   | Stopping stream cleanly on cutoff signal   | `merge(items.map(Optional.some), stop.map { _ in nil })` |
+| [INDEX] | [SOURCE_SHAPE]                           | [PRIMITIVE]                                              |
+| :-----: | :--------------------------------------- | :------------------------------------------------------- |
+|  [01]   | Host callback delivering events          | `AsyncStream.makeStream`, cleanup in `onTermination`     |
+|  [02]   | `AsyncMessage` system notifications      | `NotificationCenter.messages(of:for:bufferSize:)`        |
+|  [03]   | Producer paced by slow consumer          | `AsyncChannel` (`await send(_:)`)                        |
+|  [04]   | Stopping stream cleanly on cutoff signal | `merge(items.map(Optional.some), stop.map { _ in nil })` |
 
 ```swift
 @MainActor
@@ -27,7 +25,8 @@ func observeDebouncedTitles(
 }
 ```
 
-- `flatMapLatest` traps with `Already have downstream continuation` when outer elements arrive back to back (AsyncAlgorithms 1.1.7)
+- `flatMapLatest` traps or crashes when outer elements switch inner sequences back to back, which `main` fixes past the newest tag
+- `flatMapLatest` keeps its tasks and inner iterator after a `break`, and drops an outer failure thrown while no `next()` waits
 - Cut a stream off with `merge(items.map(Optional.some), cutoff.map { _ in nil }).prefix { $0 != nil }.compactMap(\.self)`
 - `reductions(into:_:)` over an `AsyncSequence` omits its seed (`[1, 2]` sums to `[1, 3]`), and the synchronous `Algorithms` form starts with it
 - Pass `some Clock<Duration>` into `debounce(for:clock:)` and `AsyncTimerSequence` so tests drive streams deterministically without `Task.sleep`
@@ -47,7 +46,7 @@ actor BoundedIngestQueue<Packet: Sendable> {
     func registerAndReplay() -> AsyncStream<Packet> {
         let (stream, continuation) = AsyncStream<Packet>.makeStream(bufferingPolicy: .bufferingNewest(8))
         let id = UUID()
-        _ = latest.map { continuation.yield($0) }
+        if let latest { continuation.yield(latest) }
         continuation.onTermination = { [weak self] _ in self?.lock.withLock { _ = $0?.removeValue(forKey: id) } }
         let finished = lock.withLock { $0?[id] = continuation; return $0 == nil }
         if finished { continuation.finish() }
@@ -56,14 +55,14 @@ actor BoundedIngestQueue<Packet: Sendable> {
 
     func publish(_ packet: Packet) {
         latest = packet
-        lock.withLock { $0 ?? [:] }.values.forEach { _ = $0.yield(packet) }
+        for continuation in lock.withLock({ $0 ?? [:] }).values { continuation.yield(packet) }
     }
 
-    func finish() { lock.withLock { $0.take() }?.values.forEach { $0.finish() } }
+    func finish() { for continuation in lock.withLock({ $0.take() ?? [:] }).values { continuation.finish() } }
 }
 ```
 
-- Copying or taking the table under `Mutex.withLock` keeps `yield` and `finish` outside the critical section
+- `finish()` runs `onTermination` before it returns, so calling it inside `withLock` kills the process when that handler takes the same lock
 - `bufferingPolicy: .bufferingNewest(n)` bounds memory when slow consumers fall behind bursty producers
 - `yield` returns `.terminated` once the consumer cancels; long-running background producers inspect that result to exit promptly
 - Teardown leaves the table `nil`, so a later subscriber ends after its replay, where an emptied table holds it waiting forever
@@ -85,7 +84,7 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
     let (stream, continuation) = AsyncStream<Int>.makeStream(bufferingPolicy: .bufferingNewest(64))
     let forwarder = Task {
         await withDiscardingTaskGroup { group in
-            sources.forEach { source in
+            for source in sources {
                 group.addTask {
                     for await value in source { if case .terminated = continuation.yield(value) { break } }
                 }
@@ -103,8 +102,9 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
 - `AsyncChannel.send(_:)` suspends until a consumer calls `next()` or `finish()` resumes suspended senders
 - `makeChannel(of:backpressureStrategy: .watermark(low:high:))` gives `takeChannel()` to the consumer, which iterates `elements()`
 - Each added producer sends through `makeAdditionalSource()`, and a host callback resumes through `send(_:onProduceMore:)`
-- `share()` defaults to `.bounded(1)`, so the slowest consumer paces the source, and a late consumer starts at the next element
-- `share(bufferingPolicy:)` cancels upstream source iteration when the final consumer drops its iterator; cancel consumer tasks explicitly at teardown
+- `share()` defaults to `.bounded(1)`, so the slowest consumer paces the source
+- `share()` leaks its iteration task and base iterator when the sequence goes before its last iterator (`for await x in source.share() { break }`)
+- Keep a shared sequence referenced until its last consumer ends, as cancelling consumer tasks leaves the parked iteration task suspended
 
 ## [04]-[CONTINUOUS_OBSERVATION_AND_TOKENS]
 
@@ -134,7 +134,7 @@ final class DocumentObserver {
 
 ## [05]-[TYPED_FAILURES_AND_PROTOCOL_ACKS]
 
-`AsyncSequence` carries primary associated types `(Element, Failure)`. Standard `AsyncThrowingStream` fixes `Failure == any Error`, so producers preserving typed failure `E` either emit `Result<Element, E>` over `AsyncStream` or implement a concrete `AsyncIteratorProtocol` with typed `next(isolation:)`:
+`AsyncSequence` carries primary associated types `(Element, Failure)`. Standard `AsyncThrowingStream` fixes `Failure == any Error`, so a typed failure `E` comes from `mapError(_:)` (`AsyncAlgorithms`), from `Result<Element, E>` elements over `AsyncStream`, or from a concrete `AsyncIteratorProtocol` with typed `next(isolation:)`:
 
 ```swift
 struct TypedPacketSequence<Source: AsyncIteratorProtocol<Data, E>, E: Error>: AsyncSequence, AsyncIteratorProtocol {
@@ -168,8 +168,8 @@ func transferWithAcks(
 }
 ```
 
-- `for try await` over `some AsyncSequence<Int, E>` infers `E` inside enclosing `do throws(E)`
-- Rethrowing extensions (`reduce`, `first(where:)`, `contains(where:)`, `allSatisfy`) widen `Failure` to `any Error`; loop to keep `E`
-- Non-throwing closures on `map`, `filter`, `compactMap`, `drop(while:)`, and `prefix(while:)` preserve `Failure`
+- `reduce`, `first(where:)`, `contains(where:)`, `allSatisfy(_:)`, and `prefix(while:)` rethrow the `Failure` of their stream as `any Error`
+- Inside `throws(E)`, those members over a stream failing with `E` pass type checking, then crash code generation, so a `for try await` reads it
+- Non-throwing closures on `map`, `filter`, `compactMap`, and `drop(while:)` preserve `Failure`
 - Subscribing to `acks` before calling `send` prevents missing fast synchronous or cross-task replies
 - Never start an unstructured `Task` inside an `AsyncStream` builder without cancelling that handle in `onTermination`

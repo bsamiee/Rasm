@@ -53,7 +53,7 @@ Headers annotated `NS_REFINED_FOR_SWIFT` or `.apinotes` `SwiftPrivate: true` imp
 - Call the typed Swift overlay everywhere unless reading an untyped raw wire constant (`__NSPasteboardDetectionPattern.rawValue`)
 - Search the SDK `.swiftinterface` under `MacOSX.platform` when a `__`-prefixed member appears in completion to locate its overlay wrapper
 - Import narrow submodules (`CoreServices.FSEvents`, `ApplicationServices.HIServices`, `Carbon.HIToolbox`) over bare umbrella legacy frameworks
-- Use `internal import` for private C23/ObjC helper modules so C declarations never leak into public Swift interfaces
+- Use `internal import` for private C23/ObjC helper modules and wrap their types in Swift values, so C declarations stay out of public interfaces
 
 ## [04]-[CORE_FOUNDATION_TYPEID_AND_UNMANAGED]
 

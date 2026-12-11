@@ -1,8 +1,8 @@
 # [CONCURRENCY]
 
-Swift 6.4 isolation selection, structured `withTaskGroup` shells, custom serial executors, task executor preferences, actor task coalescing, cancellation shields, continuations, and priority escalation.
+Swift 6.4 isolation selection, `withTaskGroup` races, custom serial executors, task executor preferences, actor task coalescing, cancellation shields, continuations, and priority escalation.
 
-## [01]-[ISOLATION_AND_TASK_GROUPS]
+## [01]-[ISOLATION_SELECTION]
 
 Select isolation and synchronization primitives by whether state is shared and whether updates suspend:
 
@@ -13,28 +13,7 @@ Select isolation and synchronization primitives by whether state is shared and w
 |  [03]   | Shared mutable state whose updates suspend | `actor`                                          |
 |  [04]   | Shared state updated synchronously         | `Mutex` or `Atomic` in a `final class: Sendable` |
 |  [05]   | Synchronous shared state on copyable value | `OSAllocatedUnfairLock`                          |
-|  [06]   | CPU-bound work off caller actor            | `@concurrent` function                           |
-|  [07]   | Disconnected non-`Sendable` transfer       | `sending` parameter or result                    |
 
-Pure cores emit effects as data; shells execute them concurrently through injected value dependencies and typed `Result` outcomes inside `withTaskGroup`:
-
-```swift
-struct Gateway: Sendable {
-    var charge: @Sendable (Order.ID, Decimal) async throws(Declined) -> Receipt
-}
-
-func settle(_ orders: [Order], through gateway: Gateway) async -> [Order.ID: Result<Receipt, Declined>] {
-    await withTaskGroup { group in
-        for order in orders {
-            group.addTask { (order.id, await Result { () async throws(Declined) in try await gateway.charge(order.id, order.total) }) }
-        }
-        return await group.reduce(into: [:]) { $0[$1.0] = $1.1 }
-    }
-}
-```
-
-- Throwing task groups fix their error type to `any Error`; wrap child throws in `Result { () async throws(E) in ... }` to preserve `E`
-- `Task.immediate` runs synchronously up to its first suspension before yielding to an executor
 - Ban `DispatchSemaphore.wait()` in async code and `DispatchQueue.main.sync`; coordinate with `await`, actors, `Mutex`, and `withTaskGroup`
 
 ## [02]-[CUSTOM_SERIAL_AND_TASK_EXECUTORS]
@@ -105,13 +84,9 @@ func raceWithDeadline<Value: Sendable, E: Error>(
 ) async throws(E) -> Value {
     try await withTaskGroup(of: Result<Value, E>?.self) { group in
         group.addTask(name: "work") { await Result { () async throws(E) in try await operation() } }
-        group.addTask(name: "deadline") {
-            do { try await clock.sleep(for: timeout); return .failure(expired) }
-            catch { return nil }
-        }
+        group.addTask(name: "deadline") { (try? await clock.sleep(for: timeout)).map { .failure(expired) } }
         defer { group.cancelAll() }
-        for await case let outcome? in group { return outcome }
-        return .failure(expired)
+        return await group.first { $0 != nil }.flatMap(\.self) ?? .failure(expired)
     }.get()
 }
 ```
@@ -124,7 +99,7 @@ func raceWithDeadline<Value: Sendable, E: Error>(
 
 ## [05]-[CANCELLATION_SHIELDS_AND_THROWING_TEARDOWN]
 
-`withTaskCancellationShield` hides task cancellation flags inside its scope so mandatory cleanup runs uninterrupted while leaving the outer `Task` cancelled. Capture the body outcome into a `Result`, run shielded teardown, and rethrow in order:
+`withTaskCancellationShield` hides task cancellation flags inside its scope so mandatory cleanup runs uninterrupted while leaving the outer `Task` cancelled. `defer` bodies cannot throw, so throwing teardown runs shielded after a `Result` captures the body outcome, and a teardown failure replaces the body's:
 
 ```swift
 func withShieldedTeardown<Value: Sendable, E: Error>(
@@ -139,7 +114,6 @@ func withShieldedTeardown<Value: Sendable, E: Error>(
 
 - Inside `withTaskCancellationShield`, `Task.isCancelled` reads `false` and `clock.sleep` completes normally
 - Child tasks spawned directly inside a shield begin uncancelled; `group.cancelAll()` still cancels children inside that group
-- Non-throwing async cleanup uses `defer { await withTaskCancellationShield { await closeQuietly() } }`
 - `withTaskCancellationHandler` runs `onCancel` immediately before `operation` if the task is already cancelled
 
 ## [06]-[CONTINUATIONS_AND_LOCK_ISOLATION]
@@ -164,7 +138,7 @@ func awaitHostCallback<Value: Sendable, E: Error>(
 }
 ```
 
-- Always resume outside `Mutex.withLock` by returning `slot.take()` first, preventing deadlocks if `resume` triggers synchronous callbacks
+- `Mutex` is not recursive, and locking it again on one thread kills the process, so calls that can call back synchronously run outside `withLock`
 - Delegate-based APIs hold `private let pending = Mutex<Continuation<Value, E>?>(nil)` directly on the delegate object
 - Store and register continuations before calling the asynchronous C start function so immediate synchronous callbacks never miss the slot
 - Never resume a `Continuation` twice; `take()` leaves `nil` so late completions become safe no-ops
@@ -197,15 +171,14 @@ func processIsolated(_ buffer: sending MutableBuffer) async -> Int { buffer.payl
 
 Compiler isolation depends on target-level `swiftSettings`; verify build settings before diagnosing actor-crossing errors:
 
-| [INDEX] | [SETTING]                  | [SWIFTPM_DECLARATION]                                      | [RUNTIME_EFFECT]                               |
-| :-----: | :------------------------- | :--------------------------------------------------------- | :--------------------------------------------- |
-|  [01]   | Swift 6 mode               | `.swiftLanguageMode(.v6)`                                  | Complete data-race and region isolation checks |
-|  [02]   | Nonisolated nonsending     | `.enableUpcomingFeature("NonisolatedNonsendingByDefault")` | Nonisolated `async` inherits caller actor      |
-|  [03]   | Infer isolated conformance | `.enableUpcomingFeature("InferIsolatedConformances")`      | Isolated types conform on their actor          |
-|  [04]   | Explicit Sendable error    | `.treatWarning("ExplicitSendable", as: .error)`            | Rejects missing `Sendable` on public types     |
-|  [05]   | Default MainActor          | `.defaultIsolation(MainActor.self)`                        | App targets only; libraries stay nonisolated   |
+| [INDEX] | [SETTING]                  | [SWIFTPM_DECLARATION]                                      | [RUNTIME_EFFECT]                             |
+| :-----: | :------------------------- | :--------------------------------------------------------- | :------------------------------------------- |
+|  [01]   | Nonisolated nonsending     | `.enableUpcomingFeature("NonisolatedNonsendingByDefault")` | Nonisolated `async` inherits caller actor    |
+|  [02]   | Infer isolated conformance | `.enableUpcomingFeature("InferIsolatedConformances")`      | Isolated types conform on their actor        |
+|  [03]   | Explicit Sendable error    | `.treatWarning("ExplicitSendable", as: .error)`            | Rejects missing `Sendable` on public types   |
+|  [04]   | Default MainActor          | `.defaultIsolation(MainActor.self)`                        | App targets only; libraries stay nonisolated |
 
 - Mark `nonisolated struct Model: nonisolated Codable` when apps with `.defaultIsolation(MainActor.self)` decode models off-main
-- Forward caller isolation explicitly via `isolated (any Actor)? = #isolation` in generic async adapters
+- Nonisolated `async` functions read their caller's actor as `#isolation`, and a `withTaskGroup` body only by capturing an `isolated` parameter
 - `@concurrent` implies `nonisolated` and cannot combine with `@MainActor`, `isolated` parameters, or `@isolated(any)`
 - Static methods on actors do not inherit actor isolation unless explicitly annotated `@MainActor` or taking `isolated Self`

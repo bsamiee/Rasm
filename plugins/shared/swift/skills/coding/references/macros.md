@@ -1,6 +1,6 @@
 # [MACROS]
 
-`SwiftSyntaxMacros` macro roles, compile-time error-reason formatters, flat-tagged discriminated union codecs, static member validation replacing `Mirror`, `SwiftDiagnostics` + `FixIt`, and `repeat each` parameter packs. Use `../SKILL.md` for macro-vs-generics selection and `buildPartialBlock`.
+`SwiftSyntaxMacros` macro roles, compile-time error-reason formatters, flat-tagged discriminated union codecs, static member validation replacing `Mirror`, and `SwiftDiagnostics` + `FixIt`.
 
 ## [01]-[MACRO_ROLES_AND_CONSTRAINTS]
 
@@ -36,6 +36,8 @@ struct PluginRegistry: CompilerPlugin {
 }
 ```
 
+- `swift-syntax` macro targets import `SwiftSyntax`, `SwiftSyntaxBuilder`, `SwiftSyntaxMacros`, `SwiftDiagnostics`, and `SwiftCompilerPlugin`
+- `codeItem` and `preamble` roles need experimental features that release compilers refuse to enable
 - Narrow `names:` specifiers (`named(...)`, `prefixed(...)`, `suffixed(...)`, `arbitrary`) to preserve incremental build speed
 - `ExtensionMacro` receives unconformed protocols in `conformingTo:`; return `[]` when empty to prevent duplicate conformance errors
 - Macros inspect syntactic AST alone without semantic type resolution; never assume resolution of typealiases or imported extensions
@@ -158,26 +160,3 @@ func validateEnum(_ decl: some DeclGroupSyntax, at node: AttributeSyntax, in ctx
 - Attach `FixIt(message:changes:)` using `FixIt.Change.replace(oldNode:newNode:)` for mechanical corrections such as missing access modifiers
 - Generate collision-free temporary bindings via `context.makeUniqueName("value")` when expanding inside user functions or bodies
 - Inspect `context.lexicalContext` to propagate enclosing `@MainActor` isolation or generic constraints into generated extensions
-
-## [06]-[PARAMETER_PACKS]
-
-Prefer `repeat each` parameter packs and result builders (`../SKILL.md`) over macros whenever heterogeneous arity alone drives boilerplate:
-
-```swift
-struct PackFailure<Failure: Error & Sendable>: Error, Sendable { let errors: [Failure] }
-
-func combineChecks<each Value: Sendable, Failure: Error & Sendable>(
-    _ checks: repeat Result<each Value, Failure>,
-) -> Result<(repeat each Value), PackFailure<Failure>> {
-    var failures: [Failure] = []
-    for case .failure(let error) in repeat each checks { failures.append(error) }
-    return switch failures.isEmpty {
-        case true: Result { () throws(Failure) in (repeat try (each checks).get()) }.mapError { PackFailure(errors: [$0]) }
-        case false: .failure(PackFailure(errors: failures))
-    }
-}
-```
-
-- `for value in repeat each pack` iterates parameter packs without closure allocation while preserving `break`, `return`, and typed `throws(E)`
-- Paired pack constraints (`where repeat each Input: Codable`) enforce equal arity and per-position conformances at compile time
-- `swift-syntax` macro targets import `SwiftSyntax`, `SwiftSyntaxBuilder`, `SwiftSyntaxMacros`, `SwiftDiagnostics`, `SwiftCompilerPlugin`

@@ -26,6 +26,7 @@ extension OpenCoded: Codable where Known.RawValue: Codable {
 ```
 
 - Protocols requiring flat `_tag` coding use macro synthesis (`macros.md`) instead of runtime `Mirror` encoders
+- `Codable` types decode JSON in place of `JSONSerialization`, as its `NSNumber` values answer `as? Int` for `true` and `as? Bool` for `1`
 - `contains(.result)` inside hand-written `init(from:)` distinguishes `"result": null` from an omitted `"result"` key
 - `Date` properties configure ISO-8601 fractional-second strategies on one shared `JSONDecoder` / `JSONEncoder` instead of per-model formatters
 - `DecodingError` failures report context via `NSDebugDescriptionErrorKey` on bridged `NSError`s, because `localizedDescription` omits key paths
@@ -63,17 +64,17 @@ func sameInode(descriptor: FileDescriptor, path: FilePath) -> Bool {
 `Subprocess.run` executes children directly without `/bin/sh` or `Foundation.Process`. Identify already-running processes by `(pid_t, ri_proc_start_abstime)` from `proc_pid_rusage` to defeat PID reuse, and watch exits synchronously via `kqueue` `EVFILT_PROC` (`NOTE_EXIT | NOTE_EXITSTATUS`):
 
 ```swift
-struct ToolFailure: Error { let status: TerminationStatus, diagnostics: String }
+enum ToolFailure: Error { case unfinished(any Error), exited(TerminationStatus, diagnostics: String) }
 
-func runTool(_ executable: FilePath, arguments: [String]) async throws -> String {
-    let run = try await Subprocess.run(
-        .path(executable),
-        arguments: Arguments(arguments),
-        output: .string(limit: 1_048_576),
-        error: .string(limit: 65_536),
-    )
-    guard run.terminationStatus.isSuccess else { throw ToolFailure(status: run.terminationStatus, diagnostics: run.standardError) }
-    return run.standardOutput
+func runTool(_ executable: FilePath, arguments: [String]) async throws(ToolFailure) -> String {
+    let outcome = await Result {
+        try await Subprocess.run(.path(executable), arguments: Arguments(arguments), output: .string(limit: 1_048_576), error: .string(limit: 65_536))
+    }
+    return switch outcome {
+    case .success(let run) where run.terminationStatus.isSuccess: run.standardOutput
+    case .success(let run): throw .exited(run.terminationStatus, diagnostics: run.standardError)
+    case .failure(let error): throw .unfinished(error)
+    }
 }
 ```
 
@@ -149,11 +150,11 @@ func createTeamXPCListener(service: String, peerSigningID: String) throws -> XPC
     }
 }
 
-func storeBiometricSecret(_ secret: Data, service: String, account: String, context: LAContext) throws {
+func storeBiometricSecret(_ secret: Data, service: String, account: String, context: LAContext) throws(NSError) {
     var cfError: Unmanaged<CFError>?
     guard let access = unsafe SecAccessControlCreateWithFlags(
         kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.biometryCurrentSet], &cfError,
-    ) else { throw unsafe cfError?.takeRetainedValue() ?? NSError(domain: NSOSStatusErrorDomain, code: Int(errSecParam)) }
+    ) else { throw unsafe cfError?.takeRetainedValue() as NSError? ?? NSError(domain: NSOSStatusErrorDomain, code: Int(errSecParam)) }
     let query: [CFString: Any] = [
         kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,
         kSecValueData: secret, kSecAttrAccessControl: access, kSecUseDataProtectionKeychain: true, kSecUseAuthenticationContext: context,
@@ -173,10 +174,10 @@ func storeBiometricSecret(_ secret: Data, service: String, account: String, cont
 `ServiceManagement.SMAppService` registers embedded login items, launch agents, and daemons without external scripts. `AppIntents` executes `perform()` off-main and supports retry, foreground continuation, and `@Dependency` injection:
 
 ```swift
-func ensureAgentRegistered(plistName: String) throws -> SMAppService.Status {
+func ensureAgentRegistered(plistName: String) throws(NSError) -> SMAppService.Status {
     let service = SMAppService.agent(plistName: plistName)
     switch service.status {
-        case .notRegistered, .notFound: try service.register()
+        case .notRegistered, .notFound: do { try service.register() } catch { throw error as NSError }
         case .requiresApproval: SMAppService.openSystemSettingsLoginItems()
         case .enabled: break
         @unknown default: break
