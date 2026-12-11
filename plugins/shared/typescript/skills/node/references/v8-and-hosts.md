@@ -35,18 +35,22 @@ Node runs these without a flag:
 
 Modules shared across hosts use what each target holds:
 
-| [INDEX] | [CAPABILITY]                     | [NODE] | [WORKERD] | [BROWSERS] |  [UXP]  | [ES5] |
-| :-----: | :------------------------------- | :----: | :-------: | :--------: | :-----: | :---: |
-|  [01]   | `node:*` built-ins               |  Full  |  Subset   |    None    |  None   | None  |
-|  [02]   | `Temporal`                       |  Full  |   None    |  Partial   |  None   | None  |
-|  [03]   | `Iterator` helpers, `zip`        |  Full  |   Full    |    Full    |  None   | None  |
-|  [04]   | `Map.prototype.getOrInsert*`     |  Full  |   Full    |  Partial   |  None   | None  |
-|  [05]   | `Error.isError`                  |  Full  |   Full    |    Full    |  None   | None  |
-|  [06]   | `Uint8Array.{from,to}Base64/Hex` |  Full  |   Full    |    Full    |  None   | None  |
-|  [07]   | `using` / `DisposableStack`      |  Full  |   Full    |  Partial   |  None   | None  |
-|  [08]   | `RegExp.escape` / `Promise.try`  |  Full  |   Full    |    Full    |  None   | None  |
-|  [09]   | Web Crypto (`crypto.subtle`)     |  Full  |   Full    |    Full    | Partial | None  |
-|  [10]   | `fetch` / `WebSocket`            |  Full  |   Full    |    Full    | Partial | None  |
+| [INDEX] | [CAPABILITY]                       | [NODE] | [WORKERD] | [BROWSERS] |  [UXP]  | [ES5] |
+| :-----: | :--------------------------------- | :----: | :-------: | :--------: | :-----: | :---: |
+|  [01]   | `node:*` built-ins                 |  Full  |  Subset   |    None    |  None   | None  |
+|  [02]   | `Temporal`                         |  Full  |   None    |  Partial   |  None   | None  |
+|  [03]   | `Iterator` helpers, `concat`       |  Full  |   Full    |    Full    |  None   | None  |
+|  [04]   | `Iterator.{zip,zipKeyed}`          |  Full  |   Full    |  Partial   |  None   | None  |
+|  [05]   | `Map.groupBy`, `Object.groupBy`    |  Full  |   Full    |    Full    |  Full   | None  |
+|  [06]   | `Set.prototype.{union,isSubsetOf}` |  Full  |   Full    |    Full    |  None   | None  |
+|  [07]   | `Map.prototype.getOrInsert*`       |  Full  |   Full    |  Partial   |  None   | None  |
+|  [08]   | `Error.isError`                    |  Full  |   Full    |    Full    |  None   | None  |
+|  [09]   | `Uint8Array.{from,to}Base64/Hex`   |  Full  |   Full    |    Full    |  None   | None  |
+|  [10]   | `using` / `DisposableStack`        |  Full  |   Full    |  Partial   |  None   | None  |
+|  [11]   | `RegExp.escape` / `Promise.try`    |  Full  |   Full    |    Full    |  None   | None  |
+|  [12]   | Web Crypto (`crypto.subtle`)       |  Full  |   Full    |    Full    | Partial | None  |
+|  [13]   | `fetch` / `WebSocket`              |  Full  |   Full    |    Full    | Partial | None  |
 
 - Shared libraries take `DateTime` over `Temporal`, `Predicate.isError` over `Error.isError`, and `effect/encoding` over `Uint8Array` base64 and hex
+- Shared and browser packages use `Array.zip` over `Iterator.{zip,zipKeyed}`, Safari lacks `Iterator.zip` and `Iterator.zipKeyed`
 - `workerd` lacks `node:ffi`, `node:vfs`, and `node:sea`, and constructors of `node:sqlite` and `node:worker_threads` throw

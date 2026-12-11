@@ -64,6 +64,7 @@ const labels = (entries: ReadonlyArray<Entry>) => Array.filterMap(entries, urgen
 
 - `Array.partition` and `Effect.catchFilter` take the same filter
 - `Filter.fromPredicateOption` lifts an `Option` mapper, and `Result.fromNullishOr(Function.constVoid)` drops nullish items in `Array.filterMap`
+- `Record.getSomes({ a, b })` omits `None` fields for exact-optional spreads, and `Array.ensure` wraps single values and preserves arrays
 - `Filter.compose` keeps each step's failure, `composePassthrough` fails with the original input
 - `Filter.zip`, `andLeft`, and `andRight` join filters over one input, and `Filter.or` tries the next once one fails
 - `Filter.makeEffect` tests by an effect, and `toOption`, `toResult`, and `toPredicate` convert a filter for other callers

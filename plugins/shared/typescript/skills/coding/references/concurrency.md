@@ -109,6 +109,7 @@ Each primitive answers one question about who holds a value or a permit, and for
 
 - `Effect.cachedWithTTL(effect, (exit) => ttl)` caches one value, and `Cache.makeWith` takes `timeToLive` from each key's `Exit`, zero for a failure
 - `RcMap.invalidate` and `Pool.invalidate` evict a broken entry
+- Shared mutable host handles (canvas, GPU, IO) serialize access through `Semaphore.make(1)` (`withPermit`) or exclusive `Pool` checkouts
 - `RequestResolver.make` completes each entry by `Request.complete`, `batchN` capping a batch and `setDelay` widening its window
 
 ## [05]-[SCHEDULES_CRON_AND_EXECUTION_PLANS]

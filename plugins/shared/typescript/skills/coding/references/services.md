@@ -66,6 +66,8 @@ Each resource belongs to the `Scope` as long as its use:
 
 - `Effect.acquireDisposable` takes `Disposable` and `AsyncDisposable` handles, `Effect.acquireRelease(acquire, (resource, exit) => release)` others
 - `Effect.addFinalizer((exit) => …)` registers cleanup without a resource
+- Scoped mutable handles guard host operations behind `Semaphore.make(1)` or `Pool` in place of exposing mutable host state
+- Operations taking an optional scoped resource from callers type or reject mismatches in place of silent fallback allocation
 
 ## [04]-[LAYERS_AND_DYNAMIC_GRAPHS]
 

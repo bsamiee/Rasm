@@ -39,7 +39,7 @@ const discount = Function.dual<(policy: Policy) => (total: number) => number, (t
     2,
     (total, { rate, floor = 0 }) => Number.max(total * (1 - rate), floor),
 );
-const settle = flow(Number.sumAll, discount(Policy.make({ rate: 0.1 })), Number.round(2));
+const evaluate = flow(Number.sumAll, discount(Policy.make({ rate: 0.1 })), Number.round(2));
 ```
 
 | [INDEX] | [INPUTS]                   | [SHAPE]                                                                                          |

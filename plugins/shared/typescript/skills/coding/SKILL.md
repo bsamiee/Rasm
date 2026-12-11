@@ -59,9 +59,10 @@ Conditionals fitting a row take its member, and other two-arm choices stay one t
 |  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`           |
 |  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                  |
 |  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `UndefinedOr.map`, `Option.fromNullishOr` at the boundary   |
-|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | `Array.fromNullishOr(x)` spread, `Struct.pick(owner, ['x'])` without absent keys |
-|  [05]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate`, `Result.liftPredicate`, a ternary over another value     |
-|  [06]   | Invalid input refused by a guard           | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail` |
+|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | `Array.fromNullishOr(x)`, `Struct.pick(owner, ['x'])`, `Record.getSomes({ x })`  |
+|  [05]   | `Array.isArray(x) ? x : [x]`               | `Array.ensure(x)`                                                                |
+|  [06]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate`, `Result.liftPredicate`, a ternary over another value     |
+|  [07]   | Invalid input refused by a guard           | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail` |
 
 Statements deciding whether work runs stay statements, as a combinator drops type narrowing and hides its condition:
 

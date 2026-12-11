@@ -15,17 +15,17 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 
 V8 runtime globals available in Node versus stage-3 declarations `lib: ["esnext"]` exposes without engine implementation:
 
-| [INDEX] | [STATUS] | [PRIMITIVES]                                                                                     |
-| :-----: | :------- | :----------------------------------------------------------------------------------------------- |
-|  [01]   | Live     | `Temporal` (`Temporal.Instant`, `PlainDate`, `ZonedDateTime`, `Duration`)                        |
-|  [02]   | Live     | `Iterator.{zip,zipKeyed,concat}`, `Iterator.prototype.{map,toArray,join,includes}`               |
-|  [03]   | Live     | `Map.prototype.getOrInsert`, `getOrInsertComputed`, `WeakMap.prototype.getOrInsert*`             |
-|  [04]   | Live     | `Math.sumPrecise`, `Float16Array`, `Error.isError`, `RegExp.escape`, `Promise.try`               |
-|  [05]   | Live     | `Uint8Array.fromBase64`, `Uint8Array.fromHex`, `toBase64`, `toHex`                               |
-|  [06]   | Live     | `DisposableStack`, `AsyncDisposableStack`, `using`, `await using`, `Array.fromAsync`             |
-|  [07]   | Live     | `Set` methods (`union`, `difference`, `isSupersetOf`), `Object.groupBy`, `Intl.DurationFormat`   |
-|  [08]   | Absent   | `Iterator.prototype.chunks`, `Iterator.prototype.windows`, `Promise.allKeyed`, `allSettledKeyed` |
-|  [09]   | Absent   | `Math.clamp`, `Symbol.metadata`, `ShadowRealm`, TC39 Stage 3 decorator syntax                    |
+| [INDEX] | [STATUS] | [PRIMITIVES]                                                                                              |
+| :-----: | :------- | :-------------------------------------------------------------------------------------------------------- |
+|  [01]   | Live     | `Temporal` (`Temporal.Instant`, `PlainDate`, `ZonedDateTime`, `Duration`)                                 |
+|  [02]   | Live     | `Iterator.{zip,zipKeyed,concat}`, `Iterator.prototype.{map,toArray,join,includes}`                        |
+|  [03]   | Live     | `Map.prototype.getOrInsert`, `getOrInsertComputed`, `WeakMap.prototype.getOrInsert*`                      |
+|  [04]   | Live     | `Math.sumPrecise`, `Float16Array`, `Error.isError`, `RegExp.escape`, `Promise.try`                        |
+|  [05]   | Live     | `Uint8Array.fromBase64`, `Uint8Array.fromHex`, `toBase64`, `toHex`                                        |
+|  [06]   | Live     | `DisposableStack`, `AsyncDisposableStack`, `using`, `await using`, `Array.fromAsync`                      |
+|  [07]   | Live     | `Set.prototype.{union,difference,isSubsetOf,isSupersetOf}`, `{Map,Object}.groupBy`, `Intl.DurationFormat` |
+|  [08]   | Absent   | `Iterator.prototype.chunks`, `Iterator.prototype.windows`, `Promise.allKeyed`, `allSettledKeyed`          |
+|  [09]   | Absent   | `Math.clamp`, `Symbol.metadata`, `ShadowRealm`, TC39 Stage 3 decorator syntax                             |
 
 ## [03]-[COMPATIBILITY_BOUNDARY]
 
@@ -35,7 +35,7 @@ Node V8 globals run only in Node targets (`*.node.ts`, Nx plugins, CLIs, Node se
 | :-----: | :------------------- | :---------------------- | :--------------------------------------------------------------------------------- |
 |  [01]   | Node                 | Current V8              | Live set above and `node:*` built-ins                                              |
 |  [02]   | Cloudflare `workerd` | Compatibility date      | Lacks `Temporal`; use `effect` `DateTime` and `Duration` in shared and Worker code |
-|  [03]   | Browsers             | Chrome, Safari, Firefox | Avoid `Iterator.zip` and unshipped globals; use `Array.zip` and `effect`           |
+|  [03]   | Browsers             | Chrome, Safari, Firefox | Safari lacks `Iterator.{zip,zipKeyed}`, use `Array.zip` and `effect`               |
 |  [04]   | Adobe UXP            | `chrome118`             | Selected `es2023`/`es2024` + `dom` (no `promise`); lacks `Temporal`, `Set.union`   |
 |  [05]   | Adobe ExtendScript   | ES3 + `es5-shim`        | Compiles under `lib: ["es5"]`; zero ES6+ or modern V8 built-ins                    |
 
