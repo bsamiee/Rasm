@@ -231,13 +231,13 @@ internal static class Statistics {
             from cleared in IO.lift(() => {
                 using NSAutoreleasePool pool = new();
                 using IMTLCommandBuffer root = target.Scope.Buffer.RootCommandBuffer;
-                if (root.BlitCommandEncoder is not { } blit)
-                    return Fault.Of(MetalReason.Refused, nameof(Binned));
-                using (blit) {
-                    blit.FillBuffer(counts, new NSRange(0, (nint)length), 0);
-                    blit.EndEncoding();
-                }
-                return Fin.Succ(unit);
+                return Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Binned))).Map(blit => {
+                    using (blit) {
+                        blit.FillBuffer(counts, new NSRange(0, (nint)length), 0);
+                        blit.EndEncoding();
+                    }
+                    return unit;
+                });
             })
             from accumulated in target.Scope.Dispatch(
                 Parameters.Of(new Histogram_parameters { luminance = histogram.Working.Luminance, bins_per_stop = histogram.BinsPerStop, bins = entries })

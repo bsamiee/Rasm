@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -173,13 +173,10 @@ public sealed class ScalerCoreImagePresenterTests {
         return texture;
     }
 
-    private static void AssertOidnClose(Vector3[] expected, PixelFrame actual, float tolerance) {
-        ReadOnlySpan<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(actual.Block);
-        Assert.HasCount(expected.Length, pixels);
-        for (int i = 0; i < expected.Length; i++) {
-            Vector3 diff = Vector3.Abs(pixels[i].AsVector3() - expected[i]) / Vector3.Max(Vector3.One, Vector3.Abs(expected[i]));
-            float maxErr = float.Max(diff.X, float.Max(diff.Y, diff.Z));
-            Assert.IsLessThanOrEqualTo(tolerance, maxErr, string.Create(CultureInfo.InvariantCulture, $"OIDN pixel {i} mismatch: err={maxErr}"));
-        }
-    }
+    private static void AssertOidnClose(Vector3[] expected, PixelFrame actual, float tolerance) =>
+        Assert.AreSequenceEqual(
+            expected,
+            MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(static pixel => pixel.AsVector3()),
+            EqualityComparer<Vector3>.Create((reference, pixel) => Vector3.LessThanOrEqualAll(Vector3.Abs(pixel - reference) / Vector3.Max(Vector3.One, Vector3.Abs(reference)), new Vector3(tolerance))),
+            "OIDN pixel mismatch");
 }

@@ -27,10 +27,9 @@ public sealed class ActiveDocumentAnalyzer() : RasmAnalyzer(s_rule) {
     protected override void Start(CompilationStartAnalysisContext start) {
         if (WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("Rhino.RhinoDoc") is not { } document
             || Declared(start.Compilation, "P:Rhino.RhinoDoc.ActiveDoc").FirstOrDefault() is not { } active) return;
-        static bool Compared(IOperation operation) {
-            while (operation.Parent is IConversionOperation or IConditionalAccessOperation or IMemberReferenceOperation) operation = operation.Parent;
-            return operation.Parent is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals };
-        }
+        static bool Compared(IOperation operation) =>
+            Chain(operation.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IConversionOperation or IConditionalAccessOperation or IMemberReferenceOperation))
+                is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals };
         Report<IPropertyReferenceOperation>(start, [OperationKind.PropertyReference], (reference, analysis) =>
             Same(reference.Property, active) && !Inside<INameOfOperation>(reference) && !Compared(reference)
             && !Inside<IAnonymousFunctionOperation>(reference) && !Inside<ILocalFunctionOperation>(reference)

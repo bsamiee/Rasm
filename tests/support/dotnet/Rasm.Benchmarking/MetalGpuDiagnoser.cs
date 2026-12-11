@@ -197,11 +197,9 @@ public sealed class MetalGpuDiagnoserHandler : IInProcessDiagnoserHandler, IDisp
 
     private void OnDuration(Instrument instrument, double measurement, ReadOnlySpan<KeyValuePair<string, object?>> tags, object? state) {
         lock (_gate) {
-            if (!_recording)
-                return;
-            (_gpuSeconds, _gpuSamples, _kernelSeconds, _kernelSamples) = instrument.Name switch {
-                MetalGpuDiagnoser.GpuDurationInstrument => (_gpuSeconds + measurement, _gpuSamples + 1L, _kernelSeconds, _kernelSamples),
-                MetalGpuDiagnoser.KernelDurationInstrument => (_gpuSeconds, _gpuSamples, _kernelSeconds + measurement, _kernelSamples + 1L),
+            (_gpuSeconds, _gpuSamples, _kernelSeconds, _kernelSamples) = (_recording, instrument.Name) switch {
+                (true, MetalGpuDiagnoser.GpuDurationInstrument) => (_gpuSeconds + measurement, _gpuSamples + 1L, _kernelSeconds, _kernelSamples),
+                (true, MetalGpuDiagnoser.KernelDurationInstrument) => (_gpuSeconds, _gpuSamples, _kernelSeconds + measurement, _kernelSamples + 1L),
                 _ => (_gpuSeconds, _gpuSamples, _kernelSeconds, _kernelSamples),
             };
             if (_drained is { } drained && _gpuSamples >= _expected && _kernelSamples >= _expected)

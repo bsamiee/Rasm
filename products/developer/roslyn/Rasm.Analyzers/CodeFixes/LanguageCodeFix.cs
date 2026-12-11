@@ -55,11 +55,11 @@ public sealed class SingleReaderCodeFix() : RasmCodeFix(("RASM3001", static (sit
             static move => move.Declaration,
             move => {
                 cancellation.ThrowIfCancellationRequested();
-                if (move.Declaration is not MethodDeclarationSyntax || model.GetOperation(move.Site, cancellation) is not IInvocationOperation call) return [];
-                ILookup<IParameterSymbol, SyntaxNode> uses = model.GetOperation(move.Declaration, cancellation)!.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
-                    .ToLookup<IParameterReferenceOperation, IParameterSymbol, SyntaxNode>(static reference => reference.Parameter, static reference => reference.Syntax, SymbolEqualityComparer.Default);
-                return (from argument in call.Arguments from use in uses[argument.Parameter!] select (Use: use, Value: (ExpressionSyntax)argument.Value.Syntax))
-                    .ToImmutableDictionary(static binding => binding.Use, static binding => binding.Value);
+                return move.Declaration is MethodDeclarationSyntax && model.GetOperation(move.Site, cancellation) is IInvocationOperation call
+                    && model.GetOperation(move.Declaration, cancellation)!.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
+                        .ToLookup<IParameterReferenceOperation, IParameterSymbol, SyntaxNode>(static reference => reference.Parameter, static reference => reference.Syntax, SymbolEqualityComparer.Default) is var uses
+                    ? (from argument in call.Arguments from use in uses[argument.Parameter!] select (Use: use, Value: (ExpressionSyntax)argument.Value.Syntax)).ToImmutableDictionary(static binding => binding.Use, static binding => binding.Value)
+                    : [];
             });
         ImmutableDictionary<SyntaxNode, SyntaxNode> declarations = moves.ToImmutableDictionary(static move => move.Declaration, static move => move.Site);
         SyntaxGenerator generator = SyntaxGenerator.GetGenerator(document);
@@ -100,10 +100,11 @@ public sealed class SingleReaderCodeFix() : RasmCodeFix(("RASM3001", static (sit
             PatternSyntax pattern = elements.Select(static element => (PatternSyntax)SyntaxFactory.ConstantPattern(element.WithoutTrivia()))
                 .Aggregate(static (left, right) => SyntaxFactory.BinaryPattern(SyntaxKind.OrPattern, left, Punctuation(SyntaxKind.OrKeyword), right));
             InvocationExpressionSyntax call = site.Ancestors().OfType<InvocationExpressionSyntax>().First();
-            ExpressionSyntax operand = call.ArgumentList.Arguments.Select(static argument => argument.Expression).Single(expression => !expression.Span.Contains(site.Span));
             IInvocationOperation invoked = (IInvocationOperation)model.GetOperation(read.Ancestors().OfType<InvocationExpressionSyntax>().First(), cancellation)!;
-            if (invoked.Arguments.Single(argument => !argument.Syntax.Span.Contains(read.Span)).Value is IConversionOperation { IsImplicit: true, Type: { } type })
-                operand = SyntaxFactory.CastExpression(Punctuation(SyntaxKind.OpenParenToken), TypeExpression(generator, type), Punctuation(SyntaxKind.CloseParenToken), Parenthesized(operand));
+            ExpressionSyntax operand = (call.ArgumentList.Arguments.Select(static argument => argument.Expression).Single(expression => !expression.Span.Contains(site.Span)), invoked.Arguments.Single(argument => !argument.Syntax.Span.Contains(read.Span)).Value) switch {
+                (var written, IConversionOperation { IsImplicit: true, Type: { } type }) => SyntaxFactory.CastExpression(Punctuation(SyntaxKind.OpenParenToken), TypeExpression(generator, type), Punctuation(SyntaxKind.CloseParenToken), Parenthesized(written)),
+                (var written, _) => written,
+            };
             SyntaxNode grouped = call.AncestorsAndSelf().First(static node => node.Parent is not ParenthesizedExpressionSyntax);
             return grouped.Parent is PrefixUnaryExpressionSyntax negated && negated.IsKind(SyntaxKind.LogicalNotExpression)
                     ? (negated, Tested(operand, SyntaxFactory.UnaryPattern(Punctuation(SyntaxKind.NotKeyword), elements.Length is 1 ? pattern
@@ -139,11 +140,9 @@ public sealed class SingleReaderCodeFix() : RasmCodeFix(("RASM3001", static (sit
         };
         SyntaxRemoveOptions options = (Relocated(removed.GetLeadingTrivia().Concat(removed.GetTrailingTrivia())).Count is 0 ? SyntaxRemoveOptions.KeepNoTrivia : SyntaxRemoveOptions.KeepExteriorTrivia)
             | SyntaxRemoveOptions.KeepUnbalancedDirectives;
-        if (removed is MemberDeclarationSyntax member && member.Parent is TypeDeclarationSyntax { Members.Count: >= 2 } parent && parent.Members[0] == member) {
-            MemberDeclarationSyntax next = parent.Members[1];
-            TypeDeclarationSyntax prepared = parent.WithMembers(parent.Members.Replace(next, next.WithLeadingTrivia(Relocated(next.GetLeadingTrivia())).WithAdditionalAnnotations(Formatter.Annotation)));
-            return placed.ReplaceNode(parent, prepared.RemoveNode(prepared.Members[0], options)!);
-        }
-        return placed.RemoveNode(removed, options)!;
+        return removed is MemberDeclarationSyntax member && member.Parent is TypeDeclarationSyntax { Members.Count: >= 2 } parent && parent.Members[0] == member && parent.Members[1] is var next
+            && parent.WithMembers(parent.Members.Replace(next, next.WithLeadingTrivia(Relocated(next.GetLeadingTrivia())).WithAdditionalAnnotations(Formatter.Annotation))) is var prepared
+            ? placed.ReplaceNode(parent, prepared.RemoveNode(prepared.Members[0], options)!)
+            : placed.RemoveNode(removed, options)!;
     }
 }

@@ -82,23 +82,10 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
         ExrPartReport part = Assert.Single(report.Parts);
         PixelFrame read = await ImageFile.Read(path).RunAsync(cancellation);
         Assert.Equal(extent, read.Extent);
-        ImmutableArray<double> r = part.Channels["R"].Values;
-        ImmutableArray<double> g = part.Channels["G"].Values;
-        ImmutableArray<double> b = part.Channels["B"].Values;
-        ImmutableArray<double> a = part.Channels["A"].Values;
-        for (int pixel = 0; pixel < extent.Width * extent.Height; pixel++) {
-            int offset = pixel * 4;
-            Assert.Equal((float)r[pixel], read.Block[offset], 1e-5f);
-            Assert.Equal((float)g[pixel], read.Block[offset + 1], 1e-5f);
-            Assert.Equal((float)b[pixel], read.Block[offset + 2], 1e-5f);
-            Assert.Equal((float)a[pixel], read.Block[offset + 3], 1e-5f);
-            if (lossless) {
-                Assert.Equal(samples[offset], read.Block[offset], 1e-3f);
-                Assert.Equal(samples[offset + 1], read.Block[offset + 1], 1e-3f);
-                Assert.Equal(samples[offset + 2], read.Block[offset + 2], 1e-3f);
-                Assert.Equal(samples[offset + 3], read.Block[offset + 3], 1e-3f);
-            }
-        }
+        ImmutableArray<double>[] channels = [part.Channels["R"].Values, part.Channels["G"].Values, part.Channels["B"].Values, part.Channels["A"].Values];
+        Assert.All(Enumerable.Range(0, extent.Width * extent.Height * 4), offset => Assert.Equal((float)channels[offset % 4][offset / 4], read.Block[offset], 1e-5f));
+        if (lossless)
+            Assert.All(samples, (sample, offset) => Assert.Equal(sample, read.Block[offset], 1e-3f));
     }
 
     [Fact]
@@ -210,7 +197,6 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
     private static void AssertChannel(ExrChannelReport actual, string dtype, double[] expected) {
         Assert.Equal(dtype, actual.Dtype);
         Assert.Equal(expected.Length, actual.Values.Length);
-        for (int index = 0; index < expected.Length; index++)
-            Assert.Equal(expected[index], actual.Values[index], 1e-6d);
+        Assert.All(expected, (value, index) => Assert.Equal(value, actual.Values[index], 1e-6d));
     }
 }

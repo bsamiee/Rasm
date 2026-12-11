@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -56,9 +57,7 @@ public sealed class FiltersAndConvolutionTests {
 
         PixelPass transposed = new PixelPass.Filtered(data, new ImageFilter.Transpose());
         PixelFrame turned = PassEncoder.Rendered(transposed, extent.Transposed).Run();
-        foreach ((int row, int column) in from row in Enumerable.Range(0, extent.Height)
-            from column in Enumerable.Range(0, extent.Width) select (row, column))
-            Assert.AreEqual(input[(row * extent.Width) + column], turned.View.Span[column, row]);
+        Assert.AreSequenceEqual(input, from row in Enumerable.Range(0, extent.Height) from column in Enumerable.Range(0, extent.Width) select turned.View.Span[column, row]);
 
         PixelFrame oddBox = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Box(3, 3)), extent).Run();
         PixelFrame evenBox = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Box(2, 2)), extent).Run();
@@ -142,13 +141,6 @@ public sealed class FiltersAndConvolutionTests {
 
     private static void AssertFramesClose(PixelFrame expected, PixelFrame actual, float tolerance) {
         Assert.AreEqual(expected.Extent, actual.Extent);
-        ReadOnlySpan<Vector4> a = MemoryMarshal.Cast<float, Vector4>(expected.Block);
-        ReadOnlySpan<Vector4> b = MemoryMarshal.Cast<float, Vector4>(actual.Block);
-        for (int i = 0; i < a.Length; i++) {
-            Assert.AreEqual(a[i].X, b[i].X, tolerance);
-            Assert.AreEqual(a[i].Y, b[i].Y, tolerance);
-            Assert.AreEqual(a[i].Z, b[i].Z, tolerance);
-            Assert.AreEqual(a[i].W, b[i].W, tolerance);
-        }
+        Assert.AreSequenceEqual(expected.Block, actual.Block, EqualityComparer<float>.Create((left, right) => left.Equals(right) || float.Abs(left - right) <= tolerance));
     }
 }

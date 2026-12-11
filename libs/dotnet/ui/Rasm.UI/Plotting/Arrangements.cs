@@ -123,21 +123,20 @@ public static class Arrangements {
     }
 
     private static Seq<(Hierarchy Node, SKRect Rect)> Squarified(Seq<Hierarchy> items, SKRect rect) =>
-        toSeq(LanguageExt.List.unfold((items, rect), static (pending, space) => {
-            if (pending.IsEmpty || space.Width <= 0f || space.Height <= 0f) return None;
-            float total = pending.Sum(static held => held.Weight);
-            Seq<float> areas = pending.Map(item => item.Weight * space.Width * space.Height / total);
-            Seq<float> starts = areas.Scan(0f, static (sum, area) => sum + area);
-            PhysicalAxis along = space.Width >= space.Height ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
-            float side = along.Cross.Of(space.Size);
-            float Worst(int count) => (Sum: starts[count] * starts[count], Side: side * side) switch {
+        toSeq(LanguageExt.List.unfold((items, rect), static (pending, space) =>
+            from total in Some(pending.Sum(static held => held.Weight))
+            where !pending.IsEmpty && space.Width > 0f && space.Height > 0f
+            let areas = pending.Map(item => item.Weight * space.Width * space.Height / total)
+            let starts = areas.Scan(0f, static (sum, area) => sum + area)
+            let along = space.Width >= space.Height ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical
+            let side = along.Cross.Of(space.Size)
+            let worst = fun((int count) => (Sum: starts[count] * starts[count], Side: side * side) switch {
                 var (sum, square) => float.Max(square * areas[0] / sum, sum / (square * areas[count - 1])),
-            };
-            int taken = toSeq(Range(1, areas.Count)).TakeWhile(count => count is 1 || Worst(count) <= Worst(count - 1)).Last();
-            float thickness = starts[taken] / side;
-            Seq<(Hierarchy Node, SKRect Rect)> row = toSeq(Range(0, taken)).Map(index => (pending[index], along.Spanned(along.Cross.Spanned(space, along.Cross.Of(space.Location) + (starts[index] / thickness), areas[index] / thickness), along.Of(space.Location), thickness)));
-            return Some((row, pending.Skip(taken), along.Spanned(space, along.Of(space.Location) + thickness, along.Of(space.Size) - thickness)));
-        })).Flatten();
+            })
+            let taken = toSeq(Range(1, areas.Count)).TakeWhile(count => count is 1 || worst(count) <= worst(count - 1)).Last()
+            let thickness = starts[taken] / side
+            select (toSeq(Range(0, taken)).Map(index => (pending[index], along.Spanned(along.Cross.Spanned(space, along.Cross.Of(space.Location) + (starts[index] / thickness), areas[index] / thickness), along.Of(space.Location), thickness))),
+                pending.Skip(taken), along.Spanned(space, along.Of(space.Location) + thickness, along.Of(space.Size) - thickness)))).Flatten();
 
     private static SKRect Deflated(SKRect rect, float by) =>
         SKRect.Inflate(rect, -by, -by) switch { var inset => new SKRect(float.Min(inset.Left, rect.MidX), float.Min(inset.Top, rect.MidY), float.Max(inset.Right, rect.MidX), float.Max(inset.Bottom, rect.MidY)) };

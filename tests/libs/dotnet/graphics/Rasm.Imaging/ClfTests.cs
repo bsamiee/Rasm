@@ -48,12 +48,12 @@ public sealed class ClfTests {
             (new(1f, 0f, 0f), new(0.5f, 0.25f, 12f)),
             (new(0f, 1f, 0.5f), new(0.5f, 0.5f, 8f)),
         ];
-        foreach ((Vector3 input, Vector3 expected) in vectors) {
-            Vector3 actual = transform.Steps.Fold(input, static (color, step) => Vector3.Transform(color, Assert.IsType<ColorTransform.Affine>(step).Matrix));
-            Assert.Equal(expected.X, actual.X, 1e-4f);
-            Assert.Equal(expected.Y, actual.Y, 1e-4f);
-            Assert.Equal(expected.Z, actual.Z, 1e-4f);
-        }
+        Assert.All(vectors, vector => {
+            Vector3 actual = transform.Steps.Fold(vector.Input, static (color, step) => Vector3.Transform(color, Assert.IsType<ColorTransform.Affine>(step).Matrix));
+            Assert.Equal(vector.Expected.X, actual.X, 1e-4f);
+            Assert.Equal(vector.Expected.Y, actual.Y, 1e-4f);
+            Assert.Equal(vector.Expected.Z, actual.Z, 1e-4f);
+        });
     }
 
     // --- [WRITING]

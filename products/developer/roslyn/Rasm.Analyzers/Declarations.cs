@@ -90,18 +90,16 @@ public sealed class SingleReaderAnalyzer() : RasmAnalyzer(s_rule, s_forwarded, s
                 PropertyDeclarationSyntax { AccessorList.Accessors: { Count: 1 } accessors } => accessors[0] is { RawKind: (int)SyntaxKind.GetAccessorDeclaration, ExpressionBody: not null },
                 _ => false,
             };
-        ImmutableArray<IOperation> Elements(IOperation value) {
-            while (Stripped(value) is IInvocationOperation { Instance: null, Arguments: { IsEmpty: false } arguments, TargetMethod: { } method } && Among(method, factories)
+        ImmutableArray<IOperation> Elements(IOperation value) =>
+            Stripped(Chain(value, held => Stripped(held) is IInvocationOperation { Instance: null, Arguments: { IsEmpty: false } arguments, TargetMethod: { } method } && Among(method, factories)
                 && arguments[0].Value is { Syntax.Parent: MemberAccessExpressionSyntax } source
-                && arguments.Skip(1).All(static argument => argument.Value.ConstantValue is { HasValue: true, Value: null })) value = source;
-            return Stripped(value) switch {
-                ICollectionExpressionOperation collection => collection.Elements,
-                IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues,
-                IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: { } initializer } when initializer.Initializers.All(static added => added is IInvocationOperation { Arguments.Length: 1 }) =>
-                    [.. initializer.Initializers.OfType<IInvocationOperation>().Select(static added => added.Arguments[0].Value)],
-                _ => [],
-            };
-        }
+                && arguments.Skip(1).All(static argument => argument.Value.ConstantValue is { HasValue: true, Value: null }) ? source : null).Last()) switch {
+                    ICollectionExpressionOperation collection => collection.Elements,
+                    IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues,
+                    IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: { } initializer } when initializer.Initializers.All(static added => added is IInvocationOperation { Arguments.Length: 1 }) =>
+                        [.. initializer.Initializers.OfType<IInvocationOperation>().Select(static added => added.Arguments[0].Value)],
+                    _ => [],
+                };
         bool Listed(IFieldSymbol field, IOperation value) =>
             !field.IsConst && Elements(value) is { IsEmpty: false } elements && elements.All(static element => element.ConstantValue.HasValue)
             && (Stripped(value).Type is IArrayTypeSymbol || Among(Stripped(value).Type, sets));
@@ -163,11 +161,7 @@ public sealed class SingleReaderAnalyzer() : RasmAnalyzer(s_rule, s_forwarded, s
                     or SwitchExpressionSyntax or AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax => 1,
                 _ => 0,
             };
-        static int Depth(SyntaxNode node) {
-            Dictionary<SyntaxNode, int> levels = [];
-            foreach (SyntaxNode held in node.DescendantNodesAndSelf()) levels[held] = Level(held) + (held == node ? 0 : levels[held.Parent!]);
-            return levels.Values.Max();
-        }
+        static int Depth(SyntaxNode node) => Level(node) + node.DescendantNodesAndSelf().Max(held => held.AncestorsAndSelf().TakeWhile(above => above != node).Sum(Level));
         static int Nesting(SyntaxNode node) => node.Ancestors().TakeWhile(static held => held is not (MemberDeclarationSyntax or AccessorDeclarationSyntax)).Sum(Level);
         static bool Unsafe(SyntaxNode node) =>
             node.AncestorsAndSelf().Any(static held => held is UnsafeStatementSyntax || (held is MemberDeclarationSyntax member && member.Modifiers.Any(SyntaxKind.UnsafeKeyword)));
@@ -277,23 +271,22 @@ public sealed class SingleReaderAnalyzer() : RasmAnalyzer(s_rule, s_forwarded, s
                     && Passed(value, instance: null, arguments);
             }
             bool Inlined(ISymbol member, IOperation value, IOperation read, ISymbol reader) {
-                if (read.Syntax.SyntaxTree != value.Syntax.SyntaxTree || !Same(reader.ContainingType, member.ContainingType) || Inside<IAttributeOperation>(read)
-                    || (Unsafe(value.Syntax) && !Unsafe(read.Syntax)) || read.Syntax.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not { } site
-                    || (read switch { IMemberReferenceOperation reference => reference.Instance, IInvocationOperation call => call.Instance, _ => null }) is not (null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }))
-                    return false;
-                ImmutableHashSet<string> local = [with(StringComparer.Ordinal), .. Bound(site), "value"];
                 bool Kept(IOperation named) =>
                     Words(member.Name).IsSubsetOf(value.Syntax.DescendantTokens().Where(static token => token.IsKind(SyntaxKind.IdentifierToken)).Select(static token => token.ValueText)
                         .Prepend(Naming(named, candidates)).OfType<string>().SelectMany(static text => Words(text)));
-                return (member, read) switch {
-                    (IFieldSymbol field, _) when Listed(field, value) => Contained(read) && Free(value.Syntax, [with(StringComparer.Ordinal)], local),
-                    (IFieldSymbol field, _) => Literal(field, value) && Naming(read, candidates) is { } name && Words(field.Name).IsSubsetOf(Words(name)) && Free(value.Syntax, [with(StringComparer.Ordinal)], local),
-                    (IPropertySymbol, IPropertyReferenceOperation) => Kept(read) && Substituted(value, Nesting(read.Syntax), local, [], []),
-                    (IMethodSymbol method, IInvocationOperation call) => Kept(read) && Substituted(value, Nesting(read.Syntax), local, method.Parameters, call.Arguments),
-                    (IMethodSymbol method, IMethodReferenceOperation { Parent: IDelegateCreationOperation creation } group) when !Grouped(group) =>
-                        Kept(creation) && Substituted(value, Nesting(read.Syntax) + 1, local, method.Parameters, []),
-                    _ => false,
-                };
+                return read.Syntax.SyntaxTree == value.Syntax.SyntaxTree && Same(reader.ContainingType, member.ContainingType) && !Inside<IAttributeOperation>(read)
+                    && (!Unsafe(value.Syntax) || Unsafe(read.Syntax)) && read.Syntax.FirstAncestorOrSelf<MemberDeclarationSyntax>() is { } site
+                    && (read switch { IMemberReferenceOperation reference => reference.Instance, IInvocationOperation call => call.Instance, _ => null }) is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
+                    && ImmutableHashSet.CreateRange(StringComparer.Ordinal, Bound(site).Append("value")) is var local
+                    && (member, read) switch {
+                        (IFieldSymbol field, _) when Listed(field, value) => Contained(read) && Free(value.Syntax, [with(StringComparer.Ordinal)], local),
+                        (IFieldSymbol field, _) => Literal(field, value) && Naming(read, candidates) is { } name && Words(field.Name).IsSubsetOf(Words(name)) && Free(value.Syntax, [with(StringComparer.Ordinal)], local),
+                        (IPropertySymbol, IPropertyReferenceOperation) => Kept(read) && Substituted(value, Nesting(read.Syntax), local, [], []),
+                        (IMethodSymbol method, IInvocationOperation call) => Kept(read) && Substituted(value, Nesting(read.Syntax), local, method.Parameters, call.Arguments),
+                        (IMethodSymbol method, IMethodReferenceOperation { Parent: IDelegateCreationOperation creation } group) when !Grouped(group) =>
+                            Kept(creation) && Substituted(value, Nesting(read.Syntax) + 1, local, method.Parameters, []),
+                        _ => false,
+                    };
             }
             HashSet<ISymbol> processed = [with(SymbolEqualityComparer.Default)];
             HashSet<ISymbol> cyclic = [with(SymbolEqualityComparer.Default)];
@@ -426,49 +419,40 @@ public sealed class SingleReaderAnalyzer() : RasmAnalyzer(s_rule, s_forwarded, s
     ];
 
     private static bool Forwarding(IPropertySymbol property, IOperation returned, ImmutableArray<INamedTypeSymbol> cells, CancellationToken token) {
-        if (property is { SetMethod: not null } or { IsVirtual: true } or { IsAbstract: true } or { IsOverride: true } or { IsExtern: true }
-            or { IsPartialDefinition: true } or { PartialDefinitionPart: not null } or { ReturnsByRef: true } or { ReturnsByRefReadonly: true }
-            || !property.GetAttributes().IsEmpty || property.GetMethod is not { } getter || !getter.GetAttributes().IsEmpty || !getter.GetReturnTypeAttributes().IsEmpty
-            || property.DeclaringSyntaxReferences.Any(declared => declared.GetSyntax(token) is BasePropertyDeclarationSyntax syntax && syntax.Modifiers.Any(SyntaxKind.NewKeyword))
-            || property.ContainingType.AllInterfaces.SelectMany(static face => face.GetMembers()).OfType<IPropertySymbol>()
-                .Any(member => Same(property.ContainingType.FindImplementationForInterfaceMember(member), property)))
-            return false;
-        bool Rooted(IOperation value) {
-            while (true) {
+        bool Rooted(IOperation value) =>
+            Chain(value, held => {
                 token.ThrowIfCancellationRequested();
-                if (value is IConditionalAccessInstanceOperation conditional
-                    && Ancestor<IConditionalAccessOperation>(conditional, held => held.Operation.Syntax == conditional.Syntax) is { } access) {
-                    value = access.Operation;
-                    continue;
-                }
-                if (value is not IMemberReferenceOperation member) return value is IParameterReferenceOperation parameter
-                    && parameter.Parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor } constructor
-                    && Same(constructor.ContainingType, property.ContainingType) && !Among(value.Type, cells);
-                if (member.Instance is null) return member.Member.IsStatic
-                    && (!Same(member.Member.ContainingType, property.ContainingType) || !Among(value.Type, cells));
-                if (member.Instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })
-                    return !Among(value.Type, cells);
-                value = member.Instance;
-            }
-        }
+                return held switch {
+                    IConditionalAccessInstanceOperation conditional => Ancestor<IConditionalAccessOperation>(conditional, outer => outer.Operation.Syntax == conditional.Syntax)?.Operation,
+                    IMemberReferenceOperation { Instance: { } instance and not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } => instance,
+                    _ => null,
+                };
+            }).Last() switch {
+                IMemberReferenceOperation { Instance: null } member => member.Member.IsStatic && (!Same(member.Member.ContainingType, property.ContainingType) || !Among(member.Type, cells)),
+                IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } member => !Among(member.Type, cells),
+                IParameterReferenceOperation parameter => parameter.Parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor } constructor
+                    && Same(constructor.ContainingType, property.ContainingType) && !Among(parameter.Type, cells),
+                _ => false,
+            };
         bool Parameter(IOperation value, int ordinal) => value is IParameterReferenceOperation parameter
             && Same(Member(parameter.Parameter.ContainingSymbol), property) && parameter.Parameter.Ordinal == ordinal;
         bool Indexed(ImmutableArray<IArgumentOperation> arguments) => arguments.Length == property.Parameters.Length
             && arguments.All(argument => argument is { ArgumentKind: ArgumentKind.Explicit, Parameter: { } parameter } && Parameter(argument.Value, parameter.Ordinal));
-        IOperation value = returned;
-        if (value is IDelegateCreationOperation { IsImplicit: true } creation) value = creation.Target;
-        while (value is IConditionalAccessOperation access) {
-            if (!Rooted(access.Operation)) return false;
-            value = access.WhenNotNull;
-        }
-        return value switch {
-            IPropertyReferenceOperation { Instance: { } instance, Property.IsIndexer: true } indexer => Rooted(instance) && Indexed(indexer.Arguments),
-            IArrayElementReferenceOperation element => Rooted(element.ArrayReference) && element.Indices.Length == property.Parameters.Length
-                && element.Indices.Select(Parameter).All(static same => same),
-            IMemberReferenceOperation member when member is IFieldReferenceOperation or IPropertyReferenceOperation or IMethodReferenceOperation => member.Instance is { } instance
-                ? Rooted(instance) : member.Member.IsStatic && !Same(member.Member.ContainingType, property.ContainingType),
-            _ => false,
-        };
+        return property is { SetMethod: null, IsVirtual: false, IsAbstract: false, IsOverride: false, IsExtern: false, IsPartialDefinition: false, PartialDefinitionPart: null, ReturnsByRef: false, ReturnsByRefReadonly: false }
+            && property.GetAttributes().IsEmpty && property.GetMethod is { } getter && getter.GetAttributes().IsEmpty && getter.GetReturnTypeAttributes().IsEmpty
+            && !property.DeclaringSyntaxReferences.Any(declared => declared.GetSyntax(token) is BasePropertyDeclarationSyntax syntax && syntax.Modifiers.Any(SyntaxKind.NewKeyword))
+            && !property.ContainingType.AllInterfaces.SelectMany(static face => face.GetMembers()).OfType<IPropertySymbol>()
+                .Any(member => Same(property.ContainingType.FindImplementationForInterfaceMember(member), property))
+            && Chain(returned is IDelegateCreationOperation { IsImplicit: true } creation ? creation.Target : returned, static held => (held as IConditionalAccessOperation)?.WhenNotNull)
+                .ToImmutableArray() is var chain && chain.OfType<IConditionalAccessOperation>().All(access => Rooted(access.Operation))
+            && chain.Last() switch {
+                IPropertyReferenceOperation { Instance: { } instance, Property.IsIndexer: true } indexer => Rooted(instance) && Indexed(indexer.Arguments),
+                IArrayElementReferenceOperation element => Rooted(element.ArrayReference) && element.Indices.Length == property.Parameters.Length
+                    && element.Indices.Select(Parameter).All(static same => same),
+                IMemberReferenceOperation member when member is IFieldReferenceOperation or IPropertyReferenceOperation or IMethodReferenceOperation => member.Instance is { } instance
+                    ? Rooted(instance) : member.Member.IsStatic && !Same(member.Member.ContainingType, property.ContainingType),
+                _ => false,
+            };
     }
 }
 

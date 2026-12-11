@@ -76,9 +76,9 @@ internal static partial class Layouts {
 
     private static LayoutNode Thumb(AvailableSpace available, View.Scroll scroll, LayoutNode thumb, Overflow overflow) {
         float least = Basis(thumb, available.Along, float.PositiveInfinity);
-        if (scroll.Axis != available.Along) return Placed(available.Pass, thumb, available.Along, available.Start + available.Space - least, least);
         float length = overflow.Max > 0f ? float.Min(overflow.Viewport, float.Max(least, overflow.Viewport * overflow.Viewport / overflow.Content)) : 0f;
-        float offset = Offset(available.Pass.Offsets, available.Layout, scroll, overflow);
-        return Placed(available.Pass, thumb, available.Along, available.Start + Rescaled(offset, overflow.Max, overflow.Viewport - length), length);
+        (float start, float extent) = scroll.Axis == available.Along ? (available.Start + Rescaled(Offset(available.Pass.Offsets, available.Layout, scroll, overflow), overflow.Max, overflow.Viewport - length), length)
+            : (available.Start + available.Space - least, least);
+        return Placed(available.Pass, thumb, available.Along, start, extent);
     }
 }

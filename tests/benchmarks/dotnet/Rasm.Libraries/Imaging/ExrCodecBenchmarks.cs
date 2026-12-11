@@ -119,13 +119,13 @@ public class ExrCodecBenchmarks {
         for (int index = 0; index < actual.Length; index += int.Max(1, actual.Length / 257)) {
             Vector4 expected = source[index];
             Vector4 received = actual[index];
-            Vector3 rgb = new(expected.X, expected.Y, expected.Z);
-            rgb = layer.Channels == ExrChannels.Z ? new Vector3(expected.X) : rgb;
-            if (layer.Channels == ExrChannels.Rgb && expected.W is > 0f and < 1f)
-                rgb *= expected.W;
+            Vector3 rgb = expected switch {
+                _ when layer.Channels == ExrChannels.Z => new Vector3(expected.X),
+                { W: > 0f and < 1f } when layer.Channels == ExrChannels.Rgb => new Vector3(expected.X, expected.Y, expected.Z) * expected.W,
+                _ => new Vector3(expected.X, expected.Y, expected.Z),
+            };
             Vector4 target = new(rgb, layer.Channels == ExrChannels.Rgba ? expected.W : 1f);
-            if (!color || (expected.W >= 0.1f && expected.W <= 1f))
-                DigestValidator.Require("Imaging.Exr.ChannelSamples", Vector4.Distance(target, received) <= tolerance * float.Max(1f, target.Length()));
+            DigestValidator.Require("Imaging.Exr.ChannelSamples", (color && expected.W is not (>= 0.1f and <= 1f)) || Vector4.Distance(target, received) <= tolerance * float.Max(1f, target.Length()));
         }
     }
 }

@@ -28,6 +28,7 @@ internal sealed class Desktop : IDisposable {
     private static readonly string s_application = Configured("RhinoApplication");
     private static readonly Version s_sdkBuild = Version.Parse(Configured("RhinoSdkBuild"));
     private static readonly string s_hostFamily = string.Create(CultureInfo.InvariantCulture, $"{s_sdkBuild.Major}.0");
+    private static readonly string[] s_plugIns = ["Arches", "Darkroom"];
     private readonly DirectoryInfo _scratch = Directory.CreateTempSubdirectory("rasm-darkroom-");
 
     public Desktop() {
@@ -75,17 +76,15 @@ internal sealed class Desktop : IDisposable {
 
         string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
         string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", s_hostFamily);
-        List<string> shells = [];
-        foreach (string name in new[] { "Arches", "Darkroom" }) {
+        return await s_plugIns.ToAsyncEnumerable().Select(async (name, token) => {
             string archive = Distribution(name, hostBuild);
             string local = Path.Combine(home, Path.GetFileName(archive));
             File.Copy(archive, local);
-            _ = await CheckedAsync(Isolated(yak, ["install", Path.GetFileName(local)], home), cancellation).ConfigureAwait(false);
+            _ = await CheckedAsync(Isolated(yak, ["install", Path.GetFileName(local)], home), token).ConfigureAwait(false);
             string shell = Assert.Single(Directory.GetFiles(packages, name + ".rhp", SearchOption.AllDirectories));
             VerifyInstall(name, local, Parent(shell));
-            shells.Add(shell);
-        }
-        return [.. shells];
+            return shell;
+        }).ToArrayAsync(cancellation).ConfigureAwait(false);
     }
 
     private static void VerifyInstall(string name, string archive, string installed) {
@@ -93,17 +92,13 @@ internal sealed class Desktop : IDisposable {
         using ZipArchive package = ZipFile.OpenRead(archive);
         ZipArchiveEntry[] entries = [.. package.Entries.Where(static entry => entry.Name.Length > 0).OrderBy(static entry => entry.FullName, StringComparer.Ordinal)];
         string[] files = [.. entries.Select(static entry => entry.FullName)];
-        foreach (string location in new[] { published, installed }) {
-            Assert.Equal(files, Directory.EnumerateFiles(location, "*", SearchOption.AllDirectories)
-                .Select(path => Path.GetRelativePath(location, path)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
-        }
-        foreach (ZipArchiveEntry entry in entries) {
+        Assert.All([published, installed], location => Assert.Equal(files, Directory.EnumerateFiles(location, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(location, path)).Order(StringComparer.Ordinal), StringComparer.Ordinal));
+        Assert.All(entries, entry => {
             using Stream contents = entry.Open();
             string digest = Convert.ToHexString(SHA256.HashData(contents));
-            VerifyAsset(Path.Combine(installed, entry.FullName), digest);
-            if (entry.FullName is not "manifest.yml")
-                VerifyAsset(Path.Combine(published, entry.FullName), digest);
-        }
+            Assert.All<string>(entry.FullName is "manifest.yml" ? [installed] : [installed, published], root => VerifyAsset(Path.Combine(root, entry.FullName), digest));
+        });
 
         void VerifyAsset(string path, string digest) {
             using FileStream file = File.OpenRead(path);
@@ -188,10 +183,9 @@ internal sealed class Desktop : IDisposable {
                 ? ProfileReceipts(mode, await stdout.WaitAsync(cancellation).ConfigureAwait(false), sessions, job is null)
                 : $"{mode} frame durations {timing}";
             run += "\n" + render;
-            if (job is not null)
-                return run;
-            string viewport = await File.ReadAllTextAsync(Path.Combine(Root, mode + ".viewport"), cancellation).ConfigureAwait(false);
-            return $"{run}\n{mode} viewport display technology {viewport}";
+            return job is not null
+                ? run
+                : $"{run}\n{mode} viewport display technology {await File.ReadAllTextAsync(Path.Combine(Root, mode + ".viewport"), cancellation).ConfigureAwait(false)}";
         } catch (Exception error) {
             await StopAsync(host).ConfigureAwait(false);
             string? outText = stdout.IsCompletedSuccessfully ? await stdout.ConfigureAwait(false) : null;
@@ -312,11 +306,8 @@ internal sealed class Desktop : IDisposable {
     }
 
     private static string? InspectProgress(string path, string? job) {
-        if (ReadText(path) is not { } contents)
-            return null;
-        using JsonDocument progress = JsonDocument.Parse(contents);
-        JsonElement record = progress.RootElement;
-        if (!record.TryGetProperty("Ended", out JsonElement ended) || ended.ValueKind is JsonValueKind.Null)
+        using JsonDocument? progress = ReadText(path) is { } contents ? JsonDocument.Parse(contents) : null;
+        if (progress?.RootElement is not { } record || !record.TryGetProperty("Ended", out JsonElement ended) || ended.ValueKind is JsonValueKind.Null)
             return null;
         Assert.Equal("succeeded", ended.GetString());
         Assert.Equal(job, record.TryGetProperty("Job", out JsonElement savedJob) ? savedJob.GetString() : null);
@@ -361,17 +352,13 @@ internal sealed class Desktop : IDisposable {
     private static string Parent(string path) =>
         Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Expected a parent folder for {path}");
 
-    internal static ProcessStartInfo StartInfo(string file, IEnumerable<string> args, string directory) {
-        ProcessStartInfo start = new(file) {
+    internal static ProcessStartInfo StartInfo(string file, IEnumerable<string> args, string directory) =>
+        new(file, args) {
             WorkingDirectory = directory,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (string arg in args)
-            start.ArgumentList.Add(arg);
-        return start;
-    }
 
     internal static async Task<string> CheckedAsync(ProcessStartInfo start, CancellationToken cancellation) {
         using Process process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {start.FileName}");

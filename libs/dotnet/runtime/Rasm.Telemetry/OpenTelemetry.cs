@@ -74,10 +74,10 @@ public static class ConfiguredExporterExtensions {
     extension(IOpenTelemetryBuilder builder) {
         public IOpenTelemetryBuilder UseConfiguredExporters(IConfiguration configuration, HashMap<EqStringOrdinalIgnoreCase, string, SignalExporter> exporters, Action<ResourceBuilder> resource) {
             ConfigurePropagators(builder.Services, configuration);
-            if (Disabled(builder.Services, configuration))
-                return toSeq(TelemetrySignal.Items).Fold(builder, static (sdk, signal) => signal.Fallback(sdk));
+            bool disabled = Disabled(builder.Services, configuration);
             Seq<(TelemetrySignal Signal, SettingRejection Asked, Option<Func<IOpenTelemetryBuilder, IOpenTelemetryBuilder>> Configure)> named = (
                 from signal in toSeq(TelemetrySignal.Items)
+                where !disabled
                 from names in Optional(configuration[signal.Variable]).ToSeq()
                 from name in Tokens(names)
                 where !string.Equals(name, NoValue, StringComparison.OrdinalIgnoreCase)
@@ -102,11 +102,8 @@ public static class ConfiguredExporterExtensions {
             None: static () => false);
 
     private static void ConfigurePropagators(IServiceCollection services, IConfiguration configuration) {
-        Seq<string> names = Optional(configuration["OTEL_PROPAGATORS"]).ToSeq().Bind(Tokens).Strict();
-        if (names.IsEmpty)
-            return;
         Seq<(string Name, Option<Option<TextMapPropagator>> Found)> parsed =
-            names.Map(static name => (name, s_propagatorKinds.TryGetValue(name, out Option<TextMapPropagator> found) ? Some(found) : None)).Strict();
+            Optional(configuration["OTEL_PROPAGATORS"]).ToSeq().Bind(Tokens).Map(static name => (name, s_propagatorKinds.TryGetValue(name, out Option<TextMapPropagator> found) ? Some(found) : None)).Strict();
         parsed.Filter(static row => row.Found.IsNone).Iter(row => services.AddSingleton(new SettingRejection("OTEL_PROPAGATORS", row.Name, s_acceptedPropagators)));
         Seq<Option<TextMapPropagator>> valid = parsed.Choose(static row => row.Found).Strict();
         if (valid.IsEmpty)
@@ -138,20 +135,10 @@ public static class ProcessEnvironment {
         return parent.ActivityContext;
     }
 
-    public static string Key(Option<string> program, string name) {
-        string raw = program.Match(Some: held => $"{held}_{name}", None: () => name);
-        if (raw.Length is 0)
-            return "_";
-        if (!char.IsAsciiDigit(raw[0]) && !raw.AsSpan().ContainsAnyExcept(s_normalizedChars))
-            return raw;
-        int prefix = char.IsAsciiDigit(raw[0]) ? 1 : 0;
-        return string.Create(raw.Length + prefix, (raw, prefix), static (buffer, state) => {
-            if (state.prefix is 1)
-                buffer[0] = '_';
-            for (int index = 0; index < state.raw.Length; index++) {
-                char letter = state.raw[index];
-                buffer[index + state.prefix] = char.IsAsciiLetterOrDigit(letter) ? char.ToUpperInvariant(letter) : '_';
-            }
-        });
-    }
+    public static string Key(Option<string> program, string name) =>
+        program.Match(Some: held => $"{held}_{name}", None: () => name) switch {
+            "" => "_",
+            var raw when !char.IsAsciiDigit(raw[0]) && !raw.AsSpan().ContainsAnyExcept(s_normalizedChars) => raw,
+            var raw => string.Concat((char.IsAsciiDigit(raw[0]) ? $"_{raw}" : raw).Select(static letter => char.IsAsciiLetterOrDigit(letter) ? char.ToUpperInvariant(letter) : '_')),
+        };
 }

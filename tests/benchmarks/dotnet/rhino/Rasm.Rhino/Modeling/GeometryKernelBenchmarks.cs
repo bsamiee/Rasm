@@ -103,16 +103,7 @@ public class GeometryKernelBenchmarks : IDisposable {
     protected virtual void Dispose(bool disposing) {
         if (!disposing)
             return;
-        foreach (Brep brep in _boxes4) brep.Dispose();
-        foreach (Brep brep in _boxes32) brep.Dispose();
-        foreach (Brep brep in _wavyBreps) brep.Dispose();
-        _gridA40?.Dispose();
-        _gridB40?.Dispose();
-        _gridA100?.Dispose();
-        _gridB100?.Dispose();
-        _subdBase?.Dispose();
-        _rail?.Dispose();
-        foreach (Curve section in _sections) section.Dispose();
+        System.Array.ForEach<IDisposable?>([.. _boxes4, .. _boxes32, .. _wavyBreps, _gridA40, _gridB40, _gridA100, _gridB100, _subdBase, _rail, .. _sections], static owned => owned?.Dispose());
     }
 
     private static ImmutableArray<Brep> OverlappingBoxes(int count, uint seed) {
@@ -328,8 +319,7 @@ public class CurveCacheBenchmarks : IDisposable {
     protected virtual void Dispose(bool disposing) {
         if (!disposing)
             return;
-        _singleCurve?.Dispose();
-        foreach (NurbsCurve curve in _curvePool) curve.Dispose();
+        System.Array.ForEach<IDisposable?>([_singleCurve, .. _curvePool], static owned => owned?.Dispose());
     }
 
     // --- [BENCHMARKS]

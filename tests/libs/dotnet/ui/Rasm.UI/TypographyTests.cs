@@ -71,16 +71,14 @@ public sealed class TypographyTests {
         Seq<(int LineCount, Seq<ushort> Glyphs, float Width)> expected = samples.Map(sample =>
             Snapshot(Typesetting.Set(shaping, new View.Text([sample]), cascade, style, 160f, CultureInfo.InvariantCulture))).Strict();
 
-        Task[] workers = [.. Enumerable.Range(0, 8).Select(worker => Task.Run(() => {
-            for (int round = 0; round < 20; round++) {
-                int index = (worker + round) % samples.Count;
+        Task[] workers = [.. Enumerable.Range(0, 8).Select(worker => Task.Run(() =>
+            Assert.All(Enumerable.Range(worker, 20).Select(round => round % samples.Count), index => {
                 (int lineCount, Seq<ushort> glyphs, float width) =
                     Snapshot(Typesetting.Set(shaping, new View.Text([samples[index]]), cascade, style, 160f, CultureInfo.InvariantCulture));
                 Assert.Equal(expected[index].LineCount, lineCount);
                 Assert.Equal(expected[index].Glyphs, glyphs);
                 Assert.Equal(expected[index].Width, width, precision: 2);
-            }
-        }, TestContext.Current.CancellationToken))];
+            }), TestContext.Current.CancellationToken))];
 
         await Task.WhenAll(workers);
 

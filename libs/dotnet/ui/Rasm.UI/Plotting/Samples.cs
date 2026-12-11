@@ -92,25 +92,20 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
     }
 
     private (float Low, float High) Spread(int start, int end, int level) {
-        if (level < 0) return (TensorPrimitives.MinNumber(Values.Span[start..end]), TensorPrimitives.MaxNumber(Values.Span[start..end]));
         int size = 1 << (Shift * (level + 1));
         (int first, int last) = ((int)(((long)start + size - 1) / size), end / size);
-        if (first >= last) return Spread(start, end, level - 1);
-        (ReadOnlyMemory<float> lows, ReadOnlyMemory<float> highs) = _pyramid.Value[level];
-        return ((start < first * size ? Seq(Spread(start, first * size, level - 1)) : []) + (last * size < end ? Seq(Spread(last * size, end, level - 1)) : []))
-            .Fold((Low: TensorPrimitives.MinNumber(lows.Span[first..last]), High: TensorPrimitives.MaxNumber(highs.Span[first..last])),
-                static (one, other) => (float.MinNumber(one.Low, other.Low), float.MaxNumber(one.High, other.High)));
+        return (level, first < last) switch {
+            ( < 0, _) => (TensorPrimitives.MinNumber(Values.Span[start..end]), TensorPrimitives.MaxNumber(Values.Span[start..end])),
+            (_, false) => Spread(start, end, level - 1),
+            _ => ((start < first * size ? Seq(Spread(start, first * size, level - 1)) : []) + (last * size < end ? Seq(Spread(last * size, end, level - 1)) : []))
+                .Fold((Low: TensorPrimitives.MinNumber(_pyramid.Value[level].Low.Span[first..last]), High: TensorPrimitives.MaxNumber(_pyramid.Value[level].High.Span[first..last])),
+                    static (one, other) => (float.MinNumber(one.Low, other.Low), float.MaxNumber(one.High, other.High))),
+        };
     }
 
     private static (ReadOnlyMemory<float> Low, ReadOnlyMemory<float> High) Coarsened(ReadOnlyMemory<float> low, ReadOnlyMemory<float> high) {
         int count = (int)(((long)low.Length + Block - 1) / Block);
-        float[] lows = new float[count];
-        float[] highs = new float[count];
-        for (int block = 0; block < count; block++) {
-            lows[block] = TensorPrimitives.MinNumber(Chunk(low.Span, block));
-            highs[block] = TensorPrimitives.MaxNumber(Chunk(high.Span, block));
-        }
-        return (lows, highs);
+        return (Enumerable.Range(0, count).Select(block => TensorPrimitives.MinNumber(Chunk(low.Span, block))).ToArray(), Enumerable.Range(0, count).Select(block => TensorPrimitives.MaxNumber(Chunk(high.Span, block))).ToArray());
 
         static ReadOnlySpan<float> Chunk(ReadOnlySpan<float> span, int block) => span.Slice(block * Block, int.Min(Block, span.Length - (block * Block)));
     }

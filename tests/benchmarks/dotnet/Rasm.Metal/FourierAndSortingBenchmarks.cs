@@ -50,25 +50,21 @@ public class FourierAndSortingBenchmarks : MetalFixtureBenchmarks {
         Vector4[] source = MetalFixtures.Read(Fixture.Frame.Read, extent);
         Vector4[] filtered = MetalFixtures.Read(Fixture.Frame.Write, extent);
         const int Radius = SpreadSide / 2;
-        foreach ((int x, int y) in from y in new[] { 0, extent.Height / 2, extent.Height - 1 }
-                                   from x in new[] { 0, extent.Width / 2, extent.Width - 1 }
-                                   select (x, y)) {
-            Vector4 expected = (from dy in Enumerable.Range(-Radius, SpreadSide)
-                                from dx in Enumerable.Range(-Radius, SpreadSide)
-                                select source[(int.Clamp(y + dy, 0, extent.Height - 1) * extent.Width) + int.Clamp(x + dx, 0, extent.Width - 1)])
-                .Aggregate(Vector4.Zero, static (sum, pixel) => sum + pixel) / (SpreadSide * SpreadSide);
-            DigestValidator.Require("Metal.Fourier.Convolution", Vector4.Distance(expected, filtered[(y * extent.Width) + x]) <= 1e-2f);
-        }
+        DigestValidator.Require("Metal.Fourier.Convolution", (
+            from y in new[] { 0, extent.Height / 2, extent.Height - 1 }
+            from x in new[] { 0, extent.Width / 2, extent.Width - 1 }
+            let expected = (from dy in Enumerable.Range(-Radius, SpreadSide)
+                            from dx in Enumerable.Range(-Radius, SpreadSide)
+                            select source[(int.Clamp(y + dy, 0, extent.Height - 1) * extent.Width) + int.Clamp(x + dx, 0, extent.Width - 1)])
+                .Aggregate(Vector4.Zero, static (sum, pixel) => sum + pixel) / (SpreadSide * SpreadSide)
+            select Vector4.Distance(expected, filtered[(y * extent.Width) + x])).All(static distance => distance <= 1e-2f));
     }
 
     private void VerifySort() {
         PixelExtent extent = Fixture.OutputExtent;
         Vector4[] source = MetalFixtures.Read(Fixture.Frame.Read, extent);
         Vector4[] sorted = MetalFixtures.Read(Fixture.Frame.Write, extent);
-        for (int row = 0; row < extent.Height; row++) {
-            Vector4[] expected = [.. source.AsSpan(row * extent.Width, extent.Width).ToArray().OrderByDescending(static pixel => pixel.X)];
-            DigestValidator.RequireEqual("Metal.Sort.Row", DigestValidator.HashSpan(expected),
-                DigestValidator.HashSpan(sorted.AsSpan(row * extent.Width, extent.Width)));
-        }
+        Vector4[] expected = [.. Enumerable.Range(0, extent.Height).SelectMany(row => source.AsSpan(row * extent.Width, extent.Width).ToArray().OrderByDescending(static pixel => pixel.X))];
+        DigestValidator.RequireEqual("Metal.Sort.Row", DigestValidator.HashSpan(expected), DigestValidator.HashSpan(sorted));
     }
 }

@@ -49,17 +49,14 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
             ]));
 
     public static Seq<(Vector4 Color, float Low, float High)> Bands(ReadOnlySpan<Vector4> rendered, float low, float high) {
-        (Seq<(Vector4 Color, float Low, float High)> bands, int start, float step) = ([], 0, rendered.Length > 1 ? (high - low) / (rendered.Length - 1) : 0f);
-        for (int at = 1; at <= rendered.Length; at++) {
-            if (at < rendered.Length && rendered[at] == rendered[start])
-                continue;
-            if (at - start > 1)
-                bands = bands is [.., var last] && last.Color == rendered[start]
-                    ? bands.Take(bands.Count - 1).Add(last with { High = low + ((at - 1) * step) })
-                    : bands.Add((rendered[start], low + (start * step), low + ((at - 1) * step)));
-            start = at;
-        }
-        return bands;
+        Vector4[] colors = rendered.ToArray();
+        float step = colors.Length > 1 ? (high - low) / (colors.Length - 1) : 0f;
+        Seq<int> edges = toSeq(Enumerable.Range(0, colors.Length + 1).Where(at => at is 0 || at == colors.Length || colors[at] != colors[at - 1]));
+        return edges.Zip(edges.Tail, (start, end) => (Color: colors[start], Low: low + (start * step), High: low + ((end - 1) * step), Length: end - start))
+            .Filter(static run => run.Length > 1)
+            .Fold(Seq<(Vector4 Color, float Low, float High)>(), static (bands, run) => bands is [.., var last] && last.Color == run.Color
+                ? bands.Init.Add(last with { High = run.High })
+                : bands.Add((run.Color, run.Low, run.High)));
     }
 
     // --- [TABLES]

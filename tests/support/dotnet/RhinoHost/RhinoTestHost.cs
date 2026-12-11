@@ -111,15 +111,14 @@ public static class RhinoProcess {
     [STAThread]
     private static int Main(string[] args) {
         IDisposable? lease = null;
-        bool nativeStartupAttempted = false;
+        bool nativeStartupAttempted;
         try {
             int status;
             using (RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"), "rasm-rhino-", HostKind)) {
                 using JoinableTaskContext mainThread = new();
                 JoinableTask<int> tests = mainThread.Factory.RunAsync(() => Task.Run(() => TestPlatformTestFramework.RunAsync(args, TestExtensions.AddSelfRegisteredExtensions), CancellationToken.None));
                 using WaitHandle completed = ((IAsyncResult)tests.Task).AsyncWaitHandle;
-                if (WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0)
-                    nativeStartupAttempted = RunOnMainThread(tests.Task, out lease);
+                nativeStartupAttempted = WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0 && RunOnMainThread(tests.Task, out lease);
                 status = tests.Join(CancellationToken.None);
             }
             if (nativeStartupAttempted) {

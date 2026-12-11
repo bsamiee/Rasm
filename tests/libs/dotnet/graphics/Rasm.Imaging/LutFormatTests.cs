@@ -72,10 +72,8 @@ public sealed class LutFormatTests : IDisposable {
         AssertSpanClose(SampleCube(2), Assert.IsType<ColorTransform.Cube>(decodedCsp.Steps[1]).Lattice.Data, 1e-5f);
 
         ColorTransform.Cdl cdl = new(CdlStyle.FwdNoClamp, new(1.1f, 0.95f, 1.05f), new(0.02f, -0.01f, 0.03f), new(1.2f, 1.0f, 0.9f), 0.9f);
-        foreach (LutFormat format in new[] { LutFormat.ColorCorrection, LutFormat.ColorCorrectionCollection, LutFormat.ColorDecisionList }) {
-            ColorTransform decoded = format.Decode(await EncodeAsync(format, cdl, "grade")).ThrowIfFail();
-            Assert.Equal(cdl, Assert.IsType<ColorTransform.Cdl>(decoded));
-        }
+        await Assert.AllAsync([LutFormat.ColorCorrection, LutFormat.ColorCorrectionCollection, LutFormat.ColorDecisionList], async format =>
+            Assert.Equal(cdl, Assert.IsType<ColorTransform.Cdl>(format.Decode(await EncodeAsync(format, cdl, "grade")).ThrowIfFail())));
     }
 
     // --- [IMAGE_AND_DDS_LUTS]
@@ -83,11 +81,10 @@ public sealed class LutFormatTests : IDisposable {
     [Fact]
     public async Task HaldKeyShotDdsAndFileReaderDecodeOrRejectAccurately() {
         Lut3D cube4 = Lut3D.From(4, SampleCube(4), Vector3.Zero, Vector3.One).ThrowIfFail();
-        foreach (LutFormat format in new[] { LutFormat.Hald, LutFormat.KeyShotLookup }) {
-            byte[] png = await EncodeAsync(format, new ColorTransform.Cube(cube4, LutInterpolation.Tetrahedral), format.Key);
-            ColorTransform decoded = format.Decode(png).ThrowIfFail();
+        await Assert.AllAsync([LutFormat.Hald, LutFormat.KeyShotLookup], async format => {
+            ColorTransform decoded = format.Decode(await EncodeAsync(format, new ColorTransform.Cube(cube4, LutInterpolation.Tetrahedral), format.Key)).ThrowIfFail();
             AssertSpanClose(cube4.Data, Assert.IsType<ColorTransform.Cube>(decoded).Lattice.Data, 2e-4f);
-        }
+        });
 
         byte[] dds = BuildRgb9E5Dds(2, [new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f), new(1f, 1f, 0f), new(0f, 0f, 1f), new(1f, 0f, 1f), new(0f, 1f, 1f), new(1f, 1f, 1f)]);
         ColorTransform decodedDds = LutFormat.DirectDrawSurface.Decode(dds).ThrowIfFail();
@@ -149,7 +146,6 @@ public sealed class LutFormatTests : IDisposable {
 
     private static void AssertSpanClose(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance) {
         Assert.Equal(expected.Length, actual.Length);
-        for (int index = 0; index < expected.Length; index++)
-            Assert.Equal(expected[index], actual[index], tolerance);
+        Assert.All(expected.ToArray().Zip(actual.ToArray()), pair => Assert.Equal(pair.First, pair.Second, tolerance));
     }
 }

@@ -103,8 +103,8 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
             (new(Gamut.Rec2020, Transfer.Gamma.Rec1886), 121),
         ];
 
-        foreach ((ColorEncoding encoding, int midCode) in supported) {
-            IccProfile profile = encoding.Icc(stamp).Match(Some: identity, None: static () => throw new InvalidOperationException("Expected ICC profile"));
+        await Assert.AllAsync(supported, async row => {
+            IccProfile profile = row.Encoding.Icc(stamp).Match(Some: identity, None: static () => throw new InvalidOperationException("Expected ICC profile"));
             byte[] bytes = profile.ToByteArray();
             Assert.Equal(0x04400000u, BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(8, 4)));
             Assert.Equal("acsp"u8.ToArray(), bytes[36..40]);
@@ -113,11 +113,11 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
             Assert.Equal("RGB", report.ColorSpace);
             Assert.Equal("XYZ", report.ConnectionSpace);
             Assert.Equal("No copyright", report.Copyright);
-            Assert.Contains(encoding.Transfer.ToValue(), report.Description, StringComparison.Ordinal);
+            Assert.Contains(row.Encoding.Transfer.ToValue(), report.Description, StringComparison.Ordinal);
             Assert.Equal([0, 0, 0], report.ConvertedSamples[0]);
-            Assert.All(report.ConvertedSamples[1], code => Assert.InRange(code, midCode - 2, midCode + 2));
+            Assert.All(report.ConvertedSamples[1], code => Assert.InRange(code, row.MidCode - 2, row.MidCode + 2));
             Assert.Equal([255, 255, 255], report.ConvertedSamples[2]);
-        }
+        });
 
         Assert.True(new ColorEncoding(Gamut.Rec2020, Transfer.Pq.High).Icc().IsNone);
         Assert.True(new ColorEncoding(Gamut.Rec2020, Transfer.Hlg.High).Icc().IsNone);

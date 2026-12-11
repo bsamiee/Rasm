@@ -10,10 +10,10 @@ internal sealed class RhinoLease : IDisposable {
 
     internal RhinoLease(string application, string hostKind = "test") {
         try {
-            Executable = Directory.EnumerateFiles(Path.Combine(application, "Contents", "MacOS")).Single();
-            int[] interactive = Interactive(Executable);
-            if (interactive.Length > 0)
-                throw new InvalidOperationException($"Interactive {Executable} is running (PID {string.Join(", ", interactive)}); the {hostKind} host cannot share its Cloud Zoo lease.");
+            Executable = Directory.EnumerateFiles(Path.Combine(application, "Contents", "MacOS")).Single() switch {
+                var executable when Interactive(executable) is { Length: > 0 } interactive => throw new InvalidOperationException($"Interactive {executable} is running (PID {string.Join(", ", interactive)}); the {hostKind} host cannot share its Cloud Zoo lease."),
+                var executable => executable,
+            };
         } catch {
             _lock.Dispose();
             throw;

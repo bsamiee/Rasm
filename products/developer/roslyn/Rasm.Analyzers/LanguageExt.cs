@@ -163,11 +163,12 @@ public sealed class ResultLiftAnalyzer() : RasmAnalyzer(s_rule) {
             _ => null,
         };
 
-    private static bool Inferred(IOperation lift) {
-        IOperation? consumer = Consumer(lift);
-        if (consumer is IReturnOperation { Parent: IBlockOperation { Parent: IAnonymousFunctionOperation function } } && Sole(function.Body) == lift)
-            consumer = Consumer(function) is IDelegateCreationOperation creation ? Consumer(creation) : null;
-        return consumer switch {
+    private static bool Inferred(IOperation lift) =>
+        Consumer(lift) switch {
+            IReturnOperation { Parent: IBlockOperation { Parent: IAnonymousFunctionOperation function } } when Sole(function.Body) == lift =>
+                Consumer(function) is IDelegateCreationOperation creation ? Consumer(creation) : null,
+            var consumer => consumer,
+        } switch {
             IVariableInitializerOperation { Parent.Syntax: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Type.IsVar: true } } } => true,
             IArgumentOperation { Parent: IInvocationOperation { TargetMethod: { IsGenericMethod: true } method } call, Parameter: { } parameter }
                 when call.Syntax is InvocationExpressionSyntax { Expression: not (GenericNameSyntax or MemberAccessExpressionSyntax { Name: GenericNameSyntax }) }
@@ -176,17 +177,15 @@ public sealed class ResultLiftAnalyzer() : RasmAnalyzer(s_rule) {
                 definition.TypeParameters.Any(type => Mentions(held.Type, type) && !definition.Parameters.Any(other => !SymbolEqualityComparer.Default.Equals(other, held) && Mentions(other.Type, type))),
             _ => false,
         };
-    }
 
-    private static SyntaxNode? Scope(SyntaxNode node) {
-        while (node.Ancestors().FirstOrDefault(static held => held is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or MemberDeclarationSyntax or AttributeSyntax) is AnonymousFunctionExpressionSyntax callback) node = callback;
-        return node.Ancestors().FirstOrDefault(static held => held is (StatementSyntax and not BlockSyntax)
+    private static SyntaxNode? Scope(SyntaxNode node) =>
+        Chain(node, static held => held.Ancestors().FirstOrDefault(static above => above is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or MemberDeclarationSyntax or AttributeSyntax) as AnonymousFunctionExpressionSyntax)
+            .Last().Ancestors().FirstOrDefault(static held => held is (StatementSyntax and not BlockSyntax)
                 or ArrowExpressionClauseSyntax { Parent: not LocalFunctionStatementSyntax }
                 or EqualsValueClauseSyntax { Parent: PropertyDeclarationSyntax or ParameterSyntax or VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax } }
                 or MemberDeclarationSyntax or AttributeSyntax) is { } scope and (StatementSyntax or ArrowExpressionClauseSyntax or EqualsValueClauseSyntax)
                 ? scope
                 : null;
-    }
 
     private static ImmutableArray<Lift>? Removable(SyntaxNode scope, ImmutableArray<(SyntaxNode Site, ISymbol? Symbol)> calls, ImmutableArray<Lift> removed, CancellationToken token) {
         token.ThrowIfCancellationRequested();
@@ -201,9 +200,8 @@ public sealed class ResultLiftAnalyzer() : RasmAnalyzer(s_rule) {
             EqualsValueClauseSyntax initializer when model.TryGetSpeculativeSemanticModel(scope.SpanStart, initializer, out SemanticModel? held) => held,
             _ => null,
         };
-        if (speculative is null) return null;
-        SyntaxNode rebound = speculative.SyntaxTree.GetRoot(token).GetAnnotatedNodes(outer).First();
-        return removed.Select(lift => (Lift: lift, Site: (ExpressionSyntax)rebound.GetAnnotatedNodes(marked[lift.Operation.Syntax]).First()))
+        return speculative?.SyntaxTree.GetRoot(token).GetAnnotatedNodes(outer).First() is { } rebound
+            && removed.Select(lift => (Lift: lift, Site: (ExpressionSyntax)rebound.GetAnnotatedNodes(marked[lift.Operation.Syntax]).First()))
             .All(held => speculative.GetConversion(held.Site, token) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: var conversion }
                 && SymbolEqualityComparer.Default.Equals(conversion, held.Lift.Conversion)
                 && SymbolEqualityComparer.Default.Equals(speculative.GetTypeInfo(held.Site, token).ConvertedType, held.Lift.Target))
@@ -325,10 +323,10 @@ public sealed class ValidationRoundTripAnalyzer() : RasmAnalyzer(s_rule) {
             operation is IInvocationOperation call && Same(call.TargetMethod.ContainingAssembly, fin.ContainingAssembly) && Parameterless(call)
             && Receiver(call) is { } held && Same(held.Type, from) && Same(call.Type, to) ? Stripped(held) : null;
         ImmutableArray<IOperation>? Hops(IOperation operand, ImmutableArray<IOperation>? walked, CancellationToken token) {
-            if (walked is not { } hops) return null;
             token.ThrowIfCancellationRequested();
             IOperation held = Stripped(operand);
-            return Source(held, fin, validation) is not null ? hops.Add(held)
+            return walked is not { } hops ? null
+                : Source(held, fin, validation) is not null ? hops.Add(held)
                 : Source(held, kind, validation) is not IInvocationOperation lifted ? null
                 : Among(lifted.TargetMethod, applies) && Receiver(lifted) is { } tupled && Stripped(tupled) is ITupleOperation tuple
                     ? tuple.Elements.Aggregate(walked, (prior, element) => Hops(element, prior, token))
@@ -463,23 +461,21 @@ public sealed class OptionHandlerAnalyzer() : RasmAnalyzer(s_passed, s_nullable)
             element.IsReferenceType ? SymbolEqualityComparer.Default.Equals(produced, element)
             : produced is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable && SymbolEqualityComparer.Default.Equals(nullable.TypeArguments[0], element);
         object[] Read(IOperation holder, ITypeSymbol element) => [holder.Syntax, $"{holder.Syntax}.{(element.IsReferenceType ? unsafeValue : toNullable)!.Name}()"];
-        bool Held(IOperation? first, IOperation? second, CancellationToken token) {
-            while ((first, second) is (IMemberReferenceOperation one, IMemberReferenceOperation other) && Same(one.Member, other.Member) && one switch {
-                IFieldReferenceOperation field => !field.Field.IsVolatile,
-                IPropertyReferenceOperation property => property.Property.GetMethod is { } getter
-                    && (getter.IsImplicitlyDeclared || (getter.DeclaringSyntaxReferences is { IsEmpty: false } declarations
-                        && declarations.All(declared => declared.GetSyntax(token) is AccessorDeclarationSyntax { Body: null, ExpressionBody: null })))
-                    && property.Property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property.Property)),
-                _ => false,
-            })
-                (first, second) = (one.Instance, other.Instance);
-            return (first, second) switch {
+        bool Held(IOperation? first, IOperation? second, CancellationToken token) =>
+            (first, second) switch {
+                (IMemberReferenceOperation one, IMemberReferenceOperation other) when Same(one.Member, other.Member) && one switch {
+                    IFieldReferenceOperation field => !field.Field.IsVolatile,
+                    IPropertyReferenceOperation property => property.Property.GetMethod is { } getter
+                        && (getter.IsImplicitlyDeclared || (getter.DeclaringSyntaxReferences is { IsEmpty: false } declarations
+                            && declarations.All(declared => declared.GetSyntax(token) is AccessorDeclarationSyntax { Body: null, ExpressionBody: null })))
+                        && property.Property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property.Property)),
+                    _ => false,
+                } => Held(one.Instance, other.Instance, token),
                 (ILocalReferenceOperation one, ILocalReferenceOperation other) => Same(one.Local, other.Local),
                 (IParameterReferenceOperation one, IParameterReferenceOperation other) => Same(one.Parameter, other.Parameter),
                 (IInstanceReferenceOperation, IInstanceReferenceOperation) or (null, null) => true,
                 _ => false,
             };
-        }
         bool Unwraps(IOperation value, IOperation tested, CancellationToken token) => Stripped(value) is IConversionOperation { IsImplicit: false, Operand: var source } && Held(source, tested, token);
         static bool Compatible(ITypeSymbol? left, ITypeSymbol? right) =>
             left is not null && right is not null
@@ -490,31 +486,25 @@ public sealed class OptionHandlerAnalyzer() : RasmAnalyzer(s_passed, s_nullable)
                 (IArrayTypeSymbol first, IArrayTypeSymbol second) => Compatible(first.ElementType, second.ElementType),
                 _ => true,
             };
-        (DiagnosticDescriptor Rule, object[] Arguments)? Handled(IInvocationOperation call) {
-            if (Receiver(call) is not { } receiver || call.TargetMethod.ContainingType is not { } owner || !Among(owner, results)) return null;
-            ImmutableArray<IArgumentOperation> handled = [.. call.Arguments.Where(argument => argument.Value != receiver)];
-            bool optional = Same(owner, option);
-            ITypeSymbol element = owner.TypeArguments[0];
-            object[] unwrapped = Read(receiver, element);
-            if (optional && Among(call.TargetMethod, fallbacks) && handled.Length is 1 && Empty(handled[0].Value) && Nulled(element, call.Type))
-                return (s_nullable, unwrapped);
-            if (handled.Length is not 2 || !Among(call.TargetMethod, matches)) return null;
-            IArgumentOperation? kept = handled.FirstOrDefault(argument => Identity(argument.Value) is not null);
-            IArgumentOperation other = handled.First(argument => argument != kept);
-            return (kept, optional && Empty(other.Value) && Nulled(element, call.Type)) switch {
-                (not null, true) => (s_nullable, unwrapped),
-                (null, _) when optional && handled.FirstOrDefault(static argument => !Empty(argument.Value) && argument.Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }) is { } mapped
-                    && handled.Any(static argument => Empty(argument.Value))
-                    && call.Type is { IsReferenceType: true } or INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } =>
-                    (s_nullable, [receiver.Syntax, $"{receiver.Syntax}.{maps[0].Name}<{call.Type.ToDisplayString(s_shown)}>({mapped.Value.Syntax}).{unsafeValue!.Name}()"]),
-                ( { Value: var value, Parameter: var parameter }, false) when SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
-                    && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters.Length: 1 } && !Same(member, call.TargetMethod)
-                        && Compatible(member.Parameters[0].Type, other.Parameter!.Type)
-                        && Compatible(member.ReturnType, call.Type)).ToImmutableArray() is { Length: 1 } fits =>
-                    (s_passed, [call.TargetMethod.Name, parameter!.Name, $"{receiver.Syntax}.{fits[0].Name}({other.Value.Syntax})"]),
-                _ => null,
-            };
-        }
+        (DiagnosticDescriptor Rule, object[] Arguments)? Handled(IInvocationOperation call) =>
+            Receiver(call) is { } receiver && call.TargetMethod.ContainingType is { } owner && Among(owner, results) && Read(receiver, owner.TypeArguments[0]) is var unwrapped
+            && call.Arguments.Where(argument => argument.Value != receiver).ToImmutableArray() is var handled && handled.FirstOrDefault(argument => Identity(argument.Value) is not null) is var kept
+                ? (Same(owner, option), owner.TypeArguments[0], handled, kept, handled.FirstOrDefault(argument => argument != kept)) switch {
+                    (true, var element, { Length: 1 }, _, _) when Among(call.TargetMethod, fallbacks) && Empty(handled[0].Value) && Nulled(element, call.Type) => (s_nullable, unwrapped),
+                    (true, var element, { Length: 2 }, not null, { } other) when Among(call.TargetMethod, matches) && Empty(other.Value) && Nulled(element, call.Type) => (s_nullable, unwrapped),
+                    (true, _, { Length: 2 }, null, _) when Among(call.TargetMethod, matches)
+                        && handled.FirstOrDefault(static argument => !Empty(argument.Value) && argument.Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }) is { } mapped
+                        && handled.Any(static argument => Empty(argument.Value))
+                        && call.Type is { IsReferenceType: true } or INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } =>
+                        (s_nullable, [receiver.Syntax, $"{receiver.Syntax}.{maps[0].Name}<{call.Type.ToDisplayString(s_shown)}>({mapped.Value.Syntax}).{unsafeValue!.Name}()"]),
+                    (_, _, { Length: 2 }, { Value: var value, Parameter: var parameter }, { } other) when Among(call.TargetMethod, matches) && SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
+                        && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters.Length: 1 } && !Same(member, call.TargetMethod)
+                            && Compatible(member.Parameters[0].Type, other.Parameter!.Type)
+                            && Compatible(member.ReturnType, call.Type)).ToImmutableArray() is { Length: 1 } fits =>
+                        (s_passed, [call.TargetMethod.Name, parameter!.Name, $"{receiver.Syntax}.{fits[0].Name}({other.Value.Syntax})"]),
+                    _ => null,
+                }
+                : null;
         Report<IOperation>(start, [OperationKind.Invocation, OperationKind.Conversion, OperationKind.Conditional], (operation, analysis) =>
             operation switch {
                 IInvocationOperation call when Handled(call) is { } handled => [Diagnostic.Create(handled.Rule, call.Syntax.GetLocation(), handled.Arguments)],
@@ -557,21 +547,23 @@ public sealed class LiftedContinuationAnalyzer() : RasmAnalyzer(s_rule) {
         ImmutableArray<ITypeSymbol> values = [.. lifts.Where(static lift => lift.Parameters is { Length: 1 } parameters && parameters[0].Type.TypeKind is not TypeKind.Delegate).Select(static lift => lift.Parameters[0].Type.OriginalDefinition)];
         if (lifts.IsEmpty || maps.IsEmpty) return;
         bool Valued(ITypeSymbol? type) => type is not null && values.Contains(type.OriginalDefinition, SymbolEqualityComparer.Default);
-        bool Held(IOperation? receiver, CancellationToken token) {
-            IOperation? source = receiver is null ? null : Stripped(receiver);
-            source = source is not null && package.Narrowed(source) is { } inner ? Stripped(inner) : source;
-            if (source is ILocalReferenceOperation { Local.DeclaringSyntaxReferences: { Length: 1 } declared } local
-                && declared[0].GetSyntax(token) is VariableDeclaratorSyntax { Initializer.Value: var initial }) source = local.SemanticModel?.GetOperation(initial, token);
-            return source is IInvocationOperation { Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: GenericNameSyntax } } } lifted
-                && Among(lifted.TargetMethod, lifts) && Valued(lifted.TargetMethod.TypeArguments[0]);
-        }
+        bool Held(IOperation? receiver, CancellationToken token) =>
+            (receiver is null ? null : Stripped(receiver)) switch {
+                { } source when package.Narrowed(source) is { } inner => Stripped(inner),
+                var source => source,
+            } switch {
+                ILocalReferenceOperation { Local.DeclaringSyntaxReferences: { Length: 1 } declared } local
+                    when declared[0].GetSyntax(token) is VariableDeclaratorSyntax { Initializer.Value: var initial } => local.SemanticModel?.GetOperation(initial, token),
+                var source => source,
+            } is IInvocationOperation { Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: GenericNameSyntax } } } lifted
+            && Among(lifted.TargetMethod, lifts) && Valued(lifted.TargetMethod.TypeArguments[0]);
         Report<IInvocationOperation>(start, [OperationKind.Invocation], (step, analysis) => {
-            if (step.Arguments is not { Length: 1 } arguments) return [];
-            IAnonymousFunctionOperation? thunk = Lambda(arguments[0].Value) is { Symbol.Parameters.IsEmpty: true, Syntax: LambdaExpressionSyntax { ExpressionBody: not null } and not ParenthesizedLambdaExpressionSyntax { ReturnType: not null } } function
-                ? function
-                : null;
+            IAnonymousFunctionOperation? thunk = step.Arguments is { Length: 1 }
+                && Lambda(step.Arguments[0].Value) is { Symbol.Parameters.IsEmpty: true, Syntax: LambdaExpressionSyntax { ExpressionBody: not null } and not ParenthesizedLambdaExpressionSyntax { ReturnType: not null } } function
+                    ? function
+                    : null;
             (IOperation? body, ExpressionSyntax? syntax) = thunk is { Syntax: LambdaExpressionSyntax { ExpressionBody: { } thunked } } && Among(step.TargetMethod, lifts) ? (Sole(thunk.Body), thunked)
-                : thunk is null && Among(step.TargetMethod, pures) && arguments[0].Value.Syntax is ExpressionSyntax given ? (Stripped(arguments[0].Value), given)
+                : thunk is null && Among(step.TargetMethod, pures) && step.Arguments is { Length: 1 } && step.Arguments[0].Value is { Syntax: ExpressionSyntax given } value ? (Stripped(value), given)
                 : (null, null);
             if (body is null || syntax is null
                 || Consumer(step) is not IReturnOperation { Parent: IBlockOperation { Parent: IAnonymousFunctionOperation outer } } || Sole(outer.Body) != step

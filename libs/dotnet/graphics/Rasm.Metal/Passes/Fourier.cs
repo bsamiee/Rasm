@@ -201,18 +201,18 @@ internal static class Fourier {
     private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<Spread_block, KernelDispatch> dispatch, Seq<MPSImage> inputs) {
         TensorImage layout = Layout(spread);
         int layers = layout.Channels / 4;
-        if ((int)destination.Texture.ArrayLength < layers)
-            return IO.fail<Unit>(Fault.Of(MetalReason.Mismatch, (destination.Texture.ArrayLength, layers)));
         int across = (spread.Width + layout.Extent.Width - 1) / layout.Extent.Width;
         Spread_block Placed(int index) =>
             new() { width = spread.Width, height = spread.Height, left = index % across * layout.Extent.Width, top = index / across * layout.Extent.Height };
-        return layers is 1
-            ? scope.Dispatch(dispatch(Placed(0)), destination, inputs)
-            : toSeq(Range(0, layers)).TraverseM(index =>
+        return ((int)destination.Texture.ArrayLength >= layers, layers) switch {
+            (false, _) => IO.fail<Unit>(Fault.Of(MetalReason.Mismatch, (destination.Texture.ArrayLength, layers))),
+            (true, 1) => scope.Dispatch(dispatch(Placed(0)), destination, inputs),
+            (true, _) => toSeq(Range(0, layers)).TraverseM(index =>
                 (from block in scope.Scratch(layout.Extent)
                  from drawn in scope.Dispatch(dispatch(Placed(index)), block, inputs)
                  from placed in scope.Copy(block, destination, new Rectangle(Point.Empty, new Size(layout.Extent.Width, layout.Extent.Height)), Point.Empty, index)
-                 select placed).Bracket()).As().Map(static _ => unit);
+                 select placed).Bracket()).As().Map(static _ => unit),
+        };
     }
 
     internal static int Length(int required) => Enumerable.InfiniteSequence(int.Max(1, required), 1).First(IsSmooth);

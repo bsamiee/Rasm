@@ -28,12 +28,7 @@ internal static class Drags {
     extension(Responses responder) {
         public void OnDrag(Func<Canvas?> snapping, Func<PointF, Option<CanvasDrag>> begin) {
             Atom<Option<CanvasDrag>> held = Atom(Option<CanvasDrag>.None);
-            responder.MouseDownHook += args => {
-                if (args.Buttons is not MouseButtons.Primary) return Response.Ignored;
-                Option<CanvasDrag> begun = begin(args.ContentLocation);
-                held.Swap(_ => begun);
-                return begun.IsSome ? Response.Capture : Response.Ignored;
-            };
+            responder.MouseDownHook += args => args.Buttons is MouseButtons.Primary ? Began(begin(args.ContentLocation)) : Response.Ignored;
             responder.MouseDragHook += args => Primary(args).Match(
                 Some: drag => {
                     drag.Move(args.ContentLocation);
@@ -51,6 +46,8 @@ internal static class Drags {
             responder.LostFocus += (_, _) => held.Value.Iter(drag => Ended(drag.Restore));
 
             Option<CanvasDrag> Primary(ResponseMouseArgs args) => held.Value.Filter(_ => args.Buttons is MouseButtons.Primary);
+
+            Response Began(Option<CanvasDrag> begun) => held.Swap(_ => begun).IsSome ? Response.Capture : Response.Ignored;
 
             Response Toggled(KeyEventArgs args) {
                 Settings.CanvasSnapToObjects.Value = !Settings.CanvasSnapToObjects.Value;

@@ -180,7 +180,6 @@ internal abstract class Outline : IDisposable {
     }
 
     private static (float P, float A, float B, float C, float D, float Arc) Smoothed(float radius, float budget, float smoothing) {
-        if (radius <= 0f) return (0f, 0f, 0f, 0f, 0f, 0f);
         float kept = float.Clamp((budget / radius) - 1f, 0f, smoothing);
         float extent = float.Min((1f + kept) * radius, budget);
         float sweep = MathF.PI / 2f * (1f - kept);
@@ -189,7 +188,7 @@ internal abstract class Outline : IDisposable {
         float c = radius * MathF.Tan(((MathF.PI / 2f) - sweep) / 4f) * MathF.Cos(bend);
         float d = c * MathF.Tan(bend);
         float b = (extent - arc - c - d) / 3f;
-        return (extent, 2f * b, b, c, d, arc);
+        return radius switch { <= 0f => default, _ => (extent, 2f * b, b, c, d, arc) };
     }
 
     private static float Side(SKRect frame, int corner) => corner % 2 is 0 ? frame.Width : frame.Height;

@@ -245,25 +245,15 @@ internal sealed class LogFilterReloader : IOptionsChangeTokenSource<LoggerFilter
 
     public void Dispose() {
         _subscription.Iter(static held => held.Dispose());
-        Signal? released = null;
-        lock (_gate) {
-            if (!_disposed) {
-                _disposed = true;
-                released = _signal;
-            }
-        }
-        released?.Source.Dispose();
+        Option<Signal> released;
+        lock (_gate) (released, _disposed) = (_disposed ? Option<Signal>.None : Some(_signal), true);
+        released.Iter(static held => held.Source.Dispose());
     }
 
     private void Reload() {
-        Signal? previous = null;
-        lock (_gate) {
-            if (!_disposed) {
-                previous = _signal;
-                _signal = Fresh();
-            }
-        }
-        Optional(previous).Iter(static held => {
+        Option<Signal> previous;
+        lock (_gate) (previous, _signal) = _disposed ? (Option<Signal>.None, _signal) : (Some(_signal), Fresh());
+        previous.Iter(static held => {
             held.Source.Cancel();
             held.Source.Dispose();
         });

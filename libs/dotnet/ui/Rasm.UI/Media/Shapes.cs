@@ -23,9 +23,8 @@ public abstract partial record Shape {
 
         public static Fin<Outlined> Validated(string pathData) {
             SKPath? parsed = SKPath.ParseSvgPathData(pathData);
-            if (parsed is null) return Fault.Of(UIReason.Unreadable, pathData);
-            if (!parsed.Bounds.IsEmpty) return new Outlined(parsed);
-            parsed.Dispose();
+            if (parsed is { Bounds.IsEmpty: false }) return new Outlined(parsed);
+            parsed?.Dispose();
             return Fault.Of(UIReason.Unreadable, pathData);
         }
 

@@ -63,10 +63,10 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
 
     internal static IO<QueueJob> Read(string path) =>
         from found in FilePublication.Read(path, s_stored, static stored => ArchivableDictionaries.Decoded(nameof(QueueJob), () => {
-            foreach (JsonObject target in toSeq((stored[nameof(Entries)] as JsonArray)?.OfType<JsonObject>())
+            toSeq((stored[nameof(Entries)] as JsonArray)?.OfType<JsonObject>())
                 .Bind(static entry => toSeq((entry[nameof(Entry.Outputs)] as JsonArray)?.OfType<JsonObject>()))
-                .Choose(static output => Optional(output[nameof(Output.Target)] as JsonObject)))
-                OutputTarget.Upgrade(target);
+                .Choose(static output => Optional(output[nameof(Output.Target)] as JsonObject))
+                .Iter(OutputTarget.Upgrade);
             return stored.Deserialize(s_info);
         }))
         from job in IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path)))

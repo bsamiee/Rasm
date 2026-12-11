@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using CommunityToolkit.HighPerformance;
@@ -267,12 +268,8 @@ public class NativeFrameDepthBenchmarks {
         DigestValidator.RequireFiniteInRange("Rhino.Display.NativeDepthMin", _last.Min, 0d, 1d);
         DigestValidator.RequireFiniteInRange("Rhino.Display.NativeDepthMax", _last.Max, _last.Min, 1d);
         DigestValidator.Require("Rhino.Display.NativeDepthContiguous", _last.Depth.TryGetMemory(out Memory<float> memory));
-        float low = float.PositiveInfinity;
-        float high = float.NegativeInfinity;
-        foreach (float depth in memory.Span) {
-            low = float.Min(low, depth);
-            high = float.Max(high, depth);
-        }
+        (float low, float high) = MemoryMarshal.ToEnumerable<float>(memory)
+            .Aggregate((Low: float.PositiveInfinity, High: float.NegativeInfinity), static (range, depth) => (float.Min(range.Low, depth), float.Max(range.High, depth)));
         DigestValidator.RequireFiniteInRange("Rhino.Display.NativeDepthSamplesMin", low, 0d, 1d);
         DigestValidator.RequireFiniteInRange("Rhino.Display.NativeDepthSamplesMax", high, low, 1d);
         DigestValidator.Require("Rhino.Display.NativeDepthVariation", high > low && _last.Max > _last.Min);

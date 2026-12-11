@@ -118,12 +118,9 @@ public abstract partial record ImageFile {
             using SpanOwner<Vector4> associated = SpanOwner<Vector4>.Allocate(layer.Channels.Color ? count : 0);
             using SpanOwner<float> plane = SpanOwner<float>.Allocate(count);
             using SpanOwner<byte> encoded = SpanOwner<byte>.Allocate(count * depth.SampleBytes);
-            ReadOnlySpan<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(layer.Pixels.Block);
-            if (layer.Channels.Color) {
-                Associated(pixels, associated.Span);
-                pixels = associated.Span;
-            }
-            ReadOnlySpan2D<float> samples = MemoryMarshal.Cast<Vector4, float>(pixels).AsSpan2D(count, 4);
+            ReadOnlySpan<Vector4> straight = MemoryMarshal.Cast<float, Vector4>(layer.Pixels.Block);
+            Associated(straight[..associated.Length], associated.Span);
+            ReadOnlySpan2D<float> samples = MemoryMarshal.Cast<Vector4, float>(layer.Channels.Color ? associated.Span : straight).AsSpan2D(count, 4);
             ChannelBuffer[] buffers = new ChannelBuffer[layer.Channels.Names.Count];
             for (int component = 0; component < buffers.Length; component++) {
                 samples.GetColumn(component).CopyTo(plane.Span);

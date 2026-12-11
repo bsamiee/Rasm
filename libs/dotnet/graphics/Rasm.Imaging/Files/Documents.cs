@@ -104,10 +104,8 @@ public abstract partial record ImageFile {
                 Tag(writer, s_keys[_depth].Transparency, 0);
                 Tag(writer, s_keys[_depth].Layers, layered);
                 writer.Write((short)-records.Count);
-                foreach (byte[] fields in records.Map(static record => record.Fields))
-                    writer.Write(fields);
-                foreach (ReadOnlyMemory<byte> channel in records.Bind(static record => record.Data))
-                    writer.Write(channel.Span);
+                records.Map(static record => record.Fields).Iter(writer.Write);
+                records.Bind(static record => record.Data).Iter(channel => writer.Write(channel.Span));
                 return block;
             });
         }
@@ -143,10 +141,10 @@ public abstract partial record ImageFile {
             int unicode = (sizeof(uint) + (sizeof(char) * name.Length) + 3) & ~3;
             byte[] extra = Written(fields => {
                 fields.Write(mask.IsSome ? 20u : 0u);
-                foreach (Rectangle window in mask.ToSeq()) {
+                mask.Iter(window => {
                     Edges(fields, window);
                     fields.Write(0u);
-                }
+                });
                 fields.Write(0u);
                 fields.Write((byte)named);
                 fields.Write(pascal, 0, named);
@@ -157,16 +155,15 @@ public abstract partial record ImageFile {
                 fields.Write(new byte[unicode - sizeof(uint) - (sizeof(char) * name.Length)]);
                 if (!section.IsEmpty)
                     Tag(fields, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), sizeof(uint) * section.Count);
-                foreach (uint word in section)
-                    fields.Write(word);
+                section.Iter(fields.Write);
             });
             return (Written(writer => {
                 Edges(writer, bounds);
                 writer.Write((ushort)channels.Count);
-                foreach ((short id, ReadOnlyMemory<byte> data) in channels) {
-                    writer.Write(id);
-                    writer.Write((uint)data.Length);
-                }
+                channels.Iter(channel => {
+                    writer.Write(channel.Id);
+                    writer.Write((uint)channel.Data.Length);
+                });
                 writer.Write(s_signature);
                 writer.Write(mode);
                 writer.Write([byte.CreateSaturating(float.Round(opacity * byte.MaxValue, MidpointRounding.ToEven)), 0, (byte)((visible ? 8 : 10) + (group ? 16 : 0)), 0]);

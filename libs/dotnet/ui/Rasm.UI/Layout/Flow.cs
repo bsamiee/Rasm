@@ -359,12 +359,11 @@ internal static partial class Layouts {
     private static Seq<float> Grown(Seq<(Sizing Sizing, float Basis, float Floor)> items, double[] extents, double free) {
         IEnumerable<(double Capacity, double Weight, double Limit)> active = items.Map((item, index) => (Capacity: (double)item.Sizing.Limits.Max - extents[index], Weight: (double)item.Sizing.GrowWeight))
             .Filter(static item => item.Capacity > 0d && item.Weight > 0d).Map(static item => (item.Capacity, item.Weight, Limit: item.Capacity / item.Weight)).OrderBy(static item => item.Limit);
-        double scale = 0d;
-        foreach ((double capacity, double weight, double limit) in active.ScanRight(static (item, later) => (item.Capacity, item.Weight + later.Weight, item.Limit))) {
-            scale = free / weight;
-            if (scale <= limit) break;
-            (free, scale) = (free - capacity, limit);
-        }
+        double scale = toSeq(active.ScanRight(static (item, later) => (item.Capacity, item.Weight + later.Weight, item.Limit)))
+            .Scan((Free: free, Scale: 0d, Done: false), static (held, item) => (held.Free / item.Weight) switch {
+                var share when share <= item.Limit => (held.Free, share, true),
+                _ => (held.Free - item.Capacity, item.Limit, false),
+            }).TakeUntil(static held => held.Done).Last().Scale;
         return items.Map((item, index) => (float)double.Min(item.Sizing.Limits.Max, extents[index] + (scale * item.Sizing.GrowWeight))).Strict();
     }
 }

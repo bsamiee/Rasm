@@ -119,14 +119,14 @@ internal static class Images {
             IO.lift(() => {
                 using NSAutoreleasePool pool = new();
                 using IMTLCommandBuffer root = scope.Buffer.RootCommandBuffer;
-                if (root.BlitCommandEncoder is not { } blit)
-                    return Fault.Of(MetalReason.Refused, nameof(Copy));
-                using (blit) {
-                    blit.CopyFromTexture(
-                        source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, (nuint)slice, 0, new MTLOrigin(place.X, place.Y, 0));
-                    blit.EndEncoding();
-                }
-                return Fin.Succ(unit);
+                return Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Copy))).Map(blit => {
+                    using (blit) {
+                        blit.CopyFromTexture(
+                            source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, (nuint)slice, 0, new MTLOrigin(place.X, place.Y, 0));
+                        blit.EndEncoding();
+                    }
+                    return unit;
+                });
             });
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => scope.Copy(source, destination, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty);

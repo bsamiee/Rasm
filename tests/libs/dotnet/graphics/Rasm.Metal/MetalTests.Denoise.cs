@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -39,13 +38,10 @@ public sealed partial class MetalTests {
 
         PixelFrame rendered = PassEncoder.Rendered(filtered, extent).Run();
         Assert.AreEqual(extent, rendered.Extent);
-        ReadOnlySpan<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(rendered.Block);
+        Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
         Assert.HasCount(expected.Length, pixels);
-        for (int index = 0; index < pixels.Length; index++) {
-            float error = RelativeError(expected[index], pixels[index].AsVector3());
-            Assert.IsLessThanOrEqualTo(Tolerance, error, string.Create(CultureInfo.InvariantCulture, $"Pixel {index} relative RGB error"));
-            Assert.AreEqual(color[index].W, pixels[index].W);
-        }
+        Assert.AreSequenceEqual(expected, pixels.Select(static pixel => pixel.AsVector3()), EqualityComparer<Vector3>.Create(static (reference, actual) => RelativeError(reference, actual) <= Tolerance), "Relative RGB error");
+        Assert.AreSequenceEqual(color.Select(static pixel => pixel.W), pixels.Select(static pixel => pixel.W));
     }
 
     private static float Difference(Vector3[] expected, IEnumerable<Vector3> actual) =>

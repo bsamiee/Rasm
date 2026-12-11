@@ -148,7 +148,6 @@ internal static unsafe class Native {
 
     private static void Free(GCHandle<object> context) {
         using GCHandle<object> held = context;
-        if (held.Target is IDisposable owned)
-            owned.Dispose();
+        (held.Target as IDisposable)?.Dispose();
     }
 }

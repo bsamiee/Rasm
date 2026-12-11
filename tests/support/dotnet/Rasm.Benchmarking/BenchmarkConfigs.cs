@@ -202,22 +202,17 @@ public static class BenchmarkEntry {
     public static async Task<int> RunAsync(Assembly assembly, string[] args, IConfig config, CancellationToken cancellationToken = default) {
         BenchmarkSwitcher switcher = BenchmarkSwitcher.FromAssembly(assembly);
         (bool isSuccess, _, CommandLineOptions? options) = ParseArguments(args);
-        if (!isSuccess) {
-            _ = await switcher.RunAsync(args, config, cancellationToken).ConfigureAwait(false);
-            return 1;
-        }
-        if (options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled }) {
-            _ = await switcher.RunAsync(args, config, cancellationToken).ConfigureAwait(false);
-            return 0;
-        }
-        Summary[] summaries = [.. HasFilters(options)
+        bool informational = options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled };
+        Summary[] summaries = [.. !isSuccess || informational || HasFilters(options)
             ? await switcher.RunAsync(args, config, cancellationToken).ConfigureAwait(false)
             : await switcher.RunAllAsync(config, args, cancellationToken).ConfigureAwait(false)];
-        return summaries.Length > 0 && summaries.All(static summary =>
-            !summary.HasCriticalValidationErrors && !summary.Reports.IsEmpty &&
-            summary.Reports.All(static report => report is { Success: true, ResultStatistics: not null }))
-            ? 0
-            : 1;
+        return (isSuccess, informational) switch {
+            (true, true) => 0,
+            (true, false) when summaries is not [] && summaries.All(static summary =>
+                !summary.HasCriticalValidationErrors && !summary.Reports.IsEmpty &&
+                summary.Reports.All(static report => report is { Success: true, ResultStatistics: not null })) => 0,
+            _ => 1,
+        };
     }
 
     public static (bool IsSuccess, IConfig? Config, CommandLineOptions? Options) ParseArguments(string[] args) =>

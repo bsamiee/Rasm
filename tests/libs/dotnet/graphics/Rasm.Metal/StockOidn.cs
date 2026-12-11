@@ -85,14 +85,14 @@ internal static unsafe class StockOidn {
     }
 
     private static void ApplyParameters(OIDNFilterImpl* filter, StockOidnOptions options) {
-        if (options.FilterType is "RT" && options.PrimaryInput is "color") {
-            fixed (byte* hdr = "hdr\0"u8, clean = "cleanAux\0"u8) {
-                StockOidnApi.oidnSetFilterBool(filter, (sbyte*)hdr, options.Hdr);
-                StockOidnApi.oidnSetFilterBool(filter, (sbyte*)clean, options.CleanAux);
-            }
-        } else if (options.FilterType is "RTLightmap") {
-            fixed (byte* dir = "directional\0"u8)
-                StockOidnApi.oidnSetFilterBool(filter, (sbyte*)dir, options.Directional);
+        (byte[] Name, bool Value)[] flags = (options.FilterType, options.PrimaryInput) switch {
+            ("RT", "color") => [("hdr\0"u8.ToArray(), options.Hdr), ("cleanAux\0"u8.ToArray(), options.CleanAux)],
+            ("RTLightmap", _) => [("directional\0"u8.ToArray(), options.Directional)],
+            _ => [],
+        };
+        foreach ((byte[] name, bool value) in flags) {
+            fixed (byte* bytes = name)
+                StockOidnApi.oidnSetFilterBool(filter, (sbyte*)bytes, value);
         }
         OIDNQuality quality = options.Quality switch {
             DenoiseQuality.Fast => OIDNQuality.OIDN_QUALITY_FAST,

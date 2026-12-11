@@ -65,8 +65,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
             color0.SourceAlphaBlendFactor = MTLBlendFactor.One;
             color0.DestinationAlphaBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
         }
-        if (target.Color1 is not MTLPixelFormat.Invalid)
-            descriptor.ColorAttachments[1].PixelFormat = target.Color1;
+        descriptor.ColorAttachments[1].PixelFormat = target.Color1;
         return PipelineCache.Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, target);
     }
 

@@ -107,9 +107,8 @@ public sealed class TransformAndCalibrationTests {
         ChartSamples source = ChartSamples.Validated(ColorChart.ColorCheckerClassic, Gamut.StandardRgb, target.Patches.Map(patch => Vector3.Transform(patch, inverse) * 0.5f)).ThrowIfFail();
 
         ChartFit fit = ChartFit.Solve(source, target).ThrowIfFail();
-        for (int row = 0; row < 3; row++)
-            for (int col = 0; col < 3; col++)
-                Assert.Equal(groundTruth[row, col] * 2f, fit.Transform.Matrix[row, col], 1e-4f);
+        Assert.All(from row in Enumerable.Range(0, 3) from column in Enumerable.Range(0, 3) select (Row: row, Column: column), cell =>
+            Assert.Equal(groundTruth[cell.Row, cell.Column] * 2f, fit.Transform.Matrix[cell.Row, cell.Column], 1e-4f));
 
         ChartTransform normalized = fit.Normalized.ThrowIfFail();
         Assert.Equal(1f, normalized.Stops, 0.15f);

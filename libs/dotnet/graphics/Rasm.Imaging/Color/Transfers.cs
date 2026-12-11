@@ -228,12 +228,8 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
                 ? Some(unchecked((uint)(int)scaled))
                 : None;
         static Option<Seq<uint>> XyzNumber(Vector3 xyz) => Seq(xyz.X, xyz.Y, xyz.Z).Traverse(static component => S15Fixed16(component)).As();
-        static byte[] BigEndian(Seq<uint> words) {
-            uint[] ordered = [.. words];
-            if (BitConverter.IsLittleEndian)
-                BinaryPrimitives.ReverseEndianness(ordered, ordered);
-            return MemoryMarshal.AsBytes(ordered.AsSpan()).ToArray();
-        }
+        static byte[] BigEndian(Seq<uint> words) =>
+            MemoryMarshal.AsBytes(((uint[])[.. BitConverter.IsLittleEndian ? words.Map(static word => BinaryPrimitives.ReverseEndianness(word)) : words]).AsSpan()).ToArray();
         static byte[] Element(IccTypeSignature type, Seq<uint> words) => BigEndian([(uint)type, 0, .. words]);
         static byte[] MultiLocalizedUnicode(string text) => [
             .. Element(IccTypeSignature.MultiLocalizedUnicode, [1, 12, BinaryPrimitives.ReadUInt32BigEndian("enUS"u8), (uint)(sizeof(char) * text.Length), 28]), .. Encoding.BigEndianUnicode.GetBytes(text),

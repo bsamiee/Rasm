@@ -172,13 +172,13 @@ public sealed class PixelsWarpingProceduralTests {
         GCHandle handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
         try {
             PixelFrame frame = PixelFrame.From(handle.AddrOfPinnedObject(), stride, Point.Empty, size, size, layout);
-            for (int y = 0; y < 2; y++) {
+            Assert.All(Enumerable.Range(0, 2), y => {
                 Vector4 actual = frame.View.Span[y, 0];
                 Assert.Equal(expected.X, actual.X, tolerance);
                 Assert.Equal(expected.Y, actual.Y, tolerance);
                 Assert.Equal(expected.Z, actual.Z, tolerance);
                 Assert.Equal(expected.W, actual.W, tolerance);
-            }
+            });
         } finally {
             handle.Free();
         }

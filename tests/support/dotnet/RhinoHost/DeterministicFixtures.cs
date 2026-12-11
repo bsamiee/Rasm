@@ -386,17 +386,15 @@ public static class DeterministicFixtures {
         ImmutableArray<T> items,
         ImmutableArray<int> layers,
         Func<T, ObjectAttributes, Guid> add,
-        string kind) where T : GeometryBase {
-        BoundingBox bounds = BoundingBox.Empty;
-        for (int index = 0; index < items.Length; index++) {
-            using T item = items[index];
-            using ObjectAttributes attributes = LayerAttributes(layers, index);
-            bounds.Union(item.GetBoundingBox(accurate: false));
-            if (add(item, attributes) == Guid.Empty)
-                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add deterministic {kind} {index}."));
-        }
-        return (items.Length, bounds);
-    }
+        string kind) where T : GeometryBase =>
+        (items.Length, items.Index().Aggregate(BoundingBox.Empty, (bounds, entry) => {
+            using T item = entry.Item;
+            using ObjectAttributes attributes = LayerAttributes(layers, entry.Index);
+            BoundingBox grown = BoundingBox.Union(bounds, item.GetBoundingBox(accurate: false));
+            return add(item, attributes) != Guid.Empty
+                ? grown
+                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add deterministic {kind} {entry.Index}."));
+        }));
 
     private static ObjectAttributes LayerAttributes(ImmutableArray<int> layers, int index) =>
         layers.IsEmpty ? new ObjectAttributes() : new ObjectAttributes { LayerIndex = layers[index % layers.Length] };

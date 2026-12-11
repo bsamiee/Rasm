@@ -36,8 +36,6 @@ public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offse
         };
 
     private static bool Fits(Vector3 axis, Vector2 last, float span, float offset) {
-        if (span <= 0f || !float.IsNormal(span) || !float.IsFinite(offset))
-            return false;
         double horizontal = (double)axis.X * last.X;
         double vertical = (double)axis.Y * last.Y;
         double magnitude = double.Abs(horizontal) + double.Abs(vertical) + double.Abs(axis.Z);
@@ -46,7 +44,7 @@ public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offse
         float low = Down((double)Down(double.Min(horizontal, 0d) + double.Min(vertical, 0d) + axis.Z - error) / span);
         float high = Up((double)Up(double.Max(horizontal, 0d) + double.Max(vertical, 0d) + axis.Z + error) / span);
         const float Limit = -(float)int.MinValue;
-        return Down((double)low + float.Min(offset, 0f)) > -Limit && Up((double)high + float.Max(offset, 0f)) < Limit;
+        return span > 0f && float.IsNormal(span) && float.IsFinite(offset) && Down((double)low + float.Min(offset, 0f)) > -Limit && Up((double)high + float.Max(offset, 0f)) < Limit;
 
         static float Down(double value) => (float)value is var nearest && nearest > value ? float.BitDecrement(nearest) : nearest;
         static float Up(double value) => (float)value is var nearest && nearest < value ? float.BitIncrement(nearest) : nearest;

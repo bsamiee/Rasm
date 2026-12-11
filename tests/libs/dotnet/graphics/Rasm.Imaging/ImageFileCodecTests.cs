@@ -1,5 +1,7 @@
 using System.Drawing;
 using System.Globalization;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -67,10 +69,7 @@ public sealed class ImageFileCodecTests(ImageProbeFixture probe) : IDisposable {
         JpegColor color = JpegColor.Get(modeKey);
         RasterCodec.Jpeg codec = RasterCodec.Jpeg.Validated(95, color).ThrowIfFail();
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        PixelFrame frame = new(Point.Empty, extent, extent, static block => {
-            for (int i = 0; i < block.Length; i += 4)
-                (block[i], block[i + 1], block[i + 2], block[i + 3]) = (0.7f, 0.4f, 0.2f, 1f);
-        });
+        PixelFrame frame = new(Point.Empty, extent, extent, static block => MemoryMarshal.Cast<float, Vector4>(block).Fill(new(0.7f, 0.4f, 0.2f, 1f)));
         string path = Path.Combine(_folder.FullName, $"out-{modeKey}.jpg");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 

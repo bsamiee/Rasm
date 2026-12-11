@@ -95,10 +95,8 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
             descriptor.OutputTextureFormat = key.OutputFormat;
             descriptor.AutoExposureEnabled = key.AutoExposure;
             descriptor.RequiresSynchronousInitialization = true;
-            if (key.ReactiveFormat.Case is MTLPixelFormat reactive) {
-                descriptor.ReactiveMaskTextureEnabled = true;
-                descriptor.ReactiveMaskTextureFormat = reactive;
-            }
+            descriptor.ReactiveMaskTextureEnabled = key.ReactiveFormat.IsSome;
+            descriptor.ReactiveMaskTextureFormat = key.ReactiveFormat.IfNone(MTLPixelFormat.Invalid);
             return Locked(descriptor.Create(device), key);
         }
     }
@@ -119,23 +117,15 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
             OutputTextureFormat = key.Base.OutputFormat,
             AutoExposureEnabled = key.Base.AutoExposure,
             RequiresSynchronousInitialization = true,
+            ReactiveMaskTextureEnabled = key.Base.ReactiveFormat.IsSome,
+            ReactiveMaskTextureFormat = key.Base.ReactiveFormat.IfNone(MTLPixelFormat.Invalid),
+            SpecularHitDistanceTextureEnabled = key.HitDistanceFormat.IsSome,
+            SpecularHitDistanceTextureFormat = key.HitDistanceFormat.IfNone(MTLPixelFormat.Invalid),
+            DenoiseStrengthMaskTextureEnabled = key.StrengthFormat.IsSome,
+            DenoiseStrengthMaskTextureFormat = key.StrengthFormat.IfNone(MTLPixelFormat.Invalid),
+            TransparencyOverlayTextureEnabled = key.TransparencyFormat.IsSome,
+            TransparencyOverlayTextureFormat = key.TransparencyFormat.IfNone(MTLPixelFormat.Invalid),
         };
-        if (key.Base.ReactiveFormat.Case is MTLPixelFormat reactive) {
-            descriptor.ReactiveMaskTextureEnabled = true;
-            descriptor.ReactiveMaskTextureFormat = reactive;
-        }
-        if (key.HitDistanceFormat.Case is MTLPixelFormat hit) {
-            descriptor.SpecularHitDistanceTextureEnabled = true;
-            descriptor.SpecularHitDistanceTextureFormat = hit;
-        }
-        if (key.StrengthFormat.Case is MTLPixelFormat strength) {
-            descriptor.DenoiseStrengthMaskTextureEnabled = true;
-            descriptor.DenoiseStrengthMaskTextureFormat = strength;
-        }
-        if (key.TransparencyFormat.Case is MTLPixelFormat transparency) {
-            descriptor.TransparencyOverlayTextureEnabled = true;
-            descriptor.TransparencyOverlayTextureFormat = transparency;
-        }
         return Locked(descriptor.Create(device), key);
     }
 

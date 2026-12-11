@@ -78,17 +78,17 @@ internal sealed record CurvePlot(CurveChannel Channel) {
             using SolidBrush brush = new(new Color(zone.Text.Secondary, 0.35f));
             float width = frame.Width / bins.Count;
             float peak = float.Max(bins.Fold(0f, float.Max), float.Epsilon);
-            bins.Iter((bin, index) => graphics.FillRectangle(brush, new RectangleF(index * width, frame.Bottom - (bin / peak * frame.Height), width, bin / peak * frame.Height)));
+            bins.Iter((index, bin) => graphics.FillRectangle(brush, new RectangleF(index * width, frame.Bottom - (bin / peak * frame.Height), width, bin / peak * frame.Height)));
         });
         graphics.DrawRectangle(zone.Entry.Enabled.Border, frame);
         References.Iter(reference => Traced(graphics, reference, zone.Text.Disabled, bounds.Size));
         Traced(graphics, Channel.Fit, zone.Text.Enabled, bounds.Size);
-        foreach ((Vector2 point, int index) in Channel.Points.Map(static (point, index) => (point, index))) {
+        Channel.Points.Iter((index, point) => {
             PointF at = Placed(point, bounds.Size);
             RectangleF handle = new(at.X - Handle, at.Y - Handle, Handle * 2f, Handle * 2f);
             graphics.FillEllipse(Picked == Some(index) ? zone.Highlight : zone.Entry.Enabled.Background, handle);
             graphics.DrawEllipse(zone.Text.Enabled, handle);
-        }
+        });
     }
 
     private void Traced(Graphics graphics, Func<float, float> fit, Color color, SizeF size) {

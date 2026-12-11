@@ -75,21 +75,16 @@ internal static class Semantics {
     internal static bool Same(ISymbol? symbol, ISymbol? other) =>
         symbol is not null && other is not null && SymbolEqualityComparer.Default.Equals(Declaration(symbol), Declaration(other));
 
-    internal static bool Among<T>(ISymbol? symbol, ImmutableArray<T> members) where T : class, ISymbol {
-        if (symbol is null || members.IsEmpty) return false;
-        ISymbol declaration = Declaration(symbol);
-        foreach (T member in members)
-            if (SymbolEqualityComparer.Default.Equals(declaration, Declaration(member))) return true;
-        return false;
+    internal static bool Among<T>(ISymbol? symbol, ImmutableArray<T> members) where T : class, ISymbol =>
+        symbol is not null && members.Select(Declaration).Contains(Declaration(symbol), SymbolEqualityComparer.Default);
+
+    internal static IEnumerable<T> Chain<T>(T? seed, Func<T, T?> next) where T : class {
+        for (T? held = seed; held is not null; held = next(held)) yield return held;
     }
 
-    internal static IEnumerable<ISymbol> Containers(ISymbol? symbol) {
-        for (ISymbol? held = symbol; held is not null; held = held.ContainingSymbol) yield return held;
-    }
+    internal static IEnumerable<ISymbol> Containers(ISymbol? symbol) => Chain(symbol, static held => held.ContainingSymbol);
 
-    internal static IEnumerable<ITypeSymbol> Bases(ITypeSymbol? type) {
-        for (ITypeSymbol? held = type; held is not null; held = held.BaseType) yield return held;
-    }
+    internal static IEnumerable<ITypeSymbol> Bases(ITypeSymbol? type) => Chain(type, static held => held.BaseType);
 
     internal static ISymbol Enclosing(ISymbol symbol) =>
         Containers(symbol).First(static held => held is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction });
@@ -109,14 +104,13 @@ internal static class Semantics {
 
     internal static ISymbol Member(ISymbol symbol) => symbol is IMethodSymbol { AssociatedSymbol: { } associated } ? associated : symbol;
 
-    internal static IEnumerable<ISymbol> Overridden(ISymbol? member) {
-        for (ISymbol? held = member; held is not null; held = held switch {
+    internal static IEnumerable<ISymbol> Overridden(ISymbol? member) =>
+        Chain(member, static held => held switch {
             IMethodSymbol method => method.OverriddenMethod,
             IPropertySymbol property => property.OverriddenProperty,
             IEventSymbol notification => notification.OverriddenEvent,
             _ => null,
-        }) yield return held;
-    }
+        });
 
     internal static string Label(ISymbol member) =>
         member is IMethodSymbol { MethodKind: MethodKind.Constructor } ? $"new {member.ContainingType.Name}" : $"{member.ContainingType.Name}.{member.Name}";
@@ -126,24 +120,16 @@ internal static class Semantics {
 
     // --- [OPERATIONS]
 
-    internal static T? Ancestor<T>(IOperation operation, Func<T, bool> wanted) where T : class, IOperation {
-        for (IOperation? parent = operation.Parent; parent is not null; parent = parent.Parent)
-            if (parent is T held && wanted(held)) return held;
-        return null;
-    }
+    internal static T? Ancestor<T>(IOperation operation, Func<T, bool> wanted) where T : class, IOperation =>
+        Chain(operation.Parent, static held => held.Parent).OfType<T>().FirstOrDefault(wanted);
 
     internal static bool Inside<T>(IOperation operation) where T : class, IOperation => Ancestor<T>(operation, static _ => true) is not null;
 
-    internal static IOperation? Consumer(IOperation operation) {
-        IOperation? parent = operation.Parent;
-        while (parent is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion) parent = conversion.Parent;
-        return parent;
-    }
+    internal static IOperation? Consumer(IOperation operation) =>
+        Chain(operation.Parent, static held => held.Parent).FirstOrDefault(static held => held is not IConversionOperation { IsImplicit: true, OperatorMethod: null });
 
-    internal static IOperation Stripped(IOperation operation) {
-        while (operation is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion) operation = conversion.Operand;
-        return operation;
-    }
+    internal static IOperation Stripped(IOperation operation) =>
+        Chain(operation, static held => held is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? conversion.Operand : null).Last();
 
     internal static IAnonymousFunctionOperation? Lambda(IOperation value) => Stripped(value) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } ? function : null;
 
@@ -168,19 +154,14 @@ internal static class Semantics {
 
     internal static bool Parameterless(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
 
-    internal static IOperation Root(IOperation operation) {
-        while (operation.Parent is { } parent) operation = parent;
-        return operation;
-    }
+    internal static IOperation Root(IOperation operation) => Chain(operation, static held => held.Parent).Last();
 
-    internal static bool Written(IOperation reference) {
-        while (reference.Parent is ITupleOperation tuple) reference = tuple;
-        return reference.Parent switch {
-            IAssignmentOperation assignment => assignment.Target == reference,
-            IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
+    internal static bool Written(IOperation reference) =>
+        Chain(reference, static held => held.Parent as ITupleOperation).Last() switch {
+            { Parent: IAssignmentOperation assignment } outer => assignment.Target == outer,
+            { Parent: IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } } => true,
             _ => false,
         };
-    }
 
     internal static ISymbol? Target(IOperation operation) =>
         operation switch {

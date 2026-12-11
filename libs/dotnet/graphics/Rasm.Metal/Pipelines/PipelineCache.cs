@@ -963,10 +963,8 @@ internal static class ShaderCalls {
             lower_hull_gamma_inverse = 1f / (1.14f + (0.07f * logPeak)),
             nominal_length = (uint)sorted.Length,
         };
-        for (int at = 0; at < sorted.Length; ++at) {
-            result.nominal_hues[at] = sorted[at];
-            result.nominal_counts[at] = counts[at];
-        }
+        sorted.CopyTo(result.nominal_hues);
+        ((ReadOnlySpan<int>)[.. counts]).CopyTo(result.nominal_counts);
         return result;
     }
 

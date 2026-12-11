@@ -207,16 +207,9 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
                 .Map(color => (falseColor.Measure, color)),
         };
 
-    private static void Painted(Func<double, Color> color, VertexMeasure measure, RhinoObject obj, Mesh[] meshes) {
-        for (int index = 0; index < meshes.Length; index++) {
-            if (meshes[index] is not { } mesh)
-                continue;
-            Color[] colors = new Color[mesh.Vertices.Count];
-            for (int vertex = 0; vertex < colors.Length; vertex++)
-                colors[vertex] = color(measure(obj, index, mesh, vertex));
-            mesh.VertexColors.SetColors(colors);
-        }
-    }
+    private static void Painted(Func<double, Color> color, VertexMeasure measure, RhinoObject obj, Mesh[] meshes) =>
+        toSeq(meshes).Iter((index, held) => Optional(held).Iter(mesh =>
+            mesh.VertexColors.SetColors([.. Enumerable.Range(0, mesh.Vertices.Count).Select(vertex => color(measure(obj, index, mesh, vertex)))])));
 
     // --- [DRAWING]
 

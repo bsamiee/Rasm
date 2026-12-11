@@ -78,11 +78,7 @@ public class DenoiserBenchmarks {
             PixelExtent extent = PixelExtent.Validated((int)last.Write.Width, (int)last.Write.Height).ThrowIfFail();
             DigestValidator.RequireEqual("Metal.Denoiser.Repeat", _digests[_lastRendered], VerifyOutput(last, extent));
         } finally {
-            last.Write.Dispose();
-            foreach (IMTLTexture guide in last.Guides.Values)
-                guide.Dispose();
-            foreach (FrameTextures frame in _frames)
-                frame.Read.Dispose();
+            System.Array.ForEach<IDisposable>([last.Write, .. last.Guides.Values, .. _frames.Select(static frame => frame.Read)], static texture => texture.Dispose());
         }
     }
 
@@ -100,13 +96,8 @@ public class DenoiserBenchmarks {
         const int Side = 128;
         int startX = (extent.Width / 4) - (Side / 2);
         int startY = (extent.Height / 2) - (Side / 2);
-        (double sum, double squares) = (0d, 0d);
-        for (int y = startY; y < startY + Side; y++)
-            for (int x = startX; x < startX + Side; x++) {
-                double value = pixels[(y * extent.Width) + x].X;
-                sum += value;
-                squares += value * value;
-            }
+        (double sum, double squares) = (from y in Enumerable.Range(startY, Side) from x in Enumerable.Range(startX, Side) select (double)pixels[(y * extent.Width) + x].X)
+            .Aggregate((Sum: 0d, Squares: 0d), static (totals, value) => (totals.Sum + value, totals.Squares + (value * value)));
         double mean = sum / (Side * Side);
         return (squares / (Side * Side)) - (mean * mean);
     }

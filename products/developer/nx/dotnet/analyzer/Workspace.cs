@@ -158,12 +158,12 @@ internal static partial class Workspace {
 
     private static Fin<Solution> ReadSolution(string root, string file, FrozenDictionary<string, Fin<Location>> located, Probing probing, EvaluationContext context, ProjectCollection collection) {
         string path = Path.GetFullPath(Path.Combine(root, file));
-        if (Path.GetDirectoryName(path) is not { } folder) return Error.New($"{path} names no folder");
         ImmutableDictionary<string, string> properties = Defaults.Add("RestoreLockedMode", "true");
         ProjectInstance Resolve(string project, Dictionary<string, string> properties, ProjectCollection projects) => probing.FileExists(project)
             ? Load(project, properties, context, projects)
             : new ProjectInstance(ProjectRootElement.Create(project, projects), properties, toolsVersion: null, projects);
-        return from state in located[folder]
+        return from folder in Optional(Path.GetDirectoryName(path)).ToFin(Error.New($"{path} names no folder"))
+               from state in located[folder]
                from solution in Try.lift(() => SolutionFile.Parse(path)).Run()
                from wrapper in Try.lift(() => SolutionImports(solution, path, folder, properties, context, collection)).Run()
                let members = SolutionProjects(solution).Map(project => Relative(root, project)).Strict()

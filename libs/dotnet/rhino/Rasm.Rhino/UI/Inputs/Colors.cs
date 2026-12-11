@@ -80,23 +80,19 @@ internal sealed record RampShown(ColorRamp Ramp) {
     public void Paint(Graphics graphics, RectangleF bounds, ThemeZone zone) {
         float marker = Marker(bounds.Height);
         RectangleF band = new(0f, 0f, bounds.Width, float.Max(bounds.Height - (marker * 2f), 1f));
-        foreach ((ColorStop from, ColorStop to) in Ramp.Stops.Zip(Ramp.Stops.Skip(1), static (from, to) => (from, to))) {
-            RectangleF segment = new((float)from.Position * band.Width, 0f, (float)(to.Position - from.Position) * band.Width, band.Height);
-            if (Ramp.Stepped) {
-                graphics.FillRectangle(from.Color.ToEto(), segment);
-            } else {
-                using LinearGradientBrush brush = new(from.Color.ToEto(), to.Color.ToEto(), segment.TopLeft, segment.TopRight);
-                graphics.FillRectangle(brush, segment);
-            }
-        }
+        Ramp.Stops.Zip(Ramp.Stops.Skip(1)).Iter(pair => {
+            RectangleF segment = new((float)pair.First.Position * band.Width, 0f, (float)(pair.Second.Position - pair.First.Position) * band.Width, band.Height);
+            using Brush brush = Ramp.Stepped ? new SolidBrush(pair.First.Color.ToEto()) : new LinearGradientBrush(pair.First.Color.ToEto(), pair.Second.Color.ToEto(), segment.TopLeft, segment.TopRight);
+            graphics.FillRectangle(brush, segment);
+        });
         graphics.FillRectangle(Ramp.Stops[0].Color.ToEto(), new RectangleF(0f, 0f, (float)Ramp.Stops[0].Position * band.Width, band.Height));
         Ramp.Stops.Last.Iter(last => graphics.FillRectangle(last.Color.ToEto(), new RectangleF((float)last.Position * band.Width, 0f, (float)(1d - last.Position) * band.Width, band.Height)));
         graphics.DrawRectangle(zone.Entry.Enabled.Border, band);
-        foreach ((ColorStop stop, int index) in Ramp.Stops.Map(static (stop, index) => (stop, index))) {
+        Ramp.Stops.Iter((index, stop) => {
             float x = (float)stop.Position * band.Width;
             PointF[] tip = [new(x, band.Bottom), new(x - marker, band.Bottom + (marker * 2f)), new(x + marker, band.Bottom + (marker * 2f))];
             graphics.FillPolygon(Picked.Map(static picked => picked.Current) == Some(index) ? zone.Highlight : zone.Text.Enabled, tip);
-        }
+        });
     }
 }
 

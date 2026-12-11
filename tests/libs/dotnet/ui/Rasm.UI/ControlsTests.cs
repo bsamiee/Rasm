@@ -59,8 +59,7 @@ public sealed class ControlsTests {
         Flatten(root).Choose(static view => Optional(view as View.Text)).Map(static text => string.Concat(text.Spans.Map(static span => span.Text)));
 
     private static Mount RunEffects(Mount mount) {
-        foreach (IO<Unit> effect in mount.Output.Effects.IfNone([]))
-            effect.Run();
+        mount.Output.Effects.Iter(static effects => effects.Iter(static effect => effect.Run()));
         return mount;
     }
 
@@ -378,8 +377,7 @@ public sealed class ControlsTests {
 
         View.Choice choice = Assert.IsType<View.Choice>(tabs.Drawn);
         Assert.True(choice.Alternatives.Count >= 4);
-        foreach (View alt in choice.Alternatives)
-            Assert.Contains(AllTexts(alt), static text => string.Equals(text, "three", StringComparison.Ordinal));
+        Assert.All(choice.Alternatives, static alt => Assert.Contains(AllTexts(alt), static text => string.Equals(text, "three", StringComparison.Ordinal)));
     }
 
     [Fact]

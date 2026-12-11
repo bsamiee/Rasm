@@ -216,11 +216,11 @@ internal static class Filters {
             MTLRenderPassColorAttachmentDescriptor color = pass.ColorAttachments[0];
             (color.Texture, color.LoadAction, color.StoreAction, color.ClearColor) = (target.Destination.Texture, MTLLoadAction.Clear, MTLStoreAction.Store, new MTLClearColor(0d, 0d, 0d, 0d));
             using IMTLCommandBuffer root = target.Scope.Buffer.RootCommandBuffer;
-            if (root.CreateRenderCommandEncoder(pass) is not { } encoder)
-                return Fault.Of(MetalReason.Refused, nameof(Clear));
-            using (encoder)
-                encoder.EndEncoding();
-            return Fin.Succ(unit);
+            return Optional(root.CreateRenderCommandEncoder(pass)).ToFin(Fault.Of(MetalReason.Refused, nameof(Clear))).Map(static encoder => {
+                using (encoder)
+                    encoder.EndEncoding();
+                return unit;
+            });
         });
 
     // --- [BOKEH]

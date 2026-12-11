@@ -8,29 +8,22 @@ namespace Rasm.ClangSharp;
 
 internal static class BundledNativeLibrary {
     public static void Register(Assembly assembly, string library) {
-        if (assembly.Location is not { Length: > 0 } location)
-            return;
-
-        Lazy<nint> bundled = new(() => Load(assembly, location, library));
+        Lazy<nint> bundled = new(() => Load(assembly, library));
         NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? bundled.Value : 0);
     }
 
-    private static nint Load(Assembly assembly, string location, string library) =>
-        OperatingSystem.IsMacOS() ? NativeLibrary.Load(MacOSPath(assembly, location, library)) :
-        ComponentPath(location, library) is { } file ? NativeLibrary.Load(file) : 0;
+    private static nint Load(Assembly assembly, string library) =>
+        (OperatingSystem.IsMacOS(), assembly.Location) switch {
+            (true, { Length: > 0 } location) => NativeLibrary.Load(MacOSPath(assembly, location, library)),
+            (false, { Length: > 0 } location) when ComponentPath(location, library) is { } file => NativeLibrary.Load(file),
+            _ => 0,
+        };
 
-    private static string MacOSPath(Assembly assembly, string location, string library) {
-        string local = Path.Join(Path.GetDirectoryName(location.AsSpan()), $"lib{library}.dylib");
-        if (File.Exists(local))
-            return local;
-        if (AppContext.GetData("APP_CONTEXT_DEPS_FILES") is not null) {
-            string? resolved = ComponentPath(location, library) ?? EntryPath(assembly, library);
-            if (resolved is not null)
-                return resolved;
-        }
-
-        throw new DllNotFoundException(local);
-    }
+    private static string MacOSPath(Assembly assembly, string location, string library) =>
+        Path.Join(Path.GetDirectoryName(location.AsSpan()), $"lib{library}.dylib") switch {
+            var local when File.Exists(local) || AppContext.GetData("APP_CONTEXT_DEPS_FILES") is null => local,
+            var local => ComponentPath(location, library) ?? EntryPath(assembly, library) ?? local,
+        };
 
     private static string? ComponentPath(string location, string library) =>
         new AssemblyDependencyResolver(location).ResolveUnmanagedDllToPath(library);

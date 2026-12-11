@@ -271,8 +271,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
                 part.Primitives.Exists(static primitive => primitive is Primitive.Ruler) ? Requested(sheet[WidgetRole.TickLabel, part.Series], panel) : style,
                 part.Input is PartInput.Carry ? Requested(sheet[WidgetRole.Candidate, part.Series], panel) : style));
         }
-        foreach (((KeyboardKey key, ModifierKey modifier), StateEdit edit) in widget.Pressed)
-            _keys.Add(new rasm_rhino_key_edit { key = (uint)key, modifiers = Masked(modifier), edit = edit.Index });
+        _keys.Add(toSeq(widget.Pressed.AsIterable()), static pressed => new rasm_rhino_key_edit { key = (uint)pressed.Key.Key, modifiers = Masked(pressed.Key.Modifier), edit = pressed.Value.Index });
         foreach (Panel held in widget.Panels)
             _lowering.Panels.Add(Lay(held, sheet, chain, over));
     }
@@ -331,16 +330,15 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
 
     private Unit Write(
         Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, rasm_rhino_presence_flags stated, StyleEnvironment first, Seq<(rasm_rhino_style First, rasm_rhino_style Alternate)> tables) {
-        for (int position = 0; position < _lowering.Declarations.Count; position++) {
-            bool locked = presence.Locked.Exists(held => held == position);
-            _components.Add(_lowering.Declarations[position].Measure.Components, component => Lowered(component, locked));
-        }
+        _components.Add(
+            toSeq(_lowering.Declarations).Map((declaration, position) => (declaration.Measure.Components, Locked: presence.Locked.Exists(held => held == position)))
+                .Bind(static held => held.Components.Map(component => (Component: component, held.Locked))),
+            held => Lowered(held.Component, held.Locked));
         bool alternates = tables.Exists(static pair => !Pool.Equal(in pair.First, in pair.Alternate));
         _styles.Add(tables, static pair => pair.First);
         if (alternates)
             _styles.Add(tables, static pair => pair.Alternate);
-        foreach (LaidPart laid in _lowering.Parts)
-            _parts.Add(Lowered(laid, Ground(first, laid.Panel), first));
+        _parts.Add(toSeq(_lowering.Parts), laid => Lowered(laid, Ground(first, laid.Panel), first));
         foreach (LaidPanel laid in _lowering.Panels)
             Lowered(laid);
         (string singular, string plural) = host.Switch(
@@ -709,11 +707,11 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
             vertical = placement.Vertical,
             flags = (placement.FillsWidth ? rasm_rhino_panel_flags.fills_width : default) | (placement.AtPointer ? rasm_rhino_panel_flags.at_pointer : default),
         });
-        foreach ((LaidRow row, int index) in laid.Rows.Map(static (row, index) => (row, index))) {
+        laid.Rows.Iter((index, row) => {
             rasm_rhino_scalar shown = Lowered(row.Row.Shown.IfNone(1d));
             rasm_rhino_scalar extent = _styles.Rows[(int)row.Style].states[(int)rasm_rhino_style_state.idle].extent;
             _cells.Add(row.Cells, cell => cell with { shown = shown, extent = extent, panel = at, row = (uint)index });
-        }
+        });
     }
 
     // --- [GEOMETRY]

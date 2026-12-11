@@ -208,10 +208,10 @@ public abstract partial record Axis : IInterpolated<Axis> {
         }
 
         internal override string Formatted(float value, CultureInfo culture) {
-            if (!(value > 0f && float.IsFinite(value))) return base.Formatted(value, culture);
             float power = MathF.Log(value, Base);
             float whole = MathF.Round(power, MidpointRounding.ToEven);
-            return float.IsFinite(power) && MathF.Abs(power - whole) <= Tolerance
+            return value is not (> 0f and < float.PositiveInfinity) ? base.Formatted(value, culture)
+                : float.IsFinite(power) && MathF.Abs(power - whole) <= Tolerance
                 ? string.Concat(Base.ToString(culture), string.Concat(((int)whole).ToString(CultureInfo.InvariantCulture).Select(static digit => Superscripts[digit is '-' ? 10 : digit - '0'])))
                 : value.ToString(Pattern(Places.IfNone(() => int.Max(0, 2 - (int)MathF.Floor(MathF.Log10(value))))), culture);
         }

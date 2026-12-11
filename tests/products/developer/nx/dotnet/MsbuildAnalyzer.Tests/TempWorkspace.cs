@@ -52,8 +52,7 @@ public sealed class TempWorkspace : IDisposable {
         [.. _root.EnumerateFiles("*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(_root.FullName, file.FullName).Replace('\\', '/'))];
 
     private static string Launched(string folder, string input, ReadOnlySpan<string> arguments) {
-        using Process process = new() { StartInfo = new ProcessStartInfo("dotnet") { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true } };
-        foreach (string argument in arguments) process.StartInfo.ArgumentList.Add(argument);
+        using Process process = new() { StartInfo = new ProcessStartInfo("dotnet", arguments.ToArray()) { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true } };
         string command = string.Join(' ', process.StartInfo.ArgumentList);
         ConcurrentQueue<string?> stderr = [];
         process.ErrorDataReceived += (_, line) => stderr.Enqueue(line.Data);

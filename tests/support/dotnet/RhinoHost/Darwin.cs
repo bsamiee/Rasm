@@ -42,7 +42,6 @@ internal sealed partial class ScratchProfile : IDisposable {
             }
             string preferences = Path.Combine(_home.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
             SetVariables([_home.FullName, _home.FullName, _home.FullName, preferences, Path.Combine(_home.FullName, "alerts.log")], hostKind);
-            Environment.CurrentDirectory = _home.FullName;
         } catch {
             Dispose();
             throw;
@@ -75,20 +74,14 @@ internal static partial class RhinoPlatform {
         if (!Directory.Exists(application))
             throw new DirectoryNotFoundException($"Rhino application bundle '{application}' is missing.");
 
-        if (Environment.GetEnvironmentVariable(ScratchProfile.Root) is { } inherited) {
-            Environment.CurrentDirectory = inherited;
-            InstallBackground();
-            Resolver.Initialize(application);
-            return null;
-        }
-
-        ScratchProfile profile = new(SdkBuild.Major, scratchPrefix, hostKind);
+        ScratchProfile? profile = Environment.GetEnvironmentVariable(ScratchProfile.Root) is null ? new(SdkBuild.Major, scratchPrefix, hostKind) : null;
         try {
+            Environment.CurrentDirectory = Required(ScratchProfile.Root);
             InstallBackground();
             Resolver.Initialize(application);
             return profile;
         } catch {
-            profile.Dispose();
+            profile?.Dispose();
             throw;
         }
     }
@@ -144,10 +137,8 @@ internal static partial class RhinoPlatform {
     // --- [DOCUMENTS]
 
     internal static partial RhinoDoc? Untitled() {
-        NSObject? opened = NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError error);
-        if (opened is not NSDocument window)
-            throw new InvalidOperationException($"AppKit could not open an untitled Rhino document: {error}.");
-
+        NSDocument window = NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError error) as NSDocument
+            ?? throw new InvalidOperationException($"AppKit could not open an untitled Rhino document: {error}.");
         using NSString key = new("runtimeSerialNumber");
         if (window.ValueForKey(key) is NSNumber serial && RhinoDoc.FromRuntimeSerialNumber(serial.UInt32Value) is { } doc)
             return doc;

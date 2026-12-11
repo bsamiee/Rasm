@@ -103,15 +103,14 @@ public static class RhinoBenchProcess {
     private static int Main(string[] args) {
         string launchDirectory = Environment.CurrentDirectory;
         IDisposable? lease = null;
-        bool nativeStartupAttempted = false;
+        bool nativeStartupAttempted;
         try {
             int status;
             using (RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"), "rasm-rhino-bench-", HostKind)) {
                 using JoinableTaskContext mainThread = new();
                 JoinableTask<int> benchmarks = mainThread.Factory.RunAsync(() => Task.Run(() => RunBenchmarksAsync(args, launchDirectory), CancellationToken.None));
                 using WaitHandle completed = ((IAsyncResult)benchmarks.Task).AsyncWaitHandle;
-                if (WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0)
-                    nativeStartupAttempted = RunOnMainThread(benchmarks.Task, out lease);
+                nativeStartupAttempted = WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0 && RunOnMainThread(benchmarks.Task, out lease);
                 status = benchmarks.Join(CancellationToken.None);
             }
             if (nativeStartupAttempted) {

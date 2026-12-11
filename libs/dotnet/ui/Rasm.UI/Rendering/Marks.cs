@@ -196,9 +196,8 @@ internal static class Marks {
 
     private static Option<SKImage> Ramp(Func<Fraction, Option<SKColorF>> at) {
         Seq<Option<SKColorF>> stops = Fraction.Partition(Steps).Map(at).Strict();
-        if (!stops.Exists(static stop => stop.IsSome)) return None;
         SKColorF[] colors = [.. stops.Map(static stop => stop.IfNone(SKColors.Transparent))];
-        return SKImage.FromPixelCopy(new SKImageInfo(Steps, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb()), MemoryMarshal.AsBytes(colors.AsSpan()));
+        return stops.Exists(static stop => stop.IsSome) ? SKImage.FromPixelCopy(new SKImageInfo(Steps, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb()), MemoryMarshal.AsBytes(colors.AsSpan())) : None;
     }
 
     // --- [LABELS]

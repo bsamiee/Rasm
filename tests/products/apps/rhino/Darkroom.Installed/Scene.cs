@@ -467,9 +467,9 @@ public static partial class Scene {
         .Where(static path => string.Equals(Path.GetFileName(path), NativeRhino, StringComparison.Ordinal))];
 
     internal static string Canonical(string path) {
-        nint resolved = RealPath(path, nint.Zero);
-        if (resolved == nint.Zero)
-            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"Cannot resolve {path}. realpath errno {Marshal.GetLastPInvokeError()}."));
+        nint resolved = RealPath(path, nint.Zero) is not 0 and var pointer
+            ? pointer
+            : throw new IOException(string.Create(CultureInfo.InvariantCulture, $"Cannot resolve {path}. realpath errno {Marshal.GetLastPInvokeError()}."));
         try {
             return Marshal.PtrToStringUTF8(resolved) ?? throw new IOException($"Cannot decode resolved path for {path}.");
         } finally {

@@ -193,9 +193,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
             Assert.True(tiff.SetField(TiffTag.SAMPLESPERPIXEL, 3));
             Assert.True(tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.RGB));
             Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
-            foreach (int ty in new[] { 0, 16 })
-                foreach (int tx in new[] { 0, 16 })
-                    Assert.True(tiff.WriteTile(TileBytes(tx, ty), tx, ty, 0, 0) > 0);
+            Assert.All(from ty in Enumerable.Sequence(0, 16, 16) from tx in Enumerable.Sequence(0, 16, 16) select (X: tx, Y: ty), tile => Assert.True(tiff.WriteTile(TileBytes(tile.X, tile.Y), tile.X, tile.Y, 0, 0) > 0));
         }
         PixelFrame tiled = await ImageFile.Read(tiledPath).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(new Vector4(17f, 16f, 0.5f, 1f), tiled.View.Span[16, 17]);

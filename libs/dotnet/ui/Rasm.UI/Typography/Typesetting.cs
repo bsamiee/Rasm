@@ -83,9 +83,12 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
         internal bool HasBoundary(int point) => point == Text.Start || point == End || Clusters.Span.BinarySearch(point, Order) >= 0;
 
         internal Run Slice(int start, int end, FontRunKind kind) {
-            if (start == Text.Start && end == End) return Kind == kind ? this : this with { Kind = kind };
             System.Range glyphs = Direction is TextDirection.RTL ? Bound(end)..Bound(start) : Bound(start)..Bound(end);
-            return this with { Text = Text.SubSlice(start - Text.Start, end - start), Glyphs = Glyphs[glyphs], Positions = Positions[glyphs], Clusters = Clusters[glyphs], Carets = Carets.Slice(start - Text.Start, end - start + 1), Kind = kind };
+            return (start == Text.Start && end == End, Kind == kind) switch {
+                (true, true) => this,
+                (true, false) => this with { Kind = kind },
+                (false, _) => this with { Text = Text.SubSlice(start - Text.Start, end - start), Glyphs = Glyphs[glyphs], Positions = Positions[glyphs], Clusters = Clusters[glyphs], Carets = Carets.Slice(start - Text.Start, end - start + 1), Kind = kind },
+            };
 
             int Bound(int point) => (Clusters.Span.BinarySearch(point, Order), Direction) switch {
                 ( < 0 and var index, _) => ~index,
@@ -371,8 +374,7 @@ internal static class Typesetting {
         uint[] unfeatured = variant.IsSome ? GlyphIds(Shape([.. style.Features])) : [];
         ReadOnlySpan<GlyphInfo> infos = Shape([.. style.Features + variant.Map(static value => value.Feature).ToSeq()]);
         ReadOnlySpan<GlyphPosition> at = buffer.GetGlyphPositionSpan();
-        bool same = unfeatured.Length == infos.Length;
-        for (int index = 0; same && index < infos.Length; index++) same = unfeatured[index] == infos[index].Codepoint;
+        bool same = variant.IsSome && unfeatured.AsSpan().SequenceEqual(GlyphIds(infos));
         float scale = PerUnit(typeface, style.FontSize);
         (float em, float raised) = (from value in variant
                                     where same
@@ -430,10 +432,7 @@ internal static class Typesetting {
             string value = Utf32Utils.FromUtf32(text);
             Utf32Buffer decoded = [with(value)];
             Seq<(int Start, int End)> graphemes = Graphemes(value).Map(held => (decoded.Utf16OffsetToUtf32Offset(held.Start), decoded.Utf16OffsetToUtf32Offset(held.End))).Strict();
-            float[] boundaries = new float[text.Length + 1];
-            for (int index = 0; index < graphemes.Count; index++)
-                boundaries.AsSpan(graphemes[index].Start, graphemes[index].End - graphemes[index].Start).Fill((rightToLeft ? graphemes.Count - index : index) * advance);
-            boundaries[^1] = rightToLeft ? 0f : graphemes.Count * advance;
+            float[] boundaries = [.. graphemes.AsEnumerable().Index().SelectMany(held => Enumerable.Repeat((rightToLeft ? graphemes.Count - held.Index : held.Index) * advance, held.Item.End - held.Item.Start)), rightToLeft ? 0f : graphemes.Count * advance];
             using SKFont replacement = new(typeface, style.FontSize);
             return new Typeset.Run(text, style, typeface, direction,
                 Enumerable.Repeat((ushort)glyph, graphemes.Count).ToArray(),
@@ -482,13 +481,8 @@ internal static class Typesetting {
         using SKPathMeasure measure = new(path);
         float baseline = set.At(Baseline.First).IfNone(0f);
         foreach ((Typeset.Run run, SKPoint origin) in GlyphRuns(set)) {
-            ReadOnlySpan<SKPoint> at = run.Positions.Span;
-            float[] widths = new float[at.Length];
-            SKPoint[] offsets = new SKPoint[at.Length];
-            for (int index = 0; index < at.Length; index++) {
-                widths[index] = (index + 1 < at.Length ? at[index + 1].X : run.Origin + run.Width) - at[index].X;
-                offsets[index] = new SKPoint(at[index].X - run.Origin, at[index].Y + origin.Y - baseline);
-            }
+            float[] widths = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(static point => point.X).Append(run.Origin + run.Width).Window(2, static pair => pair[1] - pair[0])];
+            SKPoint[] offsets = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(point => new SKPoint(point.X - run.Origin, point.Y + origin.Y - baseline))];
             using SKPath along = measure.GetSegment(offset + origin.X + run.Origin, measure.Length, startWithMoveTo: true);
             using SKFont font = new(run.Typeface, run.FontSize);
             builder.AddPathPositionedRun(run.Glyphs.Span, font, widths, offsets, along);
@@ -536,8 +530,7 @@ internal static class Typesetting {
         }
         using SKPaint fill = new() { IsAntialias = raster.Edging is not SKFontEdging.Alias };
         using SKPaint halo = new() { Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Square, StrokeJoin = SKStrokeJoin.Round, IsAntialias = fill.IsAntialias };
-        foreach ((Typeset.Run run, SKPoint at) in GlyphRuns(set)) {
-            if (blobs(run).Case is not SKTextBlob blob) continue;
+        foreach ((Typeset.Run run, SKPoint at, SKTextBlob blob) in from held in GlyphRuns(set) from blob in blobs(held.Run).ToSeq() select (held.Run, held.Origin, blob)) {
             fill.ColorF = run.Style.TextColor == set.Style.TextColor ? tint : run.Style.TextColor;
             fill.PathEffect = null;
             halo.ColorF = run.Style.HaloColor;
@@ -563,13 +556,9 @@ internal static class Typesetting {
                 Rule(y, run.Style.Underline is UnderlineStyle.ImeTargetConverted ? thickness * 2f : thickness, run.Style.Underline is UnderlineStyle.ImeInput or UnderlineStyle.ImeConverted);
                 return;
             }
-            float[] gaps = blob.GetIntercepts(y - (thickness / 2f), y + thickness);
-            float left = run.Origin;
-            for (int index = 0; index < gaps.Length; index += 2) {
-                Stroke(left, gaps[index] + inset - thickness, y, thickness);
-                left = gaps[index + 1] + inset + thickness;
-            }
-            Stroke(left, run.Origin + run.Width, y, thickness);
+            float[][] gaps = [.. blob.GetIntercepts(y - (thickness / 2f), y + thickness).Chunk(2)];
+            foreach ((float from, float to) in gaps.Select(gap => gap[1] + inset + thickness).Prepend(run.Origin).Zip(gaps.Select(gap => gap[0] + inset - thickness).Append(run.Origin + run.Width)))
+                Stroke(from, to, y, thickness);
 
             void Rule(float position, float weight, bool dashed) {
                 using SKPathEffect? dash = dashed ? SKPathEffect.CreateDash([weight, weight], weight) : null;

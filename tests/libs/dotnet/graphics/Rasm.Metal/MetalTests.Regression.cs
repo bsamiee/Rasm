@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -46,8 +47,7 @@ public sealed partial class MetalTests {
 
         PixelFrame inverted = PassEncoder.Rendered(new PixelPass.Point(Data(pixels, extent).Opaque, inverse), extent).Run();
         Vector4[] recovered = MemoryMarshal.Cast<float, Vector4>(inverted.Block).ToArray();
-        for (int i = 1; i < 6; i++)
-            Assert.AreEqual(exposures[i], recovered[i].X, 0.02f * float.Max(1f, exposures[i]));
+        Assert.AreSequenceEqual(exposures[1..6], recovered[1..6].Select(static pixel => pixel.X), EqualityComparer<float>.Create(static (expected, actual) => expected.Equals(actual) || float.Abs(expected - actual) <= 0.02f * float.Max(1f, expected)));
     }
 
     // --- [LIFETIME]

@@ -65,14 +65,14 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     }
 
     private Fin<nint> Open() {
-        if (_disposed)
-            return Error.New(new ObjectDisposedException(nameof(OidnDevice)));
-        if (_opened.Case is nint held)
-            return held;
-        Fin<nint> created = Try.lift(Created).Run()
-            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error);
-        created.IfSucc(handle => _opened = handle);
-        return created;
+        Fin<nint> opened = (_disposed, _opened.Case) switch {
+            (true, _) => Error.New(new ObjectDisposedException(nameof(OidnDevice))),
+            (false, nint held) => held,
+            _ => Try.lift(Created).Run()
+                .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error),
+        };
+        opened.IfSucc(handle => _opened = handle);
+        return opened;
     }
 
     private Fin<nint> Created() {

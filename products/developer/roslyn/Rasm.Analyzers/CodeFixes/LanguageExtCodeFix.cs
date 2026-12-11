@@ -93,18 +93,16 @@ public sealed class LanguageExtCodeFix() : DocumentEditorCodeFix(
         Replaced(editor, located, (current, generator) => {
             InvocationExpressionSyntax call = (InvocationExpressionSyntax)current;
             ExpressionSyntax argument = call.ArgumentList.Arguments[0].Expression;
-            if (diagnostic.Properties.ContainsKey(nameof(IParameterReferenceOperation)))
-                return current.CopyAnnotationsTo(Extracted(call, ((MemberAccessExpressionSyntax)call.Expression).Expression)).WithAdditionalAnnotations(Formatter.Annotation);
-            if (!diagnostic.Properties.TryGetValue(nameof(IMethodSymbol), out string? name) || name is null)
-                return current.CopyAnnotationsTo(call.ReplaceNode(argument, Kept(argument, Lifted(call)))).WithAdditionalAnnotations(Formatter.Annotation);
-            InvocationExpressionSyntax step = (InvocationExpressionSyntax)((LambdaExpressionSyntax)argument).ExpressionBody!;
-            InvocationExpressionSyntax mapped = call.ReplaceNode(step, Kept(step, Lifted(step)));
-            MemberAccessExpressionSyntax access = (MemberAccessExpressionSyntax)mapped.Expression;
-            SimpleNameSyntax member = diagnostic.Properties.TryGetValue(nameof(ITypeSymbol), out string? type) && type is not null
-                ? SyntaxFactory.GenericName(SyntaxFactory.Identifier(default, name, default), SyntaxFactory.TypeArgumentList(
-                    Punctuation(SyntaxKind.LessThanToken), SyntaxFactory.SingletonSeparatedList(SyntaxFactory.ParseTypeName(type)), Punctuation(SyntaxKind.GreaterThanToken))).WithAdditionalAnnotations(Simplifier.Annotation)
-                : Identifier(generator, name);
-            return current.CopyAnnotationsTo(mapped.WithExpression(access.WithName(member.WithTriviaFrom(access.Name)))).WithAdditionalAnnotations(Formatter.Annotation);
+            return current.CopyAnnotationsTo(diagnostic.Properties.TryGetValue(nameof(IMethodSymbol), out string? name) switch {
+                _ when diagnostic.Properties.ContainsKey(nameof(IParameterReferenceOperation)) => Extracted(call, ((MemberAccessExpressionSyntax)call.Expression).Expression),
+                true when name is not null && (InvocationExpressionSyntax)((LambdaExpressionSyntax)argument).ExpressionBody! is var step
+                    && call.ReplaceNode(step, Kept(step, Lifted(step))) is var mapped && (MemberAccessExpressionSyntax)mapped.Expression is var access =>
+                    mapped.WithExpression(access.WithName(diagnostic.Properties.TryGetValue(nameof(ITypeSymbol), out string? type) && type is not null
+                        ? SyntaxFactory.GenericName(SyntaxFactory.Identifier(default, name, default), SyntaxFactory.TypeArgumentList(
+                            Punctuation(SyntaxKind.LessThanToken), SyntaxFactory.SingletonSeparatedList(SyntaxFactory.ParseTypeName(type)), Punctuation(SyntaxKind.GreaterThanToken))).WithAdditionalAnnotations(Simplifier.Annotation).WithTriviaFrom(access.Name)
+                        : Identifier(generator, name).WithTriviaFrom(access.Name))),
+                _ => call.ReplaceNode(argument, Kept(argument, Lifted(call))),
+            }).WithAdditionalAnnotations(Formatter.Annotation);
         });
     }
 

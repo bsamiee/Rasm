@@ -196,11 +196,9 @@ public sealed class SentinelAnalyzer() : RasmAnalyzer(s_rule, s_ended) {
             if (analysis.Operation.Type is INamedTypeSymbol made && Data(made)) records.Add(analysis.Operation);
         }, OperationKind.ObjectCreation, OperationKind.With);
         bool Yielded(IOperation value) => Empty(value) || (Lambda(value) is { } function && Sole(function.Body) is { } returned && Empty(returned));
-        static bool Spliced(IOperation value) {
-            IOperation? parent = value.Parent;
-            while (parent is IConversionOperation or IConditionalOperation or IParenthesizedOperation) parent = parent.Parent;
-            return parent is IInterpolationOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String };
-        }
+        static bool Spliced(IOperation value) =>
+            Chain(value.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IConversionOperation or IConditionalOperation or IParenthesizedOperation))
+                is IInterpolationOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String };
         static bool Converted(IOperation value, IOperation? receiver) =>
             value.Parent is IReturnOperation { Parent: IBlockOperation { Operations.Length: 1, Parent: IMethodBodyOperation } }
             && receiver is not null && Stripped(receiver) is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { Parameters.Length: 1 } };

@@ -82,39 +82,34 @@ public sealed class CatchAllArmAnalyzer() : RasmAnalyzer(s_closed, s_covered, s_
         static ImmutableArray<IFieldSymbol> Unnamed(INamedTypeSymbol subject, IReadOnlyCollection<object?> named) =>
             [.. subject.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue && !named.Contains(member.ConstantValue))];
         static string Listed(INamedTypeSymbol subject, ImmutableArray<IFieldSymbol> unnamed) => string.Join(", ", unnamed.Select(member => $"`{subject.Name}.{member.Name}`"));
-        IEnumerable<Diagnostic> Enumerated(IOperation operation, ImmutableArray<(IOperation Arm, IOperation? Test, IOperation? Guard)> arms, CancellationToken token) {
-            if (operation is not ISwitchExpressionOperation { Value.Type: var type } || Exhaustible(type) is not { } subject) return [];
-            ImmutableHashSet<object?> named = [.. arms.Where(static arm => arm.Guard is null).Select(static arm => arm.Test).OfType<IOperation>().SelectMany(test => Constants(test, token))];
-            ImmutableArray<IFieldSymbol> unnamed = Unnamed(subject, named);
-            DiagnosticDescriptor rule = unnamed.IsEmpty ? s_covered : s_fallback;
-            return named.IsEmpty ? [] : arms.Where(arm => CatchesAll(arm, token) || (arm is { Guard: null, Test: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded, token).Any()))
-                .Select(arm => Diagnostic.Create(rule, arm.Arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)));
-        }
+        IEnumerable<Diagnostic> Enumerated(IOperation operation, ImmutableArray<(IOperation Arm, IOperation? Test, IOperation? Guard)> arms, CancellationToken token) =>
+            operation is ISwitchExpressionOperation { Value.Type: var type } && Exhaustible(type) is { } subject
+            && arms.Where(static arm => arm.Guard is null).Select(static arm => arm.Test).OfType<IOperation>().SelectMany(test => Constants(test, token)).ToImmutableHashSet() is { IsEmpty: false } named
+            && Unnamed(subject, named) is var unnamed && (unnamed.IsEmpty ? s_covered : s_fallback) is var rule
+                ? arms.Where(arm => CatchesAll(arm, token) || (arm is { Guard: null, Test: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded, token).Any()))
+                    .Select(arm => Diagnostic.Create(rule, arm.Arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)))
+                : [];
         IEnumerable<Diagnostic> Chained(IConditionalOperation top, CancellationToken token) {
-            if (Tested(top.Condition) is not ( { } opened, _) || Exhaustible(opened.Type) is not { } subject) return [];
-            if ((top.Parent is IConditionalOperation outer && outer.WhenFalse == top && Tested(outer.Condition, opened) is not null)
-                || (Sibling(top, -1) is IConditionalOperation { WhenFalse: null } previous && Exits(previous.WhenTrue) && Tested(previous.Condition, opened) is not null)) return [];
-            HashSet<object?> named = [];
-            int tests = 0;
-            IOperation? fallback = top;
-            for (; fallback is IConditionalOperation link && Tested(link.Condition, opened) is (_, var more); fallback = link.WhenFalse ?? (Exits(link.WhenTrue) ? Sibling(link, 1) : null)) {
-                token.ThrowIfCancellationRequested();
-                named.UnionWith(more);
-                tests++;
-            }
-            ImmutableArray<IFieldSymbol> unnamed = Unnamed(subject, named);
-            return fallback is null || unnamed.IsEmpty || tests < 2 ? []
-                : [Diagnostic.Create(s_fallback, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))];
+            IOperation? Next(IConditionalOperation link) => link.WhenFalse ?? (Exits(link.WhenTrue) ? Sibling(link, 1) : null);
+            return Tested(top.Condition) is ( { } opened, _) && Exhaustible(opened.Type) is { } subject
+                && !(top.Parent is IConditionalOperation outer && outer.WhenFalse == top && Tested(outer.Condition, opened) is not null)
+                && !(Sibling(top, -1) is IConditionalOperation { WhenFalse: null } previous && Exits(previous.WhenTrue) && Tested(previous.Condition, opened) is not null)
+                && Chain(top, link => {
+                    token.ThrowIfCancellationRequested();
+                    return Next(link) is IConditionalOperation next && Tested(next.Condition, opened) is not null ? next : null;
+                }).ToImmutableArray() is { Length: >= 2 } links && Next(links.Last()) is { } fallback
+                && Unnamed(subject, [.. links.SelectMany(link => Tested(link.Condition, opened) is (_, var more) ? more : [])]) is { IsEmpty: false } unnamed
+                    ? [Diagnostic.Create(s_fallback, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))]
+                    : [];
         }
         Report<IConditionalOperation>(start, [OperationKind.Conditional], (conditional, analysis) => Chained(conditional, analysis.CancellationToken));
-        Report<IOperation>(start, [OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
-            if (Dispatch(operation) is not ( { } subject, var arms)) return [];
-            IEnumerable<Diagnostic> enumerated = Enumerated(operation, arms, analysis.CancellationToken);
-            return Union(subject, analysis.CancellationToken) is ( { } owner, var names)
-                && arms.Any(arm => !CatchesAll(arm, analysis.CancellationToken) && ((arm.Test is { } test && test.DescendantsAndSelf().Any(names)) || (arm.Guard is { } guard && guard.DescendantsAndSelf().Any(names))))
-                ? enumerated.Concat(arms.Where(arm => CatchesAll(arm, analysis.CancellationToken)).Select(arm => Diagnostic.Create(s_closed, arm.Arm.Syntax.GetLocation(), owner.Name)))
-                : enumerated;
-        });
+        Report<IOperation>(start, [OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) =>
+            Dispatch(operation) is ( { } subject, var arms)
+                ? Enumerated(operation, arms, analysis.CancellationToken).Concat(Union(subject, analysis.CancellationToken) is ( { } owner, var names)
+                    && arms.Any(arm => !CatchesAll(arm, analysis.CancellationToken) && ((arm.Test is { } test && test.DescendantsAndSelf().Any(names)) || (arm.Guard is { } guard && guard.DescendantsAndSelf().Any(names))))
+                        ? arms.Where(arm => CatchesAll(arm, analysis.CancellationToken)).Select(arm => Diagnostic.Create(s_closed, arm.Arm.Syntax.GetLocation(), owner.Name))
+                        : [])
+                : []);
     }
 
     // --- [BRANCHES]

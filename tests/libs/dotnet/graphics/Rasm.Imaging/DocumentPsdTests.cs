@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Drawing;
 using System.IO.Compression;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using BitMiracle.LibTiff.Classic;
 using Rasm.Imaging.Color;
@@ -109,10 +110,7 @@ public sealed class DocumentPsdTests : IDisposable {
     public void Dispose() => _folder.Delete(recursive: true);
 
     private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color) =>
-        new(Point.Empty, extent, extent, block => {
-            for (int i = 0; i < block.Length; i += 4)
-                (block[i], block[i + 1], block[i + 2], block[i + 3]) = (color.X, color.Y, color.Z, color.W);
-        });
+        new(Point.Empty, extent, extent, block => MemoryMarshal.Cast<float, Vector4>(block).Fill(color));
 
     private static byte[] ReadTag37724(string path) {
         using Tiff tiff = Tiff.Open(path, "r");
@@ -127,13 +125,7 @@ public sealed class DocumentPsdTests : IDisposable {
 
     private static (string Name, short[] ChannelIds, uint[] ChannelLengths, uint SectionType) ParseLayerRecord(BinaryReader reader) {
         _ = reader.ReadBytes(16);
-        ushort channelCount = reader.ReadUInt16();
-        short[] ids = new short[channelCount];
-        uint[] lengths = new uint[channelCount];
-        for (int i = 0; i < channelCount; i++) {
-            ids[i] = reader.ReadInt16();
-            lengths[i] = reader.ReadUInt32();
-        }
+        (short Id, uint Length)[] channels = [.. Enumerable.Range(0, reader.ReadUInt16()).Select(_ => (reader.ReadInt16(), reader.ReadUInt32()))];
         Assert.Equal("MIB8", ReadFourCc(reader));
         _ = reader.ReadUInt32();
         _ = reader.ReadBytes(4);
@@ -147,20 +139,16 @@ public sealed class DocumentPsdTests : IDisposable {
         _ = reader.ReadBytes(pascalLength);
         _ = reader.ReadBytes((4 - ((1 + pascalLength) & 3)) & 3);
 
-        string name = "";
-        uint sectionType = 0u;
-        while (reader.BaseStream.Position < extraEnd) {
-            Assert.Equal("MIB8", ReadFourCc(reader));
-            string key = ReadFourCc(reader);
-            uint blockLength = reader.ReadUInt32();
-            byte[] data = reader.ReadBytes((int)blockLength);
-            if (key is "inul") {
-                uint chars = BinaryPrimitives.ReadUInt32LittleEndian(data);
-                name = Encoding.Unicode.GetString(data, 4, (int)chars * 2);
-            } else if (key is "tcsl")
-                sectionType = BinaryPrimitives.ReadUInt32LittleEndian(data);
-        }
-        return (name, ids, lengths, sectionType);
+        (string Signature, string Key, byte[] Data)[] blocks = [
+            .. Enumerable.InfiniteSequence(0, 1).TakeWhile(_ => reader.BaseStream.Position < extraEnd)
+                .Select(_ => (ReadFourCc(reader), ReadFourCc(reader), reader.ReadBytes((int)reader.ReadUInt32()))),
+        ];
+        Assert.All(blocks, static block => Assert.Equal("MIB8", block.Signature));
+        return (
+            blocks.Where(static block => block.Key is "inul").Select(static block => Encoding.Unicode.GetString(block.Data, 4, (int)BinaryPrimitives.ReadUInt32LittleEndian(block.Data) * 2)).Last(),
+            [.. channels.Select(static channel => channel.Id)],
+            [.. channels.Select(static channel => channel.Length)],
+            blocks.Where(static block => block.Key is "tcsl").Select(static block => BinaryPrimitives.ReadUInt32LittleEndian(block.Data)).LastOrDefault());
     }
 
     private static byte[] DecompressZlib(ReadOnlySpan<byte> compressed) {
