@@ -1,4 +1,4 @@
-import AutomationServer
+internal import Automation
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -10,7 +10,7 @@ use rasm_drawing::{Element, Visibility};
 use rasm_pdf::{Group, PdfError, Refusal, Standards, author, groups, paths, set};
 use rstest::rstest;
 
-use crate::{Failure, base_options, rect_fill, simple_page, tolerance};
+use crate::{Failure, Missing, base_options, rect_fill, simple_page, tolerance};
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -57,8 +57,8 @@ fn updating_one_layer_preserves_other_group_and_refuses_unknown_id() -> Result<(
     )?;
     let doc = author(nev![page], &base_options()?)?;
     let found = groups(&doc)?;
-    let [(walls, _), (guides, _)] = found.as_slice() else {
-        return Err(Failure::Missing("Walls and Guides"));
+    let [(walls, _), (guides, _)] = &found else {
+        return Err(Failure::Missing(Missing::WallsAndGuides));
     };
     let updated = Group { name: Arc::from("Construction"), print: Visibility::Visible, view: Visibility::Hidden };
     let changed = set(&doc, "rasm-test", [(*walls, updated.clone())])?;
@@ -92,14 +92,14 @@ fn empty_layer_does_not_shift_content_associations(#[case] insertion: usize) -> 
     let found = groups(&pdf)?.into_iter().map(|(_, group)| group.name).collect::<BTreeSet<_>>();
     assert_eq!(found, ["Walls", "Doors", "Empty"].into_iter().map(Arc::<str>::from).collect::<BTreeSet<_>>());
     let extracted = paths(&pdf, [0], None, tolerance()?)?;
-    let page = extracted.first().ok_or(Failure::Missing("extracted page"))?;
+    let page = extracted.first().ok_or(Failure::Missing(Missing::ExtractedPage))?;
     let actual = page
         .layers
         .iter()
         .flat_map(|layer| {
             layer.elements.iter().filter_map(|element| match element {
                 Element::Fill { region, .. } => Some((layer.name.as_ref(), region.bounding_box())),
-                _ => None,
+                Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
             })
         })
         .collect::<Vec<_>>();

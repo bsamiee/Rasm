@@ -2,7 +2,7 @@ package import Darwin
 internal import Concurrency
 internal import Dispatch
 internal import Encoding
-internal import Errors
+package import Errors
 internal import Files
 internal import Foundation
 internal import Processes
@@ -19,9 +19,9 @@ package enum UnixSocketServer {
         allowedUID: uid_t = Darwin.geteuid(),
         maxConcurrentCalls: Int? = nil,
         maxLineBytes: Int = .max,
-        onDrop: @escaping @Sendable (RPCError) -> Void = { _ in },
+        onDrop: @escaping @Sendable (DomainError<RPCReason>) -> Void = { _ in },
         _ perform: @escaping @Sendable (Request) async throws -> RPCServer.Response,
-    ) async throws(RPCError) {
+    ) async throws(DomainError<RPCReason>) {
         let listener = try bindListener(at: socketPath)
         let queue = DispatchQueue(label: String(reflecting: Self.self))
         let acceptance = acceptStream(on: listener, allowedUID: allowedUID, queue: queue, subject: socketPath.string, onDrop: onDrop)
@@ -45,7 +45,7 @@ package enum UnixSocketServer {
             do {
                 try await acceptance.closed.wait()
             } catch {
-                onDrop(RPCError(subject: socketPath.string, cause: error))
+                onDrop(DomainError<RPCReason>(subject: socketPath.string, cause: error))
             }
         }
         _ = unsafe socketPath.withPlatformString { path in unsafe Darwin.unlink(path) }
@@ -69,12 +69,12 @@ package enum UnixSocketServer {
         }
     }
 
-    private static func bindListener(at socketPath: FilePath) throws(RPCError) -> FileDescriptor {
+    private static func bindListener(at socketPath: FilePath) throws(DomainError<RPCReason>) -> FileDescriptor {
         var address = sockaddr_un()
         let maxPathBytes = MemoryLayout.size(ofValue: address.sun_path)
         let pathBytes = Array(socketPath.string.utf8)
         guard pathBytes.count < maxPathBytes else {
-            throw RPCError(subject: socketPath.string, cause: Errno.fileNameTooLong)
+            throw DomainError<RPCReason>(subject: socketPath.string, cause: Errno.fileNameTooLong)
         }
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
@@ -84,19 +84,19 @@ package enum UnixSocketServer {
         let parent = socketPath.removingLastComponent()
         let directoryPath = parent.string.isEmpty ? FilePath(".") : parent
         guard let fileName = socketPath.lastComponent?.string, !fileName.isEmpty else {
-            throw RPCError(subject: socketPath.string, cause: Errno.invalidArgument)
+            throw DomainError<RPCReason>(subject: socketPath.string, cause: Errno.invalidArgument)
         }
         let directoryFD = unsafe directoryPath.withPlatformString { path in
             unsafe Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         }
         guard directoryFD >= 0 else {
-            throw RPCError(subject: socketPath.string, cause: Errno(rawValue: errno))
+            throw DomainError<RPCReason>(subject: socketPath.string, cause: Errno(rawValue: errno))
         }
         let directory = OwnedFileDescriptor(FileDescriptor(rawValue: directoryFD))
         try removeStaleSocketIfPresent(named: fileName, in: directory.descriptor.rawValue, address: address, subject: socketPath.string)
         let socketFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard socketFD >= 0 else {
-            throw RPCError(subject: socketPath.string, cause: Errno(rawValue: errno))
+            throw DomainError<RPCReason>(subject: socketPath.string, cause: Errno(rawValue: errno))
         }
         let socket = OwnedFileDescriptor(FileDescriptor(rawValue: socketFD))
         let currentFlags = Darwin.fcntl(socket.descriptor.rawValue, F_GETFL, 0)
@@ -105,10 +105,10 @@ package enum UnixSocketServer {
             Darwin.fcntl(socket.descriptor.rawValue, F_SETFL, currentFlags | O_NONBLOCK) == 0,
             Darwin.fcntl(socket.descriptor.rawValue, F_SETFD, FD_CLOEXEC) == 0
         else {
-            throw RPCError(subject: socketPath.string, cause: Errno(rawValue: errno))
+            throw DomainError<RPCReason>(subject: socketPath.string, cause: Errno(rawValue: errno))
         }
         guard unsafe withSocketAddress(address, { sockAddr, length in unsafe Darwin.bind(socket.descriptor.rawValue, sockAddr, length) }) == 0 else {
-            throw RPCError(subject: socketPath.string, cause: Errno(rawValue: errno))
+            throw DomainError<RPCReason>(subject: socketPath.string, cause: Errno(rawValue: errno))
         }
         let chmodResult = fileName.withCString { name in
             unsafe Darwin.fchmodat(directory.descriptor.rawValue, name, 0o600, AT_SYMLINK_NOFOLLOW)
@@ -116,7 +116,7 @@ package enum UnixSocketServer {
         guard chmodResult == 0, Darwin.listen(socket.descriptor.rawValue, SOMAXCONN) == 0 else {
             let error = Errno(rawValue: errno)
             _ = fileName.withCString { name in unsafe Darwin.unlinkat(directory.descriptor.rawValue, name, 0) }
-            throw RPCError(subject: socketPath.string, cause: error)
+            throw DomainError<RPCReason>(subject: socketPath.string, cause: error)
         }
         return socket.intoRaw()
     }
@@ -126,21 +126,21 @@ package enum UnixSocketServer {
         in dirFD: Int32,
         address: sockaddr_un,
         subject: String,
-    ) throws(RPCError) {
+    ) throws(DomainError<RPCReason>) {
         var existing = stat()
         let statResult = fileName.withCString { name in
             unsafe Darwin.fstatat(dirFD, name, &existing, AT_SYMLINK_NOFOLLOW)
         }
         guard statResult == 0 else {
-            guard errno == ENOENT else { throw RPCError(subject: subject, cause: Errno(rawValue: errno)) }
+            guard errno == ENOENT else { throw DomainError<RPCReason>(subject: subject, cause: Errno(rawValue: errno)) }
             return
         }
         guard (existing.st_mode & S_IFMT) == S_IFSOCK else {
-            throw RPCError(subject: subject, cause: Errno.notSocket)
+            throw DomainError<RPCReason>(subject: subject, cause: Errno.notSocket)
         }
         let probeFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard probeFD >= 0 else {
-            throw RPCError(subject: subject, cause: Errno(rawValue: errno))
+            throw DomainError<RPCReason>(subject: subject, cause: Errno(rawValue: errno))
         }
         let probe = OwnedFileDescriptor(FileDescriptor(rawValue: probeFD))
         _ = Darwin.fcntl(probe.descriptor.rawValue, F_SETFD, FD_CLOEXEC)
@@ -149,14 +149,14 @@ package enum UnixSocketServer {
         }
         switch (connectResult, errno) {
             case (0, _):
-                throw RPCError(subject: subject, cause: Errno.addressInUse)
+                throw DomainError<RPCReason>(subject: subject, cause: Errno.addressInUse)
             case (_, ECONNREFUSED):
                 let unlinked = fileName.withCString { name in unsafe Darwin.unlinkat(dirFD, name, 0) }
                 guard unlinked == 0 || errno == ENOENT else {
-                    throw RPCError(subject: subject, cause: Errno(rawValue: errno))
+                    throw DomainError<RPCReason>(subject: subject, cause: Errno(rawValue: errno))
                 }
             case (_, let code):
-                throw RPCError(subject: subject, cause: Errno(rawValue: code))
+                throw DomainError<RPCReason>(subject: subject, cause: Errno(rawValue: code))
         }
     }
 
@@ -165,7 +165,7 @@ package enum UnixSocketServer {
         allowedUID: uid_t,
         queue: DispatchQueue,
         subject: String,
-        onDrop: @escaping @Sendable (RPCError) -> Void,
+        onDrop: @escaping @Sendable (DomainError<RPCReason>) -> Void,
     ) -> (clients: AsyncStream<AcceptedClient>, stop: @Sendable () -> Void, closed: Deferred<Void>) {
         let closed = Deferred<Void>()
         let source = DispatchSource.makeReadSource(fileDescriptor: listener.rawValue, queue: queue)
@@ -182,7 +182,7 @@ package enum UnixSocketServer {
                         case .interrupted: continue
                         case .wouldBlock: return
                         case let code:
-                            onDrop(RPCError(subject: subject, cause: code))
+                            onDrop(DomainError<RPCReason>(subject: subject, cause: code))
                             continuation.finish()
                             return
                     }
@@ -195,7 +195,7 @@ package enum UnixSocketServer {
                     guard try SocketPeer(of: client.descriptor).effectiveUID == allowedUID else { throw .permissionDenied }
                     continuation.yield(AcceptedClient(client))
                 } catch {
-                    onDrop(RPCError(subject: subject, cause: error))
+                    onDrop(DomainError<RPCReason>(subject: subject, cause: error))
                 }
             }
         }
@@ -216,7 +216,7 @@ package enum UnixSocketServer {
         maxLineBytes: Int,
         queue: DispatchQueue,
         subject: String,
-        onDrop: @escaping @Sendable (RPCError) -> Void,
+        onDrop: @escaping @Sendable (DomainError<RPCReason>) -> Void,
         _ perform: @escaping @Sendable (Request) async throws -> RPCServer.Response,
     ) async {
         guard let owned = accepted.owner.withLock({ held in held.take() }) else { return }
@@ -224,7 +224,7 @@ package enum UnixSocketServer {
         let channel = DispatchIO(type: .stream, fileDescriptor: client.rawValue, queue: queue) { error in
             _ = Darwin.close(client.rawValue)
             if error != 0, error != ECANCELED {
-                onDrop(RPCError(subject: subject, cause: Errno(rawValue: error)))
+                onDrop(DomainError<RPCReason>(subject: subject, cause: Errno(rawValue: error)))
             }
         }
         channel.setLimit(lowWater: 1)
@@ -240,7 +240,7 @@ package enum UnixSocketServer {
             }
         }
         defer { channel.close(flags: .stop) }
-        do throws(RPCError) {
+        do throws(DomainError<RPCReason>) {
             try await RPCServer.serve(
                 reading: JSONLines.chunks(chunks, maxBytes: maxLineBytes),
                 writing: { line in try await writeLine(line, to: channel, queue: queue) },

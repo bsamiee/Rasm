@@ -29,6 +29,18 @@ enum Conformal {
     Polar,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    DeterministicForecast,
+    Precipitation,
+    Site,
+    Temperature,
+    ThreeForecastHours,
+    TwoForecastHours,
+    WindBearing,
+    WindSpeed,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Grid {
@@ -57,8 +69,8 @@ enum Failure {
     Time(#[from] jiff::Error),
     #[error(transparent)]
     Integer(#[from] core::num::TryFromIntError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -115,26 +127,6 @@ fn projected(kind: Conformal, relative: bool) -> Grid {
     Grid { points: 4, template, payload }
 }
 
-fn mercator() -> Grid {
-    let payload = [
-        earth(),
-        2_u32.to_be_bytes().to_vec(),
-        2_u32.to_be_bytes().to_vec(),
-        signed(-10_000_000).to_vec(),
-        0_u32.to_be_bytes().to_vec(),
-        vec![0b0011_0000],
-        signed(0).to_vec(),
-        signed(10_000_000).to_vec(),
-        20_000_000_u32.to_be_bytes().to_vec(),
-        vec![0b0100_0000],
-        0_u32.to_be_bytes().to_vec(),
-        2_223_978_469_u32.to_be_bytes().to_vec(),
-        2_235_356_266_u32.to_be_bytes().to_vec(),
-    ]
-    .concat();
-    Grid { points: 4, template: 10, payload }
-}
-
 fn message(grid: &Grid, [category, number, level]: [u8; 3], forecast: Forecast, member: Option<u8>, reference: f32, increments: &[u8]) -> Result<Vec<u8>, Failure> {
     let section = |section_number: u8, payload: Vec<u8>| -> Result<Vec<u8>, Failure> { Ok([u32::try_from(payload.len() + 5)?.to_be_bytes().to_vec(), vec![section_number], payload].concat()) };
     let date = |hour: u8| [2024_u16.to_be_bytes().to_vec(), vec![1, 1, hour, 0, 0]].concat();
@@ -179,11 +171,11 @@ fn message(grid: &Grid, [category, number, level]: [u8; 3], forecast: Forecast, 
 
 fn sample(latitude: f64, longitude: f64, messages: Vec<Vec<u8>>) -> Result<Sampled, Failure> {
     let place = Place { position: Position::try_new(Angle::new::<degree>(latitude), Angle::new::<degree>(longitude))?, elevation: Elevation::try_new(Length::new::<meter>(0.0))?, zone: TimeZone::UTC };
-    read(&[place], [Cursor::new(messages.into_iter().flatten().collect::<Vec<_>>())])?.into_iter().next().ok_or(Failure::Missing("site"))
+    read(&[place], [Cursor::new(messages.into_iter().flatten().collect::<Vec<_>>())])?.into_iter().next().ok_or(Failure::Missing(Missing::Site))
 }
 
 fn sampled(latitude: f64, longitude: f64, messages: Vec<Vec<u8>>) -> Result<Hours, Failure> {
-    sample(latitude, longitude, messages)?.members.into_iter().find_map(|(member, hours)| member.is_none().then_some(hours)).ok_or(Failure::Missing("deterministic forecast"))
+    sample(latitude, longitude, messages)?.members.into_iter().find_map(|(member, hours)| member.is_none().then_some(hours)).ok_or(Failure::Missing(Missing::DeterministicForecast))
 }
 
 #[rstest]
@@ -193,9 +185,9 @@ fn geographic_cells_interpolate_across_the_closing_meridian(#[case] longitude: f
     let grid = geographic(Geographic::LatLon, None, false);
     let messages = [1, 2].into_iter().map(|lead| message(&grid, [0, 0, 2], Forecast::Instant(lead), None, 270.0, &[0, 9, 18, 6, 10, 19, 28, 16])).collect::<Result<_, _>>()?;
     let hours = sampled(0.0, longitude, messages)?;
-    let [first, later]: &[Hour; 2] = AsRef::<[Hour]>::as_ref(&hours).try_into().map_err(|_| Failure::Missing("two forecast hours"))?;
-    assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing("first temperature"))?.get::<kelvin>(), expected, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(later.dry_bulb.ok_or(Failure::Missing("second temperature"))?.get::<kelvin>(), expected, epsilon = 1.0e-10);
+    let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
+    assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing(Missing::Temperature))?.get::<kelvin>(), expected, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(later.dry_bulb.ok_or(Failure::Missing(Missing::Temperature))?.get::<kelvin>(), expected, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -217,11 +209,11 @@ fn rotated_grid_samples_in_native_coordinates_and_respects_vector_basis(#[case] 
         })
         .collect::<Result<_, _>>()?;
     let hours = sampled(0.0, 90.0, messages)?;
-    let [first, later]: &[Hour; 2] = AsRef::<[Hour]>::as_ref(&hours).try_into().map_err(|_| Failure::Missing("two forecast hours"))?;
-    assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing("rotated temperature"))?.get::<kelvin>(), 287.0, epsilon = 1.0e-10);
-    let bearing = later.wind_direction.ok_or(Failure::Missing("true wind bearing"))?.get::<degree>();
+    let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
+    assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing(Missing::Temperature))?.get::<kelvin>(), 287.0, epsilon = 1.0e-10);
+    let bearing = later.wind_direction.ok_or(Failure::Missing(Missing::WindBearing))?.get::<degree>();
     assert_abs_diff_eq!((bearing - expected_bearing + 180.0).rem_euclid(360.0) - 180.0, 0.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(later.wind_speed.ok_or(Failure::Missing("wind speed"))?.get::<meter_per_second>(), 5.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(later.wind_speed.ok_or(Failure::Missing(Missing::WindSpeed))?.get::<meter_per_second>(), 5.0, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -237,9 +229,9 @@ fn conformal_grids_rotate_winds_by_meridian_convergence(#[case] kind: Conformal,
         .flat_map(|lead| [message(&grid, [2, 2, 10], Forecast::Instant(lead), None, 3.0, &[]), message(&grid, [2, 3, 10], Forecast::Instant(lead), None, 4.0, &[])])
         .collect::<Result<_, _>>()?;
     let hours = sampled(60.0, 30.0, messages)?;
-    let [first, later]: &[Hour; 2] = AsRef::<[Hour]>::as_ref(&hours).try_into().map_err(|_| Failure::Missing("two forecast hours"))?;
-    assert_abs_diff_eq!(first.wind_speed.ok_or(Failure::Missing("wind speed"))?.get::<meter_per_second>(), 5.0, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(later.wind_direction.ok_or(Failure::Missing("true wind bearing"))?.get::<degree>(), expected, epsilon = 1.0e-6);
+    let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
+    assert_abs_diff_eq!(first.wind_speed.ok_or(Failure::Missing(Missing::WindSpeed))?.get::<meter_per_second>(), 5.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(later.wind_direction.ok_or(Failure::Missing(Missing::WindBearing))?.get::<degree>(), expected, epsilon = 1.0e-6);
     Ok(())
 }
 
@@ -250,9 +242,9 @@ fn instantaneous_precipitation_rate_integrates_over_each_forecast_hour(#[case] p
     let grid = geographic(Geographic::LatLon, None, false);
     let messages = [1, 2].into_iter().map(|lead| message(&grid, [1, parameter, 0], Forecast::Instant(lead), None, f32::from(lead) / 512.0, &[])).collect::<Result<_, _>>()?;
     let hours = sampled(0.0, 45.0, messages)?;
-    let [first, later]: &[Hour; 2] = AsRef::<[Hour]>::as_ref(&hours).try_into().map_err(|_| Failure::Missing("two forecast hours"))?;
-    assert_abs_diff_eq!(first.precipitation.ok_or(Failure::Missing("first hourly precipitation"))?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(later.precipitation.ok_or(Failure::Missing("second hourly precipitation"))?.get::<millimeter>(), 7200.0 / 512.0, epsilon = 1.0e-10);
+    let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
+    assert_abs_diff_eq!(first.precipitation.ok_or(Failure::Missing(Missing::Precipitation))?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(later.precipitation.ok_or(Failure::Missing(Missing::Precipitation))?.get::<millimeter>(), 7200.0 / 512.0, epsilon = 1.0e-10);
     assert_eq!(later.precipitation_period.map(|period| period.get::<second>()), Some(3600.0));
     Ok(())
 }
@@ -276,9 +268,9 @@ fn cumulative_average_rate_recovers_the_incremental_average() -> Result<(), Fail
         .map(|(end, rate)| message(&grid, [1, 52, 0], Forecast::Statistic { start: 0, end, process: 0 }, None, rate, &[]))
         .collect::<Result<_, _>>()?;
     let hours = sampled(0.0, 45.0, messages)?;
-    let [first, later]: &[Hour; 2] = AsRef::<[Hour]>::as_ref(&hours).try_into().map_err(|_| Failure::Missing("two forecast hours"))?;
-    assert_abs_diff_eq!(first.precipitation.ok_or(Failure::Missing("first hourly precipitation"))?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(later.precipitation.ok_or(Failure::Missing("second hourly precipitation"))?.get::<millimeter>(), 7200.0 / 512.0, epsilon = 1.0e-10);
+    let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
+    assert_abs_diff_eq!(first.precipitation.ok_or(Failure::Missing(Missing::Precipitation))?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(later.precipitation.ok_or(Failure::Missing(Missing::Precipitation))?.get::<millimeter>(), 7200.0 / 512.0, epsilon = 1.0e-10);
     Ok(())
 }
 
@@ -295,16 +287,35 @@ fn instantaneous_precipitation_amount_is_not_a_rate() -> Result<(), Failure> {
 #[test]
 fn mercator_interpolates_the_symmetric_projected_cell_between_other_grids() -> Result<(), Failure> {
     let regular = geographic(Geographic::LatLon, None, false);
-    let projected = mercator();
+    let projected = Grid {
+        points: 4,
+        template: 10,
+        payload: [
+            earth(),
+            2_u32.to_be_bytes().to_vec(),
+            2_u32.to_be_bytes().to_vec(),
+            signed(-10_000_000).to_vec(),
+            0_u32.to_be_bytes().to_vec(),
+            vec![0b0011_0000],
+            signed(0).to_vec(),
+            signed(10_000_000).to_vec(),
+            20_000_000_u32.to_be_bytes().to_vec(),
+            vec![0b0100_0000],
+            0_u32.to_be_bytes().to_vec(),
+            2_223_978_469_u32.to_be_bytes().to_vec(),
+            2_235_356_266_u32.to_be_bytes().to_vec(),
+        ]
+        .concat(),
+    };
     let messages = vec![
         message(&regular, [0, 0, 2], Forecast::Instant(1), None, 280.0, &[])?,
         message(&projected, [0, 0, 2], Forecast::Instant(2), None, 270.0, &[0, 10, 20, 30])?,
         message(&regular, [0, 0, 2], Forecast::Instant(3), None, 290.0, &[])?,
     ];
     let hours = sampled(0.0, 10.0, messages)?;
-    let [earlier, midpoint, later]: &[Hour; 3] = AsRef::<[Hour]>::as_ref(&hours).try_into().map_err(|_| Failure::Missing("three forecast hours"))?;
+    let [earlier, midpoint, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<3>().ok_or(Failure::Missing(Missing::ThreeForecastHours))?;
     assert_eq!(earlier.dry_bulb.map(|value| value.get::<kelvin>()), Some(280.0));
-    assert_abs_diff_eq!(midpoint.dry_bulb.ok_or(Failure::Missing("Mercator cell midpoint"))?.get::<kelvin>(), 285.0, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(midpoint.dry_bulb.ok_or(Failure::Missing(Missing::Temperature))?.get::<kelvin>(), 285.0, epsilon = 1.0e-10);
     assert_eq!(later.dry_bulb.map(|value| value.get::<kelvin>()), Some(290.0));
     Ok(())
 }

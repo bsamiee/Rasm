@@ -1,8 +1,7 @@
-import CoreGraphics
-import Encoding
-import Foundation
-import OrderedCollections
-import WindowServer
+internal import CoreGraphics
+internal import Encoding
+internal import Foundation
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,35 +22,6 @@ package struct InterfaceTree: Encodable, Sendable {
         let build: String?
         let containers: Set<String>
         let labels: Set<String>
-    }
-
-    struct Pointer: Encodable, Equatable, Sendable {
-        @TaggedEncodable
-        enum Cursor: Equatable, Sendable {
-            case system(name: String)
-            case custom(digest: String, hotSpot: CGPoint, size: CGSize)
-        }
-
-        let cursor: Cursor?
-        let draggingFrame: CGRect?
-
-        init?(cursor: Cursor? = nil, draggingFrame: CGRect? = nil) {
-            guard cursor != nil || draggingFrame != nil else { return nil }
-            self.cursor = cursor
-            self.draggingFrame = draggingFrame
-        }
-
-        init?(desktopCursor: DesktopCursor?, draggingFrame: CGRect? = nil) {
-            let mappedCursor: Cursor? = desktopCursor?.shape.map { shape in
-                switch shape {
-                    case .system(let name): .system(name: name)
-                    case .custom(let width, let height, let hotSpot, let hash):
-                        .custom(digest: hash, hotSpot: hotSpot, size: CGSize(width: width, height: height))
-                }
-            }
-            let resolvedDrag = desktopCursor?.draggingFrame ?? draggingFrame
-            self.init(cursor: mappedCursor, draggingFrame: resolvedDrag)
-        }
     }
 
     indirect enum Node: Encodable, Sendable {
@@ -87,13 +57,18 @@ package struct InterfaceTree: Encodable, Sendable {
         case sequence, elements, pointer
     }
 
+    private enum PointerKeys: CodingKey {
+        case cursor, draggingFrame
+    }
+
     // --- [PROPERTIES]
 
     let sequence: Int
     let containers: [Container]
     let located: [Int: Int]
     let drawn: [Int: (window: CGWindowID, frame: CGRect)]
-    let pointer: Pointer?
+    let cursor: DesktopCursor.Shape?
+    let draggingFrame: CGRect?
 
     // --- [INITIALIZATION]
 
@@ -102,13 +77,15 @@ package struct InterfaceTree: Encodable, Sendable {
         containers: [Container],
         located: [Int: Int],
         drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:],
-        pointer: Pointer? = nil,
+        cursor: DesktopCursor.Shape? = nil,
+        draggingFrame: CGRect? = nil,
     ) {
         self.sequence = sequence
         self.containers = containers
         self.located = located
         self.drawn = drawn
-        self.pointer = pointer
+        self.cursor = cursor
+        self.draggingFrame = draggingFrame
     }
 
     init(
@@ -116,10 +93,11 @@ package struct InterfaceTree: Encodable, Sendable {
         sequence: Int,
         under: [Int: Locator] = [:],
         locale: Locale = .autoupdatingCurrent,
-        pointer: Pointer? = nil,
+        cursor: DesktopCursor.Shape? = nil,
+        draggingFrame: CGRect? = nil,
         ref intern: (Locator) -> Int,
     ) {
-        let read: [Int: Element] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
+        let read: [Int: AccessibilityElement] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
         let (regions, held, roots, recognizedLabels) = InterfaceHierarchy.synthesizeDrawnElements(snapshot: snapshot, read: read)
         let withheld: (String) -> URL? = InterfaceHierarchy.buildRedactionMatcher(snapshot: snapshot, held: held)
         let hierarchy = InterfaceHierarchy.walk(
@@ -131,15 +109,13 @@ package struct InterfaceTree: Encodable, Sendable {
             withheld: withheld,
             intern: intern,
         )
-        let built = InterfaceHierarchy.buildControls(
+        let built = ControlBuilder(
             snapshot: snapshot,
             held: held,
             hierarchy: hierarchy,
             recognizedLabels: recognizedLabels,
             locale: locale,
-            withheld: withheld,
-            intern: intern,
-        )
+        ).build(withheld: withheld, intern: intern)
         let heads: Set<Int> = Set(regions.map(\.head.id))
         let assembled: [Container] = InterfaceHierarchy.buildContainers(
             snapshot: snapshot,
@@ -149,7 +125,7 @@ package struct InterfaceTree: Encodable, Sendable {
             heads: heads,
             controls: built,
         )
-        let shownElements: [Element] = regions.flatMap { region in region.hosted ? region.members : [region.head] + region.members }
+        let shownElements: [AccessibilityElement] = regions.flatMap { region in region.hosted ? region.members : [region.head] + region.members }
         let shown: Set<Int> = Set(shownElements.map(\.id))
         let locatedPairs: [(ref: Int, element: Int)] = hierarchy.scopes.map { scope in (ref: scope.ref, element: scope.element.id) } + built.located
         self.sequence = sequence
@@ -161,7 +137,8 @@ package struct InterfaceTree: Encodable, Sendable {
                 return (entry.ref, (window, frame))
             }
         ) { first, _ in first }
-        self.pointer = pointer
+        self.cursor = cursor
+        self.draggingFrame = draggingFrame
     }
 
     // --- [OPERATIONS]
@@ -204,6 +181,10 @@ package struct InterfaceTree: Encodable, Sendable {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(sequence, forKey: .sequence)
         try fields.encode(roots.map(container), forKey: .elements)
-        try fields.encodeIfPresent(pointer, forKey: .pointer)
+        if cursor != nil || draggingFrame != nil {
+            var pointer = fields.nestedContainer(keyedBy: PointerKeys.self, forKey: .pointer)
+            try pointer.encodeIfPresent(draggingFrame, forKey: .draggingFrame)
+            try pointer.encodeIfPresent(cursor, forKey: .cursor)
+        }
     }
 }

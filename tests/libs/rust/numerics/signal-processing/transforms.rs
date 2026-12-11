@@ -31,7 +31,7 @@ fn transforms_match_direct_dft_and_dct(#[case] length: usize) -> Result<(), Spec
     let input = Array1::from_shape_fn(length, |index| convert::<usize, f64>(index).sin() + 0.4);
     let complex = input.mapv(Complex::from);
     let data = complex.to_vec();
-    let expected = (0..length).map(|bin| dft(&data, convert::<usize, f64>(bin) / size)).collect::<Vec<_>>();
+    let expected = Vec::from_fn(length, |bin| dft(&data, convert::<usize, f64>(bin) / size));
     let full = fourier(&complex, [Axis(0)], Forward)?;
     complex_close(full.iter().copied(), expected.iter().copied(), 1.0e-11);
     complex_close(fourier(&full, [Axis(0)], Inverse)?, complex, 1.0e-11);

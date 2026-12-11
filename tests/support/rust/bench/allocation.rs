@@ -3,8 +3,9 @@ use core::ptr;
 use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use core::sync::atomic::{AtomicBool, AtomicUsize};
 use std::alloc::System;
+use std::thread::AccessError;
 
-use crate::BenchError;
+use crate::{AllocationDrift, BenchError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,10 +14,9 @@ pub type NeverGrowInPlaceAlloc<A = System> = CountingAlloc<A, true>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SHARD_COUNT: usize = 64;
-static NEXT_SHARD: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
-    static SHARD: usize = NEXT_SHARD.fetch_add(1, Relaxed) % SHARD_COUNT;
+    static SHARD: u8 = const { 0 };
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -40,7 +40,7 @@ impl AllocationStats {
         })
     }
 
-    pub fn require_no_retained(&self) -> Result<(), BenchError> { (self.live_bytes == 0).then_some(()).ok_or(BenchError::RetainedAllocation { bytes: self.live_bytes }) }
+    pub fn require_no_retained(&self) -> Result<(), BenchError> { (self.live_bytes == 0).then_some(()).ok_or(BenchError::AllocationDrift { kind: AllocationDrift::Retained, bytes: self.live_bytes }) }
 }
 
 #[derive(Debug)]
@@ -79,14 +79,17 @@ impl<A, const MOVING: bool> CountingAlloc<A, MOVING> {
         self.peak.store(before.live_bytes, Relaxed);
         let result = operation();
         let after = self.snapshot();
-        let live_bytes = after.live_bytes.checked_sub(before.live_bytes).ok_or_else(|| BenchError::AllocationBaselineChanged { bytes: before.live_bytes.abs_diff(after.live_bytes) })?;
+        let live_bytes = after
+            .live_bytes
+            .checked_sub(before.live_bytes)
+            .ok_or_else(|| BenchError::AllocationDrift { kind: AllocationDrift::BaselineReleased, bytes: before.live_bytes.abs_diff(after.live_bytes) })?;
         Ok((
             result,
             AllocationStats {
-                allocs: after.allocs.wrapping_sub(before.allocs),
-                deallocs: after.deallocs.wrapping_sub(before.deallocs),
-                reallocs: after.reallocs.wrapping_sub(before.reallocs),
-                bytes_allocated: after.bytes_allocated.wrapping_sub(before.bytes_allocated),
+                allocs: after.allocs.saturating_sub(before.allocs),
+                deallocs: after.deallocs.saturating_sub(before.deallocs),
+                reallocs: after.reallocs.saturating_sub(before.reallocs),
+                bytes_allocated: after.bytes_allocated.saturating_sub(before.bytes_allocated),
                 peak_live_bytes: after.peak_live_bytes.saturating_sub(before.live_bytes),
                 live_bytes,
             },
@@ -95,14 +98,19 @@ impl<A, const MOVING: bool> CountingAlloc<A, MOVING> {
 
     // --- [ACCOUNTING]
 
-    fn shard(&self) -> &Shard { &self.shards[SHARD.try_with(|&index| index).unwrap_or(0)] }
+    fn shard(&self) -> &Shard {
+        match SHARD.try_with(|slot| (ptr::from_ref(slot).addr() >> 6) % SHARD_COUNT) {
+            Ok(index) => &self.shards[index],
+            Err(AccessError { .. }) => &self.shards[0],
+        }
+    }
 
     fn snapshot(&self) -> AllocationStats {
         self.shards.iter().fold(AllocationStats { peak_live_bytes: self.peak.load(Relaxed), live_bytes: self.live.load(Relaxed), ..AllocationStats::default() }, |held, shard| AllocationStats {
-            allocs: held.allocs.wrapping_add(shard.allocs.load(Relaxed)),
-            deallocs: held.deallocs.wrapping_add(shard.deallocs.load(Relaxed)),
-            reallocs: held.reallocs.wrapping_add(shard.reallocs.load(Relaxed)),
-            bytes_allocated: held.bytes_allocated.wrapping_add(shard.bytes.load(Relaxed)),
+            allocs: held.allocs.saturating_add(shard.allocs.load(Relaxed)),
+            deallocs: held.deallocs.saturating_add(shard.deallocs.load(Relaxed)),
+            reallocs: held.reallocs.saturating_add(shard.reallocs.load(Relaxed)),
+            bytes_allocated: held.bytes_allocated.saturating_add(shard.bytes.load(Relaxed)),
             ..held
         })
     }
@@ -163,9 +171,7 @@ where A: GlobalAlloc
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if MOVING {
-            let Ok(new_layout) = Layout::from_size_align(new_size, layout.align()) else {
-                return ptr::null_mut();
-            };
+            let new_layout = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
             let next = unsafe { self.alloc(new_layout) };
             if !next.is_null() {
                 let copied = layout.size().min(new_size);

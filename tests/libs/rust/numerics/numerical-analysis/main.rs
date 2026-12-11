@@ -5,6 +5,17 @@ use rasm_numerical_analysis::{AnalysisError, ExponentError};
 use rasm_stats::BoundsError;
 use typed_floats::InvalidNumber;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    NearestAtSite,
+    InteriorNaturalNeighbor,
+    InteriorGradientInterp,
+    InteriorBarycentric,
+    InteriorGradient,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -19,8 +30,8 @@ enum Failure {
     Exponent(#[from] ExponentError),
     #[error(transparent)]
     Float(#[from] InvalidNumber),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<AnalysisError>> for Failure {

@@ -24,7 +24,7 @@ def evaluate_film() -> Callable[[], npt.NDArray[np.float32]]:
     """Bake and warm the LUT outside the memory-tracked test body."""
     memory_footprint()
     config = PyOpenColorIO.Config.CreateRaw()
-    film = Film(lattice=Lattice(size=33, spacing=Logarithmic()))
+    film = Film(lattice=Lattice(spacing=Logarithmic()))
     transform = settled(film.transform())
     plate = synthetic_hdr_grid(1080, 1920, channels=3, seed=42)
 

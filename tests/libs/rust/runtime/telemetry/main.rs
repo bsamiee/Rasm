@@ -7,6 +7,47 @@ use opentelemetry_sdk::error::OTelSdkError;
 use serde_json::Value;
 use tempfile::TempDir;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    Utf8FixtureDirectory,
+    Timestamp,
+    LogTracer,
+    ForwardedAttributes,
+    ErrorLog,
+    SourceChain,
+    LoggerProvider,
+    SuccessfulProviderShutdown,
+    TimedOutProviders,
+    PerSignalProviderTimeout,
+    DurationHistogram,
+    F64DurationHistogram,
+    PositiveSize,
+    PositiveCount,
+    PositiveAge,
+    RssMetric,
+    RssSum,
+    SelfRss,
+    ThreadMetric,
+    ThreadCountSum,
+    DiskIoMetric,
+    DiskIoCounter,
+    CpuTimeMetric,
+    CpuTimeCounter,
+    ProcessUptime,
+    UptimeGauge,
+    LevelArgument,
+    OtlpRequests,
+    OtlpTraceRequest,
+    OtlpLogRequest,
+    ResourceLogs,
+    PossibleCompletionValues,
+    FatalPanicRecord,
+    PanicStacktrace,
+    PanicSourceFile,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -16,6 +57,8 @@ enum Failure {
     #[error(transparent)]
     Sdk(#[from] OTelSdkError),
     #[error(transparent)]
+    Hex(#[from] core::num::ParseIntError),
+    #[error(transparent)]
     Json(#[from] serde_path_to_error::Error<serde_json::Error>),
     #[error(transparent)]
     Trailing(#[from] serde_json::Error),
@@ -23,8 +66,8 @@ enum Failure {
     Clap(#[from] clap::Error),
     #[error(transparent)]
     Sysinfo(#[from] sysinfo::Error),
-    #[error("missing {0}")]
-    Missing(&'static str),
+    #[error("missing {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -38,7 +81,7 @@ fn json(bytes: &[u8]) -> Result<Value, Failure> {
 
 fn directory() -> io::Result<TempDir> { tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")) }
 
-fn utf8(folder: &TempDir) -> Result<&Utf8Path, Failure> { Utf8Path::from_path(folder.path()).ok_or(Failure::Missing("UTF-8 fixture directory")) }
+fn utf8(folder: &TempDir) -> Result<&Utf8Path, Failure> { Utf8Path::from_path(folder.path()).ok_or(Failure::Missing(Missing::Utf8FixtureDirectory)) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

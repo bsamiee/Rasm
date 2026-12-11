@@ -1,4 +1,5 @@
 internal import Foundation
+internal import OrderedCollections
 internal import SwiftUI
 internal import Testing
 
@@ -126,7 +127,7 @@ func escapeArmingPublishesOnlyTransitionsAcrossTopEntryChangesAndDismissal() {
         requiresTwoStageEscape: true,
     )
     var state = OverlayReducerState()
-    let events: [(OverlayEvent, [OverlayEffect])] = [
+    let initialEvents: [(OverlayEvent, [OverlayEffect])] = [
         (.attach(mountID: mountID, isActive: true, clickThrough: false, now: now), []),
         (.submit(first, now: now), []),
         (.install(id: firstID, mountID: mountID, now: now), []),
@@ -141,6 +142,8 @@ func escapeArmingPublishesOnlyTransitionsAcrossTopEntryChangesAndDismissal() {
         (.didPresent(id: peerID, mountID: mountID, now: now), []),
         (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: peerID, isArmed: true)]),
         (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: peerID, isArmed: false)]),
+    ]
+    let lifecycleEvents: [(OverlayEvent, [OverlayEffect])] = [
         (.didRemove(id: peerID, mountID: mountID, now: now), []),
         (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: true)]),
         (.escapePressed(mountID: mountID, now: now), []),
@@ -155,11 +158,12 @@ func escapeArmingPublishesOnlyTransitionsAcrossTopEntryChangesAndDismissal() {
         (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: true)]),
         (.invalidate(now: now), [.publishEscapeArmed(id: firstID, isArmed: false)]),
     ]
-    for (event, expected) in events {
+    for (event, expected) in initialEvents + lifecycleEvents {
         let publications = OverlayReducer.reduce(&state, event: event).filter { effect in
             if case .publishEscapeArmed = effect { true } else { false }
         }
-        #expect(publications == expected, "\(event)")
+        let matches = publications == expected
+        #expect(matches, "\(event)")
     }
 }
 

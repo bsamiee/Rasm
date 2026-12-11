@@ -1,8 +1,8 @@
+public import Errors
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
 public import Foundation
 internal import PrivateSPI.SkyLightSpaces
-public import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,112 +10,153 @@ public enum NativeSpaceTarget: Equatable, Hashable, Sendable {
     case space(Int)
     case previous
     case next
-    case spaceID(SpaceID)
+    case spaceID(UInt64)
+
+    public var symbolicHotKeyID: UInt32? {
+        switch self {
+            case .previous: 79
+            case .next: 81
+            case .space(let index) where (1...16).contains(index): UInt32(117 + index)
+            case .space, .spaceID: nil
+        }
+    }
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct SpaceSwitchPolicy: Equatable, Sendable {
+    public let settleDuration: Duration
+
+    public init(settleDuration: Duration = .milliseconds(250)) {
+        self.settleDuration = settleDuration
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package struct SpaceSwitchClient: Sendable {
     package var managedDisplays: @Sendable () -> [ManagedDisplayRecord]
-    package var setCurrentSpace: @Sendable (Int32, String, SpaceID) -> Bool
-    package var setSpacesVisible: @Sendable (Int32, [SpaceID], Bool) -> Bool
+    package var setCurrentSpace: @Sendable (Int32, String, UInt64) -> Bool
+    package var setSpacesVisible: @Sendable (Int32, [UInt64], Bool) -> Bool
 
     package init(
         managedDisplays: @escaping @Sendable () -> [ManagedDisplayRecord] = { [] },
-        setCurrentSpace: @escaping @Sendable (Int32, String, SpaceID) -> Bool = { _, _, _ in false },
-        setSpacesVisible: @escaping @Sendable (Int32, [SpaceID], Bool) -> Bool = { _, _, _ in false },
+        setCurrentSpace: @escaping @Sendable (Int32, String, UInt64) -> Bool = { _, _, _ in false },
+        setSpacesVisible: @escaping @Sendable (Int32, [UInt64], Bool) -> Bool = { _, _, _ in false },
     ) {
         self.managedDisplays = managedDisplays
         self.setCurrentSpace = setCurrentSpace
         self.setSpacesVisible = setSpacesVisible
     }
-
-    package static func live(catalog: WindowCatalog) -> Self {
-        Self(
-            managedDisplays: { catalog.managedDisplays() },
-            setCurrentSpace: { connectionID, displayUUID, spaceID in
-                rasm_sls_managed_display_space_set(connectionID, displayUUID as CFString, spaceID)
-            },
-            setSpacesVisible: { connectionID, spaceIDs, visible in
-                guard !spaceIDs.isEmpty else { return true }
-                return rasm_sls_spaces_visibility_set(connectionID, spaceIDs.span, visible)
-            },
-        )
-    }
 }
 
 public final class SpaceSwitcher: Sendable {
-    // --- [PROPERTIES]
+    // --- [STATE]
 
     private let connection: ServerConnection
-    private let client: SpaceSwitchClient
+    private let catalog: WindowCatalog
+    private let client: SpaceSwitchClient?
+    private let policy: SpaceSwitchPolicy
+    private let clock: any Clock<Duration>
 
     // --- [INITIALIZATION]
 
-    public convenience init(connection: ServerConnection, catalog: WindowCatalog? = nil) {
-        let resolvedCatalog = catalog ?? WindowCatalog(connection: connection)
-        self.init(connection: connection, client: .live(catalog: resolvedCatalog))
+    public init(
+        connection: ServerConnection,
+        catalog: WindowCatalog? = nil,
+        policy: SpaceSwitchPolicy = .init(),
+        clock: any Clock<Duration> = ContinuousClock(),
+    ) {
+        self.connection = connection
+        self.catalog = catalog ?? WindowCatalog(connection: connection)
+        self.client = nil
+        self.policy = policy
+        self.clock = clock
     }
 
-    package init(connection: ServerConnection, client: SpaceSwitchClient) {
+    package init(
+        connection: ServerConnection,
+        client: SpaceSwitchClient,
+        policy: SpaceSwitchPolicy = .init(),
+        clock: any Clock<Duration> = ContinuousClock(),
+    ) {
         self.connection = connection
+        self.catalog = WindowCatalog(connection: connection)
         self.client = client
+        self.policy = policy
+        self.clock = clock
     }
 
     // --- [OPERATIONS]
 
     public func switchToNativeSpace(
         _ target: NativeSpaceTarget,
-        on displayUUID: DisplayUUID? = nil,
-    ) throws(WindowServerError) {
-        let displays = client.managedDisplays()
+        on displayUUID: UUID? = nil,
+    ) async throws(DomainError<WindowServerReason>) {
+        guard !Task.isCancelled else {
+            throw DomainError<WindowServerReason>(subject: "native space \(target)", reason: .cancelled)
+        }
+        let displays = client?.managedDisplays() ?? catalog.managedDisplays()
         let selectedDisplay: ManagedDisplayRecord? =
-            if let displayUUID {
-                displays.first { display in display.displayUUID == displayUUID }
-            } else {
-                displays.first { display in !display.spaces.isEmpty }
+            switch (displayUUID, target) {
+                case (let uuid?, _): displays.first { display in display.displayUUID == uuid }
+                case (nil, .spaceID(let id)): displays.first { display in display.spaces.contains { space in space.id == id } }
+                case (nil, _): displays.first { display in !display.spaces.isEmpty }
             }
         guard let display = selectedDisplay else {
-            throw WindowServerError(subject: "managed display", reason: .absent)
+            throw DomainError<WindowServerReason>(subject: "managed display", reason: .absent)
         }
-        let destinationSpaceID = try resolveSpaceID(for: target, in: display)
-        guard client.setCurrentSpace(connection.sharedConnectionID, display.displayUUID.uuidString, destinationSpaceID) else {
-            throw WindowServerError(CGError.cannotComplete, subject: "SLSManagedDisplaySetCurrentSpace(\(destinationSpaceID))")
+        let destinationSpaceID = try Self.resolveSpaceID(for: target, in: display)
+        let switched =
+            client?.setCurrentSpace(connection.sharedConnectionID, display.displayUUID.uuidString, destinationSpaceID)
+            ?? rasm_sls_managed_display_space_set(connection.sharedConnectionID, display.displayUUID.uuidString as CFString, destinationSpaceID)
+        guard switched else {
+            throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "SLSManagedDisplaySetCurrentSpace(\(destinationSpaceID))")
+        }
+        if policy.settleDuration > .zero {
+            do {
+                try await clock.sleep(for: policy.settleDuration)
+            } catch {
+                throw DomainError<WindowServerReason>(subject: "native space \(target)", reason: .cancelled)
+            }
         }
     }
 
-    public func setSpacesVisible(_ visible: Bool, spaceIDs: [SpaceID]) throws(WindowServerError) {
+    public func setSpacesVisible(_ visible: Bool, spaceIDs: [UInt64]) throws(DomainError<WindowServerReason>) {
         guard !spaceIDs.isEmpty else { return }
-        guard client.setSpacesVisible(connection.sharedConnectionID, spaceIDs, visible) else {
-            throw WindowServerError(CGError.cannotComplete, subject: visible ? "SLSShowSpaces" : "SLSHideSpaces")
+        let updated =
+            client?.setSpacesVisible(connection.sharedConnectionID, spaceIDs, visible)
+            ?? rasm_sls_spaces_visibility_set(connection.sharedConnectionID, spaceIDs.span, visible)
+        guard updated else {
+            throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: visible ? "SLSShowSpaces" : "SLSHideSpaces")
         }
     }
 
-    // --- [PRIVATE_HELPERS]
+    // --- [RESOLUTION]
 
-    private func resolveSpaceID(
+    private static func resolveSpaceID(
         for target: NativeSpaceTarget,
         in display: ManagedDisplayRecord,
-    ) throws(WindowServerError) -> SpaceID {
+    ) throws(DomainError<WindowServerReason>) -> UInt64 {
         let spaces = display.spaces
-        let resolved: SpaceID? =
+        let resolved: UInt64? =
             switch target {
                 case .spaceID(let id):
-                    id != 0 ? id : nil
-                case .space(let oneBasedIndex):
-                    spaces.indices.contains(oneBasedIndex - 1) ? spaces[oneBasedIndex - 1].id : nil
+                    spaces.first { space in space.id == id }?.id
+                case .space(let index):
+                    index > 0 && index <= spaces.count ? spaces[index - 1].id : nil
                 case .previous:
                     adjacentSpaceID(offset: -1, in: display)
                 case .next:
                     adjacentSpaceID(offset: 1, in: display)
             }
-        guard let resolved else {
-            throw WindowServerError(subject: "native space \(target)", reason: .refused)
+        guard let resolved, resolved != 0 else {
+            throw DomainError<WindowServerReason>(subject: "native space \(target)", reason: .refused)
         }
         return resolved
     }
 
-    private func adjacentSpaceID(offset: Int, in display: ManagedDisplayRecord) -> SpaceID? {
+    private static func adjacentSpaceID(offset: Int, in display: ManagedDisplayRecord) -> UInt64? {
         guard
             let currentID = display.currentSpaceID,
             let currentIndex = display.spaces.firstIndex(where: { space in space.id == currentID })

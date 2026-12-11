@@ -1,6 +1,6 @@
-@unsafe @preconcurrency import CoreFoundation
-import Foundation
-import Synchronization
+@unsafe @preconcurrency internal import CoreFoundation
+internal import Foundation
+internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

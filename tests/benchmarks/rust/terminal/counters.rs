@@ -3,13 +3,10 @@ use core::hint::black_box;
 use clap::Parser as _;
 use rasm_bench::{BenchError, NativeOptions, NativeReport, RusageCounters, must};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NATIVE_SAMPLES: usize = 10;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn report(options: &NativeOptions) -> Result<(), BenchError> {
+    const NATIVE_SAMPLES: usize = 10;
     let mut reports = Vec::new();
     workloads::visit(|name, _, expected, mut case| {
         let full = format!("{name}/batch");

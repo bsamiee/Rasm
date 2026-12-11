@@ -67,69 +67,6 @@ class _StageTimings(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _smoke_emission(scene: bpy.types.Scene, emission_ramp: tuple[float, ...], /) -> None:
-    camera = scene.camera
-    assert camera is not None
-    assert isinstance(camera.data, bpy.types.Camera)
-    camera.location = (0.0, 0.0, 16.0)
-    camera.rotation_euler = (0.0, 0.0, 0.0)
-    camera.data.type = "ORTHO"
-    camera.data.ortho_scale = 16.0
-
-    assert bpy.ops.mesh.primitive_plane_add(size=8.0) == {"FINISHED"}
-    plane = bpy.context.object
-    assert plane is not None
-    assert isinstance(plane.data, bpy.types.Mesh)
-    material = bpy.data.materials.new("BenchQueueEmission")
-    mat_tree = material.node_tree
-    assert mat_tree is not None
-    mat_tree.nodes.clear()
-    emission = mat_tree.nodes.new(bpy.types.ShaderNodeEmission.__name__)
-    surface = mat_tree.nodes.new(bpy.types.ShaderNodeOutputMaterial.__name__)
-    mat_tree.links.new(emission.outputs[0], surface.inputs["Surface"])
-    plane.data.materials.append(material)
-    color = emission.inputs["Color"]
-    assert isinstance(color, bpy.types.NodeSocketColor)
-    for frame, value in enumerate(emission_ramp, start=1):
-        color.default_value = (value, value, value, 1.0)
-        assert color.keyframe_insert(data_path="default_value", frame=frame)
-
-
-def _prepare_queue_scene(
-    darkroom: SimpleNamespace, scene: bpy.types.Scene, backend: ComputeBackend, *, width: int, height: int, samples: int, frame_count: int, smoke: bool
-) -> tuple[bpy.types.CompositorNodeOutputFile, tuple[float, ...]]:
-    scene.compositor_effects.clear()
-    scene.frame_start, scene.frame_end, scene.frame_step = 1, frame_count, 1
-    assert configure_cycles_device(scene, backend)
-    settled(assigned(scene, {("cycles", "samples"): samples, ("cycles", "use_adaptive_sampling"): False, ("cycles", "use_denoising"): False}))
-    scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = width, height, 100
-    scene.render.film_transparent = smoke
-    scene.render.use_motion_blur = False
-    emission_ramp = tuple((index + 2) / (frame_count + 6) for index in range(frame_count))
-
-    match smoke:
-        case True:
-            _smoke_emission(scene, emission_ramp)
-        case False:
-            studio = build_architectural_studio(scene, complexity="hard")
-            assert studio.triangle_count >= 100_000
-            camera = scene.camera
-            assert camera is not None
-            assert camera.keyframe_insert(data_path="location", frame=1)
-            camera.location.x += 0.75
-            assert camera.keyframe_insert(data_path="location", frame=frame_count)
-            darkroom.place(scene, darkroom.catalog.glare)
-            darkroom.place(scene, darkroom.catalog.primary)
-
-    darkroom.place(scene, darkroom.catalog.exposure, values={darkroom.catalog.STOPS.key: _EXPOSURE})
-    scene.frame_set(1)
-    settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(scene)
-    settings.enabled = True
-    settings.value = 1.0
-    settings.max_weight = 0.25
-    return attach_exr_compositor_sink(scene), emission_ramp
-
-
 def _sent(dispatcher: Dispatcher, /) -> Sent:
     """Reads the actual prepared queue or fails on refusal/incomplete publication."""
     observed = settled(dispatcher.observation(bpy.context))
@@ -162,7 +99,53 @@ def test_bench_darkroom_queue_pipeline(
 ) -> None:
     """Measures the two production jobs while auditing worker receipts and output outside timing."""
     backend = ComputeBackend.CPU if smoke else resolve_backend(request.config.getoption("--blender-gpu-backend", default=None), available_backends())
-    sink, emission_ramp = _prepare_queue_scene(darkroom, camera_scene, backend, width=width, height=height, samples=samples, frame_count=frame_count, smoke=smoke)
+    camera_scene.compositor_effects.clear()
+    camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = 1, frame_count, 1
+    assert configure_cycles_device(camera_scene, backend)
+    settled(assigned(camera_scene, {("cycles", "samples"): samples, ("cycles", "use_adaptive_sampling"): False, ("cycles", "use_denoising"): False}))
+    camera_scene.render.resolution_x, camera_scene.render.resolution_y, camera_scene.render.resolution_percentage = width, height, 100
+    camera_scene.render.film_transparent = smoke
+    camera_scene.render.use_motion_blur = False
+    emission_ramp = tuple((index + 2) / (frame_count + 6) for index in range(frame_count))
+    match smoke:
+        case True:
+            camera = camera_scene.camera
+            assert camera is not None
+            assert isinstance(camera.data, bpy.types.Camera)
+            camera.location, camera.rotation_euler = (0.0, 0.0, 16.0), (0.0, 0.0, 0.0)
+            camera.data.type, camera.data.ortho_scale = "ORTHO", 16.0
+            assert bpy.ops.mesh.primitive_plane_add(size=8.0) == {"FINISHED"}
+            plane = bpy.context.object
+            assert plane is not None
+            assert isinstance(plane.data, bpy.types.Mesh)
+            material = bpy.data.materials.new("BenchQueueEmission")
+            mat_tree = material.node_tree
+            assert mat_tree is not None
+            mat_tree.nodes.clear()
+            emission = mat_tree.nodes.new(bpy.types.ShaderNodeEmission.__name__)
+            surface = mat_tree.nodes.new(bpy.types.ShaderNodeOutputMaterial.__name__)
+            mat_tree.links.new(emission.outputs[0], surface.inputs["Surface"])
+            plane.data.materials.append(material)
+            color = emission.inputs["Color"]
+            assert isinstance(color, bpy.types.NodeSocketColor)
+            for frame, value in enumerate(emission_ramp, start=1):
+                color.default_value = (value, value, value, 1.0)
+                assert color.keyframe_insert(data_path="default_value", frame=frame)
+        case False:
+            studio = build_architectural_studio(camera_scene, complexity="hard")
+            assert studio.triangle_count >= 100_000
+            camera = camera_scene.camera
+            assert camera is not None
+            assert camera.keyframe_insert(data_path="location", frame=1)
+            camera.location.x += 0.75
+            assert camera.keyframe_insert(data_path="location", frame=frame_count)
+            darkroom.place(camera_scene, darkroom.catalog.glare)
+            darkroom.place(camera_scene, darkroom.catalog.primary)
+    darkroom.place(camera_scene, darkroom.catalog.exposure, values={darkroom.catalog.STOPS.key: _EXPOSURE})
+    camera_scene.frame_set(1)
+    settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(camera_scene)
+    settings.enabled, settings.value, settings.max_weight = True, 1.0, 0.25
+    sink = attach_exr_compositor_sink(camera_scene)
     queue = next(row for row in darkroom.renders.rows if isinstance(row, darkroom.render.QueueRun))
     prefs = settled(queue.preference.read(darkroom.identity))
     prefs.kind, prefs.folder = "JobFile", str(blender_artifacts)

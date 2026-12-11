@@ -10,7 +10,7 @@ use petgraph::data::{Element, FromElements as _};
 use petgraph::graph::UnGraph;
 use rasm_bench::{digest_chunks, must};
 use rasm_dynamic_simulation::ode::{self, Method};
-use rasm_dynamic_simulation::{Connection, DynamicsError, Endpoint, Grid, Network, Node, Options, Stop, Trajectory, instance, master, problem};
+use rasm_dynamic_simulation::{Connection, Endpoint, Grid, Network, Node, Options, Stop, Trajectory, instance, master, problem};
 use uom::si::f64::{HeatCapacity, Power, TemperatureInterval, ThermalConductance, ThermodynamicTemperature, Time};
 use uom::si::heat_capacity::joule_per_kelvin;
 use uom::si::power::watt;
@@ -19,7 +19,7 @@ use uom::si::thermal_conductance::watt_per_kelvin;
 use uom::si::thermodynamic_temperature::kelvin;
 use uom::si::time::second;
 
-use super::{Case, require};
+use super::{Case, Failure, must_many};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,9 +36,6 @@ const YEAR: u32 = 8760;
 const PAIRS: u16 = 8;
 const DAILY: f64 = TAU / (24.0 * HOUR);
 const ANNUAL: f64 = TAU / (8760.0 * HOUR);
-const COSIM_CONDUCTANCE: f64 = 120.0;
-const COSIM_TAU: [f64; 2] = [8.0 * HOUR, 20.0 * HOUR];
-const COSIM_INITIAL: [f64; 2] = [300.0, 330.0];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -112,17 +109,12 @@ fn mode(rate: f64, initial: f64, equilibrium: f64, terms: &[(f64, f64)], time: f
     (initial - particular(0.0)).mul_add((-rate * time).exp(), particular(time))
 }
 
-fn multiple(errors: NEVec<DynamicsError>) -> String { errors.into_iter().map(|error| error.to_string()).collect::<Vec<_>>().join("; ") }
-
 fn network(nodes: impl IntoIterator<Item = Node>, edges: impl IntoIterator<Item = (usize, usize, f64)>) -> Network {
-    must(
-        Network::new(UnGraph::from_elements(nodes.into_iter().map(|weight| Element::Node { weight }).chain(edges.into_iter().map(|(source, target, conductance)| Element::Edge {
-            source,
-            target,
-            weight: ThermalConductance::new::<watt_per_kelvin>(conductance),
-        }))))
-        .map_err(multiple),
-    )
+    must_many(Network::new(UnGraph::from_elements(nodes.into_iter().map(|weight| Element::Node { weight }).chain(edges.into_iter().map(|(source, target, conductance)| Element::Edge {
+        source,
+        target,
+        weight: ThermalConductance::new::<watt_per_kelvin>(conductance),
+    })))))
 }
 
 fn capacity(value: f64) -> Node { Node::Capacity(HeatCapacity::new::<joule_per_kelvin>(value)) }
@@ -157,7 +149,7 @@ fn annual_problem(regime: Regime) -> OdeSolverProblem<impl OdeEquationsImplicit<
         |time, temperatures| temperatures[0] = ThermodynamicTemperature::new::<kelvin>(ambient(time.get::<second>())),
         move |time, heats| {
             let time = time.get::<second>();
-            for (&pair, gains) in models.iter().zip(heats[1..].as_chunks_mut::<2>().0) {
+            for (&pair, gains) in iter::zip(&models, heats[1..].as_chunks_mut::<2>().0) {
                 gains.copy_from_slice(&pair.gains(time).map(Power::new::<watt>));
             }
         },
@@ -167,74 +159,10 @@ fn annual_problem(regime: Regime) -> OdeSolverProblem<impl OdeEquationsImplicit<
     configured
 }
 
-fn annual_trajectory(regime: Regime) -> Case {
-    let (method, name) = match regime {
-        Regime::Nonstiff => (Method::Tsit45, "nonstiff-tsit45"),
-        Regime::Stiff => (Method::Bdf, "stiff-bdf"),
-    };
-    let grid = grid(YEAR);
-    let expected = grid
-        .iter()
-        .flat_map(|time| {
-            let time = time.get::<second>();
-            iter::once(ambient(time)).chain(pairs(regime).flat_map(move |pair| pair.exact(time)))
-        })
-        .collect::<Vec<_>>();
-    Case::new(
-        format!("ode/annual/{name}/{YEAR}-hours"),
-        u64::from(YEAR),
-        (annual_problem(regime), grid, expected),
-        move |(problem, grid, _)| ode::trajectory(problem, method, grid).map_err(Into::into),
-        |(_, grid, expected), trajectory| {
-            let values: &DMatrix<f64> = trajectory.as_ref();
-            let times: &[Time] = trajectory.as_ref();
-            let stop: &Option<Stop> = trajectory.as_ref();
-            require(stop.is_none() && times == grid.as_ref(), "annual ODE did not reach the complete hourly grid")?;
-            require(values.shape() == (usize::from(PAIRS) * 2 + 1, times.len()), "annual ODE returned the wrong state shape")?;
-            require(values.iter().zip(expected).all(|(&actual, &exact)| (actual - exact).abs() < 2.0e-3), "annual ODE disagrees with the analytical thermal modes")?;
-            Ok(digest_chunks(values.iter().copied().map(f64::to_le_bytes)))
-        },
-    )
-}
-
-fn rhs_samples(hours: u32) -> Case {
-    let regime = Regime::Stiff;
-    let problem = annual_problem(regime);
-    let context = *problem.context();
-    let samples = (0..=hours)
-        .map(|hour| {
-            let time = f64::from(hour) * HOUR;
-            let input = FaerVec::from_vec(pairs(regime).flat_map(|pair| pair.exact(time)).collect(), context);
-            let output = FaerVec::from_element(usize::from(PAIRS) * 2, 0.0, context);
-            (time, input, output)
-        })
-        .collect::<Vec<_>>();
-    Case::new(
-        format!("lumped-rhs/stiff/{hours}-hours"),
-        u64::from(hours) + 1,
-        (problem, samples),
-        |(problem, samples)| {
-            let rhs = problem.eqn.rhs();
-            for (time, input, output) in samples {
-                rhs.call_inplace(input, *time, output);
-            }
-            Ok(())
-        },
-        move |(_, samples), ()| {
-            require(
-                samples.iter().all(|(time, input, output)| {
-                    let exact = pairs(regime).zip(input.inner().col_as_slice(0).as_chunks::<2>().0).flat_map(|(pair, states)| pair.rates(*time, states));
-                    output.inner().col_as_slice(0).iter().zip(exact).all(|(&actual, expected)| (actual - expected).abs() < 1.0e-10)
-                }),
-                "lumped RHS disagrees with an independent node-by-node heat balance",
-            )?;
-            Ok(digest_chunks(samples.iter().flat_map(|(_, _, output)| output.inner().col_as_slice(0).iter().copied()).map(f64::to_le_bytes)))
-        },
-    )
-    .zero_alloc()
-}
-
 fn cosimulation(hours: u32) -> Case {
+    const COSIM_CONDUCTANCE: f64 = 120.0;
+    const COSIM_TAU: [f64; 2] = [8.0 * HOUR, 20.0 * HOUR];
+    const COSIM_INITIAL: [f64; 2] = [300.0, 330.0];
     let networks = COSIM_TAU.map(|time| network([Node::Boundary, capacity(COSIM_CONDUCTANCE * time)], [(0, 1, COSIM_CONDUCTANCE)]));
     let probes = [0, 1].map(|subsystem| Endpoint { subsystem, reference: 1 });
     let links = [0, 1].map(|source| Connection { source: probes[source], target: Endpoint { subsystem: 1 - source, reference: 0 } });
@@ -251,15 +179,15 @@ fn cosimulation(hours: u32) -> Case {
                     instance(network.clone(), initial, Method::Bdf, precise()).map(master::Subsystem::from)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            master::trajectory(subsystems, &links, grid, &probes, &AtomicBool::new(false)).map_err(|errors| multiple(errors).into())
+            master::trajectory(subsystems, &links, grid, &probes, &AtomicBool::new(false)).map_err(Failure::DynamicsMany)
         },
         move |(_, grid), (trajectory, late): &(Trajectory, Vec<Connection>)| {
             let values: &DMatrix<f64> = trajectory.as_ref();
             let times: &[Time] = trajectory.as_ref();
             let stop: &Option<Stop> = trajectory.as_ref();
-            require(late.len() == 1 && links.contains(&late[0]), "cyclic thermal master must tear exactly one connection")?;
-            require(stop.is_none() && times == grid.as_ref(), "cyclic thermal master did not reach all communication instants")?;
-            require(values.shape() == (2, times.len()), "cyclic thermal master returned the wrong state shape")?;
+            assert!(late.len() == 1 && links.contains(&late[0]), "cyclic thermal master must tear exactly one connection");
+            assert!(stop.is_none() && times == grid.as_ref(), "cyclic thermal master did not reach all communication instants");
+            assert!(values.shape() == (2, times.len()), "cyclic thermal master returned the wrong state shape");
             let delayed = late[0].source.subsystem;
             let first = 1 - delayed;
             let decay = COSIM_TAU.map(|time| (-HOUR / time).exp());
@@ -268,7 +196,7 @@ fn cosimulation(hours: u32) -> Case {
                 let later = decay[delayed].mul_add(previous[delayed] - earlier, earlier);
                 Some(if first == 0 { [earlier, later] } else { [later, earlier] })
             });
-            require(values.iter().zip(exact.flatten()).all(|(&actual, expected)| (actual - expected).abs() < 2.0e-3), "thermal master disagrees with the analytical staggered RC exchange")?;
+            assert!(values.iter().zip(exact.flatten()).all(|(&actual, expected)| (actual - expected).abs() < 2.0e-3), "thermal master disagrees with the analytical staggered RC exchange");
             Ok(digest_chunks(values.iter().copied().map(f64::to_le_bytes)))
         },
     )
@@ -277,5 +205,70 @@ fn cosimulation(hours: u32) -> Case {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    fn annual_trajectory(regime: Regime) -> Case {
+        let (method, name) = match regime {
+            Regime::Nonstiff => (Method::Tsit45, "nonstiff-tsit45"),
+            Regime::Stiff => (Method::Bdf, "stiff-bdf"),
+        };
+        let grid = grid(YEAR);
+        let expected = grid
+            .iter()
+            .flat_map(|time| {
+                let time = time.get::<second>();
+                iter::once(ambient(time)).chain(pairs(regime).flat_map(move |pair| pair.exact(time)))
+            })
+            .collect::<Vec<_>>();
+        Case::new(
+            format!("ode/annual/{name}/{YEAR}-hours"),
+            u64::from(YEAR),
+            (annual_problem(regime), grid, expected),
+            move |(problem, grid, _)| ode::trajectory(problem, method, grid).map_err(Failure::Dynamics),
+            |(_, grid, expected), trajectory| {
+                let values: &DMatrix<f64> = trajectory.as_ref();
+                let times: &[Time] = trajectory.as_ref();
+                let stop: &Option<Stop> = trajectory.as_ref();
+                assert!(stop.is_none() && times == grid.as_ref(), "annual ODE did not reach the complete hourly grid");
+                assert!(values.shape() == (usize::from(PAIRS) * 2 + 1, times.len()), "annual ODE returned the wrong state shape");
+                assert!(values.iter().zip(expected).all(|(&actual, &exact)| (actual - exact).abs() < 2.0e-3), "annual ODE disagrees with the analytical thermal modes");
+                Ok(digest_chunks(values.iter().copied().map(f64::to_le_bytes)))
+            },
+        )
+    }
+    fn rhs_samples(hours: u32) -> Case {
+        let regime = Regime::Stiff;
+        let problem = annual_problem(regime);
+        let context = *problem.context();
+        let samples = (0..=hours)
+            .map(|hour| {
+                let time = f64::from(hour) * HOUR;
+                let input = FaerVec::from_vec(pairs(regime).flat_map(|pair| pair.exact(time)).collect(), context);
+                let output = FaerVec::from_element(usize::from(PAIRS) * 2, 0.0, context);
+                (time, input, output)
+            })
+            .collect::<Vec<_>>();
+        Case::new(
+            format!("lumped-rhs/stiff/{hours}-hours"),
+            u64::from(hours) + 1,
+            (problem, samples),
+            |(problem, samples)| {
+                let rhs = problem.eqn.rhs();
+                for (time, input, output) in samples {
+                    rhs.call_inplace(input, *time, output);
+                }
+                Ok(())
+            },
+            move |(_, samples), ()| {
+                assert!(
+                    samples.iter().all(|(time, input, output)| {
+                        let exact = pairs(regime).zip(input.inner().col_as_slice(0).as_chunks::<2>().0).flat_map(|(pair, states)| pair.rates(*time, states));
+                        iter::zip(output.inner().col_as_slice(0), exact).all(|(&actual, expected)| (actual - expected).abs() < 1.0e-10)
+                    }),
+                    "lumped RHS disagrees with an independent node-by-node heat balance"
+                );
+                Ok(digest_chunks(samples.iter().flat_map(|(_, _, output)| output.inner().col_as_slice(0).iter().copied()).map(f64::to_le_bytes)))
+            },
+        )
+        .zero_alloc()
+    }
     [Regime::Nonstiff, Regime::Stiff].into_iter().map(annual_trajectory).chain([168, YEAR].into_iter().map(rhs_samples)).chain([24, 168].into_iter().map(cosimulation))
 }

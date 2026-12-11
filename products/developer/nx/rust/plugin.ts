@@ -174,7 +174,7 @@ const plugin = Plugin({
                                 name,
                                 profile: Option.getOrElse(Schema.decodeUnknownOption(BenchProfile)(name), () => 'timing' as const),
                             }));
-                        const durable = benchmarks.some(({ profile: mode }) => mode !== 'timing') || crate.dependencies.some(({ name }) => ['criterion', 'tango-bench', 'rasm-bench-support'].includes(name));
+                        const durable = benchmarks.some(({ profile: mode }) => mode !== 'timing') || crate.dependencies.some(({ name }) => ['criterion', 'tango-bench', 'rasm-bench'].includes(name));
                         const benchProfiles = Array.dedupe(benchmarks.map(Struct.get('profile')));
                         const preferred = BenchProfile.literals.find((mode) => benchProfiles.includes(mode));
                         const tags = Array.dedupe([...nx.tags, ...(durable && benchmarks.length > 0 ? [nx.host === undefined ? 'bench:headless' : 'bench:host'] : [])]);

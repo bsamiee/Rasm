@@ -174,10 +174,13 @@ private func invalidPayload(_ value: Any, at path: [any CodingKey]) -> EncodingE
 }
 
 @attached(extension, conformances: Encodable, names: named(encode(to:)))
-public macro TaggedEncodable() = #externalMacro(module: "CodingMacros", type: "TaggedEncodableMacro")
+public macro TaggedEncodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedEncodableMacro")
 
 @attached(extension, conformances: Decodable, names: named(init(from:)))
-public macro TaggedDecodable() = #externalMacro(module: "CodingMacros", type: "TaggedDecodableMacro")
+public macro TaggedDecodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedDecodableMacro")
+
+@attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:)))
+public macro TaggedCodable() = #externalMacro(module: "SyntaxMacros", type: "TaggedCodableMacro")
 
 extension KeyedEncodingContainer {
     public mutating func encodeField<T: Encodable>(_ value: T, forKey key: Key) throws {

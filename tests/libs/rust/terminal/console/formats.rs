@@ -13,7 +13,7 @@ use crate::{Failure, decoded, output};
 #[tokio::test]
 async fn json_is_one_complete_array(#[case] count: &str, #[case] length: usize) -> Result<(), Failure> {
     let got = output(&["--format", "json", "rows", "--count", count]).await?;
-    let expected = (0..length).map(|id| json!({"id": id, "label": "oak"})).collect::<Vec<_>>();
+    let expected = Vec::from_fn(length, |id| json!({"id": id, "label": "oak"}));
     assert_eq!((got.status.code(), decoded::<Vec<Value>>(&got.stdout)?), (Some(0), expected));
     Ok(())
 }
@@ -22,7 +22,7 @@ async fn json_is_one_complete_array(#[case] count: &str, #[case] length: usize) 
 async fn default_json_lines_keep_every_record_across_batch_boundary() -> Result<(), Failure> {
     let got = output(&["rows", "--count", "257"]).await?;
     let rows = str::from_utf8(&got.stdout)?.lines().map(|line| decoded::<Value>(line.as_bytes())).collect::<Result<Vec<_>, _>>()?;
-    let expected = (0..257).map(|id| json!({"id": id, "label": "oak"})).collect::<Vec<_>>();
+    let expected = Vec::from_fn(257, |id| json!({"id": id, "label": "oak"}));
     assert_eq!((got.status.code(), rows), (Some(0), expected));
     Ok(())
 }

@@ -1,4 +1,5 @@
 public import Appearance
+public import Color
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

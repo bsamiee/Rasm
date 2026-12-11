@@ -1,5 +1,6 @@
 internal import CustomDump
 internal import Encoding
+internal import Errors
 internal import Foundation
 internal import OSLog
 internal import Processes
@@ -49,12 +50,13 @@ struct LogEntryTests {
     @Test
     func signatureLookupFailureIsPropagatedOnlyForDefaultScope() async throws {
         let own: LogEntry.Source = try .process(ProcessInstance.current())
-        let rejected = DiagnosticError(subject: "signature-lookup", reason: .system(.permissionDenied))
-        let lookup: @Sendable (FilePath) throws(DiagnosticError) -> CodeSignatureInfo? = { _ throws(DiagnosticError) in throw rejected }
+        let since = Date(timeIntervalSinceReferenceDate: 0)
+        let rejected = DomainError<DiagnosticReason>(subject: "signature-lookup", reason: .system(.permissionDenied))
+        let lookup: @Sendable (FilePath) throws(DomainError<DiagnosticReason>) -> CodeSignatureInfo? = { _ throws(DomainError<DiagnosticReason>) in throw rejected }
         await #expect(throws: rejected) {
-            try await LogEntry.history(of: own, since: .now, limit: 1, codeSignature: lookup)
+            try await LogEntry.history(of: own, since: since, limit: 1, codeSignature: lookup)
         }
-        _ = try await LogEntry.history(of: own, since: .now, limit: 1, levels: [.fault], codeSignature: lookup)
+        _ = try await LogEntry.history(of: own, since: since, limit: 1, levels: [.fault], codeSignature: lookup)
     }
 
     @Test

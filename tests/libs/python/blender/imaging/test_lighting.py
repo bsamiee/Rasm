@@ -2,6 +2,7 @@
 
 from expression import NOTHING, Some
 import numpy as np
+import numpy.typing as npt
 import PyOpenColorIO
 import pytest
 
@@ -75,7 +76,7 @@ def test_an_offset_plateau_tracks_reflection_in_each_axis(ocio_config: PyOpenCol
 )
 def test_mood_partitions_each_luminance_contrast_and_split_threshold(luminance: float, contrast: float, split: float, expected: LightingMood) -> None:
     """Each configured threshold acts independently, with strict boundaries and priority for high key."""
-    lighting = Lighting(high_key_luminance=0.2, low_key_luminance=0.1, high_key_contrast=1.0, low_key_contrast=3.0, low_key_split=0.5)
+    lighting = Lighting(high_key_luminance=0.2, low_key_luminance=0.1, high_key_contrast=1.0, low_key_split=0.5)
     assert lighting.mood(_reading(mean_luminance=luminance, contrast=contrast, split=split)) is expected
 
 
@@ -104,7 +105,8 @@ def test_backlight_triggers_on_bright_border_and_bright_subject_ring(ocio_config
     uniform = np.full((32, 32, 3), 0.25, dtype=np.float32)
     (flat,) = settled(lighting.read(ocio_config, uniform)).to_list()
     assert not flat.backlit
-    assert flat.backlight == Some(pytest.approx(0.0, abs=1e-12))
+    (flat_backlight,) = flat.backlight.to_list()
+    assert flat_backlight == pytest.approx(0.0, abs=1e-12)
     assert (flat.contrast, flat.dynamic_range, flat.hardness) == pytest.approx((0.0, 0.0, 0.0), abs=1e-12)
 
     bordered = np.full((32, 32, 3), 1.0, dtype=np.float32)
@@ -148,7 +150,7 @@ def test_palette_merges_near_colors_and_separates_distinct_chromatic_halves(ocio
         pytest.param(np.pad(np.full((1, 1, 4), (0.5, 0.5, 0.5, 1.0), dtype=np.float32), ((0, 31), (0, 31), (0, 0))), id="outside-subject"),
     ],
 )
-def test_uncovered_or_nonfinite_subject_returns_nothing(ocio_config: PyOpenColorIO.Config, plane: np.ndarray) -> None:
+def test_uncovered_or_nonfinite_subject_returns_nothing(ocio_config: PyOpenColorIO.Config, plane: npt.NDArray[np.float32]) -> None:
     """Transparent, all-NaN, or border-only planes yield NOTHING."""
     assert settled(Lighting().read(ocio_config, plane)) is NOTHING
 

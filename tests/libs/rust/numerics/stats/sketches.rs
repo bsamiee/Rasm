@@ -5,7 +5,7 @@ use proptest::property_test;
 use rasm_stats::Summary;
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ fn merged_custom_compression_retains_resolution_and_quantiles() -> Result<(), Fa
     let merged = TDigest::from(shards.into_iter().collect::<Summary>());
     assert_eq!(merged.k(), 400, "equal custom compression must not be reduced by collection");
     for rank in [0.1, 0.5, 0.9] {
-        let quantile = merged.quantile(rank)?.ok_or(Failure::Missing("quantile"))?;
+        let quantile = merged.quantile(rank)?.ok_or(Failure::Missing(Missing::Quantile))?;
         assert_abs_diff_eq!(quantile, rank * 3999.0, epsilon = 5.0);
     }
     Ok(())

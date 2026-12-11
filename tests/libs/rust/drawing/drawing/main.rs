@@ -1,4 +1,4 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use std::sync::Arc;
 
@@ -10,6 +10,28 @@ use rasm_drawing::{
 };
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::StrictlyPositiveFinite;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    ClippedElements,
+    OneConnectedCycle,
+    SpacingErrors,
+    NonZero,
+    BoundaryClip,
+    TransformedStroke,
+    OneTransformedViewportSegment,
+    LayerError,
+    OneLayerError,
+    FirstElementError,
+    OverflowError,
+    ElementError,
+    TransformedElementsInPaintOrder,
+    OneTransformedSegment,
+    TwoDashLengths,
+    StartAlignment,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -41,8 +63,8 @@ enum Failure {
     Slant(#[from] SlantError),
     #[error(transparent)]
     Width(#[from] WidthError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<LineworkError>> for Failure {

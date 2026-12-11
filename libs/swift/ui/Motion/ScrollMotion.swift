@@ -306,15 +306,11 @@ public struct FramePacerState: Equatable, Sendable {
 
 @MainActor
 public final class FramePacer {
-    // --- [TYPES]
-
-    public typealias TickHandler = @MainActor (FrameTick) -> Void
-
     // --- [STATE]
 
     private var state: FramePacerState
     private var displayLink: CADisplayLink?
-    private let onTick: TickHandler
+    private let onTick: @MainActor (FrameTick) -> Void
 
     public var activity: RenderActivity { state.activity }
 
@@ -338,7 +334,7 @@ public final class FramePacer {
         }
     }
 
-    public init(state: FramePacerState, onTick: @escaping TickHandler) {
+    public init(state: FramePacerState, onTick: @escaping @MainActor (FrameTick) -> Void) {
         self.state = state
         self.onTick = onTick
     }
@@ -347,7 +343,7 @@ public final class FramePacer {
         activity: RenderActivity = .active,
         preferredFrameRateRange: CAFrameRateRange? = nil,
         isPaused: Bool = false,
-        onTick: @escaping TickHandler,
+        onTick: @escaping @MainActor (FrameTick) -> Void,
     ) {
         self.init(
             state: FramePacerState(

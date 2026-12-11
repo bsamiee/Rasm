@@ -24,12 +24,11 @@ where E: Display {
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use allocation::{AllocationStats, CountingAlloc, NeverGrowInPlaceAlloc};
-pub use dhat::{Alloc as DhatAlloc, HeapStats};
-pub use error::BenchError;
+pub use dhat::HeapStats;
+pub use error::{AllocationDrift, BenchError};
 pub use fixtures::{SeededRng, assert_digest, digest_chunks};
 pub use heap::measure_heap;
 pub use measurement::InstructionMeasurement;
 pub use qos::request_interactive_qos;
 pub use report::{NativeOptions, NativeReport};
 pub use rusage::{CounterSample, RusageCounters};
-pub use xxhash_rust::xxh3::{Xxh3, Xxh3Default, xxh3_64 as digest};

@@ -28,6 +28,22 @@ use uom::si::specific_volume::cubic_meter_per_kilogram;
 use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use uom::si::velocity::meter_per_second;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    AdaptiveComfort,
+    AshraeLimits,
+    DewPoint,
+    EnLimits,
+    EquivalentTemperature,
+    OutdoorConditions,
+    OutdoorObservation,
+    PredictedMeanVote,
+    PsychrometricState,
+    Utci,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -42,21 +58,20 @@ enum Failure {
     Elevation(#[from] ElevationError),
     #[error(transparent)]
     Time(#[from] jiff::Error),
-    #[error("missing {0}")]
-    Missing(&'static str),
+    #[error("missing {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn celsius(value: f64) -> ThermodynamicTemperature { ThermodynamicTemperature::new::<degree_celsius>(value) }
-fn kelvins(value: f64) -> ThermodynamicTemperature { ThermodynamicTemperature::new::<kelvin>(value) }
-fn fraction(value: f64) -> Ratio { Ratio::new::<ratio>(value) }
-fn speed(value: f64) -> Velocity { Velocity::new::<meter_per_second>(value) }
-fn pressure(value: f64) -> Pressure { Pressure::new::<pascal>(value) }
-fn flux(value: f64) -> HeatFluxDensity { HeatFluxDensity::new::<watt_per_square_meter>(value) }
-
 fn conditions([air, radiant, wind, rh]: [f64; 4]) -> Conditions {
-    Conditions { dry_bulb: celsius(air), mean_radiant: celsius(radiant), air_speed: speed(wind), relative_humidity: fraction(rh), pressure: None }
+    Conditions {
+        dry_bulb: ThermodynamicTemperature::new::<degree_celsius>(air),
+        mean_radiant: ThermodynamicTemperature::new::<degree_celsius>(radiant),
+        air_speed: Velocity::new::<meter_per_second>(wind),
+        relative_humidity: Ratio::new::<ratio>(rh),
+        pressure: None,
+    }
 }
 
 // --- [PSYCHROMETRICS]
@@ -69,12 +84,12 @@ fn conditions([air, radiant, wind, rh]: [f64; 4]) -> Conditions {
 fn psychrolib_ashrae_2017_moist_air_properties(#[case] input: [f64; 3], #[case] expected: [f64; 7]) -> Result<(), Failure> {
     let [air, rh, pascals] = input;
     let [saturation, vapour, humidity, wet, dew, enthalpy, volume] = expected;
-    let got = psychrometrics(celsius(air), fraction(rh), pressure(pascals))?.ok_or(Failure::Missing("psychrometric state"))?;
+    let got = psychrometrics(ThermodynamicTemperature::new::<degree_celsius>(air), Ratio::new::<ratio>(rh), Pressure::new::<pascal>(pascals))?.ok_or(Failure::Missing(Missing::PsychrometricState))?;
     assert_abs_diff_eq!(got.saturation_pressure.get::<pascal>(), saturation, epsilon = 0.01);
     assert_abs_diff_eq!(got.vapour_pressure.get::<pascal>(), vapour, epsilon = 0.01);
     assert_abs_diff_eq!(got.humidity_ratio.get::<ratio>(), humidity, epsilon = 2.0e-6);
     assert_abs_diff_eq!(got.wet_bulb.get::<degree_celsius>(), wet, epsilon = 0.002);
-    assert_abs_diff_eq!(got.dew_point.ok_or(Failure::Missing("dew point"))?.get::<degree_celsius>(), dew, epsilon = 0.002);
+    assert_abs_diff_eq!(got.dew_point.ok_or(Failure::Missing(Missing::DewPoint))?.get::<degree_celsius>(), dew, epsilon = 0.002);
     assert_abs_diff_eq!(got.enthalpy.get::<joule_per_kilogram>(), enthalpy, epsilon = 5.0);
     assert_abs_diff_eq!(got.specific_volume.get::<cubic_meter_per_kilogram>(), volume, epsilon = 1.0e-4);
     Ok(())
@@ -82,7 +97,8 @@ fn psychrolib_ashrae_2017_moist_air_properties(#[case] input: [f64; 3], #[case] 
 
 #[test]
 fn perfectly_dry_air_has_wet_bulb_but_no_dew_point() -> Result<(), Failure> {
-    let got = psychrometrics(celsius(20.0), fraction(0.0), pressure(101_325.0))?.ok_or(Failure::Missing("dry air state"))?;
+    let got =
+        psychrometrics(ThermodynamicTemperature::new::<degree_celsius>(20.0), Ratio::new::<ratio>(0.0), Pressure::new::<pascal>(101_325.0))?.ok_or(Failure::Missing(Missing::PsychrometricState))?;
     assert_eq!(got.dew_point, None);
     assert_abs_diff_eq!(got.vapour_pressure.get::<pascal>(), 0.0);
     assert_abs_diff_eq!(got.humidity_ratio.get::<ratio>(), 0.0);
@@ -99,25 +115,25 @@ fn perfectly_dry_air_has_wet_bulb_but_no_dew_point() -> Result<(), Failure> {
 #[case::vapour_pressure_exceeds_total([35.0, 0.8, 4000.0])]
 fn psychrometrics_refuses_nonphysical_state(#[case] input: [f64; 3]) {
     let [air, rh, pascals] = input;
-    let (dry_bulb, relative_humidity, pressure) = (celsius(air), fraction(rh), pressure(pascals));
+    let (dry_bulb, relative_humidity, pressure) = (ThermodynamicTemperature::new::<degree_celsius>(air), Ratio::new::<ratio>(rh), Pressure::new::<pascal>(pascals));
     let expected = Refusal::Psychrometric { dry_bulb, relative_humidity, pressure };
     assert_matches!(psychrometrics(dry_bulb, relative_humidity, pressure), Err(WeatherError::Refused { refusals }) if refusals.iter().copied().eq([expected]));
 }
 
 #[property_test]
 fn dew_point_and_relative_humidity_are_inverses(#[strategy = -50.0_f64..50.0] air: f64, #[strategy = 0.01_f64..=1.0] rh: f64) -> Result<(), TestCaseError> {
-    let dew = dew_point(celsius(air), fraction(rh))?.ok_or_else(|| TestCaseError::fail("a finite dew point"))?;
-    let found = relative_humidity(celsius(air), dew).get::<ratio>();
+    let dew = dew_point(ThermodynamicTemperature::new::<degree_celsius>(air), Ratio::new::<ratio>(rh))?.ok_or_else(|| TestCaseError::fail("a finite dew point"))?;
+    let found = relative_humidity(ThermodynamicTemperature::new::<degree_celsius>(air), dew).get::<ratio>();
     proptest::prop_assert!((found - rh).abs() < 1.0e-4, "humidity {found} should equal {rh} at {air} °C");
-    proptest::prop_assert!(dew <= celsius(air));
+    proptest::prop_assert!(dew <= ThermodynamicTemperature::new::<degree_celsius>(air));
     Ok(())
 }
 
 #[test]
 fn psychrolib_dew_point_at_freezing_transition() -> Result<(), Failure> {
-    let air = celsius(20.0);
-    let rh = fraction(0.261_32);
-    let dew = dew_point(air, rh)?.ok_or(Failure::Missing("near-freezing dew point"))?;
+    let air = ThermodynamicTemperature::new::<degree_celsius>(20.0);
+    let rh = Ratio::new::<ratio>(0.261_32);
+    let dew = dew_point(air, rh)?.ok_or(Failure::Missing(Missing::DewPoint))?;
     assert_abs_diff_eq!(dew.get::<degree_celsius>(), 0.000_449_299, epsilon = 0.001);
     assert_abs_diff_eq!(relative_humidity(air, dew).get::<ratio>(), rh.get::<ratio>(), epsilon = 1.0e-4);
     Ok(())
@@ -125,7 +141,7 @@ fn psychrolib_dew_point_at_freezing_transition() -> Result<(), Failure> {
 
 #[test]
 fn dew_point_above_dry_bulb_is_capped_at_saturation() {
-    assert_abs_diff_eq!(relative_humidity(celsius(20.0), celsius(25.0)).get::<ratio>(), 1.0);
+    assert_abs_diff_eq!(relative_humidity(ThermodynamicTemperature::new::<degree_celsius>(20.0), ThermodynamicTemperature::new::<degree_celsius>(25.0)).get::<ratio>(), 1.0);
 }
 
 // --- [ADAPTIVE]
@@ -143,11 +159,12 @@ fn assert_limit(limit: Limit, [low, high]: [f64; 2], acceptable: bool) {
 #[case::cooling_06(28.0, 0.6, 1.2, [true, false])]
 fn ashrae_55_adaptive_acceptability(#[case] air: f64, #[case] wind: f64, #[case] cooling: f64, #[case] acceptance: [bool; 2]) -> Result<(), Failure> {
     let [ok_80, ok_90] = acceptance;
-    let got = adaptive(conditions([air, air, wind, 0.5]), celsius(20.0), Standard::Ashrae, AdaptiveOptions::default()).ok_or(Failure::Missing("adaptive comfort"))?;
+    let got = adaptive(conditions([air, air, wind, 0.5]), ThermodynamicTemperature::new::<degree_celsius>(20.0), Standard::Ashrae, AdaptiveOptions::default())
+        .ok_or(Failure::Missing(Missing::AdaptiveComfort))?;
     assert_abs_diff_eq!(got.comfort.get::<degree_celsius>(), 24.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!(got.operative.get::<degree_celsius>(), air, epsilon = 1.0e-10);
     let Limits::Ashrae { acceptability_80, acceptability_90 } = got.limits else {
-        return Err(Failure::Missing("ASHRAE limits"));
+        return Err(Failure::Missing(Missing::AshraeLimits));
     };
     assert_limit(acceptability_80, [20.5, 27.5 + cooling], ok_80);
     assert_limit(acceptability_90, [21.5, 26.5 + cooling], ok_90);
@@ -161,11 +178,12 @@ fn ashrae_55_adaptive_acceptability(#[case] air: f64, #[case] wind: f64, #[case]
 #[case::outside_all(30.0, [false, false, false])]
 fn en_16798_asymmetric_acceptability(#[case] air: f64, #[case] acceptance: [bool; 3]) -> Result<(), Failure> {
     let [ok_i, ok_ii, ok_iii] = acceptance;
-    let got = adaptive(conditions([air, air, 0.1, 0.5]), celsius(20.0), Standard::En, AdaptiveOptions::default()).ok_or(Failure::Missing("adaptive comfort"))?;
+    let got = adaptive(conditions([air, air, 0.1, 0.5]), ThermodynamicTemperature::new::<degree_celsius>(20.0), Standard::En, AdaptiveOptions::default())
+        .ok_or(Failure::Missing(Missing::AdaptiveComfort))?;
     assert_abs_diff_eq!(got.comfort.get::<degree_celsius>(), 25.4, epsilon = 1.0e-10);
     assert_abs_diff_eq!(got.operative.get::<degree_celsius>(), air, epsilon = 1.0e-10);
     let Limits::En { category_i, category_ii, category_iii } = got.limits else {
-        return Err(Failure::Missing("EN limits"));
+        return Err(Failure::Missing(Missing::EnLimits));
     };
     assert_limit(category_i, [22.4, 27.4], ok_i);
     assert_limit(category_ii, [21.4, 28.4], ok_ii);
@@ -177,7 +195,8 @@ fn en_16798_asymmetric_acceptability(#[case] air: f64, #[case] acceptance: [bool
 #[case::ashrae(Standard::Ashrae, 24.6)]
 #[case::en(Standard::En, 24.333_333_333)]
 fn adaptive_operative_temperature_weights_radiation_by_standard(#[case] standard: Standard, #[case] want: f64) -> Result<(), Failure> {
-    let got = adaptive(conditions([23.0, 27.0, 0.4, 0.5]), celsius(20.0), standard, AdaptiveOptions::default()).ok_or(Failure::Missing("operative temperature"))?;
+    let got =
+        adaptive(conditions([23.0, 27.0, 0.4, 0.5]), ThermodynamicTemperature::new::<degree_celsius>(20.0), standard, AdaptiveOptions::default()).ok_or(Failure::Missing(Missing::AdaptiveComfort))?;
     assert_abs_diff_eq!(got.operative.get::<degree_celsius>(), want, epsilon = 1.0e-8);
     Ok(())
 }
@@ -186,7 +205,7 @@ fn adaptive_operative_temperature_weights_radiation_by_standard(#[case] standard
 #[case::ashrae_above(Standard::Ashrae, 33.6)]
 #[case::en_below(Standard::En, 9.9)]
 fn adaptive_is_unavailable_outside_running_mean_bounds(#[case] standard: Standard, #[case] running_mean: f64) {
-    assert_eq!(adaptive(conditions([24.0, 24.0, 0.1, 0.5]), celsius(running_mean), standard, AdaptiveOptions::default()), None);
+    assert_eq!(adaptive(conditions([24.0, 24.0, 0.1, 0.5]), ThermodynamicTemperature::new::<degree_celsius>(running_mean), standard, AdaptiveOptions::default()), None);
 }
 
 // --- [OUTDOOR]
@@ -195,10 +214,10 @@ fn outdoors(instant: &str) -> Result<Hour, Failure> {
     let start: Timestamp = instant.parse()?;
     Ok(Hour {
         interval: Range { start, end: start.checked_add(jiff::SignedDuration::from_secs(3600))? },
-        dry_bulb: Some(kelvins(300.0)),
-        relative_humidity: Some(fraction(0.5)),
-        pressure: Some(pressure(99_000.0)),
-        infrared: Some(flux(5.670_374_419e-8 * 250.0_f64.powi(4))),
+        dry_bulb: Some(ThermodynamicTemperature::new::<kelvin>(300.0)),
+        relative_humidity: Some(Ratio::new::<ratio>(0.5)),
+        pressure: Some(Pressure::new::<pascal>(99_000.0)),
+        infrared: Some(HeatFluxDensity::new::<watt_per_square_meter>(5.670_374_419e-8 * 250.0_f64.powi(4))),
         ..
     })
 }
@@ -206,7 +225,7 @@ fn outdoors(instant: &str) -> Result<Hour, Failure> {
 fn observed(hour: &Hour, exposure: Exposure) -> Result<Option<Conditions>, Failure> {
     let place = Place { position: Position::try_new(Angle::new::<degree>(0.0), Angle::new::<degree>(0.0))?, elevation: Elevation::try_new(Length::new::<meter>(0.0))?, zone: TimeZone::UTC };
     let hours = Hours::try_new(place, vec![hour.clone()])?.lit(None, None)?;
-    let (source, found) = outdoor(&hours, |_, _| exposure).next().ok_or(Failure::Missing("outdoor observation"))??;
+    let (source, found) = outdoor(&hours, |_, _| exposure).next().ok_or(Failure::Missing(Missing::OutdoorObservation))??;
     assert_eq!(source, hour);
     Ok(found)
 }
@@ -214,11 +233,11 @@ fn observed(hour: &Hour, exposure: Exposure) -> Result<Option<Conditions>, Failu
 fn exposure(sky_view: f64, surfaces: Option<ThermodynamicTemperature>) -> Exposure {
     Exposure {
         facing: Angle::new::<degree>(0.0),
-        transmittance: fraction(1.0),
-        sky_view: fraction(sky_view),
-        sunlit: fraction(1.0),
+        transmittance: Ratio::new::<ratio>(1.0),
+        sky_view: Ratio::new::<ratio>(sky_view),
+        sunlit: Ratio::new::<ratio>(1.0),
         surfaces,
-        air_speed: speed(0.8),
+        air_speed: Velocity::new::<meter_per_second>(0.8),
         options: SolarGainOptions::default(),
     }
 }
@@ -229,9 +248,12 @@ fn exposure(sky_view: f64, surfaces: Option<ThermodynamicTemperature>) -> Exposu
 #[case::partial_view(0.5, Some(310.0), 298.158_766_697)]
 #[case::air_temperature_surfaces(1.0, None, 278.352_000_328)]
 fn outdoor_night_blackbody_view_factors(#[case] sky_view: f64, #[case] surfaces: Option<f64>, #[case] want_kelvins: f64) -> Result<(), Failure> {
-    let got = observed(&outdoors("2024-03-20T00:00:00Z")?, exposure(sky_view, surfaces.map(kelvins)))?.ok_or(Failure::Missing("outdoor conditions"))?;
+    let got = observed(&outdoors("2024-03-20T00:00:00Z")?, exposure(sky_view, surfaces.map(ThermodynamicTemperature::new::<kelvin>)))?.ok_or(Failure::Missing(Missing::OutdoorConditions))?;
     assert_abs_diff_eq!(got.mean_radiant.get::<kelvin>(), want_kelvins, epsilon = 1.0e-6);
-    assert_eq!((got.dry_bulb, got.relative_humidity, got.air_speed, got.pressure), (kelvins(300.0), fraction(0.5), speed(0.8), Some(pressure(99_000.0))));
+    assert_eq!(
+        (got.dry_bulb, got.relative_humidity, got.air_speed, got.pressure),
+        (ThermodynamicTemperature::new::<kelvin>(300.0), Ratio::new::<ratio>(0.5), Velocity::new::<meter_per_second>(0.8), Some(Pressure::new::<pascal>(99_000.0)))
+    );
     Ok(())
 }
 
@@ -252,10 +274,14 @@ fn outdoor_daytime_requires_solar_measurements() -> Result<(), Failure> {
 
 #[test]
 fn outdoor_opaque_cover_eliminates_solar_gain() -> Result<(), Failure> {
-    let hour = Hour { direct_irradiance: Some(flux(800.0)), diffuse_irradiance: Some(flux(100.0)), ..outdoors("2024-03-20T12:00:00Z")? };
+    let hour = Hour {
+        direct_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(800.0)),
+        diffuse_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(100.0)),
+        ..outdoors("2024-03-20T12:00:00Z")?
+    };
     let exposed = exposure(1.0, None);
-    let opaque = observed(&hour, Exposure { transmittance: fraction(0.0), ..exposed })?.ok_or(Failure::Missing("opaque cover conditions"))?;
-    let open = observed(&hour, exposed)?.ok_or(Failure::Missing("open conditions"))?;
+    let opaque = observed(&hour, Exposure { transmittance: Ratio::new::<ratio>(0.0), ..exposed })?.ok_or(Failure::Missing(Missing::OutdoorConditions))?;
+    let open = observed(&hour, exposed)?.ok_or(Failure::Missing(Missing::OutdoorConditions))?;
     assert_abs_diff_eq!(opaque.mean_radiant.get::<kelvin>(), 278.352_000_328, epsilon = 1.0e-6);
     assert!(open.mean_radiant > opaque.mean_radiant, "sun exposure adds radiant heat");
     Ok(())
@@ -270,7 +296,7 @@ fn iso_7730_annex_d_after_iso_9920_clothing_and_velocity_corrections(#[case] env
     let [met, clo] = person;
     let [vote, dissatisfied] = expected;
     let result = pmv(conditions(environment), MetabolicRate::from_met(met), ClothingInsulation::from_clo(clo), Either::Left(PmvPpdIsoOptions { round_output: false, ..PmvPpdIsoOptions::default() }))
-        .ok_or(Failure::Missing("ISO vote"))?;
+        .ok_or(Failure::Missing(Missing::PredictedMeanVote))?;
     assert_abs_diff_eq!(result.pmv, vote, epsilon = 0.012);
     assert_abs_diff_eq!(result.ppd, dissatisfied, epsilon = 0.6);
     assert_eq!(result.compliance, None);
@@ -285,7 +311,7 @@ fn pythermalcomfort_ashrae_pmv_after_relative_speed_and_dynamic_clothing() -> Re
         ClothingInsulation::from_clo(0.6),
         Either::Right(PmvPpdAshraeOptions { round_output: false, ..PmvPpdAshraeOptions::default() }),
     )
-    .ok_or(Failure::Missing("ASHRAE vote"))?;
+    .ok_or(Failure::Missing(Missing::PredictedMeanVote))?;
     assert_abs_diff_eq!(result.pmv, -0.216_087, epsilon = 0.015);
     assert_abs_diff_eq!(result.ppd, 5.968_552, epsilon = 0.15);
     assert_eq!((result.compliance, result.tsv), (Some(true), Some(ThermalSensation::Neutral)));
@@ -303,7 +329,7 @@ fn pmv_is_unavailable_outside_standard_ranges(#[case] options: Either<PmvPpdIsoO
 
 #[test]
 fn pythermalcomfort_utci_reference_temperature_and_stress_band() -> Result<(), Failure> {
-    let (got, stress) = utci(conditions([35.0, 45.0, 0.1, 0.5]), speed(1.0)).ok_or(Failure::Missing("UTCI"))?;
+    let (got, stress) = utci(conditions([35.0, 45.0, 0.1, 0.5]), Velocity::new::<meter_per_second>(1.0)).ok_or(Failure::Missing(Missing::Utci))?;
     assert_abs_diff_eq!(got.get::<degree_celsius>(), 38.887_683, epsilon = 0.01);
     assert_eq!(stress, StressCategory::VeryStrongHeatStress);
     Ok(())
@@ -311,7 +337,7 @@ fn pythermalcomfort_utci_reference_temperature_and_stress_band() -> Result<(), F
 
 #[test]
 fn broede_2021_zenodo_5503968_sunny_cold_reference_vector() -> Result<(), Failure> {
-    let (got, stress) = utci(conditions([-30.5, 19.9, 0.1, 0.84]), speed(2.0)).ok_or(Failure::Missing("UTCI"))?;
+    let (got, stress) = utci(conditions([-30.5, 19.9, 0.1, 0.84]), Velocity::new::<meter_per_second>(2.0)).ok_or(Failure::Missing(Missing::Utci))?;
     assert_abs_diff_eq!(got.get::<degree_celsius>(), -21.4, epsilon = 0.6);
     assert_eq!(stress, StressCategory::StrongColdStress);
     Ok(())
@@ -319,7 +345,7 @@ fn broede_2021_zenodo_5503968_sunny_cold_reference_vector() -> Result<(), Failur
 
 #[test]
 fn utci_is_unavailable_outside_the_polynomial_domain() {
-    assert_eq!(utci(conditions([20.0, 20.0, 0.1, 0.5]), speed(0.49)), None);
+    assert_eq!(utci(conditions([20.0, 20.0, 0.1, 0.5]), Velocity::new::<meter_per_second>(0.49)), None);
 }
 
 // --- [EQUIVALENT_TEMPERATURES]
@@ -332,16 +358,16 @@ fn utci_is_unavailable_outside_the_polynomial_domain() {
 #[case::apparent(Index::Apparent(AtOptions::default()), [32.0, 34.0, 0.3, 0.7], 38.8, 0.1)]
 #[case::wind_chill(Index::WindChill(WindChillTemperatureOptions::default()), [-10.0, -10.0, 5.0, 0.5], -17.4, 0.1)]
 fn pythermalcomfort_equivalent_temperature_vectors(#[case] index: Index, #[case] environment: [f64; 4], #[case] want: f64, #[case] tolerance: f64) -> Result<(), Failure> {
-    let got = equivalent(conditions(environment), index).ok_or(Failure::Missing("equivalent temperature"))?;
+    let got = equivalent(conditions(environment), index).ok_or(Failure::Missing(Missing::EquivalentTemperature))?;
     assert_abs_diff_eq!(got.get::<degree_celsius>(), want, epsilon = tolerance);
     Ok(())
 }
 
 #[test]
 fn measured_atmospheric_pressure_overrides_pet_options() -> Result<(), Failure> {
-    let environment = Conditions { pressure: Some(pressure(85_000.0)), ..conditions([30.0, 35.0, 0.2, 0.6]) };
+    let environment = Conditions { pressure: Some(Pressure::new::<pascal>(85_000.0)), ..conditions([30.0, 35.0, 0.2, 0.6]) };
     let index = Index::Pet { met: MetabolicRate::from_met(1.2), clo: ClothingInsulation::from_clo(0.5), options: PetOptions::default() };
-    let got = equivalent(environment, index).ok_or(Failure::Missing("altitude PET"))?;
+    let got = equivalent(environment, index).ok_or(Failure::Missing(Missing::EquivalentTemperature))?;
     assert_abs_diff_eq!(got.get::<degree_celsius>(), 33.47, epsilon = 0.1);
     Ok(())
 }

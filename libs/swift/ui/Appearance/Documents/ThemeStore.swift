@@ -1,6 +1,7 @@
 internal import CryptoKit
 internal import Darwin
 internal import Dispatch
+internal import Errors
 internal import Files
 public import Foundation
 internal import Logging
@@ -295,7 +296,7 @@ public actor ThemeStore {
         }
     }
 
-    private func processDelivery(_ delivery: Result<FileEvent.Delivery, FileError>, parent: URL, from watcher: UUID) -> Bool {
+    private func processDelivery(_ delivery: Result<FileEvent.Delivery, DomainError<FileReason>>, parent: URL, from watcher: UUID) -> Bool {
         let outcome = Result { () throws(ThemeError) in
             let event = try Self.withFile(parent) { try delivery.get() }
             try receive(event, from: watcher)
@@ -685,15 +686,19 @@ public actor ThemeStore {
 
     private static func decode(_ data: Data, from file: URL) throws(ThemeError) -> ThemeDocument {
         try withFile(file) {
-            try Result { try JSONDecoder().decode(ThemeDocument.self, from: data) }
-                .mapError { error in
-                    (error as? DecodingError).map { cause in ThemeError(file: file, reason: .decoding(cause: cause as NSError)) } ?? error
-                }
-                .get()
+            do {
+                return try JSONDecoder().decode(ThemeDocument.self, from: data)
+            } catch let cause as DecodingError {
+                throw ThemeError(file: file, reason: .decoding(cause: cause as NSError))
+            }
         }
     }
 
     private static func withFile<Value>(_ file: URL, _ operation: () throws -> Value) throws(ThemeError) -> Value {
-        try Result(catching: operation).mapError { error in ThemeError(file: file, error) }.get()
+        do {
+            return try operation()
+        } catch {
+            throw ThemeError(file: file, error)
+        }
     }
 }

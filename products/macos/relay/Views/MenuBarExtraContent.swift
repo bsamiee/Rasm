@@ -2,6 +2,7 @@ internal import AppKit
 internal import Appearance
 internal import CasePathsCore
 internal import DeveloperToolsSupport
+internal import Errors
 internal import Foundation
 internal import Interaction
 internal import Interface
@@ -79,7 +80,7 @@ struct MenuBarExtraContent: View {
     @Environment(\.theme) private var theme
     @Environment(OverlayController.self) private var overlays: OverlayController?
 
-    let store: @MainActor () -> Result<AccountStore, ProcessError>?
+    let store: @MainActor () -> Result<AccountStore, DomainError<ProcessReason>>?
 
     var body: some View {
         let current = store()
@@ -116,7 +117,7 @@ struct MenuBarExtraContent: View {
     }
 
     @ContentBuilder
-    private func accounts(_ store: Result<AccountStore, ProcessError>?, at now: Date) -> some View {
+    private func accounts(_ store: Result<AccountStore, DomainError<ProcessReason>>?, at now: Date) -> some View {
         switch store {
             case .success(let store):
                 switch store.storageState {

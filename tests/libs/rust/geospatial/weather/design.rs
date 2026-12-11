@@ -1,3 +1,5 @@
+use core::iter;
+
 use approx::assert_abs_diff_eq;
 use jiff::civil;
 use rasm_weather::{Edition, Hour, Hours, computed, profile};
@@ -10,7 +12,7 @@ use uom::si::temperature_interval::kelvin;
 use uom::si::thermodynamic_temperature::degree_celsius;
 use uom::si::velocity::meter_per_second;
 
-use crate::climate::{Failure, place, reading};
+use crate::climate::{Failure, Missing, place, reading};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,18 +40,18 @@ fn design_returns_gumbel_levels_of_annual_maxima_and_minima() -> Result<(), Fail
     let identified = computed(&Hours::try_new(place(40.0)?, records)?, "Reference years".to_owned(), Ratio::new::<ratio>(0.01))?;
     let annual = identified.extremes.dry_bulb;
     assert_eq!(annual.mean.map(|temperature| temperature.map(|value| value.get::<degree_celsius>())), [Some(32.0), Some(-8.0)]);
-    assert_abs_diff_eq!(annual.deviation[0].ok_or(Failure::Missing("max deviation"))?.get::<kelvin>(), 2.0, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(annual.deviation[1].ok_or(Failure::Missing("min deviation"))?.get::<kelvin>(), 4.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(annual.deviation[0].ok_or(Failure::Missing(Missing::Deviation))?.get::<kelvin>(), 2.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(annual.deviation[1].ok_or(Failure::Missing(Missing::Deviation))?.get::<kelvin>(), 4.0, epsilon = 1.0e-9);
     let return_levels = [
         [33.438_890_404_346_37, -10.877_780_808_692_728],
         [34.609_101_998_321_194, -13.218_203_996_642_384],
         [35.731_597_054_343_89, -15.463_194_108_687_77],
         [37.184_551_765_313_79, -18.369_103_530_627_59],
     ];
-    for (got, expected) in annual.returns.into_iter().zip(return_levels) {
+    for (got, expected) in iter::zip(annual.returns, return_levels) {
         let [high, low] = got;
-        assert_abs_diff_eq!(high.ok_or(Failure::Missing("annual max return"))?.get::<degree_celsius>(), expected[0], epsilon = 1.0e-9);
-        assert_abs_diff_eq!(low.ok_or(Failure::Missing("annual min return"))?.get::<degree_celsius>(), expected[1], epsilon = 1.0e-9);
+        assert_abs_diff_eq!(high.ok_or(Failure::Missing(Missing::ReturnLevel))?.get::<degree_celsius>(), expected[0], epsilon = 1.0e-9);
+        assert_abs_diff_eq!(low.ok_or(Failure::Missing(Missing::ReturnLevel))?.get::<degree_celsius>(), expected[1], epsilon = 1.0e-9);
     }
     assert_eq!((identified.heating.month, identified.cooling.month, identified.source, identified.edition), (Some(1), Some(7), "Reference years".to_owned(), Edition::Ashrae2021 { shielding: None }));
     Ok(())
@@ -86,12 +88,12 @@ fn design_identifies_hot_month_range_and_wraps_coincident_wind_bearing() -> Resu
         .collect::<Result<Vec<_>, Failure>>()?;
     let design = computed(&Hours::try_new(place(40.0)?, records)?, "Observations".to_owned(), Ratio::new::<ratio>(1.0))?;
     assert_eq!((design.heating.month, design.cooling.month), (Some(1), Some(7)));
-    assert_abs_diff_eq!(design.cooling.range.ok_or(Failure::Missing("daily range"))?.get::<kelvin>(), 10.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(design.cooling.range.ok_or(Failure::Missing(Missing::DailyRange))?.get::<kelvin>(), 10.0, epsilon = 1.0e-9);
     assert_eq!(design.heating.dry_bulb, [Some(ThermodynamicTemperature::new::<degree_celsius>(0.0)); 2]);
     assert_eq!(design.cooling.dry_bulb, [(Some(ThermodynamicTemperature::new::<degree_celsius>(32.0)), None); 3]);
     let (speed, direction) = design.cooling.coincident;
-    assert_abs_diff_eq!(speed.ok_or(Failure::Missing("wind speed"))?.get::<meter_per_second>(), 7.0, epsilon = 1.0e-9);
-    let bearing = direction.ok_or(Failure::Missing("wind bearing"))?.get::<degree>();
+    assert_abs_diff_eq!(speed.ok_or(Failure::Missing(Missing::WindSpeed))?.get::<meter_per_second>(), 7.0, epsilon = 1.0e-9);
+    let bearing = direction.ok_or(Failure::Missing(Missing::WindBearing))?.get::<degree>();
     assert_abs_diff_eq!(bearing.min(360.0 - bearing), 0.0, epsilon = 1.0e-9);
     assert_eq!(design.extremes.wind, [Some(Velocity::new::<meter_per_second>(12.0)); 3]);
     Ok(())
@@ -122,20 +124,20 @@ fn design_heating_cooling_and_extreme_wind_percentiles_interpolate_inside_sample
         .chain((0_i8..=15).map(|start| (42, start)))
         .enumerate()
         .map(|(index, (day, start))| {
-            let index = f64::from(u16::try_from(index).map_err(|_| Failure::Missing("sample index"))?);
+            let index = f64::from(u16::try_from(index).map_err(|_| Failure::Missing(Missing::SampleIndex))?);
             let date = civil::Date::new(2024, 1, 1)?.checked_add(jiff::Span::new().days(i64::from(day - 1)))?;
             Ok(Hour { wind_speed: Some(Velocity::new::<meter_per_second>(0.01 * index)), ..reading(date, start, 1, Some(0.05_f64.mul_add(index, -20.0)))? })
         })
         .collect::<Result<Vec<_>, Failure>>()?;
     let design = computed(&Hours::try_new(place(40.0)?, records)?, "Linear sample".to_owned(), Ratio::new::<ratio>(0.0))?;
-    for (actual, expected) in design.heating.dry_bulb.into_iter().zip([-19.833_266_666_666_667, -19.533_166_666_666_666]) {
-        assert_abs_diff_eq!(actual.ok_or(Failure::Missing("heating quantile"))?.get::<degree_celsius>(), expected, epsilon = 1.0e-9);
+    for (actual, expected) in iter::zip(design.heating.dry_bulb, [-19.833_266_666_666_667, -19.533_166_666_666_666]) {
+        assert_abs_diff_eq!(actual.ok_or(Failure::Missing(Missing::Quantile))?.get::<degree_celsius>(), expected, epsilon = 1.0e-9);
     }
-    for ((actual, _), expected) in design.cooling.dry_bulb.into_iter().zip([29.783_266_666_666_67, 29.483_166_666_666_676, 28.983]) {
-        assert_abs_diff_eq!(actual.ok_or(Failure::Missing("cooling quantile"))?.get::<degree_celsius>(), expected, epsilon = 1.0e-9);
+    for ((actual, _), expected) in iter::zip(design.cooling.dry_bulb, [29.783_266_666_666_67, 29.483_166_666_666_676, 28.983]) {
+        assert_abs_diff_eq!(actual.ok_or(Failure::Missing(Missing::Quantile))?.get::<degree_celsius>(), expected, epsilon = 1.0e-9);
     }
-    for (actual, expected) in design.extremes.wind.into_iter().zip([9.896_633_333_333_334, 9.746_583_333_333_334, 9.4965]) {
-        assert_abs_diff_eq!(actual.ok_or(Failure::Missing("extreme wind quantile"))?.get::<meter_per_second>(), expected, epsilon = 1.0e-9);
+    for (actual, expected) in iter::zip(design.extremes.wind, [9.896_633_333_333_334, 9.746_583_333_333_334, 9.4965]) {
+        assert_abs_diff_eq!(actual.ok_or(Failure::Missing(Missing::Quantile))?.get::<meter_per_second>(), expected, epsilon = 1.0e-9);
     }
     Ok(())
 }
@@ -149,21 +151,21 @@ fn design_saturated_observations_have_identical_coincident_dry_wet_and_dew_point
         .collect::<Result<Vec<_>, Failure>>()?;
     let design = computed(&Hours::try_new(place(40.0)?, records)?, "Saturated".to_owned(), Ratio::new::<ratio>(0.01))?;
     for (dry, wet) in design.cooling.dry_bulb {
-        assert_abs_diff_eq!(dry.ok_or(Failure::Missing("dry bulb"))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
-        assert_abs_diff_eq!(wet.ok_or(Failure::Missing("wet bulb"))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
+        assert_abs_diff_eq!(dry.ok_or(Failure::Missing(Missing::DryBulb))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
+        assert_abs_diff_eq!(wet.ok_or(Failure::Missing(Missing::WetBulb))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
     }
     for (wet, dry) in design.cooling.wet_bulb {
-        assert_abs_diff_eq!(wet.ok_or(Failure::Missing("wet bulb"))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
-        assert_abs_diff_eq!(dry.ok_or(Failure::Missing("dry bulb"))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
+        assert_abs_diff_eq!(wet.ok_or(Failure::Missing(Missing::WetBulb))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
+        assert_abs_diff_eq!(dry.ok_or(Failure::Missing(Missing::DryBulb))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
     }
     for humidity in design.cooling.dehumidification {
-        assert_abs_diff_eq!(humidity.dew_point.ok_or(Failure::Missing("dew point"))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
-        assert_abs_diff_eq!(humidity.humidity_ratio.ok_or(Failure::Missing("mixing ratio"))?.get::<ratio>(), 0.014_70, epsilon = 2.0e-5);
-        assert_abs_diff_eq!(humidity.dry_bulb.ok_or(Failure::Missing("coincident dry bulb"))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
+        assert_abs_diff_eq!(humidity.dew_point.ok_or(Failure::Missing(Missing::DewPoint))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
+        assert_abs_diff_eq!(humidity.humidity_ratio.ok_or(Failure::Missing(Missing::HumidityRatio))?.get::<ratio>(), 0.014_70, epsilon = 2.0e-5);
+        assert_abs_diff_eq!(humidity.dry_bulb.ok_or(Failure::Missing(Missing::DryBulb))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
     }
     for (energy, dry) in design.cooling.enthalpy {
-        assert_abs_diff_eq!(energy.ok_or(Failure::Missing("enthalpy"))?.value, 57_400.0, epsilon = 150.0);
-        assert_abs_diff_eq!(dry.ok_or(Failure::Missing("coincident dry bulb"))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
+        assert_abs_diff_eq!(energy.ok_or(Failure::Missing(Missing::Enthalpy))?.value, 57_400.0, epsilon = 150.0);
+        assert_abs_diff_eq!(dry.ok_or(Failure::Missing(Missing::DryBulb))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);
     }
     Ok(())
 }

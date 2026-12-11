@@ -1,4 +1,4 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use core::cell::OnceCell;
 use std::rc::Rc;

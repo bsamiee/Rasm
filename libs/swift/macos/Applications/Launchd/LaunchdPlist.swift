@@ -1,14 +1,40 @@
 package import CasePaths
-import Darwin
-import Encoding
+internal import Darwin
+package import Encoding
+package import Errors
 package import Foundation
 package import System
-import launch
+internal import launch
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct LaunchdPlist: Codable, Equatable, Sendable {
     // --- [TYPES]
+
+    package enum SocketType: String, Codable, Equatable, Hashable, Sendable {
+        case stream
+        case dgram
+        case seqpacket
+    }
+
+    package enum SocketFamily: String, Codable, Equatable, Hashable, Sendable {
+        case ipv4 = "IPv4"
+        case ipv6 = "IPv6"
+        case ipv4v6 = "IPv4v6"
+        case unix = "Unix"
+    }
+
+    package enum SocketProtocol: String, Codable, Equatable, Hashable, Sendable {
+        case tcp = "TCP"
+        case udp = "UDP"
+    }
+
+    package enum ProcessType: String, Codable, Equatable, Hashable, Sendable {
+        case background = "Background"
+        case standard = "Standard"
+        case adaptive = "Adaptive"
+        case interactive = "Interactive"
+    }
 
     @CasePathable
     package enum ExitTimeOut: Codable, Equatable, Sendable {
@@ -159,14 +185,14 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
             }
         }
 
-        package var type: String?
+        package var type: SocketType?
         package var passive: Bool?
         package var pathName: String?
         package var pathMode: Int?
         package var nodeName: String?
         private var service: Service?
-        package var family: String?
-        package var `protocol`: String?
+        package var family: SocketFamily?
+        package var `protocol`: SocketProtocol?
         package var secureWithKey: String?
 
         package var serviceName: String? {
@@ -175,14 +201,14 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         }
 
         package init(
-            type: String? = nil,
+            type: SocketType? = nil,
             passive: Bool? = nil,
             pathName: String? = nil,
             pathMode: Int? = nil,
             nodeName: String? = nil,
             serviceName: String? = nil,
-            family: String? = nil,
-            protocol: String? = nil,
+            family: SocketFamily? = nil,
+            protocol: SocketProtocol? = nil,
             secureWithKey: String? = nil,
         ) {
             self.type = type
@@ -197,18 +223,11 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         }
     }
 
-    private struct EnabledEntry: Codable, Equatable, Sendable {
+    private struct EnabledEntry: Decodable, Equatable, Sendable {
         let isEnabled: Bool
-
-        init(isEnabled: Bool = true) { self.isEnabled = isEnabled }
 
         init(from decoder: any Decoder) throws {
             isEnabled = try decoder.singleValueContainer().decodeIfMatching(Bool.self) ?? true
-        }
-
-        func encode(to encoder: any Encoder) throws {
-            var container = encoder.singleValueContainer()
-            try container.encode(isEnabled)
         }
     }
 
@@ -296,17 +315,18 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
     package var queueDirectories: [String]?
     package var sockets: [String: Socket]?
     package var machServices: Set<String>
-    package var launchEvents: Set<String>
+    package var launchEvents: [String: [String: JSONValue]]
     package var standardInPath: String?
     package var standardOutPath: String?
     package var standardErrorPath: String?
-    package var processType: String?
+    package var processType: ProcessType?
     package var enableTransactions: Bool?
     package var enablePressuredExit: Bool?
     package var associatedBundleIdentifiers: [String]?
 
     package init(
         label: String,
+        disabled: Bool? = nil,
         bundleProgram: String? = nil,
         program: String? = nil,
         programArguments: [String]? = nil,
@@ -315,11 +335,24 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         runAtLoad: Bool? = nil,
         keepAlive: KeepAlive? = nil,
         exitTimeOut: ExitTimeOut? = nil,
+        throttleInterval: Int? = nil,
+        startInterval: Int? = nil,
+        startCalendarInterval: [CalendarInterval]? = nil,
+        watchPaths: [String]? = nil,
+        queueDirectories: [String]? = nil,
         sockets: [String: Socket]? = nil,
         machServices: Set<String> = [],
-        launchEvents: Set<String> = [],
+        launchEvents: [String: [String: JSONValue]] = [:],
+        standardInPath: String? = nil,
+        standardOutPath: String? = nil,
+        standardErrorPath: String? = nil,
+        processType: ProcessType? = nil,
+        enableTransactions: Bool? = nil,
+        enablePressuredExit: Bool? = nil,
+        associatedBundleIdentifiers: [String]? = nil,
     ) {
         self.label = label
+        self.disabled = disabled
         self.bundleProgram = bundleProgram
         self.program = program
         self.programArguments = programArguments
@@ -328,9 +361,21 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         self.runAtLoad = runAtLoad
         self.keepAlive = keepAlive
         self.exitTimeOut = exitTimeOut
+        self.throttleInterval = throttleInterval
+        self.startInterval = startInterval
+        self.startCalendarInterval = startCalendarInterval
+        self.watchPaths = watchPaths
+        self.queueDirectories = queueDirectories
         self.sockets = sockets
         self.machServices = machServices
         self.launchEvents = launchEvents
+        self.standardInPath = standardInPath
+        self.standardOutPath = standardOutPath
+        self.standardErrorPath = standardErrorPath
+        self.processType = processType
+        self.enableTransactions = enableTransactions
+        self.enablePressuredExit = enablePressuredExit
+        self.associatedBundleIdentifiers = associatedBundleIdentifiers
     }
 
     package init(from decoder: any Decoder) throws {
@@ -352,11 +397,11 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         queueDirectories = try fields.decodeIfPresent([String].self, forKey: .queueDirectories)
         sockets = try fields.decodeIfPresent([String: Socket].self, forKey: .sockets)
         machServices = Set((try fields.decodeIfPresent([String: EnabledEntry].self, forKey: .machServices) ?? [:]).filter(\.value.isEnabled).keys)
-        launchEvents = Set((try fields.decodeIfPresent([String: EnabledEntry].self, forKey: .launchEvents) ?? [:]).filter(\.value.isEnabled).keys)
+        launchEvents = try fields.decodeIfPresent([String: [String: JSONValue]].self, forKey: .launchEvents) ?? [:]
         standardInPath = try fields.decodeIfPresent(String.self, forKey: .standardInPath)
         standardOutPath = try fields.decodeIfPresent(String.self, forKey: .standardOutPath)
         standardErrorPath = try fields.decodeIfPresent(String.self, forKey: .standardErrorPath)
-        processType = try fields.decodeIfPresent(String.self, forKey: .processType)
+        processType = try fields.decodeIfPresent(ProcessType.self, forKey: .processType)
         enableTransactions = try fields.decodeIfPresent(Bool.self, forKey: .enableTransactions)
         enablePressuredExit = try fields.decodeIfPresent(Bool.self, forKey: .enablePressuredExit)
         associatedBundleIdentifiers = try Self.decodeOneOrMany(String.self, from: fields, forKey: .associatedBundleIdentifiers)
@@ -394,7 +439,7 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
         try fields.encodeIfPresent(queueDirectories, forKey: .queueDirectories)
         try fields.encodeIfPresent(sockets, forKey: .sockets)
         if !machServices.isEmpty { try fields.encode(Dictionary(uniqueKeysWithValues: machServices.map { name in (name, true) }), forKey: .machServices) }
-        if !launchEvents.isEmpty { try fields.encode(Dictionary(uniqueKeysWithValues: launchEvents.map { name in (name, [String: String]()) }), forKey: .launchEvents) }
+        if !launchEvents.isEmpty { try fields.encode(launchEvents, forKey: .launchEvents) }
         try fields.encodeIfPresent(standardInPath, forKey: .standardInPath)
         try fields.encodeIfPresent(standardOutPath, forKey: .standardOutPath)
         try fields.encodeIfPresent(standardErrorPath, forKey: .standardErrorPath)
@@ -408,29 +453,36 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LaunchdPlist {
-    package init(data: Data, subject: String = "launchd plist") throws(LaunchdError) {
-        self = try Result { try PropertyListDecoder().decode(Self.self, from: data) }
-            .mapError { error in LaunchdError(subject: subject, reason: .foundation(error as NSError)) }
-            .get()
+    package init(data: Data, subject: String = "launchd plist") throws(DomainError<ApplicationReason>) {
+        do {
+            self = try PropertyListDecoder().decode(Self.self, from: data)
+        } catch {
+            throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError))
+        }
     }
 
-    package init(contentsOf url: URL) throws(LaunchdError) {
+    package init(contentsOf url: URL) throws(DomainError<ApplicationReason>) {
         let path = url.path(percentEncoded: false)
-        let data = try Result { try Data(contentsOf: url) }
-            .mapError { error in LaunchdError(subject: path, reason: .foundation(error as NSError)) }
-            .get()
+        let data = try Self.readData(at: url, subject: path)
         try self.init(data: data, subject: path)
     }
 
-    package func encodePropertyList() throws(LaunchdError) -> Data {
+    package func encodePropertyList() throws(DomainError<ApplicationReason>) -> Data {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .xml
-        return try Result { try encoder.encode(self) }
-            .mapError { error in LaunchdError(subject: label, reason: .foundation(error as NSError)) }
-            .get()
+        do {
+            return try encoder.encode(self)
+        } catch {
+            throw DomainError<ApplicationReason>(subject: label, reason: .foundation(error as NSError))
+        }
     }
 
-    package func resolveExecutable(in bundle: URL? = nil) -> FilePath? {
+    package func resolveExecutable(
+        in bundle: URL? = nil,
+        isExecutable: (FilePath) -> Bool = { candidate in
+            unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 }
+        },
+    ) -> FilePath? {
         if let relative = bundleProgram {
             guard !relative.isEmpty else { return nil }
             return bundle.map { bundle in FilePath(bundle.path(percentEncoded: false)).appending(relative) }
@@ -441,8 +493,16 @@ extension LaunchdPlist {
         if let component = FilePath.Component(target), component.kind == .regular {
             return _PATH_STDPATH.split(separator: ":").lazy
                 .map { directory in FilePath(String(directory)).appending(component) }
-                .first { candidate in unsafe access(candidate.string, X_OK) == 0 }
+                .first(where: isExecutable)
         }
         return FilePath("/").pushing(FilePath(workingDirectory ?? "/")).pushing(path)
+    }
+
+    private static func readData(at url: URL, subject: String) throws(DomainError<ApplicationReason>) -> Data {
+        do {
+            return try Data(contentsOf: url)
+        } catch {
+            throw DomainError<ApplicationReason>(subject: subject, reason: .foundation(error as NSError))
+        }
     }
 }

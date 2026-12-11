@@ -1,21 +1,16 @@
 use std::io;
 #[cfg(unix)]
 use std::process::Stdio;
-use std::sync::LazyLock;
 
 use proptest::{prop_assert_eq, property_test};
 use rasm_process::{lines, spawn};
 use rstest::rstest;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::Builder;
 use tokio::time::timeout;
 
-use crate::{BOUND, Failure, GRACE, peer};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| Builder::new_current_thread().build());
+use crate::{BOUND, Failure, GRACE, Missing, peer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -67,7 +62,7 @@ async fn split_async_reads_reassemble_utf8_and_crlf() -> Result<(), Failure> {
 fn unicode_records_keep_whole_character_prefixes(#[strategy = "[^\\r\\n]{0,64}"] first: String, #[strategy = "[^\\r\\n]{0,64}"] second: String, #[strategy = 1_usize..128] limit: usize) {
     let expected = [&first, &second].map(|record| record.char_indices().take_while(|(offset, character)| offset + character.len_utf8() <= limit).map(|(_, character)| character).collect::<String>());
     let input = format!("{first}\n{second}\n");
-    let runtime = RUNTIME.as_ref().map_err(|error| proptest::test_runner::TestCaseError::fail(error.to_string()))?;
+    let runtime = Builder::new_current_thread().build()?;
     let mut got = Vec::new();
     runtime.block_on(lines(input.as_bytes(), limit.try_into()?, |line| got.push(line.to_owned())));
     prop_assert_eq!(got, expected, "line limit {}, input {:?}", limit, input);
@@ -137,7 +132,7 @@ async fn standard_over_pipes() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut child = peer(folder.path(), "standard").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let input = b"pipe\0payload\xff\n";
-    let mut write = child.stdin.take().ok_or(Failure::Missing("stdin"))?;
+    let mut write = child.stdin.take().ok_or(Failure::Missing(Missing::Stdin))?;
     write.write_all(input).await?;
     drop(write);
     let output = timeout(BOUND, child.wait_with_output()).await??;
@@ -151,9 +146,11 @@ async fn standard_over_regular_files() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let (source, target) = (folder.path().join("source"), folder.path().join("target"));
     let input = b"file\0payload\xff\n";
-    fs_err::write(&source, input)?;
-    let mut child = peer(folder.path(), "standard").stdin(fs_err::File::open(source)?.into_file()).stdout(fs_err::File::create(&target)?.into_file()).spawn()?;
+    fs_err::tokio::write(&source, input).await?;
+    let stdin = fs_err::tokio::File::open(source).await?.into_std().await.into_file();
+    let stdout = fs_err::tokio::File::create(&target).await?.into_std().await.into_file();
+    let mut child = peer(folder.path(), "standard").stdin(stdin).stdout(stdout).spawn()?;
     assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(0));
-    assert_eq!(fs_err::read(target)?, input);
+    assert_eq!(fs_err::tokio::read(target).await?, input);
     Ok(())
 }

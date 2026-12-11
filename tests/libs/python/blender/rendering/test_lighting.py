@@ -90,7 +90,7 @@ def test_nonpositive_hardness_yields_ambient_only_layout(hardness: float) -> Non
     """Zero or negative directional hardness produces no directional lights and tints the normalized key into ambient."""
     reading = _reading(key=(0.4, 0.2, 0.1), hardness=hardness)
     arranged = settled(Matched(tint=(1.0, 0.5, 0.25)).arranged(reading))
-    assert arranged.lights == ()
+    assert not arranged.lights
     assert arranged.ambient == AmbientLight(color=(1.0, 0.25, 0.0625))
 
 
@@ -120,7 +120,7 @@ def test_rim_light_is_omitted_when_any_input_is_absent(rim_offset: float | None,
     """Omitting rim offset, reading rim color, or reading backlight alone suppresses the rim light."""
     reading = _reading(direction=(0.5, 0.25), rim=reading_rim, backlight=reading_backlight)
     arranged = settled(Matched(count=4, rim=rim_offset, ambient=None).arranged(reading))
-    assert tuple(light for light in arranged.lights if light.role is LightRole.RIM) == ()
+    assert not any(light.role is LightRole.RIM for light in arranged.lights)
 
 
 def test_accents_map_palette_past_key_and_respect_light_count() -> None:
@@ -131,8 +131,8 @@ def test_accents_map_palette_past_key_and_respect_light_count() -> None:
         PaletteEntry(color=np.array([0.1, 0.1, 0.2]), position=(0.0, 1.0), share=0.2),
     )
     reading = _reading(key=(0.8, 0.4, 0.2), rim=Some((0.8, 0.8, 0.8)), backlight=Some(0.0), palette=palette)
-    full = settled(Matched(count=5, rim=0.0, ambient=None).arranged(reading))
-    truncated = settled(Matched(count=3, rim=0.0, ambient=None).arranged(reading))
+    full = settled(Matched(count=5, ambient=None).arranged(reading))
+    truncated = settled(Matched(ambient=None).arranged(reading))
     assert tuple(light.role for light in full.lights) == (LightRole.KEY, LightRole.FILL, LightRole.RIM, LightRole.ACCENT, LightRole.ACCENT)
     assert tuple(light.role for light in truncated.lights) == (LightRole.KEY, LightRole.FILL, LightRole.RIM)
     for accent, expected in zip(full.lights[3:], ((math.pi / 2.0, -math.pi / 2.0, -1.0), (-math.pi / 2.0, math.pi / 2.0, -2.0)), strict=True):
@@ -173,10 +173,10 @@ def test_color_strength_and_saturation_transform_light_colors(ocio_config: PyOpe
     """Zero strength flattens to white, unit preserves color, zero saturation preserves CIE luminance while equalizing channels, and boost clamps negatives."""
     source = (0.8, 0.3, 0.1)
     layout = Arranged(lights=(Light(color=source),))
-    (flattened,) = settled(Rig(color_strength=0.0, color_saturation=1.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
-    (identity,) = settled(Rig(color_strength=1.0, color_saturation=1.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
+    (flattened,) = settled(Rig(color_strength=0.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
+    (identity,) = settled(Rig(color_strength=1.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
     (achromatic,) = settled(Rig(color_strength=1.0, color_saturation=0.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
-    (boosted,) = settled(Rig(color_strength=3.0, color_saturation=1.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
+    (boosted,) = settled(Rig(color_strength=3.0, layout=layout).placements(ocio_config, 1.0, NOTHING)).to_list()
     to_xyz = ocio_config.getProcessor(
         PyOpenColorIO.GroupTransform([
             PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
@@ -210,7 +210,7 @@ def test_scaling_overflow_returns_failed_fault(ocio_config: PyOpenColorIO.Config
 
 def test_placed_light_power_overflow_returns_failed_fault() -> None:
     """Float64 overflow in radiant power computation returns a FAILED fault."""
-    (_,) = refused(PlacedLight(light=Light(emitter=Point()), reach=1e200, irradiance=1e200).power, Reason.FAILED)
+    assert len(refused(PlacedLight(light=Light(emitter=Point()), reach=1e200, irradiance=1e200).power, Reason.FAILED)) == 1
 
 
 # --- [PRESETS]

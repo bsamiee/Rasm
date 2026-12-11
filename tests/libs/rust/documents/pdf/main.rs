@@ -1,31 +1,85 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
+use core::num::TryFromIntError;
+use core::str::Utf8Error;
 use std::io;
 use std::sync::{Arc, LazyLock};
 
 use color::OpaqueColor;
 use fontdb::Database;
-use jiff::ZonedDateTime;
 use krilla::metadata::Metadata;
 use kurbo::{Line, Point, Rect, Shape as _, Size};
 use linesweeper::FillRule;
 use moxcms::{ColorProfile, DataColorSpace, LutDataType, LutStore, LutType, LutWarehouse, Matrix3d, ProfileClass, ProfileText, RenderingIntent, Xyzd};
 use rasm_drawing::pages::{Layer, Page};
-use rasm_drawing::{Color, Element, LineworkError, Path, Pen, PositiveLength, Region, Width};
+use rasm_drawing::{Color, DashesError, Element, LineworkError, Path, Pen, PositiveLength, PositiveLengthError, Region, ResolutionError, Width, WidthError};
 use rasm_pdf::{Options, OutputIntent, PdfError};
+use typed_floats::InvalidNumber;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::f64::Length;
 use uom::si::length::point_computer;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-static FONT_DB: LazyLock<Arc<Database>> = LazyLock::new(|| {
-    let mut database = Database::new();
-    for (font, _) in typst_kit::fonts::embedded() {
-        database.load_font_data(font.data().as_slice().to_vec());
-    }
-    Arc::new(database)
-});
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    NonemptyPages,
+    Page,
+    FirstPage,
+    TwoReorderedPages,
+    IndirectStructureRoot,
+    OneRetainedField,
+    TwoPages,
+    TwoRearrangedPages,
+    LibertinusSerif,
+    Glyph,
+    GlyphAdvance,
+    Opacity,
+    CmykFillOperator,
+    FillOpacity,
+    DashOperator,
+    SpotColorSpace,
+    SpotTint,
+    UriLink,
+    PageLink,
+    FileSpecification,
+    UnshapedTextRefusal,
+    OneImageOnScannedPage,
+    SampleDepth,
+    TaggingValidation,
+    XmpProperty,
+    AccessibleFigureTag,
+    PdfXOutputIntent,
+    PdfXIdentificationExtensionSchema,
+    ConvertedPage,
+    UnsupportedIdentificationRefusals,
+    ValidTsaCmsSignature,
+    FlattenedPage,
+    OneSignature,
+    FourByteRangeValues,
+    SignatureContents,
+    SecondSignatureContents,
+    TimestampedSignature,
+    TimestampedCmsContents,
+    CmsSigner,
+    SignatureTimeStampAttribute,
+    TimestampInformation,
+    RedactedPage,
+    OneExtractedPage,
+    RedRectangleFollowedByBlueStroke,
+    SrgbStroke,
+    PathElement,
+    OneFilledPathPerLayer,
+    WallsAndGuides,
+    ExtractedPage,
+    NonZero,
+    OneViewport,
+    SheetOneDestination,
+    EncryptionState,
+    OptionalContentGroup,
+    InvalidPageRefusals,
+    Tile,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -35,6 +89,22 @@ enum Failure {
     Pdf(#[from] PdfError),
     #[error(transparent)]
     Linework(#[from] LineworkError),
+    #[error(transparent)]
+    Float(#[from] InvalidNumber),
+    #[error(transparent)]
+    Length(#[from] PositiveLengthError),
+    #[error(transparent)]
+    Width(#[from] WidthError),
+    #[error(transparent)]
+    Dashes(#[from] DashesError),
+    #[error(transparent)]
+    Resolution(#[from] ResolutionError),
+    #[error(transparent)]
+    Font(#[from] skrifa::raw::ReadError),
+    #[error(transparent)]
+    Int(#[from] TryFromIntError),
+    #[error(transparent)]
+    Utf8(#[from] Utf8Error),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -57,22 +127,36 @@ enum Failure {
     RasnDecode(#[from] rasn::error::DecodeError),
     #[error(transparent)]
     Url(#[from] reqwest::Error),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error(transparent)]
+    ParseUrl(<reqwest::Url as core::str::FromStr>::Err),
+    #[error(transparent)]
+    Join(#[from] tokio::task::JoinError),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn fonts() -> Arc<Database> { Arc::clone(&FONT_DB) }
+fn tolerance() -> Result<StrictlyPositiveFinite, Failure> { Ok(StrictlyPositiveFinite::new(0.05)?) }
 
-fn tolerance() -> Result<StrictlyPositiveFinite, Failure> { StrictlyPositiveFinite::new(0.05).map_err(|_| Failure::Missing("tolerance")) }
-
-fn point_unit() -> Result<PositiveLength, Failure> { PositiveLength::try_new(Length::new::<point_computer>(1.0)).map_err(|_| Failure::Missing("point unit")) }
-
-fn fixed_created() -> Result<ZonedDateTime, Failure> { Ok("2026-06-15T12:00:00Z[UTC]".parse()?) }
+fn point_unit() -> Result<PositiveLength, Failure> { Ok(PositiveLength::try_new(Length::new::<point_computer>(1.0))?) }
 
 fn base_options() -> Result<Options, Failure> {
-    Ok(Options { application: Arc::from("rasm-test"), metadata: Metadata::new().title("Test Document".to_owned()), created: fixed_created()?, fonts: fonts(), tolerance: tolerance()?, .. })
+    static FONT_DB: LazyLock<Arc<Database>> = LazyLock::new(|| {
+        let mut database = Database::new();
+        for (font, _) in typst_kit::fonts::embedded() {
+            database.load_font_data(font.data().as_slice().to_vec());
+        }
+        Arc::new(database)
+    });
+    Ok(Options {
+        application: Arc::from("rasm-test"),
+        metadata: Metadata::new().title("Test Document".to_owned()),
+        created: "2026-06-15T12:00:00Z[UTC]".parse()?,
+        fonts: Arc::clone(&FONT_DB),
+        tolerance: tolerance()?,
+        ..
+    })
 }
 
 fn rect_fill(rect: Rect, rgb: [f32; 3]) -> Result<Element, Failure> {
@@ -82,13 +166,13 @@ fn rect_fill(rect: Rect, rgb: [f32; 3]) -> Result<Element, Failure> {
 
 fn line_stroke(from: Point, to: Point, width: f64, rgb: [f32; 3]) -> Result<Element, Failure> {
     let path = Path::try_new(Line::new(from, to).to_path(0.01)).map_err(LineworkError::from)?;
-    let pen = Pen { width: Width::try_new(width).map_err(|_| Failure::Missing("width"))?, color: Color::Srgb(OpaqueColor::new(rgb)), .. };
+    let pen = Pen { width: Width::try_new(width)?, color: Color::Srgb(OpaqueColor::new(rgb)), .. };
     Ok(Element::Stroke { path, pen, linetype: None })
 }
 
 fn simple_page(size: Size, layers: Vec<Layer>) -> Result<Page, Failure> { Ok(Page { size, unit: point_unit()?, layers, .. }) }
 
-fn cmyk_profile_bytes() -> Result<Arc<[u8]>, Failure> {
+fn cmyk_intent() -> Result<OutputIntent, Failure> {
     let a2b_clut = (0..16_u16)
         .flat_map(|corner| {
             let [cyan, magenta, yellow, black] = [8, 4, 2, 1].map(|mask| corner & mask != 0);
@@ -130,10 +214,8 @@ fn cmyk_profile_bytes() -> Result<Arc<[u8]>, Failure> {
     profile.lut_b_to_a_colorimetric = Some(b2a);
     profile.description = Some(ProfileText::PlainString("Rasm Test CMYK".to_owned()));
     profile.copyright = Some(ProfileText::PlainString("Test".to_owned()));
-    Ok(Arc::from(profile.encode()?))
+    Ok(OutputIntent::new(Arc::from(profile.encode()?))?)
 }
-
-fn cmyk_intent() -> Result<OutputIntent, Failure> { Ok(OutputIntent::new(cmyk_profile_bytes()?)?) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

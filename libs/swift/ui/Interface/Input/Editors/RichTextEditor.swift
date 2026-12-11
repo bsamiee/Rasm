@@ -32,15 +32,13 @@ public enum RichTextCommand: CaseIterable, Hashable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct RichTextFormattingDefinition: AttributedTextFormattingDefinition, Sendable {
-    public typealias Scope = AttributeScopes.SwiftUIAttributes
-
     private let font: Font
 
     public init(font: Font = .body) {
         self.font = font
     }
 
-    public var body: some AttributedTextFormattingDefinition<Scope> {
+    public var body: some AttributedTextFormattingDefinition<AttributeScopes.SwiftUIAttributes> {
         RichTextFontConstraint(font: font)
     }
 }

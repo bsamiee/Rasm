@@ -11,7 +11,7 @@ use rasm_drawing_views::{Body, Projection, View, faces, shadows};
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Failure, box_solid, cylinder_solid};
+use crate::{Failure, Missing, box_solid, cylinder_solid};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -124,7 +124,7 @@ fn jointly_rotating_camera_scene_and_sun_preserves_cast_shadow_area(
     let projection = Projection::Parallel { volume: Orthographic3::new(-4.0, 4.0, -4.0, 4.0, 1.0, 20.0), .. };
     let movement = Isometry3::from_parts(nalgebra::Translation3::from(shift), nalgebra::UnitQuaternion::from_scaled_axis(Vector3::from(axis)));
     let affine = nalgebra::Affine3::from_matrix_unchecked(movement.to_homogeneous());
-    let bodies = [ground, plate].iter().map(|solid| rasm_mesh::transform(solid, &affine, None)?.map(Body::Solid).ok_or(Failure::Missing("transformed shadow body"))).collect::<Result<Vec<_>, _>>()?;
+    let bodies = [ground, plate].iter().map(|solid| rasm_mesh::transform(solid, &affine, None)?.map(Body::Solid).ok_or(Failure::Missing(Missing::TransformedSolid))).collect::<Result<Vec<_>, _>>()?;
     let view = View::new(eye * movement.inverse(), projection, bodies, Deflection::try_new(0.35)?, StrictlyPositiveFinite::new(1.0e-3)?, None).map_err(Failure::from)?;
     let sun = movement.rotation * Unit::new_normalize(Vector3::new(1.0, 0.0, 1.0));
     let cast = shadows(&view, sun, None).map_err(Failure::from)?;
@@ -157,7 +157,7 @@ fn cancelled_shadow_request_reports_cancellation_even_after_view_is_built() -> R
     let cancellation = manifold_rust::cancel::CancelToken::new();
     cancellation.cancel();
     let Err(errors) = shadows(&view, Vector3::z_axis(), Some(&cancellation)) else {
-        return Err(Failure::Missing("cancelled shadow request"));
+        return Err(Failure::Missing(Missing::CancelledError));
     };
     for error in &errors {
         core::assert_matches!(error, rasm_drawing_views::ViewsError::Cancelled);

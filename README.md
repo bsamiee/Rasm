@@ -22,12 +22,13 @@ Rasm/
 │   ├── rust/
 │   ├── swift/
 │   └── typescript/
-├── tests/                    # Suites by the category of what they test
+├── tests/                    # Suites, benchmarks, and harnesses
 │   ├── products/
 │   ├── libs/
 │   ├── tools/
+│   ├── benchmarks/           # Benchmark suites by language, baselines, and ledger
 │   ├── e2e/                  # Suites against a served or installed product
-│   └── support/              # Test harnesses by language
+│   └── support/              # Test and benchmark harnesses by language
 ├── tools/                    # Checks other checkers lack
 │   ├── ast-grep/             # Rules and outline catalogs per language
 │   ├── conformance/          # Nx project graph and workspace files
@@ -160,8 +161,10 @@ Root workspace commands:
 
 ## [06]-[TESTING]
 
-Suites mirror source paths under `tests/`, leaving out nested tool roots that stop discovery (`products/developer/nx/swift/analyzer`) and self-contained plugin folders:
-- Portable projects run on every OS; platform and host limits live in `metadata.platforms` and `metadata.host` rather than custom tags
+Suites under `tests/` separate unit and integration suites, end-to-end suites, benchmarks, and harnesses:
+- `tests/{libs,products,tools}/` match source paths for unit and integration suites, omitting nested tool roots and plugin folders
+- `tests/support/<lang>/` holds test and benchmark harnesses, and `tests/e2e/` holds suites against served or installed products
+- Portable projects run on every OS; platform and host limits sit in `metadata.platforms` and `metadata.host` in place of custom tags
 - C++ projects expose one configuration per available CMake preset (`nx test <project> -c asan`), defaulting to the first preset with tests
 - Host suites bypass task caches (`cache: false`) and run directly through `test-host`:
 
@@ -186,19 +189,20 @@ Host prerequisites:
 
 ### [06.1]-[BENCHMARKS]
 
-Benchmarks run locally with caching and parallelism disabled (`nx bench <project>`, passing runner flags after `--`):
+Benchmarks sit under `tests/benchmarks/<lang>/` beside `baselines/` and `ledger/` and run locally with caching and parallelism disabled (`nx bench <project>`, runner flags after `--`):
 
-| [INDEX] | [SUITE]                | [NX_COMMAND]                       | [ARTIFACTS]                                            |
-| :-----: | :--------------------- | :--------------------------------- | :----------------------------------------------------- |
-|  [01]   | Image comparison       | `nx bench rasm-imaging-bench`      | `.artifacts/pytest-benchmark/rasm-imaging-bench/`      |
-|  [02]   | OpenEXR decoding       | `nx bench Rasm.Imaging.Benchmarks` | `$ARTIFACTS_DIR/dotnet/bench/Rasm.Imaging.Benchmarks/` |
-|  [03]   | Blender Darkroom queue | `nx bench rasm-darkroom-bench`     | `.artifacts/bench/blender/rasm-darkroom-bench/bench/`  |
-|  [04]   | Vitest benchmarks      | `nx bench <project>`               | Console report (`*.bench.*` projects)                  |
+| [INDEX] | [SUITE]                | [NX_COMMAND]                         | [ARTIFACTS]                                           |
+| :-----: | :--------------------- | :----------------------------------- | :---------------------------------------------------- |
+|  [01]   | Python libraries       | `nx bench rasm-libraries-bench`      | `.artifacts/pytest-benchmark/rasm-libraries-bench/`   |
+|  [02]   | Python imaging         | `nx bench rasm-imaging-bench`        | `.artifacts/pytest-benchmark/rasm-imaging-bench/`     |
+|  [03]   | .NET libraries         | `nx bench Rasm.Libraries.Benchmarks` | `.artifacts/dotnet/bench/Rasm.Libraries.Benchmarks/`  |
+|  [04]   | Blender Darkroom queue | `nx bench rasm-darkroom-bench`       | `.artifacts/bench/blender/rasm-darkroom-bench/bench/` |
+|  [05]   | TypeScript libraries   | `nx bench @rasm/bench-libraries`     | Console report (`@rasm/bench-{libraries,adobe,nx}`)   |
 
 BenchmarkDotNet builds Release and writes per-class JSON reports (`--join` merges summaries, `--artifacts` sets output dir, compared via ResultsComparer):
 
 ```sh
-nx bench Rasm.Imaging.Benchmarks -- --filter '*' --join --artifacts "$ARTIFACTS_DIR/dotnet/bench/exr-baseline"
+nx bench Rasm.Libraries.Benchmarks -- --filter '*' --join --artifacts "$ARTIFACTS_DIR/dotnet/bench/libraries-baseline"
 ```
 
 Blender benchmarks write `benchmark.json` into their configured host artifact directory.

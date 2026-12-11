@@ -14,13 +14,16 @@ use http::{Method, Request, StatusCode, Version};
 use http_body_util::{BodyExt as _, Full};
 use hyper::client::conn::http2::{SendRequest, handshake};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use rasm_bench::{BenchError, SeededRng, assert_digest, digest, digest_chunks};
+use nonempty_collections::NEVec;
+use rasm_bench::{BenchError, SeededRng, assert_digest, digest_chunks};
 use rasm_http::{HttpError, bind, serve};
 use tokio::net::TcpStream;
 use tokio::runtime::Builder;
 use tokio::task::{JoinSet, yield_now};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
+use validated::Validated;
+use xxhash_rust::xxh3::xxh3_64;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,8 +38,6 @@ enum Contention {
 pub(crate) const GROUP: &str = "http";
 const WORKERS: usize = 4;
 pub(crate) const STREAMS: u16 = 2;
-const DEADLINE: Duration = Duration::from_secs(60);
-const GRACE: Duration = Duration::from_secs(5);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -75,13 +76,40 @@ impl Fixture {
                 repeat_with(|| Bytes::from(source.by_ref().flat_map(u64::to_le_bytes).take(usize::from(case.payload_kib) * 1024).collect::<Vec<_>>())).take(usize::from(STREAMS)).collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        let expected = digest_chunks(payloads.iter().flatten().map(|body| digest(body).to_le_bytes()));
+        let expected = digest_chunks(payloads.iter().flatten().map(|body| xxh3_64(body).to_le_bytes()));
         Self { case, payloads, expected }
     }
 
-    pub(crate) fn run(&self) -> Result<u64, Failure> { Builder::new_multi_thread().worker_threads(WORKERS).enable_all().build()?.block_on(async { timeout(DEADLINE, self.session()).await })? }
+    pub(crate) fn run(&self) -> Result<u64, Failure> {
+        const DEADLINE: Duration = Duration::from_secs(60);
+        Builder::new_multi_thread().worker_threads(WORKERS).enable_all().build()?.block_on(async { timeout(DEADLINE, self.session()).await })?
+    }
 
     async fn session(&self) -> Result<u64, Failure> {
+        const GRACE: Duration = Duration::from_secs(5);
+        async fn contend(ended: CancellationToken) {
+            while !ended.is_cancelled() {
+                yield_now().await;
+            }
+        }
+        async fn exchange(mut sender: SendRequest<Full<Bytes>>, address: SocketAddr, payload: Bytes) -> Result<u64, Failure> {
+            let request = Request::builder().method(Method::POST).version(Version::HTTP_2).uri(format!("http://{address}/echo")).header(HOST, address.to_string()).body(Full::new(payload.clone()))?;
+            let response = sender.send_request(request).await?;
+            (response.version() == Version::HTTP_2).then_some(()).ok_or(Failure::Protocol)?;
+            (response.status() == StatusCode::OK).then_some(()).ok_or_else(|| Failure::Status(response.status()))?;
+            let body = response.into_body().collect().await?.to_bytes();
+            (body == payload).then_some(()).ok_or(Failure::Body { actual: body.len(), expected: payload.len() })?;
+            Ok(xxh3_64(&body))
+        }
+        async fn client(address: SocketAddr, index: usize, payloads: Vec<Bytes>) -> Result<(usize, Vec<u64>), Failure> {
+            let (sender, drive) = handshake(TokioExecutor::new(), TokioIo::new(TcpStream::connect(address).await?)).await?;
+            let exercise = async move {
+                join_all(payloads.into_iter().map(|body| exchange(sender.clone(), address, body))).await.into_iter().collect::<Validated<Vec<_>, Failure>>().ok().map_err(Failure::Exchanges)
+            };
+            let (driven, verified) = tokio::join!(drive, exercise);
+            driven?;
+            Ok((index, verified?))
+        }
         let listeners = bind("127.0.0.1".parse()?, 0).await?;
         let address = listeners.first().0;
         let ended = CancellationToken::new();
@@ -133,34 +161,12 @@ pub(crate) enum Failure {
     Status(StatusCode),
     #[error("echo response contained different bytes ({actual} bytes, expected {expected})")]
     Body { actual: usize, expected: usize },
+    #[error("echo exchanges failed ({} total): {}", .0.len(), .0.first())]
+    Exchanges(NEVec<Self>),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     [1, 1024].into_iter().flat_map(|payload_kib| [(1, Contention::Idle), (64, Contention::Idle), (64, Contention::Busy)].map(|(clients, contention)| Case { payload_kib, clients, contention }))
-}
-
-async fn contend(ended: CancellationToken) {
-    while !ended.is_cancelled() {
-        yield_now().await;
-    }
-}
-
-async fn client(address: SocketAddr, index: usize, payloads: Vec<Bytes>) -> Result<(usize, Vec<u64>), Failure> {
-    let (sender, drive) = handshake(TokioExecutor::new(), TokioIo::new(TcpStream::connect(address).await?)).await?;
-    let exercise = async move { join_all(payloads.into_iter().map(|body| exchange(sender.clone(), address, body))).await.into_iter().collect::<Result<Vec<_>, Failure>>() };
-    let (driven, verified) = tokio::join!(drive, exercise);
-    driven?;
-    Ok((index, verified?))
-}
-
-async fn exchange(mut sender: SendRequest<Full<Bytes>>, address: SocketAddr, payload: Bytes) -> Result<u64, Failure> {
-    let request = Request::builder().method(Method::POST).version(Version::HTTP_2).uri(format!("http://{address}/echo")).header(HOST, address.to_string()).body(Full::new(payload.clone()))?;
-    let response = sender.send_request(request).await?;
-    (response.version() == Version::HTTP_2).then_some(()).ok_or(Failure::Protocol)?;
-    (response.status() == StatusCode::OK).then_some(()).ok_or_else(|| Failure::Status(response.status()))?;
-    let body = response.into_body().collect().await?.to_bytes();
-    (body == payload).then_some(()).ok_or(Failure::Body { actual: body.len(), expected: payload.len() })?;
-    Ok(digest(&body))
 }

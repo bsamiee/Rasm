@@ -1,9 +1,36 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use nonempty_collections::NEVec;
 use rasm_proximity::ProximityError;
 use rasm_stats::OpenUnitIntervalError;
 use typed_floats::InvalidNumber;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    PlacementRefusal,
+    RetainedBall,
+    ProperRotation,
+    Target,
+    Source,
+    FirstRegistration,
+    Registration,
+    Line,
+    Points,
+    OutsideProjection,
+    ProjectionAtBound,
+    NearestSeparationOfThirdBall,
+    PlaneSlice,
+    PlaneNormal,
+    SphereCap,
+    SphericalNormal,
+    CloudPoint,
+    ExcludedRayHit,
+    IncludedRayHit,
+    SurfaceHitAtZero,
+    SweepHit,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -19,8 +46,8 @@ enum Failure {
     Unit(#[from] OpenUnitIntervalError),
     #[error(transparent)]
     Mesh(#[from] parry3d_f64::shape::TriMeshBuilderError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<ProximityError>> for Failure {

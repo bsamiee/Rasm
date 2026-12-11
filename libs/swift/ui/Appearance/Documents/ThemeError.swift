@@ -1,4 +1,5 @@
 public import CasePaths
+public import Color
 public import Errors
 public import Foundation
 

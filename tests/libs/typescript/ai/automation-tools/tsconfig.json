@@ -6,19 +6,16 @@
     },
     "references": [
         {
-            "path": "../../../../../libs/typescript/ai/automation-tools"
-        },
-        {
             "path": "../../../../../libs/typescript/ai/mcp"
-        },
-        {
-            "path": "../../../../../libs/typescript/data/search"
         },
         {
             "path": "../../../../../libs/typescript/macos/automation"
         },
         {
             "path": "../../../../../libs/typescript/macos/darwin"
+        },
+        {
+            "path": "../../../../../libs/typescript/ai/automation-tools"
         }
     ]
 }

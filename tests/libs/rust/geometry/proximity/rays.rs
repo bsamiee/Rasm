@@ -1,5 +1,5 @@
-use core::assert_matches;
 use core::ops::Bound;
+use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use itertools::Itertools as _;
@@ -15,8 +15,8 @@ use rasm_proximity::{Assembly, ProximityError, rays};
 use rstest::rstest;
 use typed_floats::tf64::PositiveFinite;
 
-use crate::Failure;
 use crate::queries::shape_items;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ fn bvh_ray_queries_match_unpruned_shape_casts(
         let solid_hit = items.iter().any(|(pose, shape)| shape.cast_ray(&Pose::from(*pose), &ray, reach, true).is_some_and(|time| time < reach));
         prop_assert_eq!(occluded[idx], solid_hit, "solid occlusion from {:?}", origin);
         prop_assert_eq!(crossings[idx].iter().map(|hit| hit.element).collect::<Vec<_>>(), brute.iter().map(|(element, _)| *element).collect::<Vec<_>>());
-        for (actual, (_, expected)) in crossings[idx].iter().zip(&brute) {
+        for (actual, (_, expected)) in iter::zip(&crossings[idx], &brute) {
             prop_assert!((actual.time_of_impact - expected.time_of_impact).abs() < 1.0e-9, "ray from {:?}: {:?} vs {:?}", origin, actual, expected);
             prop_assert!((actual.point - Point3::from(ray.point_at(expected.time_of_impact))).norm() < 1.0e-9, "ray witness {:?}", actual);
             prop_assert!((actual.normal - Vector3::from(expected.normal)).norm() < 1.0e-9, "ray normal {:?} vs {:?}", actual, expected);
@@ -155,7 +155,7 @@ fn ray_range_bounds_matrix_controls_hit_inclusion(#[case] start: Bound<f64>, #[c
         }
         (None, None) => assert_eq!(crossings, vec![vec![]]),
         (got, want) => {
-            return Err(Failure::Missing(if got.is_some() && want.is_none() { "excluded ray hit" } else { "included ray hit" }));
+            return Err(Failure::Missing(if got.is_some() && want.is_none() { Missing::ExcludedRayHit } else { Missing::IncludedRayHit }));
         }
     }
     Ok(())
@@ -166,7 +166,7 @@ fn zero_length_closed_ray_at_exit_includes_the_surface_crossing() -> Result<(), 
     let wall = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), SharedShape::ball(1.0))])?;
     let zero = PositiveFinite::try_from(0.0)?;
     let ray = [(Point3::new(1.0, 0.0, 0.0), Vector3::x_axis(), zero..=zero)];
-    let hit = rays::hits(&wall, ray.clone())?[0].ok_or(Failure::Missing("surface hit at zero"))?;
+    let hit = rays::hits(&wall, ray.clone())?[0].ok_or(Failure::Missing(Missing::SurfaceHitAtZero))?;
     assert_abs_diff_eq!(hit.time_of_impact, 0.0, epsilon = 0.0);
     assert_eq!(hit.point, Point3::new(1.0, 0.0, 0.0));
     assert_eq!(rays::crossings(&wall, ray.clone())?, vec![vec![hit]]);
@@ -189,7 +189,7 @@ fn sweep_time_is_gap_minus_clearance_in_original_ray_coordinates() -> Result<(),
     let wall = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::translation(10.0, 0.0, 0.0), SharedShape::cuboid(1.0, 5.0, 5.0))])?;
     let hit =
         rays::sweeps(&wall, PositiveFinite::try_from(0.5)?, [(Isometry3::identity(), SharedShape::ball(1.0), Vector3::x_axis(), PositiveFinite::try_from(2.0)?..=PositiveFinite::try_from(7.5)?)])?[0]
-            .ok_or(Failure::Missing("sweep hit"))?;
+            .ok_or(Failure::Missing(Missing::SweepHit))?;
     assert_abs_diff_eq!(hit.time_of_impact, 7.5, epsilon = 1.0e-8);
     assert_eq!(hit.element, 0);
     assert_abs_diff_eq!(hit.points[0].x, 8.5, epsilon = 1.0e-8);
@@ -206,6 +206,6 @@ fn ray_and_sweep_batches_refuse_nonfinite_inputs_with_indices() -> Result<(), Fa
     assert_matches!(rays::crossings(&wall,inputs),Err(ProximityError::NonFinite {indices}) if indices.as_ref() == &[1,2]);
     let body = |x| (Isometry3::translation(x, 0.0, 0.0), SharedShape::ball(0.4), Unit::new_normalize(Vector3::x()), ..);
     let refused = rays::sweeps(&wall, PositiveFinite::try_from(0.0)?, [body(0.0), body(f64::NAN), body(1.0e200)]);
-    assert_matches!(refused, Err(errors) if matches!(errors.as_ref().as_slice(),[ProximityError::NonFinite {indices}] if indices.as_ref() == &[1,2]));
+    assert_matches!(refused, Err(errors) if matches!(errors.as_ref(),[ProximityError::NonFinite {indices}] if indices.as_ref() == &[1,2]));
     Ok(())
 }

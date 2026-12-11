@@ -1,5 +1,4 @@
 use core::assert_matches;
-use std::collections::BTreeSet;
 
 use approx::assert_abs_diff_eq;
 use geo_types::{Line, LineString, MultiPolygon, Polygon, Rect};
@@ -10,50 +9,38 @@ use uom::si::area::square_meter;
 use uom::si::f64::Angle;
 use uom::si::length::meter;
 
-use crate::Failure;
-
-// --- [TYPES] -----------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Refusal {
-    Empty,
-    Geographic,
-    Geometry,
-    Antimeridian,
-    Degenerate,
-}
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ------------------------------------------------------------------------
 
 fn polygon(points: &[(f64, f64)]) -> Polygon<f64> { Polygon::new(LineString::from(points.to_vec()), Vec::new()) }
 
 #[rstest]
-#[case::empty(MultiPolygon(Vec::new()), &[Refusal::Empty])]
-#[case::outside(MultiPolygon(vec![polygon(&[(181.0, 0.0), (181.0, 1.0), (182.0, 0.0)])]), &[Refusal::Geographic])]
-#[case::bow_tie(MultiPolygon(vec![polygon(&[(0.0, 0.0), (2.0, 2.0), (0.0, 3.0), (1.0, 0.0)])]), &[Refusal::Geometry])]
-#[case::crossing(MultiPolygon(vec![polygon(&[(179.0, 0.0), (-179.0, 0.0), (179.0, 1.0)])]), &[Refusal::Antimeridian])]
-#[case::collapsed(MultiPolygon(vec![polygon(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])]), &[Refusal::Geometry, Refusal::Degenerate])]
+#[case::empty(MultiPolygon(Vec::new()), &[(|defect: &Defect| matches!(defect, Defect::Empty)) as fn(&Defect) -> bool])]
+#[case::outside(MultiPolygon(vec![polygon(&[(181.0, 0.0), (181.0, 1.0), (182.0, 0.0)])]), &[(|defect: &Defect| matches!(defect, Defect::Geographic(_))) as fn(&Defect) -> bool])]
+#[case::bow_tie(MultiPolygon(vec![polygon(&[(0.0, 0.0), (2.0, 2.0), (0.0, 3.0), (1.0, 0.0)])]), &[(|defect: &Defect| matches!(defect, Defect::Geometry(_))) as fn(&Defect) -> bool])]
+#[case::crossing(MultiPolygon(vec![polygon(&[(179.0, 0.0), (-179.0, 0.0), (179.0, 1.0)])]), &[(|defect: &Defect| matches!(defect, Defect::Antimeridian(_))) as fn(&Defect) -> bool])]
+#[case::collapsed(
+    MultiPolygon(vec![polygon(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)])]),
+    &[|defect: &Defect| matches!(defect, Defect::Geometry(_)), |defect: &Defect| matches!(defect, Defect::Degenerate(_))],
+)]
 #[case::accumulated(
     MultiPolygon(vec![
         polygon(&[(179.0, 0.0), (-179.0, 0.0), (179.0, 1.0)]),
         polygon(&[(181.0, 0.0), (182.0, 0.0), (183.0, 0.0)]),
     ]),
-    &[Refusal::Geographic, Refusal::Geometry, Refusal::Antimeridian, Refusal::Degenerate],
+    &[
+        |defect: &Defect| matches!(defect, Defect::Geographic(_)),
+        |defect: &Defect| matches!(defect, Defect::Geometry(_)),
+        |defect: &Defect| matches!(defect, Defect::Antimeridian(_)),
+        |defect: &Defect| matches!(defect, Defect::Degenerate(_)),
+    ],
 )]
-fn invalid_boundaries_accumulate_distinct_defects(#[case] geometry: MultiPolygon<f64>, #[case] required: &[Refusal]) -> Result<(), Failure> {
-    let Err(error) = Boundary::try_from(geometry) else { return Err(Failure::Missing("geometry refusal")) };
+fn invalid_boundaries_accumulate_distinct_defects(#[case] geometry: MultiPolygon<f64>, #[case] required: &[fn(&Defect) -> bool]) -> Result<(), Failure> {
+    let Err(error) = Boundary::try_from(geometry) else { return Err(Failure::Missing(Missing::GeometryRefusal)) };
     let SiteError::Geometry { defects } = error else { return Err(error.into()) };
-    let actual = defects
-        .iter()
-        .map(|defect| match defect {
-            Defect::Empty => Refusal::Empty,
-            Defect::Geographic(_) => Refusal::Geographic,
-            Defect::Geometry(_) => Refusal::Geometry,
-            Defect::Antimeridian(_) => Refusal::Antimeridian,
-            Defect::Degenerate(_) => Refusal::Degenerate,
-        })
-        .collect::<BTreeSet<_>>();
-    assert_eq!(actual, required.iter().copied().collect(), "distinct boundary defects");
+    assert!(defects.iter().all(|defect| required.iter().any(|matched| matched(defect))), "unexpected defect in {defects:?}");
+    assert!(required.iter().all(|matched| defects.iter().any(matched)), "missing expected defect in {defects:?}");
     Ok(())
 }
 
@@ -74,7 +61,7 @@ fn survey_matches_karney_geodtest_short(#[case] lat1: f64, #[case] lat2: f64, #[
     let region = Boundary::try_from(MultiPolygon(vec![polygon(&[(0.0, lat1), (lon2, lat2), (0.0, 0.0)])]))?;
     let survey = measure(&region);
     let courses: &Vec<(Line<f64>, Angle, uom::si::f64::Length)> = survey.as_ref();
-    let (_, bearing, length) = courses.iter().find(|(line, ..)| *line == segment).ok_or(Failure::Missing("geodesic course"))?;
+    let (_, bearing, length) = courses.iter().find(|(line, ..)| *line == segment).ok_or(Failure::Missing(Missing::GeodesicCourse))?;
     assert_abs_diff_eq!(length.get::<meter>(), distance, epsilon = 1.0e-6);
     assert_abs_diff_eq!(bearing.get::<degree>(), azimuth, epsilon = 2.0e-8);
     Ok(())

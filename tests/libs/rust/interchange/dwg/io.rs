@@ -9,7 +9,7 @@ use acadrust::{AuditIssueCode, AuditLocation, DwgReadOptions, EntityType, Handle
 use rasm_dwg::{CadError, Format, Operation, Reading, read, write};
 use rstest::rstest;
 
-use crate::{Failure, mm_doc};
+use crate::{Failure, Missing, mm_doc};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -75,7 +75,7 @@ fn write_honors_caller_audit_refusal_predicate() -> Result<(), Failure> {
     let mut sink = Cursor::new(Vec::new());
     let location = AuditLocation::Reference { owner: handle, target: Handle::NULL };
     let refused = write(&doc, Format::Dxf, |issue| issue.location == location && issue.code == AuditIssueCode::DanglingReference, &mut sink);
-    let Err(CadError::Audit { issues }) = refused else { return Err(Failure::Missing("selected audit refusal")) };
+    let Err(CadError::Audit { issues }) = refused else { return Err(Failure::Missing(Missing::SelectedAuditRefusal)) };
     assert_eq!(issues.len().get(), 1);
     assert_eq!(issues.first().location, location);
     assert_eq!(issues.first().code, AuditIssueCode::DanglingReference);
@@ -95,7 +95,7 @@ fn write_refuses_dropping_architecture_objects(#[case] format: Format) -> Result
     doc.objects.insert(handle, ObjectType::Arch(ArchObject::new("AEC_WALL_STYLE", handle, Handle::NULL)));
     let mut sink = Cursor::new(Vec::new());
     let result = write(&doc, format, |_| false, &mut sink);
-    let Err(CadError::Omitted { records }) = result else { return Err(Failure::Missing("omitted architecture record refusal")) };
+    let Err(CadError::Omitted { records }) = result else { return Err(Failure::Missing(Missing::OmittedArchitectureRecordRefusal)) };
     assert_eq!(records.len().get(), 1);
     assert_eq!(records.first().handle, handle);
     assert_eq!(records.first().name, "AEC_WALL_STYLE");

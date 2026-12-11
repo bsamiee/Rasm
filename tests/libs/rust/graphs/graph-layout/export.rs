@@ -11,14 +11,14 @@ use rstest::rstest;
 use uom::si::f64::Length;
 use uom::si::length::point_computer;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn placed(weight: &'static str, frame: Rect, parent: Option<NodeIndex>, label: Option<Rect>) -> Placed<&'static str> { Placed { weight, frame, shape: Shape::Rectangle, parent, label } }
 
 fn routed(weight: &'static str, points: &[(f64, f64)], label: Option<Rect>) -> Result<Routed<&'static str>, Failure> {
-    let (&first, rest) = points.split_first().ok_or(Failure::Missing("route points"))?;
+    let (&first, rest) = points.split_first().ok_or(Failure::Missing(Missing::RoutePoints))?;
     let mut path = BezPath::new();
     path.move_to(first);
     for &point in rest {
@@ -53,14 +53,14 @@ fn spline(text: &str) -> Result<Vec<&str>, Failure> {
         .split_once(" -> ")
         .and_then(|(_, rest)| rest.split_once("\"pos\"=\""))
         .and_then(|(_, rest)| rest.split_once('"'))
-        .ok_or(Failure::Missing("DOT edge spline"))?
+        .ok_or(Failure::Missing(Missing::DotEdgeSpline))?
         .0
         .split_whitespace()
         .collect())
 }
 
 fn coordinate(text: &str) -> Result<Point, Failure> {
-    let (xx, yy) = text.split_once(',').ok_or(Failure::Missing("DOT point coordinate pair"))?;
+    let (xx, yy) = text.split_once(',').ok_or(Failure::Missing(Missing::DotPointCoordinatePair))?;
     Ok(Point::new(xx.parse()?, yy.parse()?))
 }
 
@@ -104,7 +104,7 @@ fn invalid_dot_unit_is_an_input_error_before_bytes_are_written(#[case] unit: f64
 fn graphviz_arrow_shape_length_sets_cubic_end(#[case] shape: &'static str, #[case] trim: f64) -> Result<(), Failure> {
     let rendered = document(dot_unit(), |_| vec![], |_| vec![("arrowhead".into(), shape.into())], &drawing()?)?;
     let tokens = spline(&rendered)?;
-    let (tip, controls) = tokens.split_first().ok_or(Failure::Missing("arrow tip"))?;
+    let (tip, controls) = tokens.split_first().ok_or(Failure::Missing(Missing::ArrowTip))?;
     assert_eq!(*tip, "e,120,20", "{shape} retains untrimmed head tip");
     assert_eq!(controls.len(), 4, "{shape} cubic has start and three controls");
     let points = controls.iter().copied().map(coordinate).collect::<Result<Vec<_>, _>>()?;
@@ -141,8 +141,8 @@ fn both_arrows_scale_and_trim_opposite_ends() -> Result<(), Failure> {
         &drawing()?,
     )?;
     let tokens = spline(&rendered)?;
-    let [tail, head, start, _, _, end] = tokens.as_slice() else {
-        return Err(Failure::Missing("two tips and four controls"));
+    let [tail, head, start, _, _, end] = &tokens else {
+        return Err(Failure::Missing(Missing::TwoTipsAndFourControls));
     };
     assert_eq!((*tail, *head), ("s,20,20", "e,120,20"), "tail and head retain their actual tips");
     assert_abs_diff_eq!(coordinate(start)?.x, 36.0, epsilon = 1.0e-8);
@@ -154,8 +154,8 @@ fn both_arrows_scale_and_trim_opposite_ends() -> Result<(), Failure> {
 fn oversized_arrows_meet_inside_short_spline() -> Result<(), Failure> {
     let rendered = document(dot_unit(), |_| vec![], |_| vec![("dir".into(), "both".into()), ("arrowsize".into(), "100".into())], &drawing()?)?;
     let tokens = spline(&rendered)?;
-    let [tail, head, controls @ ..] = tokens.as_slice() else {
-        return Err(Failure::Missing("two arrow tips"));
+    let [tail, head, controls @ ..] = &tokens else {
+        return Err(Failure::Missing(Missing::TwoArrowTips));
     };
     assert_eq!((*tail, *head), ("s,20,20", "e,120,20"), "tips remain on boundary");
     let points = controls.iter().copied().map(coordinate).collect::<Result<Vec<_>, _>>()?;
@@ -192,35 +192,34 @@ fn compound() -> Result<Drawing<&'static str, &'static str>, Failure> {
 
 fn label<'weight>(weight: &'weight &'static str) -> Attributes<'weight> { vec![("label".into(), (*weight).into())] }
 
-fn data<'document, 'input>(document: &'document Document<'input>, element: Node<'document, 'input>) -> Result<BTreeMap<&'document str, &'document str>, Failure> {
-    let keys = document.descendants().filter(|node| node.has_tag_name("key")).filter_map(|key| key.attribute("id").zip(key.attribute("attr.name"))).collect::<BTreeMap<_, _>>();
-    element
-        .children()
-        .filter(|child| child.has_tag_name("data"))
-        .map(|child| {
-            let key = child.attribute("key").and_then(|id| keys.get(id).copied()).ok_or(Failure::Missing("GraphML data key declaration"))?;
-            let value = child.text().ok_or(Failure::Missing("GraphML data value"))?;
-            Ok((key, value))
-        })
-        .collect()
-}
-
 #[test]
 fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failure> {
+    fn data<'doc, 'input>(parsed: &'doc Document<'input>, element: Node<'doc, 'input>) -> Result<BTreeMap<&'doc str, &'doc str>, Failure> {
+        let keys = parsed.descendants().filter(|node| node.has_tag_name("key")).filter_map(|key| key.attribute("id").zip(key.attribute("attr.name"))).collect::<BTreeMap<_, _>>();
+        element
+            .children()
+            .filter(|child| child.has_tag_name("data"))
+            .map(|child| {
+                let key = child.attribute("key").and_then(|id| keys.get(id).copied()).ok_or(Failure::Missing(Missing::GraphMlDataKeyDeclaration))?;
+                let value = child.text().ok_or(Failure::Missing(Missing::GraphMlDataValue))?;
+                Ok((key, value))
+            })
+            .collect()
+    }
     let compound = compound()?;
     let xml = document(Format::GraphMl, label, label, &compound)?;
     let parsed = Document::parse(&xml)?;
     assert_eq!(parsed.root_element().tag_name().namespace(), Some("http://graphml.graphdrawing.org/xmlns"));
-    let graph = parsed.root_element().children().find(|node| node.has_tag_name("graph")).ok_or(Failure::Missing("GraphML graph"))?;
+    let graph = parsed.root_element().children().find(|node| node.has_tag_name("graph")).ok_or(Failure::Missing(Missing::GraphMlGraph))?;
     assert_eq!(graph.attribute("edgedefault"), Some("directed"));
     assert_eq!(graph.children().filter(|node| node.has_tag_name("node")).count(), 3);
     assert_eq!(graph.children().filter(|node| node.has_tag_name("edge")).count(), 3);
-    let keys = parsed.descendants().filter(|node| node.has_tag_name("key")).map(|key| key.attribute("id").ok_or(Failure::Missing("key id"))).collect::<Result<Vec<_>, _>>()?;
+    let keys = parsed.descendants().filter(|node| node.has_tag_name("key")).map(|key| key.attribute("id").ok_or(Failure::Missing(Missing::KeyId))).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len(), "GraphML key IDs are document-wide unique");
     let nodes = parsed
         .descendants()
         .filter(|node| node.has_tag_name("node"))
-        .map(|element| Ok((element.attribute("id").ok_or(Failure::Missing("node id"))?, data(&parsed, element)?)))
+        .map(|element| Ok((element.attribute("id").ok_or(Failure::Missing(Missing::NodeId))?, data(&parsed, element)?)))
         .collect::<Result<BTreeMap<_, _>, Failure>>()?;
     assert_eq!(
         nodes,
@@ -250,8 +249,8 @@ fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failu
         .filter(|node| node.has_tag_name("edge"))
         .map(|edge| {
             let mut values = data(&parsed, edge)?;
-            let path = BezPath::from_svg(values.remove("path").ok_or(Failure::Missing("GraphML edge path"))?)?;
-            let id = edge.attribute("id").ok_or(Failure::Missing("GraphML edge id"))?;
+            let path = BezPath::from_svg(values.remove("path").ok_or(Failure::Missing(Missing::GraphMlEdgePath))?)?;
+            let id = edge.attribute("id").ok_or(Failure::Missing(Missing::GraphMlEdgeId))?;
             Ok((id, (edge.attribute("source"), edge.attribute("target"), path, values)))
         })
         .collect::<Result<BTreeMap<_, _>, Failure>>()?;
@@ -296,19 +295,19 @@ fn compound_dot_preserves_multisegment_splines_and_flips_coordinates() -> Result
         ("2 -> 2 ", "loop", "e,20,45", &[(20.0, 55.0), (10.0, 60.0), (10.0, 35.0)][..], Point::new(20.0, 45.0), Some("4.5,35")),
     ];
     for (prefix, name, tip, joints, end, label_position) in expected {
-        let line = edges.iter().find(|line| line.ends_with(&format!("\"label\"=\"{name}\"]"))).ok_or(Failure::Missing("labeled DOT edge"))?;
+        let line = edges.iter().find(|line| line.ends_with(&format!("\"label\"=\"{name}\"]"))).ok_or(Failure::Missing(Missing::LabeledDotEdge))?;
         assert!(line.starts_with(prefix), "edge {name} retains its source and target");
         let tokens = spline(line)?;
-        let (arrow, controls) = tokens.split_first().ok_or(Failure::Missing("DOT arrow tip"))?;
+        let (arrow, controls) = tokens.split_first().ok_or(Failure::Missing(Missing::DotArrowTip))?;
         assert_eq!(*arrow, tip, "untrimmed tip in flipped coordinates");
         let points = controls.iter().copied().map(coordinate).collect::<Result<Vec<_>, _>>()?;
         assert_eq!(points.len(), 3 * joints.len() + 1, "{name}: one cubic per line segment");
         for (index, &(x, y)) in joints.iter().enumerate() {
             assert_eq!(points[3 * index], Point::new(x, y), "{name}: joint {index}");
         }
-        let last_joint = Point::from(*joints.last().ok_or(Failure::Missing("DOT last joint"))?);
+        let last_joint = Point::from(*joints.last().ok_or(Failure::Missing(Missing::DotLastJoint))?);
         let trimmed = end + (last_joint - end).normalize() * 10.0;
-        let actual = points.last().ok_or(Failure::Missing("DOT clipped end"))?;
+        let actual = points.last().ok_or(Failure::Missing(Missing::DotClippedEnd))?;
         assert_abs_diff_eq!(actual.x, trimmed.x, epsilon = 1.0e-8);
         assert_abs_diff_eq!(actual.y, trimmed.y, epsilon = 1.0e-8);
         let lp = line.split_once("\"lp\"=\"").and_then(|(_, rest)| rest.split_once('"')).map(|(position, _)| position);

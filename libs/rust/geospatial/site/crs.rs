@@ -225,23 +225,22 @@ impl TryFrom<Cow<'static, str>> for Crs {
         let crs = Self(value);
         let proj = crs.proj()?;
         proj.create_crs_to_crs_from_pj(&proj, None, None).map_err(crs.refused())?;
-        Ok(proj
-            .identifiers()
-            .map_err(crs.failed())?
-            .into_iter()
-            .find_map(|identifier| {
-                let code = identifier.to_string();
-                if code == crs.as_ref() {
-                    Some(Self(Cow::Owned(code)))
-                } else {
-                    proj.identify(Some(&identifier.auth_name))
-                        .ok()?
+        let stated = crs.as_ref().split_once(':');
+        let canonical = proj.identifiers().map_err(crs.failed())?.into_iter().try_find(|identifier| {
+            if stated == Some((identifier.auth_name.as_str(), identifier.code.as_str())) {
+                Ok(true)
+            } else {
+                match proj.identify(Some(&identifier.auth_name)) {
+                    Ok(candidates) => candidates
                         .into_iter()
-                        .any(|(candidate, confidence)| confidence == 100 && candidate.identifiers().is_ok_and(|ids| ids.contains(&identifier)))
-                        .then_some(Self(Cow::Owned(code)))
+                        .filter(|&(_, confidence)| confidence == 100)
+                        .try_fold(false, |matched, (candidate, _)| Ok(matched || candidate.identifiers().map_err(crs.failed())?.contains(identifier))),
+                    Err(ProjError::Identify) => Ok(false),
+                    Err(source) => Err(crs.failed()(source)),
                 }
-            })
-            .unwrap_or(crs))
+            }
+        })?;
+        Ok(canonical.map_or(crs, |identifier| Self(Cow::Owned(identifier.to_string()))))
     }
 }
 

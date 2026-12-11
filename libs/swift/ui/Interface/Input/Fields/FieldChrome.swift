@@ -1,7 +1,6 @@
 internal import Appearance
 internal import Foundation
 internal import Interaction
-internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

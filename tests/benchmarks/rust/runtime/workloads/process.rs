@@ -9,14 +9,9 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
 use tokio::runtime::{Builder, Runtime};
 use tokio::time::timeout;
+use validated::Validated;
 
-use super::{AllocationGate, Case, Id, Outcome, Suite, fingerprint, invariant};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const GRACE: Duration = Duration::from_secs(2);
-const BOUND: Duration = Duration::from_secs(12);
-const BUFFER: usize = 4096;
+use super::{AllocationGate, Case, Failure, Id, Outcome, Suite, fingerprint};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,6 +30,9 @@ impl Streams {
     }
 
     async fn echo(&self, payload: &[u8]) -> Outcome<Vec<u8>> {
+        const GRACE: Duration = Duration::from_secs(2);
+        const BOUND: Duration = Duration::from_secs(12);
+        const BUFFER: usize = 4096;
         let mut command = Command::new(self.peer);
         command.env_clear().stderr(Stdio::null());
         let (child, mut reader, mut writer) = rasm_process::spawn(command, BUFFER, GRACE)?;
@@ -55,12 +53,14 @@ impl Streams {
         .await??;
         match (status.success(), received) {
             (true, Some(output)) => Ok(output?),
-            (true, None) => Err(invariant("echo stream was not drained before reap").into()),
-            (false, _) => Err(invariant("echo process did not exit successfully").into()),
+            (true, None) => Err(Failure::EchoNotDrained),
+            (false, _) => Err(Failure::EchoExited(status)),
         }
     }
 
-    fn exchange(&self) -> Outcome<Vec<Vec<u8>>> { self.runtime.block_on(join_all(self.payloads.iter().map(|payload| self.echo(payload)))).into_iter().collect() }
+    fn exchange(&self) -> Outcome<Vec<Vec<u8>>> {
+        self.runtime.block_on(join_all(self.payloads.iter().map(|payload| self.echo(payload)))).into_iter().collect::<Validated<Vec<_>, Failure>>().ok().map_err(Failure::Batch)
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

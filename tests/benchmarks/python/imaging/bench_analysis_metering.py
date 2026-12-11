@@ -11,22 +11,6 @@ from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture
 from rasm_imaging import Histogram, Lighting, Meter, Samples
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _studio_lighting_plate(height: int, width: int, /) -> npt.NDArray[np.float32]:
-    """Builds a synthetic studio lighting HDR plate with key highlight, fill gradient, and dark shadow pocket."""
-    y = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
-    x = np.linspace(0.0, 1.0, width, dtype=np.float32)[None, :]
-    key = np.exp(-(((x - 0.72) ** 2) / 0.03 + ((y - 0.28) ** 2) / 0.04)) * 2.4
-    fill = 0.08 + 0.22 * (1.0 - x) + 0.10 * y
-    rim = np.exp(-(((x - 0.18) ** 2) / 0.015 + ((y - 0.80) ** 2) / 0.02)) * 1.1
-    r = (fill * 1.05 + key * 1.15 + rim * 0.85).astype(np.float32)
-    g = (fill * 1.00 + key * 1.00 + rim * 0.95).astype(np.float32)
-    b = (fill * 0.95 + key * 0.82 + rim * 1.25).astype(np.float32)
-    return np.stack((r, g, b), axis=-1)
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
@@ -44,7 +28,7 @@ def test_bench_samples_meter_histogram_and_waveform(benchmark: BenchmarkFixture,
         (stops,) = settled(meter.stops(ocio_config, plane)).to_list()
         hist = settled(Histogram.of(ocio_config, plane, clip=Some((0.0, 1.0))))
         waveform = samples.waveform((64, 128))
-        return float(stops), hist, waveform
+        return stops, hist, waveform
 
     stops, histogram, waveform = benchmark(run)
     assert np.isfinite(stops)
@@ -59,7 +43,14 @@ def test_bench_samples_meter_histogram_and_waveform(benchmark: BenchmarkFixture,
 @pytest.mark.parametrize("height,width", [pytest.param(256, 256, id="easy-256x256"), pytest.param(1080, 1920, id="hard-1920x1080")])
 def test_bench_lighting_estimation(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, height: int, width: int) -> None:
     """Measures `Lighting().read` key/fill/rim direction, contrast, and palette clustering across SD and HD HDR plates."""
-    plane = _studio_lighting_plate(height, width)
+    y = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
+    x = np.linspace(0.0, 1.0, width, dtype=np.float32)[None, :]
+    key = np.exp(-(((x - 0.72) ** 2) / 0.03 + ((y - 0.28) ** 2) / 0.04)) * 2.4
+    fill = 0.08 + 0.22 * (1.0 - x) + 0.10 * y
+    rim = np.exp(-(((x - 0.18) ** 2) / 0.015 + ((y - 0.80) ** 2) / 0.02)) * 1.1
+    plane = np.stack(
+        ((fill * 1.05 + key * 1.15 + rim * 0.85).astype(np.float32), (fill * 1.00 + key * 1.00 + rim * 0.95).astype(np.float32), (fill * 0.95 + key * 0.82 + rim * 1.25).astype(np.float32)), axis=-1
+    )
     lighting = Lighting()
 
     (reading,) = benchmark(lambda: settled(lighting.read(ocio_config, plane)).to_list())

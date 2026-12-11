@@ -1,16 +1,29 @@
-import CoreGraphics
-import CustomDump
-import Desktop
-import Foundation
-import Synchronization
-import System
-import Testing
-import TestSupport
-import WindowLayout
+internal import CoreGraphics
+internal import CustomDump
+internal import Desktop
+internal import Errors
+internal import Foundation
+internal import Synchronization
+internal import System
+internal import Testing
+internal import TestSupport
+internal import WindowLayout
 
-@testable import WindowServer
+@testable internal import WindowServer
 
 // --- [DOUBLES] -------------------------------------------------------------------------
+
+extension WindowCatalogSource {
+    static func snapshot(_ windows: [WindowRecord], displays: [ManagedDisplayRecord] = []) -> Self {
+        Self(
+            windowsByID: { _, ids, _, _ in
+                let wanted = Set(ids)
+                return windows.filter { record in wanted.isEmpty || wanted.contains(record.id) }
+            },
+            managedDisplays: { _ in displays },
+        )
+    }
+}
 
 private final class TestServerTransport: Sendable {
     struct State: Sendable {
@@ -31,7 +44,7 @@ private final class TestServerTransport: Sendable {
     func makeTransport() -> ServerTransport {
         ServerTransport(
             mainConnectionID: { 1 },
-            openConnection: { [self] () throws(WindowServerError) -> Int32 in
+            openConnection: { [self] () throws(DomainError<WindowServerReason>) -> Int32 in
                 state.withLock { current in
                     let assigned = current.nextConnectionID
                     current.nextConnectionID += 1
@@ -57,7 +70,7 @@ private final class TestServerTransport: Sendable {
                     current.notificationBatches.append(windowIDs.sorted())
                 }
             },
-            subscribeNotifications: { [self] _, _, handler in
+            subscribeNotifications: { [self] _, _, _, handler in
                 state.withLock { current in
                     let token = current.nextToken
                     current.nextToken &+= 1
@@ -70,7 +83,6 @@ private final class TestServerTransport: Sendable {
                     current.handlers.removeValue(forKey: token)
                 }
             },
-            frontmostProcess: { 0x0042 },
             focusFrontProcess: { [self] psn, windowID, options in
                 state.withLock { current in
                     current.focusedCalls.append((psn, windowID, options))
@@ -92,12 +104,13 @@ private final class TestSpaceState: Sendable {
     struct State: Sendable {
         var spacesAvailable = true
         var failMoveWindows = false
-        var createdSpaces: [SpaceID] = []
-        var destroyedSpaces: [SpaceID] = []
-        var movedCalls: [(windowIDs: [CGWindowID], spaceID: SpaceID)] = []
-        var removedCalls: [(windowIDs: [CGWindowID], spaceIDs: [SpaceID])] = []
-        var switchedSpaces: [(displayUUID: String, spaceID: SpaceID)] = []
-        var visibilityUpdates: [(spaceIDs: [SpaceID], visible: Bool)] = []
+        var createdSpaces: [UInt64] = []
+        var destroyedSpaces: [UInt64] = []
+        var movedCalls: [(windowIDs: [CGWindowID], spaceID: UInt64, options: UInt32)] = []
+        var restoredFrames: [CGWindowID: CGRect] = [:]
+        var removedCalls: [(windowIDs: [CGWindowID], spaceIDs: [UInt64])] = []
+        var switchedSpaces: [(displayUUID: String, spaceID: UInt64)] = []
+        var visibilityUpdates: [(spaceIDs: [UInt64], visible: Bool)] = []
     }
 
     let state = Mutex(State())
@@ -110,7 +123,7 @@ private final class TestSpaceState: Sendable {
             createUnmanagedSpace: { [self] _, _ in
                 state.withLock { current in
                     guard current.spacesAvailable else { return nil }
-                    let id = SpaceID(900 + current.createdSpaces.count)
+                    let id = UInt64(900 + current.createdSpaces.count)
                     current.createdSpaces.append(id)
                     return id
                 }
@@ -121,20 +134,23 @@ private final class TestSpaceState: Sendable {
                     return true
                 }
             },
-            moveWindows: { [self] _, windowIDs, spaceID in
-                state.withLock { current in
-                    guard !current.failMoveWindows else { return false }
-                    current.movedCalls.append((windowIDs, spaceID))
-                    return true
-                }
-            },
             removeWindows: { [self] _, windowIDs, spaceIDs in
                 state.withLock { current in
                     current.removedCalls.append((windowIDs, spaceIDs))
                     return true
                 }
             },
-            addAndRemoveWindows: { _, _, _, _ in true },
+            addAndRemoveWindows: { [self] _, windowIDs, spaceID, options in
+                state.withLock { current in
+                    guard !current.failMoveWindows else { return false }
+                    current.movedCalls.append((windowIDs, spaceID, options))
+                    return true
+                }
+            },
+            restoreFrame: { [self] windowID, frame in
+                state.withLock { current in current.restoredFrames[windowID] = frame }
+                return true
+            },
         )
     }
 
@@ -177,9 +193,9 @@ struct ServerAndSpaceTests {
 
         connection.scheduleWindowNotifications(for: [10, 20, 10])
         connection.scheduleWindowNotifications(for: [20, 30])
-        connection.flushScheduledWindowNotifications()
+        try connection.flushScheduledWindowNotifications()
         connection.removeObservedWindows([20])
-        connection.flushScheduledWindowNotifications()
+        try connection.flushScheduledWindowNotifications()
         let batches = double.state.withLock(\.notificationBatches)
         expectNoDifference(batches, [[10, 20, 30], [10, 30]])
 
@@ -201,10 +217,7 @@ struct ServerAndSpaceTests {
         let displays = [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 1, attributes: [.orderedIn]), SpaceRecord(id: 2)])]
         let catalog = WindowCatalog(
             connection: connection,
-            source: WindowCatalogSource(
-                windows: { _, _ in windows },
-                managedDisplays: { _ in displays },
-            ),
+            source: .snapshot(windows, displays: displays),
         )
 
         expectNoDifference(catalog.windows(on: 1).map(\.id), [1])
@@ -238,7 +251,7 @@ struct ServerAndSpaceTests {
 
         let emitted = Mutex<[TopologySnapshot]>([])
         let reader = Task {
-            for await snapshot in monitor.snapshots() {
+            for try await snapshot in monitor.snapshots() {
                 let done = emitted.withLock { items -> Bool in
                     items.append(snapshot)
                     return items.count == 2
@@ -253,7 +266,7 @@ struct ServerAndSpaceTests {
         displayCont.finish()
         sessionCont.finish()
         spaceCont.finish()
-        await reader.value
+        try await reader.value
 
         let recorded = emitted.withLock { $0 }
         expectNoDifference(recorded.count, 2)
@@ -266,15 +279,15 @@ struct ServerAndSpaceTests {
         try await withTemporaryDirectory { dir in
             let connection = try ServerConnection(transport: TestServerTransport().makeTransport())
             let spaceDouble = TestSpaceState()
-            let journalURL = dir.appending(component: "park-journal.json")
-            let journalPath = FilePath(journalURL.path(percentEncoded: false))
+            let journalURL = dir.appending(component: "spaces-journal.json")
+            let stateDirectory = FilePath(dir.path(percentEncoded: false))
             let clock = DeterministicClock()
 
             let registry = UnmanagedSpaceRegistry(
                 connection: connection,
                 client: spaceDouble.makeUnmanagedClient(),
-                policy: .automatic(level: 400),
-                journalPath: journalPath,
+                policy: ParkPolicy(strategy: .automatic(level: 400)),
+                stateDirectory: stateDirectory,
                 now: { clock.now },
             )
             let frame = CGRect(x: 100, y: 120, width: 640, height: 480)
@@ -287,7 +300,7 @@ struct ServerAndSpaceTests {
             let failingRelaunch = UnmanagedSpaceRegistry(
                 connection: connection,
                 client: spaceDouble.makeUnmanagedClient(),
-                journalPath: journalPath,
+                stateDirectory: stateDirectory,
             )
             let failedRecovery = try failingRelaunch.recoverPendingJournal()
             expectNoDifference(failedRecovery.isEmpty, true)
@@ -297,16 +310,19 @@ struct ServerAndSpaceTests {
             let relaunched = UnmanagedSpaceRegistry(
                 connection: connection,
                 client: spaceDouble.makeUnmanagedClient(),
-                journalPath: journalPath,
+                stateDirectory: stateDirectory,
             )
             let recovered = try relaunched.recoverPendingJournal()
             expectNoDifference(recovered.map(\.windowID), [77])
             expectNoDifference(spaceDouble.state.withLock(\.movedCalls).last?.spaceID, 5)
+            expectNoDifference(spaceDouble.state.withLock(\.movedCalls).map(\.options), [0x7, 0x7])
             expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900])
 
             spaceDouble.state.withLock { current in current.spacesAvailable = false }
             let fallback = try relaunched.park(windowID: 88, originalFrame: frame, displayBounds: display)
             expectNoDifference(fallback.destination, .offscreenCorner(CGPoint(x: 1919, y: 1079)))
+            try relaunched.shutdown()
+            expectNoDifference(spaceDouble.state.withLock(\.restoredFrames)[88], frame)
 
             let displayUUID = UUID()
             let switcher = SpaceSwitcher(
@@ -322,8 +338,9 @@ struct ServerAndSpaceTests {
                         )
                     ]
                 ),
+                policy: SpaceSwitchPolicy(settleDuration: .zero),
             )
-            try switcher.switchToNativeSpace(.space(2))
+            try await switcher.switchToNativeSpace(.space(2))
             let switched = spaceDouble.state.withLock(\.switchedSpaces)
             expectNoDifference(switched.count, 1)
             expectNoDifference(switched.first?.displayUUID, displayUUID.uuidString)
@@ -355,7 +372,7 @@ struct ServerAndSpaceTests {
         ]
         let catalog = WindowCatalog(
             connection: connection,
-            source: WindowCatalogSource(windows: { _, _ in windows }),
+            source: .snapshot(windows),
         )
         expectNoDifference(catalog.windows(matching: .strict).map(\.id), [1])
         expectNoDifference(windows[0].resolvedCornerRadii.topLeading, BezelRadii.standardWindowCorner)
@@ -363,17 +380,18 @@ struct ServerAndSpaceTests {
 
     @Test
     func readsDraggingFrameAndRoundTripsCursorShapeWireFormat() async throws {
-        let connection = try ServerConnection(transport: TestServerTransport().makeTransport())
         let cursorController = CursorController(
-            connection: connection,
-            source: CursorSource(
-                cursorSeed: { 17 },
-                cursorLocation: { _ in CGPoint(x: 320, y: 240) },
-                cursorScale: { _ in 2 },
-                warpCursor: { _, _ in .success },
-                currentSystemCursorName: { _ in "pointingHand" },
-                currentGlobalCursorDescriptor: { _ in .system(name: "pointingHand") },
-            ),
+            cursorLocation: { CGPoint(x: 320, y: 240) },
+            current: { draggingFrame in
+                DesktopCursor(
+                    location: CGPoint(x: 320, y: 240),
+                    scale: 2,
+                    seed: 17,
+                    shape: .system(name: "pointingHand"),
+                    draggingFrame: draggingFrame,
+                )
+            },
+            warp: { _ in },
         )
 
         expectNoDifference(cursorController.cursorLocation(), CGPoint(x: 320, y: 240))
@@ -389,7 +407,7 @@ struct ServerAndSpaceTests {
         expectNoDifference(cursor?.draggingFrame, CGRect(x: 100, y: 200, width: 64, height: 48))
         expectNoDifference(cursor?.shape, .system(name: "pointingHand"))
 
-        let customShape = DesktopCursor.Shape.custom(width: 24, height: 24, hotSpot: CGPoint(x: 4, y: 4), hash: "abcd")
+        let customShape = DesktopCursor.Shape.custom(digest: "abcd", hotSpot: CGPoint(x: 4, y: 4), size: CGSize(width: 24, height: 24))
         let encoded = try JSONEncoder().encode(customShape)
         let decoded = try JSONDecoder().decode(DesktopCursor.Shape.self, from: encoded)
         expectNoDifference(decoded, customShape)

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use petgraph::Undirected;
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use proptest::test_runner::TestCaseError;
-use proptest::{prop_assert, prop_assert_eq, property_test as proptest};
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_network_analysis::{NetworkError, steiner, tree};
 use rstest::rstest;
 use typed_floats::tf64::PositiveFinite;
@@ -16,7 +16,7 @@ fn sum(edges: &[(usize, usize, u16)], chosen: usize) -> u32 { edges.iter().enume
 
 fn mask(edges: &BTreeSet<EdgeIndex>) -> usize { edges.iter().map(|edge| 1 << edge.index()).sum() }
 
-#[proptest]
+#[property_test]
 fn minimum_spanning_forest_matches_exhaustive_connected_subsets(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..10)] edges: Vec<(usize, usize, u16)>) {
     let network = graph::<_, Undirected>(5, &edges);
     let all = (1 << edges.len()) - 1;
@@ -30,7 +30,7 @@ fn minimum_spanning_forest_matches_exhaustive_connected_subsets(#[strategy = pro
     prop_assert_eq!(sum(&edges, chosen), optimal);
 }
 
-#[proptest]
+#[property_test]
 fn steiner_tree_is_connected_and_within_two_of_exhaustive_optimum(
     #[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 1_u16..11), 0..10)] edges: Vec<(usize, usize, u16)>,
     #[strategy = 1_usize..32] terminals: usize,

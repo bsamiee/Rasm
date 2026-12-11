@@ -1,3 +1,4 @@
+public import Errors
 @unsafe @preconcurrency public import CoreFoundation
 public import CoreGraphics
 public import Foundation
@@ -16,12 +17,12 @@ public enum EventTapDisposition: ~Sendable {
 private enum EventTapRegistry {
     struct State: Sendable {
         var nextToken: UInt = 1
-        var handlers: [UInt: EventTap.Handler] = [:]
+        var handlers: [UInt: @Sendable (CGEventType, CGEvent) -> EventTapDisposition] = [:]
     }
 
     static let state = Mutex(State())
 
-    static func register(_ handler: @escaping EventTap.Handler) -> UInt {
+    static func register(_ handler: @escaping @Sendable (CGEventType, CGEvent) -> EventTapDisposition) -> UInt {
         state.withLock { current in
             let token = current.nextToken
             current.nextToken &+= 1
@@ -52,8 +53,6 @@ private enum EventTapRegistry {
 public final class EventTap: Sendable {
     // --- [TYPES]
 
-    public typealias Handler = @Sendable (CGEventType, CGEvent) -> EventTapDisposition
-
     private struct TapState: ~Copyable {
         var port: CFMachPort?
         var source: RunLoopSource?
@@ -75,8 +74,8 @@ public final class EventTap: Sendable {
         thread: DedicatedRunLoopThread? = nil,
         threadName: String = "rasm.windowserver.eventtap",
         qualityOfService: QualityOfService = .userInteractive,
-        handler: @escaping Handler,
-    ) throws(WindowServerError) {
+        handler: @escaping @Sendable (CGEventType, CGEvent) -> EventTapDisposition,
+    ) throws(DomainError<WindowServerReason>) {
         let ownedThread: DedicatedRunLoopThread? =
             if thread != nil {
                 nil
@@ -84,7 +83,7 @@ public final class EventTap: Sendable {
                 DedicatedRunLoopThread(name: threadName, qualityOfService: qualityOfService)
             }
         guard let activeRunLoop = (thread ?? ownedThread)?.runLoop else {
-            throw WindowServerError(subject: "DedicatedRunLoopThread", reason: .refused)
+            throw DomainError<WindowServerReason>(subject: "DedicatedRunLoopThread", reason: .refused)
         }
         let token = EventTapRegistry.register(handler)
         let context = unsafe UnsafeMutableRawPointer(bitPattern: token)
@@ -100,13 +99,13 @@ public final class EventTap: Sendable {
         else {
             EventTapRegistry.unregister(token)
             ownedThread?.stop()
-            throw WindowServerError(subject: "CGEventTapCreate", reason: .refused)
+            throw DomainError<WindowServerReason>(subject: "CGEventTapCreate", reason: .refused)
         }
         guard let source = RunLoopSource(port: port, runLoop: activeRunLoop) else {
             CFMachPortInvalidate(port)
             EventTapRegistry.unregister(token)
             ownedThread?.stop()
-            throw WindowServerError(subject: "CFMachPortCreateRunLoopSource", reason: .refused)
+            throw DomainError<WindowServerReason>(subject: "CFMachPortCreateRunLoopSource", reason: .refused)
         }
         CGEvent.tapEnable(tap: port, enable: true)
         state = Mutex(TapState(port: port, source: source, ownedThread: ownedThread, token: token))

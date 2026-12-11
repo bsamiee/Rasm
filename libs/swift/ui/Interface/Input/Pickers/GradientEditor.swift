@@ -1,7 +1,7 @@
 public import Appearance
+public import Color
 public import Foundation
 internal import Interaction
-internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -202,13 +202,16 @@ public struct GradientEditor: View {
     private func stopHandle(_ stop: ColorGradient.Stop, geometry: SliderTrackGeometry) -> some View {
         let isSelected = activeStopID == stop.id
         let borderColor = isSelected ? theme.colors.accent : theme.colors.canvas
-        return Circle()
+        let dragConfig = Drag.Configuration(minimumDistance: 0, axisLock: .horizontal, cancelsOnEscape: true)
+        let visual = Circle()
             .fill(stop.color.swiftUIColor)
             .frame(width: geometry.thumbDiameter, height: geometry.thumbDiameter)
             .hairlineBorder(borderColor, in: Circle(), widthMultiplier: isSelected ? 2.5 : 2)
             .focusVisibleRing(isFocused: focusedStopID == stop.id, in: Circle())
             .shadow(radius: 2)
-            .pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: .horizontal, cancelsOnEscape: true), coordinateSpace: .named(trackSpace), isEnabled: isEnabled) { transition in
+        let interactive =
+            visual
+            .pointerDrag(dragConfig, coordinateSpace: .named(trackSpace), isEnabled: isEnabled) { transition in
                 handleStopDrag(stop: stop, transition: transition, geometry: geometry)
             }
             .cursorStyle(.grabIdle)
@@ -216,28 +219,41 @@ public struct GradientEditor: View {
             .focused($focusedStopID, equals: stop.id)
             .focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow, .delete], phases: [.down, .repeat]) { press in
-                guard isEnabled else { return .ignored }
-                if press.key == .delete, gradient.stops.count > 2 {
-                    removeStop(stop.id)
-                    return .handled
-                }
-                guard let delta = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection) else { return .ignored }
-                selectedStopID = stop.id
-                moveStop(stop.id, to: stop.location + delta.x / 100)
-                return .handled
+                handleStopKeyPress(press, stop: stop)
             }
+        let percentFormat = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
+        let valueLabel = Text(stop.location, format: percentFormat)
+        let traits: AccessibilityTraits = isSelected ? .isSelected : []
+        return
+            interactive
             .accessibilityLabel(Text("Gradient stop", bundle: .module))
-            .accessibilityValue(Text(stop.location, format: .percent.precision(.fractionLength(0))))
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityValue(valueLabel)
+            .accessibilityAddTraits(traits)
             .accessibilityAdjustableAction { direction in
-                guard isEnabled else { return }
-                selectedStopID = stop.id
-                switch direction {
-                    case .increment: moveStop(stop.id, to: stop.location + 0.01)
-                    case .decrement: moveStop(stop.id, to: stop.location - 0.01)
-                    @unknown default: break
-                }
+                adjustStop(stop, direction: direction)
             }
+    }
+
+    private func handleStopKeyPress(_ press: KeyPress, stop: ColorGradient.Stop) -> KeyPress.Result {
+        guard isEnabled else { return .ignored }
+        if press.key == .delete, gradient.stops.count > 2 {
+            removeStop(stop.id)
+            return .handled
+        }
+        guard let delta = ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: .horizontal, layoutDirection: layoutDirection) else { return .ignored }
+        selectedStopID = stop.id
+        moveStop(stop.id, to: stop.location + delta.x / 100)
+        return .handled
+    }
+
+    private func adjustStop(_ stop: ColorGradient.Stop, direction: AccessibilityAdjustmentDirection) {
+        guard isEnabled else { return }
+        selectedStopID = stop.id
+        switch direction {
+            case .increment: moveStop(stop.id, to: stop.location + 0.01)
+            case .decrement: moveStop(stop.id, to: stop.location - 0.01)
+            @unknown default: break
+        }
     }
 
     private var angleSlider: some View {

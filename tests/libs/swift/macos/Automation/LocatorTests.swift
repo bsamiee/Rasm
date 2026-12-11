@@ -1,10 +1,10 @@
-import AppKit
-import CustomDump
-import Foundation
-import Testing
-import UniformTypeIdentifiers
+internal import AppKit
+internal import CustomDump
+internal import Foundation
+internal import Testing
+internal import UniformTypeIdentifiers
 
-@testable import Automation
+@testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

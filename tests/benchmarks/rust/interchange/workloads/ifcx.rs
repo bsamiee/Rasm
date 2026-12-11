@@ -1,27 +1,31 @@
-use core::error::Error as _;
 use core::hint::black_box;
 use std::collections::BTreeMap;
 
 use nonempty_collections::nev;
 use rasm_bcf::Uuid;
-use rasm_bench::{Xxh3, assert_digest, must};
+use rasm_bench::{assert_digest, must};
 use rasm_ifc::composition::{compose, federate};
 use rasm_ifc::edits::diff;
-use rasm_ifc::schemas::{Attribute as _, Name as Label, attribute};
+use rasm_ifc::schemas::{Attribute as _, Name, attribute};
 use rasm_ifc::spatial::{Class, Relation, classified, relations};
 use rasm_ifc::{Layer, Model, Path};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::json;
+use xxhash_rust::xxh3::Xxh3;
 
 use super::{Prepared, Regime, must_many, prepared};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TITLE: &str = "North facade";
-const ESCAPED: &str = "Façade \\ \"north\"\n施工";
-const EDITED: &str = "Façade revised – fire-rated";
 const CLASSIFICATION: &str = "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3";
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct Classification {
+    code: String,
+    uri: String,
+}
 
 #[derive(Clone, Copy)]
 struct Schedule {
@@ -33,6 +37,8 @@ struct Schedule {
 
 impl Schedule {
     const fn new(count: u32, regime: Regime) -> Self {
+        const TITLE: &str = "North facade";
+        const ESCAPED: &str = "Façade \\ \"north\"\n施工";
         let (depth, title) = match regime {
             Regime::Compact => (2, TITLE),
             Regime::Complex => (64, ESCAPED),
@@ -75,7 +81,7 @@ impl Schedule {
                     "children": self.children(index).map(|child| (guid(child), json!(guid(child)))).collect::<serde_json::Map<_, _>>(),
                     "attributes": {
                         (Class::ID): { "code": self.class(index), "uri": CLASSIFICATION },
-                        (Label::ID): self.title,
+                        (Name::ID): self.title,
                     }
                 })
             })
@@ -85,7 +91,7 @@ impl Schedule {
             "imports": [],
             "schemas": {
                 (Class::ID): { "value": { "dataType": "Object" } },
-                (Label::ID): { "value": { "dataType": "String" } },
+                (Name::ID): { "value": { "dataType": "String" } },
             },
             "data": nodes,
         })))
@@ -111,30 +117,24 @@ impl Schedule {
         self.verify(
             |_| self.title,
             layer.data.iter().map(|node| {
-                let classification = must(node.attributes.get(Class::ID).and_then(Option::as_ref).ok_or("parsed IFC classification"));
-                assert_eq!(classification.get("uri").and_then(Value::as_str), Some(CLASSIFICATION), "parsed classification URI");
-                let class = must(classification.get("code").and_then(Value::as_str).ok_or("parsed IFC class"));
-                let label = must(node.attributes.get(Label::ID).and_then(Option::as_ref).and_then(Value::as_str).ok_or("parsed IFC label"));
-                (
-                    node.path.to_string(),
-                    class.to_owned(),
-                    label.to_owned(),
-                    node.children.iter().map(|(name, child)| (name.to_string(), must(child.as_ref().ok_or("parsed child path")).to_string())).collect(),
-                )
+                let classification: Classification = must(serde_path_to_error::deserialize(must(node.attributes.get(Class::ID).and_then(Option::as_ref).ok_or("parsed IFC classification"))));
+                assert_eq!(classification.uri, CLASSIFICATION, "parsed classification URI");
+                let label: String = must(serde_path_to_error::deserialize(must(node.attributes.get(Name::ID).and_then(Option::as_ref).ok_or("parsed IFC label"))));
+                (node.path.to_string(), classification.code, label, node.children.iter().map(|(name, child)| (name.to_string(), must(child.as_ref().ok_or("parsed child path")).to_string())).collect())
             }),
         )
     }
 
     fn verify_model(self, label: impl Fn(u32) -> &'static str, model: &Model) -> u64 {
         assert_eq!(model.nodes().count(), must(usize::try_from(self.count)), "composed node count");
-        assert_eq!(model.roots().map(|root| root.path.to_string()).collect::<Vec<_>>(), [guid(0)], "one composed project root");
+        assert_eq!(model.roots().map(|root| &root.path).collect::<Vec<_>>(), [&path(0)], "one composed project root");
         self.verify(
             label,
             (0..self.count).map(|index| {
                 let node = must(model.get(&path(index)));
                 let class = must(must(attribute::<Class>(node)).ok_or("composed IFC class"));
                 assert_eq!(class.uri.as_str(), CLASSIFICATION, "composed classification URI");
-                let label_value = must(must(attribute::<Label>(node)).ok_or("composed IFC label"));
+                let label_value = must(must(attribute::<Name>(node)).ok_or("composed IFC label"));
                 (node.path.to_string(), class.code.to_string(), label_value.0.to_string(), node.children.iter().map(|(name, child)| (name.to_string(), child.path.to_string())).collect())
             }),
         )
@@ -155,7 +155,7 @@ fn guid(index: u32) -> String { Uuid::from_u128(u128::from(index) + 1).to_string
 
 fn path(index: u32) -> Path { must(guid(index).parse()) }
 
-fn read(bytes: &[u8]) -> Layer { must(rasm_ifc::read(black_box(bytes), None).map_err(|error| error.source().map_or_else(|| error.to_string(), ToString::to_string))) }
+fn read(bytes: &[u8]) -> Layer { must(rasm_ifc::read(black_box(bytes), None)) }
 
 fn composed(layers: nonempty_collections::NEVec<Layer>) -> Model { must_many(compose(layers)) }
 
@@ -209,11 +209,12 @@ pub(super) fn spatial(count: u32, regime: Regime) -> Prepared {
 }
 
 pub(super) fn edit(count: u32, regime: Regime) -> Prepared {
+    const EDITED: &str = "Façade revised – fire-rated";
     let schedule = Schedule::new(count, regime);
     let base = read(&schedule.fixture());
     let mut revised = base.clone();
     for index in schedule.edits() {
-        revised.data[must(usize::try_from(index))].attributes.insert(Label::ID.into(), Some(json!(EDITED)));
+        revised.data[must(usize::try_from(index))].attributes.insert(Name::ID.into(), Some(json!(EDITED)));
     }
     prepared(
         move || {

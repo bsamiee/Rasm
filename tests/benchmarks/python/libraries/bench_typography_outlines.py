@@ -16,47 +16,27 @@ def _rect_points(xmin: float, ymin: float, xmax: float, ymax: float, *, cw: bool
     return ccw[::-1] if cw else ccw
 
 
-def _arch_contour(index: int, *, quadratic: bool) -> tuple[Point, ...]:
-    phase = (index % 17) * 14.0
-    width = 240.0 + (index % 7) * 35.0
-    height = 180.0 + (index % 5) * 45.0
-    if not quadratic:
-        return _rect_points(phase, 0.0, phase + width, height)
-    return (
-        Point(x=phase, y=0.0, on=True),
-        Point(x=phase + width * 0.15, y=-height * 0.35, on=False),
-        Point(x=phase + width * 0.85, y=-height * 0.35, on=False),
-        Point(x=phase + width, y=0.0, on=True),
-        Point(x=phase + width * 0.5, y=height * 1.4, on=False),
-    )
-
-
 def _contours(count: int, *, quadratic: bool) -> tuple[tuple[tuple[Point, ...], ...], ...]:
     """Generates `count` deterministic glyph contour tuples (outer + optional hole/island) for outline benchmarks."""
-    return tuple(
-        (
-            _arch_contour(index, quadratic=quadratic),
-            _rect_points(center - 40, 20, center + 40, 60, cw=True),
-            *((_rect_points(center - 20, 30, center + 20, 45),) if quadratic and index % 3 == 0 else ()),
+
+    def arch(index: int) -> tuple[Point, ...]:
+        phase = (index % 17) * 14.0
+        width = 240.0 + (index % 7) * 35.0
+        height = 180.0 + (index % 5) * 45.0
+        if not quadratic:
+            return _rect_points(phase, 0.0, phase + width, height)
+        return (
+            Point(x=phase, y=0.0),
+            Point(x=phase + width * 0.15, y=-height * 0.35, on=False),
+            Point(x=phase + width * 0.85, y=-height * 0.35, on=False),
+            Point(x=phase + width, y=0.0),
+            Point(x=phase + width * 0.5, y=height * 1.4, on=False),
         )
+
+    return tuple(
+        (arch(index), _rect_points(center - 40, 20, center + 40, 60, cw=True), *((_rect_points(center - 20, 30, center + 20, 45),) if quadratic and index % 3 == 0 else ()))
         for index in range(count)
         for center in (((index % 17) * 14 + (240 + (index % 7) * 35) / 2),)
-    )
-
-
-def _skeletons(count: int, *, quadratic: bool) -> tuple[tuple[tuple[Point, ...], ...], ...]:
-    """Generates `count` open calligraphic stroke skeletons for `swept`, `extruded`, and `monoline` benchmarks."""
-    return tuple(
-        (
-            (
-                Point(x=0.0, y=0.0, on=True),
-                Point(x=140.0 + (index % 9) * 18.0, y=260.0 * math.sin((index + 1) * 0.37) + 120.0, on=False),
-                Point(x=320.0 + (index % 5) * 24.0, y=20.0 * math.cos(index * 0.5), on=True),
-            ),
-        )
-        if quadratic
-        else ((Point(x=0.0, y=0.0), Point(x=240.0 + (index % 7) * 20.0, y=90.0 + (index % 5) * 15.0)),)
-        for index in range(count)
     )
 
 
@@ -89,7 +69,12 @@ def test_bench_outline_pieces_area_and_perimeter(benchmark: BenchmarkFixture, co
 @pytest.mark.parametrize("count,quadratic", [pytest.param(100, False, id="easy-100-straight"), pytest.param(5000, True, id="hard-5000-quadratic-arch")])
 def test_bench_outline_nib_sweep_extrude_and_monoline(benchmark: BenchmarkFixture, count: int, *, quadratic: bool) -> None:
     """Measures calligraphic broad-nib `swept`, shadow `extruded`, and `monoline` stroke expansion."""
-    skeletons = _skeletons(count, quadratic=quadratic)
+    skeletons = tuple(
+        ((Point(x=0.0, y=0.0), Point(x=140.0 + (index % 9) * 18.0, y=260.0 * math.sin((index + 1) * 0.37) + 120.0, on=False), Point(x=320.0 + (index % 5) * 24.0, y=20.0 * math.cos(index * 0.5))),)
+        if quadratic
+        else ((Point(x=0.0, y=0.0), Point(x=240.0 + (index % 7) * 20.0, y=90.0 + (index % 5) * 15.0)),)
+        for index in range(count)
+    )
 
     def run() -> tuple[float, float, float]:
         swept_area = math.fsum(area(swept(stroke, 36.0, 28.0)) for stroke in skeletons)
@@ -103,7 +88,7 @@ def test_bench_outline_nib_sweep_extrude_and_monoline(benchmark: BenchmarkFixtur
     assert shadow_area > 0.0
     assert all(math.isfinite(value) for value in (swept_area, mono_area, shadow_area))
     if not quadratic:
-        displacements = tuple((last.x - first.x, last.y - first.y) for ((first, last),) in skeletons)
+        displacements = tuple((seg[-1].x - seg[0].x, seg[-1].y - seg[0].y) for (seg,) in skeletons)
         nib_angle = math.radians(28)
         expected_sweep = math.fsum(36 * abs(dx * math.sin(nib_angle) - dy * math.cos(nib_angle)) for dx, dy in displacements)
         expected_mono = math.fsum(22 * math.hypot(dx, dy) + math.pi * 11**2 for dx, dy in displacements)

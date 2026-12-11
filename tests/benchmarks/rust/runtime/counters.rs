@@ -5,13 +5,10 @@ use rasm_bench::{NativeOptions, NativeReport, RusageCounters, must};
 
 use crate::workloads::{Outcome, Suite, visit};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NATIVE_SAMPLES: usize = 5;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn run(options: &NativeOptions, peer: &'static str) -> Outcome<()> {
+    const NATIVE_SAMPLES: usize = 5;
     #[cfg(target_os = "macos")]
     rasm_bench::request_interactive_qos()?;
     let mut reports = Vec::new();

@@ -13,7 +13,6 @@
         "@rasm/darwin": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
-        "@rasm/search": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

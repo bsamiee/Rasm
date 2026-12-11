@@ -1,5 +1,6 @@
 public import AppKit
 public import Appearance
+public import Color
 internal import CoreGraphics
 public import Motion
 public import SwiftUI

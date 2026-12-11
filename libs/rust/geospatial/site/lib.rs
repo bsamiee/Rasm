@@ -1,4 +1,4 @@
-#![feature(float_conversions)]
+#![feature(float_conversions, try_find)]
 
 use core::{fmt, iter};
 use std::path::PathBuf;

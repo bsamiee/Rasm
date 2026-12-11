@@ -129,15 +129,15 @@ internal static unsafe class Denoiser {
             beauty: static (state, beauty) =>
                 from albedo in beauty.Guides.TraverseM(guides => state.Scope.Image(guides.Albedo)).As()
                 from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(normal => state.Scope.Image(normal)).As()
-                let flags = beauty.Guides.Exists(static guides => guides.Clean) ? rasm_metal_denoise_flags.clean_aux : default
+                let flags = beauty.Guides.Exists(static guides => guides.Clean) ? rasm_metal_denoise_flags.clean_aux : rasm_metal_denoise_flags.none
                 from filtered in Filtered(state.Scope, rasm_metal_denoise_kind.beauty, flags, state.Quality, state.Color, albedo, normal, state.Destination)
                 select filtered,
             lightmap: static (state, lightmap) =>
-                Filtered(state.Scope, rasm_metal_denoise_kind.lightmap, lightmap.Directional ? rasm_metal_denoise_flags.directional : default, state.Quality, state.Color, None, None, state.Destination),
+                Filtered(state.Scope, rasm_metal_denoise_kind.lightmap, lightmap.Directional ? rasm_metal_denoise_flags.directional : rasm_metal_denoise_flags.none, state.Quality, state.Color, None, None, state.Destination),
             albedo: static (state, _) =>
-                Filtered(state.Scope, rasm_metal_denoise_kind.albedo, flags: default, state.Quality, state.Color, None, None, state.Destination),
+                Filtered(state.Scope, rasm_metal_denoise_kind.albedo, rasm_metal_denoise_flags.none, state.Quality, state.Color, None, None, state.Destination),
             normal: static (state, _) =>
-                Filtered(state.Scope, rasm_metal_denoise_kind.normal, flags: default, state.Quality, state.Color, None, None, state.Destination));
+                Filtered(state.Scope, rasm_metal_denoise_kind.normal, rasm_metal_denoise_flags.none, state.Quality, state.Color, None, None, state.Destination));
 
     private static IO<Unit> Filtered(
         CommandScope scope, rasm_metal_denoise_kind kind, rasm_metal_denoise_flags flags, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination) =>
@@ -163,13 +163,17 @@ internal static unsafe class Denoiser {
          })
          from completion in IO.lift(scope.Encoder.Oidn.Executed(new rasm_metal_denoise_request {
              image_buffer = (void*)shared.Handle,
+             output_buffer = null,
              albedo_buffer = albedoBuffer.Case is IMTLBuffer heldAlbedo ? (void*)heldAlbedo.Handle : null,
              normal_buffer = normalBuffer.Case is IMTLBuffer heldNormal ? (void*)heldNormal.Handle : null,
              width = (uint)extent.Width,
              height = (uint)extent.Height,
+             input_scale = 0f,
+             format = rasm_metal_pixel_format.float4,
              kind = kind,
              quality = quality.Code(),
              flags = flags,
+             reserved = 0u,
          }))
          from awaited in IO.lift(() => scope.Buffer.Awaiting(completion))
          from loaded in IO.lift(() => {

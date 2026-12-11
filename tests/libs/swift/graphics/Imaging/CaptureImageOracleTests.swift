@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import CustomDump
+internal import Errors
 internal import Foundation
 internal import Imaging
 internal import TestSupport
@@ -121,7 +122,7 @@ struct CaptureImageOracleTests {
         expectNoDifference(scaled16.bitsPerComponent, 16)
         expectNoDifference(scaled16.width, 64)
 
-        #expect(throws: ImagingError.self) {
+        #expect(throws: DomainError<ImagingReason>.self) {
             _ = try image.scaled(longestSide: 0)
         }
     }

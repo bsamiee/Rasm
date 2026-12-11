@@ -7,10 +7,14 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type _Array = npt.NDArray[np.generic[object]]
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def digest_array(array: npt.NDArray[np.generic], /) -> str:
+def digest_array(array: _Array, /) -> str:
     """Computes a deterministic 64-bit BLAKE2b digest over array shape, dtype, and logical bytes."""
     if array.dtype.hasobject:
         raise ValueError("Object arrays contain nondeterministic pointer bytes")

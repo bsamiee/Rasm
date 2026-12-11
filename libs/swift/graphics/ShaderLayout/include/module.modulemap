@@ -1,0 +1,10 @@
+module ShaderLayout {
+    header "theme.h"
+    header "effects.h"
+    header "overlays.h"
+    header "transitions.h"
+    header "ripple.h"
+    header "luma.h"
+    header "../../../../cpp/graphics/vector/vector.h"
+    export *
+}

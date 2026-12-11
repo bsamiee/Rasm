@@ -5,11 +5,11 @@ use petgraph::Directed;
 use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::visit::{EdgeRef, IntoEdgeReferences as _};
 use proptest::test_runner::TestCaseError;
-use proptest::{prop_assert_eq, property_test as proptest};
+use proptest::{prop_assert_eq, property_test};
 use rasm_network_analysis::{Catchment, catchment};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
-use crate::{Failure, graph, positive_graph};
+use crate::{Failure, Missing, graph, positive_graph};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,8 +65,8 @@ fn catchment_incoming_reverses_the_search_but_retains_original_edges() -> Result
 #[test]
 fn route_chooses_the_cheapest_parallel_leg_and_returns_no_reverse_route() -> Result<(), Failure> {
     let network = positive_graph::<Directed>(3, &[(0, 1, 9.0), (0, 1, 2.0), (1, 2, 3.0), (0, 2, 8.0)])?;
-    let route =
-        rasm_network_analysis::route(&network, NodeIndex::new(0), |node| node == NodeIndex::new(2), |edge| *edge.weight(), |_| typed_floats::tf64::ZERO)?.ok_or(Failure::Missing("forward route"))?;
+    let route = rasm_network_analysis::route(&network, NodeIndex::new(0), |node| node == NodeIndex::new(2), |edge| *edge.weight(), |_| typed_floats::tf64::ZERO)?
+        .ok_or(Failure::Missing(Missing::ForwardRoute))?;
     approx::assert_relative_eq!(route.distance, 5.0);
     assert_eq!(route.steps.iter().map(EdgeRef::id).collect::<Vec<_>>(), vec![EdgeIndex::new(1), EdgeIndex::new(2)]);
     assert_eq!(rasm_network_analysis::route(&network, NodeIndex::new(2), |node| node == NodeIndex::new(0), |edge| *edge.weight(), |_| typed_floats::tf64::ZERO)?, None);
@@ -87,7 +87,7 @@ fn segment_turns_measure_angle_in_right_angle_units(#[case] degrees: f64, #[case
     })?;
     assert_eq!(segments.node_weights().copied().collect::<BTreeSet<_>>(), BTreeSet::from([EdgeIndex::new(0), EdgeIndex::new(1)]));
     assert_eq!(segments.edge_count(), 1);
-    let edge = segments.edge_references().next().ok_or(Failure::Missing("segment turn"))?;
+    let edge = segments.edge_references().next().ok_or(Failure::Missing(Missing::SegmentTurn))?;
     assert_eq!((segments[edge.source()], segments[edge.target()]), (EdgeIndex::new(0), EdgeIndex::new(1)));
     approx::assert_abs_diff_eq!(edge.weight().get(), expected, epsilon = 1.0e-12);
     Ok(())
@@ -113,7 +113,7 @@ fn radius_pruning_uses_discovered_nodes_extent_even_when_distance_overflows() ->
     Ok(())
 }
 
-#[proptest]
+#[property_test]
 fn radius_and_path_multiplicity_match_enumerated_bounded_simple_walks(
     #[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 1_u16..6), 0..10)] edges: Vec<(usize, usize, u16)>,
     #[strategy = 0_u16..13] radius: u16,

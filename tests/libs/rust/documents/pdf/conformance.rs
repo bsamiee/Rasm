@@ -11,17 +11,12 @@ use rasm_pdf::{OutputIntent, PdfError, Press, Standard, Standards, Verdict, auth
 use roxmltree::Node;
 use rstest::rstest;
 
-use crate::{Failure, base_options, cmyk_intent, rect_fill, simple_page};
+use crate::{Failure, Missing, base_options, cmyk_intent, rect_fill, simple_page};
 
 // --- [CONSTANTS] ------------------------------------------------------------------------
 
 const PDFA: &str = "http://www.aiim.org/pdfa/ns/id/";
-const PDFUA: &str = "http://www.aiim.org/pdfua/ns/id/";
 const PDFX: &str = "http://www.npes.org/pdfx/ns/id/";
-const EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
-const SCHEMA: &str = "http://www.aiim.org/pdfa/ns/schema#";
-const PROPERTY: &str = "http://www.aiim.org/pdfa/ns/property#";
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -45,7 +40,7 @@ fn document_with_metadata(packet: &[u8]) -> Result<rasm_pdf::Document, Failure> 
 }
 
 fn property<'tree>(root: Node<'tree, '_>, namespace: &str, name: &str) -> Result<&'tree str, Failure> {
-    root.descendants().find_map(|node| node.attribute((namespace, name)).or_else(|| node.text().filter(|_| node.has_tag_name((namespace, name))))).ok_or(Failure::Missing("XMP property"))
+    root.descendants().find_map(|node| node.attribute((namespace, name)).or_else(|| node.text().filter(|_| node.has_tag_name((namespace, name))))).ok_or(Failure::Missing(Missing::XmpProperty))
 }
 
 #[test]
@@ -66,20 +61,21 @@ fn archival_authoring_declares_pdfa2b_and_validates() -> Result<(), Failure> {
     let options = rasm_pdf::Options { standards: Standards { archival: Some(Archival::A2_B), .. }, ..base_options()? };
     let pdf = author(nev![drawing()?], &options)?;
     let bytes = metadata(&pdf)?;
-    let xmp = roxmltree::Document::parse(str::from_utf8(&bytes).map_err(|_| Failure::Missing("UTF-8 XMP"))?)?;
+    let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     assert_eq!((property(xmp.root(), PDFA, "part")?, property(xmp.root(), PDFA, "conformance")?), ("2", "B"));
     assert_eq!(claims(&pdf)?, vec![Standard::Archival(PdfALevel::A2b)]);
-    assert_matches!(validate(&pdf, [Standard::Archival(PdfALevel::A2b)])?.as_slice(), [Verdict::Archival(result)] if result.level == PdfALevel::A2b && result.is_compliant);
+    assert_matches!(&validate(&pdf, [Standard::Archival(PdfALevel::A2b)])?, [Verdict::Archival(result)] if result.level == PdfALevel::A2b && result.is_compliant);
     Ok(())
 }
 
 #[test]
 fn accessibility_authoring_declares_pdfua1_and_tags_graphics() -> Result<(), Failure> {
+    const PDFUA: &str = "http://www.aiim.org/pdfua/ns/id/";
     let base = base_options()?;
     let options = rasm_pdf::Options { standards: Standards { accessibility: Some(Accessibility::UA1), .. }, metadata: base.metadata.language("en".to_owned()), ..base };
     let pdf = author(nev![drawing()?], &options)?;
     let bytes = metadata(&pdf)?;
-    let xmp = roxmltree::Document::parse(str::from_utf8(&bytes).map_err(|_| Failure::Missing("UTF-8 XMP"))?)?;
+    let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     assert_eq!(property(xmp.root(), PDFUA, "part")?, "1");
     assert_eq!(claims(&pdf)?, vec![Standard::Accessibility(PdfUaLevel::Ua1)]);
     let raw = lopdf::Document::load_mem(pdf.data().as_ref())?;
@@ -90,11 +86,14 @@ fn accessibility_authoring_declares_pdfua1_and_tags_graphics() -> Result<(), Fai
     let figure = raw
         .objects
         .values()
-        .filter_map(|object| object.as_dict().ok())
+        .filter_map(|object| match object {
+            lopdf::Object::Dictionary(dict) => Some(dict),
+            _ => None,
+        })
         .find(|structure| structure.get(b"S").and_then(lopdf::Object::as_name).ok() == Some(b"Figure"))
-        .ok_or(Failure::Missing("accessible figure tag"))?;
+        .ok_or(Failure::Missing(Missing::AccessibleFigureTag))?;
     assert_eq!(lopdf::decode_text_string(figure.get(b"Alt")?)?, "Body");
-    assert_matches!(validate(&pdf, [Standard::Accessibility(PdfUaLevel::Ua1)])?.as_slice(), [Verdict::Accessibility(result)] if result.level == PdfUaLevel::Ua1 && result.is_compliant);
+    assert_matches!(&validate(&pdf, [Standard::Accessibility(PdfUaLevel::Ua1)])?, [Verdict::Accessibility(result)] if result.level == PdfUaLevel::Ua1 && result.is_compliant);
     Ok(())
 }
 
@@ -106,30 +105,31 @@ fn press_authoring_declares_pdfx_and_embeds_four_channel_output_intent(#[case] l
     let options = rasm_pdf::Options { standards: Standards { press: Some(Press::new(level, intent.clone())?), .. }, ..base_options()? };
     let pdf = author(nev![drawing()?], &options)?;
     let bytes = metadata(&pdf)?;
-    let xmp = roxmltree::Document::parse(str::from_utf8(&bytes).map_err(|_| Failure::Missing("UTF-8 XMP"))?)?;
+    let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     assert_eq!(property(xmp.root(), PDFX, "GTS_PDFXVersion")?, identification);
     assert_eq!(claims(&pdf)?, vec![Standard::Press(level)]);
     let raw = lopdf::Document::load_mem(pdf.data().as_ref())?;
     assert_eq!(raw.version, version);
     let intents = raw.catalog()?.get_deref(b"OutputIntents", &raw)?.as_array()?;
-    let press = intents
-        .iter()
-        .filter_map(|reference| raw.dereference(reference).ok()?.1.as_dict().ok())
-        .find(|entry| entry.get(b"S").and_then(lopdf::Object::as_name).ok() == Some(b"GTS_PDFX"))
-        .ok_or(Failure::Missing("PDF/X output intent"))?;
+    let output_intents = intents.iter().map(|reference| raw.dereference(reference)?.1.as_dict()).collect::<Result<Vec<_>, _>>()?;
+    let press = output_intents.into_iter().find(|entry| entry.get(b"S").and_then(lopdf::Object::as_name).ok() == Some(b"GTS_PDFX")).ok_or(Failure::Missing(Missing::PdfXOutputIntent))?;
     let profile = press.get_deref(b"DestOutputProfile", &raw)?.as_stream()?;
     assert_eq!(profile.dict.get(b"N")?.as_i64()?, 4);
     assert_eq!(profile.get_plain_content()?.as_slice(), AsRef::<[u8]>::as_ref(&intent));
-    assert_matches!(validate(&pdf, [Standard::Press(level)])?.as_slice(), [Verdict::Press(result)] if result.level == level && result.is_compliant);
+    assert_matches!(&validate(&pdf, [Standard::Press(level)])?, [Verdict::Press(result)] if result.level == level && result.is_compliant);
     Ok(())
 }
 
 #[test]
 fn combined_pdfx4_pdfa2b_declares_pdfx_extension_schema_alongside_archival_schema() -> Result<(), Failure> {
+    const EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
+    const SCHEMA: &str = "http://www.aiim.org/pdfa/ns/schema#";
+    const PROPERTY: &str = "http://www.aiim.org/pdfa/ns/property#";
+    const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
     let options = rasm_pdf::Options { standards: Standards { archival: Some(Archival::A2_B), press: Some(Press::new(PdfXLevel::X4, cmyk_intent()?)?), .. }, ..base_options()? };
     let combined = author(nev![drawing()?], &options)?;
     let bytes = metadata(&combined)?;
-    let xmp = roxmltree::Document::parse(str::from_utf8(&bytes).map_err(|_| Failure::Missing("UTF-8 XMP"))?)?;
+    let xmp = roxmltree::Document::parse(str::from_utf8(&bytes)?)?;
     let root = xmp.root();
     assert_eq!((property(root, PDFA, "part")?, property(root, PDFA, "conformance")?, property(root, PDFX, "GTS_PDFXVersion")?), ("2", "B", "PDF/X-4"));
     let extension = root
@@ -137,7 +137,7 @@ fn combined_pdfx4_pdfa2b_declares_pdfx_extension_schema_alongside_archival_schem
         .find(|node| node.has_tag_name((EXTENSION, "schemas")))
         .and_then(|node| node.children().find(|child| child.has_tag_name((RDF, "Bag"))))
         .and_then(|bag| bag.children().find(|child| child.has_tag_name((RDF, "li")) && property(*child, SCHEMA, "namespaceURI").ok() == Some(PDFX)))
-        .ok_or(Failure::Missing("PDF/X identification extension schema"))?;
+        .ok_or(Failure::Missing(Missing::PdfXIdentificationExtensionSchema))?;
     assert_eq!((property(extension, SCHEMA, "prefix")?, property(extension, PROPERTY, "name")?, property(extension, PROPERTY, "valueType")?), ("pdfxid", "GTS_PDFXVersion", "Text"));
     assert_eq!(claims(&combined)?, vec![Standard::Archival(PdfALevel::A2b), Standard::Press(PdfXLevel::X4)]);
     Ok(())
@@ -148,7 +148,7 @@ fn conversion_retains_page_extent_and_adds_pdfa2b_identification() -> Result<(),
     let plain = author(nev![drawing()?], &base_options()?)?;
     let (converted, report) = convert(&plain, PdfALevel::A2b, ConversionConfig::default())?;
     assert_eq!(report.level, PdfALevel::A2b);
-    let page = converted.pages().first().ok_or(Failure::Missing("converted page"))?;
+    let page = converted.pages().first().ok_or(Failure::Missing(Missing::ConvertedPage))?;
     assert_eq!(page.render_dimensions(), (120.0, 90.0));
     assert_eq!(claims(&converted)?, vec![Standard::Archival(PdfALevel::A2b)]);
     Ok(())
@@ -177,7 +177,7 @@ fn claims_report_each_unsupported_identification() -> Result<(), Failure> {
         </rdf:RDF>"#,
     )?;
     let Err(PdfError::Refused(errors)) = claims(&fixture) else {
-        return Err(Failure::Missing("unsupported identification refusals"));
+        return Err(Failure::Missing(Missing::UnsupportedIdentificationRefusals));
     };
     assert_eq!(errors.len().get(), 2);
     assert_matches!(&errors[0], (rasm_pdf::Subject::Metadata, PdfError::Claim { family: rasm_pdf::Family::Archival, claim }) if claim.as_ref() == "99Z");

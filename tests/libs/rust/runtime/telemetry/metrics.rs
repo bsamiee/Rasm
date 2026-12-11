@@ -6,7 +6,7 @@ use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMe
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
 use rasm_telemetry::metrics;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,11 +36,11 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
         ("process.unix.file_descriptor.count", "{file_descriptor}"),
     ]);
     assert_eq!(observed.iter().map(|(&name, metric)| (name, metric.unit())).collect::<BTreeMap<_, _>>(), expected);
-    let rss_metric = observed.get("process.memory.usage").ok_or(Failure::Missing("RSS metric"))?;
+    let rss_metric = observed.get("process.memory.usage").ok_or(Failure::Missing(Missing::RssMetric))?;
     let AggregatedMetrics::I64(MetricData::Sum(rss_sum)) = rss_metric.data() else {
-        return Err(Failure::Missing("RSS sum"));
+        return Err(Failure::Missing(Missing::RssSum));
     };
-    let own_rss = *held.get(&pid).ok_or(Failure::Missing("self RSS"))?;
+    let own_rss = *held.get(&pid).ok_or(Failure::Missing(Missing::SelfRss))?;
     assert_eq!(held.keys().copied().collect::<Vec<_>>(), vec![pid]);
     assert!(own_rss > 0, "self RSS must be positive");
     assert_eq!(
@@ -50,9 +50,9 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let thread_count = {
-        let thread_metric = observed.get("process.thread.count").ok_or(Failure::Missing("thread metric"))?;
+        let thread_metric = observed.get("process.thread.count").ok_or(Failure::Missing(Missing::ThreadMetric))?;
         let AggregatedMetrics::I64(MetricData::Sum(thread_sum)) = thread_metric.data() else {
-            return Err(Failure::Missing("thread count sum"));
+            return Err(Failure::Missing(Missing::ThreadCountSum));
         };
         let thread_points = thread_sum.data_points().collect::<Vec<_>>();
         assert_eq!(thread_points.iter().map(|point| point.attributes().cloned().collect::<Vec<_>>()).collect::<Vec<_>>(), vec![vec![KeyValue::new("process.pid", i64::from(pid))]]);
@@ -64,9 +64,9 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
     };
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     assert!(thread_count >= 1, "live process must have at least one thread, observed {thread_count}");
-    let disk = observed.get("process.disk.io").ok_or(Failure::Missing("disk I/O metric"))?;
+    let disk = observed.get("process.disk.io").ok_or(Failure::Missing(Missing::DiskIoMetric))?;
     let AggregatedMetrics::U64(MetricData::Sum(disk_sum)) = disk.data() else {
-        return Err(Failure::Missing("disk I/O counter"));
+        return Err(Failure::Missing(Missing::DiskIoCounter));
     };
     let labels = disk_sum.data_points().map(|point| point.attributes().map(|attr| (attr.key.as_str(), attr.value.as_str().into_owned())).collect::<BTreeMap<_, _>>()).collect::<BTreeSet<_>>();
     assert_eq!(
@@ -76,9 +76,9 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
             BTreeMap::from([("process.pid", pid.to_string()), ("disk.io.direction", "write".to_owned())]),
         ])
     );
-    let cpu = observed.get("process.cpu.time").ok_or(Failure::Missing("CPU time metric"))?;
+    let cpu = observed.get("process.cpu.time").ok_or(Failure::Missing(Missing::CpuTimeMetric))?;
     let AggregatedMetrics::F64(MetricData::Sum(cpu_sum)) = cpu.data() else {
-        return Err(Failure::Missing("CPU time counter"));
+        return Err(Failure::Missing(Missing::CpuTimeCounter));
     };
     let points = cpu_sum.data_points().collect::<Vec<_>>();
     assert!(points.iter().all(|point| point.value().is_finite() && point.value() >= 0.0), "CPU time must be finite and nonnegative");
@@ -87,9 +87,9 @@ fn process_metrics_export_operating_system_observations_for_self_only() -> Resul
         points.iter().map(|point| point.attributes().map(|attr| (attr.key.as_str(), attr.value.as_str().into_owned())).collect::<BTreeMap<_, _>>()).collect::<BTreeSet<_>>(),
         BTreeSet::from([BTreeMap::from([("process.pid", pid.to_string()), ("cpu.mode", "user".to_owned())]), BTreeMap::from([("process.pid", pid.to_string()), ("cpu.mode", "system".to_owned())]),])
     );
-    let uptime = observed.get("process.uptime").ok_or(Failure::Missing("process uptime"))?;
+    let uptime = observed.get("process.uptime").ok_or(Failure::Missing(Missing::ProcessUptime))?;
     let AggregatedMetrics::F64(MetricData::Gauge(gauge)) = uptime.data() else {
-        return Err(Failure::Missing("uptime gauge"));
+        return Err(Failure::Missing(Missing::UptimeGauge));
     };
     assert_eq!(gauge.data_points().map(|point| point.attributes().cloned().collect::<Vec<_>>()).collect::<Vec<_>>(), vec![vec![KeyValue::new("process.pid", i64::from(pid))]]);
     assert!(gauge.data_points().all(|point| point.value().is_finite() && point.value() >= 0.0), "uptime must be finite and nonnegative");

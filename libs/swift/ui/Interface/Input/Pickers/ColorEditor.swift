@@ -1,9 +1,10 @@
 internal import Algorithms
 internal import AppKit
 public import Appearance
+public import Color
+public import CoreGraphics
 public import Foundation
 internal import Interaction
-internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,7 +65,7 @@ public struct ColorEditor: View {
 
     public init(
         _ title: LocalizedStringResource,
-        selection: Binding<Color>,
+        selection: Binding<SwiftUI.Color>,
         supportsOpacity: Bool = true,
         swatches: [PerceptualColor] = [],
         contrastBackdrop: PerceptualColor? = nil,
@@ -533,5 +534,143 @@ public struct ColorSwatchStrip: View {
         .accessibilityLabel(Text(verbatim: swatch.color.hexString))
         .accessibilityValue(swatch.weight.map { Text($0, format: format) } ?? Text(verbatim: ""))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+public struct ColorSwatch: Equatable, Hashable, Sendable {
+    public let color: PerceptualColor
+    public let weight: Double?
+    public let label: String?
+
+    public init(color: PerceptualColor, weight: Double? = nil, label: String? = nil) {
+        self.color = color
+        self.weight = weight.flatMap { value in value.isFinite ? min(max(value, 0), 1) : nil }
+        self.label = label
+    }
+
+    public var encodedSRGBBytes: (red: Int, green: Int, blue: Int) {
+        let encoded = ColorGamut.sRGB.encodeTransfer(color.linear(.sRGB))
+        let red = Self.quantizedByte(encoded.x)
+        let green = Self.quantizedByte(encoded.y)
+        let blue = Self.quantizedByte(encoded.z)
+        return (red: red, green: green, blue: blue)
+    }
+
+    public var prefersLightForeground: Bool {
+        PerceptualColor.prefersLightForeground(linearSRGB: color.linear(.sRGB))
+    }
+
+    private static func quantizedByte(_ channel: Double) -> Int {
+        let clamped = min(max(channel, 0), 1)
+        return Int((clamped * 255).rounded())
+    }
+}
+
+public struct ColorSwatchBar: View {
+    private static let weightFormat: FloatingPointFormatStyle<Double>.Percent = .percent.precision(.fractionLength(0))
+
+    private let swatches: [ColorSwatch]
+    private let selectedSwatch: ColorSwatch?
+    private let swatchSize: CGFloat
+    private let showsWeights: Bool
+    private let onSelect: (@MainActor @Sendable (ColorSwatch) -> Void)?
+
+    @Environment(\.theme) private var theme
+
+    public init(
+        swatches: [ColorSwatch],
+        selectedSwatch: ColorSwatch? = nil,
+        swatchSize: CGFloat = 24,
+        showsWeights: Bool = false,
+        onSelect: (@MainActor @Sendable (ColorSwatch) -> Void)? = nil,
+    ) {
+        self.swatches = swatches
+        self.selectedSwatch = selectedSwatch
+        self.swatchSize = max(12, swatchSize.isFinite ? swatchSize : 24)
+        self.showsWeights = showsWeights
+        self.onSelect = onSelect
+    }
+
+    public init(
+        colors: [PerceptualColor],
+        selectedColor: PerceptualColor? = nil,
+        swatchSize: CGFloat = 24,
+        onSelect: (@MainActor @Sendable (PerceptualColor) -> Void)? = nil,
+    ) {
+        self.init(
+            swatches: colors.map { color in ColorSwatch(color: color) },
+            selectedSwatch: selectedColor.map { color in ColorSwatch(color: color) },
+            swatchSize: swatchSize,
+            showsWeights: false,
+            onSelect: onSelect.map { select in { @MainActor swatch in select(swatch.color) } },
+        )
+    }
+
+    public var body: some View {
+        HStack(spacing: theme.spacing.xs) {
+            ForEach(swatches.enumerated(), id: \.offset) { _, swatch in
+                swatchTile(swatch)
+            }
+        }
+    }
+
+    private func swatchTile(_ swatch: ColorSwatch) -> some View {
+        let isSelected = selectedSwatch == swatch
+        let shape = RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+        let fillColor = swatch.color.swiftUIColor
+        let glyphColor = swatch.prefersLightForeground ? PerceptualColor.white.swiftUIColor : PerceptualColor.black.swiftUIColor
+
+        let tile = VStack(spacing: theme.spacing.xs) {
+            ZStack {
+                shape.fill(fillColor)
+                    .frame(width: swatchSize, height: swatchSize)
+                    .hairlineBorder(
+                        isSelected ? theme.colors.accent : theme.colors.borderSubtle,
+                        in: shape,
+                        widthMultiplier: isSelected ? 2 : 1,
+                    )
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(glyphColor)
+                        .accessibilityHidden(true)
+                }
+            }
+            if showsWeights, let weight = swatch.weight {
+                Text(weight, format: Self.weightFormat)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(theme.colors.secondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(swatchLabel(swatch))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+        return Group {
+            if let onSelect {
+                Button {
+                    onSelect(swatch)
+                } label: {
+                    tile
+                }
+                .buttonStyle(.plain)
+            } else {
+                tile
+            }
+        }
+    }
+
+    private func swatchLabel(_ swatch: ColorSwatch) -> Text {
+        let base: Text =
+            if let label = swatch.label {
+                Text(verbatim: label)
+            } else {
+                {
+                    let bytes = swatch.encodedSRGBBytes
+                    return Text("RGB(\(bytes.red), \(bytes.green), \(bytes.blue))", bundle: .module)
+                }()
+            }
+        guard let weight = swatch.weight else { return base }
+        return Text("\(base) \(weight, format: Self.weightFormat)", bundle: .module)
     }
 }

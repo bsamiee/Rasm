@@ -10,7 +10,7 @@ use petgraph::algo::kosaraju_scc;
 use petgraph::graphmap::DiGraphMap;
 use validated::Validated;
 
-use crate::{Composed, Header, IfcError, Layer, Model, Name, Node, Path, Value, descend, distinct, schemas};
+use crate::{Composed, Header, IfcError, Layer, Model, Name, Node, Path, descend, distinct, schemas};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -159,9 +159,7 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
                     .map(|(id, value)| (id.clone(), Arc::clone(value))),
             );
             node.children.retain(|name, _| kept_child(name));
-            node.children.extend(
-                sources.iter().flat_map(|source| source.children.iter()).filter(|(name, _)| kept_child(name)).map(|(name, child)| (name.clone(), Arc::clone(child))).chain(parents),
-            );
+            node.children.extend(sources.iter().flat_map(|source| source.children.iter()).filter(|(name, _)| kept_child(name)).map(|(name, child)| (name.clone(), Arc::clone(child))).chain(parents));
             failures.extend(
                 below
                     .into_iter()
@@ -180,10 +178,53 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
         intra.entry(path.head()).or_default().push(path);
         intra
     });
-    let (intra_orders, cyclic): (HashMap<_, _>, Vec<_>) = graph
-        .nodes()
-        .map(|head| intra_order(head, intra.get(head).map_or_default(Vec::as_slice), &opinions).map(|order| (head, order)).ok_or(head))
-        .partition_result();
+    let intra_order = |head: &Name, head_paths: &[&Path]| -> Option<Vec<Path>> {
+        let prefixes = |target: &Path| {
+            let (first, rest) = target.0.split_first();
+            let head_path = Path(NEVec::new(first.clone()));
+            iter::once(head_path.clone())
+                .chain(rest.iter().scan(head_path, |acc, name| {
+                    *acc = acc.child(name.clone());
+                    Some(acc.clone())
+                }))
+                .collect::<Vec<_>>()
+        };
+        let references = head_paths
+            .iter()
+            .copied()
+            .flat_map(|path| {
+                opinions
+                    .get(path)
+                    .into_iter()
+                    .flat_map(|opinion| opinion.inherits.values().chain(opinion.children.values()).flatten())
+                    .filter(|target| target.head() == head)
+                    .map(move |target| (path, target))
+            })
+            .collect::<Vec<_>>();
+        let nodes = iter::once(Path(NEVec::new(head.clone()))).chain(head_paths.iter().copied().chain(references.iter().map(|(_, target)| *target)).flat_map(prefixes)).collect::<IndexSet<_>>();
+        let parents = nodes.iter().filter_map(|child| {
+            let (_, prefix) = child.0.iter().as_slice().split_last()?;
+            nodes.get(prefix).map(|parent| (child, parent))
+        });
+        let dependencies = references.into_iter().flat_map(|(from, target)| {
+            let descendants = head_paths.iter().copied().filter(move |path| path.0.iter().as_slice().starts_with(target.0.iter().as_slice()));
+            iter::once(target).chain(descendants).map(move |target| (from, target))
+        });
+        let local = parents.chain(dependencies).fold(
+            nodes.iter().fold(DiGraphMap::<&Path, ()>::new(), |mut local, path| {
+                local.add_node(path);
+                local
+            }),
+            |mut local, (from, target)| {
+                local.add_edge(from, target, ());
+                local
+            },
+        );
+        let components = kosaraju_scc(&local);
+        components.iter().all(|members| matches!(members, [only] if !local.contains_edge(*only, *only))).then(|| components.into_iter().flatten().cloned().collect())
+    };
+    let (intra_orders, cyclic): (HashMap<_, _>, Vec<_>) =
+        graph.nodes().map(|head| intra_order(head, intra.get(head).map_or_default(Vec::as_slice)).map(|order| (head, order)).ok_or(head)).partition_result();
     for head in cyclic {
         graph.add_edge(head, head, ());
     }
@@ -218,44 +259,4 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
         held
     });
     (Model { schemas, heads, roots, nodes, holders, holding }, failures)
-}
-
-fn intra_order(head: &Name, head_paths: &[&Path], opinions: &IndexMap<Path, Node<Arc<Value>>>) -> Option<Vec<Path>> {
-    let prefixes = |target: &Path| {
-        let (first, rest) = target.0.split_first();
-        let head_path = Path(NEVec::new(first.clone()));
-        iter::once(head_path.clone())
-            .chain(rest.iter().scan(head_path, |acc, name| {
-                *acc = acc.child(name.clone());
-                Some(acc.clone())
-            }))
-            .collect::<Vec<_>>()
-    };
-    let references = head_paths
-        .iter()
-        .copied()
-        .flat_map(|path| {
-            opinions.get(path).into_iter().flat_map(|opinion| opinion.inherits.values().chain(opinion.children.values()).flatten())
-                .filter(|target| target.head() == head)
-                .map(move |target| (path, target))
-        })
-        .collect::<Vec<_>>();
-    let nodes = iter::once(Path(NEVec::new(head.clone())))
-        .chain(head_paths.iter().copied().chain(references.iter().map(|(_, target)| *target)).flat_map(prefixes))
-        .collect::<IndexSet<_>>();
-    let parents = nodes.iter().filter_map(|child| {
-        let (_, prefix) = child.0.iter().as_slice().split_last()?;
-        nodes.get(prefix).map(|parent| (child, parent))
-    });
-    let dependencies = references.into_iter().flat_map(|(from, target)| {
-        let descendants = head_paths.iter().copied().filter(move |path| path.0.iter().as_slice().starts_with(target.0.iter().as_slice()));
-        iter::once(target).chain(descendants).map(move |target| (from, target))
-    });
-    let graph = parents.chain(dependencies).fold(
-        nodes.iter().fold(DiGraphMap::<&Path, ()>::new(), |mut graph, path| { graph.add_node(path); graph }),
-        |mut graph, (from, target)| { graph.add_edge(from, target, ()); graph },
-    );
-    let components = kosaraju_scc(&graph);
-    components.iter().all(|members| matches!(members.as_slice(), &[only] if !graph.contains_edge(only, only)))
-        .then(|| components.into_iter().flatten().cloned().collect())
 }

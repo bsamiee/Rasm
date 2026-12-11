@@ -92,10 +92,10 @@ public struct ColorContract: Hashable, Sendable {
         }
     }
 
-    public func colorSpace(for role: ColorRole) throws(ImagingError) -> CGColorSpace? {
+    public func colorSpace(for role: ColorRole) throws(DomainError<ImagingReason>) -> CGColorSpace? {
         guard let name = colorSpaceName(for: role) else { return nil }
         guard let space = CGColorSpace(name: name) else {
-            throw ImagingError(subject: String(name), reason: .colorSpaceUnavailable(String(name)))
+            throw DomainError<ImagingReason>(subject: String(name), reason: .colorSpaceUnavailable(String(name)))
         }
         return space
     }
@@ -125,7 +125,7 @@ public struct ColorContract: Hashable, Sendable {
         _ destination: CIRenderDestination,
         for role: ColorRole,
         dithered: Bool = true,
-    ) throws(ImagingError) {
+    ) throws(DomainError<ImagingReason>) {
         destination.isFlipped = true
         destination.alphaMode = alphaMode(for: role)
         destination.colorSpace = try colorSpace(for: role)
@@ -158,9 +158,9 @@ extension CGRect {
         !isNull && !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && width.isFinite && height.isFinite && width > 0 && height > 0
     }
 
-    func finitePixelExtent(subject: String) throws(ImagingError) -> (integral: CGRect, width: Int, height: Int) {
+    func finitePixelExtent(subject: String) throws(DomainError<ImagingReason>) -> (integral: CGRect, width: Int, height: Int) {
         guard isFiniteNonEmpty else {
-            throw ImagingError(subject: subject, reason: .invalidInput("empty or non-finite pixel extent"))
+            throw DomainError<ImagingReason>(subject: subject, reason: .invalidInput("empty or non-finite pixel extent"))
         }
         let rounded = integral
         let maxDimension = CGFloat(Int.max)
@@ -172,7 +172,7 @@ extension CGRect {
             rounded.width < maxDimension,
             rounded.height < maxDimension
         else {
-            throw ImagingError(subject: subject, reason: .invalidInput("unrepresentable pixel extent \(rounded.width)x\(rounded.height)"))
+            throw DomainError<ImagingReason>(subject: subject, reason: .invalidInput("unrepresentable pixel extent \(rounded.width)x\(rounded.height)"))
         }
         return (rounded, Int(rounded.width), Int(rounded.height))
     }

@@ -34,7 +34,7 @@ private final class MappedStagingRegion {
     @unsafe private let baseAddress: UnsafeMutableRawPointer
     private let byteCount: Int
 
-    init(byteCount: Int) throws(ImagingError) {
+    init(byteCount: Int) throws(DomainError<ImagingReason>) {
         let fileName = "imaging-export-\(UUID().uuidString).bin"
         let directory = URL.temporaryDirectory
         let path = (FilePath(directory) ?? FilePath(directory.path(percentEncoded: false))).appending(fileName)
@@ -58,7 +58,7 @@ private final class MappedStagingRegion {
             unsafe self.baseAddress = pointer
             self.byteCount = byteCount
         } catch {
-            throw ImagingError(subject: fileName, reason: .exportFailed(error as NSError))
+            throw DomainError<ImagingReason>(subject: fileName, reason: .exportFailed(error as NSError))
         }
     }
 
@@ -74,7 +74,7 @@ private final class MappedStagingRegion {
         bounds: CGRect,
         format: CIFormat,
         colorSpace: CGColorSpace,
-    ) throws(ImagingError) {
+    ) throws(DomainError<ImagingReason>) {
         let destinationPointer = unsafe baseAddress.advanced(by: byteOffset)
         let destination = unsafe CIRenderDestination(
             bitmapData: destinationPointer,
@@ -90,7 +90,7 @@ private final class MappedStagingRegion {
             let task = try context.startTask(toRender: image, from: bounds, to: destination, at: .zero)
             _ = try task.waitUntilCompleted()
         } catch {
-            throw ImagingError(subject: "ImageExport", reason: .renderFailed(error as NSError))
+            throw DomainError<ImagingReason>(subject: "ImageExport", reason: .renderFailed(error as NSError))
         }
     }
 
@@ -143,20 +143,20 @@ public enum ImageStreamExporter: Sendable {
         colorSpace: CGColorSpace? = nil,
         context: CIContext? = nil,
         compressionQuality: Double = 0.92,
-    ) throws(ImagingError) {
+    ) throws(DomainError<ImagingReason>) {
         let subject = destinationURL.lastPathComponent.isEmpty ? destinationURL.absoluteString : destinationURL.lastPathComponent
         guard destinationURL.isFileURL else {
-            throw ImagingError(subject: subject, reason: .exportFailed(nil))
+            throw DomainError<ImagingReason>(subject: subject, reason: .exportFailed(nil))
         }
         let (extent, width, height) = try image.extent.finitePixelExtent(subject: subject)
         let (bytesPerRow, rowOverflow) = width.multipliedReportingOverflow(by: layout.bytesPerPixel)
         let (totalBytes, totalOverflow) = bytesPerRow.multipliedReportingOverflow(by: height)
         guard !rowOverflow, !totalOverflow, totalBytes > 0 else {
-            throw ImagingError(subject: subject, reason: .invalidInput("unrepresentable image storage for \(width)x\(height) pixels"))
+            throw DomainError<ImagingReason>(subject: subject, reason: .invalidInput("unrepresentable image storage for \(width)x\(height) pixels"))
         }
         let targetType = UTType(filenameExtension: destinationURL.pathExtension) ?? .png
         guard supportedTypeIdentifiers.contains(targetType.identifier) else {
-            throw ImagingError(subject: targetType.identifier, reason: .exportFailed(nil))
+            throw DomainError<ImagingReason>(subject: targetType.identifier, reason: .exportFailed(nil))
         }
         let resolvedSpace =
             colorSpace
@@ -191,7 +191,7 @@ public enum ImageStreamExporter: Sendable {
             ),
             let destination = CGImageDestinationCreateWithURL(destinationURL as CFURL, targetType.identifier as CFString, 1, nil)
         else {
-            throw ImagingError(subject: subject, reason: .exportFailed(nil))
+            throw DomainError<ImagingReason>(subject: subject, reason: .exportFailed(nil))
         }
         try destination.write(cgImage, compressionQuality: compressionQuality, subject: subject)
     }
@@ -200,10 +200,10 @@ public enum ImageStreamExporter: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGImage {
-    public func encodedData(as type: UTType = .png, compressionQuality: Double = 0.92) throws(ImagingError) -> Data {
+    public func encodedData(as type: UTType = .png, compressionQuality: Double = 0.92) throws(DomainError<ImagingReason>) -> Data {
         let encoded = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(encoded, type.identifier as CFString, 1, nil) else {
-            throw ImagingError(subject: type.identifier, reason: .exportFailed(nil))
+            throw DomainError<ImagingReason>(subject: type.identifier, reason: .exportFailed(nil))
         }
         try destination.write(self, compressionQuality: compressionQuality, subject: "\(type.identifier) \(width)x\(height)")
         return encoded as Data
@@ -211,14 +211,14 @@ extension CGImage {
 }
 
 extension CGImageDestination {
-    fileprivate func write(_ image: CGImage, compressionQuality: Double, subject: String) throws(ImagingError) {
+    fileprivate func write(_ image: CGImage, compressionQuality: Double, subject: String) throws(DomainError<ImagingReason>) {
         let properties: [CFString: Any] = [
             kCGImageDestinationLossyCompressionQuality: min(max(compressionQuality, 0), 1),
             kCGImageDestinationOptimizeColorForSharing: true,
         ]
         CGImageDestinationAddImage(self, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(self) else {
-            throw ImagingError(subject: subject, reason: .exportFailed(nil))
+            throw DomainError<ImagingReason>(subject: subject, reason: .exportFailed(nil))
         }
     }
 }

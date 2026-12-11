@@ -1,4 +1,6 @@
 use core::cell::OnceCell;
+use core::iter;
+use core::num::TryFromIntError;
 use std::sync::Arc;
 
 use color::OpaqueColor;
@@ -15,27 +17,113 @@ use pdf_oxide::editor::SaveOptions;
 use pdf_oxide::layout::TextSpan;
 use rand::SeedableRng as _;
 use rand::rngs::StdRng;
-use rasm_bench::{assert_digest, digest, digest_chunks, must};
+use rasm_bench::{assert_digest, digest_chunks, must};
 use rasm_drawing::pages::{Layer, Page};
-use rasm_drawing::{Color, Element, PositiveLength, Region, Resolution};
-use rasm_pdf::{Document, Fields, Options, Part, Raster, Standard, Standards, Verdict, assemble, author, claims, extract, fields, overlay, render, save, set_fields, validate};
+use rasm_drawing::{Color, Element, LineworkError, PositiveLength, PositiveLengthError, Region, Resolution, ResolutionError};
+use rasm_pdf::{Document, Fields, Options, Part, PdfError, Raster, Standard, Standards, Verdict, assemble, author, claims, extract, fields, overlay, render, save, set_fields, validate};
+use typed_floats::InvalidNumber;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::f64::{Length, LinearNumberDensity};
 use uom::si::length::point_computer;
 use uom::si::linear_number_density::per_inch;
+use xxhash_rust::xxh3::xxh3_64;
 
+use crate::Runner;
 use crate::regime::Regime;
-use crate::workloads::{Result, Runner};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const APPLICATION: &str = "specification";
-const PAGE_ROWS: u32 = 48;
-const STANDARD: Standard = Standard::Archival(PdfALevel::A2b);
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+enum PdfBenchError {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Lopdf(#[from] lopdf::Error),
+    #[error(transparent)]
+    Pdf(#[from] PdfError),
+    #[error(transparent)]
+    Linework(#[from] LineworkError),
+    #[error(transparent)]
+    Number(#[from] InvalidNumber),
+    #[error(transparent)]
+    Length(#[from] PositiveLengthError),
+    #[error(transparent)]
+    Resolution(#[from] ResolutionError),
+    #[error(transparent)]
+    Timestamp(#[from] jiff::Error),
+    #[error(transparent)]
+    Int(#[from] TryFromIntError),
+    #[error("expected one archival verdict")]
+    ArchivalVerdict,
+    #[error("survey must contain at least one page")]
+    EmptySurvey,
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn benchmarks(profile: &mut impl Runner) {
+pub(crate) fn benchmarks(profile: &mut Runner<'_>) {
+    const PAGE_ROWS: u32 = 48;
+    const STANDARD: Standard = Standard::Archival(PdfALevel::A2b);
+    let specification =
+        |page: u32| (0..PAGE_ROWS).map(|row| format!("P{page:03}-R{row:02} Section {} masonry concrete tolerance {} mm", row + 1, 5 + row.rem_euclid(7))).collect::<Vec<_>>().join("\n");
+    let specification_pdf = |detail: Regime, text: &[String]| -> Result<Document, PdfBenchError> {
+        let mut pdf = lopdf::Document::with_version("1.7");
+        let parent = pdf.try_new_object_id()?;
+        let font = pdf.try_add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier" })?;
+        let children = text
+            .iter()
+            .map(|page| {
+                let stream = page.lines().zip(0..PAGE_ROWS).format_with("", |(line, row), emit| emit(&format_args!("BT /F1 10 Tf 36 {} Td ({line}) Tj ET\n", 750 - row * 14))).to_string();
+                let mut content_stream = Stream::new(Dictionary::new(), stream.into_bytes());
+                if matches!(detail, Regime::Hard) {
+                    content_stream.compress()?;
+                }
+                let content = pdf.try_add_object(content_stream)?;
+                pdf.try_add_object(dictionary! {
+                    "Type" => "Page", "Parent" => parent,
+                    "MediaBox" => vec![Object::from(0), Object::from(0), Object::from(612), Object::from(792)],
+                    "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+                    "Contents" => content,
+                })
+                .map(Object::Reference)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        pdf.set_object(parent, dictionary! { "Type" => "Pages", "Count" => i64::try_from(children.len())?, "Kids" => children });
+        let root = pdf.try_add_object(dictionary! { "Type" => "Catalog", "Pages" => parent })?;
+        pdf.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes)?;
+        Ok(Document::new(bytes, None)?)
+    };
+    let extracted = |spans: &[Vec<TextSpan>]| -> Result<u64, PdfBenchError> {
+        let text = spans
+            .iter()
+            .map(|page| {
+                assert_eq!(page.len(), usize::try_from(PAGE_ROWS)?, "content-stream rows retained");
+                assert!(
+                    page.iter().all(|span| {
+                        let bounds = span.bbox;
+                        bounds.x.is_finite()
+                            && bounds.y.is_finite()
+                            && bounds.width > 0.0
+                            && bounds.height > 0.0
+                            && (bounds.x - 36.0).abs() <= 3.0
+                            && bounds.y >= 0.0
+                            && bounds.x + bounds.width <= 612.0
+                            && bounds.y + bounds.height <= 792.0
+                    }),
+                    "text boxes preserve the generated left margin and remain within the page"
+                );
+                assert!(page.windows(2).all(|rows| (12.0..=16.0).contains(&(rows[0].bbox.y - rows[1].bbox.y).abs())), "text boxes preserve the 14-point row spacing");
+                Ok::<_, PdfBenchError>(page.iter().map(|span| span.text.as_str()).collect::<Vec<_>>().join("\n"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(digest_chunks(text.iter().map(String::as_bytes)))
+    };
     for (detail, pages) in [Regime::Easy, Regime::Hard].into_iter().cartesian_product([10_u32, 200]) {
         let regime = format!("{}-{pages}p", detail.name());
         let count = u64::from(pages);
@@ -113,12 +201,12 @@ pub(crate) fn benchmarks(profile: &mut impl Runner) {
             || (),
             |()| must(validate(archived(), [STANDARD])),
             |verdict| {
-                let result = must(match verdict.as_slice() {
+                let result = must(match verdict {
                     [Verdict::Archival(result)] => Ok(result),
-                    _ => Err("one archival verdict"),
+                    [] | [Verdict::Accessibility(_) | Verdict::Press(_)] | [_, _, ..] => Err(PdfBenchError::ArchivalVerdict),
                 });
                 assert!(result.level == PdfALevel::A2b && result.is_compliant && result.errors.is_empty(), "PDF/A-2b conformance");
-                digest(format!("{}{}:{}", result.level.xmp_part(), result.level.conformance(), result.is_compliant).as_bytes())
+                xxh3_64(format!("{}{}:{}", result.level.xmp_part(), result.level.conformance(), result.is_compliant).as_bytes())
             },
         );
 
@@ -138,69 +226,9 @@ pub(crate) fn benchmarks(profile: &mut impl Runner) {
     }
 }
 
-fn specification(page: u32) -> String {
-    (0..PAGE_ROWS).map(|row| format!("P{page:03}-R{row:02} Section {} masonry concrete tolerance {} mm", row + 1, 5 + row.rem_euclid(7))).collect::<Vec<_>>().join("\n")
-}
-
-fn specification_pdf(detail: Regime, text: &[String]) -> Result<Document> {
-    let mut pdf = lopdf::Document::with_version("1.7");
-    let parent = pdf.try_new_object_id()?;
-    let font = pdf.try_add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier" })?;
-    let children = text
-        .iter()
-        .map(|page| {
-            let stream = page.lines().zip(0..PAGE_ROWS).format_with("", |(line, row), emit| emit(&format_args!("BT /F1 10 Tf 36 {} Td ({line}) Tj ET\n", 750 - row * 14))).to_string();
-            let mut content_stream = Stream::new(Dictionary::new(), stream.into_bytes());
-            if matches!(detail, Regime::Hard) {
-                content_stream.compress()?;
-            }
-            let content = pdf.try_add_object(content_stream)?;
-            pdf.try_add_object(dictionary! {
-                "Type" => "Page", "Parent" => parent,
-                "MediaBox" => vec![Object::from(0), Object::from(0), Object::from(612), Object::from(792)],
-                "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
-                "Contents" => content,
-            })
-            .map(Object::Reference)
-        })
-        .collect::<core::result::Result<Vec<_>, _>>()?;
-    pdf.set_object(parent, dictionary! { "Type" => "Pages", "Count" => i64::try_from(children.len())?, "Kids" => children });
-    let root = pdf.try_add_object(dictionary! { "Type" => "Catalog", "Pages" => parent })?;
-    pdf.trailer.set("Root", root);
-    let mut bytes = Vec::new();
-    pdf.save_to(&mut bytes)?;
-    Ok(Document::new(bytes, None)?)
-}
-
-fn extracted(spans: &[Vec<TextSpan>]) -> Result<u64> {
-    let text = spans
-        .iter()
-        .map(|page| {
-            assert_eq!(page.len(), usize::try_from(PAGE_ROWS)?, "content-stream rows retained");
-            assert!(
-                page.iter().all(|span| {
-                    let bounds = span.bbox;
-                    bounds.x.is_finite()
-                        && bounds.y.is_finite()
-                        && bounds.width > 0.0
-                        && bounds.height > 0.0
-                        && (bounds.x - 36.0).abs() <= 3.0
-                        && bounds.y >= 0.0
-                        && bounds.x + bounds.width <= 612.0
-                        && bounds.y + bounds.height <= 792.0
-                }),
-                "text boxes preserve the generated left margin and remain within the page"
-            );
-            assert!(page.windows(2).all(|rows| (12.0..=16.0).contains(&(rows[0].bbox.y - rows[1].bbox.y).abs())), "text boxes preserve the 14-point row spacing");
-            Ok::<_, Box<dyn core::error::Error>>(page.iter().map(|span| span.text.as_str()).collect::<Vec<_>>().join("\n"))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(digest_chunks(text.iter().map(String::as_bytes)))
-}
-
-fn drawing_pdf(detail: Regime, pages: u32, revision: u32, archival: Option<Archival>) -> Result<Document> {
-    let tolerance = StrictlyPositiveFinite::new(0.05).map_err(|_| "drawing tolerance")?;
-    let unit = PositiveLength::try_new(Length::new::<point_computer>(1.0)).map_err(|_| "drawing unit")?;
+fn drawing_pdf(detail: Regime, pages: u32, revision: u32, archival: Option<Archival>) -> Result<Document, PdfBenchError> {
+    let tolerance = StrictlyPositiveFinite::new(0.05)?;
+    let unit = PositiveLength::try_new(Length::new::<point_computer>(1.0))?;
     let pages = (0..pages)
         .map(|sheet| {
             let details = match detail {
@@ -219,12 +247,12 @@ fn drawing_pdf(detail: Regime, pages: u32, revision: u32, archival: Option<Archi
                         (true, _) => 8.0 + f64::from(sheet.rem_euclid(5)),
                     };
                     let region = Region::new(Rect::new(x, y + displacement, x + width, y + displacement + 5.0), FillRule::NonZero, tolerance)?;
-                    Ok::<_, rasm_drawing::LineworkError>(Element::Fill { region, color: Color::Srgb(OpaqueColor::new([0.0; 3])), .. })
+                    Ok::<_, LineworkError>(Element::Fill { region, color: Color::Srgb(OpaqueColor::new([0.0; 3])), .. })
                 })
-                .collect::<core::result::Result<Vec<_>, _>>()?;
-            Ok::<_, rasm_drawing::LineworkError>(Page { size: Size::new(216.0, 168.0), unit, layers: vec![Layer { name: Arc::from("Plan"), elements, .. }], .. })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok::<_, LineworkError>(Page { size: Size::new(216.0, 168.0), unit, layers: vec![Layer { name: Arc::from("Plan"), elements, .. }], .. })
         })
-        .collect::<core::result::Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let options = Options {
         application: Arc::from(APPLICATION),
         metadata: Metadata::new().title("Architectural facade survey".to_owned()),
@@ -234,16 +262,16 @@ fn drawing_pdf(detail: Regime, pages: u32, revision: u32, archival: Option<Archi
         tolerance,
         ..
     };
-    Ok(author(NEVec::try_from_vec(pages).ok_or("nonempty survey")?, &options)?)
+    Ok(author(NEVec::try_from_vec(pages).ok_or(PdfBenchError::EmptySurvey)?, &options)?)
 }
 
-fn check_overlay(document: &Document, detail: Regime, pages: usize) -> Result<u64> {
+fn check_overlay(document: &Document, detail: Regime, pages: usize) -> Result<u64, PdfBenchError> {
     assert_eq!(document.pages().len(), pages, "overlay sheet count");
-    let raster = Raster { resolution: Resolution::try_new(LinearNumberDensity::new::<per_inch>(72.0)).map_err(|_| "proof resolution")?, .. };
+    let raster = Raster { resolution: Resolution::try_new(LinearNumberDensity::new::<per_inch>(72.0))?, .. };
     let shared = (0_u32..48).filter(|&cell| cell != 1).flat_map(|cell| {
         let (x, y) = (12 + 24 * (cell % 8), 12 + 24 * (cell / 8));
         let extra = matches!(detail, Regime::Hard).then_some([(x + 13, y + 6), (x + 13, y + 10), (x + 13, y + 14)]);
-        core::iter::once((x + 2, y + 2)).chain(extra.into_iter().flatten()).map(|at| (at, [0, 0, 0]))
+        iter::once((x + 2, y + 2)).chain(extra.into_iter().flatten()).map(|at| (at, [0, 0, 0]))
     });
     let moved = [((39, 14), [255, 0, 0]), ((39, 22), [0, 0, 255]), ((5, 5), [255, 255, 255])];
     let hard = matches!(detail, Regime::Hard).then_some([((49, 18), [255, 0, 0]), ((49, 26), [0, 0, 0]), ((49, 34), [0, 0, 255])]);
@@ -252,18 +280,18 @@ fn check_overlay(document: &Document, detail: Regime, pages: usize) -> Result<u6
         .map(|page| {
             let image = render(document, page, &raster)?;
             assert_eq!(image.dimensions(), (216, 168), "overlay page size");
-            Ok::<_, rasm_pdf::PdfError>(
+            Ok::<_, PdfError>(
                 probes
                     .iter()
                     .map(|&((x, y), expected)| {
                         let [r, g, b, alpha] = image.get_pixel(x, y).0;
                         let actual = [r, g, b];
-                        assert!(actual.iter().zip(expected).all(|(&channel, wanted)| channel.abs_diff(wanted) < 30) && alpha == 255, "revision overlay color at page {page}, ({x}, {y})");
+                        assert!(iter::zip(actual, expected).all(|(channel, wanted)| channel.abs_diff(wanted) < 30) && alpha == 255, "revision overlay color at page {page}, ({x}, {y})");
                         actual.map(|channel| if channel >= 128 { 255 } else { 0 })
                     })
                     .collect::<Vec<_>>(),
             )
         })
-        .collect::<core::result::Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(digest_chunks(samples.into_iter().flatten()))
 }

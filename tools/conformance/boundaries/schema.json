@@ -21,6 +21,10 @@
                     "scoped": {
                         "description": "Adds projects of the outermost project in this folder to those each project depends on",
                         "type": "boolean"
+                    },
+                    "allowApps": {
+                        "description": "Allows projects in this layer to depend on app projects in layers their dependsOn and notDependsOn permit",
+                        "type": "boolean"
                     }
                 },
                 "required": ["dependsOn"],

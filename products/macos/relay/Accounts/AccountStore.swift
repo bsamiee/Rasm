@@ -722,15 +722,8 @@ final class AccountStore {
             if menuVisible { refreshAntigravityIfDue() }
             await withDiscardingTaskGroup { group in
                 group.addTask(name: "Save") { for await _ in self.saves.stream { await self.save() } }
-                group.addTask(name: "Network") { @MainActor in
-                    for await status in NWPathMonitor().map(\.status).removeDuplicates() where status == .satisfied {
-                        await self.readActiveAccounts()
-                        self.refresh(self.accounts)
-                    }
-                }
-                group.addTask(name: "Wake") { @MainActor in
-                    for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) { await self.readActiveAccounts() }
-                }
+                group.addTask(name: "Network") { await self.observeNetwork() }
+                group.addTask(name: "Wake") { await self.observeWake() }
                 group.addTask(name: "Claude active store") { await self.observe(file: self.claude.active.configFile, provider: .claude) }
                 group.addTask(name: "Claude credential writes") { await self.observeCredentialWrites() }
                 group.addTask(name: "Codex active store") { await self.observe(file: self.codex.activeAuthFile, provider: .openAI) }
@@ -798,12 +791,29 @@ final class AccountStore {
                             } ?? false
                         }
                     }
-                    return !(await group.contains(false))
+                    var allDeleted = true
+                    for await succeeded in group where !succeeded {
+                        allDeleted = false
+                    }
+                    return allDeleted
                 }
                 if deleted { try locations.accountDirectory(id).remove() }
             }
         } catch {
             logger.error("orphan account reconciliation failed", error: error)
+        }
+    }
+
+    private func observeNetwork() async {
+        for await status in NWPathMonitor().map(\.status).removeDuplicates() where status == .satisfied {
+            await readActiveAccounts()
+            refresh(accounts)
+        }
+    }
+
+    private func observeWake() async {
+        for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
+            await readActiveAccounts()
         }
     }
 

@@ -2,11 +2,29 @@
 
 use std::io;
 
-use rasm_mcp::{McpError, RouterError};
+use rasm_mcp::{HandleError, McpError, RouterError};
 use rasm_testing::Scope;
 use rmcp::ErrorData;
 use tokio::sync::AcquireError;
 use tokio::time::error::Elapsed;
+use uuid::Uuid;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    ToolsArray,
+    ActTool,
+    TreeTool,
+    ExcludedText,
+    TypoText,
+    JsonText,
+    CompleteCallToolResponse,
+    CapturedApp,
+    TaskId,
+    ServerResponseLine,
+    CompleteToolErrorResult,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -19,6 +37,8 @@ enum Failure {
     #[error(transparent)]
     Mcp(#[from] McpError),
     #[error(transparent)]
+    Handle(#[from] HandleError<Uuid>),
+    #[error(transparent)]
     Router(#[from] RouterError),
     #[error(transparent)]
     ErrorData(#[from] ErrorData),
@@ -28,8 +48,8 @@ enum Failure {
     Elapsed(#[from] Elapsed),
     #[error(transparent)]
     Acquire(#[from] AcquireError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

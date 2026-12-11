@@ -1,23 +1,26 @@
-@unsafe @preconcurrency import ApplicationServices.HIServices
-import AsyncAlgorithms
-import CoreGraphics
-import Darwin
-import Dispatch
-package import Errors
-package import Foundation
-import Host
-import IOKit.hidsystem
+internal import AVFoundation
+internal import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import AsyncAlgorithms
+internal import CoreGraphics
+public import CoreServices.AE
+public import Darwin
+internal import Dispatch
+public import Errors
+public import Foundation
+internal import Host
+internal import IOKit.hidsystem
 internal import PrivateSPI.TCC
-import Processes
-package import System
-import Trust
+internal import Processes
+public import System
+internal import Trust
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package enum Permission: String, CaseIterable, Hashable, Sendable {
+public enum Permission: String, CaseIterable, Hashable, Sendable {
     // --- [TYPES]
 
-    package enum Status: Equatable, Hashable, Sendable {
+    public enum Status: Equatable, Hashable, Sendable {
         case granted
         case denied
         case notDetermined
@@ -53,23 +56,16 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
 
     // --- [STATE]
 
-    package static let responsibleProcess: Result<pid_t, Errno> = Result { () throws(Errno) -> pid_t in
+    public static let responsibleProcess: Result<pid_t, Errno> = Result { () throws(Errno) -> pid_t in
         try ProcessResponsibility.responsible(for: getpid())
     }
-
-    private static let settingsBase: URL = {
-        guard let settings = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") else {
-            preconditionFailure("Privacy & Security settings URL is malformed")
-        }
-        return settings
-    }()
 
     private var descriptor:
         (
             service: TCCService,
             anchor: String,
-            publicStatus: (@Sendable () -> Bool?)?,
-            request: (@Sendable () -> Bool)?,
+            publicStatus: (@Sendable () -> Status?)?,
+            request: (@Sendable () async -> Bool)?,
         )
     {
         switch self {
@@ -77,15 +73,15 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
                 (
                     .accessibility,
                     "Privacy_Accessibility",
-                    { AXIsProcessTrusted() ? true : nil },
+                    { AXIsProcessTrusted() ? .granted : nil },
                     { unsafe AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) },
                 )
             case .screenCapture:
                 (
                     .screenCapture,
                     "Privacy_ScreenCapture",
-                    { CGPreflightScreenCaptureAccess() ? true : nil },
-                    CGRequestScreenCaptureAccess,
+                    { CGPreflightScreenCaptureAccess() ? .granted : nil },
+                    { CGRequestScreenCaptureAccess() },
                 )
             case .postEvent:
                 (
@@ -101,10 +97,34 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
                     { Self.hidStatus(kIOHIDRequestTypeListenEvent) },
                     { IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) },
                 )
-            case .appleEvents: (.appleEvents, "Privacy_Automation", nil, nil)
-            case .camera: (.camera, "Privacy_Camera", nil, nil)
-            case .microphone: (.microphone, "Privacy_Microphone", nil, nil)
-            case .pasteboard: (.pasteboard, "Privacy_Pasteboard", nil, nil)
+            case .appleEvents:
+                (
+                    .appleEvents,
+                    "Privacy_Automation",
+                    nil,
+                    nil,
+                )
+            case .camera:
+                (
+                    .camera,
+                    "Privacy_Camera",
+                    { Self.captureStatus(.video) },
+                    { await AVCaptureDevice.requestAccess(for: .video) },
+                )
+            case .microphone:
+                (
+                    .microphone,
+                    "Privacy_Microphone",
+                    { Self.captureStatus(.audio) },
+                    { await AVCaptureDevice.requestAccess(for: .audio) },
+                )
+            case .pasteboard:
+                (
+                    .pasteboard,
+                    "Privacy_Pasteboard",
+                    { Self.pasteboardStatus() },
+                    nil,
+                )
             case .developerTool: (.developerTool, "Privacy_DevTools", nil, nil)
             case .fullDiskAccess: (.allFiles, "Privacy_AllFiles", nil, nil)
             case .desktopFolder: (.desktopFolder, "Privacy_FilesAndFolders", nil, nil)
@@ -115,28 +135,57 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    private static func hidStatus(_ type: IOHIDRequestType) -> Bool? {
+    private static func hidStatus(_ type: IOHIDRequestType) -> Status? {
         switch IOHIDCheckAccess(type) {
-            case kIOHIDAccessTypeGranted: true
-            case kIOHIDAccessTypeDenied: false
+            case kIOHIDAccessTypeGranted: .granted
+            case kIOHIDAccessTypeDenied: .denied
             default: nil
         }
     }
 
-    package var settingsURL: URL {
-        Self.settingsBase.appending(queryItems: [URLQueryItem(name: descriptor.anchor, value: nil)])
+    private static func captureStatus(_ mediaType: AVMediaType) -> Status {
+        switch AVCaptureDevice.authorizationStatus(for: mediaType) {
+            case .authorized: .granted
+            case .denied: .denied
+            case .restricted: .restricted
+            case .notDetermined: .notDetermined
+            @unknown default: .notDetermined
+        }
     }
 
-    package var isRestricted: Bool {
+    private static func pasteboardStatus() -> Status? {
+        switch NSPasteboard.general.accessBehavior {
+            case .alwaysAllow: .granted
+            case .alwaysDeny: .denied
+            case .ask: .notDetermined
+            case .default: nil
+            @unknown default: nil
+        }
+    }
+
+    public var settingsURL: URL {
+        var components = URLComponents()
+        components.scheme = "x-apple.systempreferences"
+        components.path = "com.apple.settings.PrivacySecurity.extension"
+        components.queryItems = [URLQueryItem(name: descriptor.anchor, value: nil)]
+        return components.url ?? URL(filePath: "/System/Applications/System Settings.app")
+    }
+
+    public var isRestricted: Bool {
         rasm_tcc_restricted_check(descriptor.service)
     }
 
-    package var status: Status {
+    public var status: Status {
         let current = descriptor
-        if let outcome = current.publicStatus?() {
-            return outcome ? .granted : (isRestricted ? .restricted : .denied)
-        }
         let restricted = isRestricted
+        if let resolved = current.publicStatus?() {
+            return switch resolved {
+                case .granted: .granted
+                case .restricted: .restricted
+                case .denied: restricted ? .restricted : .denied
+                case .notDetermined: restricted ? .restricted : .notDetermined
+            }
+        }
         let resolved = Status(rasm_tcc_preflight_check(current.service), restricted: restricted)
         return switch (self, resolved) {
             case (.accessibility, .granted): restricted ? .restricted : .denied
@@ -144,13 +193,56 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    package func status(for auditToken: audit_token_t) -> Status {
+    public func status(for auditToken: audit_token_t) -> Status {
         Status(rasm_tcc_audit_token_preflight_check(descriptor.service, auditToken), restricted: isRestricted)
     }
 
-    package var missing: PrivacyError? {
+    public static func appleEventsStatus(
+        forTarget address: NSAppleEventDescriptor,
+        eventClass: AEEventClass = AEEventClass(typeWildCard),
+        eventID: AEEventID = AEEventID(typeWildCard),
+        prompt: Bool = false,
+    ) -> Status {
+        let restricted = Self.appleEvents.isRestricted
+        return switch unsafe AEDeterminePermissionToAutomateTarget(address.aeDesc, eventClass, eventID, prompt) {
+            case noErr: .granted
+            case OSStatus(errAEEventNotPermitted): restricted ? .restricted : .denied
+            case OSStatus(errAEEventWouldRequireUserConsent): restricted ? .restricted : .notDetermined
+            default: Status(rasm_tcc_preflight_check(.appleEvents), restricted: restricted)
+        }
+    }
+
+    public static func appleEventsStatus(
+        forTargetBundleIdentifier bundleIdentifier: String,
+        eventClass: AEEventClass = AEEventClass(typeWildCard),
+        eventID: AEEventID = AEEventID(typeWildCard),
+        prompt: Bool = false,
+    ) -> Status {
+        appleEventsStatus(
+            forTarget: NSAppleEventDescriptor(bundleIdentifier: bundleIdentifier),
+            eventClass: eventClass,
+            eventID: eventID,
+            prompt: prompt,
+        )
+    }
+
+    public static func appleEventsStatus(
+        forTargetProcessIdentifier pid: pid_t,
+        eventClass: AEEventClass = AEEventClass(typeWildCard),
+        eventID: AEEventID = AEEventID(typeWildCard),
+        prompt: Bool = false,
+    ) -> Status {
+        appleEventsStatus(
+            forTarget: NSAppleEventDescriptor(processIdentifier: pid),
+            eventClass: eventClass,
+            eventID: eventID,
+            prompt: prompt,
+        )
+    }
+
+    public var missing: DomainError<PrivacyReason>? {
         let current = status
-        let reason: PrivacyError.Reason? =
+        let reason: PrivacyReason? =
             switch (current, Self.responsibleProcess.map(ProcessInstance.name(of:))) {
                 case (.granted, _): nil
                 case (.restricted, _): .restricted(settings: settingsURL)
@@ -158,12 +250,12 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
                 case (.denied, .success(let responsible)): .denied(responsible: responsible, settings: settingsURL)
                 case (.notDetermined, .success(let responsible)): .unknown(responsible: responsible, settings: settingsURL)
             }
-        return reason.map { reason in PrivacyError(subject: rawValue, reason: reason) }
+        return reason.map { reason in DomainError<PrivacyReason>(subject: rawValue, reason: reason) }
     }
 
-    private func notificationName() throws(PrivacyError) -> String {
+    private func notificationName() throws(DomainError<PrivacyReason>) -> String {
         guard let name = rasm_tcc_service_notification_name_copy(descriptor.service) as String?, !name.isEmpty else {
-            throw PrivacyError(subject: rawValue, reason: .notificationUnavailable)
+            throw DomainError<PrivacyReason>(subject: rawValue, reason: .notificationUnavailable)
         }
         return name
     }
@@ -173,11 +265,11 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
     private static let requests = DispatchSerialQueue(label: String(reflecting: Self.self))
 
     @concurrent
-    package static func request(_ permissions: [Self]) async throws(AggregateError<PrivacyError>) {
-        let failures: [PrivacyError] = await withTaskExecutorPreference(requests) {
+    public static func request(_ permissions: [Self]) async throws(AggregateError<DomainError<PrivacyReason>>) {
+        let failures: [DomainError<PrivacyReason>] = await withTaskExecutorPreference(requests) {
             if responsibleProcess == .success(getpid()) {
                 for permission in permissions where permission.status == .notDetermined {
-                    _ = permission.descriptor.request?()
+                    _ = await permission.descriptor.request?()
                 }
             }
             return permissions.compactMap(\.missing)
@@ -185,10 +277,10 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         if let aggregated = AggregateError(failures) { throw aggregated }
     }
 
-    package static func changes(of permissions: [Self]) throws(PrivacyError) -> some AsyncSequence<[Self: Status], Never> & Sendable {
+    public static func changes(of permissions: [Self]) throws(DomainError<PrivacyReason>) -> some AsyncSequence<[Self: Status], Never> & Sendable {
         let requested = Set(permissions)
         let tracked = allCases.filter(requested.contains)
-        let names = try tracked.map { permission throws(PrivacyError) -> String in try permission.notificationName() }
+        let names = try tracked.map { permission throws(DomainError<PrivacyReason>) -> String in try permission.notificationName() }
         let wakes = try observeNotifications(names)
         let snapshot: @Sendable () -> [Self: Status] = {
             Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status) })
@@ -196,11 +288,11 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         return chain([snapshot()].async, wakes.map { _ in snapshot() }).removeDuplicates()
     }
 
-    private static func observeNotifications(_ names: [String]) throws(PrivacyError) -> AsyncStream<Void> {
+    private static func observeNotifications(_ names: [String]) throws(DomainError<PrivacyReason>) -> AsyncStream<Void> {
         do throws(NotifyStatus) {
             return try DarwinNotification.observe(names)
         } catch {
-            throw PrivacyError(subject: String(describing: Self.self), reason: .notify(error))
+            throw DomainError<PrivacyReason>(subject: String(describing: Self.self), reason: .notify(error))
         }
     }
 }

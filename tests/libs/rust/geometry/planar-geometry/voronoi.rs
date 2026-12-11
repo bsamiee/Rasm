@@ -10,7 +10,7 @@ use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_planar_geometry::{Closure, PlanarError, Polyline, Region, voronoi};
 use rstest::rstest;
 
-use crate::fixtures::{Failure, rect, region_area, tol};
+use crate::fixtures::{Failure, Missing, rect, region_area, tol};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -83,7 +83,7 @@ fn voronoi_partitions_non_convex_holed_region_with_nearest_site_property(#[strat
         if domain.contains(&probe) {
             let point = Point2::new(probe.x(), probe.y());
             let distances = sites.iter().map(|site| (point - site).norm_squared()).collect_vec();
-            let winner = distances.iter().position_min_by(|left, right| left.total_cmp(right)).ok_or(Failure::Missing("nearest site"))?;
+            let winner = distances.iter().position_min_by(|left, right| left.total_cmp(right)).ok_or(Failure::Missing(Missing::NearestSite))?;
             if distances.iter().filter(|distance| (**distance - distances[winner]).abs() < 1.0e-9).count() == 1 {
                 prop_assert!(polygons[winner].contains(&probe), "nearest site {winner} loses {probe:?}");
             }

@@ -11,13 +11,13 @@ use uom::si::f64::{Angle, Length, Ratio};
 use uom::si::length::{inch, meter, millimeter};
 use uom::si::ratio::ratio;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn inc(mantissa: i64, scale: u32) -> Result<Increment, Failure> { Ok(Increment::try_new(Dec::new(mantissa, scale))?) }
 
-fn denom(value: u16) -> Result<Denominator, Failure> { Ok(Denominator::try_new(NonZero::new(value).ok_or(Failure::Missing("nonzero"))?)?) }
+fn denom(value: u16) -> Result<Denominator, Failure> { Ok(Denominator::try_new(NonZero::new(value).ok_or(Failure::Missing(Missing::NonZero))?)?) }
 
 #[rstest]
 #[case::midpoint_away_from_zero(2.5, 1, 0, Sign::Negative, "3")]
@@ -113,21 +113,20 @@ fn slope_formats_ratio_percent_and_pitch(#[case] kind: u8, #[case] mantissa: i64
     let style = match kind {
         0 => Slope::Ratio(digits),
         1 => Slope::Percent(digits),
-        _ => Slope::Pitch { run: NonZero::new(12).ok_or(Failure::Missing("nonzero"))?, decimal: digits },
+        _ => Slope::Pitch { run: const { NonZero::new(12).unwrap() }, decimal: digits },
     };
     assert_eq!(notation::slope(&style, Ratio::new::<ratio>(grade)), want);
     Ok(())
 }
 
 #[test]
-fn increment_and_denominator_refuse_invalid_values() -> Result<(), Failure> {
+fn increment_and_denominator_refuse_invalid_values() {
     assert_eq!(Increment::try_new(Dec::ZERO), Err(IncrementError::PredicateViolated));
     assert_eq!(Increment::try_new(Dec::new(-1, 1)), Err(IncrementError::PredicateViolated));
-    let three = NonZero::new(3).ok_or(Failure::Missing("nonzero"))?;
-    let six = NonZero::new(6).ok_or(Failure::Missing("nonzero"))?;
+    let three = const { NonZero::new(3).unwrap() };
+    let six = const { NonZero::new(6).unwrap() };
     assert_eq!(Denominator::try_new(three), Err(DenominatorError::PredicateViolated));
     assert_eq!(Denominator::try_new(six), Err(DenominatorError::PredicateViolated));
-    Ok(())
 }
 
 #[property_test]
@@ -149,7 +148,7 @@ fn sexagesimal_seconds_parse_back_within_half_second(#[strategy = -359.0_f64..35
     let formatted = notation::angular(&style, Angle::new::<degree>(degrees), Sign::Negative);
     let magnitude = formatted.trim_start_matches('-');
     let values = magnitude.split_terminator(['°', '′', '″']).map(str::parse::<f64>).collect::<Result<Vec<_>, _>>().map_err(|error| TestCaseError::fail(error.to_string()))?;
-    let [whole, minutes, seconds] = values.as_slice() else {
+    let [whole, minutes, seconds] = &values else {
         return Err(TestCaseError::fail(formatted));
     };
     prop_assert!((0.0..60.0).contains(minutes) && (0.0..60.0).contains(seconds), "uncarried sexagesimal: {formatted}");
@@ -167,7 +166,7 @@ fn imperial_fraction_round_trip_stays_within_half_sixteenth_inch(#[strategy = -1
     let rest = rest.strip_suffix('"').ok_or_else(|| TestCaseError::fail(format!("invalid inches: {formatted}")))?;
     let parse = |value: &str| value.parse::<f64>().map_err(|error| TestCaseError::fail(error.to_string()));
     let parts = rest.split_whitespace().collect::<Vec<_>>();
-    let magnitude = match parts.as_slice() {
+    let magnitude = match &parts {
         [whole] => parse(whole)?,
         [whole, fraction] => {
             let (numerator, denominator) = fraction.split_once('/').ok_or_else(|| TestCaseError::fail(formatted.clone()))?;

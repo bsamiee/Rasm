@@ -1,11 +1,11 @@
-import CoreGraphics
-import CustomDump
-import Encoding
-import Foundation
-import Testing
-@testable import WindowServer
+internal import CoreGraphics
+internal import CustomDump
+internal import Encoding
+internal import Foundation
+internal import Testing
+@testable internal import WindowServer
 
-@testable import Automation
+@testable internal import Automation
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,34 +33,37 @@ private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
 @Suite
 struct PointerTests {
     @Test(arguments: dragCases)
-    func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) async throws {
-        let source = CursorSource(
-            cursorLocation: { _ in CGPoint(x: 120, y: 210) },
-            currentGlobalCursorDescriptor: { _ in nil },
+    func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) async {
+        let location = CGPoint(x: 120, y: 210)
+        let controller = CursorController(
+            cursorLocation: { location },
+            current: { frame in DesktopCursor(location: location, draggingFrame: frame) },
+            warp: { _ in },
         )
-        let connection = try ServerConnection(transport: ServerTransport())
-        let controller = CursorController(connection: connection, source: source)
         let desktopCursor = await controller.currentCursor(windows: [record])
-        let pointer = InterfaceTree.Pointer(desktopCursor: desktopCursor)
-        expectNoDifference(pointer?.draggingFrame, draggingFrame)
+        let tree = InterfaceTree(sequence: 0, containers: [], located: [:], cursor: desktopCursor?.shape, draggingFrame: desktopCursor?.draggingFrame)
+        expectNoDifference(tree.draggingFrame, draggingFrame)
     }
 
     @Test
     func projectsSystemAndCustomCursorShapesIntoPointerWireFormat() throws {
-        let systemPointer = InterfaceTree.Pointer(
-            desktopCursor: DesktopCursor(location: CGPoint(x: 10, y: 20), shape: .system(name: "pointingHand"))
+        let systemTree = InterfaceTree(
+            sequence: 0,
+            containers: [],
+            located: [:],
+            cursor: .system(name: "pointingHand"),
         )
-        expectNoDifference(systemPointer?.cursor, .system(name: "pointingHand"))
+        expectNoDifference(systemTree.cursor, .system(name: "pointingHand"))
 
-        let customPointer = InterfaceTree.Pointer(
-            desktopCursor: DesktopCursor(
-                location: CGPoint(x: 10, y: 20),
-                shape: .custom(width: 24, height: 24, hotSpot: CGPoint(x: 4, y: 6), hash: "abcd1234"),
-                draggingFrame: CGRect(x: 10, y: 20, width: 40, height: 40),
-            )
+        let customTree = InterfaceTree(
+            sequence: 0,
+            containers: [],
+            located: [:],
+            cursor: .custom(digest: "abcd1234", hotSpot: CGPoint(x: 4, y: 6), size: CGSize(width: 24, height: 24)),
+            draggingFrame: CGRect(x: 10, y: 20, width: 40, height: 40),
         )
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(sortedKeys: true).encode(customPointer))
-        guard case .object(let fields) = encoded, case .object(let cursor)? = fields["cursor"] else {
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONLines.encoder(sortedKeys: true).encode(customTree))
+        guard case .object(let fields) = encoded, case .object(let pointer)? = fields["pointer"], case .object(let cursor)? = pointer["cursor"] else {
             Issue.record("Expected encoded cursor object")
             return
         }

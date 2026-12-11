@@ -405,18 +405,29 @@ where R: Read + Seek {
         let parsed = match Url::parse(schema) {
             Ok(_) => Ok(None),
             Err(url::ParseError::RelativeUrlWithoutBase) => resolve(PROJECT_INFO.0, schema).and_then(|entry| {
-                open(&entry).map_err(archive_error(&entry)).and_then(|bytes| xot.parse_bytes(&bytes).map(Some).map_err(|source| BcfError::Xml { entry: entry.as_str().into(), source: source.into() }))
+                open(&entry).map_err(archive_error(&entry)).and_then(|bytes| {
+                    xot.parse_bytes(&bytes)
+                        .map_err(xot::Error::from)
+                        .and_then(|document| xot.document_element(document))
+                        .map(Some)
+                        .map_err(|source| BcfError::Xml { entry: entry.as_str().into(), source })
+                })
             }),
             Err(source) => Err(BcfError::Uri { text: schema.as_str().into(), source }),
         };
         parsed.map_or_else(Validated::fail, |root| {
+            let Some((document, simple_type, enumeration)) = root.and_then(|element| {
+                let namespace = xot.namespace_for_name(xot.node_name(element)?);
+                Some((element, xot.name_ns("simpleType", namespace)?, xot.name_ns("enumeration", namespace)?))
+            }) else {
+                return Validated::Good(EnumMap::default());
+            };
             EnumMap::from_fn(|kind| {
                 let [_, restricted] = names(kind);
-                root.into_iter()
-                    .flat_map(|root| xot.descendants(root))
-                    .filter(|&node| xot.node_name(node).is_some_and(|id| xot.local_name_str(id) == "simpleType") && xot.get_attribute(node, name) == Some(restricted))
+                xot.descendants(document)
+                    .filter(|&node| xot.node_name(node) == Some(simple_type) && xot.get_attribute(node, name) == Some(restricted))
                     .flat_map(|node| xot.descendants(node))
-                    .filter(|&node| xot.node_name(node).is_some_and(|id| xot.local_name_str(id) == "enumeration"))
+                    .filter(|&node| xot.node_name(node) == Some(enumeration))
                     .filter_map(|node| xot.get_attribute(node, value))
                     .map(|text| Validated::from(Text::try_new(text)))
                     .collect::<Validated<IndexSet<_>, _>>()

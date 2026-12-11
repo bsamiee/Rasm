@@ -1,16 +1,19 @@
+#![feature(error_reporter)]
+
 use core::hint::black_box;
+use std::error::Report;
 
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, RusageCounters, assert_digest, request_interactive_qos};
 
-use crate::workloads::{BenchResult, Scenario};
+use crate::workloads::{BenchResult, DataError, Scenario};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod workloads;
 
-fn main() -> BenchResult<()> {
-    request_interactive_qos()?;
+fn main() -> Result<(), Report<DataError>> {
+    request_interactive_qos().map_err(DataError::from)?;
     let options = NativeOptions::parse();
     let reports = Scenario::all()
         .map(|scenario| (format!("arrow/{}/{}", scenario.workload.name(), scenario.parameter()), scenario))
@@ -27,5 +30,6 @@ fn main() -> BenchResult<()> {
             Ok(NativeReport::counters(&name, prepared.expected, &samples)?)
         })
         .collect::<BenchResult<Vec<_>>>()?;
-    Ok(options.write(&reports)?)
+    options.write(&reports).map_err(DataError::from)?;
+    Ok(())
 }

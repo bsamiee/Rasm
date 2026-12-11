@@ -1,8 +1,8 @@
 use core::hint::black_box;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use rasm_bench::Xxh3Default;
 use rasm_tui::{Action, Binding};
+use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::corpus::Corpus;
 
@@ -21,27 +21,27 @@ impl BindingBatch {
         let shift = KeyModifiers::SHIFT;
         let control = KeyModifiers::CONTROL;
         let shifted_control = shift | control;
+        let [five, six, seven] = match corpus {
+            Corpus::Unicode => [
+                (input(KeyCode::Char('é'), shift, 5), KeyEvent::new(KeyCode::Char('É'), plain)),
+                (input(KeyCode::Char('ß'), shifted_control, 6), KeyEvent::new(KeyCode::Char('ß'), shifted_control)),
+                (input(KeyCode::Char('م'), shift, 7), KeyEvent::new(KeyCode::Char('م'), plain)),
+            ],
+            Corpus::Ascii => [
+                (input(KeyCode::Char('z'), shift, 5), KeyEvent::new(KeyCode::Char('Z'), plain)),
+                (input(KeyCode::Char('s'), shifted_control, 6), KeyEvent::new(KeyCode::Char('S'), control)),
+                (input(KeyCode::Char('m'), shift, 7), KeyEvent::new(KeyCode::Char('M'), plain)),
+            ],
+        };
         let rows = [
             (input(KeyCode::Char('r'), plain, 0), KeyEvent::new(KeyCode::Char('r'), plain)),
             (input(KeyCode::Char('a'), shifted_control, 1), KeyEvent::new(KeyCode::Char('A'), control)),
             (input(KeyCode::BackTab, shift, 2), KeyEvent::new(KeyCode::BackTab, plain)),
             (input(KeyCode::Up, shift, 3), KeyEvent::new(KeyCode::Up, shift)),
             (input(KeyCode::F(2), control, 4), KeyEvent::new(KeyCode::F(2), control)),
-            if matches!(corpus, Corpus::Unicode) {
-                (input(KeyCode::Char('é'), shift, 5), KeyEvent::new(KeyCode::Char('É'), plain))
-            } else {
-                (input(KeyCode::Char('z'), shift, 5), KeyEvent::new(KeyCode::Char('Z'), plain))
-            },
-            if matches!(corpus, Corpus::Unicode) {
-                (input(KeyCode::Char('ß'), shifted_control, 6), KeyEvent::new(KeyCode::Char('ß'), shifted_control))
-            } else {
-                (input(KeyCode::Char('s'), shifted_control, 6), KeyEvent::new(KeyCode::Char('S'), control))
-            },
-            if matches!(corpus, Corpus::Unicode) {
-                (input(KeyCode::Char('م'), shift, 7), KeyEvent::new(KeyCode::Char('م'), plain))
-            } else {
-                (input(KeyCode::Char('m'), shift, 7), KeyEvent::new(KeyCode::Char('M'), plain))
-            },
+            five,
+            six,
+            seven,
         ];
         let bindings = rows.iter().cycle().take(count).map(|(binding, _)| *binding).collect();
         let expected = events_digest(rows.iter().cycle().take(count).map(|(_, expected)| *expected));

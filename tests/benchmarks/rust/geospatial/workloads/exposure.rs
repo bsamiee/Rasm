@@ -1,14 +1,14 @@
 use core::f64::consts::PI;
 use core::hash::Hasher as _;
+use core::iter;
 use core::num::NonZero;
 use std::collections::HashMap;
 
-use itertools::Itertools as _;
 use nalgebra::{Isometry3, Point3, UnitQuaternion, UnitVector3, Vector3};
 use ndarray::Array2;
 use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
-use rasm_bench::{Xxh3, assert_digest};
+use rasm_bench::assert_digest;
 use rasm_proximity::Assembly;
 use rasm_solar_geometry::{Sensor, Sun, at, patches, position};
 use rasm_weather::{Hour, Hours, Matrix, Sky, irradiance, matrix};
@@ -18,9 +18,10 @@ use uom::si::heat_flux_density::watt_per_square_meter;
 use uom::si::ratio::ratio;
 use uom::si::solid_angle::steradian;
 use uom::si::time::hour;
+use xxhash_rust::xxh3::Xxh3;
 
 use super::observations::{ANNUAL_HOURS, EpwYear};
-use super::{Failure, Regime};
+use super::{Failure, Oracle, Regime};
 
 // --- [MODELS] ---------------------------------------------------------------------------
 
@@ -53,8 +54,8 @@ impl Annual {
                 let (_, solar) = position(sun, at(record.interval, 0.5)?)?;
                 let (sin, cos) = solar.elevation_angle().to_radians().sin_cos();
                 let (east, north) = solar.azimuth().to_radians().sin_cos();
-                let diffuse = record.diffuse_irradiance.ok_or(Failure::Oracle("annual diffuse fixture"))?.get::<watt_per_square_meter>();
-                let beam = record.direct_irradiance.ok_or(Failure::Oracle("annual direct fixture"))?.get::<watt_per_square_meter>();
+                let diffuse = record.diffuse_irradiance.ok_or(Failure::Oracle(Oracle::AnnualDiffuse))?.get::<watt_per_square_meter>();
+                let beam = record.direct_irradiance.ok_or(Failure::Oracle(Oracle::AnnualDirect))?.get::<watt_per_square_meter>();
                 let reflectance = record.albedo.map_or(0.2, |value| value.get::<ratio>());
                 let ground = beam.mul_add(sin.max(0.0), diffuse) * reflectance / PI;
                 Ok(AnnualReading { start: record.interval.start.as_second(), diffuse, beam, ground, direction: Vector3::new(cos * east, cos * north, sin) })
@@ -79,7 +80,7 @@ impl AnnualDome {
     pub(crate) fn new(regime: Regime) -> Result<Self, Failure> {
         let subdivision = match regime {
             Regime::Easy => NonZero::<u8>::MIN,
-            Regime::Hard => NonZero::<u8>::new(2).ok_or(Failure::Oracle("refined dome subdivision"))?,
+            Regime::Hard => NonZero::<u8>::new(2).ok_or(Failure::Oracle(Oracle::DomeSubdivision))?,
         };
         Ok(Self { annual: Annual::new(regime)?, subdivision, regime })
     }
@@ -104,7 +105,7 @@ impl AnnualDome {
         let count = 144 * usize::from(self.subdivision.get()).pow(2) + 2;
         (dome.len() == count && radiance.dim() == (count, expected_columns) && groups.len() == expected_columns && beam.len() == self.annual.sunny().count())
             .then_some(())
-            .ok_or(Failure::Oracle("annual Perez dome bins, hours and direct positions"))?;
+            .ok_or(Failure::Oracle(Oracle::PerezDomeBins))?;
         let expected_group = |index: usize| match self.regime {
             Regime::Easy => (0, 0, 8760.0),
             Regime::Hard => (index, self.annual.readings[index].start, 1.0),
@@ -122,22 +123,22 @@ impl AnnualDome {
             };
             (key == expected_key && (duration.get::<hour>() - expected_duration).abs() < 1.0e-9 && (diffuse - expected_diffuse).abs() < 1.0e-7 && (column[0] - expected_ground).abs() < 1.0e-7)
                 .then_some(())
-                .ok_or(Failure::Oracle("Perez group time, diffuse horizontal energy and reflected ground radiance"))?;
+                .ok_or(Failure::Oracle(Oracle::PerezEnergy))?;
         }
-        for (&(column, direction, value), (index, expected)) in beam.iter().zip(self.annual.sunny()) {
+        for (&(column, direction, value), (index, expected)) in iter::zip(beam, self.annual.sunny()) {
             let (expected_column, _, expected_duration) = expected_group(index);
             (column == expected_column && (direction.into_inner() - expected.direction).norm() < 1.0e-12 && value.mul_add(expected_duration, -expected.beam).abs() < 1.0e-7)
                 .then_some(())
-                .ok_or(Failure::Oracle("annual direct-beam directions, group membership and normal irradiance"))?;
+                .ok_or(Failure::Oracle(Oracle::PerezBeam))?;
         }
         let mut hasher = Xxh3::new();
         for value in radiance {
-            (value.is_finite() && *value >= 0.0).then_some(()).ok_or(Failure::Oracle("nonnegative finite Perez radiance"))?;
+            (value.is_finite() && *value >= 0.0).then_some(()).ok_or(Failure::Oracle(Oracle::PerezRadiance))?;
             hasher.write(&(value * 1.0e6).round().to_le_bytes());
         }
         for (column, direction, value) in beam {
             hasher.write(&column.to_le_bytes());
-            for component in direction.iter().chain(core::iter::once(value)) {
+            for component in direction.iter().chain(iter::once(value)) {
                 hasher.write(&(component * 1.0e6).round().to_le_bytes());
             }
         }
@@ -161,11 +162,21 @@ impl AnnualExposure {
         let (_, sky) = matrix(&annual.hours, Sky { .. }, |_, _| Some(0))?;
         let horizon_slope = annual.sunny().map(|(_, reading)| reading.direction.xy().norm() / reading.direction.z).fold(0.0_f64, f64::max);
         let span = 3.0_f64.mul_add(horizon_slope, 200.0);
-        let scene = Assembly::new(BvhBuildStrategy::default(), (regime == Regime::Hard).then(|| (Isometry3::translation(0.0, 0.0, 2.0), SharedShape::cuboid(span, span, 0.01))))
-            .map_err(|errors| Failure::Assembly(errors.iter().format(", ").to_string()))?;
+        let blocker = match regime {
+            Regime::Easy => None,
+            Regime::Hard => Some((Isometry3::translation(0.0, 0.0, 2.0), SharedShape::cuboid(span, span, 0.01))),
+        };
+        let scene = Assembly::new(BvhBuildStrategy::default(), blocker).map_err(Failure::Assembly)?;
         let sensors = (0..count)
             .map(|index| Sensor {
-                point: Point3::new(f64::from(index % 250) * 0.4, f64::from(index / 250) * 0.4, if regime == Regime::Hard && index % 2 == 0 { 0.0 } else { 4.0 }),
+                point: Point3::new(
+                    f64::from(index % 250) * 0.4,
+                    f64::from(index / 250) * 0.4,
+                    match regime {
+                        Regime::Hard if index % 2 == 0 => 0.0,
+                        Regime::Easy | Regime::Hard => 4.0,
+                    },
+                ),
                 normal: Vector3::z_axis(),
             })
             .collect();
@@ -173,17 +184,20 @@ impl AnnualExposure {
     }
 
     pub(crate) fn evaluate(&self) -> Result<Array2<HeatFluxDensity>, Failure> {
-        irradiance(&self.sky, UnitQuaternion::identity(), &self.scene, &HashMap::new(), self.offset, &self.sensors)?.left().ok_or(Failure::Oracle("solar irradiance spectrum"))
+        irradiance(&self.sky, UnitQuaternion::identity(), &self.scene, &HashMap::new(), self.offset, &self.sensors)?.left().ok_or(Failure::Oracle(Oracle::IrradianceSpectrum))
     }
 
     pub(crate) fn verify(&self, received: &Array2<HeatFluxDensity>) -> Result<u64, Failure> {
-        (received.dim() == (self.sensors.len(), 1)).then_some(()).ok_or(Failure::Oracle("annual irradiance sensor count"))?;
+        (received.dim() == (self.sensors.len(), 1)).then_some(()).ok_or(Failure::Oracle(Oracle::IrradianceCount))?;
         let mut hasher = Xxh3::new();
         let mut oracle = Xxh3::new();
-        for (sensor, measured) in self.sensors.iter().zip(received) {
-            let expected = if sensor.point.z < 2.0 && self.regime == Regime::Hard { 0.0 } else { self.annual_kwh };
+        for (sensor, measured) in iter::zip(&self.sensors, received) {
+            let expected = match self.regime {
+                Regime::Hard if sensor.point.z < 2.0 => 0.0,
+                Regime::Easy | Regime::Hard => self.annual_kwh,
+            };
             let energy = measured.get::<watt_per_square_meter>() * 8760.0 / 1000.0;
-            ((energy - expected).abs() < 1.0e-6).then_some(()).ok_or(Failure::Oracle("annual open and fully screened irradiance integral (kWh/m²)"))?;
+            ((energy - expected).abs() < 1.0e-6).then_some(()).ok_or(Failure::Oracle(Oracle::IrradianceIntegral))?;
             hasher.write(&(energy * 1.0e3).round().to_le_bytes());
             oracle.write(&(expected * 1.0e3).round().to_le_bytes());
         }

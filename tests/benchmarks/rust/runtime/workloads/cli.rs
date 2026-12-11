@@ -9,7 +9,7 @@ use serde::Deserialize;
 use tempfile::TempDir;
 use tokio::runtime::{Builder, Runtime};
 
-use super::{AllocationGate, Case, Id, Outcome, Regime, Suite, fingerprint, invariant};
+use super::{AllocationGate, Case, Failure, Id, Outcome, Regime, Suite, fingerprint};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -102,7 +102,7 @@ impl Layered {
         let paths = files
             .enumerate()
             .map(|(index, text)| {
-                let path = Utf8PathBuf::from_path_buf(folder.path().join(format!("layer-{index}.toml"))).map_err(|_| invariant("benchmark fixture directory is not UTF-8"))?;
+                let path = Utf8PathBuf::from_path_buf(folder.path().join(format!("layer-{index}.toml"))).map_err(Failure::NonUtf8Path)?;
                 fs_err::write(&path, text?)?;
                 Ok(path)
             })
@@ -126,35 +126,30 @@ impl Layered {
         Ok((Self { runtime: Builder::new_current_thread().enable_all().build()?, _folder: folder, paths }, fingerprint(&expected)))
     }
 
-    fn load(&self) -> Outcome<Settings> {
-        self.runtime.block_on(decoded::<Settings>(self.paths.clone())).map(|(settings, _)| settings).map_err(|failures| std::io::Error::other(failures.first().to_string()).into())
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn argv(count: u64, regime: Regime) -> (Vec<String>, u64) {
-    let hard = regime == Regime::Hard;
-    let settings = (0..if hard { 8 } else { 2 }).map(|index| Utf8PathBuf::from(format!("settings/layer-{index}.toml"))).collect::<Vec<_>>();
-    let sheets = (0..count).map(|index| if hard { format!("drawings/駅/section-{index}.svg") } else { format!("drawings/section-{index}.svg") }).collect::<Vec<_>>();
-    let definitions = (0..count).map(|index| if hard { format!("label_{index}=北: elevation {index}") } else { format!("label_{index}=level-{index}") }).collect::<Vec<_>>();
-    let arguments = core::iter::once("delivery".to_owned())
-        .chain(settings.iter().flat_map(|path| ["--settings".to_owned(), path.to_string()]))
-        .chain(["export", "drawings", "--workers", "8", "--project", "station", "--format", if hard { "pdf" } else { "svg" }].map(str::to_owned))
-        .chain(sheets.iter().flat_map(|sheet| ["--include".to_owned(), sheet.clone()]))
-        .chain(definitions.iter().flat_map(|definition| ["--define".to_owned(), definition.clone()]))
-        .collect();
-    let expected = Arguments {
-        workers: 8,
-        project: "station".to_owned(),
-        task: Task::Export { deliverable: Deliverable::Drawings { format: if hard { Format::Pdf } else { Format::Svg }, include: sheets, define: definitions } },
-    };
-    (arguments, fingerprint(&(&settings, &expected)))
+    fn load(&self) -> Outcome<Settings> { self.runtime.block_on(decoded::<Settings>(self.paths.clone())).map(|(settings, _)| settings).map_err(Failure::Settings) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(super) fn cases() -> Vec<Case> {
+    let argv = |count: u64, regime: Regime| {
+        let hard = regime == Regime::Hard;
+        let settings = (0..if hard { 8 } else { 2 }).map(|index| Utf8PathBuf::from(format!("settings/layer-{index}.toml"))).collect::<Vec<_>>();
+        let sheets = (0..count).map(|index| if hard { format!("drawings/駅/section-{index}.svg") } else { format!("drawings/section-{index}.svg") }).collect::<Vec<_>>();
+        let definitions = (0..count).map(|index| if hard { format!("label_{index}=北: elevation {index}") } else { format!("label_{index}=level-{index}") }).collect::<Vec<_>>();
+        let arguments = core::iter::once("delivery".to_owned())
+            .chain(settings.iter().flat_map(|path| ["--settings".to_owned(), path.to_string()]))
+            .chain(["export", "drawings", "--workers", "8", "--project", "station", "--format", if hard { "pdf" } else { "svg" }].map(str::to_owned))
+            .chain(sheets.iter().flat_map(|sheet| ["--include".to_owned(), sheet.clone()]))
+            .chain(definitions.iter().flat_map(|definition| ["--define".to_owned(), definition.clone()]))
+            .collect::<Vec<_>>();
+        let expected = Arguments {
+            workers: 8,
+            project: "station".to_owned(),
+            task: Task::Export { deliverable: Deliverable::Drawings { format: if hard { Format::Pdf } else { Format::Svg }, include: sheets, define: definitions } },
+        };
+        (arguments, fingerprint(&(&settings, &expected)))
+    };
     [("easy-8", 8, Regime::Easy), ("easy-128", 128, Regime::Easy), ("hard-8", 8, Regime::Hard), ("hard-128", 128, Regime::Hard)]
         .into_iter()
         .flat_map(|(scale, count, regime)| {

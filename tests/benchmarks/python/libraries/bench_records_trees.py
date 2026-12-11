@@ -83,8 +83,8 @@ def test_bench_tree_diff_and_merge(benchmark: BenchmarkFixture, node_count: int,
 @pytest.mark.parametrize("node_count,branching", [pytest.param(100, 4, id="easy-100"), pytest.param(2500, 4, id="hard-2500")])
 def test_bench_tree_transfer_and_revert(benchmark: BenchmarkFixture, node_count: int, branching: int) -> None:
     """Measures value-only `transfer` -> `merge` -> `revert` round-trip across Easy and Hard owner trees."""
-    target = _owner_tree(node_count, branching, seed=137)
-    source = _mutated_tree(target, 0.30, seed=137)
+    target = _owner_tree(node_count, branching)
+    source = _mutated_tree(target, 0.30)
 
     def run() -> tuple[Tree[int, str, str], Tree[int, str, str]]:
         applied = transfer(target, source)

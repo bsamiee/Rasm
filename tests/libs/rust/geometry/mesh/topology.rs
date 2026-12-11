@@ -9,7 +9,7 @@ use rasm_mesh::{Csg, Refinement, Smoothing, Solid, boolean, curvature, decompose
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::fixtures::{Failure, make_box};
+use crate::fixtures::{Failure, Missing, make_box};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ fn gauss_bonnet_integrates_discrete_curvature_over_closed_surfaces(
     #[case] average_mean: f64,
     #[case] has_negative_gaussian: bool,
 ) -> Result<(), Failure> {
-    let solid = Solid::revolve([profile], BoundedU16::const_new::<48>(), TAU, None)?.ok_or(Failure::Missing("surface of revolution"))?;
+    let solid = Solid::revolve([profile], BoundedU16::const_new::<48>(), TAU, None)?.ok_or(Failure::Missing(Missing::SurfaceOfRevolution))?;
     assert_eq!(measure(&solid).genus, genus);
     let (mesh, values) = curvature(&solid)?;
     let vertices = mesh.vertices();
@@ -61,12 +61,12 @@ fn decompose_preserves_cavities_and_separates_matryoshka_shells() -> Result<(), 
     let cavity = make_box(-2.0, -2.0, -2.0, 4.0, 4.0, 4.0)?;
     let core = make_box(-1.0, -1.0, -1.0, 2.0, 2.0, 2.0)?;
 
-    let hollow = boolean(&Csg::op(OpType::Subtract, [Csg::leaf(outer), Csg::leaf(cavity)]), None, None)?.ok_or(Failure::Missing("hollow box"))?;
+    let hollow = boolean(&Csg::op(OpType::Subtract, [Csg::leaf(outer), Csg::leaf(cavity)]), None, None)?.ok_or(Failure::Missing(Missing::HollowBox))?;
     let hollow_parts = decompose(&hollow);
     assert_eq!(hollow_parts.len(), 1, "hollow box stays a single solid");
     assert_abs_diff_eq!(measure(&hollow_parts[0]).mass_properties.mass(), 216.0 - 64.0, epsilon = 1.0e-8);
 
-    let matryoshka = boolean(&Csg::op(OpType::Add, [Csg::leaf(hollow), Csg::leaf(core)]), None, None)?.ok_or(Failure::Missing("matryoshka"))?;
+    let matryoshka = boolean(&Csg::op(OpType::Add, [Csg::leaf(hollow), Csg::leaf(core)]), None, None)?.ok_or(Failure::Missing(Missing::Matryoshka))?;
     let parts = decompose(&matryoshka);
     assert_eq!(parts.len(), 2, "nested solid inside cavity decomposes into two solids");
     let volumes = parts.iter().map(|part| measure(part).mass_properties.mass()).sorted_by(f64::total_cmp).collect_vec();
@@ -78,7 +78,7 @@ fn decompose_preserves_cavities_and_separates_matryoshka_shells() -> Result<(), 
 #[test]
 fn division_refinement_splits_every_triangle_into_n_squared_without_changing_volume() -> Result<(), Failure> {
     let cube = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
-    let refined = refine(&cube, Refinement::Divisions(BoundedU16::const_new::<3>(), None), None)?.ok_or(Failure::Missing("divisions"))?;
+    let refined = refine(&cube, Refinement::Divisions(BoundedU16::const_new::<3>(), None), None)?.ok_or(Failure::Missing(Missing::Divisions))?;
     assert_eq!(export(&refined)?.0.indices().len(), export(&cube)?.0.indices().len() * 9);
     assert_abs_diff_eq!(measure(&refined).mass_properties.mass(), 8.0, epsilon = 1.0e-9);
     Ok(())
@@ -87,7 +87,7 @@ fn division_refinement_splits_every_triangle_into_n_squared_without_changing_vol
 #[test]
 fn length_refinement_shortens_edges_without_changing_flat_volume() -> Result<(), Failure> {
     let cube = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
-    let refined = refine(&cube, Refinement::Length(StrictlyPositiveFinite::try_from(0.5)?, None), None)?.ok_or(Failure::Missing("length"))?;
+    let refined = refine(&cube, Refinement::Length(StrictlyPositiveFinite::try_from(0.5)?, None), None)?.ok_or(Failure::Missing(Missing::Length))?;
     let (mesh, _) = export(&refined)?;
     assert!(mesh.indices().len() > export(&cube)?.0.indices().len(), "must subdivide when the requested length is shorter than original edges");
     let maximum_edge = mesh
@@ -107,7 +107,7 @@ fn length_refinement_shortens_edges_without_changing_flat_volume() -> Result<(),
 fn tolerance_refinement_of_smooth_cube_converges_geometrically() -> Result<(), Failure> {
     let cube = make_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)?;
     let smoothing = Smoothing { sharp_angle: PI, min_smoothness: 1.0 };
-    let at = |tolerance| refine(&cube, Refinement::Tolerance(StrictlyPositiveFinite::try_from(tolerance)?, smoothing), None)?.ok_or(Failure::Missing("smooth cube"));
+    let at = |tolerance| refine(&cube, Refinement::Tolerance(StrictlyPositiveFinite::try_from(tolerance)?, smoothing), None)?.ok_or(Failure::Missing(Missing::SmoothCube));
     let coarse = at(0.3)?;
     let fine = at(0.03)?;
     assert!(export(&fine)?.0.indices().len() > export(&coarse)?.0.indices().len(), "tighter tolerance must produce more triangles");

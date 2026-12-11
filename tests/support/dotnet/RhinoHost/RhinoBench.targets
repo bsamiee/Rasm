@@ -1,0 +1,117 @@
+<Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rhino Benchmark Host">
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <UseAppHost>true</UseAppHost>
+        <_RhinoBoot>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</_RhinoBoot>
+        <_IsHostTargetFramework Condition="'$(TargetFramework)' != '' and '$(_RhinoBoot)' == ''">$([MSBuild]::IsOSPlatform(`OSX`))</_IsHostTargetFramework>
+        <_IsHostTargetFramework Condition="'$(_RhinoBoot)' == 'windows'">$([MSBuild]::IsOSPlatform(`Windows`))</_IsHostTargetFramework>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Mac" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == ''">
+        <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(RhinoApplication)', 'Contents', 'Frameworks', 'RhCore.framework', 'Resources'))</_RhinoResources>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Windows" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == 'windows'">
+        <RhinoApplication Condition="'$(RhinoApplication)' == ''">$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(RhinoSdkMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
+        <_RhinoResources Condition="'$(RhinoApplication)' != ''">$([MSBuild]::NormalizeDirectory($([System.IO.Path]::GetDirectoryName('$(RhinoApplication)')), 'netcore'))</_RhinoResources>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino">
+        <PackageReference Include="Rhino.Inside" />
+        <PackageReference Include="RhinoCommon" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platform References" Condition="'$(TargetFramework)' != '' and '$(_RhinoBoot)' == ''">
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+    </ItemGroup>
+
+    <ItemGroup Label="Benchmarking">
+        <PackageReference Include="BenchmarkDotNet" />
+        <PackageReference Include="BenchmarkDotNet.Annotations" />
+    </ItemGroup>
+
+    <ItemGroup Label="Threading">
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Benchmark Host" Condition="'$(TargetFramework)' != ''">
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoBenchHost.cs" Link="Host/RhinoBenchHost.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs" Link="Host/RhinoPlatform.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)DisplayBenchHarness.cs" Link="Host/DisplayBenchHarness.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)DeterministicFixtures.cs" Link="Host/DeterministicFixtures.cs" />
+        <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
+        <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(RhinoApplication)'))" Condition="'$(RhinoApplication)' != ''" />
+        <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
+        <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
+        <Using Include="Rasm.Rhino.Host" />
+    </ItemGroup>
+
+    <ItemGroup Label="Grasshopper 2 Benchmarks" Condition="'$(TargetFramework)' != '' and @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))">
+        <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2BenchPlugIn.cs" Link="Host/Grasshopper2BenchPlugIn.cs" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino for Mac" Condition="'$(TargetFramework)' != '' and '$(_RhinoBoot)' == ''">
+        <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs" Link="Host/Darwin.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoLease.cs" Link="Host/RhinoLease.cs" />
+        <NxRuntimeInput Include="git hash-object --no-filters &quot;$(RhinoApplication)/Contents/Info.plist&quot;" Condition="'$(_IsHostTargetFramework)' == 'true' and Exists('$(RhinoApplication)/Contents/Info.plist')" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino for Windows" Condition="'$(_RhinoBoot)' == 'windows'">
+        <Compile Include="$(MSBuildThisFileDirectory)Windows.cs" Link="Host/Windows.cs" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="FilterRhinoRuntimeAssets" AfterTargets="ResolvePackageAssets" Condition="'$(_IsHostTargetFramework)' == 'true'">
+        <ItemGroup Condition="'$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
+            <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="Exists('$(_RhinoResources)%(RuntimeCopyLocalItems.Filename)%(RuntimeCopyLocalItems.Extension)')" />
+            <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.AssetType)' == 'runtime' and Exists('$(_RhinoResources)%(RuntimeTargetsCopyLocalItems.Filename)%(RuntimeTargetsCopyLocalItems.Extension)')" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" Condition="'$(_IsHostTargetFramework)' == 'true'">
+        <PropertyGroup>
+            <_RhinoArchitecture>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_RhinoArchitecture>
+        </PropertyGroup>
+        <PropertyGroup Condition="'$(_RhinoBoot)' == ''">
+            <RunCommand>$(_RhinoResources)dotnet/$(_RhinoArchitecture)/dotnet</RunCommand>
+        </PropertyGroup>
+        <ItemGroup Condition="'$(_RhinoBoot)' == ''">
+            <_InsertedLibrary Include="@(NativeAsset->WithMetadataValue('Inserted', 'true')->'$(TargetDir)%(Filename)%(Extension)'->Distinct())" />
+            <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" Condition="'@(_InsertedLibrary)' != ''" />
+        </ItemGroup>
+        <PropertyGroup Condition="'$(_RhinoBoot)' == 'windows'">
+            <_DotNetInstall>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\dotnet\Setup\InstalledVersions\$(_RhinoArchitecture)', 'InstallLocation', '', RegistryView.Registry32))</_DotNetInstall>
+            <RunCommand Condition="'$(_DotNetInstall)' != ''">$([MSBuild]::NormalizePath('$(_DotNetInstall)', 'dotnet.exe'))</RunCommand>
+            <RunCommand Condition="'$(_DotNetInstall)' == ''" />
+        </PropertyGroup>
+        <Error Condition="!Exists('$(RhinoApplication)') or !Exists('$(_RhinoResources)') or !Exists('$(RunCommand)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(RhinoApplication)' and .NET at '$(RunCommand)'" />
+        <PropertyGroup>
+            <RunArguments>exec &quot;$(TargetPath)&quot; $(RunArguments)</RunArguments>
+        </PropertyGroup>
+        <ItemGroup>
+            <_TargetOutputAssembly Include="$(TargetDir)*.dll" />
+            <_StaleRhinoCopy Include="@(_TargetOutputAssembly)" Condition="Exists('$(_RhinoResources)%(_TargetOutputAssembly.Filename)%(_TargetOutputAssembly.Extension)')" />
+        </ItemGroup>
+        <Error Condition="'@(_StaleRhinoCopy)' != ''" Text="Rebuild $(MSBuildProjectName) with Rhino installed at '$(RhinoApplication)' to remove host assemblies from the benchmark output (@(_StaleRhinoCopy->'%(Filename)%(Extension)', ', '))" />
+    </Target>
+
+    <Target Name="ResolveRhinoPlugIn" AfterTargets="ResolveProjectReferences" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(DesignTimeBuild)' != 'true' and @(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))">
+        <Error Condition="'@(RhinoPlugIn->Count())' != '1' or !Exists('@(RhinoPlugIn->'%(FullPath)')')" Text="$(MSBuildProjectName) requires one built Rhino plug-in output from @(ProjectReference->WithMetadataValue('OutputItemType', 'RhinoPlugIn')->'%(Filename'))" />
+        <ItemGroup>
+            <RuntimeHostConfigurationOption Include="RhinoPlugIn" Value="@(RhinoPlugIn->'%(FullPath)')" />
+        </ItemGroup>
+    </Target>
+</Project>

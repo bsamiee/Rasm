@@ -4,6 +4,7 @@ from contextlib import closing
 from pathlib import Path
 import re
 
+from expression import option, Some
 import numpy as np
 import numpy.typing as npt
 import OpenImageIO
@@ -36,12 +37,13 @@ def write_exr(path: Path, pixels: npt.NDArray[np.float32], /) -> None:
     if pixels.ndim != 3 or not pixels.size:
         raise ValueError(f"Expected nonempty height x width x channels pixels, got {pixels.shape}")
     height, width, channels = pixels.shape
-    output = OpenImageIO.ImageOutput.create(str(path))
-    if output is None:
-        raise OSError(OpenImageIO.geterror())
-    with closing(output):
-        if not output.open(str(path), OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT)) or not output.write_image(np.ascontiguousarray(pixels)):
-            raise OSError(output.geterror())
+    match option.of_optional(OpenImageIO.ImageOutput.create(str(path))):
+        case Some(output):
+            with closing(output):
+                if not output.open(str(path), OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT)) or not output.write_image(np.ascontiguousarray(pixels)):
+                    raise OSError(output.geterror())
+        case _:
+            raise OSError(OpenImageIO.geterror())
 
 
 def pixel_at(image: npt.NDArray[np.float32], x: int, y: int, /) -> tuple[float, ...]:

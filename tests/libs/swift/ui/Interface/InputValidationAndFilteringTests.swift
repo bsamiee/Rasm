@@ -243,8 +243,10 @@ struct InputValidationAndFilteringTests {
         #expect(!disabledOnly.isEmpty)
         #expect(disabledOnly.activeCriteria.isEmpty)
         let fuzzy = FilterQuery<RecordField>(searchText: "cflnch")
-        #expect(FilterEvaluator.matches(records[0], query: fuzzy, valueForField: readField, searchableText: \.title, locale: .testPOSIX))
-        #expect(!FilterEvaluator.matches(records[1], query: fuzzy, valueForField: readField, searchableText: \.title, locale: .testPOSIX))
+        let firstFuzzyMatch = FilterEvaluator.matches(records[0], query: fuzzy, valueForField: readField, searchableText: \.title, locale: .testPOSIX)
+        let secondFuzzyMatch = FilterEvaluator.matches(records[1], query: fuzzy, valueForField: readField, searchableText: \.title, locale: .testPOSIX)
+        #expect(firstFuzzyMatch)
+        #expect(!secondFuzzyMatch)
 
         let encoded = try JSONEncoder().encode(query)
         let decoded = try JSONDecoder().decode(FilterQuery<RecordField>.self, from: encoded)

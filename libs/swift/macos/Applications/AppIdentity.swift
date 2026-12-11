@@ -1,8 +1,8 @@
-import CasePathsCore
+internal import CasePathsCore
 package import Configuration
 package import Foundation
 package import Logging
-import Synchronization
+internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,17 +50,20 @@ package struct AppIdentity: Sendable {
     package let settings: ConfigReader
     package let unrecognized: UnrecognizedSettings
     private let stored: MutableInMemoryProvider
+    private let usesCustomDomain: Bool
 
     package var preferences: [AbsoluteConfigKey: ConfigValue] {
-        Self.preferences(for: identifier)
+        Self.preferences(for: identifier, defaults: userDefaults())
     }
 
     private init() {
         let bundle = Bundle.main
+        let usesCustomDomain = bundle.bundleIdentifier == nil
         let identifier: String = bundle.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        let defaults: UserDefaults = usesCustomDomain ? (UserDefaults(suiteName: identifier) ?? .standard) : .standard
         let segments: [Substring] = identifier.split(separator: ".")
         let name: String = segments.last.map(String.init) ?? identifier
-        let stored = MutableInMemoryProvider(name: identifier, initialValues: Self.preferences(for: identifier))
+        let stored = MutableInMemoryProvider(name: identifier, initialValues: Self.preferences(for: identifier, defaults: defaults))
         let providers: [any ConfigProvider] = [EnvironmentVariablesProvider().prefixKeys(with: ConfigKey([name])), stored]
         let unrecognized = UnrecognizedSettings(raw: ConfigReader(providers: providers))
         let settings = ConfigReader(providers: providers, accessReporter: unrecognized)
@@ -71,6 +74,7 @@ package struct AppIdentity: Sendable {
             settings.string(forKey: "state.dir").map { path in URL(filePath: path, directoryHint: .isDirectory) }
             ?? URL.applicationSupportDirectory.appending(path: identifier, directoryHint: .isDirectory)
         self.identifier = identifier
+        self.usesCustomDomain = usesCustomDomain
         version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         build = bundle.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String
         self.logs = logs
@@ -81,7 +85,7 @@ package struct AppIdentity: Sendable {
     }
 
     package func store(_ value: any Sendable?, forKey key: ConfigKey) {
-        UserDefaults.standard.set(value, forKey: key.description)
+        userDefaults().set(value, forKey: key.description)
         stored.setValue(value.flatMap(Self.configValue(from:)), forKey: AbsoluteConfigKey(key))
     }
 
@@ -92,8 +96,12 @@ package struct AppIdentity: Sendable {
         return Set(next.keys)
     }
 
-    private static func preferences(for identifier: String) -> [AbsoluteConfigKey: ConfigValue] {
-        let domain = UserDefaults.standard.persistentDomain(forName: identifier) ?? [:]
+    private func userDefaults() -> UserDefaults {
+        usesCustomDomain ? (UserDefaults(suiteName: identifier) ?? .standard) : .standard
+    }
+
+    private static func preferences(for identifier: String, defaults: UserDefaults) -> [AbsoluteConfigKey: ConfigValue] {
+        let domain = defaults.persistentDomain(forName: identifier) ?? [:]
         return Dictionary(
             domain.compactMap { key, value in Self.configValue(from: value).map { config in (AbsoluteConfigKey(ConfigKey(key)), config) } },
             uniquingKeysWith: { _, latest in latest },

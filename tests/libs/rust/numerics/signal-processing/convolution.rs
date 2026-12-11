@@ -15,23 +15,21 @@ use crate::{close, series};
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn direct(data: &[f64], kernel: &[f64], product: Product, start: i32, count: usize, stride: usize) -> Vec<f64> {
-    (0..count)
-        .map(|output_index| {
-            let index = i64::from(start) + convert::<usize, i64>(output_index * stride);
-            kernel
-                .iter()
-                .enumerate()
-                .map(|(kernel_index, value)| {
-                    let shift = convert::<usize, i64>(kernel_index);
-                    let at = match product {
-                        Product::Convolution => index - shift,
-                        Product::Correlation => index + shift,
-                    };
-                    usize::try_from(at).ok().and_then(|sample_index| data.get(sample_index)).map_or(0.0, |sample| sample * value)
-                })
-                .sum()
-        })
-        .collect()
+    Vec::from_fn(count, |output_index| {
+        let index = i64::from(start) + convert::<usize, i64>(output_index * stride);
+        kernel
+            .iter()
+            .enumerate()
+            .filter_map(|(kernel_index, value)| {
+                let shift = convert::<usize, i64>(kernel_index);
+                let at = match product {
+                    Product::Convolution => index - shift,
+                    Product::Correlation => index + shift,
+                };
+                usize::try_from(at).ok().and_then(|sample_index| data.get(sample_index)).map(|sample| sample * value)
+            })
+            .sum()
+    })
 }
 
 #[rstest]

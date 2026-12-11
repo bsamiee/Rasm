@@ -115,7 +115,9 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: 
         + nodes.EXPRESSIONS.greater_equal(a, 0.0)
     )
     m_a, m_b = nodes.MenuItem(name="First"), nodes.MenuItem(name="Second")
-    sel_first, sel_second = nodes.menus(m_b, {m_a: (10.0, 20.0), m_b: (30.0, 40.0)})
+    selected = nodes.menus(m_b, {m_a: (10.0, 20.0), m_b: (30.0, 40.0)})
+    assert len(selected) == 2
+    sel_first, sel_second = selected[0], selected[1]
     grp_out = _quadratic(a, a=2.0, b=-3.0, c=1.5)
 
     out_xf, out_rt, out_dir, out_diag, out_api, out_m1, out_m2, out_grp = settled(nodes.sampled(identity, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, diag, api_expr, sel_first, sel_second, grp_out))

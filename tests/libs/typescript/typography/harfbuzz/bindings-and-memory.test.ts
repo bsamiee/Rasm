@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { assert, describe, it, vi } from '@effect/vitest';
 import { Array, Effect, Order, Schema, Struct } from 'effect';
 import { Blob, Buffer, Face, Font, shape } from 'harfbuzzjs';
@@ -11,10 +10,9 @@ import { woff2Decode } from 'woff-lib/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REQUIRE = createRequire(import.meta.url);
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
-const INTER_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
+const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,5 +1,6 @@
 use std::io;
 
+use nonempty_collections::NEVec;
 use rasm_http::HttpError;
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -22,6 +23,12 @@ enum Failure {
     Body(#[from] hyper::Error),
     #[error(transparent)]
     Elapsed(#[from] tokio::time::error::Elapsed),
+    #[error("multiple failures: {0:?}")]
+    Many(NEVec<Self>),
+}
+
+impl From<NEVec<Self>> for Failure {
+    fn from(value: NEVec<Self>) -> Self { Self::Many(value) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

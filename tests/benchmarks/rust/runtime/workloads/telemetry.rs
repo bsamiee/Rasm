@@ -9,7 +9,7 @@ use criterion::Throughput;
 use opentelemetry::KeyValue;
 use opentelemetry_otlp::{LogExporter, MetricExporter};
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
-use opentelemetry_proto::tonic::common::v1::any_value::Value as ProtoValue;
+use opentelemetry_proto::tonic::common::v1::any_value::Value;
 use opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema;
 use opentelemetry_proto::transform::trace::tonic::group_spans_by_resource_and_scope;
 use opentelemetry_sdk::Resource;
@@ -23,17 +23,14 @@ use tracing::{Dispatch, dispatcher};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
 
-use super::{AllocationGate, Case, Id, Outcome, Regime, Suite, fingerprint, invariant};
+use super::{AllocationGate, Case, Failure, Id, Outcome, Regime, Suite, fingerprint};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BODY: &str = "request completed";
 const SCOPE: &str = "benchmark::runtime";
 const SERVICE: &str = "delivery";
 const EASY_ROUTE: &str = "/sheets/export";
 const HARD_ROUTE: &str = "/駅/section?label=\"北\"\n";
-const EASY_BATCH: i64 = 128;
-const HARD_BATCH: i64 = 1024;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -114,6 +111,7 @@ struct Logs {
 
 impl Logs {
     fn new(count: u64, regime: Regime) -> (Self, u64) {
+        const BODY: &str = "request completed";
         let hard = regime == Regime::Hard;
         let capture = Capture::default();
         let output = capture.clone();
@@ -182,6 +180,8 @@ impl Traces {
     }
 
     fn emit(&self) -> Outcome<Vec<Vec<u8>>> {
+        const EASY_BATCH: i64 = 128;
+        const HARD_BATCH: i64 = 1024;
         let wire = Wire::default();
         let batches = Arc::clone(&wire.batches);
         let resource = Resource::builder_empty().with_attribute(KeyValue::new("service.name", SERVICE)).build();
@@ -198,7 +198,7 @@ impl Traces {
             (0..self.count).step_by(usize::try_from(batch)?).try_for_each(|start| {
                 (start..(start + batch).min(self.count)).for_each(emit);
                 providers.tracer.force_flush()?;
-                Ok::<_, Box<dyn core::error::Error>>(())
+                Ok::<_, Failure>(())
             })
         });
         let stopped = providers.tracer.shutdown();
@@ -210,21 +210,6 @@ impl Traces {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn json_digest(output: &[u8]) -> Outcome<u64> {
-    let records = output
-        .strip_suffix(b"\n")
-        .ok_or_else(|| invariant("structured JSON output lacks its final newline"))?
-        .split(|byte| *byte == b'\n')
-        .map(|line| {
-            let mut decoder = serde_json::Deserializer::from_slice(line);
-            let record = serde_path_to_error::deserialize(&mut decoder)?;
-            decoder.end()?;
-            Ok(record)
-        })
-        .collect::<Outcome<Vec<JsonRecord>>>()?;
-    Ok(fingerprint(&records))
-}
-
 fn trace_digest(output: &[Vec<u8>]) -> Outcome<u64> {
     let mut rows = output
         .iter()
@@ -234,8 +219,8 @@ fn trace_digest(output: &[Vec<u8>]) -> Outcome<u64> {
         .flat_map(|request| request.resource_spans)
         .map(|resource| {
             let service = resource.resource.as_ref().and_then(|resource| resource.attributes.iter().find(|entry| entry.key == "service.name")).and_then(|entry| entry.value.as_ref()?.value.as_ref());
-            if !matches!(service, Some(ProtoValue::StringValue(name)) if name == SERVICE) {
-                return Err(invariant("OTLP batch lost its resource").into());
+            if !matches!(service, Some(Value::StringValue(name)) if name == SERVICE) {
+                return Err(Failure::MissingResource);
             }
             Ok(resource.scope_spans)
         })
@@ -244,7 +229,7 @@ fn trace_digest(output: &[Vec<u8>]) -> Outcome<u64> {
         .flatten()
         .map(|scope| {
             if scope.scope.as_ref().is_none_or(|scope| scope.name != "rasm-telemetry") {
-                return Err(invariant("OTLP batch lost its instrumentation scope").into());
+                return Err(Failure::MissingInstrumentationScope);
             }
             Ok(scope.spans)
         })
@@ -253,11 +238,11 @@ fn trace_digest(output: &[Vec<u8>]) -> Outcome<u64> {
         .flatten()
         .map(|span| {
             let lookup = |key| span.attributes.iter().find(|entry| entry.key == key).and_then(|entry| entry.value.as_ref()?.value.as_ref());
-            let Some(ProtoValue::IntValue(sequence)) = lookup("sequence") else {
-                return Err(invariant("OTLP span lost sequence attribute").into());
+            let Some(Value::IntValue(sequence)) = lookup("sequence") else {
+                return Err(Failure::MissingSequenceAttribute);
             };
-            let Some(ProtoValue::StringValue(route)) = lookup("route") else {
-                return Err(invariant("OTLP span lost route attribute").into());
+            let Some(Value::StringValue(route)) = lookup("route") else {
+                return Err(Failure::MissingRouteAttribute);
             };
             if span.span_id.len() != 8
                 || span.span_id.iter().all(|byte| *byte == 0)
@@ -269,15 +254,15 @@ fn trace_digest(output: &[Vec<u8>]) -> Outcome<u64> {
                 || span.dropped_events_count != 0
                 || span.dropped_links_count != 0
             {
-                return Err(invariant("OTLP span lacks ID or time, or lost recorded data").into());
+                return Err(Failure::InvalidSpanData);
             }
             let events = span
                 .events
                 .iter()
                 .map(|event| {
                     let bytes = event.attributes.iter().find(|entry| entry.key == "bytes").and_then(|entry| entry.value.as_ref()?.value.as_ref());
-                    let Some(ProtoValue::IntValue(bytes)) = bytes else {
-                        return Err(invariant("OTLP span event lost its byte count").into());
+                    let Some(Value::IntValue(bytes)) = bytes else {
+                        return Err(Failure::MissingEventByteCount);
                     };
                     Ok((event.name.clone(), *bytes))
                 })
@@ -292,6 +277,20 @@ fn trace_digest(output: &[Vec<u8>]) -> Outcome<u64> {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(super) fn cases() -> Vec<Case> {
+    fn json_digest(output: &[u8]) -> Outcome<u64> {
+        let records = output
+            .strip_suffix(b"\n")
+            .ok_or(Failure::MissingTrailingNewline)?
+            .split(|byte| *byte == b'\n')
+            .map(|line| {
+                let mut decoder = serde_json::Deserializer::from_slice(line);
+                let record = serde_path_to_error::deserialize(&mut decoder)?;
+                decoder.end()?;
+                Ok(record)
+            })
+            .collect::<Outcome<Vec<JsonRecord>>>()?;
+        Ok(fingerprint(&records))
+    }
     let disabled = [("easy-10000", 10_000), ("hard-1000000", 1_000_000)].into_iter().map(|(scale, count)| {
         Case::new(
             Id { suite: Suite::Telemetry, name: "disabled-span-event", scale, throughput: Throughput::Elements(count * 2), allocation: AllocationGate::Zero },

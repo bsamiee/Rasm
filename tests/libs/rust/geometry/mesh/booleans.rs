@@ -6,7 +6,7 @@ use proptest::{prop_assert, property_test};
 use rasm_mesh::{Csg, Minkowski, boolean, measure, minkowski, transform};
 use rstest::rstest;
 
-use crate::fixtures::{Failure, make_box};
+use crate::fixtures::{Failure, Missing, make_box};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -87,8 +87,8 @@ fn boolean_satisfies_inclusion_exclusion_commutativity_and_rigid_equivariance(
 
     let pose = Isometry3::from_parts(Translation3::new(3.0, -2.0, 1.5), UnitQuaternion::from_scaled_axis(Vector3::new(rot_x, rot_y, 0.5)));
     let affine = Affine3::from_matrix_unchecked(pose.to_homogeneous());
-    let tree_moved = boolean(&csg_union.transform(&affine), None, None)?.ok_or(Failure::Missing("transformed union"))?;
-    let post_moved = transform(&union_ab.ok_or(Failure::Missing("union"))?, &affine, None)?.ok_or(Failure::Missing("post transformed"))?;
+    let tree_moved = boolean(&csg_union.transform(&affine), None, None)?.ok_or(Failure::Missing(Missing::TransformedUnion))?;
+    let post_moved = transform(&union_ab.ok_or(Failure::Missing(Missing::Union))?, &affine, None)?.ok_or(Failure::Missing(Missing::PostTransformed))?;
 
     let m_tree = measure(&tree_moved);
     let m_post = measure(&post_moved);

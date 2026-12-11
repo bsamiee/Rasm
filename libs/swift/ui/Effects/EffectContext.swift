@@ -1,61 +1,28 @@
 public import Appearance
 public import CoreGraphics
 public import Motion
-internal import ShaderABI
+internal import ShaderLayout
 public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public struct EffectDriver: OptionSet, Hashable, Sendable {
+    public let rawValue: UInt8
+
+    public init(rawValue: UInt8) {
+        self.rawValue = rawValue
+    }
+
+    public static let clock = Self(rawValue: 1 << 0)
+    public static let hover = Self(rawValue: 1 << 1)
+    public static let drag = Self(rawValue: 1 << 2)
+
+    public static let interactive: Self = [.clock, .hover, .drag]
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct EffectTheme: Equatable, Hashable, Sendable {
-    public static let `default` = Self(uniforms: Theme.default.uniforms(colorScheme: .dark))
-
-    public let canvas: SIMD4<Float>
-    public let surface: SIMD4<Float>
-    public let panel: SIMD4<Float>
-    public let overlay: SIMD4<Float>
-    public let primaryInk: SIMD4<Float>
-    public let secondaryInk: SIMD4<Float>
-    public let mutedInk: SIMD4<Float>
-    public let border: SIMD4<Float>
-    public let borderSubtle: SIMD4<Float>
-    public let accent: SIMD4<Float>
-    public let selection: SIMD4<Float>
-    public let scrim: SIMD4<Float>
-    public let shadow: SIMD4<Float>
-    public let cornerRadius: Float
-    public let hairlineWidth: Float
-    public let contrastScale: Float
-    public let pixelScale: Float
-
-    public init(uniforms: ThemeUniforms) {
-        self.canvas = uniforms.canvas
-        self.surface = uniforms.surface
-        self.panel = uniforms.panel
-        self.overlay = uniforms.overlay
-        self.primaryInk = uniforms.primaryInk
-        self.secondaryInk = uniforms.secondaryInk
-        self.mutedInk = uniforms.mutedInk
-        self.border = uniforms.border
-        self.borderSubtle = uniforms.borderSubtle
-        self.accent = uniforms.accent
-        self.selection = uniforms.selection
-        self.scrim = uniforms.scrim
-        self.shadow = uniforms.shadow
-        self.cornerRadius = uniforms.cornerRadius
-        self.hairlineWidth = uniforms.hairlineWidth
-        self.contrastScale = uniforms.contrastScale
-        self.pixelScale = uniforms.pixelScale
-    }
-
-    public init(
-        theme: Theme,
-        colorScheme: ColorScheme,
-        contrast: ColorSchemeContrast = .standard,
-        pixelLength: CGFloat = 0.5,
-    ) {
-        self.init(uniforms: theme.uniforms(colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength))
-    }
-
+extension ThemeUniforms {
     internal var abiUniforms: rasm_theme_uniforms {
         rasm_theme_uniforms(
             canvas: canvas,
@@ -84,7 +51,7 @@ public struct EffectContext: Equatable, Sendable {
 
     public let interaction: SurfaceInteraction
     public let time: Double
-    public let theme: EffectTheme
+    public let theme: ThemeUniforms
     public let colorScheme: ColorScheme
     public let contrast: ColorSchemeContrast
     public let pixelLength: CGFloat
@@ -94,7 +61,7 @@ public struct EffectContext: Equatable, Sendable {
     public init(
         interaction: SurfaceInteraction = .idle,
         time: Double = 0,
-        theme: EffectTheme = .default,
+        theme: ThemeUniforms = Theme.default.uniforms(colorScheme: .dark),
         colorScheme: ColorScheme = .dark,
         contrast: ColorSchemeContrast = .standard,
         pixelLength: CGFloat = 0.5,
@@ -111,13 +78,57 @@ public struct EffectContext: Equatable, Sendable {
         self.isRTL = isRTL
     }
 
+    @MainActor
+    internal init(
+        environment: EnvironmentValues,
+        interaction: SurfaceInteraction? = nil,
+        time: Double = 0,
+    ) {
+        self.init(
+            interaction: interaction ?? environment.surfaceInteractionChannel?.current ?? .idle,
+            time: time,
+            theme: environment.theme.uniforms(
+                colorScheme: environment.colorScheme,
+                contrast: environment.colorSchemeContrast,
+                pixelLength: environment.pixelLength,
+            ),
+            colorScheme: environment.colorScheme,
+            contrast: environment.colorSchemeContrast,
+            pixelLength: environment.pixelLength,
+            reduceTransparency: environment.accessibilityReduceTransparency,
+            isRTL: environment.layoutDirection == .rightToLeft,
+        )
+    }
+
     internal var abiUniforms: rasm_theme_uniforms {
         theme.abiUniforms
+    }
+
+    internal func withTime(_ newTime: Double) -> Self {
+        Self(
+            interaction: interaction,
+            time: newTime,
+            theme: theme,
+            colorScheme: colorScheme,
+            contrast: contrast,
+            pixelLength: pixelLength,
+            reduceTransparency: reduceTransparency,
+            isRTL: isRTL,
+        )
     }
 
     internal func resolveRGBA(_ color: Color) -> SIMD4<Float> {
         let resolved = color.resolve(in: resolutionEnvironment)
         return SIMD4(resolved.linearRed, resolved.linearGreen, resolved.linearBlue, resolved.opacity)
+    }
+
+    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>) -> SIMD4<Float> {
+        color.map(resolveRGBA) ?? theme[keyPath: fallback]
+    }
+
+    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>, opacity: CGFloat) -> SIMD4<Float> {
+        let base = resolveColor(color, fallback: fallback)
+        return SIMD4(base.x, base.y, base.z, base.w * Float(opacity))
     }
 
     private var resolutionEnvironment: EnvironmentValues {

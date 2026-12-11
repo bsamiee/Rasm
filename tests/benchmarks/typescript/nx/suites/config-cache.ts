@@ -15,7 +15,7 @@ const CONFIG_FILES = {
     dotnet: { project: 'Rasm.Telemetry.Api', file: 'libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj' },
     python: { project: 'rasm-telemetry', file: 'libs/python/runtime/telemetry/pyproject.toml' },
     swift: { project: 'NxSwift', file: 'products/developer/nx/swift/analyzer/Package.swift' },
-    cpp: { project: 'rasm-metal', file: 'libs/cpp/metal/CMakeLists.txt' },
+    cpp: { project: 'rasm-denoising', file: 'libs/cpp/graphics/denoising/CMakeLists.txt' },
 } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

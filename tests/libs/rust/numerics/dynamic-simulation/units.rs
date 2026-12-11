@@ -8,7 +8,7 @@ use rstest::rstest;
 use uom::si::f64::Time;
 use uom::si::time::second;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ const KILOWATT: BaseUnit = BaseUnit { factor: 1000.0, ..WATT };
 #[case::integer(Kind::Integer, Kind::Integer, 17.0, 17.0)]
 #[case::boolean(Kind::Boolean, Kind::Boolean, 1.0, 1.0)]
 fn conversion_respects_dimensions(#[case] source: Kind, #[case] target: Kind, #[case] input: f64, #[case] expected: f64) -> Result<(), Failure> {
-    let (scale, shift) = source.conversion(target).ok_or(Failure::Missing("compatible conversion"))?;
+    let (scale, shift) = source.conversion(target).ok_or(Failure::Missing(Missing::CompatibleConversion))?;
     assert_abs_diff_eq!(scale.mul_add(input, shift), expected, epsilon = 1.0e-10);
     Ok(())
 }
@@ -54,8 +54,8 @@ fn affine_conversions_round_trip(
 ) -> Result<(), proptest::test_runner::TestCaseError> {
     let from = Kind::Real(Some(BaseUnit { factor: from_factor, offset: from_offset, ..KELVIN }));
     let to = Kind::Real(Some(BaseUnit { factor: to_factor, offset: to_offset, ..KELVIN }));
-    let (scale, shift) = from.conversion(to).ok_or(Failure::Missing("forward affine conversion"))?;
-    let (inverse, translation) = to.conversion(from).ok_or(Failure::Missing("inverse affine conversion"))?;
+    let (scale, shift) = from.conversion(to).ok_or(Failure::Missing(Missing::ForwardAffineConversion))?;
+    let (inverse, translation) = to.conversion(from).ok_or(Failure::Missing(Missing::InverseAffineConversion))?;
     let converted = scale.mul_add(value, shift);
     prop_assert!((to_factor.mul_add(converted, to_offset) - from_factor.mul_add(value, from_offset)).abs() < 1.0e-8);
     prop_assert!((inverse.mul_add(converted, translation) - value).abs() < 1.0e-8);

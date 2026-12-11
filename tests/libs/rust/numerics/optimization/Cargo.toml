@@ -16,6 +16,7 @@ path = "main.rs"
 
 [dev-dependencies]
 approx               = { workspace = true }
+bounded-integer      = { workspace = true }
 clarabel             = { workspace = true }
 good_lp              = { workspace = true }
 itertools            = { workspace = true }

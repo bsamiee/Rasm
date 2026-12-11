@@ -1,3 +1,4 @@
+public import Errors
 public import AppKit
 public import CoreGraphics
 internal import PrivateSPI.LayerSurface
@@ -87,7 +88,7 @@ public final class OverlaySurface {
         backingScale: CGFloat = 2,
         ignoreForScreenCapture: Bool = true,
         colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3),
-    ) throws(WindowServerError) {
+    ) throws(DomainError<WindowServerReason>) {
         try self.init(
             frame: frame,
             connectionID: connection.sharedConnectionID,
@@ -103,10 +104,10 @@ public final class OverlaySurface {
         backingScale: CGFloat = 2,
         ignoreForScreenCapture: Bool = true,
         colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3),
-    ) throws(WindowServerError) {
+    ) throws(DomainError<WindowServerReason>) {
         let resolvedConnectionID = connectionID ?? rasm_sls_main_connection_get()
         guard resolvedConnectionID != 0 else {
-            throw WindowServerError(CGError.invalidConnection, subject: "OverlaySurface")
+            throw DomainError<WindowServerReason>(CGError.invalidConnection, subject: "OverlaySurface")
         }
         var createdWindow = SLSWindow()
         let createStatus =
@@ -119,10 +120,10 @@ public final class OverlaySurface {
                 )
             ) ?? .failure
         guard createStatus == .success, createdWindow.window_id != kCGNullWindowID else {
-            throw WindowServerError(createStatus, subject: "SLSNewWindow")
+            throw DomainError<WindowServerReason>(createStatus, subject: "SLSNewWindow")
         }
         guard let createdContext = rasm_ca_context_create(resolvedConnectionID, nil) else {
-            throw WindowServerError(CGError.cannotComplete, subject: "CAContextCreate")
+            throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "CAContextCreate")
         }
         _ = rasm_ca_context_color_space_set(createdContext, colorSpace)
         let hostLayer = CALayer()
@@ -130,13 +131,13 @@ public final class OverlaySurface {
         hostLayer.contentsScale = backingScale
         guard rasm_ca_context_layer_set(createdContext, hostLayer) else {
             rasm_ca_context_invalidate(createdContext)
-            throw WindowServerError(CGError.cannotComplete, subject: "CAContextSetLayer")
+            throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "CAContextSetLayer")
         }
         let attachStatus =
             CGError(rawValue: rasm_sls_window_layer_context_set(resolvedConnectionID, createdWindow.window_id, createdContext)) ?? .failure
         guard attachStatus == .success else {
             rasm_ca_context_invalidate(createdContext)
-            throw WindowServerError(attachStatus, subject: "SLSSetWindowLayerContext")
+            throw DomainError<WindowServerReason>(attachStatus, subject: "SLSSetWindowLayerContext")
         }
         if ignoreForScreenCapture {
             _ = rasm_sls_window_capture_ignore_set(resolvedConnectionID, createdWindow.window_id, true)
@@ -158,16 +159,16 @@ public final class OverlaySurface {
         _ nextFrame: CGRect,
         backingScale: CGFloat? = nil,
         synchronous: Bool = false,
-    ) throws(WindowServerError) {
+    ) throws(DomainError<WindowServerReason>) {
         if frame == nextFrame, backingScale == nil || layer.contentsScale == backingScale {
             return
         }
         guard let transaction = rasm_sls_transaction_create(connectionID) else {
-            throw WindowServerError(CGError.cannotComplete, subject: "SLSTransactionCreate")
+            throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "SLSTransactionCreate")
         }
         let shapeStatus = CGError(rawValue: transaction.setShape(nextFrame, for: window.window_id)) ?? .failure
         guard shapeStatus == .success else {
-            throw WindowServerError(shapeStatus, subject: "SLSTransactionSetWindowShape")
+            throw DomainError<WindowServerReason>(shapeStatus, subject: "SLSTransactionSetWindowShape")
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -178,15 +179,15 @@ public final class OverlaySurface {
         let commitStatus = CGError(rawValue: transaction.commit(synchronous: synchronous)) ?? .failure
         CATransaction.commit()
         guard commitStatus == .success else {
-            throw WindowServerError(commitStatus, subject: "SLSTransactionCommit")
+            throw DomainError<WindowServerReason>(commitStatus, subject: "SLSTransactionCommit")
         }
         frame = nextFrame
     }
 
-    public func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) {
+    public func setIgnoreForScreenCapture(_ ignored: Bool) throws(DomainError<WindowServerReason>) {
         let status = CGError(rawValue: rasm_sls_window_capture_ignore_set(connectionID, window.window_id, ignored)) ?? .failure
         guard status == .success else {
-            throw WindowServerError(status, subject: "SLSSetWindowCaptureIgnore(\(window.window_id))")
+            throw DomainError<WindowServerReason>(status, subject: "SLSSetWindowCaptureIgnore(\(window.window_id))")
         }
     }
 
@@ -194,13 +195,13 @@ public final class OverlaySurface {
         _ placement: WindowOrderPlacement,
         relativeTo otherWindowID: CGWindowID = kCGNullWindowID,
         synchronous: Bool = false,
-    ) throws(WindowServerError) {
+    ) throws(DomainError<WindowServerReason>) {
         try commitTransaction(synchronous: synchronous, subject: "SLSTransactionOrderWindow") { transaction in
             transaction.order(window.window_id, mode: placement.rawValue, relativeTo: otherWindowID)
         }
     }
 
-    public func setLevel(_ level: Int32, synchronous: Bool = false) throws(WindowServerError) {
+    public func setLevel(_ level: Int32, synchronous: Bool = false) throws(DomainError<WindowServerReason>) {
         try commitTransaction(synchronous: synchronous, subject: "SLSTransactionSetWindowLevel") { transaction in
             transaction.setLevel(level, for: window.window_id)
         }
@@ -220,17 +221,17 @@ public final class OverlaySurface {
         synchronous: Bool,
         subject: String,
         _ apply: (SLSTransaction) -> Int32,
-    ) throws(WindowServerError) {
+    ) throws(DomainError<WindowServerReason>) {
         guard let transaction = rasm_sls_transaction_create(connectionID) else {
-            throw WindowServerError(CGError.cannotComplete, subject: "SLSTransactionCreate")
+            throw DomainError<WindowServerReason>(CGError.cannotComplete, subject: "SLSTransactionCreate")
         }
         let stepStatus = CGError(rawValue: apply(transaction)) ?? .failure
         guard stepStatus == .success else {
-            throw WindowServerError(stepStatus, subject: subject)
+            throw DomainError<WindowServerReason>(stepStatus, subject: subject)
         }
         let commitStatus = CGError(rawValue: transaction.commit(synchronous: synchronous)) ?? .failure
         guard commitStatus == .success else {
-            throw WindowServerError(commitStatus, subject: "SLSTransactionCommit")
+            throw DomainError<WindowServerReason>(commitStatus, subject: "SLSTransactionCommit")
         }
     }
 

@@ -46,7 +46,7 @@ public sealed class ObjectsAndAttributesTests {
                 Assert.True(attributes.SetUserString("name", "original"));
                 return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
-            from result in IO.liftVAsync<Fin<Seq<Guid>>>(environment => AttributeEdits.Modify(doc, [doc.Objects.FindId(id)], static _ => [
+            from result in IO.liftVAsync(environment => AttributeEdits.Modify(doc, [doc.Objects.FindId(id)], static _ => [
                     Step.Of<ObjectAttributes>(static staged => staged.SetUserString("name", "mutated")),
                     Step.Of<ObjectAttributes>(static _ => false),
                 ], quiet: true).RunSafeAsync(environment))

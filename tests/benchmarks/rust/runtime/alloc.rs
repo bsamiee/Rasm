@@ -1,7 +1,6 @@
 #![feature(nonpoison_mutex, sync_nonpoison)]
 
 use std::alloc::System;
-use std::io;
 
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, NeverGrowInPlaceAlloc, must};
@@ -10,14 +9,13 @@ use crate::workloads::{AllocationGate, Outcome, Suite, visit};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NATIVE_SAMPLES: usize = 5;
-
 #[global_allocator]
 static ALLOCATOR: NeverGrowInPlaceAlloc = NeverGrowInPlaceAlloc::new(System);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn run(options: &NativeOptions, peer: &'static str) -> Outcome<()> {
+    const NATIVE_SAMPLES: usize = 5;
     visit(Suite::Process, peer, |full, _, _, _, _, prepare| {
         if options.matches(&full) {
             _ = prepare()?.verify()?;
@@ -33,13 +31,13 @@ fn run(options: &NativeOptions, peer: &'static str) -> Outcome<()> {
             let prepared = prepare()?;
             let expected = prepared.verify()?;
             let samples = core::iter::repeat_with(|| {
-                let (result, stats) = ALLOCATOR.measure(|| prepared.measure()).map_err(|error| io::Error::other(format!("{name}: {error}")))?;
+                let (result, stats) = ALLOCATOR.measure(|| prepared.measure())?;
                 result?;
                 match allocation {
                     AllocationGate::Zero => stats.require_zero_alloc()?,
                     AllocationGate::Balanced => (),
                 }
-                stats.require_no_retained().map_err(|error| io::Error::other(format!("{name}: {error}")))?;
+                stats.require_no_retained()?;
                 Ok(stats)
             })
             .take(NATIVE_SAMPLES)

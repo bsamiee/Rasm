@@ -1,7 +1,7 @@
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 use core::num::NonZero;
 use core::time::Duration;
-use std::io::Error as IoError;
+use std::io::Error;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -14,20 +14,33 @@ use tokio::process::Command;
 const GRACE: Duration = Duration::from_millis(100);
 const BOUND: Duration = Duration::from_secs(8);
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    LeaderPid,
+    GrandchildPid,
+    Pid,
+    OwnerPid,
+    Stdout,
+    Stdin,
+    User,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
     #[error(transparent)]
-    Io(#[from] IoError),
+    Io(#[from] Error),
     #[error(transparent)]
     Process(#[from] rasm_process::ProcessError),
     #[error(transparent)]
     Deadline(#[from] tokio::time::error::Elapsed),
     #[error(transparent)]
     Number(#[from] core::num::ParseIntError),
-    #[error("peer omitted {0}")]
-    Missing(&'static str),
+    #[error("peer omitted {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -43,8 +56,8 @@ async fn pids(stream: impl AsyncRead + Unpin) -> Result<[NonZero<u32>; 2], Failu
     let mut line = String::new();
     tokio::time::timeout(BOUND, BufReader::new(stream).read_line(&mut line)).await??;
     let mut fields = line.split_whitespace();
-    let leader = fields.next().ok_or(Failure::Missing("leader PID"))?;
-    let grandchild = fields.next().ok_or(Failure::Missing("grandchild PID"))?;
+    let leader = fields.next().ok_or(Failure::Missing(Missing::LeaderPid))?;
+    let grandchild = fields.next().ok_or(Failure::Missing(Missing::GrandchildPid))?;
     Ok([leader.parse()?, grandchild.parse()?])
 }
 

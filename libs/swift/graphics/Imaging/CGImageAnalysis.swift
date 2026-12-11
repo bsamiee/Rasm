@@ -16,12 +16,12 @@ private let lumaDivisor = lumaScale * Float(UInt8.max)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGImage {
-    public func scaled(longestSide: Int, using context: CIContext? = nil) throws(ImagingError) -> CGImage {
+    public func scaled(longestSide: Int, using context: CIContext? = nil) throws(DomainError<ImagingReason>) -> CGImage {
         guard width > 0, height > 0 else {
-            throw ImagingError(subject: "Scale \(width)x\(height)", reason: .invalidInput("invalid image dimensions \(width)x\(height)"))
+            throw DomainError<ImagingReason>(subject: "Scale \(width)x\(height)", reason: .invalidInput("invalid image dimensions \(width)x\(height)"))
         }
         guard longestSide > 0 else {
-            throw ImagingError(subject: "Scale \(width)x\(height)", reason: .invalidInput("longest side \(longestSide) must be positive"))
+            throw DomainError<ImagingReason>(subject: "Scale \(width)x\(height)", reason: .invalidInput("longest side \(longestSide) must be positive"))
         }
         let longest = max(width, height)
         guard longest > longestSide else { return self }
@@ -36,21 +36,21 @@ extension CGImage {
         let outputFormat: CIFormat = bitsPerComponent > 8 ? .RGBAh : .RGBA8
         let activeContext = context ?? ImagingContextCache.displayP3
         guard let scaled = activeContext.createCGImage(placed, from: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight), format: outputFormat, colorSpace: colorSpace) else {
-            throw ImagingError(subject: "Scale \(width)x\(height)", reason: .renderFailed(nil))
+            throw DomainError<ImagingReason>(subject: "Scale \(width)x\(height)", reason: .renderFailed(nil))
         }
         return scaled
     }
 
-    public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) throws(ImagingError) -> Bool {
+    public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) throws(DomainError<ImagingReason>) -> Bool {
         guard first.width == width, first.height == height, second.width == width, second.height == height else { return true }
-        guard width > 0, height > 0 else { return false }
+        guard self !== second, width > 0, height > 0 else { return false }
         return switch fastDrewSIMD8(after: first, second) {
             case let result?: result
             case nil: try drewWithCoreImage(after: first, second, context: context ?? ImagingContextCache.displayP3)
         }
     }
 
-    public func contrasts(in regions: [CGRect], using context: CIContext? = nil) throws(ImagingError) -> [Float] {
+    public func contrasts(in regions: [CGRect], using context: CIContext? = nil) throws(DomainError<ImagingReason>) -> [Float] {
         guard !regions.isEmpty else { return [] }
         guard width > 0, height > 0 else { return Array(repeating: 0, count: regions.count) }
         let fast = Self.rgbByteOffsets(for: bitmapInfo).flatMap { offsets in
@@ -232,63 +232,52 @@ extension CGImage {
         }
     }
 
-    private func drewWithCoreImage(after first: CGImage, _ second: CGImage, context: CIContext) throws(ImagingError) -> Bool {
-        let refusal = ImagingError(subject: "Drawn \(width)x\(height)", reason: .renderFailed(nil))
-        let after = CIImage(cgImage: self)
-        let stills: [CIImage] = [CIImage(cgImage: first), CIImage(cgImage: second), after]
-        let alpha = CIVector(x: 0, y: 0, z: 0, w: 1)
-        let code = CGFloat(UInt8.max)
-        let lanes: [[CIImage]] = try [
-            stills.map { still in still.settingAlphaOne(in: still.extent) },
-            stills.map { still throws(ImagingError) -> CIImage in
-                let coverage = CIFilter.colorMatrix()
-                coverage.inputImage = still
-                coverage.rVector = alpha
-                coverage.gVector = alpha
-                coverage.bVector = alpha
-                coverage.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
-                coverage.biasVector = alpha
-                guard let lane = coverage.outputImage else { throw refusal }
-                return lane
-            },
-        ]
-        let drawn: [CIImage] = try lanes.map { lane throws(ImagingError) -> CIImage in
-            let changes: [CIImage] = try zip(lane, lane.dropFirst()).map { back, front throws(ImagingError) -> CIImage in
-                let difference = CIFilter.differenceBlendMode()
-                difference.inputImage = front
-                difference.backgroundImage = back
-                let scaled = CIFilter.colorMatrix()
-                scaled.inputImage = difference.outputImage
-                scaled.rVector = CIVector(x: code, y: 0, z: 0, w: 0)
-                scaled.gVector = CIVector(x: 0, y: code, z: 0, w: 0)
-                scaled.bVector = CIVector(x: 0, y: 0, z: code, w: 0)
-                let clamped = CIFilter.colorClamp()
-                clamped.inputImage = scaled.outputImage
-                guard let change = clamped.outputImage else { throw refusal }
-                return change
-            }
-            let stable = CIFilter.colorInvert()
-            stable.inputImage = changes.first
-            let drawing = CIFilter.multiplyBlendMode()
-            drawing.inputImage = changes.last
-            drawing.backgroundImage = stable.outputImage
-            guard let mask = drawing.outputImage else { throw refusal }
-            return mask
+    private func drewWithCoreImage(after first: CGImage, _ second: CGImage, context: CIContext) throws(DomainError<ImagingReason>) -> Bool {
+        let stripHeight = min(height, 32)
+        let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: MemoryLayout<SIMD4<Float>>.stride)
+        let (stripPixels, pixelOverflow) = width.multipliedReportingOverflow(by: stripHeight)
+        guard !rowOverflow, !pixelOverflow else {
+            throw DomainError<ImagingReason>(subject: "Drawn \(width)x\(height)", reason: .invalidInput("image dimensions overflow fallback buffer"))
         }
-        let joined = CIFilter.maximumCompositing()
-        joined.inputImage = drawn.last
-        joined.backgroundImage = drawn.first
-        let peak = CIFilter.areaMaximum()
-        peak.inputImage = joined.outputImage
-        peak.extent = after.extent
-        guard let output = peak.outputImage else { throw refusal }
-        var pixel: SIMD4<UInt8> = .zero
-        unsafe context.render(output, toBitmap: &pixel, rowBytes: MemoryLayout<SIMD4<UInt8>>.size, bounds: output.extent, format: .RGBA8, colorSpace: nil)
-        return SIMD3(pixel.x, pixel.y, pixel.z) != .zero
+        let firstImage = CIImage(cgImage: first)
+        let secondImage = CIImage(cgImage: second)
+        let afterImage = CIImage(cgImage: self)
+        var firstBuffer: [SIMD4<Float>] = []
+        var secondBuffer = [SIMD4<Float>](repeating: .zero, count: stripPixels)
+        var afterBuffer = [SIMD4<Float>](repeating: .zero, count: stripPixels)
+        for stripStart in stride(from: 0, to: height, by: stripHeight) {
+            let rows = min(stripHeight, height - stripStart)
+            let stripBounds = CGRect(x: 0, y: stripStart, width: width, height: rows)
+            let count = width * rows
+            Self.renderRGBAf(secondImage, into: &secondBuffer, rowBytes: rowBytes, bounds: stripBounds, context: context)
+            Self.renderRGBAf(afterImage, into: &afterBuffer, rowBytes: rowBytes, bounds: stripBounds, context: context)
+            guard (0..<count).contains(where: { index in any(secondBuffer[index] .!= afterBuffer[index]) }) else { continue }
+            if firstBuffer.isEmpty {
+                firstBuffer = [SIMD4<Float>](repeating: .zero, count: stripPixels)
+            }
+            Self.renderRGBAf(firstImage, into: &firstBuffer, rowBytes: rowBytes, bounds: stripBounds, context: context)
+            if (0..<count).contains(where: { index in any(secondBuffer[index] .!= afterBuffer[index]) && all(firstBuffer[index] .== secondBuffer[index]) }) {
+                return true
+            }
+        }
+        return false
     }
 
-    private func contrastsWithCoreImage(in regions: [CGRect], context: CIContext) throws(ImagingError) -> [Float] {
-        let refusal = ImagingError(subject: "Contrast \(width)x\(height)", reason: .renderFailed(nil))
+    private static func renderRGBAf(
+        _ image: CIImage,
+        into buffer: inout [SIMD4<Float>],
+        rowBytes: Int,
+        bounds: CGRect,
+        context: CIContext,
+    ) {
+        buffer.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            unsafe context.render(image, toBitmap: base, rowBytes: rowBytes, bounds: bounds, format: .RGBAf, colorSpace: nil)
+        }
+    }
+
+    private func contrastsWithCoreImage(in regions: [CGRect], context: CIContext) throws(DomainError<ImagingReason>) -> [Float] {
+        let refusal = DomainError<ImagingReason>(subject: "Contrast \(width)x\(height)", reason: .renderFailed(nil))
         let imageBounds = CGRect(x: 0, y: 0, width: width, height: height)
         let weights = CIVector(x: CGFloat(rec709Matrix.R_Yp), y: CGFloat(rec709Matrix.G_Yp), z: CGFloat(rec709Matrix.B_Yp), w: 0)
         let luma = CIFilter.colorMatrix()
@@ -297,7 +286,7 @@ extension CGImage {
         luma.gVector = weights
         luma.bVector = weights
         let plane: CIImage? = luma.outputImage
-        return try regions.map { (region: CGRect) throws(ImagingError) -> Float in
+        return try regions.map { (region: CGRect) throws(DomainError<ImagingReason>) -> Float in
             let clamped = region.integral.intersection(imageBounds)
             guard !clamped.isNull, !clamped.isEmpty else { return 0 }
             let range = CIFilter.areaMinMaxRed()

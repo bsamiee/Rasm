@@ -166,13 +166,14 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
                     tone: value.isEnabled ? .accent : .neutral,
                     appearance: value.isEnabled ? .subtle : .outline,
                     isSelected: value.isEnabled,
-                ) {
-                    if let icon = descriptor.systemImage {
-                        Image(systemName: icon)
-                            .font(theme.typography.caption2)
-                            .accessibilityHidden(true)
-                    }
-                }
+                    leading: {
+                        if let icon = descriptor.systemImage {
+                            Image(systemName: icon)
+                                .font(theme.typography.caption2)
+                                .accessibilityHidden(true)
+                        }
+                    },
+                )
             }
             .buttonStyle(.plain)
             .focused($focusedCriterionID, equals: value.id)

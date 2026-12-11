@@ -4,7 +4,7 @@ import { createConformanceRule } from '@nx/conformance';
 import type boundaries from '@nx/conformance/enforce-project-boundaries';
 import { DependencyType } from '@nx/devkit';
 import { paths } from '@rasm/nx/workspace/paths';
-import { Array, Option, Record, Struct } from 'effect';
+import { Array, Function, Option, Record, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,6 +30,7 @@ const rule = createConformanceRule<{
             readonly dependsOn: readonly string[];
             readonly notDependsOn?: readonly string[];
             readonly scoped?: boolean;
+            readonly allowApps?: boolean;
         }
     >;
     readonly depConstraints?: readonly DepConstraint[];
@@ -39,9 +40,9 @@ const rule = createConformanceRule<{
     description: 'Enforces folder-based layer, sub-layer deny, scoped project, visibility, and workspace-wide circular dependency boundaries.',
     implementation: (context) => {
         const { nodes, dependencies } = context.projectGraph;
-        const rows = Record.mapEntries(context.ruleOptions.layers, ({ dependsOn, notDependsOn = [], scoped = false }, key) => {
+        const rows = Record.mapEntries(context.ruleOptions.layers, ({ dependsOn, notDependsOn = [], scoped = false, allowApps = false }, key) => {
             const folder = paths.normalizeRoot(key);
-            return [folder, { folder, dependsOn: dependsOn.map(paths.normalizeRoot), notDependsOn: notDependsOn.map(paths.normalizeRoot), scoped }];
+            return [folder, { folder, dependsOn: dependsOn.map(paths.normalizeRoot), notDependsOn: notDependsOn.map(paths.normalizeRoot), scoped, allowApps }];
         });
         const folders = new Set([...Record.keys(rows), ...Record.values(rows).flatMap(({ dependsOn, notDependsOn }) => [...dependsOn, ...notDependsOn])]);
         const folderList = [...folders];
@@ -51,21 +52,29 @@ const rule = createConformanceRule<{
             const root = paths.normalizeRoot(node.data.root);
             const chain = paths.ancestorsOrSelf(root);
             const layer = Array.findFirst(chain, (at) => folders.has(at));
-            const constraint = layer.pipe(
+            const entry = layer.pipe(
                 Option.flatMap((found) => Record.get(rows, found)),
-                Option.map(({ folder, dependsOn, notDependsOn, scoped }) => {
+                Option.map(({ folder, dependsOn, notDependsOn, scoped, allowApps }) => {
                     const sourceTag = scoped ? `scope:${Array.takeWhile(chain, (at) => at !== folder).findLast((at) => projectRoots.has(at)) ?? root}` : `layer:${folder}`;
                     const denied = Array.dedupe(notDependsOn.flatMap(expandLayer));
                     return {
-                        sourceTag,
-                        onlyDependOnProjectsWithTags: Array.dedupe([...dependsOn.flatMap(expandLayer), ...(scoped ? [sourceTag] : [])]),
-                        ...(denied.length > 0 && { notDependOnProjectsWithTags: denied }),
+                        allowApps,
+                        constraint: {
+                            sourceTag,
+                            onlyDependOnProjectsWithTags: Array.dedupe([...dependsOn.flatMap(expandLayer), ...(scoped ? [sourceTag] : [])]),
+                            ...(denied.length > 0 && { notDependOnProjectsWithTags: denied }),
+                        },
                     };
                 }),
             );
+            const constraint = Option.map(entry, Struct.get('constraint'));
             const preservedTags = (node.data.tags ?? []).filter((tag) => !EPHEMERAL_TAG.test(tag));
             const ephemeralTags = [...Option.toArray(layer).map((found) => `layer:${found}`), Option.match(constraint, { onNone: () => UNCONSTRAINED_TAG, onSome: Struct.get('sourceTag') })];
-            return { node: { ...node, data: { ...node.data, tags: Array.dedupe([...preservedTags, ...ephemeralTags]) } }, constraint };
+            return {
+                node: { ...node, data: { ...node.data, tags: Array.dedupe([...preservedTags, ...ephemeralTags]) } },
+                constraint,
+                allowApps: Option.match(entry, { onNone: Function.constTrue, onSome: Struct.get('allowApps') }),
+            };
         });
         const constraints = Record.getSomes(Record.map(classified, Struct.get('constraint')));
         const depConstraints: DepConstraint[] = Array.dedupe([...Record.values(constraints), { sourceTag: UNCONSTRAINED_TAG, onlyDependOnProjectsWithTags: ['*'] }, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])]);
@@ -74,7 +83,31 @@ const rule = createConformanceRule<{
             projectGraph: {
                 ...context.projectGraph,
                 nodes: Record.map(classified, Struct.get('node')),
-                dependencies: Record.map(dependencies, (edges, from) => (Record.has(constraints, from) ? edges : edges.map((edge) => (nodes[edge.target]?.type === 'app' ? { ...edge, type: DependencyType.implicit } : edge)))),
+                dependencies: Record.map(dependencies, (edges, from) =>
+                    Option.match(Record.get(classified, from), {
+                        onNone: () => edges,
+                        onSome: ({ constraint, allowApps }) =>
+                            allowApps
+                                ? edges.map((edge) =>
+                                      nodes[edge.target]?.type === 'app' &&
+                                      Option.match(constraint, {
+                                          onNone: Function.constTrue,
+                                          onSome: ({ onlyDependOnProjectsWithTags, notDependOnProjectsWithTags = [] }) =>
+                                              Option.exists(
+                                                  Record.get(classified, edge.target),
+                                                  ({
+                                                      node: {
+                                                          data: { tags },
+                                                      },
+                                                  }) => onlyDependOnProjectsWithTags.some((tag) => tags.includes(tag)) && !notDependOnProjectsWithTags.some((tag) => tags.includes(tag)),
+                                              ),
+                                      })
+                                          ? { ...edge, type: DependencyType.implicit }
+                                          : edge,
+                                  )
+                                : edges,
+                    }),
+                ),
             },
             ruleOptions: { depConstraints },
         }).then((result) => ({ ...result, severity: 'high' }));

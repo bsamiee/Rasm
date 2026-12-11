@@ -10,7 +10,7 @@ use rasm_drawing::{Dashes, Descriptor, Family, LineworkError, Pattern, Placement
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,7 +62,7 @@ fn hatch_expand_accumulates_spacing_errors_below_tolerance() -> Result<(), Failu
     let tight_b = Family::try_new(Descriptor { angle: FRAC_PI_4, origin: Point::ORIGIN, delta: Vec2::new(0.0, 0.2), dashes: None })?;
     let pattern = Pattern { families: nev![tight_a, ok_mid, tight_b], target: Target::Model };
     let Err(errors) = hatches::expand(&square, &pattern, Placement::default(), tolerance) else {
-        return Err(Failure::Missing("Spacing errors"));
+        return Err(Failure::Missing(Missing::SpacingErrors));
     };
     assert_eq!(errors.len().get(), 2);
     assert_matches!(errors[0], LineworkError::Spacing { family: 0, .. });

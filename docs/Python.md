@@ -155,26 +155,40 @@ ty, ruff, and stubs:
 
 ## [05]-[TESTING]
 
-pytest suites and Blender host suites:
-- Test projects are virtual uv members under `tests/` mirroring source paths, never built or published
-- Tests import packages through editable installs as consumers do, with shared pytest fixtures in `rasm.testing` and Blender host fixtures in `rasm.blender_host` under `tests/support/python/`
-- One root `[tool.pytest]` table configures every suite because pytest takes only the first config above its path arguments
-- `strict = true` enables every strictness option of the locked pytest version
-- `pytest-timeout` enforces timeouts, `pytest-socket` blocks network access while permitting Unix sockets, and `randomly` shuffles order
-- `cache_dir = ".cache/pytest"` holds cache for manual runs, and each uv workspace declares pytest plugins in its `test` group
-- `--import-mode=importlib` derives module names from package chains or rootdir-relative paths, avoiding collisions across members
-- Test modules cannot import each other, so shared helpers sit in importable packages
+pytest suites, support plugins, and Blender host suites:
+- Test projects are virtual uv members under `tests/` matching source paths, never built or published
+- Support packages under `tests/support/python/` join PEP 420 namespace `rasm` (`import-namespaces = ["rasm"]`, `module-root = ""`)
+- One root `[tool.pytest]` table configures every suite, as pytest reads only the first config above its path arguments
+- Root `addopts` sets `--disable-plugin-autoload` and `-p` for `rasm_testing`, `hypothesispytest`, `pytester`, `randomly`, `pytest_socket`, `timeout`
+- `strict = true` enables every strictness option; `markers` declares `blender_ui`, `blender_subprocess`, `limit_memory`, and `limit_leaks`
+- `cache_dir = "$CACHE_DIR/pytest"` holds cache for manual runs, and each uv workspace declares pytest plugins in its `test` group
+- `--import-mode=importlib` derives module names from package chains or rootdir-relative paths, preventing collisions across members
+- Test modules cannot import each other, so shared fixtures sit in `tests/support/python/` packages in place of ancestor `conftest.py` files
+
+PEP 420 support packages and `pytest11` plugin waterfall:
+
+| [INDEX] | [PACKAGE]                           | [PYTHON]   | [PYTEST11_PLUGINS]                                                          |
+| :-----: | :---------------------------------- | :--------- | :-------------------------------------------------------------------------- |
+|  [01]   | `tests/support/python/testing`      | `>=3.13`   | `rasm_testing`, `rasm_hosting`, `rasm_telemetry`, `rasm_ocio`, `rasm_bench` |
+|  [02]   | `tests/support/python/blender-host` | `==3.13.*` | `rasm_blender_host` (`rasm-blender-pytest`, `rasm.blender_host.bench`)      |
+
+- `rasm.testing.plugin` registers Hypothesis profiles (`default`, `ci`, `thorough`) and loads optional plugins when their extras exist in the venv
+- `rasm-testing` keeps base dependencies free of heavy libraries and isolates extras `arrays`, `fonts`, `hosting`, `ocio`, and `telemetry`
+- `rasm-blender-host` passes `-p rasm_blender_host` and `-c <root pyproject.toml>` so temporary Blender folders inherit root pytest settings
+- No ancestor `conftest.py` crosses the Python 3.15 and Blender 3.13 boundary; only leaf suites with local fixtures keep `conftest.py`
 
 Commands for Python and Blender test suites:
 - `nx test rasm-imaging-tests` runs standalone Python pytest suites in locked uv environments, failing when collection finds zero cases
-- `nx run rasm-extension-tests:test-host` and `nx run rasm-darkroom-tests:test-host` install archives in isolated Blender processes for `case_*.py`
-- `nx run rasm-extension-tests:test-host -c ui` runs `ui_*.py` in a visible Blender window and verifies JUnit reports inside `.artifacts/blender/`
+- `nx run rasm-extension-tests:test-host` and `nx run rasm-darkroom-tests:test-host` run `test_*.py` in isolated Blender processes
+- `nx run rasm-extension-tests:test-host -c ui` runs `blender_ui` cases in a visible Blender window and checks JUnit reports in `.artifacts/blender/`
 - `nx bench rasm-darkroom-bench` measures `bench_*.py` cases inside Blender
 - Standalone imaging scripts run through `uv run --locked --only-group imaging python <script>` from repository root
 
 ## [06]-[BENCHMARKS]
 
-`nx bench rasm-imaging-bench` runs `bench_*.py` files in the locked `bench` group and writes JSON reports under `.artifacts/pytest-benchmark/rasm-imaging-bench/` recording commit, working tree state, CPU, Python version, and timing statistics.
+Python benchmark suites sit under `tests/benchmarks/python/{libraries,imaging,blender/{extension,darkroom}}/` without `fixtures/` adapters:
+- `@rasm/nx-python` passes `-p rasm_bench` (and `-p memray` off Windows) and pins `PYTHONHASHSEED=0` and single-thread BLAS, OpenMP, and OIIO env vars
+- `nx bench rasm-libraries-bench` and `nx bench rasm-imaging-bench` run `bench_*.py` and write JSON to `.artifacts/pytest-benchmark/<project>/`
 
 Forward pytest-benchmark flags after `--` to name runs or save samples:
 

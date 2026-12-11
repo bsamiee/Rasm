@@ -5,8 +5,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public typealias WindowSpaceBinder = @MainActor @Sendable (NSWindow) -> Void
-
 public enum PanelDismissReason: Hashable, Sendable {
     case programmatic
     case resignedKey
@@ -310,7 +308,7 @@ public final class SurfacePanel<Content: View> {
 
     private let contentBox: SurfacePanelContentBox<Content>
     private let makePanel: @MainActor () -> SurfacePanelWindow
-    private let spaceBinder: WindowSpaceBinder
+    private let spaceBinder: @MainActor @Sendable (NSWindow) -> Void
     private let presenter: SurfacePanelPresenter
     private let transitionAnimator = SurfaceTransitionAnimator()
     private let transitionConfiguration: SurfaceTransitionConfiguration
@@ -330,7 +328,7 @@ public final class SurfacePanel<Content: View> {
         sleepGate: SurfaceSleepGate? = nil,
         notchBehavior: NotchBehavior? = nil,
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
-        spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
         presenter: SurfacePanelPresenter = .live,
         @ContentBuilder content: () -> Content,
     ) {

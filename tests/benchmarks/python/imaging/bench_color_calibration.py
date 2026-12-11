@@ -2,7 +2,6 @@
 
 import colour
 import numpy as np
-import numpy.typing as npt
 import PyOpenColorIO
 import pytest
 
@@ -11,17 +10,15 @@ from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm_imaging import Calibration, ChartPlacement, Homography, PublishedChart, Quad, REC709_SCENE
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_CHART_QUAD = Quad(corners=((0.16, 0.86), (0.84, 0.81), (0.90, 0.17), (0.11, 0.23)))
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def _warped_colorchecker(config: PyOpenColorIO.Config, height: int, width: int, /) -> tuple[npt.NDArray[np.float32], Quad, npt.NDArray[np.float32]]:
-    """Renders a deterministic perspective-warped 24-patch ColorChecker Classic RGBA plate and returns `(plate, quad, truth)`."""
-    truth = np.asarray(settled(PublishedChart.COLORCHECKER_CLASSIC.values(config, REC709_SCENE)), dtype=np.float32)
-    (homography,) = settled(Homography.of(_CHART_QUAD)).to_list()
+@pytest.mark.parametrize("height,width", [pytest.param(240, 320, id="easy-320x240"), pytest.param(1080, 1920, id="hard-1920x1080")])
+def test_bench_chart_placement_means(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, height: int, width: int) -> None:
+    """Measures perspective-warped 24-patch chart extraction across SD and HD plates."""
+    quad = Quad(corners=((0.16, 0.86), (0.84, 0.81), (0.90, 0.17), (0.11, 0.23)))
+    truth = np.asarray(settled(PublishedChart.COLORCHECKER_CLASSIC.values(ocio_config, REC709_SCENE)), dtype=np.float32)
+    (homography,) = settled(Homography.of(quad)).to_list()
     s = (np.arange(width, dtype=np.float64) + 0.5) / width
     t = 1.0 - (np.arange(height, dtype=np.float64) + 0.5) / height
     grid_s, grid_t = np.meshgrid(s, t)
@@ -32,16 +29,6 @@ def _warped_colorchecker(config: PyOpenColorIO.Config, height: int, width: int, 
     plane = np.zeros((height, width, 4), dtype=np.float32)
     plane[inside, :3] = truth[row[inside] * 6 + col[inside]]
     plane[inside, 3] = 1.0
-    return plane, _CHART_QUAD, truth
-
-
-# --- [BENCHMARKS] -----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("height,width", [pytest.param(240, 320, id="easy-320x240"), pytest.param(1080, 1920, id="hard-1920x1080")])
-def test_bench_chart_placement_means(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, height: int, width: int) -> None:
-    """Measures perspective-warped 24-patch chart extraction across SD and HD plates."""
-    plane, quad, truth = _warped_colorchecker(ocio_config, height, width)
     placement = ChartPlacement(chart=PublishedChart.COLORCHECKER_CLASSIC, quad=quad, footprint=0.5)
 
     _, measured = benchmark(lambda: settled(placement.means(plane)).to_list()[0])

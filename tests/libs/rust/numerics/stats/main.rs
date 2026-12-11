@@ -2,6 +2,21 @@ use nonempty_collections::NEVec;
 use rasm_stats::{BoundsError, LevelsError, OpenUnitIntervalError, StatsError, WindowError};
 use typed_floats::InvalidNumber;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    Sample,
+    NonemptySpace,
+    DimensionDiagnostic,
+    Quantile,
+    Sensitivity,
+    Dimension,
+    Output,
+    Active,
+    Inactive,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -24,8 +39,8 @@ enum Failure {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Sketch(#[from] datasketches::error::Error),
-    #[error("missing {0}")]
-    Missing(&'static str),
+    #[error("missing {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<StatsError>> for Failure {

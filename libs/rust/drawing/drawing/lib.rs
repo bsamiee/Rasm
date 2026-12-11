@@ -256,7 +256,7 @@ impl Shape for Region {
                 ];
                 let direction = |p0: Point, p1: Point| {
                     let span = Rect::from_points(p0, p1);
-                    sides.iter().zip([p1.x > p0.x, p1.y > p0.y, p1.x < p0.x, p1.y < p0.y]).find_map(|(side, forward)| side.contains_rect(span).then_some(forward))
+                    iter::zip(&sides, [p1.x > p0.x, p1.y > p0.y, p1.x < p0.x, p1.y < p0.y]).find_map(|(side, forward)| side.contains_rect(span).then_some(forward))
                 };
                 let (_, corners) = path.segments().try_fold((None, 0_usize), |(winding, corners), segment| match segment {
                     PathSeg::Line(kurbo::Line { p0, p1 }) if p0 == p1 => Some((winding, corners)),

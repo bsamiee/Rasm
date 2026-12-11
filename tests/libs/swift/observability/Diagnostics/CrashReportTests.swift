@@ -1,6 +1,7 @@
 internal import CasePathsCore
 internal import Clocks
 internal import CustomDump
+internal import Errors
 internal import Foundation
 internal import Processes
 internal import Testing
@@ -68,8 +69,8 @@ final class CrashReportTests {
     func firstTimesOutDeterministicallyOnImmediateClock() async throws {
         let current = try ProcessInstance.current()
         let clock = ImmediateClock()
-        let error = await #expect(throws: DiagnosticError.self) {
-            try await CrashReport.first(writtenBy: current, since: .now, within: .seconds(5), in: folder, clock: clock)
+        let error = await #expect(throws: DomainError<DiagnosticReason>.self) {
+            try await CrashReport.first(writtenBy: current, since: Date(timeIntervalSinceReferenceDate: 0), within: .seconds(5), in: folder, clock: clock)
         }
         expectNoDifference(error?.reason, .timedOut(.seconds(5)))
     }

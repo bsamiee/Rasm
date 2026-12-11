@@ -1,4 +1,4 @@
-import AsyncAlgorithms
+internal import AsyncAlgorithms
 package import Dispatch
 
 // --- [MODELS] --------------------------------------------------------------------------

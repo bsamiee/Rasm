@@ -283,7 +283,7 @@ def _index(roots: tuple[Path, ...], /) -> _Index:
             case ast.Assign(targets=[ast.Name(id="__all__")], value=ast.List(elts=items) | ast.Tuple(elts=items)):
                 exports[module] = tuple(item.value for item in items if isinstance(item, ast.Constant) and isinstance(item.value, str))
             case ast.Import(names=names):
-                bound[module].update((alias.asname, alias.name) if alias.asname is not None else (alias.name.partition(".")[0],) * 2 for alias in names)
+                bound[module].update((alias.asname, alias.name) if alias.asname is not None else (root, root) for alias in names for root in (alias.name.partition(".")[0],))
             case ast.ImportFrom(names=names):
                 source, _ = correct_relative_import(module, statement.level, statement.module or "", is_init_file(paths[module]))
                 bound[module].update((alias.asname or alias.name, f"{source}.{alias.name}") for alias in names)

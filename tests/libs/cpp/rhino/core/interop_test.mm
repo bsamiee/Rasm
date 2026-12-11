@@ -47,7 +47,7 @@ using rasm::rhino::simple_array_of;
 using rasm::rhino::sphere_of;
 using rasm::rhino::utf16_of;
 using rasm::rhino::valid;
-using rasm::test::ExpectedRefusal;
+using rasm::test::expected_refusal;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -56,21 +56,26 @@ constexpr double tolerance = 1e-12;
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 constexpr double infinity = std::numeric_limits<double>::infinity();
 constexpr rasm_rhino_plane displaced{
-    .origin{3.0, -4.0, 5.0},
-    .xaxis{0.0, 1.0, 0.0},
-    .yaxis{0.0, 0.0, 1.0},
-    .zaxis{1.0, 0.0, 0.0},
-    .equation{0.0, 0.0, 1.0, 100.0},
+    .origin = {.x = 3.0, .y = -4.0, .z = 5.0},
+    .xaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
+    .yaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
+    .zaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
+    .equation = {0.0, 0.0, 1.0, 100.0},
 };
-constexpr std::array points{rasm_rhino_point{2.0, -3.0, 5.0}, rasm_rhino_point{7.0, 1.0, -2.0}, rasm_rhino_point{-1.0, 6.0, 3.0}};
+constexpr std::array points{
+    rasm_rhino_point{.x = 2.0, .y = -3.0, .z = 5.0},
+    rasm_rhino_point{.x = 7.0, .y = 1.0, .z = -2.0},
+    rasm_rhino_point{.x = -1.0, .y = 6.0, .z = 3.0},
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("ARGB preserves RGB channels and maps opacity to OpenNURBS transparency", "[unit][rhino]") {
-    const auto [argb, r, g, b, transparency] = GENERATE(table<std::uint32_t, int, int, int, int>({{0xFF12AB34U, 18, 171, 52, 0}, {0x008194F2U, 129, 148, 242, 255}, {0x8042A713U, 66, 167, 19, 127}}));
+    const auto [argb, red, green, blue, transparency] =
+        GENERATE(table<std::uint32_t, int, int, int, int>({{0xFF12AB34U, 18, 171, 52, 0}, {0x008194F2U, 129, 148, 242, 255}, {0x8042A713U, 66, 167, 19, 127}}));
     CAPTURE(argb);
     const auto color = color_of({.argb = argb});
-    CHECK(std::array{color.Red(), color.Green(), color.Blue(), color.Alpha()} == std::array{r, g, b, transparency});
+    CHECK(std::array{color.Red(), color.Green(), color.Blue(), color.Alpha()} == std::array{red, green, blue, transparency});
 }
 
 TEST_CASE("wide text becomes ordered UTF-16 code units without a trailing terminator", "[unit][rhino]") {
@@ -119,8 +124,8 @@ TEST_CASE("positive and nonpositive numbers inside sentinel bounds decode withou
 TEST_CASE("invalid numbers including both finite sentinel bounds are refused before positivity", "[unit][rhino]") {
     const double input = GENERATE(nan, -infinity, infinity, ON_UNSET_VALUE, ON_UNSET_POSITIVE_VALUE, -std::numeric_limits<double>::max(), std::numeric_limits<double>::max());
     CAPTURE(input);
-    CHECK_THAT(valid(input), ExpectedRefusal(Refusal::invalid));
-    CHECK_THAT(positive(input), ExpectedRefusal(Refusal::invalid));
+    CHECK_THAT(valid(input), expected_refusal(Refusal::invalid));
+    CHECK_THAT(positive(input), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("a point refuses an invalid component on any coordinate axis", "[unit][rhino]") {
@@ -129,7 +134,7 @@ TEST_CASE("a point refuses an invalid component on any coordinate axis", "[unit]
     auto point = points.front();
     point.*axis = invalid;
     CAPTURE(point.x, point.y, point.z);
-    CHECK_THAT(point_of(point), ExpectedRefusal(Refusal::invalid));
+    CHECK_THAT(point_of(point), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("point batches preserve count and order for empty, singleton and longer ranges", "[unit][rhino]") {
@@ -146,8 +151,8 @@ TEST_CASE("a point batch refuses an invalid point at the start, middle or end", 
     const auto at = GENERATE(Catch::Generators::from_range(std::views::iota(0UZ, points.size())));
     CAPTURE(at);
     auto malformed = points;
-    malformed.at(at).z = ON_UNSET_VALUE;
-    CHECK_THAT(points_of(malformed), ExpectedRefusal(Refusal::invalid));
+    malformed[at].z = ON_UNSET_VALUE;
+    CHECK_THAT(points_of(malformed), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("a displaced orthonormal plane reconstructs its equation and local coordinate frame", "[unit][rhino]") {
@@ -159,24 +164,24 @@ TEST_CASE("a displaced orthonormal plane reconstructs its equation and local coo
 }
 
 TEST_CASE("a plane refuses zero, collinear, skew and nonunit axes", "[unit][rhino]") {
-    const auto [y, z] = GENERATE(table<double, double>({{0.0, 0.0}, {1.0, 0.0}, {0.6, 0.8}, {0.0, 2.0}}));
-    CAPTURE(y, z);
+    const auto [yaxis_y, yaxis_z] = GENERATE(table<double, double>({{0.0, 0.0}, {1.0, 0.0}, {0.6, 0.8}, {0.0, 2.0}}));
+    CAPTURE(yaxis_y, yaxis_z);
     auto malformed = displaced;
-    malformed.yaxis = {0.0, y, z};
-    CHECK_THAT(plane_of(malformed), ExpectedRefusal(Refusal::invalid));
+    malformed.yaxis = {.x = 0.0, .y = yaxis_y, .z = yaxis_z};
+    CHECK_THAT(plane_of(malformed), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("a plane refuses inverted handedness and invalid origins", "[unit][rhino]") {
     auto malformed = displaced;
-    malformed.zaxis = {-1.0, 0.0, 0.0};
-    CHECK_THAT(plane_of(malformed), ExpectedRefusal(Refusal::invalid));
+    malformed.zaxis = {.x = -1.0, .y = 0.0, .z = 0.0};
+    CHECK_THAT(plane_of(malformed), expected_refusal(Refusal::invalid));
     malformed = displaced;
     malformed.origin.x = nan;
-    CHECK_THAT(plane_of(malformed), ExpectedRefusal(Refusal::invalid));
+    CHECK_THAT(plane_of(malformed), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("a line preserves directed endpoints and interpolates the expected landmark", "[unit][rhino]") {
-    const auto line = line_of({.from{1.0, -2.0, 3.0}, .to{5.0, 4.0, -1.0}});
+    const auto line = line_of({.from = {.x = 1.0, .y = -2.0, .z = 3.0}, .to = {.x = 5.0, .y = 4.0, .z = -1.0}});
     REQUIRE(line.has_value());
     CHECK_THAT(line->PointAt(0.0).DistanceTo(ON_3dPoint{1.0, -2.0, 3.0}), WithinAbs(0.0, tolerance));
     CHECK_THAT(line->PointAt(0.25).DistanceTo(ON_3dPoint{2.0, -0.5, 2.0}), WithinAbs(0.0, tolerance));
@@ -185,9 +190,9 @@ TEST_CASE("a line preserves directed endpoints and interpolates the expected lan
 }
 
 TEST_CASE("a line refuses coincident and invalid endpoints", "[unit][rhino]") {
-    const auto [x, y, z] = GENERATE(table<double, double, double>({{2.0, -3.0, 5.0}, {nan, 2.0, 3.0}, {1.0, infinity, 3.0}, {1.0, 2.0, ON_UNSET_VALUE}}));
-    CAPTURE(x, y, z);
-    CHECK_THAT(line_of({.from = points.front(), .to{x, y, z}}), ExpectedRefusal(Refusal::invalid));
+    const auto [px, py, pz] = GENERATE(table<double, double, double>({{2.0, -3.0, 5.0}, {nan, 2.0, 3.0}, {1.0, infinity, 3.0}, {1.0, 2.0, ON_UNSET_VALUE}}));
+    CAPTURE(px, py, pz);
+    CHECK_THAT(line_of({.from = points.front(), .to = {.x = px, .y = py, .z = pz}}), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("a circle follows its local axes and prescribed radius", "[unit][rhino]") {
@@ -199,13 +204,13 @@ TEST_CASE("a circle follows its local axes and prescribed radius", "[unit][rhino
 }
 
 TEST_CASE("an arc follows its nonzero start angle and sweep", "[unit][rhino]") {
-    const auto arc = arc_of({.plane = displaced, .radius = 2.5, .angle{pi / 2.0, pi}});
+    const auto arc = arc_of({.plane = displaced, .radius = 2.5, .angle = {.t0 = pi / 2.0, .t1 = pi}});
     REQUIRE(arc.has_value());
     CHECK_THAT(arc->StartPoint().DistanceTo(ON_3dPoint{3.0, -4.0, 7.5}), WithinAbs(0.0, tolerance));
     CHECK_THAT(arc->EndPoint().DistanceTo(ON_3dPoint{3.0, -6.5, 5.0}), WithinAbs(0.0, tolerance));
     CHECK_THAT(arc->Length(), WithinAbs(1.25 * pi, tolerance));
 
-    const auto full = arc_of({.plane = displaced, .radius = 2.5, .angle{0.0, 2.0 * pi}});
+    const auto full = arc_of({.plane = displaced, .radius = 2.5, .angle = {.t0 = 0.0, .t1 = 2.0 * pi}});
     REQUIRE(full.has_value());
     CHECK_THAT(full->Length(), WithinAbs(5.0 * pi, tolerance));
 }
@@ -213,7 +218,7 @@ TEST_CASE("an arc follows its nonzero start angle and sweep", "[unit][rhino]") {
 TEST_CASE("an arc refuses invalid angular intervals", "[unit][rhino]") {
     const auto [start, end] = GENERATE(table<double, double>({{0.0, 0.0}, {pi, 0.0}, {0.0, 3.0 * pi}, {nan, pi}, {0.0, infinity}}));
     CAPTURE(start, end);
-    CHECK_THAT(arc_of({.plane = displaced, .radius = 2.5, .angle{start, end}}), ExpectedRefusal(Refusal::invalid));
+    CHECK_THAT(arc_of({.plane = displaced, .radius = 2.5, .angle = {.t0 = start, .t1 = end}}), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("a sphere follows its displaced equatorial frame and radius", "[unit][rhino]") {
@@ -245,38 +250,38 @@ TEST_CASE("equal cylinder heights describe an infinite cylinder", "[unit][rhino]
 TEST_CASE("radial shapes refuse invalid radii", "[unit][rhino]") {
     const double radius = GENERATE(0.0, -2.5, nan, infinity, ON_UNSET_POSITIVE_VALUE);
     CAPTURE(radius);
-    CHECK_THAT(circle_of({.plane = displaced, .radius = radius}), ExpectedRefusal(Refusal::invalid));
-    CHECK_THAT(arc_of({.plane = displaced, .radius = radius, .angle{0.0, pi}}), ExpectedRefusal(Refusal::invalid));
-    CHECK_THAT(sphere_of({.plane = displaced, .radius = radius}), ExpectedRefusal(Refusal::invalid));
-    CHECK_THAT(cylinder_of({.circle{.plane = displaced, .radius = radius}, .height1 = 0.0, .height2 = 7.0}), ExpectedRefusal(Refusal::invalid));
+    CHECK_THAT(circle_of({.plane = displaced, .radius = radius}), expected_refusal(Refusal::invalid));
+    CHECK_THAT(arc_of({.plane = displaced, .radius = radius, .angle = {.t0 = 0.0, .t1 = pi}}), expected_refusal(Refusal::invalid));
+    CHECK_THAT(sphere_of({.plane = displaced, .radius = radius}), expected_refusal(Refusal::invalid));
+    CHECK_THAT(cylinder_of({.circle{.plane = displaced, .radius = radius}, .height1 = 0.0, .height2 = 7.0}), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("radial shapes refuse invalid frames rather than silently using a world plane", "[unit][rhino]") {
     auto malformed = displaced;
-    malformed.xaxis = {0.0, 0.0, 0.0};
-    CHECK_THAT(circle_of({.plane = malformed, .radius = 2.5}), ExpectedRefusal(Refusal::invalid));
-    CHECK_THAT(arc_of({.plane = malformed, .radius = 2.5, .angle{0.0, pi}}), ExpectedRefusal(Refusal::invalid));
-    CHECK_THAT(sphere_of({.plane = malformed, .radius = 2.5}), ExpectedRefusal(Refusal::invalid));
-    CHECK_THAT(cylinder_of({.circle{.plane = malformed, .radius = 2.5}, .height1 = 0.0, .height2 = 7.0}), ExpectedRefusal(Refusal::invalid));
+    malformed.xaxis = {.x = 0.0, .y = 0.0, .z = 0.0};
+    CHECK_THAT(circle_of({.plane = malformed, .radius = 2.5}), expected_refusal(Refusal::invalid));
+    CHECK_THAT(arc_of({.plane = malformed, .radius = 2.5, .angle = {.t0 = 0.0, .t1 = pi}}), expected_refusal(Refusal::invalid));
+    CHECK_THAT(sphere_of({.plane = malformed, .radius = 2.5}), expected_refusal(Refusal::invalid));
+    CHECK_THAT(cylinder_of({.circle{.plane = malformed, .radius = 2.5}, .height1 = 0.0, .height2 = 7.0}), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("a finite cylinder refuses invalid or reversed heights", "[unit][rhino]") {
     const auto [first, second] = GENERATE(table<double, double>({{7.0, -2.0}, {nan, 7.0}, {-2.0, infinity}, {-2.0, ON_UNSET_POSITIVE_VALUE}}));
     CAPTURE(first, second);
-    CHECK_THAT(cylinder_of({.circle{.plane = displaced, .radius = 2.5}, .height1 = first, .height2 = second}), ExpectedRefusal(Refusal::invalid));
+    CHECK_THAT(cylinder_of({.circle{.plane = displaced, .radius = 2.5}, .height1 = first, .height2 = second}), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("geometry borrowing accepts its dynamic subtype and distinguishes absent and mismatched geometry", "[unit][rhino]") {
     const ON_LineCurve line{ON_3dPoint{1.0, -2.0, 3.0}, ON_3dPoint{5.0, 4.0, -1.0}};
-    const ON_Geometry* geometry = &line;
+    const ON_Geometry* const geometry = &line;
     const auto cast_line = geometry_of<ON_LineCurve>(geometry);
     REQUIRE(cast_line.has_value());
     CHECK(&cast_line->get() == &line);
     const auto curve = geometry_of<ON_Curve>(geometry);
     REQUIRE(curve.has_value());
     CHECK(&curve->get() == &line);
-    CHECK_THAT(geometry_of<ON_Mesh>(geometry), ExpectedRefusal(Refusal::mismatched));
-    CHECK_THAT(geometry_of<ON_Curve>(nullptr), ExpectedRefusal(Refusal::invalid));
+    CHECK_THAT(geometry_of<ON_Mesh>(geometry), expected_refusal(Refusal::mismatched));
+    CHECK_THAT(geometry_of<ON_Curve>(nullptr), expected_refusal(Refusal::invalid));
 }
 
 TEST_CASE("SDK simple arrays preserve the extent, projected values and ordering", "[unit][rhino]") {
@@ -299,7 +304,7 @@ TEST_CASE("SDK simple arrays preserve the extent, projected values and ordering"
 TEST_CASE("SDK simple arrays refuse an extent outside their signed integer count range", "[unit][rhino]") {
     constexpr auto too_many = static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1UZ;
     const auto values = std::views::iota(0UZ, too_many);
-    CHECK_THAT(simple_array_of(values, [](std::size_t value) { return static_cast<std::uint8_t>(value); }), ExpectedRefusal(Refusal::out_of_memory));
+    CHECK_THAT(simple_array_of(values, [](std::size_t value) { return static_cast<std::uint8_t>(value); }), expected_refusal(Refusal::out_of_memory));
 }
 
 }

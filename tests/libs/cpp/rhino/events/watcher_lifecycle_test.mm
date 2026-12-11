@@ -3,7 +3,6 @@
 #endif
 
 #include <CoreFoundation/CFRunLoop.h>
-#include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -29,21 +28,27 @@
 
 namespace {
 
-using namespace rasm::rhino;
-using namespace rasm::rhino::events;
-using rasm::test::ExpectedRefusal;
+using rasm::rhino::Refusal;
+using rasm::rhino::events::classic_factory;
+using rasm::rhino::events::Event;
+using rasm::rhino::events::notification_factory;
+using rasm::rhino::events::rdk_factory;
+using rasm::rhino::events::State;
+using rasm::rhino::events::Watch;
+using rasm::rhino::events::Watcher;
+using rasm::test::expected_refusal;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr Watch subscription{
-    .product = ON_UUID{0x18327BA4U, 0x765U, 0x891U, {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U}},
+    .product = ON_UUID{.Data1 = 0x18327BA4U, .Data2 = 0x765U, .Data3 = 0x891U, .Data4 = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U}},
     .kind = rasm_rhino_event_kind_delete_layer_check,
     .headless_documents = true,
     .headless_application = false,
 };
 
-constexpr auto invalid_kind = static_cast<rasm_rhino_event_kind>(std::numeric_limits<std::uint32_t>::max());
-constexpr auto invalid_headless = static_cast<rasm_rhino_headless_flags>(std::uint32_t{1} << 31U);
+constexpr auto invalid_kind = std::bit_cast<rasm_rhino_event_kind>(std::numeric_limits<std::uint32_t>::max());
+constexpr auto invalid_headless = std::bit_cast<rasm_rhino_headless_flags>(std::uint32_t{1} << 31U);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -79,7 +84,7 @@ struct Observed_events {
     }
 };
 
-enum class Callback_step {
+enum class Callback_step : std::uint8_t {
     entered,
     returning,
     released,
@@ -113,7 +118,7 @@ auto drain_notifications() -> void {
         *settled = true;
         CFRunLoopStop(CFRunLoopGetMain());
     });
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, false);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U});
     REQUIRE(*settled);
 }
 
@@ -124,13 +129,15 @@ TEST_CASE("Every declared event maps to exactly its SDK watcher family and unkno
         const auto kind = GENERATE(Catch::Generators::from_range(magic_enum::enum_values<rasm_rhino_event_kind>()));
         CAPTURE(magic_enum::enum_name(kind));
         const std::array actual{classic_factory(kind).has_value(), notification_factory(kind).has_value(), rdk_factory(kind).has_value()};
-        const std::array expected{kind < rasm_rhino_event_kind_change_object_select_state,
-                                  kind >= rasm_rhino_event_kind_change_object_select_state && kind < rasm_rhino_event_kind_lazy_timer,
-                                  kind >= rasm_rhino_event_kind_lazy_timer};
+        const std::array expected{
+            kind < rasm_rhino_event_kind_change_object_select_state,
+            kind >= rasm_rhino_event_kind_change_object_select_state && kind < rasm_rhino_event_kind_lazy_timer,
+            kind >= rasm_rhino_event_kind_lazy_timer,
+        };
         CHECK(actual == expected);
     }
     SECTION("unknown event kinds") {
-        const auto kind = GENERATE(invalid_kind, static_cast<rasm_rhino_event_kind>(std::to_underlying(rasm_rhino_event_kind_render_window_post_effect_on_off) + 1U));
+        const auto kind = GENERATE(invalid_kind, std::bit_cast<rasm_rhino_event_kind>(std::to_underlying(rasm_rhino_event_kind_render_window_post_effect_on_off) + 1U));
         CAPTURE(std::to_underlying(kind));
         CHECK_FALSE(classic_factory(kind).has_value());
         CHECK_FALSE(notification_factory(kind).has_value());
@@ -148,7 +155,7 @@ TEST_CASE("Invalid event kinds or headless bits do not acquire callback ownershi
     Observed_events observed;
     {
         State state{subscription.product, 73U};
-        CHECK_THAT(state.watch(kind, headless, ON_nil_uuid, observed.callbacks()), ExpectedRefusal(Refusal::invalid));
+        CHECK_THAT(state.watch(kind, headless, ON_nil_uuid, observed.callbacks()), expected_refusal(Refusal::invalid));
     }
     CHECK(observed.releases == 0U);
 }
@@ -160,7 +167,7 @@ TEST_CASE("A failed enable never publishes or releases a callback and permits a 
     Observed_events accepted;
     auto watcher = std::make_shared<Stub_watcher>(subscription);
     watcher->permission = std::unexpected{refusal};
-    CHECK_THAT(watcher->attach(refused.callbacks(), ON_nil_uuid), ExpectedRefusal(refusal));
+    CHECK_THAT(watcher->attach(refused.callbacks(), ON_nil_uuid), expected_refusal(refusal));
     CHECK(watcher->idle_for(subscription));
     watcher->deliver(subscription.kind, {.value = 29U});
     watcher->permission = {};
@@ -238,7 +245,7 @@ TEST_CASE("A reentrant detach releases the callback after ask returns from it an
     const auto watcher = std::make_shared<Stub_watcher>(subscription);
     observed.watcher = watcher.get();
     REQUIRE(watcher->attach(observed.callbacks(), ON_nil_uuid));
-    CHECK_THAT(watcher->ask(subscription.kind, {}, {.value = 53U}), ExpectedRefusal(Refusal::missing));
+    CHECK_THAT(watcher->ask(subscription.kind, {}, {.value = 53U}), expected_refusal(Refusal::missing));
     CHECK(observed.steps == std::vector{Callback_step::entered, Callback_step::returning, Callback_step::released});
     CHECK(watcher->idle_for(subscription));
 }
@@ -252,7 +259,7 @@ TEST_CASE("An attached watcher answers only on the main thread", "[unit][concurr
     std::expected<void, Refusal> off_main;
     std::jthread worker{[&] { off_main = watcher->ask(subscription.kind, {}, {.value = 13U}); }};
     worker.join();
-    CHECK_THAT(off_main, ExpectedRefusal(Refusal::missing));
+    CHECK_THAT(off_main, expected_refusal(Refusal::missing));
     CHECK(observed.values == std::vector{79U});
     watcher->detach();
 }
@@ -272,9 +279,9 @@ TEST_CASE("A State releases subscriptions once, reuses idle watchers, and reject
         REQUIRE(one.has_value());
         REQUIRE(two.has_value());
         REQUIRE(state.release(*handle));
-        CHECK_THAT(state.release(*handle), ExpectedRefusal(Refusal::missing));
+        CHECK_THAT(state.release(*handle), expected_refusal(Refusal::missing));
         CHECK(released.releases == 1U);
-        CHECK_THAT(state.watch(rasm_rhino_event_kind_update_object_mesh, rasm_rhino_headless_flags_documents, subscription.product, rejected.callbacks()), ExpectedRefusal(Refusal::invalid));
+        CHECK_THAT(state.watch(rasm_rhino_event_kind_update_object_mesh, rasm_rhino_headless_flags_documents, subscription.product, rejected.callbacks()), expected_refusal(Refusal::invalid));
         CHECK(rejected.releases == 0U);
         const auto reattached = state.watch(rasm_rhino_event_kind_update_object_mesh, rasm_rhino_headless_flags_documents, ON_nil_uuid, reused.callbacks());
         REQUIRE(reattached.has_value());
@@ -290,8 +297,8 @@ TEST_CASE("A State releases subscriptions once, reuses idle watchers, and reject
 }
 
 TEST_CASE("Event encoding preserves each borrowed span, scalar and mutable layer slice", "[unit]") {
-    constexpr rasm_rhino_uuid first{0x4A51U, 0x33U, 0x75U, {1U, 9U, 7U, 2U, 8U, 4U, 3U, 5U}};
-    constexpr rasm_rhino_uuid second{0x19U, 0x58U, 0x26U, {9U, 1U, 4U, 3U, 8U, 5U, 6U, 2U}};
+    constexpr rasm_rhino_uuid first{.data1 = 0x4A51U, .data2 = 0x33U, .data3 = 0x75U, .data4 = {1U, 9U, 7U, 2U, 8U, 4U, 3U, 5U}};
+    constexpr rasm_rhino_uuid second{.data1 = 0x19U, .data2 = 0x58U, .data3 = 0x26U, .data4 = {9U, 1U, 4U, 3U, 8U, 5U, 6U, 2U}};
     const bool flag = GENERATE(false, true);
     const Event event{
         .numbers = {17U, 29U, 43U},
@@ -359,12 +366,4 @@ TEST_CASE("Concurrent delivery and main-thread detach cannot dispatch into a rep
     CHECK(current.releases == 1U);
 }
 
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-auto main(int argc, char* argv[]) -> int {
-    Catch::Session session;
-    session.configData().warnings = static_cast<Catch::WarnAbout::What>(Catch::WarnAbout::NoAssertions | Catch::WarnAbout::UnmatchedTestSpec);
-    return session.run(argc, argv);
 }

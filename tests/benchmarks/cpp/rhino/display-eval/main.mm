@@ -76,9 +76,9 @@ struct Eval_context {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <Program program>
+template <Program Kind>
 auto make_eval_context(std::size_t expr_count) -> Eval_context {
-    Deterministic_lcg lcg{display_eval_seed ^ (program == Program::trig_placed ? 0x7216'0000U : 0xA217'0000U) ^ static_cast<std::uint32_t>(expr_count)};
+    Deterministic_lcg lcg{display_eval_seed ^ (Kind == Program::trig_placed ? 0x7216'0000U : 0xA217'0000U) ^ static_cast<std::uint32_t>(expr_count)};
     Eval_context ctx{};
     Rows rows{};
     constexpr std::size_t comp_count = 64U;
@@ -117,7 +117,7 @@ auto make_eval_context(std::size_t expr_count) -> Eval_context {
         const auto c1 = static_cast<std::uint32_t>(((index * 7U) + 3U) % comp_count);
         const auto p0 = static_cast<std::uint32_t>(1U + (index % (part_count - 1U)));
         const auto first = static_cast<std::uint32_t>(rows.operations.size());
-        if constexpr (program == Program::arithmetic) {
+        if constexpr (Kind == Program::arithmetic) {
             rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c0, .axis = 0U, .kind = rasm_rhino_operation_kind_component, .reserved = 0U});
             rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = c1, .axis = 0U, .kind = rasm_rhino_operation_kind_initial, .reserved = 0U});
             rows.operations.push_back(rasm_rhino_operation{.constant = 0.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_add, .reserved = 0U});
@@ -148,20 +148,20 @@ auto make_eval_context(std::size_t expr_count) -> Eval_context {
     ctx.evaluation.revision = 1U;
     std::ranges::for_each(std::views::zip(std::views::indices(expr_count), rows.scalars), [&](auto entry) {
         const auto [index, scalar] = entry;
-        rows.programs.emplace(program_key(scalar.program), Program_slot{.slot = static_cast<std::uint32_t>(index), .relative = program == Program::trig_placed});
+        rows.programs.emplace(program_key(scalar.program), Program_slot{.slot = static_cast<std::uint32_t>(index), .relative = Kind == Program::trig_placed});
     });
     ctx.list.rows = std::make_shared<const Rows>(std::move(rows));
     return ctx;
 }
 
-template <Program program>
+template <Program Kind>
 auto reference_eval_sum(const Eval_context& ctx) noexcept -> double {
     const std::size_t comp_count = ctx.list.values.size();
     const std::size_t part_count = ctx.evaluation.placements.size();
     return std::ranges::fold_left(std::views::indices(ctx.list.rows->scalars.size()), 0.0, [&](double acc, std::size_t index) noexcept {
         const std::size_t c0 = index % comp_count;
         const std::size_t c1 = ((index * 7U) + 3U) % comp_count;
-        if constexpr (program == Program::arithmetic) {
+        if constexpr (Kind == Program::arithmetic) {
             const double val = std::fmin((ctx.list.values[c0].current + ctx.list.values[c1].initial) * (0.75 + (0.01 * static_cast<double>(index % 19U))), ctx.list.values[c0].requested);
             return acc + val;
         }
@@ -175,12 +175,12 @@ auto reference_eval_sum(const Eval_context& ctx) noexcept -> double {
     });
 }
 
-template <Program program>
+template <Program Kind>
 auto bytecode_eval_bench(benchmark::State& state) -> void {
     const auto expr_count = static_cast<std::size_t>(state.range(0));
-    Eval_context ctx = make_eval_context<program>(expr_count);
+    Eval_context ctx = make_eval_context<Kind>(expr_count);
     const Reader reader{ctx.list, ctx.evaluation, 0U};
-    const double expected_sum = reference_eval_sum<program>(ctx);
+    const double expected_sum = reference_eval_sum<Kind>(ctx);
     double last_sum = 0.0;
     {
         const Pmu_scope pmu{state};
@@ -276,14 +276,25 @@ auto display_list_dag_validate(benchmark::State& state) -> void {
     formats.front().kind = rasm_rhino_format_kind_number;
     formats.front().angle = static_cast<rasm_rhino_angle_format>(ON_DimStyle::angle_format::DecimalDegrees);
     constexpr std::array characters{
-        std::uint16_t{'H'}, std::uint16_t{'e'}, std::uint16_t{'l'}, std::uint16_t{'v'}, std::uint16_t{'e'}, std::uint16_t{'t'}, std::uint16_t{'i'}, std::uint16_t{'c'}, std::uint16_t{'a'}};
-    const std::array fonts{rasm_rhino_font{
-        .family = {.first = 0U, .count = static_cast<std::uint32_t>(characters.size())},
-        .weight = static_cast<rasm_rhino_font_weight>(ON_Font::Weight::Normal),
-        .style = static_cast<rasm_rhino_font_style>(ON_Font::Style::Upright),
-        .stretch = static_cast<rasm_rhino_font_stretch>(ON_Font::Stretch::Medium),
-        .reserved = 0U,
-    }};
+        std::uint16_t{'H'},
+        std::uint16_t{'e'},
+        std::uint16_t{'l'},
+        std::uint16_t{'v'},
+        std::uint16_t{'e'},
+        std::uint16_t{'t'},
+        std::uint16_t{'i'},
+        std::uint16_t{'c'},
+        std::uint16_t{'a'},
+    };
+    const std::array fonts{
+        rasm_rhino_font{
+            .family = {.first = 0U, .count = static_cast<std::uint32_t>(characters.size())},
+            .weight = static_cast<rasm_rhino_font_weight>(ON_Font::Weight::Normal),
+            .style = static_cast<rasm_rhino_font_style>(ON_Font::Style::Upright),
+            .stretch = static_cast<rasm_rhino_font_stretch>(ON_Font::Stretch::Medium),
+            .reserved = 0U,
+        },
+    };
     constexpr std::array<rasm_rhino_style, 1> styles{};
     std::vector<rasm_rhino_operation> operations;
     operations.reserve(static_cast<std::size_t>(count) * 3U);
@@ -300,7 +311,13 @@ auto display_list_dag_validate(benchmark::State& state) -> void {
                                  operations.push_back(rasm_rhino_operation{.constant = 1.0, .component = 0U, .axis = 0U, .kind = rasm_rhino_operation_kind_constant, .reserved = 0U});
                              }
                              rasm_rhino_part part{};
-                             part.frame = {.origin = {}, .xaxis = {1.0, 0.0, 0.0}, .yaxis = {0.0, 1.0, 0.0}, .zaxis = {0.0, 0.0, 1.0}, .equation = {0.0, 0.0, 1.0, 0.0}};
+                             part.frame = {
+                                 .origin = {},
+                                 .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
+                                 .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
+                                 .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
+                                 .equation = {0.0, 0.0, 1.0, 0.0},
+                             };
                              part.origin.x.program = {.first = first, .count = static_cast<std::uint32_t>(operations.size()) - first};
                              part.shown.constant = 1.0;
                              part.repeat.constant = 1.0;
@@ -311,7 +328,7 @@ auto display_list_dag_validate(benchmark::State& state) -> void {
                        | std::ranges::to<std::vector>();
     rasm_rhino_display_list spec{};
     spec.scale = 1.0;
-    const auto bind = [&spec](rasm_rhino_display_pool pool, const auto& items) { spec.pools[pool] = {.data = items.data(), .count = items.size()}; };
+    const auto bind = [&spec](rasm_rhino_display_pool pool, const auto& items) { std::span{spec.pools}[static_cast<std::size_t>(pool)] = {.data = items.data(), .count = items.size()}; };
     bind(rasm_rhino_display_pool_parts, parts);
     bind(rasm_rhino_display_pool_components, components);
     bind(rasm_rhino_display_pool_values, values);

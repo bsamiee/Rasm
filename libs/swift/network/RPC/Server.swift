@@ -1,7 +1,7 @@
 internal import AsyncAlgorithms
 package import CasePaths
 internal import Encoding
-internal import Errors
+package import Errors
 package import Foundation
 internal import OTelSemanticConventions
 internal import Synchronization
@@ -37,29 +37,29 @@ package enum RPCServer {
         reading lines: Lines,
         writing write: @escaping @Sendable (Data) async throws -> Void,
         maxConcurrentCalls: Int? = nil,
-        onDrop: @escaping @Sendable (RPCError) -> Void,
+        onDrop: @escaping @Sendable (DomainError<RPCReason>) -> Void,
         _ perform: @escaping @Sendable (Request) async throws -> Response,
-    ) async throws(RPCError) where Lines.AsyncIterator: SendableMetatype {
+    ) async throws(DomainError<RPCReason>) where Lines.AsyncIterator: SendableMetatype {
         let runner = Runner(maxConcurrentCalls: maxConcurrentCalls, perform: perform, onDrop: onDrop)
-        let ended: RPCError? = await withTaskGroup(of: RPCError?.self) { group in
+        let ended: DomainError<RPCReason>? = await withTaskGroup(of: DomainError<RPCReason>?.self) { group in
             group.addTask {
                 defer { runner.output.finish() }
                 do {
                     for await line in runner.output { try await write(line) }
                     return nil
                 } catch {
-                    return RPCError(subject: "connection", cause: error)
+                    return DomainError<RPCReason>(subject: "connection", cause: error)
                 }
             }
             group.addTask {
-                let ending: RPCError?
+                let ending: DomainError<RPCReason>?
                 do {
                     for try await line in lines { await runner.receive(line) }
                     ending = nil
                 } catch {
                     runner.output.finish()
                     let classify = error is LineOverflowError ? RPCReason.decodingFailed : RPCReason.transport
-                    ending = RPCError(subject: "connection", cause: error, classifiedBy: classify)
+                    ending = DomainError<RPCReason>(subject: "connection", cause: error, classifiedBy: classify)
                 }
                 await runner.close()
                 runner.output.finish()
@@ -92,13 +92,13 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
     private let decoder = JSONDecoder()
     private let maxConcurrentCalls: Int?
     private let perform: @Sendable (Request) async throws -> RPCServer.Response
-    private let onDrop: @Sendable (RPCError) -> Void
+    private let onDrop: @Sendable (DomainError<RPCReason>) -> Void
     private let state = Mutex<(running: [JSONValue: Call], closed: Bool)>(([:], false))
 
     init(
         maxConcurrentCalls: Int?,
         perform: @escaping @Sendable (Request) async throws -> RPCServer.Response,
-        onDrop: @escaping @Sendable (RPCError) -> Void,
+        onDrop: @escaping @Sendable (DomainError<RPCReason>) -> Void,
     ) {
         (self.maxConcurrentCalls, self.perform, self.onDrop) = (maxConcurrentCalls, perform, onDrop)
     }
@@ -110,7 +110,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
             let incoming = try JSONLines.decode(Incoming<Request>.self, from: line, using: decoder)
             await receive(incoming)
         } catch {
-            onDrop(RPCError(subject: "connection", cause: error, classifiedBy: RPCReason.decodingFailed))
+            onDrop(DomainError<RPCReason>(subject: "connection", cause: error, classifiedBy: RPCReason.decodingFailed))
         }
     }
 
@@ -133,7 +133,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
                     return false
                 }
                 if atCapacity {
-                    await send(id, answering: method) { try encodeExit(id, RPCError(subject: method, reason: .atCapacity)) }
+                    await send(id, answering: method) { try encodeExit(id, DomainError<RPCReason>(subject: method, reason: .atCapacity)) }
                 }
             case .ignored:
                 break
@@ -240,11 +240,11 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
             await output.send(try line())
             return !Task.isCancelled
         } catch {
-            let failure = RPCError(subject: method, cause: error, classifiedBy: RPCReason.encodingFailed)
+            let failure = DomainError<RPCReason>(subject: method, cause: error, classifiedBy: RPCReason.encodingFailed)
             do {
                 await output.send(try encodeExit(id, AggregateError<Reason>(first: .die(failure))))
             } catch {
-                onDrop(RPCError(subject: method, cause: AggregateError<any Error>(first: failure, remaining: [error]), classifiedBy: RPCReason.encodingFailed))
+                onDrop(DomainError<RPCReason>(subject: method, cause: AggregateError<any Error>(first: failure, remaining: [error]), classifiedBy: RPCReason.encodingFailed))
             }
             return false
         }

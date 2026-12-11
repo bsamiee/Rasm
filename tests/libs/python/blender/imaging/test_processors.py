@@ -135,6 +135,6 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
     roundtrip = settled(converted(ocio_config, bracketed("ACEScg", processors.matrix(np.eye(3))), raw_pixels[..., :3]))
     np.testing.assert_allclose(roundtrip, raw_pixels[..., :3], atol=1e-5)
 
-    for name, expected in (("sRGB - Display", False), ("Rec.2100-PQ - Display", True)):
+    for name, expected_flag in (("sRGB - Display", False), ("Rec.2100-PQ - Display", True)):
         space = ocio_config.getColorSpace(name)
-        assert (hdr(space), pq(space)) == (expected, expected)
+        assert (hdr(space), pq(space)) == (expected_flag, expected_flag)

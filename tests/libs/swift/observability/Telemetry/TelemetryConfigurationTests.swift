@@ -106,7 +106,8 @@ struct TelemetryConfigurationTests {
 
         let sink = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in sink }
-        let service = try #require(Telemetry.reloadSettings(configuration: configuration, filter: filter, reporting: logger))
+        let reloadService = Telemetry.reloadSettings(configuration: configuration, filter: filter, reporting: logger)
+        let service = try #require(reloadService)
         let group = ServiceGroup(services: [service], logger: logger)
         let runner = Task { try await group.run() }
 

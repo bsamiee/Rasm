@@ -13,7 +13,15 @@ mod timing;
 mod workloads;
 
 fn benchmarks(criterion: &mut Criterion) {
-    timing::run(criterion, Case::all().filter(|case| matches!(case, Case::Muxer { .. })), env!("CARGO_BIN_EXE_rasm-bench-ai-echo"), Path::new(env!("CARGO_TARGET_TMPDIR")));
+    timing::run(
+        criterion,
+        Case::all().filter(|case| match case {
+            Case::Muxer { .. } => true,
+            Case::Mcp { .. } | Case::Derang { .. } => false,
+        }),
+        env!("CARGO_BIN_EXE_rasm-bench-ai-echo"),
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+    );
 }
 
 criterion_group! { name = benches; config = Criterion::default().sample_size(10); targets = benchmarks }

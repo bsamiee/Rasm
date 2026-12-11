@@ -171,7 +171,7 @@ fn decode_accumulates_all_column_failures_in_one_pass() -> Result<(), Failure> {
     let batch = RecordBatch::try_new(schema, vec![Arc::new(Int64Array::from(vec![Some(1), None]))])?;
     let outcome = decode::<NumericRow>(&batch);
     assert_matches!(outcome, Err(TablesError::Columns { columns, .. }) if matches!(
-        columns.iter().map(|(field, error)| (field.name().as_str(), error)).collect::<Vec<_>>().as_slice(),
+        &columns.iter().map(|(field, error)| (field.name().as_str(), error)).collect::<Vec<_>>(),
         [("count", ArrowError::InvalidArgumentError(_)), ("value", ArrowError::SchemaError(_))]
     ));
     Ok(())

@@ -1,5 +1,6 @@
 import CasePathsCore
 import CustomDump
+import Errors
 import Foundation
 import Testing
 
@@ -62,7 +63,7 @@ struct DictionaryCacheTests {
             let descriptor = DictionaryCache.Descriptor(url: bundle, identifier: "com.rasm.missing", build: "100")
             let cache = DictionaryCache()
 
-            let failure = try await #require(throws: AppleEventError.self) {
+            let failure = try await #require(throws: DomainError<AppleEventReason>.self) {
                 try await cache.dictionary(for: descriptor, fallbackDefinition: fallback)
             }
             #expect(failure.reason.is(\.undeclared))

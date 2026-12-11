@@ -5,7 +5,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Channels;
-using Rasm.Testing.Rhino;
+using Rasm.Rhino.Host;
 using Xunit;
 
 namespace Darkroom.Installed.Tests;

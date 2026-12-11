@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import bpy
 import numpy as np
-import numpy.typing as npt
 import pytest
 
 from rasm.blender_host.pixels import assert_non_black
@@ -15,28 +14,6 @@ from rasm.testing.bench import BenchmarkFixture
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 pytestmark = pytest.mark.usefixtures("release_benchmark_data")
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _motion_triplet(
-    height: int, width: int, /, *, seed: int = 2026
-) -> tuple[tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]], tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]], tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]]:
-    """Generates premultiplied RGBA/XYZW frames with subpixel shifts, deterministic noise, and a disocclusion band."""
-    base = synthetic_hdr_grid(height, width, channels=4, gain=1.0, edge_alpha=0.5, seed=seed)
-    rng = np.random.default_rng(seed + 17)
-    current = base.copy()
-    current[..., :3] *= current[..., 3:]
-    previous, following = (np.roll(base, shift=shift, axis=(0, 1)) for shift in ((1, -1), (-1, 2)))
-    for neighbor in (previous, following):
-        noise = rng.normal(0.0, 0.015, size=(height, width, 3)).astype(np.float32)
-        neighbor[..., :3] = np.clip(neighbor[..., :3] + noise, 0.0, 2.0) * neighbor[..., 3:]
-    motion, prev_motion, next_motion = (
-        np.broadcast_to(np.array(vectors, dtype=np.float32), (height, width, 4)).copy() for vectors in ((-1.25, 1.0, 2.0, -1.0), (0.0, 0.0, -1.25, 1.0), (2.0, -1.0, 0.0, 0.0))
-    )
-    motion[: height // 10, :, :] = (6.0, -4.0, -6.0, 4.0)
-    return (current, motion), (previous, prev_motion), (following, next_motion)
-
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
@@ -54,7 +31,20 @@ def test_bench_darkroom_temporal_host_blend(benchmark: BenchmarkFixture, darkroo
     bound.max_weight = 0.25
     bound.tolerance = 1.0
 
-    center, previous, following = _motion_triplet(height, width)
+    seed = 2026
+    base = synthetic_hdr_grid(height, width, channels=4, gain=1.0, edge_alpha=0.5, seed=seed)
+    rng = np.random.default_rng(seed + 17)
+    current = base.copy()
+    current[..., :3] *= current[..., 3:]
+    previous_plane, following_plane = (np.roll(base, shift=shift, axis=(0, 1)) for shift in ((1, -1), (-1, 2)))
+    for neighbor in (previous_plane, following_plane):
+        noise = rng.normal(0.0, 0.015, size=(height, width, 3)).astype(np.float32)
+        neighbor[..., :3] = np.clip(neighbor[..., :3] + noise, 0.0, 2.0) * neighbor[..., 3:]
+    motion, prev_motion, next_motion = (
+        np.broadcast_to(np.array(vectors, dtype=np.float32), (height, width, 4)).copy() for vectors in ((-1.25, 1.0, 2.0, -1.0), (0.0, 0.0, -1.25, 1.0), (2.0, -1.0, 0.0, 0.0))
+    )
+    motion[: height // 10, :, :] = (6.0, -4.0, -6.0, 4.0)
+    center, previous, following = (current, motion), (previous_plane, prev_motion), (following_plane, next_motion)
     second = following if two_neighbors else None
 
     blended = benchmark(lambda: settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, center, previous, second)))

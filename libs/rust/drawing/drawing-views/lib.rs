@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, default_field_values)]
+#![feature(cmp_minmax, default_field_values, deref_patterns)]
 
 use core::cmp::Ordering;
 use core::iter;

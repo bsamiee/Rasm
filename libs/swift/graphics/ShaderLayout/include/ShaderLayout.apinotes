@@ -1,0 +1,33 @@
+---
+Name: ShaderLayout
+Tags:
+- Name: rasm_clear_glass_flags
+  EnumKind: CFOptions
+- Name: rasm_blur_flags
+  EnumKind: CFOptions
+- Name: rasm_layer_effect_flags
+  EnumKind: CFOptions
+- Name: rasm_stroke_position
+  EnumKind: CFClosedEnum
+- Name: rasm_radial_menu_flags
+  EnumKind: CFOptions
+- Name: rasm_zone_flags
+  EnumKind: CFOptions
+- Name: rasm_zone_appearance
+  EnumKind: CFClosedEnum
+- Name: rasm_guide_kind
+  EnumKind: CFClosedEnum
+- Name: rasm_border_flags
+  EnumKind: CFOptions
+- Name: rasm_border_style
+  EnumKind: CFClosedEnum
+- Name: rasm_border_alignment
+  EnumKind: CFClosedEnum
+- Name: rasm_window_proxy_flags
+  EnumKind: CFOptions
+- Name: rasm_window_proxy_mode
+  EnumKind: CFClosedEnum
+- Name: rasm_edge_direction
+  EnumKind: CFClosedEnum
+- Name: rasm_vector_fill_rule
+  EnumKind: CFClosedEnum

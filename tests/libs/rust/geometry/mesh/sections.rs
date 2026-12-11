@@ -1,5 +1,5 @@
-use core::assert_matches;
 use core::f64::consts::{FRAC_PI_4, SQRT_2};
+use core::{assert_matches, iter};
 use std::borrow::Cow;
 
 use approx::assert_abs_diff_eq;
@@ -11,7 +11,7 @@ use proptest::{prop_assert, property_test};
 use rasm_mesh::{Contour, Csg, boolean, contours, export, measure, segments, split, trim};
 use rstest::rstest;
 
-use crate::fixtures::{Failure, make_box};
+use crate::fixtures::{Failure, Missing, make_box};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ fn trim_on_fully_retained_side_borrows_without_cap() -> Result<(), Failure> {
     let cube = make_box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)?;
 
     let behind = Isometry3::translation(0.0, 0.0, -0.5);
-    let kept = trim(&cube, &behind, None)?.ok_or(Failure::Missing("behind trim"))?;
+    let kept = trim(&cube, &behind, None)?.ok_or(Failure::Missing(Missing::BehindTrim))?;
     assert_matches!(kept.solid, Cow::Borrowed(retained) if core::ptr::eq(retained, &raw const cube));
     assert_eq!(kept.cap, None);
     Ok(())
@@ -32,16 +32,13 @@ fn trim_on_fully_retained_side_borrows_without_cap() -> Result<(), Failure> {
 fn trim_across_solid_exports_owned_cut_with_outward_tagged_cap() -> Result<(), Failure> {
     let cube = make_box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)?;
     let mid = Isometry3::translation(0.0, 0.0, 0.3);
-    let cut = trim(&cube, &mid, None)?.ok_or(Failure::Missing("mid trim"))?;
+    let cut = trim(&cube, &mid, None)?.ok_or(Failure::Missing(Missing::MidTrim))?;
     assert_matches!(cut.solid, Cow::Owned(_));
-    let cap_id = cut.cap.ok_or(Failure::Missing("cap id"))?;
+    let cap_id = cut.cap.ok_or(Failure::Missing(Missing::CapId))?;
     assert_abs_diff_eq!(measure(&cut.solid).mass_properties.mass(), 0.7, epsilon = 1.0e-10);
     let (mesh, sources) = export(&cut.solid)?;
     assert_eq!(sources.len(), mesh.indices().len());
-    let cap_area = mesh
-        .indices()
-        .iter()
-        .zip(&sources)
+    let cap_area = iter::zip(mesh.indices(), &sources)
         .filter(|(_, source)| source.original == Some(cap_id))
         .map(|(triangle, _)| {
             let [first, second, third] = triangle.map(|index| mesh.vertices()[index as usize]);
@@ -69,8 +66,8 @@ fn complementary_plane_trims_conserve_solid_volume(
     let flipped = rotation * UnitQuaternion::from_axis_angle(&Vector3::x_axis(), core::f64::consts::PI);
     let negative_plane = Isometry3::from_parts(origin, flipped);
 
-    let vol_pos = trim(&cube, &positive_plane, None)?.ok_or(Failure::Missing("positive trim"))?;
-    let vol_neg = trim(&cube, &negative_plane, None)?.ok_or(Failure::Missing("negative trim"))?;
+    let vol_pos = trim(&cube, &positive_plane, None)?.ok_or(Failure::Missing(Missing::PositiveTrim))?;
+    let vol_neg = trim(&cube, &negative_plane, None)?.ok_or(Failure::Missing(Missing::NegativeTrim))?;
     let (vol_pos, vol_neg) = (measure(&vol_pos.solid).mass_properties.mass(), measure(&vol_neg.solid).mass_properties.mass());
 
     prop_assert!(vol_pos > 0.0 && vol_neg > 0.0, "both halfspaces intersect cube interior");
@@ -116,7 +113,7 @@ fn split_returns_meshes_on_their_named_halfspaces() -> Result<(), Failure> {
     let (trimesh, _) = export(&unit)?;
     let cut_plane = Isometry3::translation(0.0, 0.0, 0.5);
     let SplitResult::Pair(negative, positive) = split(&trimesh, &cut_plane, None) else {
-        return Err(Failure::Missing("split pair"));
+        return Err(Failure::Missing(Missing::SplitPair));
     };
     for (part, expected_interval) in [(negative, (0.0, 0.5)), (positive, (0.5, 1.0))] {
         let (low, high) = part.vertices().iter().map(|vertex| vertex.z).fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), z| (low.min(z), high.max(z)));
@@ -143,10 +140,10 @@ fn trim_matches_exact_box_volume_at_plane_boundaries(#[case] height: f64, #[case
 fn section_through_cavity_keeps_outer_ring_and_hole() -> Result<(), Failure> {
     let outer = make_box(-2.0, -2.0, -2.0, 4.0, 4.0, 4.0)?;
     let inner = make_box(-1.0, -1.0, -1.0, 2.0, 2.0, 2.0)?;
-    let hollow = boolean(&Csg::op(OpType::Subtract, [Csg::leaf(outer), Csg::leaf(inner)]), None, None)?.ok_or(Failure::Missing("hollow box"))?;
+    let hollow = boolean(&Csg::op(OpType::Subtract, [Csg::leaf(outer), Csg::leaf(inner)]), None, None)?.ok_or(Failure::Missing(Missing::HollowBox))?;
     let result = contours(&hollow, &Isometry3::identity(), [Contour::Section { height: 0.0 }, Contour::Section { height: 3.0 }]);
     assert_eq!(result.len(), 2);
-    assert_matches!(result[0].as_slice(), [polygon] if polygon.len() == 2);
+    assert_matches!(&result[0], [polygon] if polygon.len() == 2);
     let polygon = &result[0][0];
     assert_abs_diff_eq!(polygon_area(&polygon[0]), 16.0, epsilon = 1.0e-9);
     assert_abs_diff_eq!(polygon_area(&polygon[1]), 4.0, epsilon = 1.0e-9);

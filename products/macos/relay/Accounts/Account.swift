@@ -197,9 +197,9 @@ nonisolated struct AccountError: ModuleError, Equatable {
         case unreadable(NSError)
         case filesystem(NSError)
         case notInstalled
-        case process(ProcessError)
-        case rpc(RPCError)
-        case lock(FileError)
+        case process(DomainError<ProcessReason>)
+        case rpc(DomainError<RPCReason>)
+        case lock(DomainError<FileReason>)
         case timedOut(Duration)
         case cancelled
         case interactionNotAllowed
@@ -232,7 +232,7 @@ nonisolated struct AccountError: ModuleError, Equatable {
         self.init(subject: provider.name, reason: reason)
     }
 
-    init(_ provider: Provider, child failure: ProcessError) {
+    init(_ provider: Provider, child failure: DomainError<ProcessReason>) {
         let reason: Reason =
             switch failure.reason {
                 case .cancelled: .cancelled
@@ -244,7 +244,7 @@ nonisolated struct AccountError: ModuleError, Equatable {
         self.init(subject: provider.tool, reason: reason)
     }
 
-    init(lockErrors causes: AggregateError<FileError>) {
+    init(lockErrors causes: AggregateError<DomainError<FileReason>>) {
         let first = Self(subject: causes.first.subject, reason: .lock(causes.first))
         let remaining = causes.errors.dropFirst().map { error in Self(subject: error.subject, reason: .lock(error)) }
         let (subject, reason): (String, Reason) =

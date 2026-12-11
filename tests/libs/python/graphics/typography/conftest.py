@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 import functools
 import math
+from typing import Protocol
 
 from fontTools import agl
 from fontTools.pens.statisticsPen import StatisticsPen
@@ -13,20 +14,30 @@ from rasm.testing import settled
 from rasm.testing.fonts import draw_ttf
 from rasm_typography import Binary, Corpus, Faces, imported, Joining, planned, Rules, Source
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class _Contour(Protocol):
+    @property
+    def area(self) -> float: ...
+
+    def draw(self, pen: object) -> None: ...
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _outer_measurement(contour: pathops.Path, /) -> tuple[float, float]:
-    pen = StatisticsPen()
-    contour.draw(pen)
-    middle, spread = (pen.varianceX + pen.varianceY) / 2, math.hypot((pen.varianceX - pen.varianceY) / 2, pen.covariance)
-    return float(contour.area), math.sqrt((middle + spread) / (middle - spread))
 
 
 def _outers(source: Source, name: str, /) -> tuple[tuple[float, float], ...]:
     path = pathops.Path()
     source.drawn(name).draw(path.getPen())
-    return tuple(sorted(_outer_measurement(contour) for contour in pathops.simplify(path, fix_winding=True, clockwise=False).contours if not contour.clockwise))
+
+    def measured(contour: _Contour, /) -> tuple[float, float]:
+        pen = StatisticsPen()
+        contour.draw(pen)
+        middle, spread = (pen.varianceX + pen.varianceY) / 2, math.hypot((pen.varianceX - pen.varianceY) / 2, pen.covariance)
+        return float(contour.area), math.sqrt((middle + spread) / (middle - spread))
+
+    return tuple(sorted(measured(contour) for contour in pathops.simplify(path, fix_winding=True, clockwise=False).contours if not contour.clockwise))
 
 
 def _arabic_probe(glyphs: Mapping[str, tuple[int, tuple[tuple[int, int, int, int], ...]]], /, *, features: str = "") -> bytes:

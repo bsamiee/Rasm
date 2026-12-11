@@ -2,9 +2,10 @@ internal import Clocks
 internal import CoreGraphics
 internal import CoreImage
 internal import CustomDump
+internal import Errors
 internal import Foundation
 internal import Imaging
-internal import Metal
+@unsafe @preconcurrency internal import Metal
 internal import TestSupport
 internal import Testing
 internal import UniformTypeIdentifiers
@@ -111,7 +112,7 @@ struct ImagingUnitTests {
 
         let maxTileBytes = RasterSnapshot.tileDimension * RasterSnapshot.tileDimension * 4
         let oversized = Data(repeating: 1, count: maxTileBytes + 1)
-        #expect(throws: ImagingError(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(maxTileBytes + 1) bytes exceeds \(maxTileBytes) bytes"))) {
+        #expect(throws: DomainError<ImagingReason>(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(maxTileBytes + 1) bytes exceeds \(maxTileBytes) bytes"))) {
             try snapshot.writeTile(oversized, at: originTile)
         }
     }
@@ -138,17 +139,17 @@ struct ImagingUnitTests {
             expectNoDifference(max(fileThumb.width, fileThumb.height), 32)
         }
 
-        await #expect(throws: ImagingError.self) {
+        await #expect(throws: DomainError<ImagingReason>.self) {
             _ = try await dataSource.decode(maximumPixelDimension: 0)
         }
-        await #expect(throws: ImagingError.self) {
+        await #expect(throws: DomainError<ImagingReason>.self) {
             _ = try await ImageThumbnail.data(Data([0, 1, 2, 3])).decode(maximumPixelDimension: 32)
         }
-        #expect(throws: ImagingError.self) {
+        #expect(throws: DomainError<ImagingReason>.self) {
             _ = try ImageThumbnail.data(Data()).properties()
         }
         let remoteURL = try #require(URL(string: "https://example.com/image.png"))
-        #expect(throws: ImagingError.self) {
+        #expect(throws: DomainError<ImagingReason>.self) {
             _ = try ImageThumbnail.file(remoteURL).properties()
         }
 
@@ -164,7 +165,7 @@ struct ImagingUnitTests {
         cancelledTask.cancel()
         markRelease.yield()
         markRelease.finish()
-        await #expect(throws: ImagingError(subject: "Data(\(pngData.count) bytes)", reason: .cancelled)) {
+        await #expect(throws: DomainError<ImagingReason>(subject: "Data(\(pngData.count) bytes)", reason: .cancelled)) {
             _ = try await cancelledTask.value
         }
     }
@@ -203,13 +204,15 @@ struct ImagingUnitTests {
         let straightPalette = try #require(try ImagePalette.extract(from: translucent, count: 3))
         let premultipliedContext = CIContext(options: [.workingColorSpace: linearSpace])
         let customPalette = try #require(try ImagePalette.extract(from: translucent, count: 3, context: premultipliedContext))
-        #expect(abs(straightPalette.dominant.linearRGB.y - 0.8) < 0.03)
-        #expect(abs(customPalette.dominant.linearRGB.y - straightPalette.dominant.linearRGB.y) < 0.03)
+        let straightMatches = abs(straightPalette.dominant.linearRGB.y - 0.8) < 0.03
+        let customMatches = abs(customPalette.dominant.linearRGB.y - straightPalette.dominant.linearRGB.y) < 0.03
+        #expect(straightMatches)
+        #expect(customMatches)
 
         let transparent = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent)
         expectNoDifference(try ImagePalette.extract(from: transparent), nil)
         expectNoDifference(try ImagePalette.extract(from: CIImage.empty()), nil)
-        #expect(throws: ImagingError.self) {
+        #expect(throws: DomainError<ImagingReason>.self) {
             _ = try ImagePalette.extract(from: CIImage(color: CIColor.red))
         }
 
@@ -261,7 +264,8 @@ struct ImagingUnitTests {
             let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
             let defaultPixels = try OffscreenCanvas.rgba8Pixels(from: defaultImage)
             let customPixels = try OffscreenCanvas.rgba8Pixels(from: customImage)
-            #expect(zip(defaultPixels, customPixels).allSatisfy { left, right in abs(Int(left) - Int(right)) <= 2 })
+            let pixelsMatch = zip(defaultPixels, customPixels).allSatisfy { left, right in abs(Int(left) - Int(right)) <= 2 }
+            #expect(pixelsMatch)
 
             let tiffURL = directory.appending(path: "streamed-hdr.tiff")
             try ImageStreamExporter.export(
@@ -273,25 +277,25 @@ struct ImagingUnitTests {
             expectNoDifference(tiffProps.pixelWidth, 32)
             expectNoDifference(tiffProps.pixelHeight, 300)
 
-            #expect(throws: ImagingError.self) {
+            #expect(throws: DomainError<ImagingReason>.self) {
                 try ImageStreamExporter.export(CIImage.empty(), to: directory.appending(path: "empty.png"))
             }
-            #expect(throws: ImagingError.self) {
+            #expect(throws: DomainError<ImagingReason>.self) {
                 try ImageStreamExporter.export(CIImage(color: CIColor.red), to: directory.appending(path: "infinite.png"))
             }
-            #expect(throws: ImagingError.self) {
+            #expect(throws: DomainError<ImagingReason>.self) {
                 try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "missing-dir/out.png"))
             }
-            #expect(throws: ImagingError.self) {
+            #expect(throws: DomainError<ImagingReason>.self) {
                 try ImageStreamExporter.export(multiStripImage, to: directory.appending(path: "bad.txt"))
             }
-            #expect(throws: ImagingError.self) {
+            #expect(throws: DomainError<ImagingReason>.self) {
                 _ = try decodedPNG.encodedData(as: .plainText)
             }
         }
 
         let remoteURL = try #require(URL(string: "https://example.com/export.png"))
-        #expect(throws: ImagingError.self) {
+        #expect(throws: DomainError<ImagingReason>.self) {
             try ImageStreamExporter.export(multiStripImage, to: remoteURL)
         }
 
@@ -317,11 +321,13 @@ struct ImagingUnitTests {
         cache.store(texture, for: keyB, pinned: false)
         #expect(cache.texture(for: keyA) != nil)
         cache.store(texture, for: keyC, pinned: false)
-        #expect(cache.texture(for: keyB) == nil)
+        let evictedB = cache.texture(for: keyB) == nil
+        #expect(evictedB)
         #expect(cache.texture(for: keyA) != nil)
         cache.store(texture, for: keyA, pinned: false)
         cache.store(texture, for: keyD, pinned: false)
-        #expect(cache.texture(for: keyC) == nil)
+        let evictedC = cache.texture(for: keyC) == nil
+        #expect(evictedC)
         #expect(cache.texture(for: keyA) != nil)
         cache.invalidate(identifier: "docA")
         cache.invalidate(identifier: "docD")
@@ -369,7 +375,7 @@ struct ImagingUnitTests {
         let (enteredStream, enteredContinuation) = AsyncStream<Void>.makeStream()
         let (releaseStream, releaseContinuation) = AsyncStream<Void>.makeStream()
         let prepareTask = Task { () async throws -> Int in
-            let committed = try await cache.prepare(raceKey) { () async throws(ImagingError) in
+            let committed = try await cache.prepare(raceKey) { () async throws(DomainError<ImagingReason>) in
                 enteredContinuation.yield()
                 for await _ in releaseStream { break }
                 return texture
@@ -378,8 +384,8 @@ struct ImagingUnitTests {
         }
         for await _ in enteredStream { break }
         let coalesced = Task.immediate {
-            try await cache.prepare(raceKey) { () async throws(ImagingError) in
-                throw ImagingError(subject: "Duplicate prepare", reason: .renderFailed(nil))
+            try await cache.prepare(raceKey) { () async throws(DomainError<ImagingReason>) in
+                throw DomainError<ImagingReason>(subject: "Duplicate prepare", reason: .renderFailed(nil))
             }.width
         }
         cache.invalidate(identifier: "racing")
@@ -389,7 +395,8 @@ struct ImagingUnitTests {
         let coalescedWidth = try await coalesced.value
         expectNoDifference(preparedWidth, 8)
         expectNoDifference(coalescedWidth, 8)
-        #expect(cache.texture(for: raceKey) == nil)
+        let raceCleared = cache.texture(for: raceKey) == nil
+        #expect(raceCleared)
 
         let (stream, continuation) = AsyncStream<MemoryPressure>.makeStream()
         cache.store(texture, for: viewportKey, pinned: false)

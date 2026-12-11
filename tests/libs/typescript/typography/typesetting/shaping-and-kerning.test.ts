@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { assert, describe, it } from '@effect/vitest';
 import { Digits } from '@rasm/format/digits';
 import { Face } from '@rasm/typography/font/face';
@@ -16,9 +15,8 @@ import { SyntheticFont } from '#/synthetic-font';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REQUIRE = createRequire(import.meta.url);
-const INTER_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
-const SOURCE_SERIF_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2'));
+const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
+const SOURCE_SERIF_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2')));
 const FACE_LAYER = Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -5,12 +5,12 @@ use std::sync::Arc;
 use approx::assert_abs_diff_eq;
 use kurbo::{Axis, Point, Shape as _};
 use rasm_drafting::{Annotation, Base, Definition, DraftingError, Feature, Instance, Lookup, draw};
-use rasm_drawing::{Element, Placement};
+use rasm_drawing::Placement;
 use rstest::rstest;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
 
-use crate::{Failure, default_style, test_typesetter};
+use crate::{Failure, Missing, default_style, fill_region, glyph_run, test_typesetter};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,23 +37,9 @@ fn symbol_definition_parses_slots_anchors_by_base_and_substitutes_on_instance() 
         ..
     };
     let drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Symbol(inst)])?;
-    let texts: Vec<_> = drawn.graphics[0]
-        .elements
-        .iter()
-        .filter_map(|el| match el {
-            Element::Glyphs { run, .. } => Some(run.text.as_ref()),
-            _ => None,
-        })
-        .collect();
+    let texts: Vec<_> = drawn.graphics[0].elements.iter().filter_map(glyph_run).map(|run| run.text.as_ref()).collect();
     assert_eq!(texts, vec!["W04"]);
-    let region = drawn.graphics[0]
-        .elements
-        .iter()
-        .find_map(|element| match element {
-            Element::Fill { region, .. } => Some(region),
-            _ => None,
-        })
-        .ok_or(Failure::Missing("symbol shape"))?;
+    let region = drawn.graphics[0].elements.iter().find_map(fill_region).ok_or(Failure::Missing(Missing::SymbolFill))?;
     let center = region.bounding_box().center();
     assert_abs_diff_eq!(center.x, 50.0, epsilon = 1.0e-3);
     assert_abs_diff_eq!(center.y, 25.0, epsilon = 1.0e-3);
@@ -61,12 +47,12 @@ fn symbol_definition_parses_slots_anchors_by_base_and_substitutes_on_instance() 
 
     let bad_slot = Instance { definition: def, at: Point::ORIGIN, slots: BTreeMap::from([(Arc::from("absent"), Arc::from("X"))]), .. };
     let Err(slot_errs) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Symbol(bad_slot)]) else {
-        return Err(Failure::Missing("Unknown slot error"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_matches!(slot_errs.first(), DraftingError::Within { source, .. } if matches!(source.as_ref(), DraftingError::Unknown { lookup: Lookup::Slot, name } if name.as_ref() == "absent"));
 
     let Err(id_errs) = Definition::new(&mut typesetter, svg, &Base::Id(Arc::from("missing_id")), style.unit, style.tolerance) else {
-        return Err(Failure::Missing("Unknown element error"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_matches!(id_errs.first(), DraftingError::Unknown { lookup: Lookup::Element, name } if name.as_ref() == "missing_id");
     Ok(())
@@ -113,7 +99,7 @@ fn symbol_definition_refuses_every_unsupported_svg_feature(#[case] svg: &[u8], #
     let mut typesetter = test_typesetter()?;
     let style = default_style()?;
     let Err(errors) = Definition::new(&mut typesetter, svg, &Base::Origin, style.unit, style.tolerance) else {
-        return Err(Failure::Missing("Unsupported feature error"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_eq!(errors.len().get(), 1, "isolated unsupported SVG feature {want:?}: {errors:?}");
     assert_matches!(errors.first(), DraftingError::Unsupported(feature) if *feature == want);

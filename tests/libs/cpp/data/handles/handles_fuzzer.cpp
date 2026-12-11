@@ -1,19 +1,21 @@
 #include <fuzzer/FuzzedDataProvider.h>
 #include <magic_enum/magic_enum.hpp>
 
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <print>
 #include <ranges>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -110,22 +112,22 @@ auto disagreement(const Model& model, std::size_t step) -> std::optional<std::st
     return listed(model, step);
 }
 
-auto run_factory(Test_pool<int>& pool, std::invocable<Handle> auto make) -> std::expected<Added, Factory_fault> try {
-    return std::expected<Added, Factory_fault>{std::in_place, pool.add(std::move(make))};
-} catch (Factory_fault fault) {
-    return std::unexpected{fault};
+template <typename Work>
+auto contain(Work&& work) -> std::expected<Added, Factory_fault> try {
+    return std::expected<Added, Factory_fault>{std::in_place, std::invoke(std::forward<Work>(work))};
+} catch (const std::out_of_range&) {
+    return std::unexpected{Factory_fault::thrown};
 }
 
 auto issue(Model& model, Factory_response response, std::size_t step) -> std::optional<std::string> {
     std::optional<Handle> given;
     int calls = 0;
-    const auto added = run_factory(model.pool, [&](Handle handle) -> Outcome {
-        given = handle;
-        calls += 1;
-        if (!response) {
-            throw response.error();
-        }
-        return *response;
+    const auto added = contain([&] {
+        return model.pool.add([&](Handle handle) -> Outcome {
+            given = handle;
+            calls += 1;
+            return response ? *response : Outcome{static_cast<int>(std::string_view{}.substr(1UZ).size())};
+        });
     });
     if (calls != 1 || !given || given->pool != serial) {
         return std::format("step {}: add called its factory {} times, last without a handle of this pool", step, calls);

@@ -5,6 +5,7 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Text {
+    @MainActor
     public func marquee(
         speed: CGFloat = 32,
         gap: CGFloat = 32,

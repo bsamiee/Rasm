@@ -116,7 +116,7 @@ def test_conditions_algebra_and_scopes_skip_runtime_scenes(scene: bpy.types.Scen
     """`Condition` combinators (`&`, `|`, `~`) evaluate accurately and `Scenes` scope excludes `is_runtime_data` scenes."""
     start_is_1 = Setting(descriptor=Descriptor.of(bpy.types.Scene, ("frame_start",), bpy.types.IntProperty), accepted=(1,))
     has_camera = Present(descriptor=Descriptor.of(bpy.types.Scene, ("camera",), bpy.types.PointerProperty))
-    no_render = Job(kind="RENDER", running=False)
+    no_render = Job(kind="RENDER")
 
     assert start_is_1.holds(bpy.context) is True
     assert has_camera.holds(bpy.context) is False

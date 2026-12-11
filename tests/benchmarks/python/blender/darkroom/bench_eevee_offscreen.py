@@ -1,6 +1,6 @@
 """EEVEE Next offscreen turntable renders following the deferred shader barrier."""
 
-from collections.abc import Set as AbstractSet
+import collections.abc
 from pathlib import Path
 
 import bpy
@@ -15,7 +15,6 @@ from rasm.testing.bench import BenchmarkFixture
 
 pytestmark = pytest.mark.usefixtures("release_benchmark_data")
 
-_WARMUP_FRAMES = 10
 _FRAME_COUNT = 12
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -30,12 +29,12 @@ def test_bench_eevee_offscreen_turntable(benchmark: BenchmarkFixture, camera_sce
     camera_scene.render.image_settings.file_format = "OPEN_EXR"
     camera_scene.render.image_settings.color_depth, camera_scene.render.image_settings.color_mode = "32", "RGBA"
 
-    for frame in range(1, _WARMUP_FRAMES + 1):
+    for frame in range(1, 11):
         camera_scene.frame_set(frame)
         assert bpy.ops.render.render(write_still=False) == {"FINISHED"}
         wait_shaders_headless()
 
-    def run() -> AbstractSet[str]:
+    def run() -> collections.abc.Set[str]:
         camera_scene.frame_set(camera_scene.frame_current % _FRAME_COUNT + 1)
         return bpy.ops.render.render(write_still=False)
 

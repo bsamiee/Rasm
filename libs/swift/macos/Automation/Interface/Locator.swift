@@ -1,7 +1,8 @@
+internal import Errors
 package import AppKit
-import Encoding
+internal import Encoding
 package import Foundation
-import UniformTypeIdentifiers
+internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -119,11 +120,11 @@ package struct Locator: Codable, Hashable, Sendable {
         Self(steps: steps + CollectionOfOne(step))
     }
 
-    func text() throws(AutomationError) -> String {
+    func text() throws(DomainError<AutomationReason>) -> String {
         do {
             return String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self)
         } catch {
-            throw AutomationError(subject: String(describing: Self.self), cause: error)
+            throw DomainError<AutomationReason>(subject: String(describing: Self.self), cause: error)
         }
     }
 

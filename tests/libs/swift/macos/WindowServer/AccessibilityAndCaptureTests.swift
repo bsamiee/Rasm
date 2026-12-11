@@ -1,18 +1,19 @@
-import AppKit
-import Clocks
-import CoreGraphics
-@unsafe @preconcurrency import CoreImage
-import CustomDump
-import Foundation
-import Imaging
-@unsafe @preconcurrency import IOSurface
-@unsafe @preconcurrency import ScreenCaptureKit
-import Synchronization
-import Testing
-import TestSupport
-import WindowLayout
+internal import AppKit
+internal import Clocks
+internal import CoreGraphics
+@unsafe @preconcurrency internal import CoreImage
+internal import CustomDump
+internal import Errors
+internal import Foundation
+internal import Imaging
+@unsafe @preconcurrency internal import IOSurface
+@unsafe @preconcurrency internal import ScreenCaptureKit
+internal import Synchronization
+internal import Testing
+internal import TestSupport
+internal import WindowLayout
 
-@testable import WindowServer
+@testable internal import WindowServer
 
 // --- [DOUBLES] -------------------------------------------------------------------------
 
@@ -26,20 +27,20 @@ private final class TestAXWindowState: Sendable {
 
     struct State: Sendable {
         var enhancedByPID: [pid_t: Bool] = [:]
-        var enhancedWriteError: WindowServerError?
-        var readBackError: WindowServerError?
+        var enhancedWriteError: DomainError<WindowServerReason>?
+        var readBackError: DomainError<WindowServerReason>?
         var framesByWindow: [CGWindowID: CGRect] = [:]
         var writeCalls: [WriteCall] = []
         var enhancedToggleCalls: [(pid: pid_t, enabled: Bool)] = []
         var raisedWindows: [CGWindowID] = []
-        var systemMenuCalls: [String] = []
+        var systemMenuCalls: [SystemWindowAction] = []
     }
 
     let state = Mutex(State())
 
     func makeAccess() -> AXWindowAccess {
         AXWindowAccess(
-            frame: { [self] windowID, _ throws(WindowServerError) -> CGRect? in
+            frame: { [self] windowID, _ throws(DomainError<WindowServerReason>) -> CGRect? in
                 if let readBackError = state.withLock({ current in current.readBackError }) {
                     throw readBackError
                 }
@@ -47,9 +48,9 @@ private final class TestAXWindowState: Sendable {
             },
             role: { _, _ in .window },
             isSettable: { _, _, _ in true },
-            writeFrameAttribute: { [self] attribute, value, windowID, pid throws(WindowServerError) in
+            writeFrameAttribute: { [self] attribute, value, windowID, pid throws(DomainError<WindowServerReason>) in
                 guard case .rect(let rect) = value else {
-                    throw WindowServerError(subject: attribute.rawValue, reason: .invalidValue(value))
+                    throw DomainError<WindowServerReason>(subject: attribute.rawValue, reason: .invalidValue(value))
                 }
                 state.withLock { current in
                     current.writeCalls.append(WriteCall(windowID: windowID, pid: pid, attribute: attribute, frame: rect))
@@ -59,7 +60,7 @@ private final class TestAXWindowState: Sendable {
             enhancedUserInterface: { [self] pid in
                 state.withLock { current in current.enhancedByPID[pid] ?? false }
             },
-            setEnhancedUserInterface: { [self] enabled, pid throws(WindowServerError) in
+            setEnhancedUserInterface: { [self] enabled, pid throws(DomainError<WindowServerReason>) in
                 if let writeError = state.withLock({ current in current.enhancedWriteError }) {
                     throw writeError
                 }
@@ -88,6 +89,7 @@ private final class TestCaptureState: Sendable {
         var scImage: CGImage?
         var markedTransientCount = 0
         var backingStoreCalls = 0
+        var backingStoreRequests: [[CGWindowID]] = []
         var scCalls = 0
     }
 
@@ -95,19 +97,20 @@ private final class TestCaptureState: Sendable {
 
     func makeSource() -> WindowCaptureSource {
         WindowCaptureSource(
-            captureBackingStore: { [self] _, _, _ in
+            captureBackingStore: { [self] ids, _, _ in
                 state.withLock { current in
                     current.backingStoreCalls += 1
+                    current.backingStoreRequests.append(ids)
                     return current.backingStoreImages
                 }
             },
-            captureViaScreenCaptureKit: { [self] _, _, _, _ async throws(WindowServerError) -> CGImage in
+            captureViaScreenCaptureKit: { [self] _, _, _, _ async throws(DomainError<WindowServerReason>) -> CGImage in
                 let image = state.withLock { current -> CGImage? in
                     current.scCalls += 1
                     return current.scImage
                 }
                 guard let image else {
-                    throw WindowServerError(subject: "mock SC", reason: .noBackingStore)
+                    throw DomainError<WindowServerReason>(subject: "mock SC", reason: .noBackingStore)
                 }
                 return image
             },
@@ -118,7 +121,7 @@ private final class TestCaptureState: Sendable {
     }
 }
 
-// --- [HELPERS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func makeSolidImage(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat, width: Int = 16, height: Int = 16) throws -> CGImage {
     let space = CGColorSpaceCreateDeviceRGB()
@@ -229,7 +232,7 @@ struct AccessibilityAndCaptureTests {
         expectNoDifference(double.state.withLock(\.raisedWindows), [11])
 
         try FrameWriter.invokeSystemTilingMenu(.leftHalf, windowID: 11, pid: 99, accessor: accessor)
-        expectNoDifference(double.state.withLock(\.systemMenuCalls), [SystemTilingAction.leftHalf.rawValue])
+        expectNoDifference(double.state.withLock(\.systemMenuCalls), [.leftHalf])
 
         let nilReadBackAccess = AXWindowAccess(
             frame: { _, _ in nil },
@@ -241,7 +244,7 @@ struct AccessibilityAndCaptureTests {
             performRaise: { _, _ in },
             performSystemMenuAction: { _, _, _ in },
         )
-        await #expect(throws: WindowServerError(subject: "window 11 frame", reason: .unanswered)) {
+        await #expect(throws: DomainError<WindowServerReason>(subject: "window 11 frame", reason: .unanswered)) {
             _ = try await FrameWriter.apply(
                 target,
                 to: 11,
@@ -265,15 +268,13 @@ struct AccessibilityAndCaptureTests {
             to: to,
             policy: MotionPolicy(duration: .milliseconds(48), stepInterval: .milliseconds(16), curve: .easeOut),
         )
-        let collected = Mutex<[CGRect]>([])
-        let consumer = Task {
-            for await rect in motion.frames(clock: clock) {
-                collected.withLock { items in items.append(rect) }
-            }
+        let stream = motion.frames(clock: clock)
+        var iterator = stream.makeAsyncIterator()
+        var frames: [CGRect] = []
+        for _ in 0..<3 {
+            await clock.advance(by: .milliseconds(16))
+            if let frame = await iterator.next() { frames.append(frame) }
         }
-        await clock.advance(by: .milliseconds(48))
-        await consumer.value
-        let frames = collected.withLock { $0 }
         expectNoDifference(frames.count, 3)
         expectNoDifference(frames.last, to)
     }
@@ -308,7 +309,7 @@ struct AccessibilityAndCaptureTests {
             WindowRecord(id: 10, ownerPID: 50, bounds: CGRect(x: 100, y: 100, width: 600, height: 400)),
             WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 150, y: 80, width: 400, height: 500), parentID: 10),
         ]
-        let catalog = WindowCatalog(connection: connection, source: WindowCatalogSource(windows: { _, _ in windows }))
+        let catalog = WindowCatalog(connection: connection, source: .snapshot(windows))
         let captureDouble = TestCaptureState()
         captureDouble.state.withLock { current in
             current.backingStoreImages = [transparent]
@@ -330,13 +331,14 @@ struct AccessibilityAndCaptureTests {
         }
         let fallbackCaptured = try await service.captureWindow(10)
         expectNoDifference(captureDouble.state.withLock(\.scCalls), 2)
-        expectNoDifference(captureDouble.state.withLock(\.backingStoreCalls), 1)
+        expectNoDifference(captureDouble.state.withLock(\.backingStoreCalls), 3)
+        expectNoDifference(captureDouble.state.withLock(\.backingStoreRequests), [[10, 11], [10], [11]])
         expectNoDifference(fallbackCaptured.childWindowIDs, [11])
 
         captureDouble.state.withLock { current in
             current.backingStoreImages = [transparent]
         }
-        let failure = await #expect(throws: WindowServerError.self) {
+        let failure = await #expect(throws: DomainError<WindowServerReason>.self) {
             _ = try await service.captureWindow(10)
         }
         let attemptCount: Int? =
@@ -351,7 +353,8 @@ struct AccessibilityAndCaptureTests {
     func wallpaperPaletteServiceThrottlesExtractionsWithTestClock() async throws {
         let wallpaper = try makeSolidImage(red: 0.1, green: 0.4, blue: 0.9, alpha: 1.0, width: 32, height: 32)
         let captureCount = Mutex(0)
-        let source = WallpaperSource(
+        let clock = TestClock()
+        let service = WallpaperPaletteService(
             captureWallpaperImage: { _ in
                 captureCount.withLock { count in count += 1 }
                 return (700, wallpaper)
@@ -359,10 +362,6 @@ struct AccessibilityAndCaptureTests {
             systemAccentSwatch: {
                 ImagePalette.Swatch(linearRGB: SIMD3(0, 0.5, 1), weight: 1)
             },
-        )
-        let clock = TestClock()
-        let service = WallpaperPaletteService(
-            source: source,
             clock: clock,
             policy: WallpaperPalettePolicy(throttleInterval: .seconds(2), swatchCount: 4),
         )
@@ -378,7 +377,7 @@ struct AccessibilityAndCaptureTests {
     }
 
     @Test
-    func menuBarClearanceComputesUnobstructedSpanBetweenLeftMenuAndStatusItems() {
+    func menuBarClearanceComputesUnobstructedSpanBetweenLeftMenuAndStatusItems() async {
         let clock = TestClock()
         let monitor = MenuBarClearanceMonitor(
             sampler: { displayID, displayBounds, menuBarHeight, _ in
@@ -391,7 +390,7 @@ struct AccessibilityAndCaptureTests {
             },
             clock: clock,
         )
-        let clearance = monitor.refresh(
+        let clearance = await monitor.refresh(
             displayID: 1,
             displayBounds: CGRect(x: 0, y: 0, width: 1512, height: 982),
             menuBarHeight: 24,
@@ -420,7 +419,7 @@ struct AccessibilityAndCaptureTests {
         let electronDouble = TestAXWindowState()
         electronDouble.state.withLock { current in
             current.enhancedByPID[100] = true
-            current.enhancedWriteError = WindowServerError(subject: "AXEnhancedUserInterface", reason: .unanswered)
+            current.enhancedWriteError = DomainError<WindowServerReason>(subject: "AXEnhancedUserInterface", reason: .unanswered)
         }
         let electronResult = try await FrameWriter.apply(
             target,
@@ -434,9 +433,9 @@ struct AccessibilityAndCaptureTests {
         expectNoDifference(electronDouble.state.withLock(\.writeCalls).map(\.attribute), [.position, .size])
 
         electronDouble.state.withLock { current in
-            current.readBackError = WindowServerError(subject: "frame readback", reason: .unanswered)
+            current.readBackError = DomainError<WindowServerReason>(subject: "frame readback", reason: .unanswered)
         }
-        await #expect(throws: WindowServerError(subject: "frame readback", reason: .unanswered)) {
+        await #expect(throws: DomainError<WindowServerReason>(subject: "frame readback", reason: .unanswered)) {
             _ = try await FrameWriter.apply(
                 target,
                 to: 12,
@@ -475,7 +474,7 @@ struct AccessibilityAndCaptureTests {
             WindowRecord(id: 10, ownerPID: 50, bounds: CGRect(x: 0, y: 0, width: 200, height: 100)),
             WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 150, y: 60, width: 100, height: 80), parentID: 10),
         ]
-        let catalog = WindowCatalog(connection: connection, source: WindowCatalogSource(windows: { _, _ in windows }))
+        let catalog = WindowCatalog(connection: connection, source: .snapshot(windows))
         let captureDouble = TestCaptureState()
         captureDouble.state.withLock { current in
             current.backingStoreImages = [rootImage, childImage]

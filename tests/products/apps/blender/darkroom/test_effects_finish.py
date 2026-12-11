@@ -173,7 +173,9 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(dar
     refused(emulation_mod.Emulation().prepared(darkroom.stage(camera_scene, grad, oversized)), darkroom.records.Reason.OUTSIDE)
 
     def rgb_buf() -> OpenImageIO.ImageBuf:
-        return settled(darkroom.imaging.located(grad[..., :3], OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(32, 32, 3, OpenImageIO.FLOAT))))
+        buf = settled(darkroom.imaging.located(grad[..., :3], OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(32, 32, 3, OpenImageIO.FLOAT))))
+        assert isinstance(buf, OpenImageIO.ImageBuf)
+        return buf
 
     low_px = settled(darkroom.imaging.pixels(settled(emulation_mod.Compression(quality=15, generations=2).applied(rgb_buf()))))
     high_px = settled(darkroom.imaging.pixels(settled(emulation_mod.Compression(quality=95, generations=2).applied(rgb_buf()))))

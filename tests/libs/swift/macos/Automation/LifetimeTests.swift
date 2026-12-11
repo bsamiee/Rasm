@@ -1,16 +1,17 @@
-import AsyncAlgorithms
-import CasePathsCore
-import Clocks
-import CustomDump
-import Diagnostics
-import Foundation
-import Processes
-import Synchronization
-import System
-import TestSupport
-import Testing
+internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import Clocks
+internal import CustomDump
+internal import Diagnostics
+internal import Errors
+internal import Foundation
+internal import Processes
+internal import Synchronization
+internal import System
+internal import TestSupport
+internal import Testing
 
-@testable import Automation
+@testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,7 +72,7 @@ struct LifetimeTests {
             exitSink.finish()
             await clock.advance(by: .milliseconds(300))
             let states = await collected.value
-            let reports: [Result<CrashReport, DiagnosticError>] = states.compactMap { state in state[case: \.exited]?.report }
+            let reports: [Result<CrashReport, DomainError<DiagnosticReason>>] = states.compactMap { state in state[case: \.exited]?.report }
             let matched = try #require(reports.first)
             expectNoDifference(try matched.get(), report)
         }
@@ -95,7 +96,7 @@ struct LifetimeTests {
         exitSink.yield(.failure(.noSuchProcess))
         exitSink.finish()
         let states = await collected.value
-        expectNoDifference(states, [.failed(failure: AutomationError(subject: "worker", reason: .system(.noSuchProcess)))])
+        expectNoDifference(states, [.failed(failure: DomainError<AutomationReason>(subject: "worker", reason: .system(.noSuchProcess)))])
     }
 
     @Test

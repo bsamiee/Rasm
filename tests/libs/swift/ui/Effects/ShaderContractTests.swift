@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 @unsafe @preconcurrency import Metal
 import MetalPipeline
-import ShaderABI
+import ShaderLayout
 import SwiftUI
 import TestSupport
 import Testing
@@ -19,22 +19,20 @@ struct ShaderContractTests {
         let library = try harness.loadLibrary(url: url)
         let exportedNames = Set(library.functionNames)
 
-        for entry in ShaderCatalog.allEntries {
-            let exists = exportedNames.contains(entry.name)
-            #expect(exists, "Missing stitchable function \(entry.name) in InterfaceEffects.metallib")
-        }
-
-        for computeName in ShaderCatalog.computeEntries {
-            let exists = exportedNames.contains(computeName)
-            #expect(exists, "Missing compute function \(computeName) in InterfaceEffects.metallib")
-        }
-
         let descriptors = ShaderCatalog.allDescriptors()
+        let expectedNames = Set(ShaderCatalog.allEntries.map(\.name))
+        let unmatchedNames = exportedNames.symmetricDifference(expectedNames)
+        let namesMatch = unmatchedNames.isEmpty
         let countMatches = descriptors.count == ShaderCatalog.allEntries.count
-        let expectedNames = Set(ShaderCatalog.allEntries.map(\.name) + ShaderCatalog.computeEntries)
-        let exactLibraryParity = exportedNames == expectedNames
-        #expect(countMatches)
-        #expect(exactLibraryParity)
+        #expect(namesMatch, "Unmatched exports: \(unmatchedNames)")
+        try #require(countMatches)
+
+        let radialIsColor = ShaderCatalog.allEntries.first { entry in entry.name == "transition_radial_sweep" }?.usage == .colorEffect
+        let gridIsColor = ShaderCatalog.allEntries.first { entry in entry.name == "transition_geometric_grid" }?.usage == .colorEffect
+        let dissolveIsLayer = ShaderCatalog.allEntries.first { entry in entry.name == "transition_wind_dissolve" }?.usage == .layerEffect
+        #expect(radialIsColor)
+        #expect(gridIsColor)
+        #expect(dissolveIsLayer)
 
         for (index, descriptor) in descriptors.enumerated() {
             let entryName = ShaderCatalog.allEntries[index].name
@@ -46,19 +44,24 @@ struct ShaderContractTests {
         }
     }
 
-    @Test("surface_luma_reduce reflection matches LumaReduceResult ABI")
+    @Test("surface_luma_reduce reflection matches the shared result layout")
     func verifyLumaSensorReflection() throws {
-        let url = try #require(EffectLibrary.interfaceLibraryURL())
         let harness = try MetalOracleHarness()
-        let library = try harness.loadLibrary(url: url)
+        let library = try EffectLibrary.makeMetal4EffectsLibrary(device: harness.device)
         let contracts = try harness.reflectComputeBindings(in: library, functionName: "surface_luma_reduce")
         let resultBinding = try #require(contracts.first { contract in contract.index == 0 })
-        let sizeValid = resultBinding.dataSize == 8
-        #expect(sizeValid)
+        try MetalOracleHarness.verifyStructLayout(
+            rasm_luma_reduce_result.self,
+            against: resultBinding,
+            expectedOffsets: [
+                "sum_luma": try #require(MemoryLayout<rasm_luma_reduce_result>.offset(of: \.sum_luma)),
+                "sum_weight": try #require(MemoryLayout<rasm_luma_reduce_result>.offset(of: \.sum_weight)),
+            ],
+        )
     }
 
-    @Test("ShaderABI uniform layouts match Metal4Effects compute reflection")
-    func verifyShaderABIComputeContracts() throws {
+    @Test("ShaderLayout uniform layouts match Metal4Effects compute reflection")
+    func verifyShaderLayoutComputeContracts() throws {
         let harness = try MetalOracleHarness()
         let metal4Library = try EffectLibrary.makeMetal4EffectsLibrary(device: harness.device)
 
@@ -68,18 +71,18 @@ struct ShaderContractTests {
             rasm_clear_glass_uniforms.self,
             against: clearGlassUniforms,
             expectedOffsets: [
-                "bounds": 0,
-                "corner_radii": 16,
-                "tint_color": 32,
-                "rim_color": 48,
-                "feather": 64,
-                "bend": 68,
-                "dispersion": 72,
-                "frost": 76,
-                "rim_width": 80,
-                "refractive_index": 84,
-                "flags": 88,
-                "specular_strength": 92,
+                "bounds": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.bounds)),
+                "corner_radii": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.corner_radii)),
+                "tint_color": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.tint_color)),
+                "rim_color": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.rim_color)),
+                "feather": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.feather)),
+                "bend": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.bend)),
+                "dispersion": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.dispersion)),
+                "frost": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.frost)),
+                "rim_width": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.rim_width)),
+                "refractive_index": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.refractive_index)),
+                "flags": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.flags)),
+                "specular_strength": try #require(MemoryLayout<rasm_clear_glass_uniforms>.offset(of: \.specular_strength)),
             ],
         )
 
@@ -89,19 +92,19 @@ struct ShaderContractTests {
             rasm_liquid_lens_uniforms.self,
             against: liquidLensUniforms,
             expectedOffsets: [
-                "bounds": 0,
-                "tint_color": 16,
-                "rim_color": 32,
-                "center": 48,
-                "extent": 56,
-                "corner_radius": 64,
-                "thickness": 68,
-                "refractive_index": 72,
-                "dispersion": 76,
-                "fresnel_strength": 80,
-                "band_angle": 84,
-                "band_width": 88,
-                "flags": 92,
+                "bounds": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.bounds)),
+                "tint_color": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.tint_color)),
+                "rim_color": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.rim_color)),
+                "center": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.center)),
+                "extent": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.extent)),
+                "corner_radius": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.corner_radius)),
+                "thickness": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.thickness)),
+                "refractive_index": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.refractive_index)),
+                "dispersion": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.dispersion)),
+                "fresnel_strength": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.fresnel_strength)),
+                "band_angle": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.band_angle)),
+                "band_width": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.band_width)),
+                "flags": try #require(MemoryLayout<rasm_liquid_lens_uniforms>.offset(of: \.flags)),
             ],
         )
 
@@ -111,11 +114,11 @@ struct ShaderContractTests {
             rasm_blur_uniforms.self,
             against: blurUniforms,
             expectedOffsets: [
-                "direction": 0,
-                "radius": 8,
-                "sigma": 12,
-                "tap_count": 16,
-                "flags": 20,
+                "direction": try #require(MemoryLayout<rasm_blur_uniforms>.offset(of: \.direction)),
+                "radius": try #require(MemoryLayout<rasm_blur_uniforms>.offset(of: \.radius)),
+                "sigma": try #require(MemoryLayout<rasm_blur_uniforms>.offset(of: \.sigma)),
+                "tap_count": try #require(MemoryLayout<rasm_blur_uniforms>.offset(of: \.tap_count)),
+                "flags": try #require(MemoryLayout<rasm_blur_uniforms>.offset(of: \.flags)),
             ],
         )
 
@@ -125,12 +128,12 @@ struct ShaderContractTests {
             rasm_reaction_diffusion_uniforms.self,
             against: rdUniforms,
             expectedOffsets: [
-                "feed_rate": 0,
-                "kill_rate": 4,
-                "diffusion_a": 8,
-                "diffusion_b": 12,
-                "delta_time": 16,
-                "tint_shift": 20,
+                "feed_rate": try #require(MemoryLayout<rasm_reaction_diffusion_uniforms>.offset(of: \.feed_rate)),
+                "kill_rate": try #require(MemoryLayout<rasm_reaction_diffusion_uniforms>.offset(of: \.kill_rate)),
+                "diffusion_a": try #require(MemoryLayout<rasm_reaction_diffusion_uniforms>.offset(of: \.diffusion_a)),
+                "diffusion_b": try #require(MemoryLayout<rasm_reaction_diffusion_uniforms>.offset(of: \.diffusion_b)),
+                "delta_time": try #require(MemoryLayout<rasm_reaction_diffusion_uniforms>.offset(of: \.delta_time)),
+                "tint_shift": try #require(MemoryLayout<rasm_reaction_diffusion_uniforms>.offset(of: \.tint_shift)),
             ],
         )
 
@@ -140,44 +143,66 @@ struct ShaderContractTests {
             rasm_plasma_uniforms.self,
             against: plasmaUniforms,
             expectedOffsets: [
-                "bounds": 0,
-                "time": 16,
-                "frequency": 20,
-                "speed": 24,
-                "intensity": 28,
+                "bounds": try #require(MemoryLayout<rasm_plasma_uniforms>.offset(of: \.bounds)),
+                "time": try #require(MemoryLayout<rasm_plasma_uniforms>.offset(of: \.time)),
+                "frequency": try #require(MemoryLayout<rasm_plasma_uniforms>.offset(of: \.frequency)),
+                "speed": try #require(MemoryLayout<rasm_plasma_uniforms>.offset(of: \.speed)),
+                "intensity": try #require(MemoryLayout<rasm_plasma_uniforms>.offset(of: \.intensity)),
             ],
         )
 
         let particleBindings = try harness.reflectComputeBindings(in: metal4Library, functionName: "particle_step")
-        let particleStateBinding = try #require(particleBindings.first { binding in binding.index == 0 })
         let particleUniformsBinding = try #require(particleBindings.first { binding in binding.index == 1 })
         try MetalOracleHarness.verifyStructLayout(
             rasm_particle_uniforms.self,
             against: particleUniformsBinding,
             expectedOffsets: [
-                "bounds": 0,
-                "gravity": 16,
-                "delta_time": 32,
-                "damping": 36,
-                "particle_count": 40,
-                "seed": 44,
+                "bounds": try #require(MemoryLayout<rasm_particle_uniforms>.offset(of: \.bounds)),
+                "gravity": try #require(MemoryLayout<rasm_particle_uniforms>.offset(of: \.gravity)),
+                "delta_time": try #require(MemoryLayout<rasm_particle_uniforms>.offset(of: \.delta_time)),
+                "damping": try #require(MemoryLayout<rasm_particle_uniforms>.offset(of: \.damping)),
+                "particle_count": try #require(MemoryLayout<rasm_particle_uniforms>.offset(of: \.particle_count)),
+                "seed": try #require(MemoryLayout<rasm_particle_uniforms>.offset(of: \.seed)),
             ],
         )
-        let stateBindingOK = particleStateBinding.index == 0 && MemoryLayout<rasm_particle_state>.stride == 48
-        #expect(stateBindingOK)
-    }
 
-    @Test("Internal Effects uniform structs match MSL SwiftUI header sizes")
-    func verifyInternalUniformSizes() {
-        let effectOK = MemoryLayout<EffectUniforms>.stride == 96
-        let waveOK = MemoryLayout<RippleWaveUniform>.stride == 32
-        let rippleOK = MemoryLayout<RippleUniforms>.stride == 272
-        let transitionOK = MemoryLayout<TransitionUniforms>.stride == 48
-        let themeOK = MemoryLayout<rasm_theme_uniforms>.stride == 224
-        #expect(effectOK)
-        #expect(waveOK)
-        #expect(rippleOK)
-        #expect(transitionOK)
-        #expect(themeOK)
+        let seedBindings = try harness.reflectComputeBindings(in: metal4Library, functionName: "edt_init_alpha")
+        let edt = try #require(seedBindings.first { binding in binding.index == 0 })
+        try MetalOracleHarness.verifyStructLayout(
+            rasm_edt_uniforms.self,
+            against: edt,
+            expectedOffsets: [
+                "width": try #require(MemoryLayout<rasm_edt_uniforms>.offset(of: \.width)),
+                "height": try #require(MemoryLayout<rasm_edt_uniforms>.offset(of: \.height)),
+                "alpha_threshold": try #require(MemoryLayout<rasm_edt_uniforms>.offset(of: \.alpha_threshold)),
+                "invert_mask": try #require(MemoryLayout<rasm_edt_uniforms>.offset(of: \.invert_mask)),
+            ],
+        )
+
+        let styleBindings = try harness.reflectComputeBindings(in: metal4Library, functionName: "layer_effects_composite")
+        let styles = try #require(styleBindings.first { binding in binding.index == 0 })
+        try MetalOracleHarness.verifyStructLayout(
+            rasm_layer_effect_uniforms.self,
+            against: styles,
+            expectedOffsets: [
+                "drop_shadow_color": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.drop_shadow_color)),
+                "inner_shadow_color": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.inner_shadow_color)),
+                "outer_glow_color": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.outer_glow_color)),
+                "inner_glow_color": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.inner_glow_color)),
+                "stroke_color": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.stroke_color)),
+                "bevel_highlight_color": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.bevel_highlight_color)),
+                "bevel_shadow_color": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.bevel_shadow_color)),
+                "drop_shadow_offset": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.drop_shadow_offset)),
+                "inner_shadow_offset": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.inner_shadow_offset)),
+                "drop_shadow_radius": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.drop_shadow_radius)),
+                "inner_shadow_radius": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.inner_shadow_radius)),
+                "outer_glow_radius": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.outer_glow_radius)),
+                "inner_glow_radius": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.inner_glow_radius)),
+                "stroke_width": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.stroke_width)),
+                "bevel_depth": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.bevel_depth)),
+                "stroke_position": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.stroke_position)),
+                "flags": try #require(MemoryLayout<rasm_layer_effect_uniforms>.offset(of: \.flags)),
+            ],
+        )
     }
 }

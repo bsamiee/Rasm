@@ -165,7 +165,7 @@ const runBenchmark = Effect.fnUntraced(function* ({ argv, cwd, subcommand }: { r
     const sanitized = yield* runSanitized.env();
     const subject = CommandLine.display(argv);
     const handle = yield* spawn(argv, { cwd, env: sanitized, stdin: 'inherit', detached: false });
-    const tee = (stream: typeof handle.stdout, target: typeof stdout) =>
+    const tee = (stream: typeof handle.stdout, target: { readonly write: (chunk: string) => unknown }) =>
         stream.pipe(
             Stream.decodeText,
             Stream.tap((chunk) => Effect.sync(() => target.write(chunk))),
@@ -220,57 +220,62 @@ const bench = Object.assign(
             yield* Boolean.match(dryRun, {
                 onTrue: () => Console.log(`would run: ${CommandLine.display(argv)}`),
                 onFalse: () =>
-                    Match.value({ mode, subcommand }).pipe(
-                        Match.when({ mode: 'executable' }, () => runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
-                        Match.when(
-                            { mode: 'benchmark', subcommand: 'update' },
-                            Effect.fnUntraced(function* () {
-                                const thresholdsDir = join(cwd, thresholdsPath);
-                                const thresholdsRel = relative(root, thresholdsDir).replaceAll('\\', '/');
-                                const listed = yield* run(['git', 'ls-tree', '-z', '-r', '--name-only', 'HEAD', '--', thresholdsRel || '.'], { cwd: root }).pipe(
-                                    Effect.map((result) => result.stdout.split('\0').filter((line) => String.isNonEmpty(line) && line.endsWith(THRESHOLD_SUFFIX) && !posix.relative(thresholdsRel, line).includes('/'))),
-                                    Effect.orElseSucceed(Array.empty<string>),
-                                );
-                                const [committedEntries, priorDisk] = yield* Effect.all(
-                                    [
-                                        Effect.forEach(
-                                            listed,
-                                            Effect.fnUntraced(function* (gitPath: string) {
-                                                const shown = yield* run(['git', 'show', `HEAD:${gitPath}`], { cwd: root });
-                                                const decoded = yield* decodeThresholds(shown.stdout, `HEAD:${gitPath}`);
-                                                return [posix.relative(thresholdsRel, gitPath), decoded] as const;
-                                            }),
-                                            { concurrency: 'unbounded' },
-                                        ),
-                                        readDiskThresholds(thresholdsDir),
-                                    ],
-                                    { concurrency: 'unbounded' },
-                                );
-                                const baseline = mergeBaselines(priorDisk.parsed, Record.fromEntries(committedEntries));
-                                yield* runBenchmark({ argv, cwd, subcommand });
-                                const updatedDisk = yield* readDiskThresholds(thresholdsDir);
-                                const violations = validateRatchet(baseline, updatedDisk.parsed);
-                                yield* Option.liftPredicate(violations, Array.isReadonlyArrayNonEmpty).pipe(
-                                    Option.map((loosened) => {
-                                        const added = Array.difference(Record.keys(updatedDisk.raw), Record.keys(priorDisk.raw));
-                                        return Effect.when(fs.makeDirectory(thresholdsDir, { recursive: true }), Effect.succeed(!Record.isEmptyReadonlyRecord(priorDisk.raw))).pipe(
-                                            Effect.andThen(
-                                                Effect.all(
-                                                    [
-                                                        Effect.forEach(Record.toEntries(priorDisk.raw), ([file, text]) => fs.writeFileString(join(thresholdsDir, file), text), { concurrency: 'unbounded', discard: true }),
-                                                        Effect.forEach(added, (file) => fs.remove(join(thresholdsDir, file), { force: true }), { concurrency: 'unbounded', discard: true }),
-                                                    ],
-                                                    { concurrency: 'unbounded', discard: true },
+                    Match.value(mode).pipe(
+                        Match.when('executable', () => runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })),
+                        Match.when('benchmark', () =>
+                            Match.value(subcommand).pipe(
+                                Match.when(
+                                    'update',
+                                    Effect.fnUntraced(function* () {
+                                        const thresholdsDir = join(cwd, thresholdsPath);
+                                        const thresholdsRel = relative(root, thresholdsDir).replaceAll('\\', '/');
+                                        const listed = yield* run(['git', 'ls-tree', '-z', '-r', '--name-only', 'HEAD', '--', thresholdsRel || '.'], { cwd: root }).pipe(
+                                            Effect.map((result) => result.stdout.split('\0').filter((line) => String.isNonEmpty(line) && line.endsWith(THRESHOLD_SUFFIX) && !posix.relative(thresholdsRel, line).includes('/'))),
+                                            Effect.orElseSucceed(Array.empty<string>),
+                                        );
+                                        const [committedEntries, priorDisk] = yield* Effect.all(
+                                            [
+                                                Effect.forEach(
+                                                    listed,
+                                                    Effect.fnUntraced(function* (gitPath: string) {
+                                                        const shown = yield* run(['git', 'show', `HEAD:${gitPath}`], { cwd: root });
+                                                        const decoded = yield* decodeThresholds(shown.stdout, `HEAD:${gitPath}`);
+                                                        return [posix.relative(thresholdsRel, gitPath), decoded] as const;
+                                                    }),
+                                                    { concurrency: 'unbounded' },
                                                 ),
-                                            ),
-                                            Effect.andThen(Effect.fail(NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected loosened benchmark thresholds', findings: loosened }, thresholdsDir))),
+                                                readDiskThresholds(thresholdsDir),
+                                            ],
+                                            { concurrency: 'unbounded' },
+                                        );
+                                        const baseline = mergeBaselines(priorDisk.parsed, Record.fromEntries(committedEntries));
+                                        yield* runBenchmark({ argv, cwd, subcommand });
+                                        const updatedDisk = yield* readDiskThresholds(thresholdsDir);
+                                        const violations = validateRatchet(baseline, updatedDisk.parsed);
+                                        yield* Option.liftPredicate(violations, Array.isReadonlyArrayNonEmpty).pipe(
+                                            Option.map((loosened) => {
+                                                const added = Array.difference(Record.keys(updatedDisk.raw), Record.keys(priorDisk.raw));
+                                                return Effect.when(fs.makeDirectory(thresholdsDir, { recursive: true }), Effect.succeed(!Record.isEmptyReadonlyRecord(priorDisk.raw))).pipe(
+                                                    Effect.andThen(
+                                                        Effect.all(
+                                                            [
+                                                                Effect.forEach(Record.toEntries(priorDisk.raw), ([file, text]) => fs.writeFileString(join(thresholdsDir, file), text), { concurrency: 'unbounded', discard: true }),
+                                                                Effect.forEach(added, (file) => fs.remove(join(thresholdsDir, file), { force: true }), { concurrency: 'unbounded', discard: true }),
+                                                            ],
+                                                            { concurrency: 'unbounded', discard: true },
+                                                        ),
+                                                    ),
+                                                    Effect.andThen(Effect.fail(NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected loosened benchmark thresholds', findings: loosened }, thresholdsDir))),
+                                                );
+                                            }),
+                                            Effect.transposeOption,
                                         );
                                     }),
-                                    Effect.transposeOption,
-                                );
-                            }),
+                                ),
+                                Match.whenOr('check', 'stacks', () => runBenchmark({ argv, cwd, subcommand })),
+                                Match.exhaustive,
+                            ),
                         ),
-                        Match.when({ mode: 'benchmark' }, () => runBenchmark({ argv, cwd, subcommand })),
                         Match.exhaustive,
                     ),
             });

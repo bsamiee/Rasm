@@ -1,14 +1,24 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use std::alloc::System;
 
 use clap::Parser as _;
-use rasm_bench::{NativeOptions, NativeReport, NeverGrowInPlaceAlloc, must};
+use rasm_bench::{BenchError, NativeOptions, NativeReport, NeverGrowInPlaceAlloc, must};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[global_allocator]
 static ALLOCATOR: NeverGrowInPlaceAlloc = NeverGrowInPlaceAlloc::new(System);
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+#[error("retained allocation in {case}")]
+struct Retained {
+    case: String,
+    #[source]
+    source: BenchError,
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -24,7 +34,7 @@ fn main() {
             let (digest, run) = (case.prepare)();
             let samples = core::iter::repeat_with(|| {
                 let ((), stats) = must(ALLOCATOR.measure(&run));
-                must(stats.require_no_retained().map_err(|error| format!("{}: {error}", case.name)));
+                must(stats.require_no_retained().map_err(|source| Retained { case: case.name.clone(), source }));
                 stats
             })
             .take(5)

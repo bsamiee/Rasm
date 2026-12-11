@@ -1,6 +1,6 @@
 use core::assert_matches;
-use std::io::{self, Cursor};
-use std::sync::{Arc, LazyLock};
+use std::io::Cursor;
+use std::sync::Arc;
 
 use arrow::array::{AsArray as _, Int32Array, StringArray};
 use arrow::datatypes::{DataType, Field, Float64Type, Int32Type, Schema, SchemaRef, TimestampNanosecondType};
@@ -18,15 +18,11 @@ use proptest::property_test;
 use rasm_arrow::{Record, TablesError, properties, read, write};
 use rstest::rstest;
 use serde::Deserialize;
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::Builder;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
 use crate::fixtures::{Failure, ItemUuid, Sample};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| Builder::new_current_thread().build());
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -42,15 +38,9 @@ impl Record for Projection {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn sample_strategy() -> impl Strategy<Value = Sample> {
+fn sample_strategy() -> impl Strategy<Value = Result<Sample, jiff::Error>> {
     (any::<[u8; 16]>(), 0_i64..2_000_000_000_000_i64, -1_000.0_f64..1_000.0_f64, prop::option::of("[a-z0-9]{0,8}"), prop::collection::vec(-100_i32..100, 0..4)).prop_map(
-        |(bytes, millis, meters, label, tags)| Sample {
-            id: ItemUuid::from_bytes(bytes),
-            recorded_at: Timestamp::from_millisecond(millis).unwrap_or(Timestamp::UNIX_EPOCH),
-            span: Length::new::<meter>(meters),
-            label,
-            tags,
-        },
+        |(bytes, millis, meters, label, tags)| Ok(Sample { id: ItemUuid::from_bytes(bytes), recorded_at: Timestamp::from_millisecond(millis)?, span: Length::new::<meter>(meters), label, tags }),
     )
 }
 
@@ -75,7 +65,7 @@ async fn write_honors_explicit_bloom_configuration_in_file_metadata() -> Result<
     let mut buffer = Vec::new();
     let metadata = write::<Sample, _, _, TablesError>(&mut buffer, stream::iter([Ok(vec![row])]), Some(&settings)).await?;
     assert_eq!(metadata.row_group(0).column(0).bloom_filter_offset(), None);
-    assert!(metadata.row_group(0).column(3).bloom_filter_offset().is_some(), "caller-selected non-UUID bloom filter is written");
+    assert_matches!(metadata.row_group(0).column(3).bloom_filter_offset(), Some(_), "caller-selected non-UUID bloom filter is written");
     Ok(())
 }
 
@@ -95,14 +85,16 @@ async fn write_returns_failed_input_stream_item_unchanged() -> Result<(), Failur
 #[case::mixed_empty_and_non_empty(vec![vec![], vec![0], vec![], vec![1, 2]])]
 #[tokio::test]
 async fn parquet_write_and_read_preserves_rows_across_empty_and_multi_chunks(#[case] chunks: Vec<Vec<u8>>) -> Result<(), Failure> {
-    let make_row = |seed: u8| Sample {
-        id: ItemUuid::from_bytes([seed; 16]),
-        recorded_at: Timestamp::from_millisecond(1_700_000_000_000 + i64::from(seed)).unwrap_or(Timestamp::UNIX_EPOCH),
-        span: Length::new::<meter>(f64::from(seed) * 1.25),
-        label: (seed % 2 == 0).then(|| format!("row-{seed}")),
-        tags: vec![i32::from(seed), i32::from(seed) + 1],
+    let make_row = |seed: u8| -> Result<Sample, jiff::Error> {
+        Ok(Sample {
+            id: ItemUuid::from_bytes([seed; 16]),
+            recorded_at: Timestamp::from_millisecond(1_700_000_000_000 + i64::from(seed))?,
+            span: Length::new::<meter>(f64::from(seed) * 1.25),
+            label: (seed % 2 == 0).then(|| format!("row-{seed}")),
+            tags: vec![i32::from(seed), i32::from(seed) + 1],
+        })
     };
-    let grouped = chunks.iter().map(|group| group.iter().copied().map(make_row).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let grouped = chunks.iter().map(|group| group.iter().copied().map(make_row).collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?;
     let expected = grouped.iter().flatten().cloned().collect::<Vec<_>>();
 
     let mut buffer = Vec::new();
@@ -126,7 +118,7 @@ async fn read_refuses_schema_mismatch_eagerly() -> Result<(), Failure> {
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
     let outcome = read::<Sample, _>(builder).err();
     assert_matches!(outcome, Some(TablesError::Columns { columns, .. }) if matches!(
-        columns.iter().map(|(field, error)| (field.name().as_str(), error)).collect::<Vec<_>>().as_slice(),
+        &columns.iter().map(|(field, error)| (field.name().as_str(), error)).collect::<Vec<_>>(),
         [("id", ArrowError::SchemaError(_)), ("recorded_at", ArrowError::SchemaError(_)), ("span", ArrowError::SchemaError(_)), ("tags", ArrowError::SchemaError(_))]
     ));
     Ok(())
@@ -153,7 +145,7 @@ async fn write_produces_canonical_uuid_bytes_timestamp_quantity_and_nulls_for_ex
     let mut bytes = Vec::new();
     let metadata = write::<Sample, _, _, TablesError>(&mut bytes, stream::iter([Ok(rows)]), None).await?;
     assert_eq!(metadata.file_metadata().num_rows(), 1);
-    assert!(metadata.row_group(0).column(0).bloom_filter_offset().is_some(), "default write creates UUID bloom filter");
+    assert_matches!(metadata.row_group(0).column(0).bloom_filter_offset(), Some(_), "default write creates UUID bloom filter");
     assert_eq!(metadata.row_group(0).column(3).bloom_filter_offset(), None);
     let batches = ParquetRecordBatchReaderBuilder::try_new(Bytes::from(bytes))?.build()?.collect::<Result<Vec<_>, _>>()?;
     let batch = &batches[0];
@@ -167,11 +159,12 @@ async fn write_produces_canonical_uuid_bytes_timestamp_quantity_and_nulls_for_ex
 
 #[property_test]
 fn parquet_round_trip_preserves_arbitrary_rows_and_chunkings(
-    #[strategy = prop::collection::vec(sample_strategy(), 0..24)] rows: Vec<Sample>,
+    #[strategy = prop::collection::vec(sample_strategy(), 0..24)] rows: Vec<Result<Sample, jiff::Error>>,
     #[strategy = 1_usize..=7] chunk_size: usize,
 ) -> Result<(), TestCaseError> {
+    let rows = rows.into_iter().collect::<Result<Vec<_>, _>>()?;
     let chunks = rows.chunks(chunk_size).map(<[Sample]>::to_vec).collect::<Vec<_>>();
-    let runtime = RUNTIME.as_ref().map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let runtime = Builder::new_current_thread().build()?;
     let loaded = runtime
         .block_on(async {
             let mut buffer = Vec::new();

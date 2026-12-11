@@ -113,7 +113,7 @@ fn main() -> ExitCode {
         async |invocation| {
             let Arguments { scenario, count, text } = invocation.args;
             let rows = match scenario {
-                Scenario::Rows | Scenario::Held => (0..count).map(|id| Ok(Row::named(id, &text))).collect(),
+                Scenario::Rows | Scenario::Held => Vec::from_fn(count, |id| Ok(Row::named(id, &text))),
                 Scenario::Nested => vec![Ok(Row::Nested(Nested {
                     title: "梁",
                     dimension: Detail { height: 42, units: "mm" },
@@ -129,7 +129,9 @@ fn main() -> ExitCode {
                     BTreeMap::from([("id", Some("rejected")), ("extra", Some("present"))]),
                     BTreeMap::from([("id", Some("last"))]),
                 ]
-                .into_iter().map(|values| Ok(Row::Map(values))).collect(),
+                .into_iter()
+                .map(|values| Ok(Row::Map(values)))
+                .collect(),
                 Scenario::Partial => vec![Ok(Row::named(1, "before")), Ok(Row::Partial(Partial)), Ok(Row::named(3, "after"))],
                 Scenario::ItemFailure => vec![Ok(Row::named(1, "before")), Err(Failure::Item), Ok(Row::named(3, "after"))],
             };

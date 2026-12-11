@@ -72,7 +72,7 @@ def test_preset_user_layering_and_no_clobber(identity: Identity) -> None:
 
     saved_path = settled(preset.saved(identity, "Warm", _SamplePreset(gain=2.5, name="user_warm")))
     try:
-        assert preset.owned(identity, saved_path) is True
+        assert preset.owned(identity, saved_path)
         assert settled(preset.loaded(identity, saved_path.stem)) == _SamplePreset(gain=2.5, name="user_warm")
         refused(preset.saved(identity, "Warm", _SamplePreset(gain=3.0, name="dup")), Reason.UNWRITABLE)
 

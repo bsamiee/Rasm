@@ -55,7 +55,7 @@ def test_meter_trims_percentiles_weights_center_and_returns_nothing_on_zero_weig
     border_only = np.zeros((8, 8, 4), dtype=np.float32)
     border_only[0, 0] = (GRAY, GRAY, GRAY, 1.0)
     assert settled(Meter(center_weight=1.0).stops(ocio_config, border_only)) is NOTHING
-    (unweighted,) = settled(Meter(center_weight=0.0).stops(ocio_config, border_only)).to_list()
+    (unweighted,) = settled(Meter().stops(ocio_config, border_only)).to_list()
     assert unweighted == pytest.approx(0.0, abs=1e-4)
 
     split = np.full((4, 4, 3), GRAY * 2.0, dtype=np.float32)

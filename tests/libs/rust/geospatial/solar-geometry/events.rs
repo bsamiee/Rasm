@@ -18,8 +18,8 @@ use uom::si::f64::{Angle, Length};
 use uom::si::length::meter;
 use uom::si::time::second;
 
-use crate::Failure;
 use crate::position::golden;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ fn sun_windows_open_and_close_where_the_sun_crosses_their_elevation(#[case] elev
     let (sun, zone) = golden(Some(stated), Some(SignedDuration::from_secs(67)))?;
     let day = Range { start: date(2003, 10, 17).at(0, 0, 0, 0).to_zoned_datetime(zone.clone())?.timestamp(), end: date(2003, 10, 18).at(0, 0, 0, 0).to_zoned_datetime(zone)?.timestamp() };
     let found = windows(&sun, day, Angle::new::<degree>(elevation))?;
-    let [window] = found.as_array::<1>().ok_or(Failure::Missing("single daylight window"))?;
+    let [window] = found.as_array::<1>().ok_or(Failure::Missing(Missing::SingleDaylightWindow))?;
     let (_, start_pos) = position(&sun, window.start)?;
     let (_, end_pos) = position(&sun, window.end)?;
     assert_abs_diff_eq!(start_pos.elevation_angle(), elevation, epsilon = 1.0e-3);

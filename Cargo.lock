@@ -7302,6 +7302,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "validated",
 ]
 
 [[package]]
@@ -10616,10 +10617,12 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "criterion",
+ "derive_more",
  "dhat",
  "fs-err",
  "libc",
  "libproc",
+ "rand 0.10.4",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -10646,9 +10649,11 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "url",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -10659,6 +10664,7 @@ dependencies = [
  "bytes",
  "clap",
  "criterion",
+ "dhat",
  "futures",
  "newtype-uuid",
  "parquet",
@@ -10667,6 +10673,8 @@ dependencies = [
  "serde",
  "serde_with",
  "tango-bench",
+ "thiserror 2.0.21",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -10678,6 +10686,7 @@ dependencies = [
  "color",
  "comemo",
  "criterion",
+ "dhat",
  "fontdb 0.23.0",
  "indexmap 2.14.2",
  "itertools 0.15.0",
@@ -10696,6 +10705,7 @@ dependencies = [
  "rasm-workbooks",
  "rayon",
  "rust_xlsxwriter",
+ "thiserror 2.0.21",
  "typed_floats",
  "typst",
  "typst-bundle",
@@ -10703,6 +10713,7 @@ dependencies = [
  "typst-layout",
  "umya-spreadsheet",
  "uom",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -10739,6 +10750,7 @@ dependencies = [
  "cavalier_contours",
  "clap",
  "criterion",
+ "dhat",
  "fidget",
  "itertools 0.15.0",
  "manifold-rust",
@@ -10769,6 +10781,7 @@ dependencies = [
  "jiff 1.1.0",
  "nalgebra",
  "ndarray 0.17.2",
+ "nonempty-collections",
  "parry3d-f64",
  "rasm-bench",
  "rasm-proximity",
@@ -10780,6 +10793,7 @@ dependencies = [
  "thiserror 2.0.21",
  "typed_floats",
  "uom",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -10818,10 +10832,14 @@ dependencies = [
  "rasm-drawing",
  "rasm-dwg",
  "rasm-ifc",
+ "serde",
  "serde_json",
+ "serde_path_to_error",
  "tango-bench",
+ "thiserror 2.0.21",
  "typed_floats",
  "uom",
+ "xxhash-rust",
  "zip",
 ]
 
@@ -10854,6 +10872,7 @@ dependencies = [
  "rasm-stats",
  "rayon",
  "tango-bench",
+ "thiserror 2.0.21",
  "typed_floats",
  "uom",
 ]
@@ -10867,6 +10886,7 @@ dependencies = [
  "criterion",
  "fs-err",
  "futures",
+ "nonempty-collections",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry-proto",
@@ -10880,9 +10900,12 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "validated",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -10898,11 +10921,14 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "nonempty-collections",
  "rasm-bench",
  "rasm-http",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "validated",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -10925,6 +10951,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing-subscriber",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -11409,6 +11436,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "nonempty-collections",
  "rasm-http",
  "rstest",
  "sysexits",
@@ -11418,6 +11446,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-test",
+ "validated",
 ]
 
 [[package]]
@@ -11781,6 +11810,7 @@ name = "rasm-optimization-tests"
 version = "0.0.0"
 dependencies = [
  "approx 0.7.0",
+ "bounded-integer",
  "clarabel",
  "good_lp",
  "itertools 0.15.0",

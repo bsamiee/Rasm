@@ -4,6 +4,16 @@ use rasm_site::{ElevationError, SiteError};
 use rasm_solar_geometry::SolarError;
 use typed_floats::InvalidNumber;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    CollectionEnvelopeFloor,
+    RightsEnvelopeHeight,
+    SingleDaylightWindow,
+    Transmittance,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -22,8 +32,8 @@ enum Failure {
     Proximity(NEVec<ProximityError>),
     #[error(transparent)]
     Float(#[from] InvalidNumber),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<ProximityError>> for Failure {

@@ -19,6 +19,4 @@ public struct SecurityStatus: Error, Equatable, Hashable, Sendable, StatusCode, 
     public var name: String {
         (SecCopyErrorMessageString(code, nil) as String?) ?? String(code)
     }
-
-    public var errorDescription: String? { name }
 }

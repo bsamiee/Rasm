@@ -3,8 +3,9 @@
 import itertools
 import pathlib
 
-from expression import NOTHING, Ok, Some
+from expression import NOTHING, Ok, option, Some
 import numpy as np
+import numpy.typing as npt
 import OpenImageIO
 import psdtags
 import PyOpenColorIO
@@ -203,7 +204,7 @@ def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_a
     planes = {beauty: beauty_pixels, depth: depth_pixels}
 
     path = tmp_path / "multi.exr"
-    storage = Storage(depth=Depth.HALF, compression=Some(images.Dwa(level=45)))
+    storage = Storage(depth=Depth.HALF, compression=Some(images.Dwa()))
     settled(Multilayer.written(path, tuple(itertools.batched((beauty, depth), passes)), storage, (8, 6), {"volatile": "v1", "stable": "keep"}, lambda p: Ok(planes[p])))
 
     multi = settled(Multilayer.read(path))
@@ -234,7 +235,7 @@ def test_multilayer_fingerprint_filters_metadata_without_excluding_pixels(tmp_pa
     plane = np.full((2, 3, 3), 0.5, dtype=np.float32)
     distances = np.ones((2, 3, 1), dtype=np.float32)
 
-    def written(name: str, volatile: str, stable: str, pixels: np.ndarray) -> Multilayer:
+    def written(name: str, volatile: str, stable: str, pixels: npt.NDArray[np.float32]) -> Multilayer:
         path = tmp_path / f"{name}.exr"
         planes = {beauty: pixels, depth: distances}
         settled(Multilayer.written(path, tuple(itertools.batched((beauty, depth), passes)), storage, (3, 2), {"volatile": volatile, "stable": stable}, lambda item: Ok(planes[item])))
@@ -258,15 +259,14 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
     clamped_zero, clamped_max = 0x00923456, 0xFF654321
     manifest = '{"floor": "00123456", "hero": "ffe54321"}'
 
-    def rank_plane(id_bits: int, cov: float) -> np.ndarray:
+    def rank_plane(id_bits: int, cov: float) -> npt.NDArray[np.float32]:
         buf = np.zeros((2, 2, 4), dtype=np.float32)
         buf.view(np.uint32)[0, 0, 0] = id_bits
         buf[0, 0, 1] = cov
         return buf
 
     crypto_path = tmp_path / "crypto.exr"
-    out = OpenImageIO.ImageOutput.create(str(crypto_path))
-    assert out is not None
+    (out,) = option.of_optional(OpenImageIO.ImageOutput.create(str(crypto_path))).to_list()
     specs = []
     for view_name in ("left", "right"):
         spec = OpenImageIO.ImageSpec(2, 2, 4, OpenImageIO.FLOAT)

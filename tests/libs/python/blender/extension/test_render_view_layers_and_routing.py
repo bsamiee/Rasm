@@ -28,8 +28,8 @@ def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persi
 
     for target in ("Hero", "Props", "Env"):
         flags = {child.collection.name: child.indirect_only for child in scene.view_layers[target].layer_collection.children}
-        assert flags[target] is False
-        assert all(flags[other] is True for other in ("Hero", "Props", "Env") if other != target)
+        assert not flags[target]
+        assert all(flags[other] for other in ("Hero", "Props", "Env") if other != target)
 
     count_before = len(scene.view_layers)
     refused(call_op(active, render.view_layer_split.key, {"others": "indirect_only"}), Reason.FAILED)
@@ -65,7 +65,7 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
         settled(call_op(active, render.view_layer_override.key, {"setup": "CLAY"}))
         assert first.material_override is not None
         settled(call_op(active, render.view_layer_override.key, {"setup": "CLAY"}))
-        assert first.material_override is None
+        assert scene.view_layers[first.name].material_override is None
 
     parent_col = bpy.data.collections.new("ParentCol")
     child_col = bpy.data.collections.new("ChildCol")
@@ -75,19 +75,19 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
     scene.collection.children.link(sibling_col)
 
     settled(call_op(active, render.view_layer_tint.key, {"palette": "WONG"}))
-    layer_tag = next(prereq for row in render.LAYERS.rows if hasattr(row, "prerequisites") for prereq in row.prerequisites if isinstance(prereq, Attachment))
+    layer_tag = next(prereq for row in render.LAYERS.rows for prereqs in (getattr(row, "prerequisites", ()),) if isinstance(prereqs, tuple) for prereq in prereqs if isinstance(prereq, Attachment))
     tagged = settled(layer_tag.bound(active))
     assert len({tuple(round(float(channel), 4) for channel in tagged.struct(layer).color) for layer in scene.view_layers}) == 3
 
     settled(call_op(active, render.collection_state.key, {"layer": first.name, "collection": parent_col.session_uid, "flag": "exclude", "value": True, "extent": "CHILDREN"}))
     parent_lc = first.layer_collection.children["ParentCol"]
-    assert parent_lc.exclude is True
-    assert parent_lc.children["ChildCol"].exclude is True
-    assert first.layer_collection.children["SiblingCol"].exclude is False
+    assert parent_lc.exclude
+    assert parent_lc.children["ChildCol"].exclude
+    assert not first.layer_collection.children["SiblingCol"].exclude
 
     settled(call_op(active, render.collection_state.key, {"layer": first.name, "collection": sibling_col.session_uid, "flag": "holdout", "value": True, "extent": "ISOLATE"}))
-    assert first.layer_collection.children["SiblingCol"].holdout is True
-    assert parent_lc.holdout is False
+    assert first.layer_collection.children["SiblingCol"].holdout
+    assert not parent_lc.holdout
 
 
 def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, tmp_path: Path) -> None:
@@ -113,8 +113,8 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     assert tree.is_some()
     assert len([node for node in tree.value.nodes if isinstance(node, bpy.types.CompositorNodeRLayers)]) == 1
     assert len([node for node in tree.value.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile)]) >= 1
-    assert layer.use_pass_z is True
-    assert layer.use_pass_diffuse_direct is True
+    assert layer.use_pass_z
+    assert layer.use_pass_diffuse_direct
 
     bad_obj = bpy.data.objects.new("Bad, Name", bpy.data.meshes.new("BadMesh"))
     scene.collection.objects.link(bad_obj)
@@ -141,7 +141,7 @@ def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registe
     assert dst.freestyle_settings.crease_angle == pytest.approx(1.25)
     assert "Outline" in dst.freestyle_settings.linesets
     copied = dst.freestyle_settings.linesets["Outline"]
-    assert copied.select_border is False
+    assert not copied.select_border
     assert copied.linestyle.thickness == pytest.approx(4.5)
     (modifier,) = copied.linestyle.color_modifiers
     assert modifier.name == "DepthTint"

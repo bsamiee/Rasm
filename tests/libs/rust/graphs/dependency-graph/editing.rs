@@ -1,4 +1,4 @@
-use core::assert_matches;
+use core::{assert_matches, iter};
 use std::collections::{BTreeMap, BTreeSet};
 
 use itertools::Itertools as _;
@@ -16,7 +16,7 @@ use crate::Failure;
 
 #[derive(Debug, Clone)]
 enum Step {
-    Connect { edges: Vec<(usize, usize, u32)>, inputs: Inputs },
+    Connect { edges: Vec<(usize, usize, usize)>, inputs: Inputs },
     Disconnect(usize),
     Remove(usize),
 }
@@ -24,8 +24,8 @@ enum Step {
 #[derive(Debug, Clone)]
 struct GraphModel {
     nodes: BTreeSet<usize>,
-    edges: BTreeMap<u32, (usize, usize)>,
-    next_id: u32,
+    edges: BTreeMap<usize, (usize, usize)>,
+    next_id: usize,
 }
 
 impl GraphModel {
@@ -56,8 +56,8 @@ impl GraphModel {
         visited != self.nodes.len()
     }
 
-    fn apply_connect(&mut self, edges: &[(usize, usize, u32)], inputs: Inputs) {
-        self.next_id += u32::try_from(edges.len()).unwrap_or(0);
+    fn apply_connect(&mut self, edges: &[(usize, usize, usize)], inputs: Inputs) {
+        self.next_id += edges.len();
         let all_present = edges.iter().all(|&(source, target, _)| self.nodes.contains(&source) && self.nodes.contains(&target));
         let pairs: Vec<(usize, usize)> = edges.iter().map(|&(source, target, _)| (source, target)).collect();
         if !all_present || self.would_cycle(&pairs, inputs) {
@@ -81,9 +81,8 @@ impl ReferenceStateMachine for ModelRef {
 
     fn transitions(state: &Self::State) -> BoxedStrategy<Self::Transition> {
         let base_id = state.next_id;
-        let connect_step = (proptest::collection::vec((0_usize..6, 0_usize..6), 1..=3), proptest::sample::select(vec![Inputs::Extend, Inputs::Replace])).prop_map(move |(pairs, inputs)| {
-            Step::Connect { edges: pairs.into_iter().enumerate().map(|(offset, (source, target))| (source, target, base_id + u32::try_from(offset).unwrap_or(0))).collect(), inputs }
-        });
+        let connect_step = (proptest::collection::vec((0_usize..6, 0_usize..6), 1..=3), proptest::sample::select(vec![Inputs::Extend, Inputs::Replace]))
+            .prop_map(move |(pairs, inputs)| Step::Connect { edges: pairs.into_iter().enumerate().map(|(offset, (source, target))| (source, target, base_id + offset)).collect(), inputs });
         let disconnect_step = (0_usize..8).prop_map(Step::Disconnect);
         let remove_step = (0_usize..6).prop_map(Step::Remove);
         prop_oneof![5 => connect_step, 2 => disconnect_step, 1 => remove_step].boxed()
@@ -106,22 +105,22 @@ impl ReferenceStateMachine for ModelRef {
 }
 
 struct LiveGraph {
-    eval: Evaluation<usize, u32>,
+    eval: Evaluation<usize, usize>,
     handles: Vec<NodeIndex>,
-    edge_ids: BTreeMap<u32, EdgeIndex>,
+    edge_ids: BTreeMap<usize, EdgeIndex>,
 }
 
 impl LiveGraph {
-    fn snapshot_edges(&self) -> BTreeSet<(usize, usize, u32)> { self.eval.edge_references().map(|edge| (edge.source().index(), edge.target().index(), *edge.weight())).collect() }
+    fn snapshot_edges(&self) -> BTreeSet<(usize, usize, usize)> { self.eval.edge_references().map(|edge| (edge.source().index(), edge.target().index(), *edge.weight())).collect() }
 
-    fn apply_connect(&mut self, edges: Vec<(usize, usize, u32)>, inputs: Inputs) {
+    fn apply_connect(&mut self, edges: Vec<(usize, usize, usize)>, inputs: Inputs) {
         let before_edges = self.snapshot_edges();
         let batch = edges.iter().map(|&(source, target, id)| (self.handles[source], self.handles[target], id));
         match connect(&mut self.eval, batch, inputs) {
             Ok(connected) => {
-                let replaced_ids: BTreeSet<u32> = connected.replaced.into_iter().map(|(_, _, id)| id).collect();
+                let replaced_ids: BTreeSet<usize> = connected.replaced.into_iter().map(|(_, _, id)| id).collect();
                 self.edge_ids.retain(|id, _| !replaced_ids.contains(id));
-                self.edge_ids.extend(edges.into_iter().zip(connected.added).map(|((_, _, id), edge_index)| (id, edge_index)));
+                self.edge_ids.extend(iter::zip(edges, connected.added).map(|((_, _, id), edge_index)| (id, edge_index)));
             }
             Err(_) => assert_eq!(self.snapshot_edges(), before_edges, "failed connect rolls back completely"),
         }
@@ -137,7 +136,7 @@ impl StateMachineTest for GraphHarness {
     #[expect(clippy::expect_used, reason = "StateMachineTest::init_test is infallible and constructs an edgeless acyclic graph")]
     fn init_test(_: &GraphModel) -> Self::SystemUnderTest {
         let mut graph = StableDiGraph::new();
-        let handles = (0..6).map(|node| graph.add_node(node)).collect();
+        let handles = Vec::from_fn(6, |node| graph.add_node(node));
         let eval = evaluation(graph).expect("edgeless graph is acyclic");
         LiveGraph { eval, handles, edge_ids: BTreeMap::new() }
     }
@@ -153,7 +152,7 @@ impl StateMachineTest for GraphHarness {
                 },
             Step::Remove(node) =>
                 if let Some((_, incident)) = remove(&mut state.eval, state.handles[node]) {
-                    let removed_ids: BTreeSet<u32> = incident.into_iter().map(|(_, _, id)| id).collect();
+                    let removed_ids: BTreeSet<usize> = incident.into_iter().map(|(_, _, id)| id).collect();
                     state.edge_ids.retain(|id, _| !removed_ids.contains(id));
                 },
         }
@@ -163,7 +162,7 @@ impl StateMachineTest for GraphHarness {
     fn check_invariants(state: &Self::SystemUnderTest, ref_state: &GraphModel) {
         let live_nodes: BTreeSet<usize> = state.eval.node_indices().map(NodeIndex::index).collect();
         assert_eq!(live_nodes, ref_state.nodes, "node set matches reference model");
-        let live_edges: BTreeMap<u32, (usize, usize)> = state.eval.edge_references().map(|edge| (*edge.weight(), (edge.source().index(), edge.target().index()))).collect();
+        let live_edges: BTreeMap<usize, (usize, usize)> = state.eval.edge_references().map(|edge| (*edge.weight(), (edge.source().index(), edge.target().index()))).collect();
         assert_eq!(live_edges, ref_state.edges, "edge set matches reference model");
     }
 }

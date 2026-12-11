@@ -1,10 +1,10 @@
-import Darwin
-import Dispatch
+internal import Darwin
+internal import Synchronization
 package import System
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let processPolicyQueue = DispatchQueue(label: String(reflecting: IOPolicy.self))
+private let processPolicyLock = Mutex<Void>(())
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -53,22 +53,26 @@ package enum IOPolicy: Hashable, Sendable {
 
     package func apply() throws(Errno) {
         let (type, _, value) = codes
-        try processPolicyQueue.sync { () -> Result<Void, Errno> in
-            setiopolicy_np(type, IOPOL_SCOPE_PROCESS, value) == 0 ? .success(()) : .failure(Errno(rawValue: errno))
+        try processPolicyLock.withLock { _ throws(Errno) in
+            guard setiopolicy_np(type, IOPOL_SCOPE_PROCESS, value) == 0 else { throw Errno(rawValue: errno) }
         }
-        .get()
     }
 
-    package func withApplied<Value, Failure: Error>(_ body: () throws(Failure) -> Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
+    package func withApplied<Value, Failure: Error>(_ body: () throws(Failure) -> sending Value) throws(Errno) -> (value: Result<Value, Failure>, restored: Errno?) {
         let (type, scope, value) = codes
-        func execute() -> Result<(value: Result<Value, Failure>, restored: Errno?), Errno> {
-            let previous: Int32 = getiopolicy_np(type, scope)
-            guard previous != -1 else { return .failure(Errno(rawValue: errno)) }
-            if case .disk(let priority) = self, priority != .default, priority != .passive, qos_class_self() != QOS_CLASS_UNSPECIFIED { return .failure(.invalidArgument) }
-            guard setiopolicy_np(type, scope, value) == 0 else { return .failure(Errno(rawValue: errno)) }
-            let outcome: Result<Value, Failure> = Result(catching: body)
-            return .success((outcome, setiopolicy_np(type, scope, previous) == 0 ? nil : Errno(rawValue: errno)))
+        func capture() -> sending Result<Value, Failure> {
+            do throws(Failure) { return .success(try body()) } catch { return .failure(error) }
         }
-        return try (scope == IOPOL_SCOPE_PROCESS ? processPolicyQueue.sync(execute: execute) : execute()).get()
+        func execute() throws(Errno) -> sending (value: Result<Value, Failure>, restored: Errno?) {
+            let previous: Int32 = getiopolicy_np(type, scope)
+            guard previous != -1 else { throw Errno(rawValue: errno) }
+            if case .disk(let priority) = self, priority != .default, priority != .passive, qos_class_self() != QOS_CLASS_UNSPECIFIED { throw .invalidArgument }
+            guard setiopolicy_np(type, scope, value) == 0 else { throw Errno(rawValue: errno) }
+            let outcome = capture()
+            return (outcome, setiopolicy_np(type, scope, previous) == 0 ? nil : Errno(rawValue: errno))
+        }
+        return scope == IOPOL_SCOPE_PROCESS
+            ? try processPolicyLock.withLock { _ throws(Errno) in try execute() }
+            : try execute()
     }
 }

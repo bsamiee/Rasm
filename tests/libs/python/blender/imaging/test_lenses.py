@@ -19,7 +19,7 @@ from rasm_imaging import Aperture, fringed, Radial, ThinLens
 def test_aperture_polygon_and_circle_areas_match_closed_form_geometry(blades: int, obstruction: float) -> None:
     """Hard-edged integral matches closed-form circle and catadioptric regular n-gon areas."""
     annulus = 1.0 - obstruction * obstruction
-    circle = Aperture(blades=blades, roundness=1.0, obstruction=obstruction)
+    circle = Aperture(blades=blades, obstruction=obstruction)
     circle_area, _ = circle.integral(0.0, epsabs=1e-9, epsrel=1e-9)
     assert circle_area == pytest.approx(math.pi * annulus, rel=1e-7)
 
@@ -45,7 +45,7 @@ def test_aperture_cartesian_cell_coverage_integrates_to_analytic_area(roundness:
 
 def test_aperture_radial_hits_vertices_and_apothems_and_soft_integral_matches_profile_grid() -> None:
     """Regular polygon radial reaches 1 at vertices and cos(pi/n) at blade midpoints; soft integral matches profile."""
-    hex_iris = Aperture(blades=6, rotation=0.0, roundness=0.0, obstruction=0.25)
+    hex_iris = Aperture(blades=6, roundness=0.0, obstruction=0.25)
     angles = np.pi / 2 + np.arange(12) * np.pi / 6
     np.testing.assert_allclose(hex_iris.radial(angles, np), np.tile([1.0, math.sqrt(3) / 2], 6), atol=1e-12)
 
@@ -62,13 +62,13 @@ def test_aperture_radial_hits_vertices_and_apothems_and_soft_integral_matches_pr
 
 def test_aperture_closed_obstruction_and_zero_radius_kernel_boundaries() -> None:
     """Obstruction=1 yields zero coverage and NOTHING kernel; radius=0 yields [[1.0]]; radius>0 is odd-sided unit sum."""
-    closed = Aperture(blades=5, roundness=0.5, obstruction=1.0)
+    closed = Aperture(roundness=0.5, obstruction=1.0)
     edges = np.linspace(-1.0, 1.0, 9)
     np.testing.assert_array_equal(closed.coverage(edges, edges), 0.0)
     assert closed.kernel(3.0) is NOTHING
     assert closed.kernel(0.0) is NOTHING
 
-    open_iris = Aperture(blades=4, rotation=0.0, roundness=0.0, obstruction=0.0)
+    open_iris = Aperture(blades=4, roundness=0.0)
     (single,) = open_iris.kernel(0.0).to_list()
     np.testing.assert_array_equal(single, [[1.0]])
 

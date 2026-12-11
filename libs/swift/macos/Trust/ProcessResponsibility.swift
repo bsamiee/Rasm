@@ -1,18 +1,18 @@
-package import Darwin
+public import Darwin
 internal import DarwinC.Quarantine
-import Processes
-package import System
+internal import Processes
+public import System
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-package enum ProcessResponsibility: Sendable {
-    package static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
+public enum ProcessResponsibility: Sendable {
+    public static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
         let responsible = responsiblePID(for: pid)
         guard responsible > 0 else { throw Errno(rawValue: errno) }
         return responsible
     }
 
-    package static func disclaim() throws(Errno) {
+    public static func disclaim() throws(Errno) {
         let process: pid_t = getpid()
         guard try responsible(for: process) != process else { return }
         let executable = try ProcessInstance(of: process).executable()

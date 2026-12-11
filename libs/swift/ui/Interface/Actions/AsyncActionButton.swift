@@ -354,13 +354,12 @@ public struct SurfaceButtonStyle: ButtonStyle {
     }
 
     private var accessibilityExecutionValue: Text? {
-        switch actionExecution {
-            case .idle, .succeeded: nil
-            case .running(let fraction):
-                statusMessage.map { Text(verbatim: $0) }
-                    ?? fraction.map { Text($0, format: .percent) }
-                    ?? Text("In progress", bundle: .module)
-            case .failed(let failure): Text(verbatim: failure.localizedDescription)
+        switch (actionExecution, statusMessage) {
+            case (.idle, _), (.succeeded, _): nil
+            case (.running, let message?): Text(verbatim: message)
+            case (.running(let fraction?), nil): Text(fraction, format: .percent)
+            case (.running(nil), nil): Text("In progress", bundle: .module)
+            case (.failed(let failure), _): Text(verbatim: failure.localizedDescription)
         }
     }
 }

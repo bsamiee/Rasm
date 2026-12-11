@@ -32,18 +32,21 @@ harness = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-arrow               = { workspace = true }
-bytes               = { workspace = true }
-clap                = { workspace = true }
-criterion           = { workspace = true }
-futures             = { workspace = true }
-newtype-uuid        = { workspace = true }
-parquet             = { workspace = true }
-rasm-arrow          = { workspace = true }
-rasm-bench          = { workspace = true }
-serde               = { workspace = true }
-serde_with          = { workspace = true }
-tango-bench         = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+arrow        = { workspace = true }
+bytes        = { workspace = true }
+clap         = { workspace = true }
+criterion    = { workspace = true }
+dhat         = { workspace = true }
+futures      = { workspace = true }
+newtype-uuid = { workspace = true }
+parquet      = { workspace = true }
+rasm-arrow   = { workspace = true }
+rasm-bench   = { workspace = true }
+serde        = { workspace = true }
+serde_with   = { workspace = true }
+tango-bench  = { workspace = true }
+thiserror    = { workspace = true }
+xxhash-rust  = { workspace = true }
 
 # --- [FEATURES] -------------------------------------------------------------------------
 

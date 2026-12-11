@@ -1,5 +1,5 @@
 package import Darwin
-internal import Errors
+package import Errors
 internal import Foundation
 internal import MachO.dyld.utils
 package import Subprocess
@@ -66,7 +66,7 @@ extension ProcessInstance {
         }
     }
 
-    var absence: ProcessError { ProcessError(subject: rawValue, reason: .system(.noSuchProcess)) }
+    var absence: DomainError<ProcessReason> { DomainError<ProcessReason>(subject: rawValue, reason: .system(.noSuchProcess)) }
 
     func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
         let outcome = Result { () throws(Failure) in try body() }
@@ -74,9 +74,9 @@ extension ProcessInstance {
         return try outcome.get()
     }
 
-    package static func current() throws(ProcessError) -> Self {
+    package static func current() throws(DomainError<ProcessReason>) -> Self {
         let pid: pid_t = getpid()
-        do throws(Errno) { return try Self(of: pid) } catch { throw ProcessError(subject: String(pid), reason: .system(error)) }
+        do throws(Errno) { return try Self(of: pid) } catch { throw DomainError<ProcessReason>(subject: String(pid), reason: .system(error)) }
     }
 
     package static func name(of pid: pid_t) -> String? {
@@ -263,11 +263,11 @@ extension ProcessInstance {
         _ = try Self.executable(of: token)
     }
 
-    package func auditToken() throws(ProcessError) -> audit_token_t {
-        try read(exited: absence) { () throws(ProcessError) -> audit_token_t in
+    package func auditToken() throws(DomainError<ProcessReason>) -> audit_token_t {
+        try read(exited: absence) { () throws(DomainError<ProcessReason>) -> audit_token_t in
             var name = mach_port_name_t()
             let found = unsafe task_name_for_pid(mach_task_self_, pid, &name)
-            guard found == KERN_SUCCESS else { throw ProcessError(subject: rawValue, reason: .mach(MachStatus(found))) }
+            guard found == KERN_SUCCESS else { throw DomainError<ProcessReason>(subject: rawValue, reason: .mach(MachStatus(found))) }
             let port = Mach.Port<Mach.SendRight>(name: name)
             var token = audit_token_t()
             let words = MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size
@@ -279,16 +279,16 @@ extension ProcessInstance {
                     }
                 }
             }
-            guard copied == KERN_SUCCESS else { throw ProcessError(subject: rawValue, reason: .mach(MachStatus(copied))) }
-            guard count == words else { throw ProcessError(subject: rawValue, reason: .system(.ioError)) }
+            guard copied == KERN_SUCCESS else { throw DomainError<ProcessReason>(subject: rawValue, reason: .mach(MachStatus(copied))) }
+            guard count == words else { throw DomainError<ProcessReason>(subject: rawValue, reason: .system(.ioError)) }
             return token
         }
     }
 
-    package func signal(_ signal: Int32) throws(ProcessError) {
+    package func signal(_ signal: Int32) throws(DomainError<ProcessReason>) {
         var token = try auditToken()
         let status = unsafe proc_signal_with_audittoken(&token, signal)
-        guard status == 0 else { throw ProcessError(subject: rawValue, reason: .system(Errno(rawValue: status))) }
+        guard status == 0 else { throw DomainError<ProcessReason>(subject: rawValue, reason: .system(Errno(rawValue: status))) }
     }
 
     package func listeningPorts() throws(Errno) -> [in_port_t] {

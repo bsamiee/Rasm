@@ -84,14 +84,6 @@ struct HandlesHarness;
 
 fn uuid_of(key: u8) -> Uuid { Uuid::from_u128(u128::from(key) + 1) }
 
-fn verify_get(got: &Result<u32, HandleError<Uuid>>, ref_state: &HandleModel, key: u8) {
-    match (ref_state.live.get(&key), ref_state.ended.contains(&key)) {
-        (Some(&expected), _) => assert_matches!(got, Ok(val) if *val == expected, "live handle returns stored value"),
-        (None, true) => assert_matches!(got, Err(HandleError::Ended { by: Ending::Closed, .. }), "recently closed handle reports Ended"),
-        (None, false) => assert_matches!(got, Err(HandleError::Unknown { .. }), "unseen or evicted handle reports Unknown"),
-    }
-}
-
 impl StateMachineTest for HandlesHarness {
     type SystemUnderTest = LiveHandles;
     type Reference = HandleModelRef;
@@ -111,7 +103,12 @@ impl StateMachineTest for HandlesHarness {
                     Return::None
                 }
                 Step::Get(key) => {
-                    verify_get(&state.handles.get(uuid_of(key)), ref_state, key);
+                    let got = state.handles.get(uuid_of(key));
+                    match (ref_state.live.get(&key), ref_state.ended.contains(&key)) {
+                        (Some(&expected), _) => assert_matches!(got, Ok(val) if val == expected, "live handle returns stored value"),
+                        (None, true) => assert_matches!(got, Err(HandleError::Ended { by: Ending::Closed, .. }), "recently closed handle reports Ended"),
+                        (None, false) => assert_matches!(got, Err(HandleError::Unknown { .. }), "unseen or evicted handle reports Unknown"),
+                    }
                     Return::None
                 }
                 Step::Close(key) => Return::Closed(state.handles.close(uuid_of(key))),
@@ -140,11 +137,11 @@ async fn handle_get_resets_idle_ttl_and_expires_after_exact_retention() -> Resul
 
     time::advance(Duration::from_secs(7)).await;
     tokio::task::yield_now().await;
-    assert_eq!(handles.get(key).map_err(|_| Failure::Missing("live handle"))?, "alive", "handle survives before retention and resets TTL");
+    assert_eq!(handles.get(key)?, "alive", "handle survives before retention and resets TTL");
 
     time::advance(Duration::from_secs(7)).await;
     tokio::task::yield_now().await;
-    assert_eq!(handles.get(key).map_err(|_| Failure::Missing("refreshed handle"))?, "alive", "reset TTL extends lifetime past original deadline");
+    assert_eq!(handles.get(key)?, "alive", "reset TTL extends lifetime past original deadline");
 
     time::advance(Duration::from_secs(10)).await;
     tokio::task::yield_now().await;

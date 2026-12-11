@@ -1,5 +1,5 @@
-use core::assert_matches;
 use core::num::NonZero;
+use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use average::Variance;
@@ -9,7 +9,7 @@ use rand::rngs::StdRng;
 use rasm_stats::{Interval, OpenUnitInterval, OpenUnitIntervalError, Sample, StatsError, bootstrap, interval};
 use rstest::rstest;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -99,7 +99,7 @@ fn circular_block_bootstrap_preserves_within_block_successors() -> Result<(), Fa
 #[test]
 fn bca_rejects_bias_when_every_resample_falls_on_one_side() -> Result<(), Failure> {
     let sample = (0..24).collect::<Vec<_>>();
-    let sample = NESlice::try_from_slice(&sample).ok_or(Failure::Missing("sample"))?;
+    let sample = NESlice::try_from_slice(&sample).ok_or(Failure::Missing(Missing::Sample))?;
     let result = bootstrap(
         &sample,
         |draws| {
@@ -133,8 +133,8 @@ fn bootstrap_refuses_nonfinite_statistic_estimates() -> Result<(), Failure> {
 
 #[test]
 fn bca_rejects_confidence_interval_crossing_the_adjustment_pole() -> Result<(), Failure> {
-    let sample = [0.0; 31].into_iter().chain([32.0]).collect::<Vec<_>>();
-    let sample = NESlice::try_from_slice(&sample).ok_or(Failure::Missing("sample"))?;
+    let sample = iter::chain([0.0; 31], [32.0]).collect::<Vec<_>>();
+    let sample = NESlice::try_from_slice(&sample).ok_or(Failure::Missing(Missing::Sample))?;
     let estimate = |confidence| {
         bootstrap(
             &sample,

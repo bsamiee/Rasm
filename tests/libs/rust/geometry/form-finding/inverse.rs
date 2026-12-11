@@ -11,7 +11,7 @@ use rasm_stats::Bounds;
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -131,7 +131,8 @@ fn grouped_adjoint_recovers_two_independent_densities_from_mixed_measures() -> R
     let mut space = NEBTreeMap::new("left", bounds);
     space.insert("right", bounds);
     let starts = DMatrix::from_column_slice(2, 1, &[1.5, 4.5]);
-    let optimum = optima(&network, &goals, &space, &["left", "right", "right", "left"], starts.as_view(), &lbfgs_settings()?)?.into_iter().next().ok_or(Failure::Missing("grouped optimum"))??;
+    let optimum =
+        optima(&network, &goals, &space, &["left", "right", "right", "left"], starts.as_view(), &lbfgs_settings()?)?.into_iter().next().ok_or(Failure::Missing(Missing::GroupedOptimum))??;
     let (left, right) = (optimum.solution.point[0], optimum.solution.point[1]);
     assert_abs_diff_eq!(left, 2.2, epsilon = 1.0e-6);
     assert_abs_diff_eq!(right, 3.1, epsilon = 1.0e-6);
@@ -158,7 +159,7 @@ fn collapsed_edge_goals_have_zero_directional_derivative() -> Result<(), Failure
     ];
     let space = NEBTreeMap::new("all", Bounds::try_new(RangeInclusive { start: 0.5, last: 8.0 })?);
     let starts = DMatrix::from_element(1, 1, 1.0);
-    let optimum = optima(&network, &goals, &space, &["all"; 2], starts.as_view(), &lbfgs_settings()?)?.into_iter().next().ok_or(Failure::Missing("collapsed-edge optimum"))??;
+    let optimum = optima(&network, &goals, &space, &["all"; 2], starts.as_view(), &lbfgs_settings()?)?.into_iter().next().ok_or(Failure::Missing(Missing::CollapsedEdgeOptimum))??;
     assert_abs_diff_eq!(optimum.solution.point[0], 2.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(optimum.solution.objective, 5.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(optimum.form.lengths[0], 0.0, epsilon = 1.0e-12);

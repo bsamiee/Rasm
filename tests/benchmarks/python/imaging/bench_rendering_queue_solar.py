@@ -17,11 +17,12 @@ from rasm_rendering import FixedCamera, Frames, Job, RENDER_QUEUE_DECODER, Rende
 
 _STUDIO_SITE = Site(latitude=math.radians(39.742476), longitude=math.radians(-105.1786), zone="America/Denver")
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def _synthetic_render_queue(job_count: int, frames_per_job: int, /) -> RenderQueue:
-    """Builds a deterministic multi-job `RenderQueue` with chained temporal prerequisites."""
+@pytest.mark.parametrize("job_count,frames_per_job", [pytest.param(100, 8, id="easy-100-jobs"), pytest.param(2000, 24, id="hard-2000-jobs")])
+def test_bench_render_queue_encode_decode_and_steps(benchmark: BenchmarkFixture, job_count: int, frames_per_job: int) -> None:
+    """Measures `RenderQueue` JSON round-trip (`RENDER_QUEUE_DECODER`) and dependency-ordered step enumeration."""
     frame_numbers = tuple(range(1, frames_per_job + 1))
     jobs = tuple(
         Job(
@@ -42,16 +43,7 @@ def _synthetic_render_queue(job_count: int, frames_per_job: int, /) -> RenderQue
         )
         for index in range(job_count)
     )
-    return RenderQueue(jobs=jobs, blender="5.4.0", extension="0.1.0")
-
-
-# --- [BENCHMARKS] -----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("job_count,frames_per_job", [pytest.param(100, 8, id="easy-100-jobs"), pytest.param(2000, 24, id="hard-2000-jobs")])
-def test_bench_render_queue_encode_decode_and_steps(benchmark: BenchmarkFixture, job_count: int, frames_per_job: int) -> None:
-    """Measures `RenderQueue` JSON round-trip (`RENDER_QUEUE_DECODER`) and dependency-ordered step enumeration."""
-    queue = _synthetic_render_queue(job_count, frames_per_job)
+    queue = RenderQueue(jobs=jobs, blender="5.4.0", extension="0.1.0")
 
     def run() -> tuple[RenderQueue, tuple[tuple[int, int], ...]]:
         encoded = msgspec.json.encode(queue)

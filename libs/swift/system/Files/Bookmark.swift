@@ -1,27 +1,37 @@
+package import Errors
 package import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct Bookmark: Equatable, Sendable {
+    package enum Access: Sendable {
+        case readWrite
+        case readOnly
+    }
+
     package let url: URL
     package let isStale: Bool
 
-    package static func create(for url: URL, readOnly: Bool = false) throws(FileError) -> Data {
-        let options: URL.BookmarkCreationOptions = readOnly ? [.withSecurityScope, .securityScopeAllowOnlyReadAccess] : [.withSecurityScope]
+    package static func create(for url: URL, access: Access = .readWrite) throws(DomainError<FileReason>) -> Data {
+        let options: URL.BookmarkCreationOptions =
+            switch access {
+                case .readWrite: [.withSecurityScope]
+                case .readOnly: [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
+            }
         do {
             return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
         } catch {
-            throw FileError(file: url, error)
+            throw DomainError<FileReason>(file: url, error)
         }
     }
 
-    package static func resolve(_ data: Data, options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]) throws(FileError) -> Self {
+    package static func resolve(_ data: Data, options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]) throws(DomainError<FileReason>) -> Self {
         var isStale = false
         do {
             let url = try URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &isStale)
             return Self(url: url, isStale: isStale)
         } catch {
-            throw FileError(subject: "bookmark", reason: .filesystem(error as NSError))
+            throw DomainError<FileReason>(subject: "bookmark", reason: .filesystem(error as NSError))
         }
     }
 

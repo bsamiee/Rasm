@@ -2,7 +2,6 @@ internal import Appearance
 internal import CoreGraphics
 internal import Foundation
 internal import Motion
-internal import QuartzCore
 public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -75,9 +74,10 @@ private struct SurfaceEffectHostModifier<Effect: SurfaceEffect>: ViewModifier {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.surfaceInteractionChannel) private var inheritedChannel
 
-    @State private var localChannel = SurfaceInteractionChannel()
+    @State private var localChannel: SurfaceInteractionChannel?
     @State private var surfaceSize: CGSize = .zero
-    @State private var clockStart: TimeInterval = CACurrentMediaTime()
+    @State private var accumulatedTime: TimeInterval = 0
+    @State private var resumeDate: Date?
 
     let effect: Effect
     let drivers: EffectDriver
@@ -85,13 +85,10 @@ private struct SurfaceEffectHostModifier<Effect: SurfaceEffect>: ViewModifier {
 
     func body(content: Content) -> some View {
         let budget = EffectBudget.resolve(renderActivity: renderActivity, motionPolicy: motionPolicy)
-        let permitsClock = (effect.requiresClock || drivers.contains(.clock)) && motionPolicy.permitsAmbientMotion && !budget.isPaused
-        let clockRunning = isEnabled && permitsClock && budget.permitsShaders
+        let needsClock = effect.requiresClock || drivers.contains(.clock)
+        let clockRunning = isEnabled && needsClock && motionPolicy.permitsAmbientMotion && !budget.isPaused && budget.permitsShaders
         let needsLocalChannel = inheritedChannel == nil && (drivers.contains(.hover) || drivers.contains(.drag))
-        let channel = inheritedChannel ?? localChannel
-        let resolvedTheme = EffectTheme(theme: theme, colorScheme: colorScheme, contrast: colorSchemeContrast, pixelLength: pixelLength)
         let active = isEnabled && budget.permitsShaders && !(effect.degradesOnReduceTransparency && reduceTransparency)
-        let isRTL = layoutDirection == .rightToLeft
         let frameInterval: TimeInterval? =
             switch (budget.frameInterval, renderActivity.frameInterval) {
                 case (let lhs?, let rhs?): max(lhs, rhs)
@@ -99,154 +96,94 @@ private struct SurfaceEffectHostModifier<Effect: SurfaceEffect>: ViewModifier {
                 case (nil, nil): nil
             }
 
-        TimelineView(.animation(minimumInterval: frameInterval, paused: !clockRunning)) { _ in
-            let elapsed = clockRunning ? max(0, CACurrentMediaTime() - clockStart) : 0
+        rendered(content: content, active: active, budget: budget, needsClock: needsClock, clockRunning: clockRunning, frameInterval: frameInterval)
+            .onGeometryChange(for: CGSize.self) { proxy in
+                proxy.size
+            } action: { newSize in
+                surfaceSize = newSize
+            }
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                guard needsLocalChannel, drivers.contains(.hover), surfaceSize.width > 0, surfaceSize.height > 0 else { return }
+                let channel = ensureLocalChannel()
+                switch phase {
+                    case .active(let location):
+                        let normalized = CGPoint(x: location.x / surfaceSize.width, y: location.y / surfaceSize.height)
+                        channel.update(SurfaceInteraction(phase: .hovered, normalizedLocation: normalized, velocity: .zero))
+                    case .ended:
+                        channel.reset()
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard needsLocalChannel, drivers.contains(.drag), surfaceSize.width > 0, surfaceSize.height > 0 else { return }
+                        let channel = ensureLocalChannel()
+                        let normalized = CGPoint(x: value.location.x / surfaceSize.width, y: value.location.y / surfaceSize.height)
+                        let velocity = CGVector(dx: value.velocity.width, dy: value.velocity.height)
+                        channel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: normalized, velocity: velocity))
+                    }
+                    .onEnded { _ in
+                        guard needsLocalChannel, drivers.contains(.drag) else { return }
+                        localChannel?.reset()
+                    },
+                isEnabled: needsLocalChannel && drivers.contains(.drag),
+            )
+            .onChange(of: clockRunning, initial: true) { _, running in
+                switch (running, resumeDate) {
+                    case (true, nil):
+                        resumeDate = Date()
+                    case (false, let started?):
+                        accumulatedTime += max(0, Date().timeIntervalSince(started))
+                        resumeDate = nil
+                    case (true, .some), (false, nil):
+                        break
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func rendered(
+        content: Content,
+        active: Bool,
+        budget: EffectBudget,
+        needsClock: Bool,
+        clockRunning: Bool,
+        frameInterval: TimeInterval?,
+    ) -> some View {
+        if needsClock {
+            TimelineView(.animation(minimumInterval: frameInterval, paused: !clockRunning)) { timeline in
+                let delta = clockRunning ? resumeDate.map { started in max(0, timeline.date.timeIntervalSince(started)) } ?? 0 : 0
+                applied(content: content, active: active, budget: budget, time: accumulatedTime + delta)
+            }
+        } else {
+            applied(content: content, active: active, budget: budget, time: accumulatedTime)
+        }
+    }
+
+    @ViewBuilder
+    private func applied(content: Content, active: Bool, budget: EffectBudget, time: Double) -> some View {
+        if active {
+            let resolvedTheme = theme.uniforms(colorScheme: colorScheme, contrast: colorSchemeContrast, pixelLength: pixelLength)
             let context = EffectContext(
-                interaction: channel.current,
-                time: elapsed,
+                interaction: (inheritedChannel ?? localChannel)?.current ?? .idle,
+                time: time,
                 theme: resolvedTheme,
                 colorScheme: colorScheme,
                 contrast: colorSchemeContrast,
                 pixelLength: pixelLength,
                 reduceTransparency: reduceTransparency,
-                isRTL: isRTL,
+                isRTL: layoutDirection == .rightToLeft,
             )
-            let passes = active ? effect.resolvedPasses(in: surfaceSize, context: context, budget: budget) : []
-            let inlinePasses = passes.compactMap(\.inlinePass)
-            let backgroundLayers = passes.compactMap(\.backgroundLayer)
-            let overlayLayers = passes.compactMap(\.overlayLayer)
-
+            content.modifier(effect.makeModifier(size: surfaceSize, context: context, budget: budget))
+        } else {
             content
-                .modifier(InlinePassQuadModifier(passes: inlinePasses.prefix(4)))
-                .modifier(InlinePassQuadModifier(passes: inlinePasses.dropFirst(4).prefix(4)))
-                .modifier(InlinePassQuadModifier(passes: inlinePasses.dropFirst(8).prefix(4)))
-                .modifier(InlinePassQuadModifier(passes: inlinePasses.dropFirst(12).prefix(4)))
-                .background {
-                    ProceduralPassStack(layers: backgroundLayers)
-                }
-                .overlay {
-                    ProceduralPassStack(layers: overlayLayers)
-                        .allowsHitTesting(false)
-                }
-        }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { newSize in
-            surfaceSize = newSize
-        }
-        .onContinuousHover(coordinateSpace: .local) { phase in
-            guard needsLocalChannel, drivers.contains(.hover), surfaceSize.width > 0, surfaceSize.height > 0 else { return }
-            switch phase {
-                case .active(let location):
-                    let normalized = CGPoint(x: location.x / surfaceSize.width, y: location.y / surfaceSize.height)
-                    localChannel.update(SurfaceInteraction(phase: .hovered, normalizedLocation: normalized, velocity: .zero))
-                case .ended:
-                    localChannel.reset()
-            }
-        }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                .onChanged { value in
-                    guard needsLocalChannel, drivers.contains(.drag), surfaceSize.width > 0, surfaceSize.height > 0 else { return }
-                    let normalized = CGPoint(x: value.location.x / surfaceSize.width, y: value.location.y / surfaceSize.height)
-                    let velocity = CGVector(dx: value.velocity.width, dy: value.velocity.height)
-                    localChannel.update(SurfaceInteraction(phase: .dragging, normalizedLocation: normalized, velocity: velocity))
-                }
-                .onEnded { _ in
-                    guard needsLocalChannel, drivers.contains(.drag) else { return }
-                    localChannel.reset()
-                },
-            isEnabled: needsLocalChannel && drivers.contains(.drag),
-        )
-        .onChange(of: clockRunning, initial: false) { _, running in
-            if running {
-                clockStart = CACurrentMediaTime()
-            }
-        }
-    }
-}
-
-extension EffectPass {
-    fileprivate var inlinePass: InlinePass? {
-        switch self {
-            case .inline(let pass): pass
-            case .proceduralLayer: nil
         }
     }
 
-    fileprivate var backgroundLayer: ProceduralLayerPass? {
-        switch self {
-            case .proceduralLayer(let pass) where pass.placement == .background: pass
-            case .inline, .proceduralLayer: nil
-        }
-    }
-
-    fileprivate var overlayLayer: ProceduralLayerPass? {
-        switch self {
-            case .proceduralLayer(let pass) where pass.placement == .overlay: pass
-            case .inline, .proceduralLayer: nil
-        }
-    }
-}
-
-private struct ProceduralPassStack: View {
-    let layers: [ProceduralLayerPass]
-
-    var body: some View {
-        switch layers.count {
-            case 0: EmptyView()
-            case 1: MetalSurface(configuration: layers[0].configuration, encoder: layers[0].encode)
-            default:
-                ZStack {
-                    ForEach(Array(layers.enumerated()), id: \.offset) { _, layer in
-                        MetalSurface(configuration: layer.configuration, encoder: layer.encode)
-                    }
-                }
-        }
-    }
-}
-
-private struct SingleInlinePassModifier: ViewModifier {
-    let pass: InlinePass
-
-    func body(content: Content) -> some View {
-        switch pass {
-            case .color(let shader):
-                content.colorEffect(shader)
-            case .distortion(let shader, let offset):
-                content.distortionEffect(shader, maxSampleOffset: offset)
-            case .layer(let shader, let offset):
-                content.layerEffect(shader, maxSampleOffset: offset)
-        }
-    }
-}
-
-private struct InlinePassQuadModifier: ViewModifier {
-    let passes: ArraySlice<InlinePass>
-
-    func body(content: Content) -> some View {
-        let base = passes.startIndex
-        switch passes.count {
-            case 0:
-                content
-            case 1:
-                content
-                    .modifier(SingleInlinePassModifier(pass: passes[base]))
-            case 2:
-                content
-                    .modifier(SingleInlinePassModifier(pass: passes[base]))
-                    .modifier(SingleInlinePassModifier(pass: passes[base + 1]))
-            case 3:
-                content
-                    .modifier(SingleInlinePassModifier(pass: passes[base]))
-                    .modifier(SingleInlinePassModifier(pass: passes[base + 1]))
-                    .modifier(SingleInlinePassModifier(pass: passes[base + 2]))
-            default:
-                content
-                    .modifier(SingleInlinePassModifier(pass: passes[base]))
-                    .modifier(SingleInlinePassModifier(pass: passes[base + 1]))
-                    .modifier(SingleInlinePassModifier(pass: passes[base + 2]))
-                    .modifier(SingleInlinePassModifier(pass: passes[base + 3]))
-        }
+    private func ensureLocalChannel() -> SurfaceInteractionChannel {
+        if let localChannel { return localChannel }
+        let created = SurfaceInteractionChannel()
+        localChannel = created
+        return created
     }
 }

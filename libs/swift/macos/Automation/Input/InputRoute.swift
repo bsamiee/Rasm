@@ -1,13 +1,14 @@
-package import AppKit
-import Applications
-import Concurrency
+internal import AppKit
+internal import Applications
+internal import Concurrency
 package import CoreGraphics
-import Encoding
-import Foundation
-import KeyLayout
-import Processes
-import Synchronization
-import WindowServer
+internal import Darwin
+internal import Encoding
+internal import Errors
+internal import Foundation
+internal import KeyLayout
+internal import Synchronization
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -58,27 +59,23 @@ package enum InputRoute: Hashable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 private final class SessionEventTap: Sendable {
-    // --- [TYPES]
+    // --- [CONSTANTS]
 
     static let subject = "\(CGEvent.self) session tap"
 
-    private struct State: Sendable {
-        let stateID: Int64
-        var pending: [Int64: CGEventType]
-    }
-
     // --- [STATE]
 
-    let events: AsyncStream<Result<Int64, AutomationError>>
+    let events: AsyncStream<Result<Int64, DomainError<AutomationReason>>>
+    private let continuation: AsyncStream<Result<Int64, DomainError<AutomationReason>>>.Continuation
     private let tap: EventTap
 
     // --- [INITIALIZATION]
 
-    init(releases: [Int64: CGEventType], stateID: Int64) throws(AutomationError) {
+    init(releases: [Int64: CGEventType], stateID: Int64) throws(DomainError<AutomationReason>) {
         let mask: CGEventMask = releases.values.reduce(0) { mask, type in mask | CGEventMask(1) << type.rawValue }
-        let (events, continuation) = AsyncStream<Result<Int64, AutomationError>>.makeStream(bufferingPolicy: .bufferingOldest(releases.count))
-        let state = Mutex(State(stateID: stateID, pending: releases))
-        do throws(WindowServerError) {
+        let (events, continuation) = AsyncStream<Result<Int64, DomainError<AutomationReason>>>.makeStream(bufferingPolicy: .bufferingOldest(releases.count))
+        let pending = Mutex(releases)
+        do throws(DomainError<WindowServerReason>) {
             tap = try EventTap(
                 location: .cgSessionEventTap,
                 eventsOfInterest: mask,
@@ -87,30 +84,34 @@ private final class SessionEventTap: Sendable {
                 threadName: "rasm.automation.session-tap",
             ) { type, event in
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                    continuation.yield(.failure(AutomationError(subject: Self.subject, reason: .refused)))
+                    continuation.yield(.failure(DomainError<AutomationReason>(subject: Self.subject, reason: .refused)))
                     continuation.finish()
                     return .passThrough
                 }
-                let remaining = state.withLock { held -> Int? in
-                    let sourceState = event.getIntegerValueField(.eventSourceStateID)
-                    let receipt = event.getIntegerValueField(.eventSourceUserData)
-                    guard sourceState == held.stateID, let expected = held.pending[receipt], expected == type else { return nil }
-                    held.pending.removeValue(forKey: receipt)
-                    continuation.yield(.success(receipt))
-                    return held.pending.count
+                let sourceState = event.getIntegerValueField(.eventSourceStateID)
+                let receipt = event.getIntegerValueField(.eventSourceUserData)
+                guard sourceState == stateID else { return .passThrough }
+                let remaining = pending.withLock { held -> Int? in
+                    guard held[receipt] == type else { return nil }
+                    held.removeValue(forKey: receipt)
+                    return held.count
                 }
+                guard let remaining else { return .passThrough }
+                continuation.yield(.success(receipt))
                 if remaining == 0 { continuation.finish() }
                 return .passThrough
             }
         } catch {
             continuation.finish()
-            throw AutomationError(subject: Self.subject, reason: .refused)
+            throw DomainError<AutomationReason>(subject: Self.subject, reason: .refused)
         }
         self.events = events
+        self.continuation = continuation
     }
 
     func close() {
         tap.invalidate()
+        continuation.finish()
     }
 }
 
@@ -121,6 +122,11 @@ extension InputRoute {
     private static let keyTypes: Set<CGEventType> = [.keyDown, .keyUp, .flagsChanged]
     private static let releaseTypes: Set<CGEventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
     private static let pressTypes: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+
+    private enum EdgeContact: Hashable {
+        case key(Int64)
+        case button(Int64)
+    }
 
     private struct Target {
         let number: CGWindowID?
@@ -137,13 +143,11 @@ extension InputRoute {
         connection: ServerConnection,
         timeout: Duration,
         cursorRestore: Bool,
-        matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof,
+        matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(DomainError<AutomationReason>) -> Proof,
         onPosted: @escaping @Sendable () -> Void = {},
-    ) async throws(AutomationError) -> (proof: Proof, release: Int64?, restored: AutomationError?) {
+    ) async throws(DomainError<AutomationReason>) -> (proof: Proof, release: Int64?, restored: DomainError<AutomationReason>?) {
         let subject = kind.rawValue
-        let cancelled = AutomationError(subject: subject, reason: .cancelled)
-        let edges = Self.classifyEdges(in: timeline)
-        let releasing: Bool = !edges.isEmpty && edges.allSatisfy { edge in edge?.down == false }
+        let cancelled = DomainError<AutomationReason>(subject: subject, reason: .cancelled)
         let tapped: Bool = self == .system
         let types: Set<CGEventType> = Set(timeline.map { _, event in event.type })
         let pointing: Bool = !types.isSubset(of: Self.keyTypes)
@@ -154,7 +158,7 @@ extension InputRoute {
         let target = try resolveTarget(process: process, connection: connection, authenticated: keyed && !tapped)
         let pointer: CGPoint? = pointing && cursorRestore ? CursorController(connection: connection).cursorLocation() : nil
         guard let source = CGEventSource(stateID: .privateState) else {
-            throw AutomationError(subject: subject, reason: .refused)
+            throw DomainError<AutomationReason>(subject: subject, reason: .refused)
         }
         let stateID = Int64(source.sourceStateID.rawValue)
         let eventCount = Int64(timeline.count)
@@ -165,7 +169,7 @@ extension InputRoute {
             return next - eventCount
         }
         guard let previousID = reserved else {
-            throw AutomationError(subject: subject, reason: .refused)
+            throw DomainError<AutomationReason>(subject: subject, reason: .refused)
         }
         let releases: [Int64: CGEventType] =
             tapped
@@ -179,7 +183,7 @@ extension InputRoute {
         let sessionTap: SessionEventTap? = releases.isEmpty ? nil : try SessionEventTap(releases: releases, stateID: stateID)
         defer { sessionTap?.close() }
         if let activation = target.activation, try !Self.receivingIsActive(target.receiver) {
-            try AutomationError.mapping(
+            try DomainError<AutomationReason>.mapping(
                 activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: true)
             )
         }
@@ -189,23 +193,19 @@ extension InputRoute {
             stateID: stateID,
             previousID: previousID,
             target: target,
-            tapped: tapped,
-            releasing: releasing,
-            edges: edges,
             connection: connection,
-            subject: subject,
             cancelled: cancelled,
             onPosted: onPosted,
         )
         let proving: (userData: ClosedRange<Int64>, stateID: Int64)? =
-            target.receiver == process ? dispatched.proving.map { run in (userData: run.userData, stateID: stateID) } : nil
-        let observed: Result<Proof, AutomationError> = await Result { () async throws(AutomationError) -> Proof in
+            target.receiver == process ? dispatched.proving.map { range in (userData: range, stateID: stateID) } : nil
+        let observed: Result<Proof, DomainError<AutomationReason>> = await Result { () async throws(DomainError<AutomationReason>) -> Proof in
             if let failure = dispatched.walked { throw failure }
             if tapped, !releases.isEmpty {
                 return try await verify(proving)
             }
-            return try await Task.withTimeout(timeout, expired: AutomationError(subject: subject, reason: .unansweredMayHaveRun)) {
-                () async throws(AutomationError) -> Proof in
+            return try await Task.withTimeout(timeout, expired: DomainError<AutomationReason>(subject: subject, reason: .unansweredMayHaveRun)) {
+                () async throws(DomainError<AutomationReason>) -> Proof in
                 try await verify(proving)
             }
         }
@@ -230,29 +230,29 @@ extension InputRoute {
         pointing: Bool,
         connection: ServerConnection,
         subject: String,
-    ) async throws(AutomationError) {
+    ) async throws(DomainError<AutomationReason>) {
         let reserved: Set<SystemShortcut> =
-            switch await MainActor.run(body: { Result { () throws(KeyLayoutError) in try KeyboardLayout.reservedShortcuts } }) {
+            switch await MainActor.run(body: { Result { () throws(DomainError<KeyLayoutReason>) in try KeyboardLayout.reservedShortcuts } }) {
                 case .success(let shortcuts): shortcuts
-                case .failure(let error): throw AutomationError(error)
+                case .failure(let error): throw DomainError<AutomationReason>(error)
             }
-        let claimed: [String] = timeline.compactMap { _, event in
+        let claimed: String? = timeline.lazy.compactMap { _, event -> String? in
             guard let chord = SystemShortcut(event: event), reserved.contains(chord) else { return nil }
             let modifiers = Modifier.allCases.filter(chord.modifiers.contains).map(\.rawValue)
             let keyName = Key.Special.allCases.first { special in special.codes.key == chord.keyCode }?.rawValue ?? String(chord.keyCode)
             return (modifiers + [keyName]).joined(separator: "+")
+        }.first
+        if let first = claimed {
+            throw DomainError<AutomationReason>(subject: "\(subject) \(first)", reason: .systemShortcut)
         }
-        if let first = claimed.first {
-            throw AutomationError(subject: "\(subject) \(first)", reason: .systemShortcut)
-        }
-        let front: pid_t? = try AutomationError.mapping(ProcessSerial.frontProcess())
+        let front: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess())
         if let front, front != process {
-            throw AutomationError(subject: subject, reason: .frontElsewhere(connection.processDisplayName(of: front)))
+            throw DomainError<AutomationReason>(subject: subject, reason: .frontElsewhere(connection.processDisplayName(of: front)))
         }
         if !pointing {
-            let keyFocus: pid_t? = try AutomationError.mapping(ProcessSerial.keyFocusProcess())
+            let keyFocus: pid_t? = try DomainError<AutomationReason>.mapping(ProcessSerial.keyFocusProcess())
             if let keyFocus, keyFocus != process {
-                throw AutomationError(subject: subject, reason: .keyFocusElsewhere(connection.processDisplayName(of: keyFocus)))
+                throw DomainError<AutomationReason>(subject: subject, reason: .keyFocusElsewhere(connection.processDisplayName(of: keyFocus)))
             }
         }
         let catalog = WindowCatalog(connection: connection)
@@ -260,11 +260,11 @@ extension InputRoute {
             timeline.filter { _, event in Self.pressTypes.contains(event.type) }.map { _, event in event.location }
         )
         for point in pressPoints {
-            guard point.x.isFinite, point.y.isFinite else { throw AutomationError(subject: subject, reason: .outsideWindow) }
+            guard point.x.isFinite, point.y.isFinite else { throw DomainError<AutomationReason>(subject: subject, reason: .outsideWindow) }
             let hit = catalog.window(at: point)
             let owner = hit?.ownerPID
             guard owner == process else {
-                throw AutomationError(
+                throw DomainError<AutomationReason>(
                     subject: "\(subject) \(point.x),\(point.y)",
                     reason: .covered(by: owner.flatMap { pid in connection.processDisplayName(of: pid) }),
                 )
@@ -272,7 +272,7 @@ extension InputRoute {
         }
     }
 
-    private func resolveTarget(process: pid_t, connection: ServerConnection, authenticated: Bool) throws(AutomationError) -> Target {
+    private func resolveTarget(process: pid_t, connection: ServerConnection, authenticated: Bool) throws(DomainError<AutomationReason>) -> Target {
         let (number, focused, serving): (CGWindowID?, CGWindowID?, pid_t?) =
             switch self {
                 case .process(let receiver): (nil, nil, receiver)
@@ -281,15 +281,15 @@ extension InputRoute {
                 case .system: (nil, nil, nil)
             }
         let catalog = WindowCatalog(connection: connection)
-        let target: InstanceState.Window? = try number.map { number throws(AutomationError) in
+        let target: InstanceState.Window? = try number.map { number throws(DomainError<AutomationReason>) in
             guard let described = try InstanceState.Window.described(number, catalog: catalog) else {
-                throw AutomationError(subject: "window \(number)", reason: .absent)
+                throw DomainError<AutomationReason>(subject: "window \(number)", reason: .absent)
             }
             return described
         }
         let receiver: pid_t = target?.owner ?? serving ?? process
         guard let windowNumberField = WindowServerEventConstants.windowNumberField else {
-            throw AutomationError(subject: "window server event fields", reason: .absent)
+            throw DomainError<AutomationReason>(subject: "window server event fields", reason: .absent)
         }
         let stamps: [(field: CGEventField, value: Int64)] =
             number.map { number in
@@ -301,11 +301,11 @@ extension InputRoute {
                 ]
             } ?? []
         let serial: ProcessSerial? = ProcessSerial(process: receiver)
-        let unserved = AutomationError(subject: "window server serial of pid \(receiver)", reason: .absent)
-        let version: UInt32? = try authenticated ? AutomationError.mapping(serial?.owner()?.version) : nil
+        let unserved = DomainError<AutomationReason>(subject: "window server serial of pid \(receiver)", reason: .absent)
+        let version: UInt32? = try authenticated ? DomainError<AutomationReason>.mapping(serial?.owner()?.version) : nil
         guard version != nil || !authenticated else { throw unserved }
         let activation: (serial: ProcessSerial, windowID: CGWindowID)? =
-            try focused.map { number throws(AutomationError) -> (serial: ProcessSerial, windowID: CGWindowID) in
+            try focused.map { number throws(DomainError<AutomationReason>) -> (serial: ProcessSerial, windowID: CGWindowID) in
                 guard let serial else { throw unserved }
                 return (serial, number)
             }
@@ -318,49 +318,41 @@ extension InputRoute {
         stateID: Int64,
         previousID: Int64,
         target: Target,
-        tapped: Bool,
-        releasing: Bool,
-        edges: [(contact: SIMD2<Int64>, down: Bool)?],
         connection: ServerConnection,
-        subject: String,
-        cancelled: AutomationError,
+        cancelled: DomainError<AutomationReason>,
         onPosted: @Sendable () -> Void,
-    ) async -> (walked: AutomationError?, proving: (userData: ClosedRange<Int64>, edge: Bool)?, postedRelease: Int64?) {
+    ) async -> (walked: DomainError<AutomationReason>?, proving: ClosedRange<Int64>?, postedRelease: Int64?) {
         let clock = ContinuousClock()
         let start = clock.now
-        var walked: AutomationError?
-        var hovered = false
-        var held: [SIMD2<Int64>: Int] = [:]
-        var proving: (userData: ClosedRange<Int64>, edge: Bool)?
-        var postedRelease: Int64?
+        let tapped = self == .system
+        let edges = Self.classifyEdges(in: timeline)
+        let firstPointing = timeline.firstIndex { sample in !Self.keyTypes.contains(sample.event.type) }
+        var failure: DomainError<AutomationReason>?
+        var postedCount = 0
 
-        for (index, (sample, edge)) in zip(timeline, edges).enumerated() {
+        for (index, sample) in timeline.enumerated() {
             let (offset, event) = sample
-            if offset > .zero {
-                let due = start.advanced(by: offset)
-                if clock.now < due {
-                    do { try await clock.sleep(until: due, tolerance: .zero) } catch {
-                        walked = cancelled
-                        break
-                    }
+            let due = start.advanced(by: offset)
+            if clock.now < due {
+                do { try await clock.sleep(until: due, tolerance: .zero) } catch {
+                    failure = cancelled
+                    break
                 }
             }
             guard !Task.isCancelled else {
-                walked = cancelled
+                failure = cancelled
                 break
             }
             let isKey = Self.keyTypes.contains(event.type)
             let position = event.location
-            let local: CGPoint = target.origin.map { origin in CGPoint(x: position.x - origin.x, y: position.y - origin.y) } ?? position
-            if !tapped, !isKey, !hovered, target.number != nil {
+            let local = target.origin.map { origin in CGPoint(x: position.x - origin.x, y: position.y - origin.y) } ?? position
+            if !tapped, index == firstPointing, target.number != nil,
                 let enter = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: position, mouseButton: .left)
-                if let enter {
-                    ServerConnection.setEventWindowLocation(enter, local)
-                    enter.setIntegerValueField(.eventSourceStateID, value: stateID)
-                    for (field, value) in target.stamps { enter.setIntegerValueField(field, value: value) }
-                    enter.postToPid(target.receiver)
-                }
-                hovered = true
+            {
+                ServerConnection.setEventWindowLocation(enter, local)
+                enter.setIntegerValueField(.eventSourceStateID, value: stateID)
+                for (field, value) in target.stamps { enter.setIntegerValueField(field, value: value) }
+                enter.postToPid(target.receiver)
             }
             let eventID = previousID + Int64(index) + 1
             event.setIntegerValueField(.eventSourceStateID, value: stateID)
@@ -368,53 +360,58 @@ extension InputRoute {
             if !tapped {
                 if !isKey { ServerConnection.setEventWindowLocation(event, local) }
                 for (field, value) in target.stamps { event.setIntegerValueField(field, value: value) }
-                if let version = target.version {
-                    guard connection.authenticateEvent(event, pid: target.receiver, version: version) else {
-                        walked = AutomationError(subject: subject, reason: .refused)
-                        break
-                    }
+                if let version = target.version, !connection.authenticateEvent(event, pid: target.receiver, version: version) {
+                    failure = DomainError<AutomationReason>(subject: kind.rawValue, reason: .refused)
+                    break
                 }
                 event.postToPid(target.receiver)
             } else {
                 event.post(tap: .cghidEventTap)
             }
             if index == 0 { onPosted() }
-            if let edge { held[edge.contact, default: 0] += edge.down ? 1 : -1 }
-            if tapped, Self.keyTypes.contains(event.type) || Self.releaseTypes.contains(event.type) {
-                postedRelease = eventID
-            }
-            if !tapped || event.type != .mouseMoved {
-                proving =
-                    switch (proving, edge) {
-                        case (.some(let run), .none) where !run.edge: (run.userData.lowerBound...eventID, false)
-                        case (_, _): (eventID...eventID, edge != nil)
-                    }
-            }
+            postedCount += 1
         }
-        if !releasing, !held.values.allSatisfy({ balance in balance <= 0 }) {
-            let releases = zip(timeline, edges).reversed().compactMap { entry -> CGEvent? in
-                guard let edge = entry.1, edge.down, held[edge.contact, default: 0] > 0 else { return nil }
-                held[edge.contact, default: 0] -= 1
-                let reversedType: CGEventType? =
-                    switch entry.0.event.type {
-                        case .leftMouseDown: .leftMouseUp
-                        case .rightMouseDown: .rightMouseUp
-                        case .otherMouseDown: .otherMouseUp
-                        case .keyDown: .keyUp
-                        default: nil
-                    }
-                return reversedType.flatMap { type in
-                    let rollback = CGEvent(source: source)
-                    rollback?.type = type
-                    rollback?.location = entry.0.event.location
-                    return rollback
+
+        let posted = timeline.prefix(postedCount)
+        let qualifying = posted.indices.filter { !tapped || posted[$0].event.type != .mouseMoved }
+        let proving: ClosedRange<Int64>? = qualifying.last.map { last in
+            let first =
+                if edges[last] != nil { last } else { qualifying.reversed().prefix { edges[$0] == nil }.last ?? last }
+            return (previousID + Int64(first) + 1)...(previousID + Int64(last) + 1)
+        }
+        let postedRelease: Int64? =
+            tapped
+            ? posted.lastIndex { sample in Self.keyTypes.contains(sample.event.type) || Self.releaseTypes.contains(sample.event.type) }
+                .map { previousID + Int64($0) + 1 }
+            : nil
+        guard let failure else { return (nil, proving, postedRelease) }
+        let contacts = posted.indices.compactMap { index in
+            edges[index].map { edge in (index: index, contact: edge.contact, edge: edge.edge) }
+        }
+        let grouped = Dictionary(grouping: contacts, by: \.contact)
+        let pendingDownIndices: [Int] = grouped.values.compactMap { events -> Int? in
+            guard let last = events.last, last.edge == .down else { return nil }
+            return last.index
+        }
+        let rollback: [Int] = pendingDownIndices.sorted(by: >)
+        for index in rollback {
+            let original = posted[index].event
+            let reversedType: CGEventType? =
+                switch original.type {
+                    case .leftMouseDown: .leftMouseUp
+                    case .rightMouseDown: .rightMouseUp
+                    case .otherMouseDown: .otherMouseUp
+                    case .keyDown: .keyUp
+                    default: nil
                 }
-            }
-            for releaseEvent in releases {
-                if tapped { releaseEvent.post(tap: .cghidEventTap) } else { releaseEvent.postToPid(target.receiver) }
-            }
+            guard let reversedType, let release = CGEvent(source: source) else { continue }
+            release.type = reversedType
+            release.location = original.location
+            let field: CGEventField = reversedType == .keyUp ? .keyboardEventKeycode : .mouseEventButtonNumber
+            release.setIntegerValueField(field, value: original.getIntegerValueField(field))
+            if tapped { release.post(tap: .cghidEventTap) } else { release.postToPid(target.receiver) }
         }
-        return (walked, proving, postedRelease)
+        return (failure, proving, postedRelease)
     }
 
     private func finishDelivery(
@@ -427,71 +424,69 @@ extension InputRoute {
         cursorRestore: Bool,
         connection: ServerConnection,
         timeout: Duration,
-        cancelled: AutomationError,
-    ) async -> AutomationError? {
-        let closed: Result<Void, AutomationError> = Result { () throws(AutomationError) in
+        cancelled: DomainError<AutomationReason>,
+    ) async -> DomainError<AutomationReason>? {
+        let closed: Result<Void, DomainError<AutomationReason>> = Result { () throws(DomainError<AutomationReason>) in
             guard let activation = target.activation else { return }
-            try AutomationError.mapping(
+            try DomainError<AutomationReason>.mapping(
                 activation.serial.postWindowActivation(windowID: activation.windowID, receiver: target.receiver, active: false)
             )
         }
-        let released: Result<Int64, AutomationError>? = await withTaskCancellationShield { () async -> Result<Int64, AutomationError>? in
+        let released: Result<Int64, DomainError<AutomationReason>>? = await withTaskCancellationShield { () async -> Result<Int64, DomainError<AutomationReason>>? in
             guard tapped, let sessionReleases = sessionTap?.events, let postedRelease, releases[postedRelease] != nil else { return nil }
-            let unanswered = AutomationError(subject: SessionEventTap.subject, reason: .unanswered)
-            return await Result { () async throws(AutomationError) -> Int64 in
-                try await Task.withTimeout(timeout, expired: unanswered) { () async throws(AutomationError) -> Int64 in
-                    let seen: Result<Int64, AutomationError>? = await sessionReleases.first { seen in
+            let unanswered = DomainError<AutomationReason>(subject: SessionEventTap.subject, reason: .unanswered)
+            return await Result { () async throws(DomainError<AutomationReason>) -> Int64 in
+                try await Task.withTimeout(timeout, expired: unanswered) { () async throws(DomainError<AutomationReason>) -> Int64 in
+                    let seen: Result<Int64, DomainError<AutomationReason>>? = await sessionReleases.first { seen in
                         if case .success(let receipt) = seen { receipt == postedRelease } else { true }
                     }
                     return try (seen ?? .failure(cancelled)).get()
                 }
             }
         }
-        let unrestored: AutomationError? =
+        let unrestored: DomainError<AutomationReason>? =
             if let pointer, cursorRestore {
-                switch Result(catching: { () throws(WindowServerError) in try CursorController(connection: connection).warp(to: pointer) }) {
+                switch Result(catching: { () throws(DomainError<WindowServerReason>) in try CursorController(connection: connection).warp(to: pointer) }) {
                     case .success: nil
-                    case .failure(let error): AutomationError(error)
+                    case .failure(let error): DomainError<AutomationReason>(error)
                 }
             } else {
                 nil
             }
-        let unclosed: AutomationError? =
+        let unclosed: DomainError<AutomationReason>? =
             switch closed {
                 case .success: nil
                 case .failure(let error): error
             }
-        let unreleased: AutomationError? =
+        let unreleased: DomainError<AutomationReason>? =
             switch released {
                 case .failure(let error): error
                 case .success, nil: nil
             }
         let errors = [unclosed, unreleased, unrestored].compactMap(\.self)
-        return errors.count > 1 ? AutomationError(subject: kind.rawValue, reason: .attempts(errors)) : errors.first
+        return errors.count > 1 ? DomainError<AutomationReason>(subject: kind.rawValue, reason: .attempts(errors)) : errors.first
     }
 
-    private static func classifyEdges(in timeline: [(offset: Duration, event: CGEvent)]) -> [(contact: SIMD2<Int64>, down: Bool)?] {
+    private static func classifyEdges(in timeline: [(offset: Duration, event: CGEvent)]) -> [(contact: EdgeContact, edge: Input.Edge)?] {
         timeline.map { _, event in
-            let code: Int64 = event.getIntegerValueField(.keyboardEventKeycode)
-            let button: Int64 = event.getIntegerValueField(.mouseEventButtonNumber)
-            return switch event.type {
-                case .keyDown: (SIMD2(1, code), true)
-                case .keyUp: (SIMD2(1, code), false)
-                case .leftMouseDown, .rightMouseDown, .otherMouseDown: (SIMD2(2, button), true)
-                case .leftMouseUp, .rightMouseUp, .otherMouseUp: (SIMD2(2, button), false)
+            switch event.type {
+                case .keyDown: (.key(event.getIntegerValueField(.keyboardEventKeycode)), .down)
+                case .keyUp: (.key(event.getIntegerValueField(.keyboardEventKeycode)), .up)
+                case .leftMouseDown, .rightMouseDown, .otherMouseDown: (.button(event.getIntegerValueField(.mouseEventButtonNumber)), .down)
+                case .leftMouseUp, .rightMouseUp, .otherMouseUp: (.button(event.getIntegerValueField(.mouseEventButtonNumber)), .up)
                 default: nil
             }
         }
     }
 
-    private static func receivingIsActive(_ receiver: pid_t) throws(AutomationError) -> Bool {
-        if let front = try AutomationError.mapping(ProcessSerial.frontProcess()) {
+    private static func receivingIsActive(_ receiver: pid_t) throws(DomainError<AutomationReason>) -> Bool {
+        if let front = try DomainError<AutomationReason>.mapping(ProcessSerial.frontProcess()) {
             return front == receiver
         }
-        do throws(ApplicationError) {
+        do throws(DomainError<ApplicationReason>) {
             return try RunningApplication.all { application in application.processIdentifier == receiver }.first?.isActive == true
         } catch {
-            throw AutomationError(error)
+            throw DomainError<AutomationReason>(error)
         }
     }
 }

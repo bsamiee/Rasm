@@ -12,7 +12,7 @@ use rasm_drawing::{Color, Content, Descriptor, Element, Family, Path, Pattern, P
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Failure, sample_glyph_run};
+use crate::{Failure, Missing, sample_glyph_run};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,9 +66,9 @@ fn clip_trims_strokes_fills_hatches_and_wraps_maskable_elements(#[case] side: Si
         Element::Hatch { region: hatch, .. },
         Element::Clip { region: wrapping_mask, keep, elements: inner },
         Element::Clip { region: existing_mask, keep: existing_side, elements: nested },
-    ] = clipped.as_slice()
+    ] = &clipped
     else {
-        return Err(Failure::Missing("clipped stroke, fill, hatch, opaque marks and existing clip"));
+        return Err(Failure::Missing(Missing::ClippedElements));
     };
     assert_abs_diff_eq!(path.perimeter(1.0e-4), want_stroke, epsilon = 1.0e-2);
     assert_abs_diff_eq!([fill, hatch].map(|area| area.area().abs()), [want_fill_area; 2], epsilon = 1.0e-2);
@@ -97,7 +97,7 @@ fn coincident_keeps_higher_priority_stroke_and_trims_overlap_only() -> Result<()
         vec![low, high],
         |el| match el {
             Element::Stroke { pen, .. } if pen.color == Color::Srgb(OpaqueColor::<Srgb>::new([1.0, 0.0, 0.0])) => 1_u8,
-            _ => 0_u8,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => 0_u8,
         },
         tolerance,
     )?;
@@ -106,7 +106,7 @@ fn coincident_keeps_higher_priority_stroke_and_trims_overlap_only() -> Result<()
         .iter()
         .filter_map(|el| match el {
             Element::Stroke { path, pen, .. } if pen.color == Color::Srgb(OpaqueColor::<Srgb>::new([0.0, 0.0, 0.0])) => Some(path.segments().map(|seg| seg.perimeter(1.0e-4)).sum::<f64>()),
-            _ => None,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
         .sum::<f64>();
     assert_abs_diff_eq!(low_len, 6.0, epsilon = 1.0e-2);
@@ -146,7 +146,7 @@ fn coincident_preserves_single_coverage_under_repeated_cleanup(#[strategy = prop
             .iter()
             .filter_map(|element| match element {
                 Element::Stroke { path, .. } => Some(path.segments()),
-                _ => None,
+                Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
             })
             .flatten()
             .collect::<Vec<_>>();
@@ -180,8 +180,8 @@ fn chain_preserves_undirected_cycle_under_shuffle_and_reversal(flips: [bool; 4],
     ];
     let permuted = order.into_iter().map(|idx| if flips[idx] { base[idx].reverse() } else { base[idx] });
     let chained = cleanup::chain(permuted, tolerance);
-    let [looped] = chained.as_slice() else {
-        return Err(Failure::Missing("one connected cycle").into());
+    let [looped] = &chained else {
+        return Err(Failure::Missing(Missing::OneConnectedCycle).into());
     };
     assert_eq!(looped.elements().last(), Some(&PathEl::ClosePath));
     let got = looped.segments().collect::<Vec<_>>();

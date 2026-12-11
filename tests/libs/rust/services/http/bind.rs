@@ -2,13 +2,12 @@ use core::assert_matches;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
-use std::net::ToSocketAddrs as _;
 
 use http::uri::Authority;
 use rasm_http::{HttpError, bind};
 use rstest::rstest;
 use sysexits::ExitCode;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, lookup_host};
 use tracing_test::traced_test;
 
 use crate::Failure;
@@ -40,7 +39,7 @@ async fn embedded_zero_port_overrides_occupied_default_port() -> Result<(), Fail
 
 #[tokio::test]
 async fn localhost_binds_every_resolved_address_on_one_port() -> Result<(), Failure> {
-    let expected = ("localhost", 0).to_socket_addrs()?.map(|address| address.ip()).collect::<BTreeSet<_>>();
+    let expected = lookup_host(("localhost", 0)).await?.map(|address| address.ip()).collect::<BTreeSet<_>>();
     let bound = bind("localhost".parse()?, 0).await?;
     let actual = bound.iter().map(|(address, _)| address.ip()).collect::<BTreeSet<_>>();
     assert_eq!(actual, expected);

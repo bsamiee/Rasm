@@ -187,12 +187,12 @@ def test_sun_paths_shapes_unit_vectors_and_quad_faces(year: int, expected_days: 
 
 def test_sun_paths_arcs_distinguish_cyclic_daytime_loops_from_open_horizon_crossings() -> None:
     """At the equator, midday analemmas never set (cyclic=True), dawn/dusk loops split into open arcs, and every arc point stays above horizon."""
-    paths = SunPaths.of(Site(latitude=0.0, longitude=0.0), 2025)
+    paths = SunPaths.of(Site(), 2025)
     arcs = paths.arcs
     cyclic = tuple(piece for piece, is_cyclic in arcs if is_cyclic)
     opened = tuple(piece for piece, is_cyclic in arcs if not is_cyclic)
     assert len(cyclic) >= 10
-    assert len(opened) >= 1
+    assert opened
     for piece, _ in arcs:
         assert len(piece) > 1
         assert np.all(piece[:, 2] >= 0.0)
@@ -227,7 +227,7 @@ def test_study_daily_steps_keep_wall_clock_and_subday_steps_keep_elapsed_time(
 def test_study_moments_overflow_returns_failed_fault() -> None:
     """Stepping past datetime.MAXYEAR returns a FAILED fault."""
     study = Study(start=datetime.datetime.combine(datetime.date(9999, 12, 31), datetime.time(12, 0)), step=datetime.timedelta(days=1), frames=3)
-    (_,) = refused(study.moments(zoneinfo.ZoneInfo("UTC")), Reason.FAILED)
+    assert len(refused(study.moments(zoneinfo.ZoneInfo("UTC")), Reason.FAILED)) == 1
 
 
 def test_study_positions_honors_refraction_flag() -> None:

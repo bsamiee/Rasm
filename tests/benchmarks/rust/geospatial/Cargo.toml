@@ -42,24 +42,26 @@ harness = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-clap                = { workspace = true }
-criterion           = { workspace = true }
-geo-types           = { workspace = true }
-itertools           = { workspace = true }
-jiff                = { workspace = true }
-nalgebra            = { workspace = true }
-ndarray             = { workspace = true }
-parry3d-f64         = { workspace = true }
-rasm-bench          = { workspace = true }
-rasm-proximity      = { workspace = true }
-rasm-site           = { workspace = true }
-rasm-solar-geometry = { workspace = true, features = ["proximity"] }
-rasm-weather        = { workspace = true }
-tango-bench         = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
-thermalcomfort      = { workspace = true }
-thiserror           = { workspace = true }
-typed_floats        = { workspace = true }
-uom                 = { workspace = true }
+clap                 = { workspace = true }
+criterion            = { workspace = true }
+geo-types            = { workspace = true }
+itertools            = { workspace = true }
+jiff                 = { workspace = true }
+nalgebra             = { workspace = true }
+ndarray              = { workspace = true }
+nonempty-collections = { workspace = true }
+parry3d-f64          = { workspace = true }
+rasm-bench           = { workspace = true }
+rasm-proximity       = { workspace = true }
+rasm-site            = { workspace = true }
+rasm-solar-geometry  = { workspace = true, features = ["proximity"] }
+rasm-weather         = { workspace = true }
+tango-bench          = { workspace = true }
+thermalcomfort       = { workspace = true }
+thiserror            = { workspace = true }
+typed_floats         = { workspace = true }
+uom                  = { workspace = true }
+xxhash-rust          = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -1,5 +1,6 @@
 public import AppIntents
 internal import CoreGraphics
+internal import Errors
 internal import Foundation
 public import WindowLayout
 
@@ -11,43 +12,9 @@ public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
     public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Window Command")
     public static let defaultQuery = WindowCommandEntityQuery()
 
-    private static let regionEntries: [(id: String, title: String, rect: CGRect)] = [
-        ("left-half", "Left Half", WindowPlacement.leftHalf),
-        ("right-half", "Right Half", WindowPlacement.rightHalf),
-        ("top-half", "Top Half", WindowPlacement.topHalf),
-        ("bottom-half", "Bottom Half", WindowPlacement.bottomHalf),
-        ("top-left", "Top Left Quarter", WindowPlacement.gridRegion(columns: 2, rows: 2, column: 0, row: 0)),
-        ("top-right", "Top Right Quarter", WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0)),
-        ("bottom-left", "Bottom Left Quarter", WindowPlacement.gridRegion(columns: 2, rows: 2, column: 0, row: 1)),
-        ("bottom-right", "Bottom Right Quarter", WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 1)),
-        ("maximize", "Maximize", WindowPlacement.maximize),
-        ("almost-maximize", "Almost Maximize", WindowPlacement.almostMaximize),
-        ("left-third", "Left Third", WindowPlacement.leftThird),
-        ("center-third", "Center Third", WindowPlacement.centerThird),
-        ("right-third", "Right Third", WindowPlacement.rightThird),
-        ("left-two-thirds", "Left Two Thirds", WindowPlacement.leftTwoThirds),
-        ("right-two-thirds", "Right Two Thirds", WindowPlacement.rightTwoThirds),
-    ]
-
-    private static let directEntries: [Self] = [
-        Self(id: "center", title: "Center", command: .place(action: .center(mode: .geometric))),
-        Self(id: "macos-center", title: "macOS Center", command: .place(action: .center(mode: .macOS))),
-        Self(id: "reasonable-size", title: "Reasonable Size", command: .place(action: .reasonableSize)),
-        Self(id: "fill", title: "Fill Empty Space", command: .place(action: .fill(avoiding: []))),
-        Self(id: "stash-left", title: "Stash Left", command: .stash(edge: .minX)),
-        Self(id: "stash-right", title: "Stash Right", command: .stash(edge: .maxX)),
-        Self(id: "unstash-left", title: "Unstash Left", command: .unstash(edge: .minX)),
-        Self(id: "unstash-right", title: "Unstash Right", command: .unstash(edge: .maxX)),
-        Self(id: "tile-balance", title: "Balance Tiled Windows", command: .tileBalance),
-        Self(id: "tile-toggle-float", title: "Toggle Float", command: .tileToggleFloat),
-        Self(id: "strip-center", title: "Center Strip Column", command: .stripCenter),
-        Self(id: "undo", title: "Undo Window Move", command: .undo),
-        Self(id: "initial", title: "Restore Initial Frame", command: .initial),
-    ]
-
-    public static let catalog: [Self] =
-        regionEntries.map { entry in Self(id: entry.id, title: entry.title, command: .place(action: .region(rect: entry.rect))) }
-        + directEntries
+    public static let catalog: [Self] = WindowCommand.catalog.map { entry in
+        Self(id: entry.id, title: entry.title, command: entry.command)
+    }
 
     // --- [PROPERTIES]
 
@@ -96,6 +63,7 @@ public struct WindowCommandEntityQuery: EntityStringQuery, EnumerableEntityQuery
 public struct WindowControlIntentsPackage: AppIntentsPackage, Sendable {}
 
 public struct PlaceWindowIntent: AppIntent {
+    public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Place Window"
     public static let description = IntentDescription("Applies a window placement, tiling, or layout command.")
 
@@ -117,13 +85,22 @@ public struct PlaceWindowIntent: AppIntent {
 
     public func perform() async throws -> some IntentResult {
         let target: WindowTarget =
-            windowID.flatMap(CGWindowID.init(exactly:)).map(WindowTarget.window(id:)) ?? .focused
+            switch windowID {
+                case nil: .focused
+                case let identifier?:
+                    switch CGWindowID(exactly: identifier) {
+                        case let id?: .window(id: id)
+                        case nil:
+                            throw DomainError<ControlReason>(subject: "window target", reason: .unknownTarget("window:\(identifier)"))
+                    }
+            }
         _ = try await controller.execute(command.command, target: target)
         return .result()
     }
 }
 
 public struct ApplyWorkspaceLayoutIntent: AppIntent {
+    public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Apply Workspace Layout"
     public static let description = IntentDescription("Arranges windows and launches apps for a saved workspace layout.")
 
@@ -146,6 +123,7 @@ public struct ApplyWorkspaceLayoutIntent: AppIntent {
 }
 
 public struct SwitchWorkspaceIntent: AppIntent {
+    public static let supportedModes: IntentModes = [.background]
     public static let title: LocalizedStringResource = "Switch Virtual Workspace"
     public static let description = IntentDescription("Switches the active virtual workspace slot.")
 

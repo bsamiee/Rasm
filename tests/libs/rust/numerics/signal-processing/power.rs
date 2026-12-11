@@ -183,12 +183,10 @@ fn transfer_matches_bilinear_first_order_butterworth_and_response() -> Result<()
     let output = filter(&input, [stage], Direction::Forward)?;
     let actual = transfer(&input, &output, Welch { segment: NonZero::new(length).ok_or(SpectraError::Empty)?, taper: Taper::Rectangular, detrend: None, .. })?;
     let ratio = (PI * cutoff / sampling).tan();
-    let expected = (0..length.div_ceil(2))
-        .map(|bin| {
-            let delay = Complex::cis(-TAU * convert::<usize, f64>(bin) / convert::<usize, f64>(length));
-            ratio * (1.0 + delay) / (1.0 + ratio + (ratio - 1.0) * delay)
-        })
-        .collect::<Vec<_>>();
+    let expected = Vec::from_fn(length.div_ceil(2), |bin| {
+        let delay = Complex::cis(-TAU * convert::<usize, f64>(bin) / convert::<usize, f64>(length));
+        ratio * (1.0 + delay) / (1.0 + ratio + (ratio - 1.0) * delay)
+    });
     let closed_form = response(input.rate, &actual.frequencies, [stage], Direction::Forward)?;
     complex_close(closed_form, expected.iter().copied(), 1.0e-11);
     complex_close(actual.response, expected, 1.0e-11);

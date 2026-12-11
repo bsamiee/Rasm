@@ -5,11 +5,6 @@
         <Description>xUnit v3 fixtures that open a resource per test and release it by test result</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Test Applications">
-        <OutputType>Library</OutputType>
-        <IsTestApplication>false</IsTestApplication>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">

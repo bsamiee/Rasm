@@ -42,8 +42,8 @@ public sealed class PixelsWarpingProceduralTests {
         VerifyLayout(PixelLayout.Rgb24, [255, 128, 64], new(1f, 128f / 255f, 64f / 255f, 1f), 1e-3f);
         VerifyLayout(PixelLayout.Rgb48, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]).ToArray(), new(1f, 32768f / 65535f, 16384f / 65535f, 1f), 1e-4f);
         VerifyLayout(PixelLayout.Rgba64, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]).ToArray(), new(1f, 32768f / 65535f, 16384f / 65535f, 1f), 1e-4f);
-        VerifyLayout(PixelLayout.HalfVector4, MemoryMarshal.AsBytes<Half>([(Half)0.5f, (Half)0.25f, (Half)0.75f, (Half)1f]).ToArray(), new(0.5f, 0.25f, 0.75f, 1f), 1e-3f);
-        VerifyLayout(PixelLayout.RgbaVector, MemoryMarshal.AsBytes<float>([0.5f, 0.25f, 0.75f, 0.5f]).ToArray(), new(0.5f, 0.25f, 0.75f, 0.5f), 1e-6f);
+        VerifyLayout(PixelLayout.HalfVector4, MemoryMarshal.AsBytes([(Half)0.5f, (Half)0.25f, (Half)0.75f, (Half)1f]).ToArray(), new(0.5f, 0.25f, 0.75f, 1f), 1e-3f);
+        VerifyLayout(PixelLayout.RgbaVector, MemoryMarshal.AsBytes([0.5f, 0.25f, 0.75f, 0.5f]).ToArray(), new(0.5f, 0.25f, 0.75f, 0.5f), 1e-6f);
     }
 
     // --- [CAMERAS_AND_PROJECTIONS]

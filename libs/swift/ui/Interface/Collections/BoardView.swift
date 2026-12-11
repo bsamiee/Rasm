@@ -2,6 +2,7 @@ internal import Appearance
 internal import Foundation
 internal import Interaction
 internal import Motion
+internal import OrderedCollections
 public import SwiftUI
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -33,7 +34,7 @@ where Card.ID: Hashable & Sendable {
         canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
         onMove: @escaping @MainActor (Card, ColumnID, ColumnID) -> Void = { _, _, _ in },
         @ContentBuilder card: @escaping (Card) -> CardContent,
-        @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer = { _ in EmptyView() },
+        @ContentBuilder footer: @escaping (BoardColumn<ColumnID, Card>) -> Footer,
     ) {
         _board = board
         self.columnWidth = columnWidth.isFinite && columnWidth > 0 ? columnWidth : 240
@@ -41,6 +42,23 @@ where Card.ID: Hashable & Sendable {
         self.onMove = onMove
         self.cardContent = card
         self.footer = footer
+    }
+
+    public init(
+        board: Binding<BoardSnapshot<ColumnID, Card>>,
+        columnWidth: CGFloat = 240,
+        canMove: @escaping (Card, ColumnID, ColumnID) -> Bool = { _, _, _ in true },
+        onMove: @escaping @MainActor (Card, ColumnID, ColumnID) -> Void = { _, _, _ in },
+        @ContentBuilder card: @escaping (Card) -> CardContent,
+    ) where Footer == EmptyView {
+        self.init(
+            board: board,
+            columnWidth: columnWidth,
+            canMove: canMove,
+            onMove: onMove,
+            card: card,
+            footer: { _ in EmptyView() },
+        )
     }
 
     // --- [BODY]

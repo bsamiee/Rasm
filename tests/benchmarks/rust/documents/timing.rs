@@ -5,14 +5,12 @@ use core::time::Duration;
 use criterion::{BatchSize, Criterion, Throughput};
 use rasm_bench::must;
 
-use crate::workloads::Runner;
-
 // --- [MODELS] -------------------------------------------------------------------------
 
-pub(crate) struct Timing<'scope>(pub(crate) &'scope mut Criterion);
+pub(crate) struct Runner<'scope>(pub(crate) &'scope mut Criterion);
 
-impl Runner for Timing<'_> {
-    fn case<I, O>(&mut self, group: &str, regime: &str, elements: u64, prepare: impl Fn() -> I, run: impl Fn(I) -> O, verify: impl Fn(&O) -> u64) {
+impl Runner<'_> {
+    pub(crate) fn case<I, O>(&mut self, group: &str, regime: &str, elements: u64, prepare: impl Fn() -> I, run: impl Fn(I) -> O, verify: impl Fn(&O) -> u64) {
         let mut group = self.0.benchmark_group(group);
         group.throughput(Throughput::Elements(elements));
         let verified = OnceCell::new();

@@ -18,6 +18,23 @@ use uom::si::ratio::ratio;
 use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use uom::si::time::second;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    DewPoint,
+    DiffuseIrradiance,
+    DirectIrradiance,
+    DryBulb,
+    EarthSunDistance,
+    ExtraterrestrialHorizontal,
+    ExtraterrestrialNormal,
+    Infrared,
+    Precipitation,
+    Pressure,
+    WindDirection,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -32,8 +49,8 @@ enum Failure {
     Weather(#[from] WeatherError),
     #[error(transparent)]
     Time(#[from] jiff::Error),
-    #[error("missing {0}")]
-    Missing(&'static str),
+    #[error("missing {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -111,7 +128,7 @@ fn half_hour_upsampling_interpolates_state_and_flux_at_their_distinct_times() ->
     assert_eq!(temperatures, [Some(10.0), Some(10.0), Some(20.0), Some(30.0)]);
     let fluxes = records.iter().map(|hour| hour.global_irradiance.map(|value| value.get::<watt_per_square_meter>())).collect::<Vec<_>>();
     assert_eq!(fluxes, [Some(100.0), Some(150.0), Some(250.0), Some(300.0)]);
-    let direction = records[2].wind_direction.ok_or(Failure::Missing("halfway wind direction"))?.get::<degree>();
+    let direction = records[2].wind_direction.ok_or(Failure::Missing(Missing::WindDirection))?.get::<degree>();
     assert_abs_diff_eq!((direction + 180.0).rem_euclid(360.0) - 180.0, 0.0, epsilon = 1.0e-10);
     Ok(())
 }
@@ -185,7 +202,7 @@ fn precipitation_depth_is_conserved_at_finer_and_coarser_steps(
         .collect::<Result<Vec<_>, _>>()?;
     let sampled = resampled(&Hours::try_new((), source)?, SignedDuration::from_secs(step), SignedDuration::ZERO)?;
     let records: &[Hour] = sampled.as_ref();
-    let found = records.iter().map(|hour| hour.precipitation.map(|value| value.get::<millimeter>()).ok_or(Failure::Missing("resampled precipitation"))).collect::<Result<Vec<_>, _>>()?;
+    let found = records.iter().map(|hour| hour.precipitation.map(|value| value.get::<millimeter>()).ok_or(Failure::Missing(Missing::Precipitation))).collect::<Result<Vec<_>, _>>()?;
     let sum = found.iter().sum::<f64>();
     let expected = depths.iter().sum::<f64>();
     prop_assert!((sum - expected).abs() < 1.0e-9, "expected {expected} mm, found {sum} mm for step {step}s");
@@ -203,7 +220,7 @@ fn wind_interpolation_crosses_north_along_the_shorter_arc(#[strategy = 1.0_f64..
         vec![Hour { wind_direction: Some(Angle::new::<degree>(360.0 - angle)), ..hour(start, 0, 3600)? }, Hour { wind_direction: Some(Angle::new::<degree>(angle)), ..hour(start, 3600, 3600)? }];
     let sampled = resampled(&Hours::try_new((), source)?, SignedDuration::from_secs(1800), SignedDuration::ZERO)?;
     let records: &[Hour] = sampled.as_ref();
-    let direction = records[2].wind_direction.ok_or(Failure::Missing("interpolated wind direction"))?.get::<degree>();
+    let direction = records[2].wind_direction.ok_or(Failure::Missing(Missing::WindDirection))?.get::<degree>();
     prop_assert!(((direction + 180.0).rem_euclid(360.0) - 180.0).abs() < 1.0e-10, "wind midpoint of 360°±{angle}° was {direction}°");
     Ok(())
 }
@@ -224,14 +241,14 @@ fn erbs_1982_partitions_global_into_beam_and_diffuse(#[case] clearness: f64, #[c
     let sun = rasm_solar_geometry::Sun::new(site.clone(), None, None)?;
     let (prepared, solar) = position(&sun, midpoint)?;
     let cosine = solar.zenith_angle().to_radians().cos();
-    let distance = prepared.earth_radius_vector().ok_or(Failure::Missing("Earth-Sun distance"))?;
+    let distance = prepared.earth_radius_vector().ok_or(Failure::Missing(Missing::EarthSunDistance))?;
     assert!(cosine > 0.95, "equinox midday cosine = {cosine}");
     let global = clearness * 1367.0 * cosine / distance.powi(2);
     let hours = Hours::try_new(site, vec![Hour { global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)), ..hour(start, 0, 3600)? }])?.lit(None, None)?;
     let filled = completed(&hours)?;
     let records: &[Hour] = filled.as_ref();
-    let direct = records[0].direct_irradiance.ok_or(Failure::Missing("beam"))?.get::<watt_per_square_meter>();
-    let diffuse = records[0].diffuse_irradiance.ok_or(Failure::Missing("diffuse"))?.get::<watt_per_square_meter>();
+    let direct = records[0].direct_irradiance.ok_or(Failure::Missing(Missing::DirectIrradiance))?.get::<watt_per_square_meter>();
+    let diffuse = records[0].diffuse_irradiance.ok_or(Failure::Missing(Missing::DiffuseIrradiance))?.get::<watt_per_square_meter>();
     assert_abs_diff_eq!(diffuse / global, diffuse_fraction, epsilon = tolerance);
     assert_abs_diff_eq!(direct.mul_add(cosine, diffuse), global, epsilon = 1.0e-9);
     Ok(())
@@ -261,8 +278,8 @@ fn completion_recovers_the_missing_solar_component(#[case] direct: Option<f64>, 
         .lit(None, None)?,
     )?;
     let records: &[Hour] = filled.as_ref();
-    assert_abs_diff_eq!(records[0].direct_irradiance.ok_or(Failure::Missing("beam"))?.get::<watt_per_square_meter>(), 500.0, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(records[0].diffuse_irradiance.ok_or(Failure::Missing("diffuse"))?.get::<watt_per_square_meter>(), 200.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(records[0].direct_irradiance.ok_or(Failure::Missing(Missing::DirectIrradiance))?.get::<watt_per_square_meter>(), 500.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(records[0].diffuse_irradiance.ok_or(Failure::Missing(Missing::DiffuseIrradiance))?.get::<watt_per_square_meter>(), 200.0, epsilon = 1.0e-9);
     Ok(())
 }
 
@@ -271,8 +288,8 @@ fn completed_extraterrestrial_irradiance_is_zero_at_night_and_near_solar_constan
     let start = start()?;
     let filled = completed(&Hours::try_new(place(0.0)?, vec![hour(start, 0, 3600)?, hour(start, 43_200, 3600)?])?.lit(None, None)?)?;
     let records: &[Hour] = filled.as_ref();
-    let horizontal = records[0].extraterrestrial_horizontal.ok_or(Failure::Missing("noon horizontal"))?.get::<watt_per_square_meter>();
-    let normal = records[0].extraterrestrial_normal.ok_or(Failure::Missing("noon normal"))?.get::<watt_per_square_meter>();
+    let horizontal = records[0].extraterrestrial_horizontal.ok_or(Failure::Missing(Missing::ExtraterrestrialHorizontal))?.get::<watt_per_square_meter>();
+    let normal = records[0].extraterrestrial_normal.ok_or(Failure::Missing(Missing::ExtraterrestrialNormal))?.get::<watt_per_square_meter>();
     assert!((1350.0..1395.0).contains(&horizontal), "equatorial equinox horizontal solar flux {horizontal}");
     assert!((1360.0..1395.0).contains(&normal), "March extraterrestrial normal solar flux {normal}");
     assert!(horizontal < normal, "hour-integrated horizontal projection {horizontal} must be less than normal {normal}");
@@ -301,7 +318,7 @@ fn clark_allen_infrared_follows_the_energyplus_reference(#[case] cover: f64, #[c
         .lit(None, None)?,
     )?;
     let records: &[Hour] = filled.as_ref();
-    assert_abs_diff_eq!(records[0].infrared.ok_or(Failure::Missing("infrared"))?.get::<watt_per_square_meter>(), infrared, epsilon = 0.02);
+    assert_abs_diff_eq!(records[0].infrared.ok_or(Failure::Missing(Missing::Infrared))?.get::<watt_per_square_meter>(), infrared, epsilon = 0.02);
     Ok(())
 }
 
@@ -317,7 +334,7 @@ fn completion_derives_saturation_dewpoint_but_retains_explicit_irradiance() -> R
         .lit(None, None)?,
     )?;
     let records: &[Hour] = filled.as_ref();
-    let dewpoint = records[0].dew_point.ok_or(Failure::Missing("saturated dew point"))?.get::<degree_celsius>();
+    let dewpoint = records[0].dew_point.ok_or(Failure::Missing(Missing::DewPoint))?.get::<degree_celsius>();
     assert_abs_diff_eq!(dewpoint, 23.0, epsilon = 1.0e-5);
     assert_eq!(records[0].infrared, Some(measured));
     assert_eq!((records[0].global_irradiance, records[0].direct_irradiance, records[0].diffuse_irradiance), (None, None, None));
@@ -345,7 +362,7 @@ fn elevation_correction_matches_international_standard_atmosphere(#[case] altitu
     )?;
     let found = elevated(&hours, Length::new::<meter>(0.0))?;
     let records: &[Hour] = found.as_ref();
-    assert_abs_diff_eq!(records[0].dry_bulb.ok_or(Failure::Missing("dry bulb"))?.get::<kelvin>(), kelvins, epsilon = 1.0e-9);
-    assert_abs_diff_eq!(records[0].pressure.ok_or(Failure::Missing("barometric pressure"))?.get::<pascal>(), pascals, epsilon = 1.0);
+    assert_abs_diff_eq!(records[0].dry_bulb.ok_or(Failure::Missing(Missing::DryBulb))?.get::<kelvin>(), kelvins, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(records[0].pressure.ok_or(Failure::Missing(Missing::Pressure))?.get::<pascal>(), pascals, epsilon = 1.0);
     Ok(())
 }

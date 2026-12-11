@@ -2,7 +2,6 @@ internal import Appearance
 public import Foundation
 internal import Interaction
 internal import Motion
-internal import Pointer
 public import SwiftUI
 public import WindowLayout
 

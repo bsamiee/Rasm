@@ -144,7 +144,7 @@
     // --- [METAL] -----------------------------------------------------------------------
 
     "metal-analyzer.compiler.extraFlags": ["--config", ".config/xcode/metal.cfg"],
-    "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/graphics/ShaderABI/include"],
+    "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/MetalPipeline/Metal", "libs/swift/ui/Effects/Metal"],
     "metal-analyzer.indexing.excludePaths": ["assets", "docs"],
     "metal-analyzer.serverPath": ".cache/mise-vscode/metal-analyzer",
 

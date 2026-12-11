@@ -30,7 +30,7 @@ tracing-subscriber   = { workspace = true }
 
 [dev-dependencies]
 enum-map              = { workspace = true }
-fs-err                = { workspace = true }
+fs-err                = { workspace = true, features = ["tokio"] }
 jiff                  = { workspace = true }
 log                   = { workspace = true }
 opentelemetry         = { workspace = true }

@@ -36,6 +36,7 @@ bounded-integer        = { workspace = true }
 cavalier_contours      = { workspace = true }
 clap                   = { workspace = true }
 criterion              = { workspace = true }
+dhat                   = { workspace = true }
 fidget                 = { workspace = true }
 itertools              = { workspace = true }
 manifold-rust          = { workspace = true }
@@ -51,7 +52,7 @@ rasm-planar-geometry   = { workspace = true }
 rasm-proximity         = { workspace = true }
 rasm-stats             = { workspace = true }
 rayon                  = { workspace = true }
-tango-bench            = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+tango-bench            = { workspace = true }
 typed_floats           = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

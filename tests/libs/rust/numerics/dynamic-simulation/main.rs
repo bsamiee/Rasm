@@ -1,3 +1,5 @@
+#![feature(deref_patterns)]
+
 use nonempty_collections::NEVec;
 use petgraph::data::{Element, FromElements as _};
 use petgraph::graph::UnGraph;
@@ -8,6 +10,19 @@ use uom::si::temperature_interval;
 use uom::si::thermal_conductance::watt_per_kelvin;
 use uom::si::thermodynamic_temperature::kelvin;
 use uom::si::time::second;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    InvalidSettingsError,
+    FloatingComponentError,
+    ValidScenarioBetweenRejectedDesignColumns,
+    ExplicitMethodRefusalThroughMaster,
+    CompatibleConversion,
+    ForwardAffineConversion,
+    InverseAffineConversion,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -21,8 +36,8 @@ enum Failure {
     Solver(#[from] diffsol::DiffsolError),
     #[error("empty evaluation grid")]
     EmptyGrid,
-    #[error("missing {0}")]
-    Missing(&'static str),
+    #[error("missing {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<DynamicsError>> for Failure {

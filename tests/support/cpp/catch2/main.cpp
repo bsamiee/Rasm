@@ -1,9 +1,12 @@
 #include <catch2/catch_session.hpp>
 
+#include <array>
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto main(int argc, char* argv[]) -> int {
+    constexpr std::array defaults{"", "--warn=NoAssertions", "--warn=UnmatchedTestSpec"};
     Catch::Session session;
-    session.configData().warnings = static_cast<Catch::WarnAbout::What>(Catch::WarnAbout::NoAssertions | Catch::WarnAbout::UnmatchedTestSpec);
-    return session.run(argc, argv);
+    const int configured = session.applyCommandLine(static_cast<int>(defaults.size()), defaults.data());
+    return configured != 0 ? configured : session.run(argc, argv);
 }

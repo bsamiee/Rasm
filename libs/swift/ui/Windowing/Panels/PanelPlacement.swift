@@ -394,20 +394,20 @@ public enum PanelPlacementResolver {
 }
 
 extension CGFloat {
-    internal func pixelAligned(scale: CGFloat) -> CGFloat {
+    public func pixelAligned(scale: CGFloat) -> CGFloat {
         let resolvedScale = scale.isFinite && scale > 0 ? scale : 1
         return (self * resolvedScale).rounded() / resolvedScale
     }
 }
 
 extension CGPoint {
-    internal func pixelAligned(scale: CGFloat) -> CGPoint {
+    public func pixelAligned(scale: CGFloat) -> CGPoint {
         CGPoint(x: x.pixelAligned(scale: scale), y: y.pixelAligned(scale: scale))
     }
 }
 
 extension CGRect {
-    internal func pixelAligned(scale: CGFloat) -> CGRect {
+    public func pixelAligned(scale: CGFloat) -> CGRect {
         let alignedMinX = minX.pixelAligned(scale: scale)
         let alignedMinY = minY.pixelAligned(scale: scale)
         let alignedMaxX = maxX.pixelAligned(scale: scale)

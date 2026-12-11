@@ -1,7 +1,7 @@
-import AppKit
-import CoreGraphics
-import Foundation
-import WindowServer
+internal import AppKit
+internal import CoreGraphics
+internal import Foundation
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ struct AccessibilitySnapshot: Sendable {
         let rows: [Int]
     }
 
-    var elements: [Element]
+    var elements: [AccessibilityElement]
     var roots: [Int]
     let windows: [InstanceState.Window]
     let documents: [URL]
@@ -34,10 +34,6 @@ struct AccessibilitySnapshot: Sendable {
                 return hasDescendant ? number : nil
             }
         )
-    }
-
-    var opaqueContainers: [CGWindowID: Int] {
-        opaqueContainers(excluding: described)
     }
 
     func opaqueContainers(excluding described: Set<CGWindowID>) -> [CGWindowID: Int] {

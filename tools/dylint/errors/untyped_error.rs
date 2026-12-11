@@ -210,16 +210,18 @@ fn retained_report<'tcx>(cx: &LateContext<'tcx>, body: &Body<'tcx>, report: Ty<'
 
 fn fixed(cx: &LateContext<'_>, closure: &Expr<'_>) -> bool {
     let tcx = cx.tcx;
-    get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).filter(|&(callee, _)| !workspace_def(cx, callee)).is_some_and(|(callee, parameter)| {
-        let inherited = tcx.generics_of(callee).parent_count;
-        tcx.param_env(callee).caller_bounds().non_trait_clauses().iter().filter_map(Clause::as_projection_clause).map(Binder::skip_binder).any(|bound| {
-            bound.self_ty() == parameter
-                && tcx.is_lang_item(bound.trait_def_id(tcx), LangItem::FnOnce)
-                && bound.term.as_type().and_then(|output| result_parts(cx, output)).is_some_and(|(_, error)| {
-                    !error.walk().filter_map(GenericArg::as_type).any(|part| matches!(part.kind(), ty::Param(declared) if usize::try_from(declared.index).is_ok_and(|index| index >= inherited)))
-                })
-        })
-    })
+    get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).filter(|&(callee, _)| !workspace_def(cx, callee) || expanded_externally(cx, tcx.def_span(callee))).is_some_and(
+        |(callee, parameter)| {
+            let inherited = tcx.generics_of(callee).parent_count;
+            tcx.param_env(callee).caller_bounds().non_trait_clauses().iter().filter_map(Clause::as_projection_clause).map(Binder::skip_binder).any(|bound| {
+                bound.self_ty() == parameter
+                    && tcx.is_lang_item(bound.trait_def_id(tcx), LangItem::FnOnce)
+                    && bound.term.as_type().and_then(|output| result_parts(cx, output)).is_some_and(|(_, error)| {
+                        !error.walk().filter_map(GenericArg::as_type).any(|part| matches!(part.kind(), ty::Param(declared) if usize::try_from(declared.index).is_ok_and(|index| index >= inherited)))
+                    })
+            })
+        },
+    )
 }
 
 fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, error: Ty<'tcx>, untyped: UntypedKind<'tcx>) {

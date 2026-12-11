@@ -13,8 +13,8 @@ use crate::Failure;
 
 fn stronger(held: Outcome, input: Outcome) -> Outcome {
     match (held, input) {
-        (Outcome::Failed, _) | (_, Outcome::Failed) => Outcome::Failed,
-        (Outcome::Changed, _) | (_, Outcome::Changed) => Outcome::Changed,
+        (Outcome::Failed, Outcome::Failed | Outcome::Changed | Outcome::Unchanged) | (Outcome::Changed | Outcome::Unchanged, Outcome::Failed) => Outcome::Failed,
+        (Outcome::Changed, Outcome::Changed | Outcome::Unchanged) | (Outcome::Unchanged, Outcome::Changed) => Outcome::Changed,
         (Outcome::Unchanged, Outcome::Unchanged) => Outcome::Unchanged,
     }
 }
@@ -84,7 +84,7 @@ fn propagation_matches_reachability_lattice_with_requested_slice_dirty_and_outst
         }
         up
     });
-    let member: Vec<bool> = (0..count).map(|node| downstream[node] && upstream.as_ref().is_none_or(|up| up[node])).collect();
+    let member = Vec::from_fn(count, |node| downstream[node] && upstream.as_ref().is_none_or(|up| up[node]));
 
     let mut received: Vec<Option<Outcome>> = Vec::with_capacity(count);
     let mut runs = Vec::with_capacity(count);

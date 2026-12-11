@@ -1,21 +1,32 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use clap::Parser as _;
-use rasm_bench::{NativeOptions, NativeReport, RusageCounters, must};
+use rasm_bench::{BenchError, NativeOptions, NativeReport, RusageCounters, must};
 
-use crate::workloads::{Outcome, visit};
+use crate::workloads::{Failure, visit};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [ERRORS] --------------------------------------------------------------------------
 
-const NATIVE_SAMPLES: usize = 10;
+#[derive(Debug, thiserror::Error)]
+enum NativeFailure {
+    #[error(transparent)]
+    Bench(#[from] BenchError),
+    #[error(transparent)]
+    Workload(Box<Failure>),
+}
+
+impl From<Failure> for NativeFailure {
+    fn from(value: Failure) -> Self { Self::Workload(Box::new(value)) }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn run(options: &NativeOptions) -> Outcome<()> {
+fn run(options: &NativeOptions) -> Result<(), NativeFailure> {
+    const NATIVE_SAMPLES: usize = 10;
     #[cfg(target_os = "macos")]
-    rasm_bench::request_interactive_qos()?;
+    rasm_bench::request_interactive_qos().map_err(BenchError::from)?;
     let mut reports = Vec::new();
-    visit(
+    visit::<NativeFailure>(
         |_| true,
         |domain, name, _, _, mut case| {
             let full = format!("{domain}/{name}");
@@ -29,7 +40,7 @@ fn run(options: &NativeOptions) -> Outcome<()> {
                 Ok(sample)
             })
             .take(NATIVE_SAMPLES)
-            .collect::<Outcome<Vec<_>>>()?;
+            .collect::<Result<Vec<_>, NativeFailure>>()?;
             reports.push(NativeReport::counters(&full, digest, &samples)?);
             Ok(())
         },

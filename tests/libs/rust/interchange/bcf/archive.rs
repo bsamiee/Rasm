@@ -24,8 +24,8 @@ use uom::si::f64::Length;
 use uom::si::length::meter;
 
 use crate::{
-    Failure, doc_uuid, doc_with, extension_map, jpeg_image, minimal_camera, ortho_camera, png_image, read_zip_text, sample_issues, sample_topic, sample_viewpoint, text, timestamp, topic_uuid,
-    viewpoint_uuid, zip_bytes,
+    Failure, Missing, doc_uuid, doc_with, extension_map, jpeg_image, minimal_camera, ortho_camera, png_image, read_zip_text, sample_issues, sample_topic, sample_viewpoint, text, timestamp,
+    topic_uuid, viewpoint_uuid, zip_bytes,
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -34,7 +34,8 @@ const VERSION_3: &str = r#"<?xml version="1.0" encoding="UTF-8"?><Version Versio
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn full_roundtrip_issues() -> Result<Issues, Failure> {
+#[test]
+fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
     let tid1 = topic_uuid(0x1001);
     let tid2 = topic_uuid(0x1002);
     let vid1 = viewpoint_uuid(0x2001);
@@ -125,17 +126,12 @@ fn full_roundtrip_issues() -> Result<Issues, Failure> {
         ..sample_topic("Beam clash")?
     };
     let topic2 = sample_topic("Related check")?;
-    Ok(Issues::new(
+    let original = Issues::new(
         Some(Project { id: text("PRJ-100")?, name: Some(text("Bridge")?) }),
         extension_map()?,
         IndexMap::from([(did, doc_with("spec.pdf", b"%PDF-1.7\n")?)]),
         IndexMap::from([(tid1, topic1), (tid2, topic2)]),
-    )?)
-}
-
-#[test]
-fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
-    let original = full_roundtrip_issues()?;
+    )?;
     let bytes1 = write(&original, Cursor::new(Vec::new()))?.into_inner();
     let pass1 = read(Cursor::new(&bytes1))?;
     let bytes2 = write(&pass1, Cursor::new(Vec::new()))?.into_inner();
@@ -230,9 +226,9 @@ fn namespaced_bcf3_xml_archive_decodes_all_parts() -> Result<(), Failure> {
     let extensions = AsRef::<EnumMap<Extension, IndexSet<Text>>>::as_ref(&issues);
     assert_eq!(extensions[Extension::TopicType], IndexSet::from([text("Clash")?]));
     assert_eq!(extensions[Extension::TopicStatus], IndexSet::from([text("Open")?]));
-    let topic = AsRef::<IndexMap<_, Topic>>::as_ref(&issues).get(&tid).ok_or(Failure::Missing("topic"))?;
+    let topic = AsRef::<IndexMap<_, Topic>>::as_ref(&issues).get(&tid).ok_or(Failure::Missing(Missing::Topic))?;
     assert_eq!(topic.title.as_str(), "Namespaced Topic");
-    let camera = topic.viewpoints.get(&vid).and_then(|viewpoint| viewpoint.visualization.as_ref()).ok_or(Failure::Missing("namespaced camera"))?.camera;
+    let camera = topic.viewpoints.get(&vid).and_then(|viewpoint| viewpoint.visualization.as_ref()).ok_or(Failure::Missing(Missing::NamespacedCamera))?.camera;
     assert_eq!(camera.placement, minimal_camera()?.placement);
     assert_eq!(camera.projection, minimal_camera()?.projection);
     assert_eq!(camera.aspect_ratio, AspectRatio::try_new(1.5)?);
@@ -353,14 +349,28 @@ fn dangling_comment_viewpoint_and_document_reference_are_accumulated() -> Result
     );
     topic.document_references.insert(DocumentReferenceUuid::from_untyped_uuid(Uuid::from_u128(0x9004)), DocumentReference { target: Either::Left(absent_doc), description: None });
     let got = Issues::new(None, EnumMap::default(), IndexMap::new(), IndexMap::from([(tid, topic)]));
-    let Err(errors) = got else { return Err(Failure::Missing("dangling reference errors")) };
+    let Err(errors) = got else { return Err(Failure::Missing(Missing::DanglingReferenceErrors)) };
     assert_eq!(errors.len().get(), 2);
     assert_eq!(
         errors
             .iter()
             .filter_map(|error| match error {
                 BcfError::Dangling { topic: subject, guid } if *subject == tid => Some(*guid),
-                _ => None,
+                BcfError::Dangling { .. }
+                | BcfError::Constrained(_)
+                | BcfError::Number { .. }
+                | BcfError::Integer { .. }
+                | BcfError::Timestamp { .. }
+                | BcfError::Uuid { .. }
+                | BcfError::Uri { .. }
+                | BcfError::Encoded { .. }
+                | BcfError::Size { .. }
+                | BcfError::Version { .. }
+                | BcfError::Archive { .. }
+                | BcfError::Xml { .. }
+                | BcfError::Element { .. }
+                | BcfError::Content { .. }
+                | BcfError::Duplicate { .. } => None,
             })
             .collect::<IndexSet<_>>(),
         IndexSet::from([Guid::Viewpoint(absent_vp), Guid::Document(absent_doc)]),
@@ -393,7 +403,7 @@ fn coloring_decodes_six_and_eight_hex_argb(#[case] hex: &str, #[case] want: Alph
     );
     let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/{vid}.bcfv"), bcfv.as_bytes())])?;
     let issues = read(Cursor::new(bytes))?;
-    let vis = AsRef::<IndexMap<_, Topic>>::as_ref(&issues)[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing("visualization"))?;
+    let vis = AsRef::<IndexMap<_, Topic>>::as_ref(&issues)[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
     assert_eq!(vis.components.coloring[0].color.to_rgba8(), want.to_rgba8(), "color `{hex}`");
     Ok(())
 }
@@ -423,12 +433,24 @@ fn coloring_refuses_malformed_hex(#[case] bad_hex: &str, #[case] expected: Eithe
     );
     let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/{vid}.bcfv"), bcfv.as_bytes())])?;
     let got = read(Cursor::new(bytes));
-    let Err(errors) = got else { return Err(Failure::Missing("color refusal")) };
-    let BcfError::Content { source, .. } = errors.first() else { return Err(Failure::Missing("color content error")) };
+    let Err(errors) = got else { return Err(Failure::Missing(Missing::ColorRefusal)) };
+    let BcfError::Content { source, .. } = errors.first() else { return Err(Failure::Missing(Missing::ColorContentError)) };
     let actual = match source.as_ref() {
         BcfError::Constrained(constraint) => Either::Left(constraint.clone()),
         BcfError::Encoded { alphabet, .. } => Either::Right(*alphabet),
-        _ => return Err(Failure::Missing("color constraint or encoding error")),
+        BcfError::Number { .. }
+        | BcfError::Integer { .. }
+        | BcfError::Timestamp { .. }
+        | BcfError::Uuid { .. }
+        | BcfError::Uri { .. }
+        | BcfError::Size { .. }
+        | BcfError::Version { .. }
+        | BcfError::Archive { .. }
+        | BcfError::Xml { .. }
+        | BcfError::Element { .. }
+        | BcfError::Content { .. }
+        | BcfError::Duplicate { .. }
+        | BcfError::Dangling { .. } => return Err(Failure::Missing(Missing::ColorConstraintOrEncodingError)),
     };
     assert_eq!(actual, expected, "color `{bad_hex}`");
     Ok(())
@@ -493,7 +515,7 @@ fn camera_frame_roundtrips_within_machine_tolerance(
     let projection_error = match (camera.projection, cam1.projection) {
         (Projection::Orthogonal(expected), Projection::Orthogonal(actual)) => (expected.get::<meter>() - actual.get::<meter>()).abs(),
         (Projection::Perspective(expected), Projection::Perspective(actual)) => (expected.into_inner().get::<uom::si::angle::degree>() - actual.into_inner().get::<uom::si::angle::degree>()).abs(),
-        _ => f64::INFINITY,
+        (Projection::Orthogonal(_), Projection::Perspective(_)) | (Projection::Perspective(_), Projection::Orthogonal(_)) => f64::INFINITY,
     };
     prop_assert!(projection_error <= 1.0e-12, "projection {:?} did not preserve {:?}", cam1.projection, camera.projection);
     prop_assert!((cam1.placement.translation.vector - placement.translation.vector).norm() <= 1.0e-12);

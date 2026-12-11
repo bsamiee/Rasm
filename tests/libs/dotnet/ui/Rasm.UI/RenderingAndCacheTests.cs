@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text;
 using Rasm.Testing;
@@ -135,17 +136,20 @@ public sealed class RenderingAndCacheTests {
         Assert.False(loadedSvg.Animated);
         Assert.True(loadedSvg.Still.IsSome);
 
-        using SKData lottieData = SKData.CreateCopy("""{"v":"5.7.4","fr":30,"ip":0,"op":30,"w":24,"h":24,"layers":[]}"""u8);
+        using SKData lottieData = JsonData("""{"v":"5.7.4","fr":30,"ip":0,"op":30,"w":24,"h":24,"layers":[]}""");
         GlyphSource lottieGlyph = new("anim", lottieData);
         using LoadedMedia loadedLottie = decoding.Load(new ArtKey(lottieGlyph, Shaded: false, None, [], [])).ThrowIfFail();
         Assert.True(loadedLottie.Animated);
         loadedLottie.Seek(Duration.FromMilliseconds(250));
 
-        using SKData zeroLottieData = SKData.CreateCopy("""{"v":"5.7.4","fr":30,"ip":0,"op":0,"w":24,"h":24,"layers":[]}"""u8);
+        using SKData zeroLottieData = JsonData("""{"v":"5.7.4","fr":30,"ip":0,"op":0,"w":24,"h":24,"layers":[]}""");
         GlyphSource zeroLottieGlyph = new("zero-anim", zeroLottieData);
         using LoadedMedia zeroLottie = decoding.Load(new ArtKey(zeroLottieGlyph, Shaded: false, None, [], [])).ThrowIfFail();
         zeroLottie.Seek(Duration.FromMilliseconds(100));
     }
+
+    private static SKData JsonData([StringSyntax(StringSyntaxAttribute.Json)] string json) =>
+        SKData.CreateCopy(Encoding.UTF8.GetBytes(json));
 
     // --- [OUTLINES_SCENE_AND_PAINTER]
 
@@ -222,9 +226,9 @@ public sealed class RenderingAndCacheTests {
         using SKPixmap basePixels = baseline.PeekPixels();
         using SKPixmap markPixels = rendered.PeekPixels();
         int changedPixels = (from y in Enumerable.Range(0, markPixels.Height)
-            from x in Enumerable.Range(0, markPixels.Width)
-            where markPixels.GetPixelColor(x, y) != basePixels.GetPixelColor(x, y)
-            select 1).Count();
+                             from x in Enumerable.Range(0, markPixels.Width)
+                             where markPixels.GetPixelColor(x, y) != basePixels.GetPixelColor(x, y)
+                             select 1).Count();
         Assert.True(changedPixels > 0);
     }
 }

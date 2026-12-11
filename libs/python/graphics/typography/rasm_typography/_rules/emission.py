@@ -131,13 +131,11 @@ def _chained[L: Single | Ligatures | Positions](
 
 def _packed(held: Single | Ligatures | Positions, applied: Single | Ligatures | Positions, /) -> Single | Positions | None:
     """Returns one nested lookup holding the changes of two of the same kind and flags that disagree on no glyph, `None` for any other pair."""
-    match held, applied:
-        case (Single(mapping=one), Single(mapping=two)) | (Positions(values=one), Positions(values=two)) if (held.flags, held.mark_attachment, held.mark_filtering) == (
-            applied.flags,
-            applied.mark_attachment,
-            applied.mark_filtering,
-        ) and all(one.get(glyph, change) == change for glyph, change in two.items()):
-            return copy.replace(held, mapping=one | two) if isinstance(held, Single) else copy.replace(held, values=one | two)
+    match (held.flags, held.mark_attachment, held.mark_filtering) == (applied.flags, applied.mark_attachment, applied.mark_filtering), held, applied:
+        case True, Single(mapping=one), Single(mapping=two) if all(one.get(glyph, change) == change for glyph, change in two.items()):
+            return copy.replace(held, mapping=one | two)
+        case True, Positions(values=one), Positions(values=two) if all(one.get(glyph, change) == change for glyph, change in two.items()):
+            return copy.replace(held, values=one | two)
         case _:
             return None
 

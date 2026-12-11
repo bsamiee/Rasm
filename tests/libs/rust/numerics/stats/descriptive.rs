@@ -1,3 +1,5 @@
+use core::iter;
+
 use approx::assert_abs_diff_eq;
 use nalgebra::DMatrix;
 use proptest::property_test;
@@ -56,7 +58,7 @@ fn correlation_is_undefined_for_constant_variables_or_no_complete_pair(#[case] m
 #[property_test]
 fn correlations_are_symmetric_bounded_and_spearman_is_monotone_invariant(#[strategy = proptest::collection::vec((-30_i16..30, -30_i16..30, -30_i16..30), 1..40)] rows: Vec<(i16, i16, i16)>) {
     let observations =
-        DMatrix::from_iterator(3, rows.len() + 2, [[-40.0, 50.0, 0.0], [40.0, -50.0, 1.0]].into_iter().chain(rows.into_iter().map(|(x, y, z)| [f64::from(x), f64::from(y), f64::from(z)])).flatten());
+        DMatrix::from_iterator(3, rows.len() + 2, iter::chain([[-40.0, 50.0, 0.0], [40.0, -50.0, 1.0]], rows.into_iter().map(|(x, y, z)| [f64::from(x), f64::from(y), f64::from(z)])).flatten());
     let pearson = dependence(observations.as_view(), Dependence::Pearson);
     let spearman = dependence(observations.as_view(), Dependence::Spearman);
     for matrix in [&pearson, &spearman] {

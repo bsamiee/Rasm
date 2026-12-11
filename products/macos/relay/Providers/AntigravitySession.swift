@@ -66,14 +66,14 @@ nonisolated struct AntigravitySession: Sendable {
 
     func driver(observations: AntigravityObservation) -> ProviderDriver {
         ProviderDriver(
-            activeIdentity: { _ in try await activeIdentity() },
-            activate: { account, _, outgoing in
+            activeIdentity: { _ async throws(AccountError) in try await activeIdentity() },
+            activate: { account, _, outgoing async throws(AccountError) in
                 try await activate(account, outgoing: outgoing)
                 return account.identity
             },
-            signIn: { _ in .antigravity(try await signIn()) },
-            signOut: { account, _ in try await observations.forget(account.identity) },
-            deletePrivateStore: { id in try privateLogin(id).remove() },
+            signIn: { _ async throws(AccountError) in .antigravity(try await signIn()) },
+            signOut: { account, _ async throws(AccountError) in try await observations.forget(account.identity) },
+            deletePrivateStore: { id async throws(AccountError) in try privateLogin(id).remove() },
             usage: .statusLine,
         )
     }
@@ -143,7 +143,7 @@ nonisolated struct AntigravitySession: Sendable {
                         throw Self.processFailure(error)
                     }
                     guard status.isSuccess else {
-                        throw AccountError(.antigravity, child: ProcessError(subject: Provider.antigravity.tool, reason: .exit(status, standardError: "")))
+                        throw AccountError(.antigravity, child: DomainError<ProcessReason>(subject: Provider.antigravity.tool, reason: .exit(status, standardError: "")))
                     }
                     guard let reading = try Self.reading(from: frame) else { throw AccountError(.antigravity, .usageUnavailable) }
                     return reading
@@ -217,13 +217,11 @@ nonisolated struct AntigravitySession: Sendable {
         let methodId = "oauth-personal"
     }
 
-    private typealias ACPConnection = RPCConnection<ACPMethod, AccountError>
-
     private func acp<Value: Sendable>(
         in directory: URL,
         timeout: Duration,
         isolated: Bool = false,
-        _ body: @escaping @Sendable (ACPConnection) async throws(AccountError) -> Value,
+        _ body: @escaping @Sendable (RPCConnection<ACPMethod, AccountError>) async throws(AccountError) -> Value,
     ) async throws(AccountError) -> Value {
         var invocation = invocation(
             isolated ? ["acp", "--gemini-dir", directory.filePath.string] : ["acp"],
@@ -235,7 +233,7 @@ nonisolated struct AntigravitySession: Sendable {
         } catch {
             throw Self.processFailure(error)
         }
-        let response = try await ACPConnection.runProcess(
+        let response = try await RPCConnection<ACPMethod, AccountError>.runProcess(
             invocation,
             timeout: timeout,
             handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method") },
@@ -403,7 +401,7 @@ nonisolated struct AntigravitySession: Sendable {
             case let failure as AccountError:
                 failure
             default:
-                AccountError(.antigravity, child: ProcessError(subject: Provider.antigravity.tool, error))
+                AccountError(.antigravity, child: DomainError<ProcessReason>(subject: Provider.antigravity.tool, error))
         }
     }
 }

@@ -28,13 +28,13 @@ class BenchmarkFixture(Protocol):
         """Measures `function_to_benchmark` and returns its result outside the calibrated rounds."""
         ...
 
-    def pedantic[R](
+    def pedantic[R, **P, **Q](
         self,
-        target: Callable[..., R],
+        target: Callable[P, R],
         args: tuple[object, ...] = (),
         kwargs: Mapping[str, object] | None = None,
         setup: Callable[[], tuple[tuple[object, ...], Mapping[str, object]] | None] | None = None,
-        teardown: Callable[..., object] | None = None,
+        teardown: Callable[Q, object] | None = None,
         rounds: int = 1,
         warmup_rounds: int = 0,
         iterations: int = 1,
@@ -55,10 +55,6 @@ class _Stack(Protocol):
     @property
     def frames(self) -> Iterable[_Frame]: ...
 
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_RUSAGE_INFO_V6 = 6
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -163,9 +159,9 @@ def fixture_word(seed: int, step: int, /) -> int:
     return ((seed + step * 0x9E3779B9) * 1664525 + 1013904223) & 0xFFFFFFFF
 
 
-def fixture_cache_filter(*builders: Callable[..., object], native_caches: tuple[tuple[str, *tuple[str, ...]], ...] = ()) -> Callable[[_Stack], bool]:
+def fixture_cache_filter(*builders: object, native_caches: tuple[tuple[str, *tuple[str, ...]], ...] = ()) -> Callable[[_Stack], bool]:
     """Reports workload allocations except profiler bookkeeping and explicitly identified bounded caches."""
-    functions = tuple(filter(inspect.isfunction, map(inspect.unwrap, builders)))
+    functions = tuple(filter(inspect.isfunction, (inspect.unwrap(builder) for builder in builders if callable(builder))))
     if len(functions) != len(builders):
         raise TypeError("Fixture cache filters require Python functions")
     caches = frozenset((function.__code__.co_filename, function.__name__) for function in functions)
@@ -210,7 +206,7 @@ def darwin_counters() -> DarwinCounters | None:
     if sys.platform != "darwin":
         return None
     info = _RusageInfoV6()
-    if _proc_pid_rusage()(os.getpid(), _RUSAGE_INFO_V6, ctypes.byref(info)) != 0:
+    if _proc_pid_rusage()(os.getpid(), 6, ctypes.byref(info)) != 0:
         return None
     return DarwinCounters(
         phys_footprint=int(info.ri_phys_footprint),
@@ -220,26 +216,6 @@ def darwin_counters() -> DarwinCounters | None:
         pinstructions=int(info.ri_pinstructions),
         energy_nj=int(info.ri_energy_nj),
     )
-
-
-def _linux_footprint() -> int:
-    status = Path("/proc/self/status").read_text(encoding="utf-8")
-    return int(next(line.split()[1] for line in status.splitlines() if line.startswith("VmRSS:"))) * 1024
-
-
-def _windows_footprint() -> int:
-    library = ctypes.CDLL("kernel32.dll", use_errno=True)
-    current = library.GetCurrentProcess
-    current.argtypes = ()
-    current.restype = ctypes.c_void_p
-    information = _ProcessMemoryCounters()
-    information.cb = ctypes.sizeof(information)
-    read = ctypes.CDLL("psapi.dll", use_errno=True).GetProcessMemoryInfo
-    read.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
-    read.restype = ctypes.c_int
-    if not read(current(), ctypes.byref(information), information.cb):
-        raise OSError("GetProcessMemoryInfo failed")
-    return int(information.WorkingSetSize)
 
 
 def memory_footprint() -> int:
@@ -257,9 +233,21 @@ def memory_footprint() -> int:
                 return counters.phys_footprint
             raise OSError("proc_pid_rusage(RUSAGE_INFO_V6) failed")
         case "linux":
-            return _linux_footprint()
+            status = Path("/proc/self/status").read_text(encoding="utf-8")
+            return int(next(line.split()[1] for line in status.splitlines() if line.startswith("VmRSS:"))) * 1024
         case "win32":
-            return _windows_footprint()
+            library = ctypes.CDLL("kernel32.dll", use_errno=True)
+            current = library.GetCurrentProcess
+            current.argtypes = ()
+            current.restype = ctypes.c_void_p
+            information = _ProcessMemoryCounters()
+            information.cb = ctypes.sizeof(information)
+            read = ctypes.CDLL("psapi.dll", use_errno=True).GetProcessMemoryInfo
+            read.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
+            read.restype = ctypes.c_int
+            if not read(current(), ctypes.byref(information), information.cb):
+                raise OSError("GetProcessMemoryInfo failed")
+            return int(information.WorkingSetSize)
         case _:
             raise OSError(f"Memory footprint unavailable on {sys.platform}")
 

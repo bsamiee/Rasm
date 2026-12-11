@@ -125,6 +125,7 @@ fn untyped_kind<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> Option<Untyped
         _ if matches!(pointee(cx, error).kind(), ty::Dynamic(predicates, ..) if predicates.principal_def_id() == Some(error_trait)) => Some(UntypedKind::Erased),
         ty::Adt(report, _)
             if !report.did().is_local()
+                && report.is_struct()
                 && !implements_trait(cx, error, error_trait, &[])
                 && cx.tcx.get_diagnostic_item(sym::From).is_some_and(|from| {
                     cx.tcx.non_blanket_impls_for_ty(from, error).any(|implementation| {

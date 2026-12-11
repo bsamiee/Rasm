@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CoreImage
 internal import CoreVideo
 internal import CustomDump
+internal import Errors
 internal import Foundation
 internal import Imaging
 @unsafe @preconcurrency internal import IOSurface
@@ -36,7 +37,6 @@ struct ImagingHardwareTests {
 
         let handoff = try await queue.render(scene, to: privateTarget, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
         _ = try await queue.submitMetal4(waitingFor: handoff, label: "CopyPrivateToShared") { graph throws(MetalPipelineError) in
-            graph.residency.retain([privateTarget, sharedReadback])
             try graph.computePass(label: "BlitCopy") { pass throws(MetalPipelineError) in
                 pass.copy(from: privateTarget, to: sharedReadback)
             }
@@ -74,12 +74,32 @@ struct ImagingHardwareTests {
             region: MTLRegionMake2D(0, 0, 16, 16),
             to: rgba8Target,
         )
+        let resolvedSpace = try queue.colorContract.colorSpace(for: .working)
+        let workingSpace = try #require(resolvedSpace)
+        let uploaded = try #require(CIImage(mtlTexture: rgba8Target, options: [.colorSpace: workingSpace]))
         _ = try await queue.render(
-            CIImage(color: CIColor(red: 0.25, green: 0.75, blue: 0.5, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16)),
+            uploaded,
             to: roundTrip,
             role: .working,
             waitingFor: uploadTicket,
         )
+        let roundTripPixels = readRGBA16FloatTexels(from: roundTrip)
+        let tolerance: Float = 0.01
+        let rMatches = abs(Float(roundTripPixels[0]) - Float(0x11) / 255) < tolerance
+        let gMatches = abs(Float(roundTripPixels[1]) - Float(0x88) / 255) < tolerance
+        let bMatches = abs(Float(roundTripPixels[2]) - Float(0xEE) / 255) < tolerance
+        let aMatches = abs(Float(roundTripPixels[3]) - 1) < tolerance
+        #expect(rMatches)
+        #expect(gMatches)
+        #expect(bMatches)
+        #expect(aMatches)
+
+        let relayEvent = try #require(oracle.device.makeSharedEvent())
+        let producer = try #require(queue.classicQueue.makeCommandBuffer())
+        producer.encodeSignalEvent(relayEvent, value: 1)
+        producer.commit()
+        _ = try await queue.submitMetal4(waitingFor: CoreImageHandoff(event: relayEvent, signalValue: 2, waitValue: 1), label: "QueueEventRelay") { _ in }
+        expectNoDifference(relayEvent.signaledValue, 2)
 
         let readback = MetalOracleHarness.readRGBA8Texels(from: rgba8Target)
         expectNoDifference(readback[0], 0x11)
@@ -87,7 +107,7 @@ struct ImagingHardwareTests {
         expectNoDifference(readback[2], 0xEE)
         expectNoDifference(readback[3], 0xFF)
 
-        await #expect(throws: ImagingError.self) {
+        await #expect(throws: DomainError<ImagingReason>.self) {
             _ = try await queue.stageTile(
                 bytes: stagingPixels.span.bytes,
                 bytesPerRow: 16 * 4,
@@ -96,7 +116,7 @@ struct ImagingHardwareTests {
             )
         }
         let shortBytes = [UInt8](repeating: 0, count: 8)
-        await #expect(throws: ImagingError.self) {
+        await #expect(throws: DomainError<ImagingReason>.self) {
             _ = try await queue.stageTile(
                 bytes: shortBytes.span.bytes,
                 bytesPerRow: 16 * 4,
@@ -115,7 +135,7 @@ struct ImagingHardwareTests {
         expectNoDifference(mapped.texture.width, 16)
         expectNoDifference(mapped.texture.height, 16)
 
-        await #expect(throws: ImagingError.self) {
+        await #expect(throws: DomainError<ImagingReason>.self) {
             let buffer = try makeTestPixelBuffer()
             _ = try await queue.makeMetalTexture(from: buffer, pixelFormat: .bgra8Unorm, planeIndex: 1)
         }
@@ -150,7 +170,7 @@ struct ImagingHardwareTests {
         expectNoDifference(baked.width, RasterCache.maxEditBakeDimension)
         expectNoDifference(baked.height, 1_280)
 
-        await #expect(throws: ImagingError.self) {
+        await #expect(throws: DomainError<ImagingReason>.self) {
             _ = try await cache.bakeEdit(CIImage(color: CIColor.red), identifier: "infinite", generation: 1, using: queue)
         }
     }
@@ -162,7 +182,7 @@ struct ImagingHardwareTests {
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
 
         try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["blur_karis_downsample", "clear_glass_effect"])
-        #expect(throws: ImagingError.self) {
+        #expect(throws: DomainError<ImagingReason>.self) {
             try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["missing_ci_kernel"])
         }
 

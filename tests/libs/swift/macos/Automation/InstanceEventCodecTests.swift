@@ -1,13 +1,14 @@
-import CoreGraphics
-import CustomDump
-import Encoding
-import Foundation
-import Processes
-import TestSupport
-import Testing
-import WindowServer
+internal import CoreGraphics
+internal import CustomDump
+internal import Encoding
+internal import Foundation
+internal import Processes
+internal import Subprocess
+internal import TestSupport
+internal import Testing
+internal import WindowServer
 
-@testable import Automation
+@testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,20 +52,26 @@ struct InstanceEventCodecTests {
         let terminations: [InstanceState.Termination] = [
             InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: nil),
             InstanceState.Termination(exit: .unobserved(nil), report: nil),
+            InstanceState.Termination(exit: .exited(.exited(42), detail: []), report: nil),
+            InstanceState.Termination(exit: .exited(.signaled(15), detail: []), report: nil),
+            InstanceState.Termination(exit: .unobserved(.exited(7)), report: nil),
+            InstanceState.Termination(exit: .unobserved(.signaled(9)), report: nil),
         ]
         let decoded: [[String: JSONValue]] = try terminations.compactMap { termination in
             guard case .object(let fields) = try decoder.decode(JSONValue.self, from: encoder.encode(termination)) else { return nil }
             return fields
         }
-        expectNoDifference(decoded.count, 2)
-        expectNoDifference(decoded.map { fields in fields["_tag"] }, [.string("unread"), .string("unread")])
+        expectNoDifference(decoded.count, 6)
+        expectNoDifference(decoded.map { fields in fields["_tag"] }, [.string("unread"), .string("unread"), .string("status"), .string("signal"), .string("status"), .string("signal")])
         expectNoDifference(decoded[0]["detail"], .array([.string("memory")]))
         expectNoDifference(decoded[1]["detail"], nil)
         let reasons: [JSONValue?] = decoded.map { fields in
             guard case .object(let failure)? = fields["failure"] else { return nil }
             return failure["reason"]
         }
-        expectNoDifference(reasons, [.string("refused"), .string("absent")])
+        expectNoDifference(reasons, [.string("refused"), .string("absent"), nil, nil, nil, nil])
+        expectNoDifference(decoded.map { fields in fields["status"] }, [nil, nil, .integer(42), nil, .integer(7), nil])
+        expectNoDifference(decoded.map { fields in fields["signal"] }, [nil, nil, nil, .integer(15), nil, .integer(9)])
     }
 
     @Test

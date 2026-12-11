@@ -80,10 +80,15 @@ def test_bench_typography_shaping_runs(benchmark: BenchmarkFixture, run_count: i
     _verify(benchmark, shaped)
 
 
-def _mixed_runs() -> Callable[[str], tuple[tuple[str, int], ...]]:
+@pytest.mark.parametrize("run_count", [pytest.param(20, id="easy-20"), pytest.param(400, id="hard-400")])
+def test_bench_typography_icu_mixed_direction_shaping(benchmark: BenchmarkFixture, run_count: int) -> None:
+    """Measures ICU visual-run segmentation plus production shaping of each logical run."""
+    data, _, _ = probe_font(22, with_features=True, required=_REQUIRED)
+    binary = Binary(data=data)
+    texts = tuple(f"Hx {text} xH" for text in _texts(run_count, rtl_marked=True))
     bidi = Bidi()
 
-    def runs(text: str, /) -> tuple[tuple[str, int], ...]:
+    def segmented(text: str, /) -> tuple[tuple[str, int], ...]:
         bidi.setPara(UnicodeString(text), 0)
         return tuple(
             (text[start : start + length], direction)
@@ -91,16 +96,6 @@ def _mixed_runs() -> Callable[[str], tuple[tuple[str, int], ...]]:
             for start, length, direction in (msgspec.convert(bidi.getVisualRun(index), tuple[int, int, int]),)
         )
 
-    return runs
-
-
-@pytest.mark.parametrize("run_count", [pytest.param(20, id="easy-20"), pytest.param(400, id="hard-400")])
-def test_bench_typography_icu_mixed_direction_shaping(benchmark: BenchmarkFixture, run_count: int) -> None:
-    """Measures ICU visual-run segmentation plus production shaping of each logical run."""
-    data, _, _ = probe_font(22, with_features=True, required=_REQUIRED)
-    binary = Binary(data=data)
-    texts = tuple(f"Hx {text} xH" for text in _texts(run_count, rtl_marked=True))
-    segmented = _mixed_runs()
     binary.shaped("Hx", language="en", direction="ltr")
 
     def run() -> tuple[tuple[Shaped, ...], ...]:
@@ -113,7 +108,7 @@ def test_bench_typography_icu_mixed_direction_shaping(benchmark: BenchmarkFixtur
         runs = segmented(text)
         assert tuple(part.text for part in parts) == tuple(part for part, _ in runs)
         assert tuple(map(_positions, parts)) == tuple(reference(part, "rtl" if direction else "ltr") for part, direction in runs)
-    _verify(benchmark, tuple(part for word in shaped for part in word))
+    _verify(benchmark, tuple(*word for word in shaped))
 
 
 @pytest.mark.parametrize("run_count", [pytest.param(20, id="easy-20"), pytest.param(400, id="hard-400")])

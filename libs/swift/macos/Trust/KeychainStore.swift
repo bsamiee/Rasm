@@ -1,18 +1,20 @@
+internal import CoreFoundation
+package import Errors
 package import Foundation
-package import LocalAuthentication
-import Security
+public import LocalAuthentication
+package import Security
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package struct KeychainStore: Equatable, Hashable, Sendable {
+public struct KeychainStore: Equatable, Hashable, Sendable {
     // --- [TYPES]
 
-    package enum Protection: Equatable, Hashable, Sendable {
+    public enum Protection: Equatable, Hashable, Sendable {
         case dataProtection
         case legacyLogin
     }
 
-    package enum Accessibility: Equatable, Hashable, CaseIterable, Sendable {
+    public enum Accessibility: Equatable, Hashable, CaseIterable, Sendable {
         case whenUnlocked
         case afterFirstUnlock
         case whenUnlockedThisDeviceOnly
@@ -30,7 +32,7 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
         }
     }
 
-    package enum InternetProtocol: Equatable, Hashable, CaseIterable, Sendable {
+    public enum InternetProtocol: Equatable, Hashable, CaseIterable, Sendable {
         case ftp
         case ftpAccount
         case http
@@ -100,7 +102,7 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
         }
     }
 
-    package enum Item: Equatable, Hashable, Sendable {
+    public enum Item: Equatable, Hashable, Sendable {
         case genericPassword(service: String, account: String)
         case internetPassword(server: String, account: String, `protocol`: InternetProtocol? = nil, port: Int? = nil)
 
@@ -120,42 +122,59 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
                         kSecAttrAccount as String: account,
                     ]
                 case .internetPassword(let server, let account, let proto, let port):
-                    [
-                        kSecClass as String: kSecClassInternetPassword as Any,
+                    ([
+                        kSecClass as String: kSecClassInternetPassword,
                         kSecAttrServer as String: server,
                         kSecAttrAccount as String: account,
-                        kSecAttrProtocol as String: proto?.rawValue as Any?,
-                        kSecAttrPort as String: port as Any?,
-                    ].compactMapValues(\.self)
+                        kSecAttrProtocol as String: proto?.rawValue,
+                        kSecAttrPort as String: port,
+                    ] as [String: Any?]).compactMapValues(\.self)
             }
-        }
-    }
-
-    package struct Options: Equatable, Hashable, Sendable {
-        package var protection: Protection
-        package var accessGroup: String?
-        package var synchronizable: Bool
-
-        package init(
-            protection: Protection = .dataProtection,
-            accessGroup: String? = nil,
-            synchronizable: Bool = false,
-        ) {
-            (self.protection, self.accessGroup, self.synchronizable) = (protection, accessGroup, synchronizable)
         }
     }
 
     // --- [STATE]
 
-    package let options: Options
+    public var protection: Protection
+    public var accessGroup: String?
+    public var synchronizable: Bool
 
-    package init(options: Options = Options()) {
-        self.options = options
+    public init(
+        protection: Protection = .dataProtection,
+        accessGroup: String? = nil,
+        synchronizable: Bool = false,
+    ) {
+        (self.protection, self.accessGroup, self.synchronizable) = (protection, accessGroup, synchronizable)
+    }
+
+    public consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
+        try edit(&self)
+        return self
     }
 
     // --- [OPERATIONS]
 
-    package func read(_ item: Item, context: LAContext? = nil) throws(TrustError) -> Data? {
+    public static func nonInteractiveContext() -> LAContext {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        return context
+    }
+
+    package static func accessControl(
+        accessibility: Accessibility = .whenUnlockedThisDeviceOnly,
+        flags: SecAccessControlCreateFlags = [.biometryCurrentSet],
+        subject: String = "access control",
+    ) throws(DomainError<TrustReason>) -> SecAccessControl {
+        var error: Unmanaged<CFError>?
+        guard let control = unsafe SecAccessControlCreateWithFlags(kCFAllocatorDefault, accessibility.rawValue, flags, &error) else {
+            let failure: CFError? = unsafe error?.takeRetainedValue()
+            throw failure.map { cfError in DomainError<TrustReason>(subject: subject, cfError: cfError) }
+                ?? DomainError<TrustReason>(subject: subject, status: errSecParam)
+        }
+        return control
+    }
+
+    package func read(_ item: Item, context: LAContext? = nil) throws(DomainError<TrustReason>) -> Data? {
         let query = baseQuery(
             for: item,
             context: context,
@@ -168,33 +187,51 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
         let status: OSStatus = unsafe SecItemCopyMatching(query as CFDictionary, &result)
         return switch (status, result) {
             case (errSecSuccess, let data as Data): data
-            case (errSecSuccess, _): throw TrustError(subject: item.subject, reason: .invalidData)
+            case (errSecSuccess, _): throw DomainError<TrustReason>(subject: item.subject, reason: .invalidData)
             case (errSecItemNotFound, _): nil
-            default: throw TrustError(subject: item.subject, status: status)
+            default: throw DomainError<TrustReason>(subject: item.subject, status: status)
         }
     }
 
-    package func save(_ data: Data, for item: Item, accessibility: Accessibility = .afterFirstUnlock, context: LAContext? = nil) throws(TrustError) {
+    package func save(
+        _ data: Data,
+        for item: Item,
+        accessibility: Accessibility = .afterFirstUnlock,
+        accessControlFlags: SecAccessControlCreateFlags? = nil,
+        context: LAContext? = nil,
+    ) throws(DomainError<TrustReason>) {
         let query = baseQuery(for: item, context: context)
-        let accessibilityAttributes: [String: Any] = options.protection == .dataProtection ? [kSecAttrAccessible as String: accessibility.rawValue] : [:]
-        let updates = [kSecValueData as String: data].merging(accessibilityAttributes) { _, rhs in rhs }
+        let protectionAttributes = try protectionAttributes(
+            accessibility: accessibility,
+            accessControlFlags: accessControlFlags,
+            subject: item.subject,
+        )
+        let updates = [kSecValueData as String: data].merging(protectionAttributes) { _, rhs in rhs }
         let add = query.merging(updates) { _, rhs in rhs }
-        let added: OSStatus = SecItemAdd(add as CFDictionary, nil)
-        guard added != errSecSuccess else { return }
-        guard added == errSecDuplicateItem else { throw TrustError(subject: item.subject, status: added) }
-        let updated: OSStatus = SecItemUpdate(query as CFDictionary, updates as CFDictionary)
-        guard updated != errSecSuccess else { return }
-        guard updated == errSecItemNotFound else { throw TrustError(subject: item.subject, status: updated) }
-        let retried: OSStatus = SecItemAdd(add as CFDictionary, nil)
-        guard retried == errSecSuccess else { throw TrustError(subject: item.subject, status: retried) }
+        switch SecItemAdd(add as CFDictionary, nil) {
+            case errSecSuccess:
+                return
+            case errSecDuplicateItem:
+                switch SecItemUpdate(query as CFDictionary, updates as CFDictionary) {
+                    case errSecSuccess:
+                        return
+                    case errSecItemNotFound:
+                        let retried = SecItemAdd(add as CFDictionary, nil)
+                        guard retried == errSecSuccess else { throw DomainError<TrustReason>(subject: item.subject, status: retried) }
+                    case let failed:
+                        throw DomainError<TrustReason>(subject: item.subject, status: failed)
+                }
+            case let failed:
+                throw DomainError<TrustReason>(subject: item.subject, status: failed)
+        }
     }
 
-    package func delete(_ item: Item, context: LAContext? = nil) throws(TrustError) {
+    package func delete(_ item: Item, context: LAContext? = nil) throws(DomainError<TrustReason>) {
         let status: OSStatus = SecItemDelete(baseQuery(for: item, context: context) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw TrustError(subject: item.subject, status: status) }
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw DomainError<TrustReason>(subject: item.subject, status: status) }
     }
 
-    package func accounts(forService service: String, context: LAContext? = nil) throws(TrustError) -> [String] {
+    package func accounts(forService service: String, context: LAContext? = nil) throws(DomainError<TrustReason>) -> [String] {
         let query = mergingOptions(
             into: [
                 kSecClass as String: kSecClassGenericPassword,
@@ -210,11 +247,26 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
             case (errSecSuccess, let items as [[String: Any]]):
                 items.compactMap { item in item[kSecAttrAccount as String] as? String }.sorted()
             case (errSecSuccess, _):
-                throw TrustError(subject: service, reason: .invalidData)
+                throw DomainError<TrustReason>(subject: service, reason: .invalidData)
             case (errSecItemNotFound, _):
                 []
             default:
-                throw TrustError(subject: service, status: status)
+                throw DomainError<TrustReason>(subject: service, status: status)
+        }
+    }
+
+    func protectionAttributes(
+        accessibility: Accessibility,
+        accessControlFlags: SecAccessControlCreateFlags?,
+        subject: String,
+    ) throws(DomainError<TrustReason>) -> [String: Any] {
+        switch (protection, accessControlFlags) {
+            case (.legacyLogin, _):
+                [:]
+            case (.dataProtection, let flags?):
+                [kSecAttrAccessControl as String: try Self.accessControl(accessibility: accessibility, flags: flags, subject: subject)]
+            case (.dataProtection, nil):
+                [kSecAttrAccessible as String: accessibility.rawValue]
         }
     }
 
@@ -224,9 +276,9 @@ package struct KeychainStore: Equatable, Hashable, Sendable {
 
     private func mergingOptions(into base: [String: Any], context: LAContext?) -> [String: Any] {
         let optional: [String: Any?] = [
-            kSecUseDataProtectionKeychain as String: options.protection == .dataProtection ? true : nil,
-            kSecAttrAccessGroup as String: options.accessGroup,
-            kSecAttrSynchronizable as String: options.synchronizable ? true : nil,
+            kSecUseDataProtectionKeychain as String: protection == .dataProtection ? true : nil,
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecAttrSynchronizable as String: synchronizable ? true : nil,
             kSecUseAuthenticationContext as String: context,
         ]
         return base.merging(optional.compactMapValues(\.self)) { _, rhs in rhs }

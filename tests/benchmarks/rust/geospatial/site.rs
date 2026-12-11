@@ -1,4 +1,4 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use crate::workloads::Scenario;
 
@@ -7,4 +7,9 @@ use crate::workloads::Scenario;
 mod timing;
 mod workloads;
 
-fn main() { timing::run(Scenario::all().filter(|scenario| matches!(scenario, Scenario::Projection(..) | Scenario::Frame(..)))); }
+fn main() {
+    timing::run(Scenario::all().filter(|scenario| match scenario {
+        Scenario::Projection(..) | Scenario::Frame(..) => true,
+        Scenario::Dome(_) | Scenario::Exposure(..) | Scenario::Epw(_) | Scenario::Comfort(..) | Scenario::Grid { .. } => false,
+    }));
+}

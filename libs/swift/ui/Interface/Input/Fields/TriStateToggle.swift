@@ -213,16 +213,16 @@ private struct ControlToggleBody<Label: View>: View {
             ZStack {
                 Circle().fill(theme.colors.canvas)
                 if differentiateWithoutColor {
-                    Text(
+                    let symbol: String =
                         switch selectionState {
                             case .selected: "I"
                             case .mixed: "–"
                             case .unselected: "O"
                         }
-                    )
-                    .font(.system(size: indicatorSize * 0.5, weight: .semibold))
-                    .foregroundStyle(theme.colors.primary)
-                    .accessibilityHidden(true)
+                    Text(verbatim: symbol)
+                        .font(.system(size: indicatorSize * 0.5, weight: .semibold))
+                        .foregroundStyle(theme.colors.primary)
+                        .accessibilityHidden(true)
                 }
             }
             .frame(width: indicatorSize * 0.875, height: indicatorSize * 0.875)

@@ -17,7 +17,13 @@ pub fn node_presentation(components: &Components) -> impl Fn(&Composed) -> Resul
 #[must_use]
 pub fn reference(path: &Path) -> Option<Reference> {
     let head = path.head();
-    matches!(head.len(), IfcGuid::LENGTH | Hyphenated::LENGTH).then(|| head.parse().ok().map(EitherOrBoth::Left)).flatten()
+    match head.len() {
+        IfcGuid::LENGTH | Hyphenated::LENGTH => match head.parse() {
+            Ok(guid) => Some(EitherOrBoth::Left(guid)),
+            Err(_) => None,
+        },
+        _ => None,
+    }
 }
 
 #[must_use]

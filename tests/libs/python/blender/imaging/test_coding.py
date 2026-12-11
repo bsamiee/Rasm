@@ -6,7 +6,6 @@ import math
 
 from hypothesis import given, strategies
 import numpy as np
-import numpy.typing as npt
 import OpenImageIO
 import PyOpenColorIO
 import pytest
@@ -16,31 +15,6 @@ from rasm_imaging import applied, buffers, checked, Coding, Depth, fitted, locat
 from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _sequential_floyd_steinberg(plane: npt.NDArray[np.float32], levels: float) -> npt.NDArray[np.uint8 | np.uint16]:
-    """Simple row-major Floyd-Steinberg reference over RGB with rounded alpha."""
-    integer = np.uint8 if levels == 255.0 else np.uint16
-    values = np.copy(plane, order="C")
-    values[np.isnan(values)] = 0.0
-    height, width, channels = values.shape
-    out = np.zeros_like(values, dtype=integer)
-    if channels > 3:
-        out[..., 3:] = np.rint(np.clip(values[..., 3:], 0.0, 1.0) * levels).astype(integer)
-    color_channels = min(3, channels)
-    headroom = 0.5 / levels
-    work = np.pad(np.clip(values[..., :color_channels], -headroom, 1.0 + headroom) * levels, ((0, 1), (1, 1), (0, 0)))
-    for row, col in itertools.product(range(height), range(width)):
-        clamped = np.clip(work[row, col + 1], 0.0, levels)
-        quantized = np.rint(clamped)
-        out[row, col, :color_channels] = quantized.astype(integer)
-        err = clamped - quantized
-        work[row, col + 2] += err * (7.0 / 16.0)
-        work[row + 1, col] += err * (3.0 / 16.0)
-        work[row + 1, col + 1] += err * (5.0 / 16.0)
-        work[row + 1, col + 2] += err * (1.0 / 16.0)
-    return out
-
 
 # --- [CODING]
 
@@ -73,7 +47,25 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
     rng = np.random.default_rng(1000 + shape[0] * 31 + shape[1] * 7 + depth.bits)
     plane = rng.uniform(-0.1, 1.1, size=shape).astype(np.float32)
     levels = float(2**depth.bits - 1)
-    expected = _sequential_floyd_steinberg(plane, levels)
+    integer = np.uint8 if levels == 255.0 else np.uint16
+    values = np.copy(plane, order="C")
+    values[np.isnan(values)] = 0.0
+    height, width, channels = values.shape
+    expected = np.zeros_like(values, dtype=integer)
+    if channels > 3:
+        expected[..., 3:] = np.rint(np.clip(values[..., 3:], 0.0, 1.0) * levels).astype(integer)
+    color_channels = min(3, channels)
+    headroom = 0.5 / levels
+    work = np.pad(np.clip(values[..., :color_channels], -headroom, 1.0 + headroom) * levels, ((0, 1), (1, 1), (0, 0)))
+    for row, col in itertools.product(range(height), range(width)):
+        clamped = np.clip(work[row, col + 1], 0.0, levels)
+        quantized = np.rint(clamped)
+        expected[row, col, :color_channels] = quantized.astype(integer)
+        err = clamped - quantized
+        work[row, col + 2] += err * (7.0 / 16.0)
+        work[row + 1, col] += err * (3.0 / 16.0)
+        work[row + 1, col + 1] += err * (5.0 / 16.0)
+        work[row + 1, col + 2] += err * (1.0 / 16.0)
     actual = settled(depth.coded(plane, Coding.DIFFUSED))
     np.testing.assert_array_equal(actual, expected)
 

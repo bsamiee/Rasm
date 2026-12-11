@@ -1,7 +1,9 @@
-import CoreGraphics
-import DarwinExports
-import Foundation
-import Vision
+internal import Errors
+internal import CoreGraphics
+internal import DarwinExports
+internal import Foundation
+internal import Imaging
+internal import Vision
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,7 +52,7 @@ extension Recognition {
     private static let enabledContrastRatio: Float = 0.625
     private static let minimumEnabledContrast: Float = 0.08
 
-    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose) async throws(AutomationError) -> Self {
+    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose) async throws(DomainError<AutomationReason>) -> Self {
         let pixels = CGSize(width: image.width, height: image.height)
         let (labels, delivered, barcodes): (Set<String>, CGSize, Bool) =
             switch purpose {
@@ -67,9 +69,9 @@ extension Recognition {
         let documents: [DocumentObservation.Container] =
             switch await Result(catching: { try await request.perform(on: image).map(\.document) }) {
                 case .success(let docs): docs
-                case .failure(let error) where error is CancellationError: throw AutomationError(subject: subject, reason: .cancelled)
-                case .failure(VisionError.requestCancelled): throw AutomationError(subject: subject, reason: .cancelled)
-                case .failure(let error): throw AutomationError(subject: subject, reason: .foundation(error as NSError))
+                case .failure(let error) where error is CancellationError: throw DomainError<AutomationReason>(subject: subject, reason: .cancelled)
+                case .failure(VisionError.requestCancelled): throw DomainError<AutomationReason>(subject: subject, reason: .cancelled)
+                case .failure(let error): throw DomainError<AutomationReason>(subject: subject, reason: .foundation(error as NSError))
             }
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let trailing: Set<NormalizedRect> = Set(
@@ -84,22 +86,36 @@ extension Recognition {
             trailing: trailing,
             maxCandidates: request.textRecognitionOptions.maximumCandidateCount,
         )
-        let contrasts: [Float] = try image.regionContrasts(in: rows.map { row in row.box.toImageCoordinates(pixels) })
-        let threshold: Float = max(Self.minimumEnabledContrast, (contrasts.max() ?? 0) * Self.enabledContrastRatio)
-        return Self(
-            text: zip(rows, contrasts).map { row, contrast in
-                RecognizedText(text: row.text, frame: placed(row.box), imageFrame: row.box.toImageCoordinates(delivered, origin: .upperLeft), enabled: contrast >= threshold, trailing: row.trailing)
-            },
-            barcodes: documents.flatMap(\.barcodes).map { code in
-                RecognizedBarcode(payload: code.payloadString, symbology: String(describing: code.symbology), frame: placed(code.boundingBox))
-            },
-            tables: documents.flatMap(\.tables).map { table in
-                RecognizedTable(
-                    rows: table.rows.map { row in row.map { cell in RecognizedTable.Cell(text: cell.content.text.transcript, frame: placed(cell.content.boundingRegion.boundingBox)) } },
-                    frame: placed(table.boundingRegion.boundingBox),
-                )
-            },
+        let regions: [CGRect] = rows.map { row in row.box.toImageCoordinates(pixels) }
+        let contrasts: [Float] = try DomainError<AutomationReason>.mapping(
+            imaging: image.contrasts(in: regions, using: CapturePlan.imagingQueue?.ciContext)
         )
+        let threshold: Float = max(Self.minimumEnabledContrast, (contrasts.max() ?? 0) * Self.enabledContrastRatio)
+        let recognizedText: [RecognizedText] = zip(rows, contrasts).map { row, contrast in
+            RecognizedText(
+                text: row.text,
+                frame: placed(row.box),
+                imageFrame: row.box.toImageCoordinates(delivered, origin: .upperLeft),
+                enabled: contrast >= threshold,
+                trailing: row.trailing,
+            )
+        }
+        let recognizedBarcodes: [RecognizedBarcode] = documents.flatMap(\.barcodes).map { code in
+            RecognizedBarcode(
+                payload: code.payloadString,
+                symbology: String(describing: code.symbology),
+                frame: placed(code.boundingBox),
+            )
+        }
+        let recognizedTables: [RecognizedTable] = documents.flatMap(\.tables).map { table in
+            let tableRows: [[RecognizedTable.Cell]] = table.rows.map { row in
+                row.map { cell in
+                    RecognizedTable.Cell(text: cell.content.text.transcript, frame: placed(cell.content.boundingRegion.boundingBox))
+                }
+            }
+            return RecognizedTable(rows: tableRows, frame: placed(table.boundingRegion.boundingBox))
+        }
+        return Self(text: recognizedText, barcodes: recognizedBarcodes, tables: recognizedTables)
     }
 
     private static func extractLines(

@@ -1,6 +1,5 @@
 """OCIO configuration authoring: view transform, display, look, and file-rule rows merged into a base config, archived, or installed."""
 
-from collections.abc import Callable
 import copy
 from functools import partial, reduce
 from itertools import product
@@ -89,12 +88,15 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             scene = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_SCENE, name="ACES2065-1")
             display = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_DISPLAY, name="CIE-XYZ-D65")
             displays, views, looks, rules = copy.deepcopy((self.displays, self.view_transforms, self.looks, self.file_rules))
-            slots: tuple[tuple[PyOpenColorIO.Transform | None, Callable[[PyOpenColorIO.Transform], None]], ...] = (
-                *((space.getTransform(side), partial(space.setTransform, direction=side)) for space in displays for side in PyOpenColorIO.ColorSpaceDirection.__members__.values()),
-                *((view.getTransform(side), partial(view.setTransform, direction=side)) for view in views for side in PyOpenColorIO.ViewTransformDirection.__members__.values()),
-                *(slot for look in looks for slot in ((look.getTransform(), look.setTransform), (look.getInverseTransform(), look.setInverseTransform))),
+            tables = tuple(
+                (write, *tabled(held))
+                for maybe, write in (
+                    *((space.getTransform(side), partial(space.setTransform, direction=side)) for space in displays for side in PyOpenColorIO.ColorSpaceDirection.__members__.values()),
+                    *((view.getTransform(side), partial(view.setTransform, direction=side)) for view in views for side in PyOpenColorIO.ViewTransformDirection.__members__.values()),
+                    *(slot for look in looks for slot in ((look.getTransform(), look.setTransform), (look.getInverseTransform(), look.setInverseTransform))),
+                )
+                for held in option.of_optional(maybe).to_list()
             )
-            tables = tuple((write, *tabled(held)) for held, write in slots if held is not None)
             for write, table, _ in tables:
                 write(table)
             given = base.getFileRules()

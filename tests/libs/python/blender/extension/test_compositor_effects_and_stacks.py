@@ -38,9 +38,7 @@ def _offered_bundle() -> tuple[render.OfferedEffects, render.CompositorEffect, r
     first = render.CompositorEffect(record=_FirstEffect, interface=Interface(inputs=(Socket(key="tint", kind=bpy.types.NodeSocketColor, default_value=(0.5, 0.25, 0.1, 1.0)),)), pointwise=True)
     rival_a = render.CompositorEffect(record=_RivalA, pointwise=True)
     rival_b = render.CompositorEffect(record=_RivalB, pointwise=True)
-    tail = render.CompositorEffect(
-        record=_TailEffect, pointwise=False, holds=render.Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "use_compositing"): True, ("render", "film_transparent"): True}))
-    )
+    tail = render.CompositorEffect(record=_TailEffect, holds=render.Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "use_compositing"): True, ("render", "film_transparent"): True})))
     offered = render.OfferedEffects(phases=(render.Phase(key="first", members=(first,)), render.Phase(key="rivals", members=((rival_a, rival_b),)), render.Phase(key="last", members=(tail,))))
     return offered, first, rival_a, rival_b, tail
 

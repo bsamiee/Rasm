@@ -11,8 +11,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::Failure;
 use crate::protocol::Client;
+use crate::{Failure, Missing};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -71,12 +71,12 @@ async fn discriminated_union_flattening_and_violations_rank_nearest_and_excluded
     let mut client = Client::opened(&hub).await?;
 
     let listed = client.asked(1, "tools/list", json!({})).await?;
-    let tools = listed["result"]["tools"].as_array().ok_or(Failure::Missing("tools array"))?;
-    let act_tool = tools.iter().find(|tool| tool["name"] == "act").ok_or(Failure::Missing("act tool"))?;
+    let tools = listed["result"]["tools"].as_array().ok_or(Failure::Missing(Missing::ToolsArray))?;
+    let act_tool = tools.iter().find(|tool| tool["name"] == "act").ok_or(Failure::Missing(Missing::ActTool))?;
     assert!(act_tool["inputSchema"]["properties"]["mode"]["oneOf"].is_array(), "discriminated tag flattened into oneOf");
     assert!(act_tool["inputSchema"]["properties"]["content"]["description"].as_str().is_some_and(|desc| desc.contains("write")), "branch-scoped parameter documents owning tag");
 
-    let tree_tool = tools.iter().find(|tool| tool["name"] == "tree").ok_or(Failure::Missing("tree tool"))?;
+    let tree_tool = tools.iter().find(|tool| tool["name"] == "tree").ok_or(Failure::Missing(Missing::TreeTool))?;
     assert!(tree_tool["inputSchema"]["$defs"].is_object(), "circular $defs preserved when dereference fails");
 
     let valid = client.asked(2, "tools/call", json!({ "name": "act", "arguments": { "mode": "read", "path": "a.txt" } })).await?;
@@ -84,12 +84,12 @@ async fn discriminated_union_flattening_and_violations_rank_nearest_and_excluded
 
     let excluded = client.asked(3, "tools/call", json!({ "name": "act", "arguments": { "mode": "read", "path": "a.txt", "content": "nope" } })).await?;
     assert_eq!(excluded["result"]["isError"], true, "excluded parameter returns tool error");
-    let excluded_text = excluded["result"]["content"][0]["text"].as_str().ok_or(Failure::Missing("excluded text"))?;
+    let excluded_text = excluded["result"]["content"][0]["text"].as_str().ok_or(Failure::Missing(Missing::ExcludedText))?;
     assert!(excluded_text.contains("taken with other arguments only"), "branch-excluded parameter explained: {excluded_text}");
 
     let typo = client.asked(4, "tools/call", json!({ "name": "act", "arguments": { "mode": "read", "path": "a.txt", "ptha": "extra" } })).await?;
     assert_eq!(typo["result"]["isError"], true, "unknown parameter returns tool error");
-    let typo_text = typo["result"]["content"][0]["text"].as_str().ok_or(Failure::Missing("typo text"))?;
+    let typo_text = typo["result"]["content"][0]["text"].as_str().ok_or(Failure::Missing(Missing::TypoText))?;
     assert!(typo_text.contains("not a parameter, nearest") && typo_text.contains("path"), "nearest parameter suggested: {typo_text}");
 
     let wrong_type = client.asked(5, "tools/call", json!({ "name": "act", "arguments": { "mode": "read", "path": 123 } })).await?;

@@ -161,16 +161,16 @@ def test_output_format_held_restoration_and_proxies(identity: Identity, scene: b
     settings.color_mode = "RGBA"
     settings.color_depth = "8"
     assert render.code_step(settings) == pytest.approx(1.0 / 255.0)
-    assert render.rounds_straight(settings) is True
+    assert render.rounds_straight(settings)
 
     with data.held(settings) as applied:
         settled(applied)
-        assert settings.file_format == "OPEN_EXR"
+        assert scene.render.image_settings.file_format == "OPEN_EXR"
         assert render.code_step(settings) == 0.0
-        assert render.rounds_straight(settings) is False
-    assert (settings.file_format, settings.color_depth) == ("PNG", "8")
+        assert not render.rounds_straight(settings)
+    assert (scene.render.image_settings.file_format, scene.render.image_settings.color_depth) == ("PNG", "8")
 
-    assert render.Scaled(factor=0.5).fitted(10, 5) == Some((5, 3))
+    assert render.Scaled().fitted(10, 5) == Some((5, 3))
     assert render.LongestSide(pixels=4).fitted(8, 4) == Some((4, 2))
     assert render.LongestSide(pixels=16).fitted(8, 4) == NOTHING
 

@@ -1,18 +1,29 @@
-import Darwin
-import Dispatch
-import Errors
+internal import Darwin
+package import Errors
 package import Foundation
-import Synchronization
-import System
+internal import Synchronization
+internal import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package final class RotatingFile: Sendable {
     // --- [STATE]
 
-    private struct State {
-        var writer: (descriptor: FileDescriptor, inode: Inode)?
-        var failure: FileError?
+    private struct OpenWriter: ~Copyable {
+        let descriptor: OwnedFileDescriptor
+        let inode: Inode
+    }
+
+    private struct OpenedFile: ~Copyable {
+        let writer: OpenWriter
+        let stat: Stat
+
+        consuming func intoWriter() -> OpenWriter { writer }
+    }
+
+    private struct State: ~Copyable {
+        var writer: OpenWriter?
+        var failure: DomainError<FileReason>?
     }
 
     package let url: URL
@@ -20,7 +31,6 @@ package final class RotatingFile: Sendable {
     package let age: Duration
     package let backups: UInt
     private let path: FilePath
-    private let queue: DispatchQueue
     private let state = Mutex<State>(State())
 
     package init(_ url: URL, size: UInt = 8 << 20, age: Duration = .seconds(86_400), backups: UInt = 7) {
@@ -29,81 +39,81 @@ package final class RotatingFile: Sendable {
         self.age = age
         self.backups = backups
         path = url.filePath
-        queue = DispatchQueue(label: "\(String(reflecting: RotatingFile.self)).\(url.lastPathComponent)")
-    }
-
-    deinit {
-        let descriptor = state.withLock { state in state.writer.take()?.descriptor }
-        if let descriptor { _ = Darwin.close(descriptor.rawValue) }
     }
 
     // --- [OPERATIONS]
 
     package var urls: [URL] { stride(from: backups, through: 0, by: -1).map(file) }
 
-    package var failure: FileError? { state.withLock { held in held.failure } }
+    package var failure: DomainError<FileReason>? { state.withLock { held in held.failure } }
 
-    package func append(_ data: Data, at now: Date = .now) throws(FileError) {
+    package func append(_ data: Data, at now: Date = .now) throws(DomainError<FileReason>) {
         let expiry: Duration = .seconds(now.timeIntervalSince1970) - age
-        let outcome: Result<Void, FileError> = queue.sync {
-            let outcome: Result<Void, FileError> = Result { () throws in
+        try state.withLock { held throws(DomainError<FileReason>) in
+            do {
                 let found = try url.ifPresent { () throws(Errno) in try path.stat() }
-                let existing = state.withLock { held in held.writer.take() }
-                let opened: (descriptor: FileDescriptor, stat: Stat) =
-                    switch (existing, found) {
-                        case (let writer?, let stat?) where writer.inode == stat.inode:
-                            (writer.descriptor, stat)
-                        case (let writer?, _):
-                            try closeAndRotate(writer.descriptor, adding: data.count, before: expiry)
-                        case (nil, _):
+                let opened: OpenedFile =
+                    switch held.writer.take() {
+                        case let writer?:
+                            switch found {
+                                case let stat? where writer.inode == stat.inode:
+                                    OpenedFile(writer: writer, stat: stat)
+                                default:
+                                    try closeAndRotate(writer, adding: data.count, before: expiry)
+                            }
+                        case nil:
                             try rotate(adding: data.count, before: expiry)
                     }
-                let current: (descriptor: FileDescriptor, stat: Stat) =
-                    needsRotation(opened.stat, adding: data.count, before: expiry)
-                    ? try closeAndRotate(opened.descriptor, adding: data.count, before: expiry)
-                    : opened
-                state.withLock { held in held.writer = (current.descriptor, current.stat.inode) }
-                try current.descriptor.writeAll(data)
+                let current: OpenWriter =
+                    if needsRotation(opened.stat, adding: data.count, before: expiry) {
+                        try closeAndRotate(opened.intoWriter(), adding: data.count, before: expiry).intoWriter()
+                    } else {
+                        opened.intoWriter()
+                    }
+                let descriptor = current.descriptor.descriptor
+                held.writer = consume current
+                try descriptor.writeAll(data)
+                held.failure = nil
+            } catch {
+                let failure = DomainError<FileReason>(file: url, error)
+                held.failure = failure
+                throw failure
             }
-            .mapError { error in FileError(file: url, error) }
-            state.withLock { held in held.failure = if case .failure(let failure) = outcome { failure } else { nil } }
-            return outcome
         }
-        try outcome.get()
     }
 
-    private func closeAndRotate(_ descriptor: FileDescriptor, adding count: Int, before expiry: Duration) throws -> (descriptor: FileDescriptor, stat: Stat) {
-        try descriptor.close()
+    private func closeAndRotate(_ writer: consuming OpenWriter, adding count: Int, before expiry: Duration) throws -> OpenedFile {
+        try writer.descriptor.close()
         return try rotate(adding: count, before: expiry)
     }
 
     private func file(_ index: UInt) -> URL { index == 0 ? url : url.appendingPathExtension(String(index)) }
 
-    private func open(_ options: FileDescriptor.OpenOptions = []) throws -> (descriptor: FileDescriptor, stat: Stat) {
+    private func open(_ options: FileDescriptor.OpenOptions = []) throws -> OpenedFile {
         try FileManager.default.createDirectory(
             atPath: path.removingLastComponent().string,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue],
         )
-        let descriptor = try FileDescriptor.open(path, .writeOnly, options: options.union([.append, .create, .closeOnExec]), permissions: .ownerReadWrite)
+        let raw = try FileDescriptor.open(path, .writeOnly, options: options.union([.append, .create, .closeOnExec]), permissions: .ownerReadWrite)
         do throws(Errno) {
-            return (descriptor, try descriptor.stat())
+            let stat = try raw.stat()
+            return OpenedFile(writer: OpenWriter(descriptor: OwnedFileDescriptor(raw), inode: stat.inode), stat: stat)
         } catch {
-            if case .failure(let cleanup) = Result(catching: descriptor.close) {
-                throw AggregateError<any Error>(first: error, remaining: [cleanup])
-            }
-            throw error
+            try AggregateError.withCleanup({ () throws -> Never in throw error }, cleanup: { try raw.closeTyped() })
         }
     }
 
     private func needsRotation(_ stat: Stat, adding count: Int, before expiry: Duration) -> Bool {
-        stat.size > 0 && (UInt(stat.size) + UInt(count) > size || Duration(stat.st_birthtim) <= expiry)
+        let current = UInt(stat.size)
+        return stat.size > 0 && (current > size || UInt(count) > size - current || Duration(stat.st_birthtim) <= expiry)
     }
 
-    private func rotate(adding count: Int, before expiry: Duration) throws -> (descriptor: FileDescriptor, stat: Stat) {
+    private func rotate(adding count: Int, before expiry: Duration) throws -> OpenedFile {
         let locked = try open(.exclusiveLock)
-        try locked.descriptor.closing {
-            let shifting = try needsRotation(locked.stat, adding: count, before: expiry) && url.ifPresent({ () throws(Errno) in try path.stat().inode }) == locked.stat.inode
+        let stat = locked.stat
+        try locked.writer.descriptor.closing { _ in
+            let shifting = try needsRotation(stat, adding: count, before: expiry) && url.ifPresent({ () throws(Errno) in try path.stat().inode }) == stat.inode
             for index in stride(from: backups, through: shifting ? 0 : 1, by: -1) {
                 try pruneOrShift(index: index, shifting: shifting, before: expiry)
             }
@@ -119,7 +129,7 @@ package final class RotatingFile: Sendable {
         _ = try target.ifPresent { () throws(Errno) -> Void in
             if kept {
                 try source.rename(to: file(index + 1).filePath)
-            } else if unsafe unlink(source.string) != 0 {
+            } else if unsafe source.withPlatformString({ pointer in unsafe unlink(pointer) }) != 0 {
                 throw Errno(rawValue: errno)
             }
         }

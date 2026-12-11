@@ -1,14 +1,67 @@
-import Clocks
-import CoreGraphics
-import CustomDump
-import Darwin
-import Foundation
-import Synchronization
-import System
-import Testing
-import WindowControl
-import WindowLayout
-import WindowServer
+internal import Clocks
+internal import CoreGraphics
+internal import CustomDump
+internal import Darwin
+internal import Errors
+internal import Foundation
+internal import RPC
+internal import Synchronization
+internal import System
+internal import Testing
+internal import WindowControl
+internal import WindowLayout
+internal import WindowServer
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+private struct SocketReply: Decodable {
+    let id: Int
+    let result: WindowControlResponse
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func connectSocket(at path: FilePath) throws -> FileDescriptor {
+    var address = sockaddr_un()
+    let pathBytes = Array(path.string.utf8)
+    guard pathBytes.count < MemoryLayout.size(ofValue: address.sun_path) else { throw Errno.fileNameTooLong }
+    address.sun_family = sa_family_t(AF_UNIX)
+    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+    withUnsafeMutableBytes(of: &address.sun_path) { target in
+        unsafe target.copyBytes(from: pathBytes)
+    }
+    let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { throw Errno(rawValue: errno) }
+    var noSigPipe: Int32 = 1
+    var timeout = timeval(tv_sec: 2, tv_usec: 0)
+    let configured =
+        unsafe Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0
+        && (unsafe Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))) == 0
+    let connected =
+        configured
+        && withUnsafeBytes(of: address) { bytes in
+            unsafe bytes.withMemoryRebound(to: sockaddr.self) { socketAddress in
+                unsafe Darwin.connect(fd, socketAddress.baseAddress, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+            }
+        }
+    guard connected else {
+        let error = Errno(rawValue: errno)
+        _ = Darwin.close(fd)
+        throw error
+    }
+    return FileDescriptor(rawValue: fd)
+}
+
+private func readLine(from fd: FileDescriptor) throws -> Data {
+    var collected = Data()
+    var byte: UInt8 = 0
+    while true {
+        let count = unsafe Darwin.read(fd.rawValue, &byte, 1)
+        guard count > 0 else { throw count == 0 ? Errno.brokenPipe : Errno(rawValue: errno) }
+        if byte == UInt8(ascii: "\n") { return collected }
+        collected.append(byte)
+    }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -83,22 +136,22 @@ struct ControlPlaneTests {
     @Test func urlRouterRejectsWrongSchemeAndInvalidParameters() {
         let router = URLRouter(scheme: "custom-wm")
 
-        let wrongScheme = #expect(throws: ControlError.self) {
+        let wrongScheme = #expect(throws: DomainError<ControlReason>.self) {
             try router.parse("other://maximize")
         }
         expectNoDifference(wrongScheme?.reason, .unsupportedScheme(expected: "custom-wm", actual: "other"))
 
-        let missingParam = #expect(throws: ControlError.self) {
+        let missingParam = #expect(throws: DomainError<ControlReason>.self) {
             try router.parse("custom-wm://zone")
         }
         expectNoDifference(missingParam?.reason, .missingQueryParameter("index"))
 
-        let badTarget = #expect(throws: ControlError.self) {
+        let badTarget = #expect(throws: DomainError<ControlReason>.self) {
             try router.parse("custom-wm://maximize?target=window:abc")
         }
         expectNoDifference(badTarget?.reason, .unknownTarget("window:abc"))
 
-        let unknownCmd = #expect(throws: ControlError.self) {
+        let unknownCmd = #expect(throws: DomainError<ControlReason>.self) {
             try router.parse("custom-wm://warp-drive")
         }
         expectNoDifference(unknownCmd?.reason, .unknownCommand("warp-drive"))
@@ -133,14 +186,13 @@ struct ControlPlaneTests {
 
         let recordedFrames = Mutex<[FrameWriteRequest]>([])
         let recordedToasts = Mutex<[String]>([])
-        let runtime = WindowControlRuntime(
-            writeFrames: { requests in
-                recordedFrames.withLock { log in log.append(contentsOf: requests) }
-            },
-            flashToast: { title, _, _, _ in
-                recordedToasts.withLock { log in log.append(title) }
-            },
-        )
+        let effects: @Sendable (DesktopEffect) async -> Void = { effect in
+            switch effect {
+                case .writeFrames(let requests): recordedFrames.withLock { frames in frames.append(contentsOf: requests) }
+                case .flashToast(let title, _, _, _): recordedToasts.withLock { titles in titles.append(title) }
+                default: break
+            }
+        }
         let displayUUID = UUID(uuidString: "33333333-3333-3333-3333-333333333333") ?? UUID()
         let display = DisplayFrame(
             id: 1,
@@ -166,13 +218,18 @@ struct ControlPlaneTests {
             windows: [77: window],
             focusedWindowID: 77,
         )
-        let store = InMemoryLayoutStore()
+        let layouts = Mutex<[WorkspaceLayoutSnapshot]>([])
+        let persistence = LayoutPersistence(
+            loadAll: { layouts.withLock { $0 } },
+            save: { layout in layouts.withLock { items in items = items.filter { item in item.id != layout.id } + [layout] } },
+            delete: { id in layouts.withLock { items in items.removeAll { item in item.id == id } } },
+        )
         let clock = TestClock()
         let controller = WindowController(
             stateDirectory: nil,
             initialState: initialState,
-            layoutStore: store,
-            runtime: runtime,
+            layoutPersistence: persistence,
+            effects: effects,
             clock: clock,
         )
 
@@ -192,11 +249,11 @@ struct ControlPlaneTests {
         expectNoDifference(revealedAfterDelay, true)
 
         _ = await controller.dispatch(.workspaceLayoutCapture(name: "Daily"))
-        let saved = try store.loadAll()
+        let saved = layouts.withLock { $0 }
         expectNoDifference(saved.map(\.name), ["Daily"])
         #expect(recordedToasts.withLock { log in log.contains("Daily") })
 
-        let missingLayout = await #expect(throws: ControlError.self) {
+        let missingLayout = await #expect(throws: DomainError<ControlReason>.self) {
             try await controller.applyWorkspaceLayout(named: "Nonexistent")
         }
         expectNoDifference(missingLayout?.reason, .layoutNotFound("Nonexistent"))
@@ -205,25 +262,68 @@ struct ControlPlaneTests {
         #expect(await controller.state.stash.entries.isEmpty)
     }
 
-    @Test func controlServerAuthorizesSameUIDSocketPeerAndRejectsMismatchedUID() throws {
-        var pair: [Int32] = [-1, -1]
-        let status = unsafe Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &pair)
-        let created = status == 0
-        try #require(created)
-        defer {
-            _ = Darwin.close(pair[0])
-            _ = Darwin.close(pair[1])
+    @Test func controlServerRejectsPeersOutsideConfiguredUID() async throws {
+        let socketPath = FilePath("/tmp/wm-denied-\(UUID().uuidString.prefix(8)).sock")
+        let controller = WindowController(effects: { _ in })
+        let server = ControlServer(
+            configuration: ControlServerConfiguration(
+                socketPath: socketPath,
+                requestTimeout: .seconds(2),
+                allowedUID: Darwin.geteuid() &+ 1,
+            ),
+            controller: controller,
+        )
+        let failures = Mutex<[DomainError<ControlReason>]>([])
+        let serving = Task.immediate {
+            try await server.serve(onDrop: { error in failures.withLock { errors in errors.append(error) } })
         }
-        let peerFD = FileDescriptor(rawValue: pair[0])
-        let currentUID = Darwin.geteuid()
-
-        try ControlServer.authorizePeer(socket: peerFD, allowedUID: currentUID)
-
-        let wrongUID = currentUID &+ 1
-        let unauthorized = #expect(throws: ControlError.self) {
-            try ControlServer.authorizePeer(socket: peerFD, allowedUID: wrongUID)
+        defer { serving.cancel() }
+        let peer = try connectSocket(at: socketPath)
+        defer { _ = Darwin.close(peer.rawValue) }
+        var byte: UInt8 = 0
+        expectNoDifference(unsafe Darwin.read(peer.rawValue, &byte, 1), 0)
+        let failure = try #require(failures.withLock { errors in errors.first })
+        guard case .rpc(let rpc) = failure.reason, case .transport(let error) = rpc.reason else {
+            Issue.record(failure)
+            return
         }
-        expectNoDifference(unauthorized?.reason, .unauthorizedPeer(uid: currentUID))
+        expectNoDifference(error.domain, NSPOSIXErrorDomain)
+        expectNoDifference(error.code, Int(Errno.permissionDenied.rawValue))
+        serving.cancel()
+        try await serving.value
+    }
+
+    @Test func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
+        let socketPath = FilePath("/tmp/wm-allowed-\(UUID().uuidString.prefix(8)).sock")
+        let controller = WindowController(effects: { _ in })
+        let server = ControlServer(
+            configuration: ControlServerConfiguration(socketPath: socketPath, requestTimeout: .seconds(2)),
+            controller: controller,
+        )
+        let serving = Task.immediate {
+            try await server.serve(onDrop: { Issue.record($0) })
+        }
+        defer { serving.cancel() }
+        let peer = try connectSocket(at: socketPath)
+        defer { _ = Darwin.close(peer.rawValue) }
+        let requests: [(json: String, expected: WindowControlResponse)] = [
+            (
+                #"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"#,
+                .executed(summary: CommandExecutionSummary(command: .tileBalance, effectCount: 0, focusedWindowID: nil)),
+            ),
+            (
+                #"{"jsonrpc":"2.0","id":2,"method":"query","params":{"kind":"interactionMode"}}"#,
+                .queried(response: .interactionMode(mode: "idle")),
+            ),
+        ]
+        for (index, request) in requests.enumerated() {
+            _ = try peer.writeAll(Data((request.json + "\n").utf8))
+            let reply = try JSONDecoder().decode(SocketReply.self, from: readLine(from: peer))
+            expectNoDifference(reply.id, index + 1)
+            expectNoDifference(reply.result, request.expected)
+        }
+        serving.cancel()
+        try await serving.value
     }
 
     @Test func controlServerHandlesExecuteQueryAndTimeoutDeterministically() async throws {
@@ -253,7 +353,7 @@ struct ControlPlaneTests {
                 windows: [88: window],
                 focusedWindowID: 88,
             ),
-            runtime: .headless,
+            effects: { _ in },
         )
         let server = ControlServer(
             configuration: ControlServerConfiguration(
@@ -279,25 +379,32 @@ struct ControlPlaneTests {
         switch queryResponse {
             case .queried(.state(let stateSummary)):
                 expectNoDifference(stateSummary.windowCount, 1)
-                expectNoDifference(stateSummary.interactionMode, .idle)
+                expectNoDifference(stateSummary.interactionMode, "idle")
             case .executed, .queried:
                 Issue.record("Expected state query response")
         }
 
         let modeResponse = try await server.handle(.query(kind: .interactionMode), clock: clock)
-        expectNoDifference(modeResponse, .queried(response: .interactionMode(mode: .idle)))
+        expectNoDifference(modeResponse, .queried(response: .interactionMode(mode: "idle")))
     }
 
-    @Test func windowCommandEntityQueryFiltersCatalogDeterministically() {
+    @Test func windowCommandEntityQueryFiltersCatalogDeterministically() throws {
         let query = WindowCommandEntityQuery()
         let all = query.allEntities()
-        let hasMinimumCatalog = all.count >= 20
-        #expect(hasMinimumCatalog)
+        let router = URLRouter(scheme: "custom-wm")
+        for preset in WindowPlacement.PlacementPreset.allCases {
+            expectNoDifference(all.first { entity in entity.id == preset.rawValue }?.command, preset.command)
+            expectNoDifference(try router.resolveCommand(named: preset.rawValue), preset.command)
+        }
+        expectNoDifference(Set(all.map(\.id)).count, all.count)
 
         let matched = query.entities(matching: "Half")
-        expectNoDifference(matched.count, 4)
+        expectNoDifference(Set(matched.map(\.id)), ["left-half", "right-half", "top-half", "bottom-half", "center-half", "vertical-center-half"])
 
         let byID = query.entities(for: ["maximize", "undo", "fill"])
         expectNoDifference(byID.map(\.id), ["maximize", "fill", "undo"])
+        for entity in all {
+            expectNoDifference(try router.resolveCommand(named: entity.id), entity.command)
+        }
     }
 }

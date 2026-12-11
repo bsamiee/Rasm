@@ -1,5 +1,6 @@
 use core::f64::consts::TAU;
 use core::hint::black_box;
+use core::iter;
 
 use cavalier_contours::polyline::PlineSource as _;
 use itertools::Itertools as _;
@@ -8,33 +9,13 @@ use rasm_bench::{digest_chunks, must};
 use rasm_planar_geometry::{Closure, Polyline, Region, Triangulation, region};
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
 
-use super::{AllocationGate, Runner, close};
+use super::{AllocationGate, close};
+use crate::Runner;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn rectangle(center: Point2<f64>, half: f64, epsilon: StrictlyPositiveFinite) -> Polyline<{ Closure::Closed }> {
-    must(Polyline::new([[-half, -half], [half, -half], [half, half], [-half, half]].map(|point| (center + nalgebra::Vector2::from(point), 0.0)), epsilon))
-}
-
-fn signed_area(points: &[Point2<f64>]) -> f64 { points.iter().circular_tuple_windows().map(|(first, second)| first.x.mul_add(second.y, -first.y * second.x)).sum::<f64>() * 0.5 }
-
-fn outward_area(vertices: &[Point2<f64>], distance: f64) -> f64 {
-    let perimeter = vertices.iter().circular_tuple_windows().map(|(first, second)| (second - first).norm()).sum::<f64>();
-    let corners = vertices
-        .iter()
-        .circular_tuple_windows()
-        .map(|(previous, center, next)| {
-            let incoming = center - previous;
-            let outgoing = next - center;
-            let turn = incoming.perp(&outgoing).atan2(incoming.dot(&outgoing));
-            if turn >= 0.0 { turn * 0.5 } else { (turn * 0.5).tan() }
-        })
-        .sum::<f64>();
-    distance.powi(2).mul_add(corners, distance.mul_add(perimeter, signed_area(vertices)))
-}
-
-fn offset_case(runner: &mut impl Runner, count: u32) {
-    runner.case(format!("planar/offset/acute-spikes/{count}-vertices"), AllocationGate::Balanced, move || {
+fn offset_case(runner: &mut Runner, count: u32) {
+    runner.case(&format!("planar/offset/acute-spikes/{count}-vertices"), AllocationGate::Balanced, move || {
         let epsilon = must(StrictlyPositiveFinite::new(1.0e-7));
         let distance = 0.02_f64;
         let offset = must(NonNaNFinite::new(-distance));
@@ -46,7 +27,19 @@ fn offset_case(runner: &mut impl Runner, count: u32) {
                 Point2::new(radius * cos, radius * sin)
             })
             .collect::<Vec<_>>();
-        let expected_area = outward_area(&vertices, distance);
+        let perimeter = vertices.iter().circular_tuple_windows().map(|(first, second)| (second - first).norm()).sum::<f64>();
+        let corners = vertices
+            .iter()
+            .circular_tuple_windows()
+            .map(|(previous, center, next)| {
+                let incoming = center - previous;
+                let outgoing = next - center;
+                let turn = incoming.perp(&outgoing).atan2(incoming.dot(&outgoing));
+                if turn >= 0.0 { turn * 0.5 } else { (turn * 0.5).tan() }
+            })
+            .sum::<f64>();
+        let signed_area = vertices.iter().circular_tuple_windows().map(|(first, second)| first.x.mul_add(second.y, -first.y * second.x)).sum::<f64>() * 0.5;
+        let expected_area = distance.powi(2).mul_add(corners, distance.mul_add(perimeter, signed_area));
         let footprint = Region::from(must(Polyline::new(vertices.into_iter().map(|point| (point, 0.0)), epsilon)));
         (
             move || must(region(black_box(&footprint), offset, epsilon)),
@@ -55,7 +48,7 @@ fn offset_case(runner: &mut impl Runner, count: u32) {
                 assert_eq!(partitions.len(), 1, "small outward offset must preserve the footprint topology");
                 assert!(partitions[0].1.is_empty(), "outward offset cannot introduce holes");
                 let shape: &cavalier_contours::shape_algorithms::Shape<f64> = result.as_ref();
-                let area = shape.ccw_plines.iter().chain(&shape.cw_plines).map(|ring| ring.polyline.area()).sum::<f64>();
+                let area = iter::chain(&shape.ccw_plines, &shape.cw_plines).map(|ring| ring.polyline.area()).sum::<f64>();
                 close(area, expected_area, 1.0e-6 * expected_area);
                 digest_chunks([partitions.len() as u64, shape.ccw_plines[0].polyline.vertex_count() as u64, (area * 1.0e3).round().to_bits()].map(u64::to_le_bytes))
             },
@@ -63,14 +56,14 @@ fn offset_case(runner: &mut impl Runner, count: u32) {
     });
 }
 
-fn triangulation_case(runner: &mut impl Runner, grid: u32) {
-    runner.case(format!("planar/cdt/nested-holes/{}-islands", grid.pow(2)), AllocationGate::Balanced, move || {
+fn triangulation_case(runner: &mut Runner, grid: u32) {
+    runner.case(&format!("planar/cdt/nested-holes/{}-islands", grid.pow(2)), AllocationGate::Balanced, move || {
         let epsilon = must(StrictlyPositiveFinite::new(1.0e-7));
+        let rectangle = |center: Point2<f64>, half: f64| -> Polyline<{ Closure::Closed }> {
+            must(Polyline::new([[-half, -half], [half, -half], [half, half], [-half, half]].map(|point| (center + nalgebra::Vector2::from(point), 0.0)), epsilon))
+        };
         let centers = (0..grid).cartesian_product(0..grid).map(|(x, y)| Point2::new(f64::from(x) * 15.0, f64::from(y) * 15.0)).collect::<Vec<_>>();
-        let boundary = must(Region::new(
-            centers.iter().flat_map(|&center| [(rectangle(center, 5.0, epsilon), [rectangle(center, 4.0, epsilon)]), (rectangle(center, 2.0, epsilon), [rectangle(center, 1.0, epsilon)])]),
-            epsilon,
-        ));
+        let boundary = must(Region::new(centers.iter().flat_map(|&center| [(rectangle(center, 5.0), [rectangle(center, 4.0)]), (rectangle(center, 2.0), [rectangle(center, 1.0)])]), epsilon));
         let sites = centers.iter().flat_map(|center| [4.5, 3.0, 1.5, 0.0].map(|x| Point2::new(center.x + x, center.y))).collect::<Vec<_>>();
         (
             move || must(Triangulation::new(black_box(&boundary), black_box(&sites), epsilon, None)),
@@ -99,7 +92,7 @@ fn triangulation_case(runner: &mut impl Runner, grid: u32) {
                     .cartesian_product(0..grid)
                     .flat_map(|(x, y)| [Some(4.5), None, Some(1.5), None].map(|offset| offset.map(|offset| Point2::new(f64::from(x).mul_add(15.0, offset), f64::from(y) * 15.0))));
                 assert!(
-                    classified.iter().zip(expected).all(|(site, wanted)| {
+                    iter::zip(classified, expected).all(|(site, wanted)| {
                         match (site.map(|index| points[index]), wanted) {
                             (Some(actual), Some(target)) => (actual - target).norm() <= 1.0e-9,
                             (None, None) => true,
@@ -114,7 +107,7 @@ fn triangulation_case(runner: &mut impl Runner, grid: u32) {
     });
 }
 
-pub(super) fn register(runner: &mut impl Runner) {
+pub(super) fn register(runner: &mut Runner) {
     for count in [100_u32, 10_000] {
         offset_case(runner, count);
     }

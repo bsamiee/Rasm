@@ -146,7 +146,21 @@ class PreviewSampler:
         if not alpha or contiguous.shape[2] < 4:
             return result
         result = result.copy()
-        probe_tree = _alpha_probe_group()
+        probe_tree = bpy.data.node_groups.new("Alpha Probe", "CompositorNodeTree")
+        assert probe_tree is not None
+        interface = probe_tree.interface
+        assert interface is not None
+        for direction in ("INPUT", "OUTPUT"):
+            socket = interface.new_socket(name="Image", in_out=direction)
+            settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
+        src = probe_tree.nodes.new("NodeGroupInput")
+        sep = probe_tree.nodes.new("CompositorNodeSeparateColor")
+        comb = probe_tree.nodes.new("CompositorNodeCombineColor")
+        dst = probe_tree.nodes.new("NodeGroupOutput")
+        probe_tree.links.new(src.outputs["Image"], sep.inputs["Image"])
+        for channel in ("Red", "Green", "Blue"):
+            probe_tree.links.new(sep.outputs["Alpha"], comb.inputs[channel])
+        probe_tree.links.new(comb.outputs["Image"], dst.inputs["Image"])
         probe_entry = self.scene.compositor_effects.new(probe_tree.name)
         probe_entry.node_group = probe_tree
         try:
@@ -183,7 +197,7 @@ def _max_optional(left: int | None, right: int | None) -> int | None:
 def record_pre_teardown_peak(nodeid: str = "") -> PeakTelemetry:
     """Samples peak `ru_maxrss`, Darwin `phys_footprint`, `bpy.app.memory_usage_undo()`, and live `bpy.data` ID counts before teardown resets the scene."""
     current_rss = peak_rss_bytes()
-    current_undo = int(bpy.app.memory_usage_undo())
+    current_undo = bpy.app.memory_usage_undo()
     current_counts = datablock_counts()
     counters = darwin_counters()
     prior = _PEAK.snapshot
@@ -247,25 +261,6 @@ def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ())
     return _NoDatablockLeaks(label, ignore)
 
 
-def _alpha_probe_group() -> bpy.types.NodeTree:
-    tree = bpy.data.node_groups.new("Alpha Probe", "CompositorNodeTree")
-    assert tree is not None
-    interface = tree.interface
-    assert interface is not None
-    for direction in ("INPUT", "OUTPUT"):
-        socket = interface.new_socket(name="Image", in_out=direction)
-        settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
-    src = tree.nodes.new("NodeGroupInput")
-    sep = tree.nodes.new("CompositorNodeSeparateColor")
-    comb = tree.nodes.new("CompositorNodeCombineColor")
-    dst = tree.nodes.new("NodeGroupOutput")
-    tree.links.new(src.outputs["Image"], sep.inputs["Image"])
-    for channel in ("Red", "Green", "Blue"):
-        tree.links.new(sep.outputs["Alpha"], comb.inputs[channel])
-    tree.links.new(comb.outputs["Image"], dst.inputs["Image"])
-    return tree
-
-
 @contextmanager
 def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_module: ModuleType | None = None) -> Generator[PreviewSampler]:
     """Opens a production preview sampler, releasing its runtime scenes on teardown."""
@@ -285,34 +280,6 @@ def _reset_scene() -> None:
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
     if bpy.context.scene is not None:
         bpy.context.scene.frame_set(1)
-
-
-def _drain_leaked_handlers(baseline: Mapping[str, tuple[object, ...]], /) -> tuple[str, ...]:
-    def _drain(name: str, entries: list[object]) -> str | None:
-        prior = baseline.get(name, ())
-        extra = tuple(entry for entry in entries if entry not in prior)
-        if not extra:
-            return None
-        entries[:] = [entry for entry in entries if entry in prior]
-        return f"handlers.{name}: +{len(extra)} leaked ({extra!r})"
-
-    return tuple(message for name, entries in _handler_lists().items() if (message := _drain(name, entries)) is not None)
-
-
-def _extension_package(config: pytest.Config) -> str:
-    explicit = config.getoption("--blender-extension", default=None)
-    archive_option = config.getoption("--blender-archive", default=None)
-    preferences = bpy.context.preferences
-    enabled = tuple(entry.module for entry in preferences.addons if entry.module.startswith("bl_ext.")) if preferences is not None else ()
-    match explicit, archive_option, enabled:
-        case str(package), _, _ if package:
-            return package
-        case _, str(archive_path), _ if archive_path:
-            return f"bl_ext.user_default.{settled(read_manifest(Path(archive_path))).id}"
-        case _, _, (only,):
-            return only
-        case _:
-            pytest.fail("No Blender extension specified; pass --blender-extension or --blender-archive", pytrace=False)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -405,7 +372,19 @@ def blender_artifacts(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
 @pytest.fixture(scope="session")
 def addon(request: pytest.FixtureRequest) -> ModuleType:
     """Returns the enabled `bl_ext.user_default.<id>` extension module loaded inside Blender."""
-    package = _extension_package(request.config)
+    explicit = request.config.getoption("--blender-extension", default=None)
+    archive_option = request.config.getoption("--blender-archive", default=None)
+    preferences = bpy.context.preferences
+    enabled = tuple(entry.module for entry in preferences.addons if entry.module.startswith("bl_ext.")) if preferences is not None else ()
+    match explicit, archive_option, enabled:
+        case str(selected), _, _ if selected:
+            package = selected
+        case _, str(archive_path), _ if archive_path:
+            package = f"bl_ext.user_default.{settled(read_manifest(Path(archive_path))).id}"
+        case _, _, (only,):
+            package = only
+        case _:
+            pytest.fail("No Blender extension specified; pass --blender-extension or --blender-archive", pytrace=False)
     module = sys.modules.get(package)
     if module is None:
         pytest.fail(f"Extension {package} is not loaded in sys.modules", pytrace=False)
@@ -435,11 +414,20 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
     baseline_handlers = {name: tuple(entries) for name, entries in _handler_lists().items()}
     baseline_runtime_scenes = frozenset(scene.session_uid for scene in bpy.data.scenes if scene.is_runtime_data)
     baseline_datablocks = datablock_counts()
+
+    def _drain_handler(name: str, entries: list[object]) -> str | None:
+        prior = baseline_handlers.get(name, ())
+        extra = tuple(entry for entry in entries if entry not in prior)
+        if not extra:
+            return None
+        entries[:] = [entry for entry in entries if entry in prior]
+        return f"handlers.{name}: +{len(extra)} leaked ({extra!r})"
+
     try:
         yield
     finally:
         record_pre_teardown_peak(request.node.nodeid)
-        handler_leaks = _drain_leaked_handlers(baseline_handlers)
+        handler_leaks = tuple(message for name, entries in _handler_lists().items() if (message := _drain_handler(name, entries)) is not None)
         runtime_scenes = tuple(scene.name for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes)
         benchmark_leaks = _datablock_leaks(baseline_datablocks, datablock_counts()) if request.config.getoption("--blender-mode") in {"bench", "viewport"} else ""
         _reset_scene()

@@ -1,4 +1,5 @@
 use core::f64::consts::PI;
+use core::iter;
 
 use approx::assert_abs_diff_eq;
 use color::{OpaqueColor, Srgb};
@@ -12,7 +13,7 @@ use rasm_drawing_views::{Body, Projection, View, edges, faces, strokes, window};
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Failure, box_solid, quad_surface};
+use crate::{Failure, Missing, box_solid, quad_surface};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -120,8 +121,8 @@ fn coincident_strokes_preserve_the_higher_painter_priority(#[case] winner: Class
     let blue = Color::Srgb(OpaqueColor::<Srgb>::new([0.0, 0.0, 1.0]));
     let styles = EnumMap::from_fn(|class: Class| (Pen { width, color: if class == winner { red.clone() } else { blue.clone() }, .. }, None));
     let drawn = strokes(edges, &styles, StrictlyPositiveFinite::new(1.0e-3)?)?;
-    let [Element::Stroke { path, pen, linetype: None }] = drawn.as_slice() else {
-        return Err(Failure::Missing("single coincident stroke"));
+    let [Element::Stroke { path, pen, linetype: None }] = &drawn else {
+        return Err(Failure::Missing(Missing::CoincidentStroke));
     };
     assert_eq!(pen, &styles[winner].0, "{winner:?} must replace coincident {loser:?}");
     assert_abs_diff_eq!(path.perimeter(1.0e-4), 3.0, epsilon = 1.0e-3);
@@ -161,7 +162,7 @@ fn hlr_and_faces_are_equivariant_under_3d_rigid_isometry(
     let proj = Projection::Parallel { volume: Orthographic3::new(-3.0, 3.0, -3.0, 3.0, 0.5, 20.0), receding: None };
 
     let rigid = Isometry3::from_parts(Translation3::from(shift), UnitQuaternion::from_scaled_axis(Vector3::from(axis)));
-    let moved_cube = rasm_mesh::transform(&base_cube, &nalgebra::Affine3::from_matrix_unchecked(rigid.to_homogeneous()), None)?.ok_or(Failure::Missing("moved cube"))?;
+    let moved_cube = rasm_mesh::transform(&base_cube, &nalgebra::Affine3::from_matrix_unchecked(rigid.to_homogeneous()), None)?.ok_or(Failure::Missing(Missing::TransformedSolid))?;
     let moved_eye = base_eye * rigid.inverse();
 
     let view = View::new(moved_eye, proj, vec![Body::Solid(moved_cube)], deflection, tolerance, None).map_err(Failure::from)?;
@@ -211,7 +212,7 @@ fn asymmetric_rectangle_projects_as_four_visible_boundary_spans(#[case] projecti
     assert_abs_diff_eq!(perimeter, bounds.perimeter(1.0e-4), epsilon = 1.0e-3);
     let corners = [Point::new(bounds.x0, bounds.y0), Point::new(bounds.x1, bounds.y0), Point::new(bounds.x1, bounds.y1), Point::new(bounds.x0, bounds.y1)];
     let following = corners.into_iter().cycle().skip(1);
-    for (start, end) in corners.into_iter().zip(following) {
+    for (start, end) in iter::zip(corners, following) {
         let span = Line::new(start, end);
         assert_abs_diff_eq!(covered_length(&got, Class { kind: EdgeKind::Boundary, visibility: Visibility::Visible }, span), span.length(), epsilon = 1.0e-3);
     }

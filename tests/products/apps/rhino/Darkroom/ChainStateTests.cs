@@ -216,14 +216,14 @@ public sealed class ChainStateTests {
             PassContext context = Context(None);
 
             WriteCurve(file, "0.125 0.25 0.5", first);
-            Assert.Equal<float>([0.125f, 0.25f, 0.5f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
+            Assert.Equal([0.125f, 0.25f, 0.5f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
             WriteCurve(file, "0.25 0.5 0.75", first.AddMinutes(1));
-            Assert.Equal<float>([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
+            Assert.Equal([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
             WriteCurve(file, "0.5 0.125 0.25", first.AddMinutes(1));
-            Assert.Equal<float>([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
+            Assert.Equal([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
 
             Assert.True(empty.Graph(input, context).Run().Context.Luts.IsEmpty);
-            Assert.Equal<float>([0.5f, 0.125f, 0.25f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
+            Assert.Equal([0.5f, 0.125f, 0.25f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context).Run(), file));
         } finally {
             folder.Delete(recursive: true);
         }

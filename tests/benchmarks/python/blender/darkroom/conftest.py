@@ -24,6 +24,7 @@ def darkroom(addon: ModuleType, identity: Identity) -> SimpleNamespace:
 
     def place(scene: bpy.types.Scene, effect: CompositorEffect, /, *, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         entry = settled(catalog.chain.placed(identity, scene, effect, render.Entry(record=settled(effect.seeded(scene)))))
+        assert isinstance(entry, bpy.types.SceneCompositorEffect)
         if values is not None:
             settled(render.entered(identity, entry, values))
         return entry

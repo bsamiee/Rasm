@@ -1,21 +1,22 @@
-import AppKit
-import Applications
-@unsafe @preconcurrency import ApplicationServices.HIServices
-import AsyncAlgorithms
-import CasePathsCore
-import Concurrency
+internal import AppKit
+internal import Applications
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import AsyncAlgorithms
+internal import CasePathsCore
+internal import Concurrency
 package import CoreGraphics
-import Desktop
-import Diagnostics
+internal import Desktop
+internal import Diagnostics
 package import Encoding
-import Files
-import Foundation
-import Host
-import KeyLayout
-import Processes
-import Synchronization
-import System
-import WindowServer
+internal import Files
+package import Errors
+internal import Foundation
+internal import Host
+internal import KeyLayout
+internal import Processes
+internal import Synchronization
+internal import System
+internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,11 +24,11 @@ extension ApplicationSession {
     // --- [TYPES]
 
     private struct ActionBatchOutcome: Sendable {
-        let outcomes: [Result<ActionStep.StepOutcome, AutomationError>]
+        let outcomes: [Result<ActionStep.StepOutcome, DomainError<AutomationReason>>]
         let state: InstanceState
         let diagnosis: PerformedAction.Diagnosis?
-        let released: [AutomationError]
-        let completionFailure: AutomationError?
+        let released: [DomainError<AutomationReason>]
+        let completionFailure: DomainError<AutomationReason>?
     }
 
     package struct PerformedAction: Encodable, Sendable {
@@ -44,280 +45,144 @@ extension ApplicationSession {
         let written: EncodedResult<[URL]>
         let pasteboard: EncodedResult<Pasteboard>?
         let frames: EncodedResult<[Recording.KeyFrame]>?
-        let released: [AutomationError]
+        let released: [DomainError<AutomationReason>]
+
+        private enum CodingKeys: CodingKey { case outcomes, state, diagnosis, written, pasteboard, frames, released }
+
+        package func encode(to encoder: any Encoder) throws {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(outcomes, forKey: .outcomes)
+            try fields.encode(state, forKey: .state)
+            try fields.encodeIfPresent(diagnosis, forKey: .diagnosis)
+            try fields.encode(written, forKey: .written)
+            try fields.encodeIfPresent(pasteboard, forKey: .pasteboard)
+            try fields.encodeIfPresent(frames, forKey: .frames)
+            try fields.encode(released.map { EncodedError(error: $0, search: .nest) }, forKey: .released)
+        }
     }
 
     // --- [ACTING]
-
     @concurrent
     private nonisolated func act(
         _ steps: [ActionStep],
+        policy: ActionPolicy,
         stepping: @escaping @Sendable (_ index: Int) -> Void = { _ in },
         clock: some Clock<Duration> & Sendable = ContinuousClock(),
-    ) async throws(AutomationError) -> ActionBatchOutcome {
+    ) async throws(DomainError<AutomationReason>) -> ActionBatchOutcome {
         await setActive()
-        return try await step {
-            [self] () async throws(AutomationError) -> ActionBatchOutcome in
-            let process: ProcessInstance = instance.process
-            let started: Date = .now
-            let began: (usage: Result<ResourceUsage, Errno>, load: Result<SystemLoad, HostError>) = (
-                Result { () throws(Errno) in try ResourceUsage(of: process) },
-                Result { () throws(HostError) in try SystemLoad() },
-            )
-            guard let source = CGEventSource(stateID: .privateState) else { throw AutomationError(subject: "private event source", reason: .refused) }
+        return try await step { [self] () async throws(DomainError<AutomationReason>) -> ActionBatchOutcome in
+            let process = instance.process
+            let diagnostic = DiagnosticSample(process: process)
+            guard let source = CGEventSource(stateID: .privateState) else { throw DomainError<AutomationReason>(subject: "private event source", reason: .refused) }
             let activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Acting on process \(process.pid)")
             defer { ProcessInfo.processInfo.endActivity(activity) }
-            let keyboardType: CGEventSourceKeyboardType = source.keyboardType
-            let typing: Bool = steps.contains { step in
-                switch step.action {
-                    case .set, .input(.key, _, _, _, _, _, _, _): true
-                    case .arrange, .press, .select, .replace, .input: false
-                }
-            }
-            let (frames, doubleClick, delay, interval, layoutResult):
-                (
-                    [CGDirectDisplayID: Duration],
-                    Duration,
-                    Duration,
-                    Duration,
-                    Result<@Sendable (Character, Set<Modifier>) -> [Stroke]?, AutomationError>,
-                ) = await MainActor.run {
-                    let displayFrames: [CGDirectDisplayID: Duration] = Dictionary(
-                        NSScreen.screens.compactMap { (screen: NSScreen) -> (CGDirectDisplayID, Duration)? in
-                            guard let display = screen.cgDirectDisplayID, screen.minimumRefreshInterval > 0 else { return nil }
-                            return (display, Duration.seconds(screen.minimumRefreshInterval))
-                        }
-                    ) { first, _ in first }
-                    let resolvedLayout: Result<@Sendable (Character, Set<Modifier>) -> [Stroke]?, AutomationError> =
-                        if typing {
-                            Result { () throws(KeyLayoutError) in try KeyboardLayout.current(keyboardType: keyboardType).strokes(typing:holding:) }
-                                .mapError(AutomationError.init)
-                        } else {
-                            .success { _, _ in nil }
-                        }
-                    return (displayFrames, .seconds(NSEvent.doubleClickInterval), .seconds(NSEvent.keyRepeatDelay), .seconds(NSEvent.keyRepeatInterval), resolvedLayout)
-                }
-            let layout: @Sendable (Character, Set<Modifier>) -> [Stroke]? = try layoutResult.get()
-            let environment: ActionStep.InputEnvironment = (
-                layout: layout,
-                frame: { (at: SIMD2<Double>?) throws(AutomationError) -> Duration in
-                    let point: CGPoint =
-                        if let at {
-                            CGPoint(x: at.x, y: at.y)
-                        } else if let cursor = CursorController(connection: self.connection).cursorLocation() {
-                            cursor
-                        } else {
-                            throw AutomationError(subject: "pointer location", reason: .absent)
-                        }
-                    var count: UInt32 = 0
-                    let counted: CGError = unsafe CGGetDisplaysWithPoint(point, 0, nil, &count)
-                    var displays: [CGDirectDisplayID] = Array(repeating: kCGNullDirectDisplay, count: Int(count))
-                    let listed: CGError = unsafe counted == .success ? CGGetDisplaysWithPoint(point, count, &displays, nil) : counted
-                    let refresh: Duration? = displays.compactMap { display in frames[display] }.max()
-                    let subject = "input at \(SIMD2<Double>(point.x, point.y).coordinates)"
-                    return switch (listed, count, refresh) {
-                        case (.success, 0, _): throw AutomationError(subject: subject, reason: .outsideDisplays)
-                        case (.success, _, .some(let refresh)): refresh
-                        case (.success, _, .none): throw AutomationError(subject: "frame interval of \(subject)", reason: .absent)
-                        case (let refused, _, _): throw AutomationError(refused, subject: subject)
-                    }
-                },
-                doubleClick: doubleClick,
-                keyRepeat: delay <= .zero || interval <= .zero ? nil : (delay: delay, interval: interval),
+            let environment = try await ActionStep.InputEnvironment(for: steps, keyboardType: source.keyboardType, connection: connection, policy: policy)
+            let clipboard = await intern([Pasteboard.locator(of: .general)])[0]
+            let runner = ActionBatch(
+                session: self,
+                environment: environment,
+                clipboard: clipboard,
+                stepping: stepping,
+                clock: clock,
+                catalog: WindowCatalog(connection: connection),
             )
-            let clipboard: Int = await intern([Pasteboard.locator(of: .general)])[0]
-            let held = ActionStep.HeldContacts()
-            let catalog = WindowCatalog(connection: connection)
-            let popUps = { () throws(AutomationError) -> [CGWindowID] in
-                let rows: [InstanceState.Window] = try InstanceState.Window.all(.optionOnScreenOnly, catalog: catalog, of: process.pid)
-                return rows.filter { row in row.layer >= CGWindowLevelForKey(.popUpMenuWindow) }.map(\.number)
-            }
-            let executeStep = {
-                (
-                    step: ActionStep,
-                    currentGenerator: SystemRandomNumberGenerator
-                ) async -> Result<ActionStep.StepRun, AutomationError> in
-                let exits: AsyncStream<Message> = await self.messages(replaying: false)
-                return await Result { () async throws(AutomationError) in
-                    try await Task.race(
-                        { () async throws(AutomationError) in
-                            try await step.run(on: self, clipboard: clipboard, environment: environment, held: held, generator: currentGenerator, clock: clock)
-                        },
-                        until: { () async -> Result<ActionStep.StepRun, AutomationError>? in
-                            let exited = await exits.first { message in message[case: \.event]?.change.is(\.exited) == true }
-                            guard exited != nil else { return nil }
-                            return .failure(AutomationError(subject: self.instance.displayName, reason: .system(.noSuchProcess)))
-                        },
-                    )
-                }
-            }
-            func runBatch(
-                index: Int,
-                remaining: ArraySlice<ActionStep>,
-                previous: AsyncStream<Message>?,
-                shown: [CGWindowID],
-                opened: [[CGWindowID]],
-                outcomes: [Result<ActionStep.StepOutcome, AutomationError>],
-                generator: SystemRandomNumberGenerator,
-            ) async -> (outcomes: [Result<ActionStep.StepOutcome, AutomationError>], opened: [[CGWindowID]], stopped: AutomationError?, generator: SystemRandomNumberGenerator) {
-                guard let step = remaining.first else { return (outcomes, opened, nil, generator) }
-                stepping(index)
-                let events = await messages()
-                let initialRun = await executeStep(step, generator)
-                let notOpen: Bool = if case .failure(let failure) = initialRun, failure.reason.is(\.notOpen) { true } else { false }
-                let reopened: Result<Bool, AutomationError>? =
-                    if let previous, notOpen {
-                        await Result { () async throws(AutomationError) -> Bool in
-                            let opened: Void? = try await next({ change in change[case: \.opened] == nil ? nil : () }, in: previous, clock: clock)
-                            return opened != nil
-                        }
-                    } else {
-                        nil
-                    }
-                if case .failure(let failure) = reopened {
-                    return (outcomes, opened, failure, generator)
-                }
-                let finalRun = if case .success(true) = reopened { await executeStep(step, generator) } else { initialRun }
-                let (nextGenerator, outcome): (SystemRandomNumberGenerator, Result<ActionStep.StepOutcome, AutomationError>) =
-                    switch finalRun {
-                        case .success(let completed): (completed.generator, .success(completed.outcome))
-                        case .failure(let failure): (generator, .failure(failure))
-                    }
-                let reason: AutomationError.Reason? = if case .arrange = step.action { nil } else { outcome[case: \.failure]?.reason }
-                let ended: ActionStep.StepOutcome.Proof? =
-                    switch (reason == .unansweredMayHaveRun, reason == .system(.noSuchProcess) || reason == .cancelled && process.hasExited) {
-                        case (true, _): .unanswered
-                        case (_, true): .exit
-                        case (false, false): nil
-                    }
-                let recorded: Result<ActionStep.StepOutcome, AutomationError> =
-                    ended.map { proof in .success(ActionStep.StepOutcome(proof: proof)) } ?? outcome
-                let nextOutcomes = outcomes + [recorded]
-                guard case .success(let delivery) = recorded, delivery.proof != .exit else {
-                    return (nextOutcomes, opened, nil, nextGenerator)
-                }
-                switch Result(catching: { () throws(AutomationError) in try popUps() }) {
-                    case .success(let after):
-                        let added: [CGWindowID] = after.filter { number in !shown.contains(number) }
-                        return await runBatch(
-                            index: index + 1,
-                            remaining: remaining.dropFirst(),
-                            previous: events,
-                            shown: after,
-                            opened: opened + [added],
-                            outcomes: nextOutcomes,
-                            generator: nextGenerator,
-                        )
-                    case .failure(let error):
-                        return (nextOutcomes, opened, error, nextGenerator)
-                }
-            }
-            let initialPopUps = try popUps()
-            let batch = await runBatch(index: 0, remaining: steps[...], previous: nil, shown: initialPopUps, opened: [], outcomes: [], generator: SystemRandomNumberGenerator())
-            let released: [AutomationError] = await withTaskCancellationShield { () async -> [AutomationError] in
-                let contacts: [Input.Contact: ActionStep.HeldContact] = held.state.withLock { contacts in exchange(&contacts, with: [:]) }
-                let sessionConnection = connection
-                return await Array(
-                    contacts.async.compactMap { contact, heldContact async -> AutomationError? in
-                        var releaseGenerator = SystemRandomNumberGenerator()
-                        let release = Input(contact: contact, path: heldContact.path, hold: .zero, modifiers: [], schedule: ActionStep.once, edges: [.up])
-                        let posted: Result<AutomationError?, AutomationError> = await Result { () async throws(AutomationError) -> AutomationError? in
-                            try await heldContact.route.post(
-                                release.timeline(
-                                    doubleClick: environment.doubleClick,
-                                    keyRepeat: environment.keyRepeat,
-                                    frame: environment.frame,
-                                    layout: environment.layout,
-                                    clickState: heldContact.clickState,
-                                    using: &releaseGenerator,
-                                ),
-                                for: process.pid,
-                                connection: sessionConnection,
-                                timeout: messagingTimeout,
-                                cursorRestore: true,
-                                matching: { _ async throws(AutomationError) in () },
-                            ).restored
-                        }
-                        return posted[case: \.success] ?? posted[case: \.failure]
-                    }
-                )
-            }
-            let open: Result<Set<CGWindowID>, AutomationError> = if let stopped = batch.stopped { .failure(stopped) } else { Result { () throws(AutomationError) in try Set(popUps()) } }
-            let annotatedOutcomes: [Result<ActionStep.StepOutcome, AutomationError>] =
-                switch open {
-                    case .success(let windows):
-                        batch.outcomes.enumerated().map { index, result in
-                            guard index < batch.opened.count, !batch.opened[index].isEmpty else { return result }
-                            return result.map { outcome in
-                                outcome.with { updated in
-                                    updated.popUps = batch.opened[index].map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !windows.contains(number)) }
-                                }
-                            }
-                        }
-                    case .failure:
-                        batch.outcomes
-                }
-            let last: InstanceState = await update()
-            let stalled: Bool = last[case: \.running].map { activity in activity.status != .responding } == true
-            let missed: Bool = annotatedOutcomes.contains { outcome in outcome[case: \.success].map { delivery in delivery.proof == .unanswered } ?? true }
-            let diagnosis: PerformedAction.Diagnosis? =
-                if stalled || missed {
-                    PerformedAction.Diagnosis(
-                        usage: EncodedResult(began.usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
-                        powerAssertions: EncodedResult(Result { () throws(HostError) in try SystemSleep.assertions(of: process) }),
-                        load: EncodedResult(began.load.flatMap { start in Result { () throws(HostError) in try SystemLoad.Interval(since: start) } }),
-                        faults: EncodedResult(await faults(since: started)),
-                    )
-                } else {
-                    nil
-                }
-            return ActionBatchOutcome(outcomes: annotatedOutcomes, state: last, diagnosis: diagnosis, released: released, completionFailure: open[case: \.failure])
+            let batch = try await runner.run(steps)
+            let released = await runner.release()
+            let open: Result<Set<CGWindowID>, DomainError<AutomationReason>> =
+                if let stopped = batch.stopped { .failure(stopped) } else { Result { () throws(DomainError<AutomationReason>) in try Set(runner.popUps()) } }
+            let outcomes = batch.annotated(with: open)
+            let last = await update()
+            let diagnosis = await diagnostic.diagnosis(for: last, outcomes: outcomes, on: self)
+            return ActionBatchOutcome(outcomes: outcomes, state: last, diagnosis: diagnosis, released: released, completionFailure: open[case: \.failure])
+        }
+    }
+
+    // --- [DIAGNOSIS]
+
+    private struct DiagnosticSample: Sendable {
+        let process: ProcessInstance
+        let started: Date
+        let usage: Result<ResourceUsage, Errno>
+        let load: Result<SystemLoad, DomainError<HostReason>>
+
+        init(process: ProcessInstance) {
+            self.process = process
+            started = .now
+            usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
+            load = Result { () throws(DomainError<HostReason>) in try SystemLoad() }
+        }
+
+        func diagnosis(
+            for state: InstanceState,
+            outcomes: [Result<ActionStep.StepOutcome, DomainError<AutomationReason>>],
+            on session: ApplicationSession,
+        ) async -> PerformedAction.Diagnosis? {
+            let stalled = state[case: \.running].map { activity in activity.status != .responding } == true
+            let missed = outcomes.contains { outcome in outcome[case: \.success].map { delivery in delivery.proof == .unanswered } ?? true }
+            guard stalled || missed else { return nil }
+            return PerformedAction.Diagnosis(
+                usage: EncodedResult(usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
+                powerAssertions: EncodedResult(Result { () throws(DomainError<HostReason>) in try SystemSleep.assertions(of: process) }),
+                load: EncodedResult(load.flatMap { start in Result { () throws(DomainError<HostReason>) in try SystemLoad.Interval(since: start) } }),
+                faults: EncodedResult(await session.faults(since: started)),
+            )
         }
     }
 
     // --- [PERFORMING]
 
-    package nonisolated func arrangeWindow(at ref: Int, _ arrangement: WindowArrangement, motion: ActionStep.WindowMotion = .immediate) async throws(AutomationError) -> CGRect {
+    package nonisolated func arrangeWindow(
+        at ref: Int,
+        _ arrangement: WindowArrangement,
+        motion: ActionStep.WindowMotion = .immediate,
+        policy: ActionPolicy = ActionPolicy(),
+    ) async throws(DomainError<AutomationReason>) -> CGRect {
         try LoginSession.require("arranging a window")
         let step = ActionStep(arranging: arrangement, at: ref, motion: motion)
-        let batch = try await act([step])
-        guard let frame = try batch.outcomes.first?.get().frame else { throw batch.completionFailure ?? AutomationError(subject: step.description, reason: .absent) }
+        let batch = try await act([step], policy: policy)
+        guard let frame = try batch.outcomes.first?.get().frame else { throw batch.completionFailure ?? DomainError<AutomationReason>(subject: step.description, reason: .absent) }
         return frame
     }
 
     package nonisolated func perform(
         steps: [ActionStep],
         record: Recording.Options?,
-    ) async throws(AutomationError) -> PerformedAction {
+        policy: ActionPolicy = ActionPolicy(),
+    ) async throws(DomainError<AutomationReason>) -> PerformedAction {
         try LoginSession.require("acting")
         let pid = instance.process.pid
         let changeCount: Int = NSPasteboard.general.changeCount
         let selectionBefore: String? =
-            switch Result(catching: { () throws(AutomationError) in
+            switch Result(catching: { () throws(DomainError<AutomationReason>) in
                 try AXUIElement.application(for: pid).elements(.focusedUIElement).first?.value(.selectedText)?.text
             }) {
                 case .success(let text): text
                 case .failure(let error) where error.reason.is(\.notOpen) || error.reason.is(\.unanswered) || error.reason == .accessibility(AccessibilityStatus(.notImplemented)): nil
                 case .failure(let error): throw error
             }
-        let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
-            try await ForegroundGrant.shared.holding(
+        let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(DomainError<AutomationReason>) in
+            try await foregroundGrant.holding(
                 excluding: { application in application.processIdentifier == pid },
                 { () async in
                     guard let record else {
-                        return (await Result { () async throws(AutomationError) in try await act(steps) }, Result<[Recording.KeyFrame], AutomationError>?.none, AutomationError?.none)
+                        return (
+                            await Result { () async throws(DomainError<AutomationReason>) in try await act(steps, policy: policy) }, Result<[Recording.KeyFrame], DomainError<AutomationReason>>?.none,
+                            DomainError<AutomationReason>?.none,
+                        )
                     }
                     return await self.record(record.source, keyFrames: record.keyFrameLimit, longestSide: record.longestSide, runBodyOnStreamFailure: true) {
-                        (began: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in try await self.act(steps, stepping: began)
-                    } as (Result<_, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?)
+                        (began: @escaping @Sendable (Int) -> Void) async throws(DomainError<AutomationReason>) in try await self.act(steps, policy: policy, stepping: began)
+                    } as (Result<_, DomainError<AutomationReason>>, Result<[Recording.KeyFrame], DomainError<AutomationReason>>?, DomainError<AutomationReason>?)
                 },
             )
         }
         let (outcome, frames, unrestored) = hold.value.get()
         let acted = try outcome.get()
         if let completionFailure = acted.completionFailure { throw completionFailure }
-        let copied: Result<Pasteboard, AutomationError>? =
-            switch await Result(catching: { () async throws(AutomationError) -> Pasteboard? in try await Pasteboard(.general, since: changeCount, writer: pid, selectionBefore: selectionBefore) }) {
+        let copied: Result<Pasteboard, DomainError<AutomationReason>>? =
+            switch await Result(catching: { () async throws(DomainError<AutomationReason>) -> Pasteboard? in
+                try await Pasteboard(.general, since: changeCount, writer: pid, selectionBefore: selectionBefore)
+            }) {
                 case .success(let read): read.map { read in .success(read) }
                 case .failure(let failure): .failure(failure)
             }

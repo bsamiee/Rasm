@@ -60,10 +60,13 @@ fn ifc_guid_refuses_non_uuid_lengths(#[case] input: &str) {
 #[property_test]
 fn ifc_guid_is_bijection_over_arbitrary_uuids(#[strategy = any::<[u8; 16]>()] bytes: [u8; 16]) {
     let uuid = Uuid::from_bytes(bytes);
-    let encoded = IfcGuid::from(uuid).to_string();
+    let guid = IfcGuid::from(uuid);
     let number = u128::from_be_bytes(bytes);
     let expected = (0..22).rev().map(|position| char::from(IFC_ALPHABET.as_bytes()[usize::from((number >> (6 * position)).to_le_bytes()[0] & 63)])).collect::<String>();
-    prop_assert_eq!(&encoded, &expected, "buildingSMART radix-64 encoding for {}", uuid);
+    let encoded = guid.to_string();
+    prop_assert_eq!(encoded.len(), IfcGuid::LENGTH, "buildingSMART radix-64 length for {}", uuid);
+    prop_assert_eq!(encoded.parse::<IfcGuid>().ok(), Some(guid), "Display -> FromStr round-trip for {}", uuid);
+    prop_assert_eq!(expected.parse::<IfcGuid>().ok(), Some(guid), "buildingSMART radix-64 encoding for {}", uuid);
     prop_assert_eq!(expected.parse::<IfcGuid>().map(Uuid::from).ok(), Some(uuid), "bijection for `{}`", expected);
 }
 

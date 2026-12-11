@@ -1,4 +1,5 @@
 internal import Accessibility
+public import AppKit
 public import CasePaths
 internal import Concurrency
 public import Foundation
@@ -253,7 +254,7 @@ public final class OverlayController {
     // --- [STATE]
 
     public let clock: OverlayClock
-    public var windowSpaceBinder: WindowSpaceBinder
+    public var windowSpaceBinder: @MainActor @Sendable (NSWindow) -> Void
     public var panelHost: OverlayPanelHost
 
     @ObservationIgnored private var reducerState: OverlayReducerState
@@ -272,7 +273,7 @@ public final class OverlayController {
         defaultQueue: OverlayQueue? = nil,
         refillDelay: Duration = .zero,
         clock: OverlayClock = .continuous,
-        windowSpaceBinder: @escaping WindowSpaceBinder = { _ in },
+        windowSpaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
         panelHost: OverlayPanelHost = .live,
     ) {
         self.clock = clock

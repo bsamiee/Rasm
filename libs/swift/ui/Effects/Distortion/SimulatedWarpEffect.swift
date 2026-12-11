@@ -1,121 +1,71 @@
 public import CoreGraphics
 internal import Motion
+internal import ShaderLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct InteractiveLiquifySmudge: DistortionSurfaceEffect {
+public enum SimulatedWarpEffect: InlineSurfaceEffect {
     public enum BrushMode: UInt32, Hashable, CaseIterable, Sendable {
         case push = 0
         case pinch = 1
         case twirl = 2
     }
 
-    public let center: UnitPoint
-    public let radius: CGFloat
-    public let strength: CGFloat
-    public let mode: BrushMode
+    case liquify(center: UnitPoint = .center, radius: CGFloat = 64, strength: CGFloat = 0.85, mode: BrushMode = .push)
+    case waveEquation(frequency: CGFloat = 4, speed: CGFloat = 5, amplitude: CGFloat = 8, damping: CGFloat = 1.8)
+    case meshDeform(offset: CGSize = .zero, bulge: CGFloat = 0.15, twist: Angle = .degrees(12))
 
-    public init(
-        center: UnitPoint = .center,
-        radius: CGFloat = 64,
-        strength: CGFloat = 0.85,
-        mode: BrushMode = .push,
-    ) {
-        self.center = center
-        self.radius = max(1, radius)
-        self.strength = strength
-        self.mode = mode
+    public var requiresClock: Bool {
+        switch self {
+            case .waveEquation(_, let speed, _, _): speed != 0
+            case .liquify, .meshDeform: false
+        }
     }
 
-    public func distortionShader(in size: CGSize, context: EffectContext, budget: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) {
-        let activeCenter = context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: center.x, y: center.y)
-        let vel = context.interaction.velocity
-        let scaledVel = SIMD2(Float(vel.dx) * 0.03, Float(vel.dy) * 0.03)
-        let effStrength = Float(strength) * Float(budget.sampleScale)
-        let uniforms = EffectUniforms(
-            params0: SIMD4(Float(activeCenter.x), Float(activeCenter.y), scaledVel.x, scaledVel.y),
-            params1: SIMD4(Float(radius), effStrength, 0, 0),
-            mode: mode.rawValue,
-        )
-        let pad = min(max(abs(CGFloat(effStrength)) * 24, radius), max(size.width, size.height) * 0.5)
-        return (ShaderCatalog.interactiveLiquify.shader(uniforms), CGSize(width: pad, height: pad))
-    }
-}
-
-public struct WaveEquationSim: DistortionSurfaceEffect {
-    public let frequency: CGFloat
-    public let speed: CGFloat
-    public let amplitude: CGFloat
-    public let damping: CGFloat
-
-    public init(
-        frequency: CGFloat = 4,
-        speed: CGFloat = 5,
-        amplitude: CGFloat = 8,
-        damping: CGFloat = 1.8,
-    ) {
-        self.frequency = max(1, frequency)
-        self.speed = speed
-        self.amplitude = amplitude
-        self.damping = max(0, damping)
-    }
-
-    public var requiresClock: Bool { speed != 0 }
-
-    public func distortionShader(in _: CGSize, context: EffectContext, budget: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) {
-        let effAmp = Float(amplitude) * Float(budget.sampleScale)
-        let uniforms = EffectUniforms(
-            params0: SIMD4(Float(frequency), Float(speed), effAmp, Float(damping)),
-            time: Float(context.time),
-        )
-        let pad = abs(CGFloat(effAmp))
-        return (ShaderCatalog.waveEquationWarp.shader(uniforms), CGSize(width: pad, height: pad))
-    }
-}
-
-public struct MeshDeformAndSkinning: DistortionSurfaceEffect {
-    public let offset: CGSize
-    public let bulge: CGFloat
-    public let twist: Angle
-
-    public init(offset: CGSize = .zero, bulge: CGFloat = 0.15, twist: Angle = .degrees(12)) {
-        self.offset = offset
-        self.bulge = bulge
-        self.twist = twist
-    }
-
-    public func distortionShader(in size: CGSize, context _: EffectContext, budget: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) {
+    internal func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let scale = Float(budget.sampleScale)
-        let uniforms = EffectUniforms(
-            params0: SIMD4(Float(offset.width), Float(offset.height), Float(bulge) * scale, Float(twist.radians) * scale)
-        )
-        let padX = abs(offset.width) * size.width + size.width * 0.25
-        let padY = abs(offset.height) * size.height + size.height * 0.25
-        return (ShaderCatalog.meshDeformWarp.shader(uniforms), CGSize(width: padX, height: padY))
+        return switch self {
+            case .liquify(let center, let radius, let strength, let mode):
+                {
+                    let activeCenter = context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: center.x, y: center.y)
+                    let vel = context.interaction.velocity
+                    let scaledVel = SIMD2(Float(vel.dx) * 0.03, Float(vel.dy) * 0.03)
+                    let clampedRadius = max(1, radius)
+                    let effStrength = Float(strength) * scale
+                    let uniforms = rasm_effect_uniforms.make(
+                        params0: SIMD4(Float(activeCenter.x), Float(activeCenter.y), scaledVel.x, scaledVel.y),
+                        params1: SIMD4(Float(clampedRadius), effStrength, 0, 0),
+                        mode: mode.rawValue,
+                    )
+                    let pad = min(max(abs(CGFloat(effStrength)) * 24, clampedRadius), max(size.width, size.height) * 0.5)
+                    return .distortion(EffectShaderID.interactiveLiquify.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
+                }()
+            case .waveEquation(let frequency, let speed, let amplitude, let damping):
+                {
+                    let effAmp = Float(amplitude) * scale
+                    let uniforms = rasm_effect_uniforms.make(
+                        params0: SIMD4(Float(max(1, frequency)), Float(speed), effAmp, Float(max(0, damping))),
+                        time: Float(context.time),
+                    )
+                    let pad = abs(CGFloat(effAmp))
+                    return .distortion(EffectShaderID.waveEquationWarp.shader(uniforms), maxSampleOffset: CGSize(width: pad, height: pad))
+                }()
+            case .meshDeform(let offset, let bulge, let twist):
+                {
+                    let uniforms = rasm_effect_uniforms.make(
+                        params0: SIMD4(Float(offset.width), Float(offset.height), Float(bulge) * scale, Float(twist.radians) * scale)
+                    )
+                    let padX = abs(offset.width) * size.width + size.width * 0.25
+                    let padY = abs(offset.height) * size.height + size.height * 0.25
+                    return .distortion(EffectShaderID.meshDeformWarp.shader(uniforms), maxSampleOffset: CGSize(width: padX, height: padY))
+                }()
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == InteractiveLiquifySmudge {
-    public static func liquify(
-        mode: InteractiveLiquifySmudge.BrushMode = .push,
-        radius: CGFloat = 64,
-        strength: CGFloat = 0.85,
-    ) -> InteractiveLiquifySmudge {
-        InteractiveLiquifySmudge(radius: radius, strength: strength, mode: mode)
-    }
-}
-
-extension SurfaceEffect where Self == WaveEquationSim {
-    public static func waveSim(frequency: CGFloat = 4, speed: CGFloat = 5, amplitude: CGFloat = 8) -> WaveEquationSim {
-        WaveEquationSim(frequency: frequency, speed: speed, amplitude: amplitude)
-    }
-}
-
-extension SurfaceEffect where Self == MeshDeformAndSkinning {
-    public static func meshDeform(bulge: CGFloat = 0.15, twist: Angle = .degrees(12)) -> MeshDeformAndSkinning {
-        MeshDeformAndSkinning(bulge: bulge, twist: twist)
-    }
+extension SurfaceEffect where Self == SimulatedWarpEffect {
+    public static func simulatedWarp(_ effect: SimulatedWarpEffect) -> SimulatedWarpEffect { effect }
 }

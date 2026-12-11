@@ -7,10 +7,10 @@ use enum_map::enum_map;
 use kurbo::{Point, Shape as _};
 use nonempty_collections::nev;
 use rasm_drafting::{Annotation, Cell, Column, Content, DraftingError, Geometry, Label, Rule, Table, draw};
-use rasm_drawing::{Element, Placement, Width};
+use rasm_drawing::{Placement, Width};
 use rstest::rstest;
 
-use crate::{Failure, black_pen, default_style, test_typesetter};
+use crate::{Failure, Missing, black_pen, default_style, glyph_run, stroke_path, test_typesetter};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ fn table_handles_colspan_rowspan_and_pagination_repeating_headers() -> Result<()
     let mut typesetter = test_typesetter()?;
     let style = default_style()?;
     let pen = black_pen(0.2)?;
-    let two = NonZero::new(2).ok_or(Failure::Missing("nonzero"))?;
+    let two = const { NonZero::new(2).unwrap() };
     let table = Table {
         at: Point::ORIGIN,
         columns: nev![Column { .. }, Column { width: Some(Width::try_new(18.0)?), .. }, Column { .. }],
@@ -42,14 +42,7 @@ fn table_handles_colspan_rowspan_and_pagination_repeating_headers() -> Result<()
         height: Some(Width::try_new(16.0)?),
     };
     let drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Table(Box::new(table))])?;
-    let headers = drawn.graphics[0]
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Glyphs { run, .. } if run.text.as_ref() == "HDR" => Some(run.placement.as_coeffs()[4]),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let headers = drawn.graphics[0].elements.iter().filter_map(glyph_run).filter(|run| run.text.as_ref() == "HDR").map(|run| run.placement.as_coeffs()[4]).collect::<Vec<_>>();
     assert_eq!(headers.len(), 3, "one repeated header in each of three pages");
     assert!(headers.windows(2).all(|positions| positions[1] > positions[0]), "page headers placed in separate horizontal segments: {headers:?}");
     let mut boxes = drawn.mask.contours().iter().map(|contour| contour.path.bounding_box()).collect::<Vec<_>>();
@@ -59,24 +52,9 @@ fn table_handles_colspan_rowspan_and_pagination_repeating_headers() -> Result<()
         assert_abs_diff_eq!(pair[0].width(), pair[1].width(), epsilon = 1.0e-3);
         assert_abs_diff_eq!(pair[1].x0 - pair[0].x1, style.gap.into_inner(), epsilon = 1.0e-3);
     }
-    let texts: Vec<String> = drawn.graphics[0]
-        .elements
-        .iter()
-        .filter_map(|el| match el {
-            Element::Glyphs { run, .. } => Some(run.text.to_string()),
-            _ => None,
-        })
-        .collect();
+    let texts: Vec<String> = drawn.graphics[0].elements.iter().filter_map(glyph_run).map(|run| run.text.to_string()).collect();
     assert_eq!(texts, ["HDR", "VAL", "R1", "A1", "10", "HDR", "VAL", "SPAN", "A2", "20", "A3", "30", "HDR", "VAL", "R4", "A4", "40"]);
-    let svg_paths = drawn.graphics[0]
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Stroke { path, .. } => Some(path.to_svg()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let svg_paths = drawn.graphics[0].elements.iter().filter_map(stroke_path).map(|path| path.to_svg()).collect::<Vec<_>>().join("\n");
     insta::with_settings!({ prepend_module_to_snapshot => false }, {
         insta::assert_snapshot!("paginated-table-grid", svg_paths);
     });
@@ -92,20 +70,13 @@ fn table_header_and_header_rowspan_clamp_to_existing_partition(#[case] header: u
     let table = Table {
         at: Point::ORIGIN,
         columns: nev![Column { width: Some(Width::try_new(30.0)?), .. }],
-        rows: nev![vec![Cell { rows: NonZero::new(rowspan).ok_or(Failure::Missing("positive rowspan"))?, ..cell("HDR") }], vec![cell("BODY")]],
+        rows: nev![vec![Cell { rows: NonZero::new(rowspan).ok_or(Failure::Missing(Missing::NonZero))?, ..cell("HDR") }], vec![cell("BODY")]],
         header,
         rules: enum_map! { _ => None },
         height: None,
     };
     let drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Table(Box::new(table))])?;
-    let texts = drawn.graphics[0]
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Glyphs { run, .. } => Some(run.text.as_ref()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let texts = drawn.graphics[0].elements.iter().filter_map(glyph_run).map(|run| run.text.as_ref()).collect::<Vec<_>>();
     assert_eq!(texts, ["HDR", "BODY"]);
     Ok(())
 }
@@ -114,7 +85,7 @@ fn table_header_and_header_rowspan_clamp_to_existing_partition(#[case] header: u
 fn table_refuses_overlapping_or_overflowing_cells_and_too_narrow_fixed_column() -> Result<(), Failure> {
     let mut typesetter = test_typesetter()?;
     let style = default_style()?;
-    let two = NonZero::new(2).ok_or(Failure::Missing("nonzero"))?;
+    let two = const { NonZero::new(2).unwrap() };
 
     let overflow = Table {
         at: Point::ORIGIN,
@@ -125,7 +96,7 @@ fn table_refuses_overlapping_or_overflowing_cells_and_too_narrow_fixed_column() 
         height: None,
     };
     let Err(overlap_errs) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Table(Box::new(overflow))]) else {
-        return Err(Failure::Missing("Overlap error"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_matches!(
         overlap_errs.first(),
@@ -135,7 +106,7 @@ fn table_refuses_overlapping_or_overflowing_cells_and_too_narrow_fixed_column() 
 
     let too_narrow = Table { at: Point::ORIGIN, columns: nev![Column { width: Some(Width::try_new(0.5)?), .. }], rows: nev![vec![cell("X")]], header: 0, rules: enum_map! { _ => None }, height: None };
     let Err(gap_errs) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Table(Box::new(too_narrow))]) else {
-        return Err(Failure::Missing("Gap error"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_matches!(
         gap_errs.first(),

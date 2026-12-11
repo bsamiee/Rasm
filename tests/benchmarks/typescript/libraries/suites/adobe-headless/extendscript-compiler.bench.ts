@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
@@ -22,7 +23,11 @@ const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 describe('@rasm/extendscript compiler pipeline', () => {
     it('lowers press preflight scripts of increasing size to strict ES3 and injects the actual host and compatibility bundles', async ({ bench }) => {
-        const [host, shim, sham] = await Promise.all([bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host.es5', 'host'), bundleScript.call({ id: import.meta.filename }, 'es5-shim/es5-shim.js'), bundleScript.call({ id: import.meta.filename }, 'es5-shim/es5-sham.js')]);
+        const [host, shim, sham] = await Promise.all([
+            bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host.es5', 'host'),
+            bundleScript.call({ id: import.meta.filename }, fileURLToPath(import.meta.resolve('es5-shim/es5-shim.js'))),
+            bundleScript.call({ id: import.meta.filename }, fileURLToPath(import.meta.resolve('es5-shim/es5-sham.js'))),
+        ]);
         const fragments = { host, shim, sham };
         const workloads = [5, 100, 500].map((kilobytes) => {
             const rng = Prng.lcg(2026);

@@ -11,7 +11,6 @@
         "@rasm/vector": "workspace:*",
         "@types/node": "catalog:",
         "@types/opentype.js": "catalog:",
-        "colorjs.io": "catalog:",
         "effect": "catalog:",
         "fast-png": "catalog:",
         "opentype.js": "catalog:",

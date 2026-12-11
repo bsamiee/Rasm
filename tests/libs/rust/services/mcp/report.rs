@@ -5,13 +5,13 @@ use rmcp::handler::server::tool::IntoCallToolResult as _;
 use rmcp::model::{CallToolResponse, JsonObject, object};
 use serde_json::json;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn rendered(report: Report) -> Result<String, Failure> {
     let CallToolResponse::Complete(result) = report.into_call_tool_result()? else {
-        return Err(Failure::Missing("complete call tool response"));
+        return Err(Failure::Missing(Missing::CompleteCallToolResponse));
     };
     Ok(result.content.iter().filter_map(|block| block.as_text()).map(|block| block.text.as_str()).collect())
 }

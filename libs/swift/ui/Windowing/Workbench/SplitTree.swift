@@ -4,7 +4,7 @@ public import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SplitAxis: String, Hashable, Codable, Sendable {
+public enum LayoutAxis: String, Hashable, Codable, Sendable {
     case horizontal
     case vertical
 }
@@ -15,7 +15,7 @@ public enum SplitPlacement: Hashable, Codable, Sendable {
     case top
     case bottom
 
-    public var axis: SplitAxis {
+    public var axis: LayoutAxis {
         switch self {
             case .leading, .trailing: .horizontal
             case .top, .bottom: .vertical
@@ -47,13 +47,13 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     public struct Split: Equatable, Sendable {
         public let id: UUID
-        public var axis: SplitAxis
+        public var axis: LayoutAxis
         public var ratio: Double
         public var first: Node
         public var second: Node
 
         public init(
-            axis: SplitAxis,
+            axis: LayoutAxis,
             first: Node,
             second: Node,
             ratio: Double = 0.5,

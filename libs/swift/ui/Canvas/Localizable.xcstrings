@@ -1,0 +1,90 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "%@ %@": {
+      "comment": "Pairs a color swatch label with its percentage weight."
+    },
+    "%@: %@": {
+      "comment": "Pairs a chart axis or series label with its formatted value."
+    },
+    "%@; %@": {
+      "comment": "Separates a chart inspection summary from the next series reading."
+    },
+    "%@–%@": {
+      "comment": "Formats a histogram bin's lower and upper bounds."
+    },
+    "Cancel Move": {
+      "comment": "Accessibility action cancelling an in-progress canvas drag."
+    },
+    "Count": {
+      "comment": "Axis label for histogram bin counts."
+    },
+    "Current": {
+      "comment": "Accessibility state for the current graph node."
+    },
+    "In Selection": {
+      "comment": "Accessibility state for a graph node inside a multi-selection."
+    },
+    "Less": {
+      "comment": "Low-end label on the activity heatmap legend."
+    },
+    "More": {
+      "comment": "High-end label on the activity heatmap legend."
+    },
+    "Move Down": {
+      "comment": "Accessibility action nudging a canvas item downward."
+    },
+    "Move Left": {
+      "comment": "Accessibility action nudging a canvas item left."
+    },
+    "Move Right": {
+      "comment": "Accessibility action nudging a canvas item right."
+    },
+    "Move Up": {
+      "comment": "Accessibility action nudging a canvas item upward."
+    },
+    "No Chart Data": {
+      "comment": "Empty-state title shown when a chart has no finite samples."
+    },
+    "Port": {
+      "comment": "Fallback accessibility label for an untitled graph port."
+    },
+    "Reset Rotation": {
+      "comment": "Button resetting canvas rotation to zero degrees."
+    },
+    "RGB(%lld, %lld, %lld)": {
+      "comment": "Fallback accessibility label describing an sRGB color swatch."
+    },
+    "Run": {
+      "comment": "Series grouping label for discontinuous line chart runs."
+    },
+    "Selected": {
+      "comment": "Accessibility state for a selected graph node."
+    },
+    "Series": {
+      "comment": "Default legend label for chart series."
+    },
+    "Value": {
+      "comment": "Axis label for histogram sample values."
+    },
+    "Week": {
+      "comment": "X-axis label for activity heatmap weeks."
+    },
+    "Weekday": {
+      "comment": "Y-axis label for activity heatmap weekdays."
+    },
+    "Zoom In": {
+      "comment": "Command and button zooming the canvas in."
+    },
+    "Zoom Level": {
+      "comment": "Accessibility label for the canvas zoom percentage menu."
+    },
+    "Zoom Out": {
+      "comment": "Command and button zooming the canvas out."
+    },
+    "Zoom to Fit": {
+      "comment": "Command and button fitting content inside the viewport."
+    }
+  }
+}

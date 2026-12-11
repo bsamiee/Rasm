@@ -1,107 +1,218 @@
-import AppKit
-import Applications
-import CasePathsCore
-import Dispatch
-import Encoding
-import Files
-import Foundation
-import OrderedCollections
-import Processes
-import Synchronization
-import System
-import WindowServer
+internal import AppKit
+internal import Applications
+internal import Concurrency
+internal import Darwin
+internal import Dispatch
+internal import Files
+package import Errors
+internal import Foundation
+internal import OrderedCollections
+internal import Processes
+package import System
+internal import WindowServer
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package actor ForegroundGrant {
     // --- [TYPES]
 
-    private struct Held {
-        var holds: [UUID: (excludes: @Sendable (NSRunningApplication) -> Bool, permitted: Set<pid_t>)] = [:]
-        var listed: OrderedDictionary<UInt64, ProcessSerial> = [:]
-        var joined: Result<Void, AutomationError> = .success(())
+    private struct Journal: ~Copyable {
+        let path: FilePath
+        private let owner: OwnedFileDescriptor
+
+        var descriptor: FileDescriptor { owner.descriptor }
+
+        init(path: FilePath, options: FileDescriptor.OpenOptions = []) throws(DomainError<AutomationReason>) {
+            self.path = path
+            do {
+                owner = OwnedFileDescriptor(
+                    try FileDescriptor.open(
+                        path,
+                        .readWrite,
+                        options: options.union([.create, .append, .closeOnExec]),
+                        permissions: .ownerReadWrite,
+                    )
+                )
+            } catch {
+                throw DomainError<AutomationReason>(subject: path.string, cause: error)
+            }
+        }
+
+        consuming func close() -> Result<Void, DomainError<AutomationReason>> {
+            let subject = path.string
+            do throws(Errno) {
+                try owner.close()
+                return .success(())
+            } catch {
+                return .failure(DomainError<AutomationReason>(subject: subject, reason: .system(error)))
+            }
+        }
+
+        func add(_ serials: some Collection<ProcessSerial>) -> (added: [ProcessSerial], result: Result<Void, DomainError<AutomationReason>>) {
+            do throws(DomainError<AutomationReason>) {
+                try append(serials)
+            } catch {
+                return ([], .failure(error))
+            }
+            var added: [ProcessSerial] = []
+            for serial in serials {
+                do throws(DomainError<WindowServerReason>) {
+                    try serial.addToPermittedFront()
+                    added.append(serial)
+                } catch {
+                    return (added, .failure(DomainError<AutomationReason>(error)))
+                }
+            }
+            return (added, .success(()))
+        }
+
+        static func remove(_ serials: some Collection<ProcessSerial>) -> (kept: [ProcessSerial], removed: Result<Void, DomainError<AutomationReason>>) {
+            let outcomes = serials.map { serial in
+                (serial: serial, result: Result { () throws(DomainError<WindowServerReason>) in try serial.removeFromPermittedFront() })
+            }
+            let failures: [(serial: ProcessSerial, error: DomainError<AutomationReason>)] = outcomes.compactMap { serial, result in
+                switch result {
+                    case .success: nil
+                    case .failure(let error): (serial, DomainError<AutomationReason>(error))
+                }
+            }
+            return (failures.map(\.serial), ForegroundGrant.outcome(failures.map(\.error), subject: "permitted front list"))
+        }
+
+        func append(_ serials: some Collection<ProcessSerial>) throws(DomainError<AutomationReason>) {
+            guard !serials.isEmpty else { return }
+            let journaled = serials.map(\.number.littleEndian).withUnsafeBytes { raw in unsafe Data(raw) }
+            do {
+                _ = try descriptor.writeAll(journaled)
+            } catch {
+                throw DomainError<AutomationReason>(subject: path.string, cause: error)
+            }
+        }
+
+        func clear() throws(DomainError<AutomationReason>) {
+            let journaled =
+                switch Result(catching: { () throws(Errno) in
+                    try descriptor.readData(fromAbsoluteOffset: 0, length: Int(descriptor.stat().size))
+                }) {
+                    case .success(let data): data
+                    case .failure(let error): throw DomainError<AutomationReason>(subject: path.string, reason: .system(error))
+                }
+            let stride = MemoryLayout<UInt64>.stride
+            let bytes = journaled.bytes
+            let recorded: [ProcessSerial] = (0..<(journaled.count / stride)).map { index in
+                ProcessSerial(number: bytes.load(fromByteOffset: index * stride, as: UInt64.self, .littleEndian))
+            }
+            let serials = OrderedSet(recorded.reversed())
+            let front = Result { () throws(DomainError<WindowServerReason>) in try ProcessSerial.front() }
+            let last: ProcessSerial? =
+                switch front {
+                    case .success(let serial): serial
+                    case .failure: nil
+                }
+            let ordered = serials.filter { $0 != last }.union(serials.filter { $0 == last })
+            let removal = Self.remove(ordered)
+            let rewritten = Result { () throws(DomainError<AutomationReason>) in
+                do {
+                    try descriptor.resize(to: 0)
+                } catch {
+                    throw DomainError<AutomationReason>(subject: path.string, cause: error)
+                }
+                try append(removal.kept)
+            }
+            let failures: [DomainError<AutomationReason>] = [
+                front.map { _ in () }.mapError(DomainError<AutomationReason>.init),
+                removal.removed,
+                rewritten,
+            ].compactMap { outcome in
+                switch outcome {
+                    case .success: nil
+                    case .failure(let error): error
+                }
+            }
+            try ForegroundGrant.outcome(failures, subject: path.string).get()
+        }
+    }
+
+    private struct Held: ~Copyable {
+        let id: UUID
+        let journal: Journal
         let launches: any NSObjectProtocol
+        var holds: [UUID: (excludes: @Sendable (NSRunningApplication) -> Bool, permitted: Set<pid_t>)] = [:]
+        var listed: OrderedSet<ProcessSerial> = []
+        var joinFailures: [DomainError<AutomationReason>] = []
 
         func permits(_ application: NSRunningApplication) -> Bool {
             !holds.values.contains { hold in hold.excludes(application) && !hold.permitted.contains(application.processIdentifier) }
         }
 
-        mutating func sync(_ journal: FileDescriptor) throws(AutomationError) {
-            let holders: [ProcessSerial] = try AutomationError.mapping(
-                [ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self)
-            )
-            let apps: [RunningApplication] =
-                switch Result(catching: { () throws(ApplicationError) in
+        mutating func sync() throws(DomainError<AutomationReason>) {
+            let holders = try DomainError<AutomationReason>.mapping([ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self))
+            let apps =
+                switch Result(catching: { () throws(DomainError<ApplicationReason>) in
                     try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) }
                 }) {
-                    case .success(let apps): apps
-                    case .failure(let error): throw AutomationError(error)
+                    case .success(let applications): applications
+                    case .failure(let error): throw DomainError<AutomationReason>(error)
                 }
-            let running: [ProcessSerial] = apps.compactMap { app in ProcessSerial(process: app.process.pid) }
-            let wanted: OrderedDictionary<UInt64, ProcessSerial> = OrderedDictionary((holders + running).map { serial in (serial.number, serial) }) { first, _ in first }
-            let removed: OrderedDictionary<UInt64, ProcessSerial> = listed.filter { number, _ in wanted[number] == nil }
-            let added: OrderedDictionary<UInt64, ProcessSerial> = wanted.filter { number, _ in listed[number] == nil }
-            let addedResult = ForegroundGrant.add(added.values.elements, to: journal)
-            listed.merge(addedResult.added.map { serial in (serial.number, serial) }) { _, newest in newest }
-            try addedResult.result.get()
-            let removal = ForegroundGrant.remove(removed.values.elements)
-            let keptNumbers: Set<UInt64> = Set(removal.kept.map(\.number))
-            listed.removeAll { number, _ in removed[number] != nil && !keptNumbers.contains(number) }
+            let wanted = OrderedSet(holders + apps.compactMap { application in ProcessSerial(process: application.process.pid) })
+            let removed = listed.subtracting(wanted)
+            let added = journal.add(wanted.subtracting(listed))
+            listed.formUnion(added.added)
+            try added.result.get()
+            let removal = Journal.remove(removed)
+            listed.subtract(removed.subtracting(removal.kept))
             try removal.removed.get()
         }
     }
 
     // --- [STATE]
 
-    static let shared = ForegroundGrant()
-    private static let path: String = URL.temporaryDirectory.appending(component: String(reflecting: ForegroundGrant.self)).path(percentEncoded: false)
-
+    private let path: FilePath
     private let queue = DispatchSerialQueue(label: String(reflecting: ForegroundGrant.self))
-    private var journal: FileDescriptor?
+    private let turns = TurnQueue<FilePath>()
     private var held: Held?
-    private var locking = false
-    private let waiters = Mutex<OrderedDictionary<UUID, AsyncStream<Void>.Continuation>>([:])
 
     package nonisolated var unownedExecutor: UnownedSerialExecutor {
         unsafe queue.asUnownedSerialExecutor()
     }
 
-    private init() {}
+    package init(stateDirectory: FilePath) {
+        path = Self.journalPath(in: stateDirectory)
+    }
+
+    private static func journalPath(in directory: FilePath) -> FilePath {
+        directory.appending(String(reflecting: Self.self))
+    }
 
     // --- [OPERATIONS]
 
-    package static func recover() throws(AutomationError) {
-        let opened = try open([.exclusiveLock, .nonBlocking])
-        let cleared: Result<Void, AutomationError> = Result { () throws(AutomationError) in
-            do throws(AutomationError) {
-                try clear(opened)
-            } catch  where error.reason == .system(.wouldBlock) {
-                return
+    package static func recover(stateDirectory: FilePath) throws(DomainError<AutomationReason>) {
+        let path = journalPath(in: stateDirectory)
+        let opened: Journal? =
+            switch Result(catching: { () throws(DomainError<AutomationReason>) in try Journal(path: path, options: [.exclusiveLock, .nonBlocking]) }) {
+                case .success(let journal): journal
+                case .failure(let error) where error.reason == .system(.wouldBlock): nil
+                case .failure(let error): throw error
             }
-        }
-        let closed: Result<Void, AutomationError> = Result { () throws(Errno) in try opened.closeTyped() }
-            .mapError { error in AutomationError(subject: path, reason: .system(error)) }
-        switch (cleared, closed) {
-            case (.success, .success): return
-            case (.failure(let first), .failure(let second)): throw AutomationError(subject: path, reason: .attempts([first, second]))
-            case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
+        guard let journal = consume opened else { return }
+        let cleared = Result { () throws(DomainError<AutomationReason>) in try journal.clear() }
+        try AggregateError.reconcile(cleared, cleanup: journal.close()) { first, second in
+            DomainError<AutomationReason>(subject: path.string, reason: .attempts([first, second]))
         }
     }
 
     nonisolated func holding<Value, Failure: Error>(
         excluding target: @escaping @Sendable (NSRunningApplication) -> Bool,
         _ body: () async throws(Failure) -> Value,
-    ) async throws(AutomationError) -> (value: Result<Value, Failure>, released: AutomationError?) {
-        let (front, keyFocus): (pid_t?, pid_t?) = try AutomationError.mapping(
-            (ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess())
-        )
-        let holders: [NSRunningApplication] = [front, keyFocus].compactMap { process in process.flatMap(NSRunningApplication.init(processIdentifier:)) }
+    ) async throws(DomainError<AutomationReason>) -> (value: Result<Value, Failure>, released: DomainError<AutomationReason>?) {
+        let (front, keyFocus) = try DomainError<AutomationReason>.mapping((ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess()))
+        let holders = [front, keyFocus].compactMap { pid in pid.flatMap(NSRunningApplication.init(processIdentifier:)) }
         guard !holders.contains(where: target) else {
-            return (await Result { () async throws(Failure) -> Value in try await body() }, nil)
+            return (await Result { () async throws(Failure) in try await body() }, nil)
         }
-        let id: UUID = try await acquire(excluding: target)
-        let value: Result<Value, Failure> = await Result { () async throws(Failure) -> Value in try await body() }
-        let released: AutomationError? =
+        let id = try await acquire(excluding: target)
+        let value = await Result { () async throws(Failure) in try await body() }
+        let released: DomainError<AutomationReason>? =
             switch await release(id) {
                 case .success: nil
                 case .failure(let error): error
@@ -109,240 +220,112 @@ package actor ForegroundGrant {
         return (value, released)
     }
 
-    private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool) async throws(AutomationError) -> UUID {
-        let id = UUID()
-        while locking {
-            try await waitForTurn()
-        }
-        if Task.isCancelled {
-            wakeWaiters()
-            throw AutomationError(subject: Self.path, reason: .cancelled)
-        }
-        if held == nil {
-            locking = true
-            let opened: FileDescriptor =
-                switch Result(catching: { () throws(AutomationError) in try Self.open([]) }) {
-                    case .success(let descriptor): descriptor
-                    case .failure(let error):
-                        locking = false
-                        wakeWaiters()
-                        throw error
+    private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool) async throws(DomainError<AutomationReason>) -> UUID {
+        let cancelled = DomainError<AutomationReason>(subject: path.string, reason: .cancelled)
+        return try await turns.perform(for: path, cancelled: cancelled) { () async throws(DomainError<AutomationReason>) in
+            let id = UUID()
+            var acquiring =
+                switch held.take() {
+                    case let existing?: existing
+                    case nil: try await openHeld(cancelled: cancelled)
                 }
-            let acquired: Result<Void, AutomationError> = await Result { () async throws(AutomationError) in
-                do throws(Errno) {
-                    try await opened.lock(.exclusive)
-                } catch {
-                    throw AutomationError(subject: Self.path, reason: error == .canceled ? .cancelled : .system(error))
+            acquiring.holds[id] = (target, [])
+            let synced = Result { () throws(DomainError<AutomationReason>) in try acquiring.sync() }
+            held = consume acquiring
+            do throws(DomainError<AutomationReason>) {
+                try synced.get()
+            } catch {
+                if case .failure(let unreleased) = release(id) {
+                    throw DomainError<AutomationReason>(subject: "permitted front list", reason: .attempts([error, unreleased]))
                 }
-                guard !Task.isCancelled else { throw AutomationError(subject: Self.path, reason: .cancelled) }
-                try Self.clear(opened)
-                let listed: Int = try Self.entries()
-                guard listed == 0 else { throw AutomationError(subject: "permitted front list", reason: .frontListHeld(entries: listed)) }
+                throw error
             }
-            locking = false
-            switch acquired {
-                case .success:
-                    journal = opened
-                    held = startHeld()
-                    wakeWaiters()
-                case .failure(let failure):
-                    let closed: Result<Void, AutomationError> = Result { () throws(Errno) in try opened.closeTyped() }
-                        .mapError { error in AutomationError(subject: Self.path, reason: .system(error)) }
-                    wakeWaiters()
-                    if case .failure(let unclosed) = closed {
-                        throw AutomationError(subject: "permitted front list", reason: .attempts([failure, unclosed]))
-                    }
-                    throw failure
-            }
+            return id
         }
-        guard let journal else { throw AutomationError(subject: Self.path, reason: .refused) }
-        held?.holds[id] = (target, [])
-        do throws(AutomationError) {
-            try held?.sync(journal)
+    }
+
+    private func openHeld(cancelled: DomainError<AutomationReason>) async throws(DomainError<AutomationReason>) -> Held {
+        let journal = try Journal(path: path)
+        do throws(DomainError<AutomationReason>) {
+            do throws(Errno) {
+                try await journal.descriptor.lock(.exclusive)
+            } catch {
+                throw error == .canceled ? cancelled : DomainError<AutomationReason>(subject: path.string, reason: .system(error))
+            }
+            guard !Task.isCancelled else { throw cancelled }
+            try journal.clear()
+            let listed = try DomainError<AutomationReason>.mapping(ProcessSerial.permittedFrontCount())
+            guard listed == 0 else {
+                throw DomainError<AutomationReason>(subject: "permitted front list", reason: .frontListHeld(entries: listed))
+            }
         } catch {
-            if case .failure(let unreleased) = release(id) {
-                throw AutomationError(subject: "permitted front list", reason: .attempts([error, unreleased]))
+            if case .failure(let unclosed) = journal.close() {
+                throw DomainError<AutomationReason>(subject: "permitted front list", reason: .attempts([error, unclosed]))
             }
             throw error
         }
-        return id
-    }
-
-    private func waitForTurn() async throws(AutomationError) {
         let id = UUID()
-        let (turns, turn) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        turn.onTermination = { [weak self] _ in
-            _ = self?.waiters.withLock { waiters in waiters.removeValue(forKey: id) }
-        }
-        waiters.withLock { waiters in waiters[id] = turn }
-        let woken: Void? = await turns.first { _ in true }
-        if woken == nil {
-            if !locking { wakeWaiters() }
-            throw AutomationError(subject: Self.path, reason: .cancelled)
-        }
-    }
-
-    private func wakeWaiters() {
-        if held != nil {
-            let pending = waiters.withLock { waiters in exchange(&waiters, with: [:]) }
-            for waiter in pending.values {
-                waiter.yield()
-                waiter.finish()
-            }
-        } else if let waiter = waiters.withLock({ waiters in waiters.keys.first.flatMap { key in waiters.removeValue(forKey: key) } }) {
-            waiter.yield()
-            waiter.finish()
-        }
-    }
-
-    func permit(_ process: pid_t) -> Result<Void, AutomationError> {
-        guard var permitting = held, let journal else { return .success(()) }
-        permitting.holds = permitting.holds.mapValues { hold in (hold.excludes, hold.permitted.union([process])) }
-        let synced: Result<Void, AutomationError> = Result { () throws(AutomationError) in try permitting.sync(journal) }
-        held = permitting
-        return synced
-    }
-
-    private func startHeld() -> Held {
         let observer = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willLaunchApplicationNotification, object: nil, queue: nil) { [weak self] notification in
             guard let self,
                 let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                 let serial = ProcessSerial.fromLaunchNotification(notification.userInfo)
             else { return }
-            Task { await self.recordLaunch(application: application, serial: serial) }
+            Task { await self.recordLaunch(application: application, serial: serial, grant: id) }
         }
-        return Held(launches: observer)
+        return Held(id: id, journal: journal, launches: observer)
     }
 
-    private func recordLaunch(application: NSRunningApplication, serial: ProcessSerial) {
-        guard var joining = held, let journal, joining.permits(application), joining.listed[serial.number] == nil else { return }
-        let outcome = Self.add([serial], to: journal)
-        joining.listed.merge(outcome.added.map { added in (added.number, added) }) { _, newest in newest }
-        joining.joined = joining.joined.flatMap { _ in outcome.result }
-        held = joining
+    func permit(_ process: pid_t) -> Result<Void, DomainError<AutomationReason>> {
+        guard var permitting = held.take() else { return .success(()) }
+        permitting.holds = permitting.holds.mapValues { hold in (hold.excludes, hold.permitted.union([process])) }
+        let synced = Result { () throws(DomainError<AutomationReason>) in try permitting.sync() }
+        held = consume permitting
+        return synced
     }
 
-    private func release(_ hold: UUID) -> Result<Void, AutomationError> {
-        guard var releasing = held, let journal, releasing.holds.removeValue(forKey: hold) != nil else { return .success(()) }
+    private func recordLaunch(application: NSRunningApplication, serial: ProcessSerial, grant: UUID) {
+        guard var joining = held.take() else { return }
+        guard joining.id == grant, joining.permits(application), !joining.listed.contains(serial) else {
+            held = consume joining
+            return
+        }
+        let outcome = joining.journal.add([serial])
+        joining.listed.formUnion(outcome.added)
+        if case .failure(let failure) = outcome.result { joining.joinFailures.append(failure) }
+        held = consume joining
+    }
+
+    private func release(_ hold: UUID) -> Result<Void, DomainError<AutomationReason>> {
+        guard var releasing = held.take() else { return .success(()) }
+        guard releasing.holds.removeValue(forKey: hold) != nil else {
+            held = consume releasing
+            return .success(())
+        }
         guard releasing.holds.isEmpty else {
-            let synced: Result<Void, AutomationError> = Result { () throws(AutomationError) in try releasing.sync(journal) }
-            held = releasing
+            let synced = Result { () throws(DomainError<AutomationReason>) in try releasing.sync() }
+            held = consume releasing
             return synced
         }
-        held = nil
         NSWorkspace.shared.notificationCenter.removeObserver(releasing.launches)
-        let cleared: Result<Void, AutomationError> = Result { () throws(AutomationError) in try Self.clear(journal) }
-        let settled: Result<Void, AutomationError> = settle()
-        return releasing.joined.flatMap { _ in cleared }.flatMap { _ in settled }
-    }
-
-    private func settle() -> Result<Void, AutomationError> {
-        guard held == nil, let closing = exchange(&journal, with: nil) else { return .success(()) }
-        return Result { () throws(Errno) in try closing.closeTyped() }
-            .mapError { error in AutomationError(subject: Self.path, reason: .system(error)) }
-    }
-
-    // --- [JOURNAL]
-
-    private static func entries() throws(AutomationError) -> Int {
-        try AutomationError.mapping(ProcessSerial.permittedFrontCount())
-    }
-
-    private static func open(_ options: FileDescriptor.OpenOptions) throws(AutomationError) -> FileDescriptor {
-        do {
-            return try FileDescriptor.open(FilePath(path), .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite)
-        } catch {
-            throw AutomationError(subject: path, cause: error)
-        }
-    }
-
-    private static func add(_ serials: [ProcessSerial], to journal: FileDescriptor) -> (added: [ProcessSerial], result: Result<Void, AutomationError>) {
-        guard !serials.isEmpty else { return ([], .success(())) }
-        do throws(AutomationError) {
-            try append(serials, to: journal)
-        } catch {
-            return ([], .failure(error))
-        }
-        let steps = Array(
-            sequence(state: (index: serials.startIndex, failed: false)) { state -> Result<ProcessSerial, AutomationError>? in
-                guard !state.failed, state.index < serials.endIndex else { return nil }
-                let serial = serials[state.index]
-                state.index += 1
-                do throws(WindowServerError) {
-                    try serial.addToPermittedFront()
-                    return .success(serial)
-                } catch {
-                    state.failed = true
-                    return .failure(AutomationError(error))
+        let joiningFailures = releasing.joinFailures
+        let cleared = Result { () throws(DomainError<AutomationReason>) in try releasing.journal.clear() }
+        let closed = releasing.journal.close()
+        let failures =
+            joiningFailures
+            + [cleared, closed].compactMap { outcome in
+                switch outcome {
+                    case .success: nil
+                    case .failure(let error): error
                 }
             }
-        )
-        let added: [ProcessSerial] = steps.compactMap { step in step[case: \.success] }
-        let error: AutomationError? = steps.compactMap { step in step[case: \.failure] }.first
-        return (added, error.map(Result.failure) ?? .success(()))
+        return Self.outcome(failures, subject: path.string)
     }
 
-    private static func remove(_ serials: [ProcessSerial]) -> (kept: [ProcessSerial], removed: Result<Void, AutomationError>) {
-        guard !serials.isEmpty else { return ([], .success(())) }
-        let refusals: [(serial: ProcessSerial, error: AutomationError)] = serials.compactMap { serial in
-            do throws(WindowServerError) {
-                try serial.removeFromPermittedFront()
-                return nil
-            } catch {
-                return (serial, AutomationError(error))
-            }
-        }
-        let removed: Result<Void, AutomationError> = refusals.first.map { refusal in .failure(refusal.error) } ?? .success(())
-        return (refusals.map(\.serial), removed)
-    }
-
-    private static func append(_ serials: [ProcessSerial], to journal: FileDescriptor) throws(AutomationError) {
-        guard !serials.isEmpty else { return }
-        let journaled = serials.map(\.number).withUnsafeBytes { raw in unsafe Data(raw) }
-        do {
-            _ = try journal.writeAll(journaled)
-        } catch {
-            throw AutomationError(subject: path, cause: error)
-        }
-    }
-
-    private static func clear(_ journal: FileDescriptor) throws(AutomationError) {
-        let journaled: Data =
-            switch Result(catching: { () throws(Errno) -> Data in
-                let size = try journal.stat().size
-                return try journal.readData(fromAbsoluteOffset: 0, length: Int(size))
-            }) {
-                case .success(let data): data
-                case .failure(let error): throw AutomationError(subject: path, reason: .system(error))
-            }
-        let stride: Int = MemoryLayout<UInt64>.stride
-        let count: Int = journaled.count / stride
-        let recorded: [ProcessSerial] = (0..<count).map { index in
-            let base: Int = index * stride
-            let value: UInt64 = (0..<stride).reduce(0) { accumulated, offset in
-                accumulated | (UInt64(journaled[base + offset]) << (offset * 8))
-            }
-            return ProcessSerial(number: value)
-        }
-        let serials: OrderedDictionary<UInt64, ProcessSerial> = OrderedDictionary(recorded.reversed().map { serial in (serial.number, serial) }) { first, _ in first }
-        let (last, unordered): (UInt64?, AutomationError?) =
-            switch Result(catching: { () throws(WindowServerError) in try ProcessSerial.front() }) {
-                case .success(let serial): (serial?.number, nil)
-                case .failure(let failure): (nil, AutomationError(failure))
-            }
-        let ordered: [ProcessSerial] = serials.filter { number, _ in number != last }.values.elements + serials.filter { number, _ in number == last }.values.elements
-        let removal: (kept: [ProcessSerial], removed: Result<Void, AutomationError>) = remove(ordered)
-        guard Darwin.ftruncate(journal.rawValue, 0) == 0 else {
-            throw AutomationError(subject: path, reason: .system(Errno(rawValue: errno)))
-        }
-        try append(removal.kept, to: journal)
-        let unremoved: AutomationError? =
-            switch removal.removed {
-                case .success: nil
-                case .failure(let error): error
-            }
-        if let failure = unordered ?? unremoved {
-            throw failure
+    private static func outcome(_ failures: [DomainError<AutomationReason>], subject: String) -> Result<Void, DomainError<AutomationReason>> {
+        switch failures.count {
+            case 0: .success(())
+            case 1: .failure(failures[0])
+            default: .failure(DomainError<AutomationReason>(subject: subject, reason: .attempts(failures)))
         }
     }
 }

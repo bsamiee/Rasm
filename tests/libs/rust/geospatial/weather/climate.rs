@@ -20,6 +20,24 @@ use uom::si::thermodynamic_temperature::degree_celsius;
 use uom::si::time::hour;
 use uom::si::velocity::meter_per_second;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Missing {
+    DailyRange,
+    Deviation,
+    DewPoint,
+    DryBulb,
+    Enthalpy,
+    HumidityRatio,
+    Quantile,
+    ReturnLevel,
+    SampleIndex,
+    WetBulb,
+    WindBearing,
+    WindSpeed,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -32,8 +50,8 @@ pub(super) enum Failure {
     Time(#[from] jiff::Error),
     #[error(transparent)]
     Weather(#[from] WeatherError),
-    #[error("missing {0}")]
-    Missing(&'static str),
+    #[error("missing {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -78,7 +96,7 @@ fn summaries_weight_by_duration_and_skip_missing(#[case] statistic: Statistic, #
 fn summary_refuses_quantiles_outside_closed_probability_interval(#[case] probability: f64) -> Result<(), Failure> {
     let hours = series(&[])?;
     let got = summary(&hours, |_, _| Some(()), |record| record.dry_bulb, Statistic::Quantile(Ratio::new::<ratio>(probability)));
-    assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref().as_slice(), [Refusal::Quantile(value)] if value.value.total_cmp(&probability).is_eq()));
+    assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref(), [Refusal::Quantile(value)] if value.value.total_cmp(&probability).is_eq()));
     Ok(())
 }
 
@@ -153,7 +171,7 @@ fn daily_aggregation_refuses_missing_temperature_in_included_days() -> Result<()
 fn degree_days_refuse_nonfinite_base() -> Result<(), Failure> {
     let hours = series(&[])?;
     let got = degree_days(&hours, Some, ThermodynamicTemperature::new::<degree_celsius>(f64::INFINITY), DegreeDays::Heating, DegreeDayMethod::MeanTemperature);
-    assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref().as_slice(), [Refusal::Base(base)] if base.value.is_infinite()));
+    assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref(), [Refusal::Base(base)] if base.value.is_infinite()));
     Ok(())
 }
 
@@ -165,7 +183,7 @@ fn degree_days_refuse_nonfinite_base() -> Result<(), Failure> {
 #[case::equal_weights(1.0, 16.0)]
 fn running_mean_uses_only_prior_consecutive_days_and_bounded_history(#[case] alpha: f64, #[case] third_day: f64) -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(8.0)), (1, 1, 1, Some(12.0)), (2, 0, 1, Some(22.0)), (3, 0, 1, Some(28.0)), (5, 0, 1, Some(30.0)), (6, 0, 1, Some(18.0))])?;
-    let got = running_mean(&hours, NonZero::new(2).ok_or(Failure::Missing("days"))?, RunningMeanOutdoorTemperatureOptions { alpha, ..RunningMeanOutdoorTemperatureOptions::default() })?;
+    let got = running_mean(&hours, const { NonZero::new(2).unwrap() }, RunningMeanOutdoorTemperatureOptions { alpha, ..RunningMeanOutdoorTemperatureOptions::default() })?;
     assert_eq!(got.iter().map(|(date, _)| date.day()).collect::<Vec<_>>(), vec![2, 3, 6]);
     assert_abs_diff_eq!(got[0].1.get::<degree_celsius>(), 10.0, epsilon = 1.0e-9);
     assert_abs_diff_eq!(got[1].1.get::<degree_celsius>(), third_day, epsilon = 1.0e-9);
@@ -176,7 +194,7 @@ fn running_mean_uses_only_prior_consecutive_days_and_bounded_history(#[case] alp
 #[test]
 fn running_mean_evicts_days_older_than_window() -> Result<(), Failure> {
     let hours = series(&[(1, 0, 1, Some(0.0)), (2, 0, 1, Some(10.0)), (3, 0, 1, Some(20.0)), (4, 0, 1, Some(30.0))])?;
-    let got = running_mean(&hours, NonZero::new(2).ok_or(Failure::Missing("days"))?, RunningMeanOutdoorTemperatureOptions { alpha: 1.0, ..RunningMeanOutdoorTemperatureOptions::default() })?;
+    let got = running_mean(&hours, const { NonZero::new(2).unwrap() }, RunningMeanOutdoorTemperatureOptions { alpha: 1.0, ..RunningMeanOutdoorTemperatureOptions::default() })?;
     assert_eq!(got.iter().map(|(date, _)| date.day()).collect::<Vec<_>>(), vec![2, 3, 4]);
     assert_abs_diff_eq!(got[2].1.get::<degree_celsius>(), 15.0, epsilon = 1.0e-9);
     Ok(())
@@ -189,7 +207,7 @@ fn running_mean_evicts_days_older_than_window() -> Result<(), Failure> {
 fn running_mean_refuses_invalid_decay(#[case] alpha: f64) -> Result<(), Failure> {
     let hours = series(&[])?;
     let got = running_mean(&hours, NonZero::<usize>::MIN, RunningMeanOutdoorTemperatureOptions { alpha, ..RunningMeanOutdoorTemperatureOptions::default() });
-    assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref().as_slice(), [Refusal::Alpha(value)] if value.total_cmp(&alpha).is_eq()));
+    assert_matches!(got, Err(WeatherError::Refused { refusals }) if matches!(refusals.as_ref(), [Refusal::Alpha(value)] if value.total_cmp(&alpha).is_eq()));
     Ok(())
 }
 
@@ -311,7 +329,7 @@ fn rose_bins_duration_at_speed_and_direction_boundaries() -> Result<(), Failure>
         Ok(Hour { wind_speed: speed.map(Velocity::new::<meter_per_second>), wind_direction: heading.map(Angle::new::<degree>), ..reading(civil::Date::new(2024, 1, 1)?, start, duration, None)? })
     })
     .collect::<Result<Vec<_>, Failure>>()?;
-    let got = rose(&Hours::try_new(place(40.0)?, records)?, |_, _| Some(()), NonZero::new(4).ok_or(Failure::Missing("sectors"))?, &[1.0, 3.0, 5.0].map(Velocity::new::<meter_per_second>))?;
+    let got = rose(&Hours::try_new(place(40.0)?, records)?, |_, _| Some(()), const { NonZero::new(4).unwrap() }, &[1.0, 3.0, 5.0].map(Velocity::new::<meter_per_second>))?;
     let wind_rose = &got[&()];
     assert_eq!(wind_rose.frequency.dim(), (4, 3));
     assert_abs_diff_eq!(wind_rose.calm.get::<hour>(), 1.0, epsilon = 1.0e-9);

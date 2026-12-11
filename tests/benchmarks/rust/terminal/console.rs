@@ -6,10 +6,11 @@ use std::process::ExitStatus;
 
 use clap::ValueEnum as _;
 use criterion::{BenchmarkId, Criterion, Throughput};
-use rasm_bench::{assert_digest, digest, must};
+use rasm_bench::{assert_digest, must};
 use tokio::process::Command;
 use tokio::runtime::Builder;
 use tokio::time::timeout;
+use xxhash_rust::xxh3::xxh3_64;
 
 use crate::corpus::Corpus;
 
@@ -57,7 +58,7 @@ fn oracle(count: usize, corpus: Corpus) -> io::Result<u64> {
     for index in 0..count {
         writeln!(csv, "{index},{},{},mm", labels[index % 4], 100 + index % 997)?;
     }
-    Ok(digest(&csv))
+    Ok(xxh3_64(&csv))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -78,13 +79,13 @@ fn main() {
         group.throughput(Throughput::Elements(count as u64));
         group.bench_function(BenchmarkId::new(argument.get_name(), count), |bencher| {
             if !ran {
-                must(assert_digest(expected, digest(&must(measure()))));
+                must(assert_digest(expected, xxh3_64(&must(measure()))));
                 ran = true;
             }
             bencher.iter(|| black_box(must(measure())));
         });
         if ran {
-            must(assert_digest(expected, digest(&must(measure()))));
+            must(assert_digest(expected, xxh3_64(&must(measure()))));
         }
     }
     group.finish();

@@ -1,5 +1,5 @@
-use core::assert_matches;
 use core::num::NonZero;
+use core::{assert_matches, iter};
 use std::collections::BTreeSet;
 
 use approx::assert_abs_diff_eq;
@@ -13,7 +13,7 @@ use rasm_proximity::{Cloud, Neighborhood, ProximityError, nearest, neighbors, no
 use rstest::rstest;
 use typed_floats::tf64::PositiveFinite;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ fn kd_tree_nearest_and_every_neighborhood_match_direct_euclidean_distance(
         ] {
             prop_assert_eq!(actual.len(), expected.len(), "query {:?}, qty {}, radius {}", query, qty, radius.get());
             prop_assert_eq!(actual.iter().map(|neighbor| neighbor.item).collect::<BTreeSet<_>>().len(), actual.len(), "duplicate neighbors {:?}", actual);
-            for (neighbor, distance) in actual.iter().zip(expected) {
+            for (neighbor, distance) in iter::zip(actual, expected) {
                 prop_assert_eq!(neighbor.point, points[neighbor.item]);
                 prop_assert!(
                     (neighbor.distance - distance).abs() < 1.0e-10 && (neighbor.distance - (neighbor.point - query).norm()).abs() < 1.0e-10,
@@ -66,7 +66,7 @@ fn kd_tree_nearest_and_every_neighborhood_match_direct_euclidean_distance(
 #[case::at_radius(1.0, vec![0, 1])]
 fn radius_includes_exact_boundary_and_returns_original_indices(#[case] radius: f64, #[case] expected: Vec<usize>) -> Result<(), Failure> {
     let points = [Point3::origin(), Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 3.0, 0.0)];
-    let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Failure::Missing("points"))?)?;
+    let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Failure::Missing(Missing::Points))?)?;
     let result = neighbors(&cloud, &[Point3::origin()], Neighborhood::Within { radius: PositiveFinite::try_from(radius)? })?;
     assert_eq!(result[0].iter().map(|neighbor| neighbor.item).collect::<Vec<_>>(), expected);
     Ok(())
@@ -83,9 +83,9 @@ fn pca_normals_recovers_oblique_plane_and_orients_to_viewpoint(#[case] viewpoint
             Point3::new(x, y, (-0.25_f64).mul_add(y, 0.5_f64.mul_add(x, 1.0)))
         })
         .collect();
-    let cloud = Cloud::new(&NESlice::try_from_slice(&plane).ok_or(Failure::Missing("plane slice"))?)?;
+    let cloud = Cloud::new(&NESlice::try_from_slice(&plane).ok_or(Failure::Missing(Missing::PlaneSlice))?)?;
     let query = Point3::new(2.0, 2.0, 1.5);
-    let normal = normals(&cloud, &[query], Neighborhood::Nearest { max_qty: NonZero::new(9).ok_or(Failure::Missing("qty"))? }, Some(viewpoint))?[0].ok_or(Failure::Missing("plane normal"))?;
+    let normal = normals(&cloud, &[query], Neighborhood::Nearest { max_qty: const { NonZero::new(9).unwrap() } }, Some(viewpoint))?[0].ok_or(Failure::Missing(Missing::PlaneNormal))?;
     let expected = Vector3::new(-0.5, 0.25, 1.0).normalize() * sign;
     assert_abs_diff_eq!(normal.as_slice(), expected.as_slice(), epsilon = 1.0e-9);
     Ok(())
@@ -100,9 +100,9 @@ fn pca_normal_of_symmetric_spherical_cap_is_radial() -> Result<(), Failure> {
         })
         .chain([Point3::new(1.0, 0.0, 0.0)])
         .collect();
-    let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Failure::Missing("sphere cap"))?)?;
+    let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Failure::Missing(Missing::SphereCap))?)?;
     let normal = normals(&cloud, &[Point3::new(1.0, 0.0, 0.0)], Neighborhood::Within { radius: PositiveFinite::try_from(0.3)? }, Some(Point3::new(3.0, 0.0, 0.0)))?[0]
-        .ok_or(Failure::Missing("spherical normal"))?;
+        .ok_or(Failure::Missing(Missing::SphericalNormal))?;
     assert_abs_diff_eq!(normal.as_slice(), [1.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-9);
     Ok(())
 }
@@ -113,7 +113,7 @@ fn pca_normal_of_symmetric_spherical_cap_is_radial() -> Result<(), Failure> {
 #[case::collinear((0..6).map(|index| Point3::new(f64::from(index), 0.0,0.0)).collect(), Point3::origin(), 10.0)]
 #[case::coincident(vec![Point3::origin(); 4], Point3::origin(), 0.1)]
 fn pca_refuses_neighborhoods_without_two_independent_tangents(#[case] points: Vec<Point3<f64>>, #[case] query: Point3<f64>, #[case] radius: f64) -> Result<(), Failure> {
-    let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Failure::Missing("points"))?)?;
+    let cloud = Cloud::new(&NESlice::try_from_slice(&points).ok_or(Failure::Missing(Missing::Points))?)?;
     assert_eq!(normals(&cloud, &[query], Neighborhood::Within { radius: PositiveFinite::try_from(radius)? }, None)?, vec![None]);
     Ok(())
 }
@@ -121,10 +121,10 @@ fn pca_refuses_neighborhoods_without_two_independent_tangents(#[case] points: Ve
 #[test]
 fn cloud_and_query_batches_accumulate_nonfinite_and_overflowing_indices() -> Result<(), Failure> {
     let points = [Point3::origin(), Point3::new(f64::NAN, 0.0, 0.0), Point3::new(0.0, 1.0e200, 0.0)];
-    let invalid = NESlice::try_from_slice(&points).ok_or(Failure::Missing("points"))?;
+    let invalid = NESlice::try_from_slice(&points).ok_or(Failure::Missing(Missing::Points))?;
     assert_matches!(Cloud::new(&invalid), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2]);
     let valid = [Point3::origin()];
-    let cloud = Cloud::new(&NESlice::try_from_slice(&valid).ok_or(Failure::Missing("cloud point"))?)?;
+    let cloud = Cloud::new(&NESlice::try_from_slice(&valid).ok_or(Failure::Missing(Missing::CloudPoint))?)?;
     assert_matches!(nearest(&cloud, &points), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2]);
     let hood = Neighborhood::Within { radius: PositiveFinite::try_from(1.0)? };
     assert_matches!(neighbors(&cloud, &points, hood), Err(ProximityError::NonFinite { indices }) if indices.as_ref() == &[1, 2]);

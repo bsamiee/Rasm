@@ -229,8 +229,8 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         _ lockfiles: [Lockfile],
         _ body: @escaping @Sendable () async throws(AccountError) -> Value,
     ) async throws(AccountError) -> Value {
-        let (outcome, released): (Result<Value, AccountError>, AggregateError<FileError>?)
-        do throws(AggregateError<FileError>) {
+        let (outcome, released): (Result<Value, AccountError>, AggregateError<DomainError<FileReason>>?)
+        do throws(AggregateError<DomainError<FileReason>>) {
             (outcome, released) = try await Lockfile.withLocks(lockfiles, within: .seconds(10), body)
         } catch {
             throw AccountError(lockErrors: error)

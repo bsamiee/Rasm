@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { assert, describe, it } from '@effect/vitest';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Face } from '@rasm/typography/font/face';
@@ -17,8 +16,7 @@ import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REQUIRE = createRequire(import.meta.url);
-const INTER_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
+const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
 const FACE_LAYER = Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

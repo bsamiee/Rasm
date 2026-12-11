@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -40,7 +41,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 
     public string Text() => JsonSerializer.Serialize(this, ValueSetContext.Default.ValueSet);
 
-    public static Fin<ValueSet> Read(string text) =>
+    public static Fin<ValueSet> Read([StringSyntax(StringSyntaxAttribute.Json)] string text) =>
         ArchivableDictionaries.Decoded(nameof(ValueSet), () => JsonSerializer.Deserialize(text, ValueSetContext.Default.ValueSet));
 
     // --- [SETS]

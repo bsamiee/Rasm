@@ -1,3 +1,4 @@
+public import Color
 public import CoreTransferable
 internal import Encoding
 public import Foundation
@@ -27,8 +28,6 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             }
         }
     }
-
-    private typealias LinearColors = [Appearance: [Palette.Role: SIMD4<Float>]]
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
@@ -92,7 +91,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         guard !name.allSatisfy(\.isWhitespace) else {
             throw DecodingError.dataCorruptedError(forKey: .name, in: fields, debugDescription: "Empty theme name")
         }
-        let linearColors = try fields.decodeIfPresent(LinearColors.self, forKey: .colors) ?? [:]
+        let linearColors = try fields.decodeIfPresent([Appearance: [Palette.Role: SIMD4<Float>]].self, forKey: .colors) ?? [:]
         guard linearColors.values.lazy.flatMap(\.values).allSatisfy(Self.isValidColor) else {
             throw DecodingError.dataCorruptedError(forKey: .colors, in: fields, debugDescription: "Invalid linear color components")
         }
@@ -124,7 +123,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                 .init(codingPath: encoder.codingPath + [CodingKeys.name], debugDescription: "Empty theme name"),
             )
         }
-        let linearColors: LinearColors = colors.mapValues { layer in
+        let linearColors: [Appearance: [Palette.Role: SIMD4<Float>]] = colors.mapValues { layer in
             layer.mapValues(Self.channels)
         }
         guard linearColors.values.lazy.flatMap(\.values).allSatisfy(Self.isValidColor) else {

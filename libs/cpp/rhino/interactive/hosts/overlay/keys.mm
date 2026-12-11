@@ -139,11 +139,11 @@ auto key_of(NSEvent* _Nonnull event) -> std::expected<Key, Refusal> {
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> Scroll_phase {
     const NSEventPhase phase = event == nil ? NSEventPhaseNone : event.phase;
-    return phase == NSEventPhaseNone                                     ? Scroll_phase::unphased
-           : (phase & NSEventPhaseCancelled) != 0U                       ? Scroll_phase::cancelled
-           : (phase & NSEventPhaseEnded) != 0U                           ? Scroll_phase::ended
-           : (phase & (NSEventPhaseBegan | NSEventPhaseMayBegin)) != 0U  ? Scroll_phase::began
-                                                                         : Scroll_phase::changed;
+    return phase == NSEventPhaseNone                                    ? Scroll_phase::unphased
+           : (phase & NSEventPhaseCancelled) != 0U                      ? Scroll_phase::cancelled
+           : (phase & NSEventPhaseEnded) != 0U                          ? Scroll_phase::ended
+           : (phase & (NSEventPhaseBegan | NSEventPhaseMayBegin)) != 0U ? Scroll_phase::began
+                                                                        : Scroll_phase::changed;
 }
 
 auto key_action_of(const scene::List& list, std::uint32_t part, Key keyed, std::uint32_t modifiers) -> std::optional<Key_action> {

@@ -85,7 +85,8 @@ public final class DedicatedRunLoopThread: Sendable {
             return true
         }
         guard shouldStop else { return }
-        CFRunLoopStop(runLoop)
+        let loop = runLoop
+        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) { CFRunLoopStop(loop) }
         CFRunLoopWakeUp(runLoop)
     }
 }

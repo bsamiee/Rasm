@@ -1,9 +1,9 @@
 public import AppKit
 public import CoreGraphics
+public import Errors
 internal import PrivateSPI.SkyLightConnection
 internal import PrivateSPI.SkyLightSpaces
 internal import Synchronization
-public import WindowLayout
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ public struct LockScreenSpace: ~Copyable, Sendable {
 
     private let space: Mutex<SLSUnmanagedSpace>
     public let level: Int32
-    public let spaceID: SpaceID
+    public let spaceID: UInt64
     public let connectionID: Int32
 
     // --- [INITIALIZATION]
@@ -30,15 +30,15 @@ public struct LockScreenSpace: ~Copyable, Sendable {
         connectionID: Int32? = nil,
         level: Int32 = Self.defaultLevel,
         options: UInt32 = 1,
-    ) throws(WindowServerError) {
+    ) throws(DomainError<WindowServerReason>) {
         let resolvedConnectionID = connectionID ?? rasm_sls_main_connection_get()
         guard resolvedConnectionID != 0 else {
-            throw WindowServerError(CGError.invalidConnection, subject: "LockScreenSpace")
+            throw DomainError<WindowServerReason>(CGError.invalidConnection, subject: "LockScreenSpace")
         }
         var created = SLSUnmanagedSpace()
         let status = unsafe CGError(rawValue: rasm_sls_unmanaged_space_create(resolvedConnectionID, options, level, &created)) ?? .failure
         guard status == .success, created.space_id != 0 else {
-            throw WindowServerError(status, subject: "SLSSpaceCreate")
+            throw DomainError<WindowServerReason>(status, subject: "SLSSpaceCreate")
         }
         self.spaceID = created.space_id
         self.connectionID = created.connection

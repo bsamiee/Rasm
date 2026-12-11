@@ -1,6 +1,7 @@
+package import Errors
 public import CoreGraphics
-internal import Foundation
 internal import Synchronization
+internal import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,55 +40,76 @@ public struct FrameWriteRequest: Equatable, Hashable, Sendable {
 }
 
 package struct FrameBatchReport: Equatable, Sendable {
-    package let applied: [CGWindowID: CGRect]
-    package let skippedStale: Set<CGWindowID>
-    package let failures: [CGWindowID: WindowServerError]
+    // --- [OUTCOMES]
 
-    package init(
-        applied: [CGWindowID: CGRect] = [:],
-        skippedStale: Set<CGWindowID> = [],
-        failures: [CGWindowID: WindowServerError] = [:],
-    ) {
-        self.applied = applied
-        self.skippedStale = skippedStale
-        self.failures = failures
+    fileprivate enum Outcome: Equatable, Sendable {
+        case applied(CGRect)
+        case skippedStale
+        case failure(DomainError<WindowServerReason>)
     }
 
-    package func merging(_ other: Self) -> Self {
-        Self(
-            applied: applied.merging(other.applied) { _, rhs in rhs },
-            skippedStale: skippedStale.union(other.skippedStale),
-            failures: failures.merging(other.failures) { _, rhs in rhs },
-        )
+    private let outcomes: [CGWindowID: Outcome]
+
+    fileprivate init(_ outcomes: [CGWindowID: Outcome] = [:]) {
+        self.outcomes = outcomes
+    }
+
+    // --- [PROJECTIONS]
+
+    package var applied: [CGWindowID: CGRect] {
+        outcomes.compactMapValues { outcome in
+            guard case .applied(let frame) = outcome else { return nil }
+            return frame
+        }
+    }
+
+    package var skippedStale: Set<CGWindowID> {
+        Set(outcomes.compactMap { id, outcome in outcome == .skippedStale ? id : nil })
+    }
+
+    package var failures: [CGWindowID: DomainError<WindowServerReason>] {
+        outcomes.compactMapValues { outcome in
+            guard case .failure(let error) = outcome else { return nil }
+            return error
+        }
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class LockedWindowGenerationMap: Sendable {
-    private let state = Mutex<[CGWindowID: UInt64]>([:])
+    // --- [STATE]
+
+    private struct State: Sendable {
+        var next: UInt64 = 0
+        var generations: [CGWindowID: UInt64] = [:]
+    }
+
+    private let state = Mutex(State())
 
     public init() {}
 
+    // --- [GENERATIONS]
+
     @discardableResult
     public func advance(windowID: CGWindowID) -> UInt64 {
-        state.withLock { generations in
-            let next = generations[windowID, default: 0] &+ 1
-            generations[windowID] = next
-            return next
+        state.withLock { current in
+            current.next &+= 1
+            current.generations[windowID] = current.next
+            return current.next
         }
     }
 
     public func current(windowID: CGWindowID) -> UInt64 {
-        state.withLock { generations in generations[windowID, default: 0] }
+        state.withLock { current in current.generations[windowID, default: 0] }
     }
 
     public func isCurrent(windowID: CGWindowID, generation: UInt64) -> Bool {
-        state.withLock { generations in generations[windowID, default: 0] == generation }
+        current(windowID: windowID) == generation
     }
 
     public func remove(windowID: CGWindowID) {
-        _ = state.withLock { generations in generations.removeValue(forKey: windowID) }
+        _ = state.withLock { current in current.generations.removeValue(forKey: windowID) }
     }
 }
 
@@ -99,13 +121,9 @@ package final class FrameBatchWriter: Sendable {
         let generation: UInt64
     }
 
-    private struct MailboxState: Sendable {
-        var lanes: InlineArray<3, [CGWindowID: QueuedWrite]> = [[:], [:], [:]]
-    }
-
     // --- [PROPERTIES]
 
-    private let mailbox = Mutex(MailboxState())
+    private let mailbox = Mutex<[CGWindowID: QueuedWrite]>([:])
     package let generations: LockedWindowGenerationMap
     private let accessor: AXWindowAccess
     private let ownWindows: OwnWindowRegistry?
@@ -131,20 +149,18 @@ package final class FrameBatchWriter: Sendable {
     // --- [ENQUEUE]
 
     package func enqueue(_ request: FrameWriteRequest) {
-        let generation = generations.advance(windowID: request.windowID)
         mailbox.withLock { state in
-            state.lanes[request.lane.rawValue][request.windowID] = QueuedWrite(request: request, generation: generation)
+            let generation = generations.advance(windowID: request.windowID)
+            state[request.windowID] = QueuedWrite(request: request, generation: generation)
         }
     }
 
     package func enqueue(_ requests: Span<FrameWriteRequest>) {
-        let count = requests.count
-        guard count > 0 else { return }
         mailbox.withLock { state in
             for index in requests.indices {
                 let request = requests[index]
                 let generation = generations.advance(windowID: request.windowID)
-                state.lanes[request.lane.rawValue][request.windowID] = QueuedWrite(request: request, generation: generation)
+                state[request.windowID] = QueuedWrite(request: request, generation: generation)
             }
         }
     }
@@ -154,9 +170,7 @@ package final class FrameBatchWriter: Sendable {
     }
 
     package var pendingCount: Int {
-        mailbox.withLock { state in
-            WriteLane.allCases.map { lane in state.lanes[lane.rawValue].count }.reduce(0, +)
-        }
+        mailbox.withLock(\.count)
     }
 
     // --- [FLUSH]
@@ -165,128 +179,110 @@ package final class FrameBatchWriter: Sendable {
         let drained = drainMailbox()
         guard !drained.isEmpty else { return FrameBatchReport() }
 
-        let initialStale = Set(
-            drained
-                .filter { entry in !generations.isCurrent(windowID: entry.request.windowID, generation: entry.generation) }
-                .map(\.request.windowID)
-        )
-        let currentEntries = drained.filter { entry in !initialStale.contains(entry.request.windowID) }
-
         enum DispatchedEntry: Sendable {
-            case ownApplied(CGWindowID, CGRect)
-            case ownSkipped(CGWindowID)
-            case ownFailed(CGWindowID, WindowServerError)
+            case handled(CGWindowID, FrameBatchReport.Outcome)
             case external(QueuedWrite)
         }
 
         let dispatched: [DispatchedEntry] =
-            if let ownWindows, !currentEntries.isEmpty {
-                await MainActor.run { [generations] in
-                    currentEntries.map { entry in
-                        guard ownWindows.contains(windowID: entry.request.windowID) else {
-                            return .external(entry)
+            if let ownWindows {
+                await MainActor.run {
+                    drained.map { entry in
+                        let windowID = entry.request.windowID
+                        guard generations.isCurrent(windowID: windowID, generation: entry.generation) else {
+                            return .handled(windowID, .skippedStale)
                         }
-                        guard generations.isCurrent(windowID: entry.request.windowID, generation: entry.generation) else {
-                            return .ownSkipped(entry.request.windowID)
+                        do throws(DomainError<WindowServerReason>) {
+                            let actual = try FrameWriter.applyOwnWindow(entry.request.targetFrame, to: windowID, registry: ownWindows, policy: policy)
+                            return actual.map { .handled(windowID, .applied($0)) } ?? .external(entry)
+                        } catch {
+                            return .handled(windowID, .failure(error))
                         }
-                        return ownWindows.setFrame(entry.request.targetFrame, for: entry.request.windowID)
-                            ? .ownApplied(entry.request.windowID, entry.request.targetFrame)
-                            : .ownFailed(
-                                entry.request.windowID,
-                                WindowServerError(subject: "own window \(entry.request.windowID)", reason: .absent),
-                            )
                     }
                 }
             } else {
-                currentEntries.map { entry in .external(entry) }
+                drained.map { entry in .external(entry) }
             }
 
-        let ownReport = FrameBatchReport(
-            applied: Dictionary(
-                dispatched.compactMap { item -> (CGWindowID, CGRect)? in
-                    guard case .ownApplied(let wid, let rect) = item else { return nil }
-                    return (wid, rect)
-                },
-                uniquingKeysWith: { _, rhs in rhs },
-            ),
-            skippedStale: initialStale.union(
-                dispatched.compactMap { item -> CGWindowID? in
-                    guard case .ownSkipped(let wid) = item else { return nil }
-                    return wid
-                }
-            ),
-            failures: Dictionary(
-                dispatched.compactMap { item -> (CGWindowID, WindowServerError)? in
-                    guard case .ownFailed(let wid, let error) = item else { return nil }
-                    return (wid, error)
-                },
-                uniquingKeysWith: { _, rhs in rhs },
-            ),
+        let ownOutcomes = Dictionary(
+            uniqueKeysWithValues: dispatched.compactMap { item -> (CGWindowID, FrameBatchReport.Outcome)? in
+                guard case .handled(let windowID, let outcome) = item else { return nil }
+                return (windowID, outcome)
+            }
         )
         let externalEntries = dispatched.compactMap { item -> QueuedWrite? in
             guard case .external(let entry) = item else { return nil }
             return entry
         }
-        var report = ownReport
-
-        for (pid, entries) in Dictionary(grouping: externalEntries, by: \.request.pid) {
-            report = report.merging(await applyBatchForPID(pid, entries: entries))
+        guard !externalEntries.isEmpty else { return FrameBatchReport(ownOutcomes) }
+        let workAreas =
+            externalEntries.contains { entry in (entry.request.mode ?? policy.mode) == .automatic }
+            ? await FrameWriter.resolveWorkAreas(nil, mode: .automatic) : []
+        return await withTaskGroup(of: [CGWindowID: FrameBatchReport.Outcome].self) { group in
+            for (pid, entries) in Dictionary(grouping: externalEntries, by: \.request.pid) {
+                group.addTask { await self.applyBatchForPID(pid, entries: entries, workAreas: workAreas) }
+            }
+            let outcomes = await group.reduce(into: ownOutcomes) { current, incoming in current.merge(incoming) { _, latest in latest } }
+            return FrameBatchReport(outcomes)
         }
-
-        return report
     }
 
-    // --- [PRIVATE_HELPERS]
+    // --- [MAILBOX_DRAIN]
 
     private func drainMailbox() -> [QueuedWrite] {
-        mailbox.withLock { state in
-            WriteLane.allCases.reversed().flatMap { lane -> [QueuedWrite] in
-                let bucket = state.lanes[lane.rawValue]
-                state.lanes[lane.rawValue].removeAll(keepingCapacity: true)
-                return bucket.values.sorted(using: KeyPathComparator(\.request.windowID))
-            }
+        let drained = mailbox.withLock { state in exchange(&state, with: [:]) }
+        return drained.values.sorted { lhs, rhs in
+            lhs.request.lane == rhs.request.lane
+                ? lhs.request.windowID < rhs.request.windowID
+                : lhs.request.lane.rawValue > rhs.request.lane.rawValue
         }
     }
 
-    private func applyBatchForPID(_ pid: pid_t, entries: [QueuedWrite]) async -> FrameBatchReport {
-        do throws(WindowServerError) {
+    // --- [PROCESS_WRITES]
+
+    private func applyBatchForPID(_ pid: pid_t, entries: [QueuedWrite], workAreas: [DisplayFrame]) async -> [CGWindowID: FrameBatchReport.Outcome] {
+        guard entries.contains(where: { entry in generations.isCurrent(windowID: entry.request.windowID, generation: entry.generation) }) else {
+            return Dictionary(uniqueKeysWithValues: entries.map { entry in (entry.request.windowID, .skippedStale) })
+        }
+        do throws(DomainError<WindowServerReason>) {
             return try await FrameWriter.withSuspendedEnhancedUserInterface(
                 for: pid,
                 accessor: accessor,
                 shouldSuspend: policy.suspendEnhancedUserInterface,
                 isAssistiveTechnologyActive: isAssistiveTechnologyActive,
-            ) { () throws(WindowServerError) -> FrameBatchReport in
-                var applied: [CGWindowID: CGRect] = [:]
-                var skippedStale: Set<CGWindowID> = []
-                var failures: [CGWindowID: WindowServerError] = [:]
-                for entry in entries {
-                    let windowID = entry.request.windowID
-                    guard generations.isCurrent(windowID: windowID, generation: entry.generation) else {
-                        skippedStale.insert(windowID)
-                        continue
+            ) { [self] () throws(DomainError<WindowServerReason>) -> [CGWindowID: FrameBatchReport.Outcome] in
+                Dictionary(
+                    uniqueKeysWithValues: entries.map { entry -> (CGWindowID, FrameBatchReport.Outcome) in
+                        let windowID = entry.request.windowID
+                        guard generations.isCurrent(windowID: windowID, generation: entry.generation) else {
+                            return (windowID, .skippedStale)
+                        }
+                        let outcome = Result { () throws(DomainError<WindowServerReason>) in
+                            try FrameWriter.writeAttributesAndVerify(
+                                entry.request.targetFrame,
+                                to: windowID,
+                                pid: pid,
+                                accessor: accessor,
+                                mode: entry.request.mode ?? policy.mode,
+                                verifyReadBack: policy.verifyReadBack,
+                                tolerance: policy.readBackTolerance,
+                                workAreas: workAreas,
+                            )
+                        }
+                        return switch outcome {
+                            case .success(let frame): (windowID, .applied(frame))
+                            case .failure(let error): (windowID, .failure(error))
+                        }
                     }
-                    do throws(WindowServerError) {
-                        applied[windowID] = try FrameWriter.writeAttributesAndVerify(
-                            entry.request.targetFrame,
-                            to: windowID,
-                            pid: pid,
-                            accessor: accessor,
-                            mode: entry.request.mode ?? policy.mode,
-                            verifyReadBack: policy.verifyReadBack,
-                            tolerance: policy.readBackTolerance,
-                        )
-                    } catch {
-                        failures[windowID] = error
-                    }
-                }
-                return FrameBatchReport(applied: applied, skippedStale: skippedStale, failures: failures)
+                )
             }
         } catch {
-            let failures = Dictionary(
-                entries.map { entry in (entry.request.windowID, error) },
-                uniquingKeysWith: { _, rhs in rhs },
+            return Dictionary(
+                uniqueKeysWithValues: entries.map { entry in
+                    let windowID = entry.request.windowID
+                    return (windowID, generations.isCurrent(windowID: windowID, generation: entry.generation) ? .failure(error) : .skippedStale)
+                }
             )
-            return FrameBatchReport(failures: failures)
         }
     }
 }

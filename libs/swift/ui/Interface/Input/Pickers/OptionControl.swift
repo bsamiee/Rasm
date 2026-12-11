@@ -54,14 +54,14 @@ public enum OptionSelection<ID: Hashable & Sendable>: ~Sendable {
     public func toggle(_ id: ID) {
         let selected = selectedIDs
         guard canSelect(id) else { return }
-        replaceAll(
-            with: switch (self, selected.contains(id)) {
+        let updated: Set<ID> =
+            switch (self, selected.contains(id)) {
                 case (.single, _), (.optional, false): [id]
                 case (.optional, true): []
                 case (.multiple, true): selected.subtracting([id])
                 case (.multiple, false): selected.union([id])
             }
-        )
+        replaceAll(with: updated)
     }
 
     public func replaceAll(with ids: Set<ID>) {

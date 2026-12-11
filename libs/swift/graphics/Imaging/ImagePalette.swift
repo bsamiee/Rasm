@@ -1,3 +1,4 @@
+internal import Color
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
@@ -21,11 +22,11 @@ public struct ImagePalette: Equatable, Sendable {
         }
 
         public var relativeLuminance: Double {
-            0.2126 * Double(linearRGB.x) + 0.7152 * Double(linearRGB.y) + 0.0722 * Double(linearRGB.z)
+            PerceptualColor.relativeLuminance(linearSRGB: SIMD3<Double>(linearRGB))
         }
 
         public var prefersLightForeground: Bool {
-            relativeLuminance <= 0.179
+            PerceptualColor.prefersLightForeground(linearSRGB: SIMD3<Double>(linearRGB))
         }
 
         public var cgColor: CGColor? {
@@ -56,7 +57,7 @@ public struct ImagePalette: Equatable, Sendable {
         from image: CIImage,
         count: Int = 5,
         context: CIContext? = nil,
-    ) throws(ImagingError) -> Self? {
+    ) throws(DomainError<ImagingReason>) -> Self? {
         try ImagePaletteExtractor(context: context)?.palette(in: image, requestedCount: count)
     }
 
@@ -65,7 +66,7 @@ public struct ImagePalette: Equatable, Sendable {
         from source: ImageThumbnail,
         count: Int = 5,
         queue: ImagingQueue? = nil,
-    ) async throws(ImagingError) -> Self? {
+    ) async throws(DomainError<ImagingReason>) -> Self? {
         let thumbnail = try await source.decode(maximumPixelDimension: ImagePaletteExtractor.maximumDimension)
         try checkImagingCancellation(subject: "ImagePalette")
         return try extract(from: CIImage(cgImage: thumbnail), count: count, context: queue?.ciContext)
@@ -93,11 +94,11 @@ private struct ImagePaletteExtractor: Sendable {
 
     // --- [CLUSTERING]
 
-    func palette(in image: CIImage, requestedCount: Int) throws(ImagingError) -> ImagePalette? {
+    func palette(in image: CIImage, requestedCount: Int) throws(DomainError<ImagingReason>) -> ImagePalette? {
         let extent = image.extent
         guard !extent.isNull, !extent.isEmpty else { return nil }
         guard !extent.isInfinite, extent.width.isFinite, extent.height.isFinite else {
-            throw ImagingError(subject: "ImagePalette", reason: .invalidInput("non-finite image extent"))
+            throw DomainError<ImagingReason>(subject: "ImagePalette", reason: .invalidInput("non-finite image extent"))
         }
         let boundedDimension = CGFloat(Self.maximumDimension)
         let prepared: CIImage =
@@ -134,7 +135,7 @@ private struct ImagePaletteExtractor: Sendable {
         return CIImage(bitmapData: bytes, bytesPerRow: bytes.count, size: CGSize(width: pixels.count, height: 1), format: .RGBAf, colorSpace: space)
     }
 
-    private func pixels(in image: CIImage, colorSpace targetSpace: CGColorSpace?) throws(ImagingError) -> [SIMD4<Float>] {
+    private func pixels(in image: CIImage, colorSpace targetSpace: CGColorSpace?) throws(DomainError<ImagingReason>) -> [SIMD4<Float>] {
         try checkImagingCancellation(subject: "ImagePalette")
         let extent = image.extent
         guard extent.isFiniteNonEmpty else { return [] }
@@ -144,7 +145,7 @@ private struct ImagePaletteExtractor: Sendable {
         let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: MemoryLayout<SIMD4<Float>>.stride)
         guard !countOverflow, !rowOverflow, width > 0, height > 0 else { return [] }
         var pixels = Array(repeating: SIMD4<Float>.zero, count: pixelCount)
-        try pixels.withUnsafeMutableBufferPointer { buffer throws(ImagingError) in
+        try pixels.withUnsafeMutableBufferPointer { buffer throws(DomainError<ImagingReason>) in
             guard let base = buffer.baseAddress else { return }
             let destination = unsafe CIRenderDestination(bitmapData: UnsafeMutableRawPointer(base), width: width, height: height, bytesPerRow: rowBytes, format: .RGBAf)
             destination.alphaMode = .unpremultiplied
@@ -154,14 +155,14 @@ private struct ImagePaletteExtractor: Sendable {
                 let task = try context.startTask(toRender: image, from: extent, to: destination, at: .zero)
                 _ = try task.waitUntilCompleted()
             } catch {
-                throw ImagingError(subject: "ImagePalette", reason: .renderFailed(error as NSError))
+                throw DomainError<ImagingReason>(subject: "ImagePalette", reason: .renderFailed(error as NSError))
             }
         }
         try checkImagingCancellation(subject: "ImagePalette")
         return pixels
     }
 
-    private func coveredColors(in image: CIImage, with filter: any CIFilter & CIKMeans) throws(ImagingError) -> [ImagePalette.Swatch] {
+    private func coveredColors(in image: CIImage, with filter: any CIFilter & CIKMeans) throws(DomainError<ImagingReason>) -> [ImagePalette.Swatch] {
         let sampled = try pixels(in: image, colorSpace: space)
         let visibleEntries: [(SIMD3<Float>, Double)] = sampled.compactMap { pixel in
             guard pixel.w > 0, pixel.w.isFinite, pixel.x.isFinite, pixel.y.isFinite, pixel.z.isFinite else { return nil }
@@ -195,7 +196,7 @@ private struct ImagePaletteExtractor: Sendable {
         return try clusterColors(in: row(from: expanded), with: filter)
     }
 
-    private func clusterColors(in image: CIImage, with filter: any CIFilter & CIKMeans) throws(ImagingError) -> [ImagePalette.Swatch] {
+    private func clusterColors(in image: CIImage, with filter: any CIFilter & CIKMeans) throws(DomainError<ImagingReason>) -> [ImagePalette.Swatch] {
         let extent = image.extent
         filter.inputImage = image
         filter.extent = extent
@@ -213,7 +214,7 @@ private struct ImagePaletteExtractor: Sendable {
         return try averageSwatch(in: image).map { average in [average] } ?? []
     }
 
-    private func averageSwatch(in image: CIImage) throws(ImagingError) -> ImagePalette.Swatch? {
+    private func averageSwatch(in image: CIImage) throws(DomainError<ImagingReason>) -> ImagePalette.Swatch? {
         let average = CIFilter.areaAverage()
         average.inputImage = image
         average.extent = image.extent
@@ -231,7 +232,7 @@ private struct ImagePaletteExtractor: Sendable {
 
     // --- [ACCENTS]
 
-    private func rankAccents(_ swatches: [ImagePalette.Swatch]) throws(ImagingError) -> [ImagePalette.Swatch] {
+    private func rankAccents(_ swatches: [ImagePalette.Swatch]) throws(DomainError<ImagingReason>) -> [ImagePalette.Swatch] {
         guard swatches.count >= 2 else { return swatches }
         let colors = row(from: swatches.map { entry in SIMD4(entry.linearRGB, 1) })
         let lab = try pixels(in: colors.convertingWorkingSpaceToLab(), colorSpace: nil)
@@ -243,7 +244,7 @@ private struct ImagePaletteExtractor: Sendable {
         }.map(\.swatch)
     }
 
-    private func distinctAccent(from accent: ImagePalette.Swatch, among candidates: ArraySlice<ImagePalette.Swatch>) throws(ImagingError) -> ImagePalette.Swatch? {
+    private func distinctAccent(from accent: ImagePalette.Swatch, among candidates: ArraySlice<ImagePalette.Swatch>) throws(DomainError<ImagingReason>) -> ImagePalette.Swatch? {
         guard !candidates.isEmpty else { return nil }
         let colors = row(from: candidates.map { entry in SIMD4(entry.linearRGB, 1) })
         let reference = row(from: [SIMD4(accent.linearRGB, 1)]).clampedToExtent().cropped(to: colors.extent)

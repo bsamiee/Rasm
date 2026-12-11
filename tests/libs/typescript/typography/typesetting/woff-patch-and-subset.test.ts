@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { assert, describe, it, onTestFinished, vi } from '@effect/vitest';
 import { TypographyError } from '@rasm/typography/errors';
 import { Face } from '@rasm/typography/font/face';
@@ -12,9 +11,8 @@ import { woff2Encode } from 'woff-lib/encode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REQUIRE = createRequire(import.meta.url);
-const INTER_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
-const SOURCE_SERIF_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2'));
+const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
+const SOURCE_SERIF_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2')));
 const SERVICES = Layer.merge(Face.layer(16).pipe(Layer.provide(Digest.layerWebCrypto)), Subset.layer);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -88,7 +86,9 @@ describe('woff-lib@0.1.0 and opentype.js@2.0.0 workspace patch guards', () => {
             [0, 700],
         ];
         vi.useFakeTimers();
-        onTestFinished(() => vi.useRealTimers());
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
         vi.setSystemTime(1_735_689_600_000);
         const first = makeGlyphFont({ createdTimestamp: 1_700_000_000, vertices });
         vi.setSystemTime(1_813_062_896_000);

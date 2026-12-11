@@ -1,7 +1,7 @@
 use core::assert_matches;
 use std::collections::{BTreeSet, HashMap};
-use std::io::{self, Cursor};
-use std::sync::{Arc, LazyLock};
+use std::io::Cursor;
+use std::sync::Arc;
 
 use arrow::array::{BinaryArray, FixedSizeBinaryArray, Float64Array, Int32Array};
 use arrow::datatypes::{DataType, Field, Schema};
@@ -25,15 +25,11 @@ use rasm_arrow::{Record, Scan, TablesError, lookup};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::Builder;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
 use crate::fixtures::{Failure, ItemUuid, OptionalRecord, Sample};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| Builder::new_current_thread().build());
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,17 +46,17 @@ impl Record for KeyOnly {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn sample_row(index: u8) -> Sample {
+fn sample_row(index: u8) -> Result<Sample, jiff::Error> {
     let mut bytes = [0_u8; 16];
     bytes[0] = index;
-    bytes[15] = index.wrapping_mul(37);
-    Sample {
+    bytes[15] = index ^ 0x5A;
+    Ok(Sample {
         id: ItemUuid::from_bytes(bytes),
-        recorded_at: Timestamp::from_millisecond(1_700_000_000_000 + i64::from(index) * 1_000).unwrap_or(Timestamp::UNIX_EPOCH),
+        recorded_at: Timestamp::from_millisecond(1_700_000_000_000 + i64::from(index) * 1_000)?,
         span: Length::new::<meter>(f64::from(index)),
         label: Some(format!("item-{index}")),
         tags: vec![i32::from(index)],
-    }
+    })
 }
 
 async fn external_parquet<T>(rows: &[T], properties: WriterProperties) -> Result<Bytes, Failure>
@@ -82,7 +78,7 @@ where T: Record + Serialize {
 #[case::neither_bloom_nor_page_index(false, false)]
 #[tokio::test]
 async fn lookup_matches_exact_subset_across_all_four_pruning_configurations(#[case] with_bloom: bool, #[case] with_page_index: bool) -> Result<(), Failure> {
-    let rows = (0_u8..48).map(sample_row).collect::<Vec<_>>();
+    let rows = (0_u8..48).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let stats = if with_page_index { EnabledStatistics::Page } else { EnabledStatistics::Chunk };
     let props = WriterProperties::builder()
         .set_max_row_group_row_count(Some(12))
@@ -112,7 +108,7 @@ async fn lookup_matches_exact_subset_across_all_four_pruning_configurations(#[ca
 #[case::missing_in_record("absent")]
 #[tokio::test]
 async fn lookup_refuses_column_without_uuid_extension(#[case] column: &str) -> Result<(), Failure> {
-    let rows = (0_u8..4).map(sample_row).collect::<Vec<_>>();
+    let rows = (0_u8..4).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let bytes = external_parquet(&rows, WriterProperties::default()).await?;
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
     let bad = lookup::<Sample, _, _, _>(builder, Scan::default(), column, [rows[0].id]).await.err();
@@ -122,7 +118,7 @@ async fn lookup_refuses_column_without_uuid_extension(#[case] column: &str) -> R
 
 #[tokio::test]
 async fn lookup_refuses_out_of_bounds_row_group() -> Result<(), Failure> {
-    let rows = (0_u8..4).map(sample_row).collect::<Vec<_>>();
+    let rows = (0_u8..4).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let bytes = external_parquet(&rows, WriterProperties::default()).await?;
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
     let bad = lookup::<Sample, _, _, _>(builder, Scan { row_groups: Some(vec![1]), .. }, "id", [rows[0].id]).await.err();
@@ -162,7 +158,7 @@ async fn lookup_matches_duplicate_rows_but_excludes_null_and_unrequested_keys() 
 
 #[tokio::test]
 async fn lookup_intersects_selected_row_groups_rows_and_caller_filter() -> Result<(), Failure> {
-    let rows = (0_u8..18).map(sample_row).collect::<Vec<_>>();
+    let rows = (0_u8..18).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let bytes = external_parquet(&rows, WriterProperties::builder().set_max_row_group_row_count(Some(6)).build()).await?;
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
     assert_eq!(builder.metadata().num_row_groups(), 3);
@@ -239,12 +235,12 @@ fn lookup_matches_brute_force_filter_across_multi_row_group_parquet(
     #[strategy = prop::collection::vec(0_u8..32, 1..40)] indices: Vec<u8>,
     #[strategy = prop::collection::vec(0_u8..36, 0..10)] query_indices: Vec<u8>,
 ) -> Result<(), TestCaseError> {
-    let rows = indices.into_iter().map(sample_row).collect::<Vec<_>>();
-    let queries = query_indices.into_iter().map(|idx| sample_row(idx).id).collect::<Vec<_>>();
+    let rows = indices.into_iter().map(sample_row).collect::<Result<Vec<_>, _>>()?;
+    let queries = query_indices.into_iter().map(|idx| sample_row(idx).map(|row| row.id)).collect::<Result<Vec<_>, _>>()?;
     let wanted = queries.iter().copied().collect::<BTreeSet<_>>();
     let expected = rows.iter().filter(|row| wanted.contains(&row.id)).cloned().collect::<Vec<_>>();
 
-    let runtime = RUNTIME.as_ref().map_err(|error| TestCaseError::fail(error.to_string()))?;
+    let runtime = Builder::new_current_thread().build()?;
     let got = runtime
         .block_on(async {
             let props = WriterProperties::builder()

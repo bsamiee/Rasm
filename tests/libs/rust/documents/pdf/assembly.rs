@@ -17,12 +17,20 @@ use uom::si::f64::LinearNumberDensity;
 use uom::si::linear_number_density::per_inch;
 
 use super::extraction::raw_pdf;
-use crate::{Failure, base_options, point_unit, rect_fill, simple_page};
+use crate::{Failure, Missing, base_options, point_unit, rect_fill, simple_page};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn page_annots(document: &lopdf::Document, page: lopdf::ObjectId) -> Result<Vec<Object>, Failure> {
+    match document.get_dictionary(page)?.get(ANNOTS) {
+        Ok(object) => Ok(object.as_array()?.clone()),
+        Err(lopdf::Error::DictKey(_)) => Ok(Vec::new()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn low_dpi_raster() -> Result<Raster, Failure> {
-    let resolution = rasm_drawing::Resolution::try_new(LinearNumberDensity::new::<per_inch>(36.0)).map_err(|_| Failure::Missing("resolution"))?;
+    let resolution = rasm_drawing::Resolution::try_new(LinearNumberDensity::new::<per_inch>(36.0))?;
     Ok(Raster { resolution, .. })
 }
 
@@ -34,12 +42,12 @@ fn colored_doc(colors: &[[f32; 3]], layer_name: &str, visibility: Visibility) ->
             simple_page(Size::new(100.0, 100.0), vec![layer])
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(author(NEVec::try_from_vec(pages).ok_or(Failure::Missing("nonempty pages"))?, &base_options()?)?)
+    Ok(author(NEVec::try_from_vec(pages).ok_or(Failure::Missing(Missing::NonemptyPages))?, &base_options()?)?)
 }
 
 fn add_widget_field(document: &Document, field_name: &str) -> Result<Document, Failure> {
     let mut structure = lopdf::Document::load_mem(document.data().as_ref())?;
-    let page = structure.page_iter().next().ok_or(Failure::Missing("page"))?;
+    let page = structure.page_iter().next().ok_or(Failure::Missing(Missing::Page))?;
     let widget = structure.try_add_object(dictionary! {
         "Type" => "Annot",
         "Subtype" => "Widget",
@@ -49,7 +57,7 @@ fn add_widget_field(document: &Document, field_name: &str) -> Result<Document, F
         "Rect" => vec![Object::from(10), Object::from(10), Object::from(80), Object::from(30)],
         "P" => page,
     })?;
-    let mut annots = structure.get_dictionary(page)?.get(ANNOTS).and_then(Object::as_array).cloned().unwrap_or_default();
+    let mut annots = page_annots(&structure, page)?;
     annots.push(Object::Reference(widget));
     structure.get_dictionary_mut(page)?.set(ANNOTS, annots);
     let form = structure.try_add_object(dictionary! {
@@ -106,16 +114,16 @@ fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Resu
     assert_eq!(parts.len(), 2);
 
     let first_only = lopdf::Document::load_mem(parts[0].data().as_ref())?;
-    let p0_only = first_only.page_iter().next().ok_or(Failure::Missing("p0"))?;
-    let retained_only = first_only.get_dictionary(p0_only)?.get(ANNOTS).and_then(Object::as_array).cloned().unwrap_or_default();
+    let p0_only = first_only.page_iter().next().ok_or(Failure::Missing(Missing::FirstPage))?;
+    let retained_only = page_annots(&first_only, p0_only)?;
     assert_eq!(retained_only.len(), 0, "link to excluded page 1 must be dropped");
 
     let both = lopdf::Document::load_mem(parts[1].data().as_ref())?;
     let pages = both.page_iter().collect::<Vec<_>>();
-    let [target, p0_both] = pages.as_slice() else {
-        return Err(Failure::Missing("two reordered pages"));
+    let [target, p0_both] = &pages else {
+        return Err(Failure::Missing(Missing::TwoReorderedPages));
     };
-    let retained_both = both.get_dictionary(*p0_both)?.get(ANNOTS).and_then(Object::as_array).cloned().unwrap_or_default();
+    let retained_both = page_annots(&both, *p0_both)?;
     assert_eq!(retained_both.len(), 1, "link to included page 1 must be kept");
     let link_dict = both.dereference(&retained_both[0])?.1.as_dict()?;
     let destination = match link_dict.get(DEST) {
@@ -129,7 +137,7 @@ fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Resu
 
 fn tagged(document: &Document) -> Result<Document, Failure> {
     let mut structure = lopdf::Document::load_mem(document.data().as_ref())?;
-    let page = structure.page_iter().next().ok_or(Failure::Missing("page"))?;
+    let page = structure.page_iter().next().ok_or(Failure::Missing(Missing::Page))?;
     let content = structure.get_page_content(page);
     let marked = [b"/P << /MCID 0 >> BDC\n".as_slice(), &content, b"\nEMC"].concat();
     structure.change_page_content(page, marked)?;
@@ -182,7 +190,7 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
             Ok::<_, lopdf::Error>((elem.get(b"P")?.as_reference()?, elem.get(b"Pg")?.as_reference()?, elem.get(K)?.as_array()?[0].as_i64()?))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let root = root.ok_or(Failure::Missing("indirect structure root"))?;
+    let root = root.ok_or(Failure::Missing(Missing::IndirectStructureRoot))?;
     assert_eq!(parents, [(root, pages[0], 0), (root, pages[1], 0)]);
     assert_eq!(struct_root.get(PARENT_TREE_NEXT_KEY)?.as_i64()?, 2);
 
@@ -190,8 +198,8 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
     let first_struct = lopdf::Document::load_mem(split_first[0].data().as_ref())?;
     let first_form = first_struct.dereference(first_struct.catalog()?.get(ACRO_FORM)?)?.1.as_dict()?;
     let first_fields = first_form.get(FIELDS)?.as_array()?;
-    let [field] = first_fields.as_slice() else {
-        return Err(Failure::Missing("one retained field"));
+    let [field] = first_fields else {
+        return Err(Failure::Missing(Missing::OneRetainedField));
     };
     assert_eq!(lopdf::decode_text_string(first_struct.dereference(field)?.1.as_dict()?.get(b"T")?)?, "BetaField");
     Ok(())
@@ -217,8 +225,8 @@ fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure>
     let doc = raw_pdf(&[b"", b""])?;
     let mut named_doc = lopdf::Document::load_mem(doc.data().as_ref())?;
     let pages = named_doc.page_iter().collect::<Vec<_>>();
-    let [page, target] = pages.as_slice() else {
-        return Err(Failure::Missing("two pages"));
+    let [page, target] = &pages else {
+        return Err(Failure::Missing(Missing::TwoPages));
     };
     let dest = Object::Array(vec![Object::Reference(*target), Object::Name(b"Fit".to_vec())]);
     named_doc.catalog_mut()?.set(b"Dests", Dictionary::from_iter([(b"Home".to_vec(), dest)]));
@@ -235,8 +243,8 @@ fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure>
     let reassembled = assemble(nev![Part { document: with_named, pages: Some(nev![1, 0]) }], "rasm-test")?;
     let check = lopdf::Document::load_mem(reassembled.data().as_ref())?;
     let reordered = check.page_iter().collect::<Vec<_>>();
-    let [destination, source] = reordered.as_slice() else {
-        return Err(Failure::Missing("two rearranged pages"));
+    let [destination, source] = &reordered else {
+        return Err(Failure::Missing(Missing::TwoRearrangedPages));
     };
     let check_annots = check.get_dictionary(*source)?.get(ANNOTS)?.as_array()?;
     let rewritten = check.dereference(&check_annots[0])?.1.as_dict()?;

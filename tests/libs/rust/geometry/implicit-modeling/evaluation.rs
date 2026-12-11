@@ -1,6 +1,6 @@
-use core::assert_matches;
 use core::num::NonZero;
 use core::range::RangeInclusive;
+use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use fidget::context::Tree;
@@ -13,7 +13,7 @@ use proptest::{prop_assert, prop_assert_eq, prop_oneof, property_test};
 use rasm_implicit_modeling::{Classification, Domain, Evaluation, Field, ImplicitError, Shape, bounds, classify, distance, place, project, sample, shell};
 use rstest::rstest;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ fn plane_samples_follow_signed_orthogonal_distance() -> Result<(), Failure> {
     let on_plane = Point3::new(1.0, -1.0, 0.5);
     let values = sample::<(f64, Vector3<f64>)>(&shape, &eval_single(), [on_plane - 2.5 * normal, on_plane, on_plane + 3.25 * normal])?;
     assert_eq!(values.len(), 3);
-    values.iter().zip([-2.5, 0.0, 3.25]).for_each(|((value, gradient), want)| {
+    iter::zip(&values, [-2.5, 0.0, 3.25]).for_each(|((value, gradient), want)| {
         assert_abs_diff_eq!(*value, want, epsilon = 1.0e-5);
         assert_abs_diff_eq!(gradient.as_slice(), normal.as_slice(), epsilon = 1.0e-5);
     });
@@ -76,7 +76,7 @@ fn world_shifted_field_keeps_precision_far_from_origin() -> Result<(), Failure> 
     let offsets = [Vector3::new(1.5, 0.0, 0.0), Vector3::new(0.0, 2.5, 0.0), Vector3::new(0.0, 0.0, -0.5)];
     let values = sample::<(f64, Vector3<f64>)>(&shape, &eval_single(), offsets.map(|offset| origin + offset))?;
     assert_eq!(values.len(), 3);
-    values.iter().zip([(0.0, Vector3::x()), (1.0, Vector3::y()), (-1.0, -Vector3::z())]).for_each(|((value, gradient), (want, normal))| {
+    iter::zip(&values, [(0.0, Vector3::x()), (1.0, Vector3::y()), (-1.0, -Vector3::z())]).for_each(|((value, gradient), (want, normal))| {
         assert_abs_diff_eq!(*value, want, epsilon = 1.0e-5);
         assert_abs_diff_eq!(gradient.as_slice(), normal.as_slice(), epsilon = 1.0e-5);
     });
@@ -104,7 +104,7 @@ fn invalid_tolerance_never_accepts_unprojected_point(#[case] tolerance: f64, #[c
 fn one_newton_step_projects_exact_sphere_radially() -> Result<(), Failure> {
     let shape = Shape::from(Field { origin: Point3::origin(), tree: sphere_tree(1.0) });
     let projected = project(&shape, &eval_single(), 1.0e-5, const { NonZero::new(1).unwrap() }, [Point3::new(3.0, 4.0, 0.0), Point3::new(0.0, 0.0, -0.5)])?;
-    let outside = projected[0].ok_or(Failure::Missing("exterior sphere projection"))?;
+    let outside = projected[0].ok_or(Failure::Missing(Missing::ExteriorSphereProjection))?;
     assert_abs_diff_eq!(outside.coords.as_slice(), [0.6, 0.8, 0.0].as_slice(), epsilon = 1.0e-5);
     assert_eq!(projected[1], Some(Point3::new(0.0, 0.0, -1.0)));
     Ok(())
@@ -122,7 +122,7 @@ fn nonconverged_quadratic_is_not_returned_after_one_step() -> Result<(), Failure
 fn multiple_newton_steps_converge_on_quadratic_root() -> Result<(), Failure> {
     let shape = Shape::from(Field { origin: Point3::origin(), tree: Tree::x().square() - 1.0 });
     let projected = project(&shape, &eval_single(), 1.0e-5, const { NonZero::new(8).unwrap() }, [Point3::new(3.0, 2.0, -4.0)])?;
-    let point = projected[0].ok_or(Failure::Missing("quadratic root"))?;
+    let point = projected[0].ok_or(Failure::Missing(Missing::QuadraticRoot))?;
     assert_abs_diff_eq!(point.coords.as_slice(), [1.0, 2.0, -4.0].as_slice(), epsilon = 1.0e-5);
     Ok(())
 }
@@ -140,7 +140,7 @@ fn projection_reports_original_index_when_final_step_leaves_field_domain() {
 #[case::straddling(Point3::new(1.0, -2.0, -0.5), Point3::new(3.0, 0.0, 1.5), Classification::Straddling)]
 fn shifted_sphere_interval_classifies_domain(#[case] start: Point3<f64>, #[case] last: Point3<f64>, #[case] expected: Classification) -> Result<(), Failure> {
     let shape = Shape::from(Field { origin: Point3::new(2.0, -1.0, 0.5), tree: sphere_tree(1.0) });
-    let domain = Domain::new(RangeInclusive { start, last }).ok_or(Failure::Missing("domain"))?;
+    let domain = Domain::new(RangeInclusive { start, last }).ok_or(Failure::Missing(Missing::Domain))?;
     assert_eq!(classify(&shape, &eval_single(), domain)?, expected);
     Ok(())
 }
@@ -149,9 +149,9 @@ fn shifted_sphere_interval_classifies_domain(#[case] start: Point3<f64>, #[case]
 fn octree_bounds_enclose_every_sphere_extent_within_cell_size() -> Result<(), Failure> {
     let center = Point3::new(2.0, -1.0, 0.5);
     let shape = Shape::from(Field { origin: center, tree: sphere_tree(1.0) });
-    let domain = Domain::new(RangeInclusive { start: center - Vector3::repeat(4.0), last: center + Vector3::repeat(4.0) }).ok_or(Failure::Missing("search domain"))?;
+    let domain = Domain::new(RangeInclusive { start: center - Vector3::repeat(4.0), last: center + Vector3::repeat(4.0) }).ok_or(Failure::Missing(Missing::SearchDomain))?;
     let size = 0.25;
-    let span: RangeInclusive<Point3<f64>> = bounds(&shape, &eval_single(), size, domain)?.ok_or(Failure::Missing("sphere bounds"))?.into();
+    let span: RangeInclusive<Point3<f64>> = bounds(&shape, &eval_single(), size, domain)?.ok_or(Failure::Missing(Missing::SphereBounds))?.into();
     let inner = center - Vector3::repeat(1.0);
     let outer = center + Vector3::repeat(1.0);
     (0..3).for_each(|axis| {
@@ -166,7 +166,7 @@ fn octree_bounds_enclose_every_sphere_extent_within_cell_size() -> Result<(), Fa
 #[case::disjoint(Point3::new(3.0, 4.0, 5.0), Point3::new(4.0, 5.0, 6.0))]
 fn bounds_find_no_surface_in_uniform_sign_domains(#[case] start: Point3<f64>, #[case] last: Point3<f64>) -> Result<(), Failure> {
     let shape = Shape::from(Field { origin: Point3::origin(), tree: sphere_tree(1.0) });
-    let domain = Domain::new(RangeInclusive { start, last }).ok_or(Failure::Missing("domain"))?;
+    let domain = Domain::new(RangeInclusive { start, last }).ok_or(Failure::Missing(Missing::Domain))?;
     assert_eq!(bounds(&shape, &eval_single(), 0.25, domain)?, None);
     Ok(())
 }
@@ -185,7 +185,7 @@ fn domain_rejects_degenerate_and_non_finite_bounds(#[case] start: Point3<f64>, #
 fn domain_span_preserves_small_extents_at_large_world_offset() -> Result<(), Failure> {
     let start = Point3::new(1.0e15, -2.0e15, 3.0e15);
     let last = start + Vector3::new(3.0, 4.5, 5.0);
-    let span: RangeInclusive<Point3<f64>> = Domain::new(RangeInclusive { start, last }).ok_or(Failure::Missing("finite offset domain"))?.into();
+    let span: RangeInclusive<Point3<f64>> = Domain::new(RangeInclusive { start, last }).ok_or(Failure::Missing(Missing::FiniteOffsetDomain))?.into();
     assert_eq!((span.start, span.last), (start, last));
     Ok(())
 }
@@ -217,7 +217,7 @@ fn cancelled_evaluation_refuses_samples() {
 fn missing_parameter_names_exact_unbound_variable() -> Result<(), Failure> {
     let variable = Var::new();
     let shape = Shape::from(Field { origin: Point3::origin(), tree: Tree::z() + Tree::from(variable) });
-    let missing = variable.index().ok_or(Failure::Missing("parameter index"))?;
+    let missing = variable.index().ok_or(Failure::Missing(Missing::ParameterIndex))?;
     assert_matches!(sample::<f64>(&shape, &eval_single(), [Point3::origin()]), Err(ImplicitError::Evaluation(ShapeBulkEvalError::MissingVar(MissingVar { var }))) if var == missing);
     let mut vars = ShapeVars::new();
     _ = vars.insert(missing, 2.5);
@@ -235,7 +235,7 @@ fn missing_parameter_names_exact_unbound_variable() -> Result<(), Failure> {
 #[case::too_fine(1.0e-20)]
 fn bounds_rejects_unresolvable_cell_size(#[case] size: f64) -> Result<(), Failure> {
     let shape = Shape::from(Field { origin: Point3::origin(), tree: sphere_tree(1.0) });
-    let domain = Domain::new(RangeInclusive { start: Point3::new(-1.0, -1.0, -1.0), last: Point3::new(1.0, 1.0, 1.0) }).ok_or(Failure::Missing("domain"))?;
+    let domain = Domain::new(RangeInclusive { start: Point3::new(-1.0, -1.0, -1.0), last: Point3::new(1.0, 1.0, 1.0) }).ok_or(Failure::Missing(Missing::Domain))?;
     assert_matches!(bounds(&shape, &eval_single(), size, domain), Err(ImplicitError::Resolution { size: given, extent: 1.0 }) if given.to_bits() == size.to_bits());
     Ok(())
 }
@@ -310,13 +310,13 @@ fn parallel_and_serial_batches_preserve_values_gradients_and_order(
     let (x, y, z) = Tree::axes();
     let shape = Shape::from(Field { origin: Point3::origin(), tree: x + 2.0 * y - 3.0 * z });
     let points: Vec<_> = (0..25).map(|index| Point3::new(f64::from(index).mul_add(0.25, start), 2.0, 1.5)).collect();
-    let parallel = Evaluation { batch: NonZero::new(chunk).ok_or(Failure::Missing("batch"))?, threads: Some(&ThreadPool::Global), .. };
+    let parallel = Evaluation { batch: NonZero::new(chunk).ok_or(Failure::Missing(Missing::Batch))?, threads: Some(&ThreadPool::Global), .. };
     let serial = sample::<(f64, Vector3<f64>)>(&shape, &eval_single(), &points)?;
     let threaded = sample::<(f64, Vector3<f64>)>(&shape, &parallel, &points)?;
     let bits = |samples: &[(f64, Vector3<f64>)]| samples.iter().map(|(value, gradient)| (value.to_bits(), gradient.map(f64::to_bits))).collect::<Vec<_>>();
     prop_assert_eq!(bits(&serial), bits(&threaded));
     prop_assert_eq!(serial.len(), points.len());
-    for (point, (value, gradient)) in points.iter().zip(serial) {
+    for (point, (value, gradient)) in iter::zip(&points, serial) {
         let expected = point.x - 0.5;
         prop_assert!((value - expected).abs() < 1.0e-5, "sample at {point}: {value} vs {expected}");
         prop_assert_eq!(gradient, Vector3::new(1.0, 2.0, -3.0));

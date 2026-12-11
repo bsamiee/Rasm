@@ -23,7 +23,7 @@ use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 use validated::Validated;
 
-use crate::fixture::{Failure, fixed_now, memory_project};
+use crate::fixture::{Failure, Missing, fixed_now, memory_project};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,9 +35,9 @@ fn pdf_exports_all_pages_with_exact_media_boxes_and_utc_timestamp() -> Result<()
     let warned = compile::<PagedDocument>(&project)?;
     let options = BundleOptions { pdf: PdfOptions { timestamp: timestamp(&fixed_now()?), ..PdfOptions::default() }, ..BundleOptions::default() };
     let files = paged(&project, &warned.output, PagedFormat::Pdf, &options, &Raster::default(), &IndexMap::new()).ok().map_err(Failure::Errors)?.files.collect::<Result<Vec<_>, _>>()?;
-    let [file] = files.try_into().map_err(|_| Failure::Missing("one PDF artifact"))?;
+    let [file] = files.try_into().map_err(|_| Failure::Missing(Missing::OnePdfArtifact))?;
     assert_eq!(file.path, VirtualPath::new("main.pdf")?);
-    let parsed = Pdf::new(file.bytes.as_slice().to_vec()).map_err(|_| Failure::Missing("valid PDF"))?;
+    let parsed = Pdf::new(file.bytes.as_slice().to_vec()).map_err(|_| Failure::Missing(Missing::ValidPdf))?;
     assert_eq!(
         parsed
             .pages()
@@ -60,7 +60,7 @@ fn selected_page_ranges_preserve_physical_page_number_in_file_path() -> Result<(
     let second = NonZero::new(2);
     let options = BundleOptions { pdf: PdfOptions { page_ranges: Some(PageRanges::new(vec![second..=second])), ..PdfOptions::default() }, ..BundleOptions::default() };
     let generated = paged(&project, &warned.output, PagedFormat::Svg, &options, &Raster::default(), &IndexMap::new()).ok().map_err(Failure::Errors)?.files.collect::<Result<Vec<_>, _>>()?;
-    let [file] = generated.try_into().map_err(|_| Failure::Missing("one selected SVG artifact"))?;
+    let [file] = generated.try_into().map_err(|_| Failure::Missing(Missing::OneSelectedSvgArtifact))?;
     assert_eq!(file.path, VirtualPath::new("main.2.svg")?);
     let direct = typst_svg::svg(&warned.output.pages()[1], &options.svg);
     assert_eq!(file.bytes.as_slice(), direct.as_bytes());
@@ -86,22 +86,22 @@ fn no_selected_pages_removes_prior_pdf_artifact() -> Result<(), Failure> {
 
 #[rstest]
 #[case::default(None, (144, 96), 5669)]
-#[case::fit_both(Some(Axes::new(NonZero::new(36).ok_or(Failure::Missing("fit x"))?, NonZero::new(24).ok_or(Failure::Missing("fit y"))?)), (36, 24), 1417)]
-#[case::fit_height(Some(Axes::new(NonZero::new(80).ok_or(Failure::Missing("fit x"))?, NonZero::new(20).ok_or(Failure::Missing("fit y"))?)), (30, 20), 1181)]
-#[case::no_upscale(Some(Axes::new(NonZero::new(500).ok_or(Failure::Missing("fit x"))?, NonZero::new(500).ok_or(Failure::Missing("fit y"))?)), (144, 96), 5669)]
+#[case::fit_both(Some(Axes::new(const { NonZero::new(36).unwrap() }, const { NonZero::new(24).unwrap() })), (36, 24), 1417)]
+#[case::fit_height(Some(Axes::new(const { NonZero::new(80).unwrap() }, const { NonZero::new(20).unwrap() })), (30, 20), 1181)]
+#[case::no_upscale(Some(Axes::new(const { NonZero::new(500).unwrap() }, const { NonZero::new(500).unwrap() })), (144, 96), 5669)]
 fn png_dimensions_density_and_rgba_follow_page_scale(#[case] fit: Option<Axes<NonZero<u32>>>, #[case] wanted: (u32, u32), #[case] density: u32) -> Result<(), Failure> {
     let project = memory_project("main.typ", &[("main.typ", &page_source(&["One"]))], Features::default())?;
     let warned = compile::<PagedDocument>(&project)?;
     let raster = Raster { fit, ..Raster::default() };
     let files = paged(&project, &warned.output, PagedFormat::Png, &BundleOptions::default(), &raster, &IndexMap::new()).ok().map_err(Failure::Errors)?.files.collect::<Result<Vec<_>, _>>()?;
-    let [file] = files.try_into().map_err(|_| Failure::Missing("one PNG artifact"))?;
+    let [file] = files.try_into().map_err(|_| Failure::Missing(Missing::OnePngArtifact))?;
     let decoder = png::Decoder::new(Cursor::new(file.bytes.as_slice()));
     let mut reader = decoder.read_info()?;
     let info = reader.info();
     assert_eq!((info.width, info.height), wanted);
     assert_eq!((info.color_type, info.bit_depth), (png::ColorType::Rgba, png::BitDepth::Eight));
     assert_matches!(info.pixel_dims, Some(png::PixelDimensions { unit: png::Unit::Meter, xppu, yppu }) if xppu == density && yppu == density);
-    let mut bytes = vec![0; reader.output_buffer_size().ok_or(Failure::Missing("PNG output buffer"))?];
+    let mut bytes = vec![0; reader.output_buffer_size().ok_or(Failure::Missing(Missing::PngOutputBuffer))?];
     let frame = reader.next_frame(&mut bytes)?;
     assert_eq!((frame.width, frame.height), wanted);
     Ok(())
@@ -164,7 +164,7 @@ fn direct_bundle_budget_covers_all_pages_of_public_paged_document() -> Result<()
     let project = memory_project("main.typ", &[("main.typ", source)], Features::from_iter([Feature::Bundle]))?;
     let mut compiled = compile::<Bundle>(&project)?.output;
     let Some(BundleFile::Document(BundleDocument::Paged(doc, extras))) = Arc::make_mut(&mut compiled.files).get_mut(&VirtualPath::new("two.pdf")?) else {
-        return Err(Failure::Missing("two-page document"));
+        return Err(Failure::Missing(Missing::TwoPageDocument));
     };
     assert_eq!(doc.pages().len(), 2);
     extras.format = PagedFormat::Png;

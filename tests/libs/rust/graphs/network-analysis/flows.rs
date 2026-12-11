@@ -1,4 +1,4 @@
-use core::assert_matches;
+use core::{assert_matches, iter};
 use std::collections::BTreeSet;
 
 use approx::assert_relative_eq;
@@ -6,7 +6,7 @@ use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::stable_graph::StableUnGraph;
 use petgraph::{Directed, EdgeType, Undirected};
 use proptest::test_runner::TestCaseError;
-use proptest::{prop_assert, prop_assert_eq, property_test as proptest};
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_network_analysis::{Cardinality, NetworkError, Refusal, matching, maximum};
 use rstest::rstest;
 use typed_floats::tf64::PositiveFinite;
@@ -56,19 +56,17 @@ fn maximum_reports_coincident_and_missing_nodes() {
     assert_matches!(result, Err(NetworkError::Refused(refusals)) if refusals.iter().copied().collect::<Vec<_>>() == expected);
 }
 
-fn capacity<Ty>(edges: &[(usize, usize, u16)], side: usize) -> u32
-where Ty: EdgeType {
-    let contains = |node| side & (1_usize << node) != 0;
-    edges.iter().filter(|&&(left, right, _)| (contains(left) && !contains(right)) || (!Ty::is_directed() && contains(right) && !contains(left))).map(|&(_, _, weight)| u32::from(weight)).sum()
-}
-
 fn check_flow<Ty>(edges: &[(usize, usize, u16)], supply: usize, demand: usize) -> Result<(), TestCaseError>
 where Ty: EdgeType {
+    let capacity = |side: usize| -> u32 {
+        let contains = |node| side & (1_usize << node) != 0;
+        edges.iter().filter(|&&(left, right, _)| (contains(left) && !contains(right)) || (!Ty::is_directed() && contains(right) && !contains(left))).map(|&(_, _, weight)| u32::from(weight)).sum()
+    };
     let network = graph::<_, Ty>(5, edges);
     let sources = (0..5).filter(|node| supply & (1 << node) != 0).map(NodeIndex::new);
     let sinks = (0..5).filter(|node| demand & (1 << node) != 0).map(NodeIndex::new);
     let result = maximum(&network, sources, sinks, |edge| PositiveFinite::from(*edge.weight()))?;
-    let expected = (0..32).filter(|side| side & supply == supply && side & demand == 0).map(|side| capacity::<Ty>(edges, side)).min().ok_or_else(|| TestCaseError::fail("missing feasible cut"))?;
+    let expected = (0..32).filter(|side| side & supply == supply && side & demand == 0).map(capacity).min().ok_or_else(|| TestCaseError::fail("missing feasible cut"))?;
     let belongs = |node| result.cut.side.contains(&NodeIndex::new(node));
     let returned_mask = result.cut.side.iter().map(|node| 1 << node.index()).sum::<usize>();
     let expected_edges = edges
@@ -81,26 +79,24 @@ where Ty: EdgeType {
     prop_assert_eq!(returned_mask & demand, 0);
     prop_assert_eq!(&result.cut.edges, &expected_edges);
     prop_assert_eq!(result.cut.value.to_bits(), f64::from(expected).to_bits());
-    prop_assert_eq!(f64::from(capacity::<Ty>(edges, returned_mask)).to_bits(), f64::from(expected).to_bits());
-    let balances = (0..5)
-        .map(|node| {
-            edges
-                .iter()
-                .enumerate()
-                .map(|(index, &(left, right, _))| {
-                    let flow = result.flows.get(&EdgeIndex::new(index)).copied().unwrap_or_default();
-                    match (left == node, right == node) {
-                        (true, false) => flow,
-                        (false, true) => -flow,
-                        _ => 0.0,
-                    }
-                })
-                .sum::<f64>()
-        })
-        .collect::<Vec<_>>();
-    for (&(left, right, capacity), index) in edges.iter().zip(0..) {
+    prop_assert_eq!(f64::from(capacity(returned_mask)).to_bits(), f64::from(expected).to_bits());
+    let balances = Vec::from_fn(5, |node| {
+        edges
+            .iter()
+            .enumerate()
+            .map(|(index, &(left, right, _))| {
+                let flow = result.flows.get(&EdgeIndex::new(index)).copied().unwrap_or_default();
+                match (left == node, right == node) {
+                    (true, false) => flow,
+                    (false, true) => -flow,
+                    _ => 0.0,
+                }
+            })
+            .sum::<f64>()
+    });
+    for (&(left, right, limit), index) in iter::zip(edges, 0..) {
         let flow = result.flows.get(&EdgeIndex::new(index)).copied().unwrap_or_default();
-        prop_assert!((!Ty::is_directed() || flow >= 0.0) && flow.abs() <= f64::from(capacity), "arc {}->{} capacity {} flow {}", left, right, capacity, flow);
+        prop_assert!((!Ty::is_directed() || flow >= 0.0) && flow.abs() <= f64::from(limit), "arc {}->{} capacity {} flow {}", left, right, limit, flow);
     }
     for (node, &balance) in balances.iter().enumerate().filter(|&(node, _)| (supply | demand) & (1 << node) == 0) {
         prop_assert_eq!(balance.abs().to_bits(), 0.0_f64.to_bits(), "interior node {}", node);
@@ -112,12 +108,12 @@ where Ty: EdgeType {
     Ok(())
 }
 
-#[proptest]
+#[property_test]
 fn directed_multigraph_maximum_matches_every_terminal_cut(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..18)] edges: Vec<(usize, usize, u16)>) {
     check_flow::<Directed>(&edges, 0b00011, 0b10000)?;
 }
 
-#[proptest]
+#[property_test]
 fn undirected_multigraph_maximum_matches_every_terminal_cut(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..18)] edges: Vec<(usize, usize, u16)>) {
     check_flow::<Undirected>(&edges, 0b00001, 0b11000)?;
 }
@@ -128,7 +124,7 @@ fn matching_score(edges: &[(usize, usize, i16)], chosen: usize) -> Option<(usize
     (endpoints.len() == selected.len() * 2).then(|| (selected.len(), selected.iter().map(|&(_, _, weight)| i128::from(weight)).sum()))
 }
 
-#[proptest]
+#[property_test]
 fn weight_matching_matches_exhaustive_feasible_subsets(#[strategy = proptest::collection::vec((0_usize..6, 0_usize..6, -10_i16..11), 0..10)] edges: Vec<(usize, usize, i16)>) {
     let network = graph::<_, Undirected>(6, &edges);
     let scores = (0..(1 << edges.len())).filter_map(|chosen| matching_score(&edges, chosen)).collect::<Vec<_>>();
@@ -177,7 +173,7 @@ fn saturated_fractional_arc_does_not_leak_when_small_augmentations_round_away() 
     let capacity = 0.1_f64 + 0.2;
     let large = capacity.next_down();
     let small = (capacity - large) / 4.0;
-    let edges = [(0, 1, capacity), (1, 2, large)].into_iter().chain((3..8).flat_map(|node| [(1, node, small), (node, 2, small)])).collect::<Vec<_>>();
+    let edges = iter::chain([(0, 1, capacity), (1, 2, large)], (3..8).flat_map(|node| [(1, node, small), (node, 2, small)])).collect::<Vec<_>>();
     let network = positive_graph::<Directed>(8, &edges)?;
     let result = maximum(&network, [NodeIndex::new(0)], [NodeIndex::new(2)], |edge| *edge.weight())?;
     assert_eq!(result.cut.value.to_bits(), capacity.to_bits());

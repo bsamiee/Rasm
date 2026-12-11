@@ -1,11 +1,9 @@
-use core::assert_matches;
 use core::future::ready;
-use core::iter;
-use core::mem;
 use core::net::Ipv4Addr;
 use core::num::ParseIntError;
 use core::panic::AssertUnwindSafe;
 use core::time::Duration;
+use core::{assert_matches, iter, mem};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -14,6 +12,7 @@ use std::{io, panic};
 use backon::{ConstantBuilder, Retryable as _};
 use futures::{FutureExt as _, future};
 use itertools::Itertools as _;
+use nonempty_collections::NEVec;
 use rasm_testing::{Scope, scoped as scoped_folder};
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ClientRequest, ElicitRequestParams, ElicitResult, ElicitationAction, ErrorCode, ErrorData,
@@ -28,6 +27,21 @@ use tokio::process::{Child, Command};
 use tokio::sync::watch;
 use tokio::{task, time};
 use url::Url;
+use validated::Validated;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    ServersArray,
+    ExpectedCallCount,
+    UrlPathSegments,
+    EffectiveUser,
+    ServerProcess,
+    ErrorData,
+    ExpectedStartupRefusal,
+    ServerStillRunning,
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -60,8 +74,14 @@ enum TestError {
     #[cfg(unix)]
     #[error(transparent)]
     Errno(#[from] nix::errno::Errno),
-    #[error("{0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
+    #[error("multiple failures: {0:?}")]
+    Many(NEVec<Self>),
+}
+
+impl From<NEVec<Self>> for TestError {
+    fn from(value: NEVec<Self>) -> Self { Self::Many(value) }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -115,20 +135,20 @@ impl Daemon {
 
     async fn state(&self) -> Result<Vec<Value>, TestError> {
         let mut answered = reqwest::get(self.origin.clone()).await?.error_for_status()?.json::<Value>().await?;
-        Ok(mem::take(answered["servers"].as_array_mut().ok_or(TestError::Missing("servers array"))?))
+        Ok(mem::take(answered["servers"].as_array_mut().ok_or(TestError::Missing(Missing::ServersArray))?))
     }
 
     async fn calls(&self, expected: u64) -> Result<(), TestError> {
         let polled = async || {
             let held = self.state().await?;
-            held.iter().any(|served| served["calls"] != expected).then_some(TestError::Missing("expected call count")).map_or(Ok(()), Err)
+            held.iter().any(|served| served["calls"] != expected).then_some(TestError::Missing(Missing::ExpectedCallCount)).map_or(Ok(()), Err)
         };
         polled.retry(POLLED).await
     }
 
     async fn opened(&self, agent: Agent, arguments: &[&str], variables: &[(&str, &str)], lifecycle: ClientLifecycleMode) -> Result<Session, TestError> {
         let mut url = self.origin.clone();
-        url.path_segments_mut().map_err(|()| TestError::Missing("url path segments"))?.clear().push(env!("CARGO_BIN_EXE_mcp-fixture")).extend(arguments);
+        url.path_segments_mut().map_err(|()| TestError::Missing(Missing::UrlPathSegments))?.clear().push(env!("CARGO_BIN_EXE_mcp-fixture")).extend(arguments);
         url.query_pairs_mut().append_pair("HOME", &self.root.display().to_string()).extend_pairs(variables);
         agent.serve_with_lifecycle(StreamableHttpClientTransport::from_uri(url.as_str()), lifecycle).await.map(Session).map_err(|error| TestError::Initialize(Box::new(error)))
     }
@@ -172,8 +192,8 @@ fn system(pid: u32) -> Result<System, sysinfo::Error> {
 async fn racing_sessions_share_one_server_per_declared_key() -> Result<(), Scope> {
     scoped(async |root| {
         let daemon = Daemon::started(root, &[], &[]).await?;
-        let raced = future::join_all(iter::repeat_with(|| daemon.session(Agent::default(), &[])).take(8)).await.into_iter().collect::<Result<Vec<_>, _>>()?;
-        let shared = future::join_all(raced.iter().map(Session::server)).await.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().unique().collect_vec();
+        let raced = future::join_all(iter::repeat_with(|| daemon.session(Agent::default(), &[])).take(8)).await.into_iter().collect::<Validated<Vec<_>, _>>().ok()?;
+        let shared = future::join_all(raced.iter().map(Session::server)).await.into_iter().collect::<Validated<Vec<_>, _>>().ok()?.into_iter().unique().collect_vec();
         assert_eq!(shared.len(), 1, "eight sessions opened at once reach one server process: {shared:?}");
         assert_eq!(daemon.state().await?.iter().map(|served| &served["starts"]).collect_vec(), [1], "the shared server starts once");
         let (one, two) = (daemon.session(Agent::default(), &[("FIXTURE_TAG", "one")]).await?, daemon.session(Agent::default(), &[("FIXTURE_TAG", "two")]).await?);
@@ -189,11 +209,11 @@ async fn racing_sessions_share_one_server_per_declared_key() -> Result<(), Scope
 async fn server_starts_with_the_login_environment_under_declared_values() -> Result<(), Scope> {
     const DAEMON: [(&str, &str); 4] = [("FIXTURE_TAG", "held"), ("TRACEPARENT", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"), ("SHELL", "/fixture/shell"), ("LOGNAME", "fixture")];
     scoped(async |root| {
-        let account = nix::unistd::User::from_uid(nix::unistd::Uid::effective())?.ok_or(TestError::Missing("effective user"))?;
+        let account = nix::unistd::User::from_uid(nix::unistd::Uid::effective())?.ok_or(TestError::Missing(Missing::EffectiveUser))?;
         let daemon = Daemon::started(root, &[], &DAEMON).await?;
         let server = daemon.session(Agent::default(), &[("DECLARED", "stated")]).await?.server().await?;
         let seen = system(server)?;
-        let process = seen.process(Pid::from_u32(server)).ok_or(TestError::Missing("server process"))?;
+        let process = seen.process(Pid::from_u32(server)).ok_or(TestError::Missing(Missing::ServerProcess))?;
         let held = |name: &str| process.environ().iter().find_map(|entry| entry.to_str()?.split_once('=').filter(|(key, _)| *key == name).map(|(_, value)| PathBuf::from(value)));
         assert_eq!([held("FIXTURE_TAG"), held("TRACEPARENT")], [None, None], "the daemon's own variables stay out");
         assert_eq!([held("SHELL"), held("LOGNAME")], [Some(account.shell), Some(account.name.into())], "the account's login values replace the daemon's");
@@ -212,11 +232,25 @@ async fn failed_start_reports_its_cause_and_backs_off() -> Result<(), Scope> {
             let error = daemon.opened(Agent::default(), &["--fail-start"], &[], ClientLifecycleMode::Initialize).await.map(drop);
             match error {
                 Err(TestError::Initialize(boxed)) => match *boxed {
-                    ClientInitializeError::JsonRpcError(refused) => Ok((refused.code, refused.data.ok_or(TestError::Missing("error data"))?)),
+                    ClientInitializeError::JsonRpcError(refused) => Ok((refused.code, refused.data.ok_or(TestError::Missing(Missing::ErrorData))?)),
                     other => Err(TestError::Initialize(Box::new(other))),
                 },
-                Err(other) => Err(other),
-                Ok(()) => Err(TestError::Missing("expected startup refusal")),
+                Err(
+                    other @ (TestError::Io(_)
+                    | TestError::Reqwest(_)
+                    | TestError::Url(_)
+                    | TestError::Service(_)
+                    | TestError::ParsePid(_)
+                    | TestError::Join(_)
+                    | TestError::Elapsed(_)
+                    | TestError::Watch(_)
+                    | TestError::Sysinfo(_)
+                    | TestError::Missing(_)
+                    | TestError::Many(_)),
+                ) => Err(other),
+                #[cfg(unix)]
+                Err(other @ TestError::Errno(_)) => Err(other),
+                Ok(()) => Err(TestError::Missing(Missing::ExpectedStartupRefusal)),
             }
         };
         let (code, data) = refused().await?;
@@ -287,7 +321,8 @@ async fn idle_server_that_ignores_end_of_input_ends_on_the_terminate_signal() ->
     scoped(async |root| {
         let mut daemon = Daemon::started(root, &["--idle", "1s"], &[]).await?;
         let server = daemon.opened(Agent::default(), &["--linger", "1m"], &[], ClientLifecycleMode::Initialize).await?.server().await?;
-        let gone = async || Some(Pid::from_u32(server)).filter(|pid| system(server).is_ok_and(|seen| seen.process(*pid).is_some())).map_or(Ok(()), |_| Err(TestError::Missing("server still running")));
+        let gone =
+            async || Some(Pid::from_u32(server)).filter(|pid| system(server).is_ok_and(|seen| seen.process(*pid).is_some())).map_or(Ok(()), |_| Err(TestError::Missing(Missing::ServerStillRunning)));
         gone.retry(POLLED).await?;
         assert_matches!(daemon.process.try_wait()?, None, "the daemon stays");
         Ok(())

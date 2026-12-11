@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 internal import Appearance
+internal import Color
 public import Foundation
 public import Interaction
 internal import Motion
@@ -185,8 +186,8 @@ private final class CodeTextView: NSTextView {
 
     // --- [DRAWING]
 
-    override func drawViewBackground(in rect: NSRect) {
-        super.drawViewBackground(in: rect)
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
         guard let currentLineColor,
             selectedRange().location != NSNotFound,
             let layoutManager = textLayoutManager,
@@ -466,7 +467,7 @@ private final class CodeTextKit2Controller: NSObject, NSTextViewDelegate, @preco
     // --- [TEXT]
 
     private func replaceText(_ newText: String, registerUndo: Bool) {
-        guard let storage = textView.textLayoutManager == nil ? textView.textStorage : contentStorage.textStorage else { return }
+        guard let storage = textView.textLayoutManager == nil ? unsafe textView.textStorage : contentStorage.textStorage else { return }
         isProgrammaticUpdate = true
         defer { isProgrammaticUpdate = false }
         let previousSelection = textView.selectedRange()

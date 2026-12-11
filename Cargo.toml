@@ -4,7 +4,7 @@
 
 [workspace]
 resolver = "3"
-exclude  = [".cache"]                                                                                                                                                                # Crates tools unpack under the repository cache folder (uv sdist builds) stay outside this workspace
+exclude  = [".cache"]                                                                                                                                                                                             # Crates tools unpack under the repository cache folder (uv sdist builds) stay outside this workspace
 members  = ["libs/rust/*/*", "products/ai/*", "tests/benchmarks/rust/*", "tests/libs/rust/*/*", "tests/products/ai/*", "tests/support/rust/*", "tests/tools/dylint", "tests/tools/dylint/stable", "tools/dylint"]
 
 # --- [IDENTITY]
@@ -679,6 +679,9 @@ approx                 = { version = "0.7.0", features = ["vec_impl", "derive"] 
 escargot               = "1.0.1"                                                                                                                                                                                           # Workspace binaries built and located from tests through Cargo messages
 hdrhistogram           = "7.6.0"                                                                                                                                                                                           # Latency histograms with percentile queries at fixed relative error
 criterion              = { version = "0.8.2", features = ["async_tokio"] }                                                                                                                                                 # Statistical benchmarks with saved baselines
+dhat                   = "0.3.3"                                                                                                                                                                                           # Heap profiling global allocator and live allocation counters for benchmarks
+tango-bench            = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }                                                                                                                  # Paired differential benchmarks with hardware timers and stack randomization
+xxhash-rust            = { version = "0.8.21", features = ["xxh3"] }                                                                                                                                                       # Fast deterministic XXH3 digests for benchmark result verification
 oci-spec               = { version = "0.10.0", default-features = false, features = ["distribution"] }                                                                                                                     # Image references parsed into registry, repository, tag, and digest
 insta                  = { version = "1.49.0", features = ["json", "redactions", "glob", "filters"] }                                                                                                                      # Inline and file snapshot assertions, JSON-RPC transcript snapshots with id redactions, one case per transcript file
 h2                     = "0.4.21"                                                                                                                                                                                          # HTTP/2 client observing GOAWAY and RST_STREAM frames

@@ -1,7 +1,6 @@
 internal import Appearance
 public import CasePaths
 public import Motion
-public import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

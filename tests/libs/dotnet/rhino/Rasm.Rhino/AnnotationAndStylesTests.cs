@@ -70,7 +70,7 @@ public sealed class AnnotationAndStylesTests {
     public async Task LinetypePatternPreservesStrokeGapOrderAndSigns() {
         double[] pattern = [5d, -2d, 1d, -4d];
         (double[] stored, Seq<double> decoded) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from row in Rows.Add(doc, Linetypes.Kind, Some("Asymmetric dash"), [Linetypes.SetPattern(toSeq(pattern).Map(static value => UnitsNet.Length.FromMillimeters(Quantities.Exact(value))))])
+            from row in Rows.Add(doc, Linetypes.Kind, Some("Asymmetric dash"), [Linetypes.SetPattern(toSeq(pattern).Map(static value => Length.FromMillimeters(Quantities.Exact(value))))])
             select (Enumerable.Range(0, row.SegmentCount).Select(index => {
                 row.GetSegment(index, out double length, out bool solid);
                 return solid ? length : -length;

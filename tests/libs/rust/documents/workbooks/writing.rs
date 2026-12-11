@@ -8,7 +8,7 @@ use rasm_workbooks::{Value, WorkbooksError, open, value, writing};
 use rstest::rstest;
 use rust_xlsxwriter::{Workbook, XlsxError};
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,22 +31,22 @@ fn writing_block_round_trips_every_value_kind_including_datetime_at_nonzero_orig
     let bytes = book.save_to_buffer()?;
 
     let mut reopened = open(bytes, None)?;
-    let name = reopened.sheet_names().first().cloned().ok_or(Failure::Missing("sheet"))?;
+    let name = reopened.sheet_names().first().cloned().ok_or(Failure::Missing(Missing::Sheet))?;
     let loaded = reopened.worksheet_range(&name)?;
 
-    assert_eq!(value((3, 2), loaded.get_value((3, 2)).ok_or(Failure::Missing("int"))?)?, Value::Number(42.0));
-    assert_eq!(value((3, 3), loaded.get_value((3, 3)).ok_or(Failure::Missing("float"))?)?, Value::Number(3.25));
-    assert_eq!(value((3, 4), loaded.get_value((3, 4)).ok_or(Failure::Missing("text"))?)?, Value::Text("steel"));
-    assert_eq!(value((3, 5), loaded.get_value((3, 5)).ok_or(Failure::Missing("bool"))?)?, Value::Boolean(true));
+    assert_eq!(value((3, 2), loaded.get_value((3, 2)).ok_or(Failure::Missing(Missing::IntCell))?)?, Value::Number(42.0));
+    assert_eq!(value((3, 3), loaded.get_value((3, 3)).ok_or(Failure::Missing(Missing::FloatCell))?)?, Value::Number(3.25));
+    assert_eq!(value((3, 4), loaded.get_value((3, 4)).ok_or(Failure::Missing(Missing::TextCell))?)?, Value::Text("steel"));
+    assert_eq!(value((3, 5), loaded.get_value((3, 5)).ok_or(Failure::Missing(Missing::BoolCell))?)?, Value::Boolean(true));
     assert_eq!(loaded.get_value((3, 6)), None);
     assert_eq!(
-        value((4, 2), loaded.get_value((4, 2)).ok_or(Failure::Missing("datetime"))?)?,
+        value((4, 2), loaded.get_value((4, 2)).ok_or(Failure::Missing(Missing::DatetimeCell))?)?,
         Value::DateTime(civil::date(2025, 1, 21).at(12, 0, 0, 0)),
         "DateTime written by writing::block must read back as Value::DateTime, not Value::Number"
     );
-    assert_eq!(value((4, 3), loaded.get_value((4, 3)).ok_or(Failure::Missing("duration"))?)?, Value::Duration(SignedDuration::from_hours(6)));
-    assert_eq!(value((4, 4), loaded.get_value((4, 4)).ok_or(Failure::Missing("div0"))?)?, Value::Error(&CellErrorType::Div0));
-    assert_eq!(value((4, 5), loaded.get_value((4, 5)).ok_or(Failure::Missing("getting_data"))?)?, Value::Error(&CellErrorType::GettingData));
+    assert_eq!(value((4, 3), loaded.get_value((4, 3)).ok_or(Failure::Missing(Missing::DurationCell))?)?, Value::Duration(SignedDuration::from_hours(6)));
+    assert_eq!(value((4, 4), loaded.get_value((4, 4)).ok_or(Failure::Missing(Missing::Div0Cell))?)?, Value::Error(&CellErrorType::Div0));
+    assert_eq!(value((4, 5), loaded.get_value((4, 5)).ok_or(Failure::Missing(Missing::GettingDataCell))?)?, Value::Error(&CellErrorType::GettingData));
     Ok(())
 }
 
@@ -68,7 +68,7 @@ fn writing_block_refuses_overflowing_coordinates_and_keeps_sheet_unchanged_on_mi
     let atomic_sheet = atomic_book.add_worksheet();
     assert_matches!(writing::block(atomic_sheet, (0, 0), &invalid_block), Err(WorkbooksError::Moment { cell: (1, 0), .. }));
     let mut reopened = open(atomic_book.save_to_buffer()?, None)?;
-    let name = reopened.sheet_names().first().cloned().ok_or(Failure::Missing("sheet"))?;
+    let name = reopened.sheet_names().first().cloned().ok_or(Failure::Missing(Missing::Sheet))?;
     assert_eq!(reopened.worksheet_range(&name)?, Range::empty());
     Ok(())
 }
@@ -128,7 +128,7 @@ fn writing_block_does_not_commit_earlier_cells_when_later_cell_exceeds_excel_lim
     assert_matches!(writing::block(sheet, origin, &block), Err(WorkbooksError::Write { cell, source: XlsxError::RowColumnLimitError }) if cell == refused);
 
     let mut reopened = open(workbook.save_to_buffer()?, None)?;
-    let range = reopened.worksheet_range_at(0).ok_or(Failure::Missing("sheet"))??;
+    let range = reopened.worksheet_range_at(0).ok_or(Failure::Missing(Missing::Sheet))??;
     let at = (origin.0, u32::from(origin.1));
     let mut expected = Range::new(at, at);
     expected.set_value(at, Data::String("untouched".to_owned()));
@@ -148,7 +148,7 @@ fn writing_block_is_atomic_when_a_later_cell_is_not_encodable_in_excel(#[case] u
     sheet.write(2, 4, "original")?;
     assert_matches!(writing::block(sheet, (2, 4), &block), Err(WorkbooksError::Write { cell: (3, 4), source }) if mem::discriminant(&source) == mem::discriminant(&expected_error));
     let mut reopened = open(workbook.save_to_buffer()?, None)?;
-    let range = reopened.worksheet_range_at(0).ok_or(Failure::Missing("sheet"))??;
+    let range = reopened.worksheet_range_at(0).ok_or(Failure::Missing(Missing::Sheet))??;
     let mut expected = Range::new((2, 4), (2, 4));
     expected.set_value((2, 4), Data::String("original".to_owned()));
     assert_eq!(range, expected);

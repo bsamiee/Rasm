@@ -16,7 +16,7 @@ use uom::si::temperature_interval;
 use uom::si::thermodynamic_temperature::kelvin;
 use uom::si::time::second;
 
-use crate::{Failure, capacity, grid, precise, temperatures, thermal_network};
+use crate::{Failure, Missing, capacity, grid, precise, temperatures, thermal_network};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -142,7 +142,7 @@ fn steady_series_conduction_with_nonzero_heat() -> Result<(), Failure> {
     let network = thermal_network(&[Node::Boundary, capacity(2.0), capacity(0.0), Node::Boundary], &[(0, 1, 2.0), (1, 2, 4.0), (2, 3, 2.0)])?;
     let result = steady(&network, Time::new::<second>(3.0), |_, values| values.copy_from_slice(&temperatures(&[300.0, 0.0, 0.0, 340.0])), |_, gains| gains[1] = Power::new::<watt>(20.0))?;
     assert_eq!(result.len(), 4);
-    for (value, expected) in result.iter().zip([300.0, 322.0, 328.0, 340.0]) {
+    for (value, expected) in iter::zip(&result, [300.0, 322.0, 328.0, 340.0]) {
         assert_abs_diff_eq!(value.get::<kelvin>(), expected, epsilon = 1.0e-10);
     }
     Ok(())
@@ -242,7 +242,7 @@ fn invalid_settings_are_accumulated() -> Result<(), Failure> {
     };
     let refused = problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), options);
     let Err(DynamicsError::Settings { settings }) = refused else {
-        return Err(Failure::Missing("invalid settings error"));
+        return Err(Failure::Missing(Missing::InvalidSettingsError));
     };
     assert_eq!(settings.len().get(), 6);
     assert!(settings.iter().any(|setting| matches!(setting, Setting::InitialTemperature { node } if node.index() == 1)));
@@ -259,7 +259,7 @@ fn steady_requires_boundary_in_each_component() -> Result<(), Failure> {
     let network = thermal_network(&[Node::Boundary, capacity(1.0), capacity(2.0), capacity(3.0)], &[(0, 1, 1.0), (2, 3, 2.0)])?;
     let result = steady(&network, Time::new::<second>(0.0), |_, _| (), |_, _| ());
     let Err(DynamicsError::Floating { components }) = result else {
-        return Err(Failure::Missing("floating component error"));
+        return Err(Failure::Missing(Missing::FloatingComponentError));
     };
     assert_eq!(components.len().get(), 1);
     assert_eq!(components.first().iter().map(|node| node.index()).collect::<std::collections::BTreeSet<_>>(), [2, 3].into_iter().collect());
@@ -290,7 +290,7 @@ fn sweep_refuses_dimension_mismatch_before_solver() -> Result<(), Failure> {
     let design = DMatrix::from_column_slice(1, 2, &[2.0, 3.0]);
     let grid = grid(&[0.0, 1.0])?;
     let outputs = ode::sweep(|| problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), precise()), |scenario| ode::trajectory(scenario, Method::Bdf, &grid), design.as_view());
-    assert_matches!(outputs.as_slice(), [Err(DynamicsError::Parameters { expected: 2, found: 1 }), Err(DynamicsError::Parameters { expected: 2, found: 1 })]);
+    assert_matches!(&outputs, [Err(DynamicsError::Parameters { expected: 2, found: 1 }), Err(DynamicsError::Parameters { expected: 2, found: 1 })]);
     Ok(())
 }
 
@@ -301,11 +301,10 @@ fn sweep_reports_invalid_design_lanes_without_discarding_other_scenarios() -> Re
     let design = DMatrix::from_column_slice(2, 3, &[f64::NAN, 5.0, 3.0, 6.0, f64::INFINITY, f64::NAN]);
     let grid = grid(&[0.0, 1.0])?;
     let outputs = ode::sweep(|| problem(&network, &initial, Time::new::<second>(0.0), |_, _| (), |_, _| (), precise()), |scenario| ode::trajectory(scenario, Method::Bdf, &grid), design.as_view());
-    assert_matches!(outputs.as_slice(), [Err(DynamicsError::Design { column: 0, rows: first }), Ok(_), Err(DynamicsError::Design { column: 2, rows: last })]
-        if first.iter().copied().eq([0]) && last.iter().copied().eq([0, 1]));
-    let Ok(result) = &outputs[1] else {
-        return Err(Failure::Missing("valid scenario between rejected design columns"));
+    let [Err(DynamicsError::Design { column: 0, rows: first }), Ok(result), Err(DynamicsError::Design { column: 2, rows: last })] = &outputs else {
+        return Err(Failure::Missing(Missing::ValidScenarioBetweenRejectedDesignColumns));
     };
+    assert!(first.iter().copied().eq([0]) && last.iter().copied().eq([0, 1]));
     let values: &DMatrix<f64> = result.as_ref();
     assert_abs_diff_eq!(values[(1, 1)], 40.0_f64.mul_add(-f64::exp(-0.5), 330.0), epsilon = 1.0e-4);
     Ok(())

@@ -107,7 +107,7 @@ def test_parse_accepts_matching_repeated_fields() -> None:
 def test_parse_refuses_mismatched_repeated_fields(name: str) -> None:
     """Repeated text and number fields refuse disagreeing occurrences."""
     template = settled(OutputName.of("{scene}/{scene}_{frame:4}_{frame:4}"))
-    (_,) = refused(template.parse(name), Reason.OUTSIDE)
+    assert len(refused(template.parse(name), Reason.OUTSIDE)) == 1
 
 
 @pytest.mark.parametrize(
@@ -169,7 +169,7 @@ def test_path_refuses_traversal_outside_root(tmp_path: Path, template: str, fiel
     root = tmp_path / "renders"
     root.mkdir()
     name = settled(OutputName.of(template))
-    (_,) = refused(name.path(root, fields, suffix=suffix), Reason.OUTSIDE)
+    assert len(refused(name.path(root, fields, suffix=suffix), Reason.OUTSIDE)) == 1
 
 
 def test_path_refuses_symlink_escaping_root(tmp_path: Path) -> None:
@@ -181,7 +181,7 @@ def test_path_refuses_symlink_escaping_root(tmp_path: Path) -> None:
     (root / "escape").symlink_to(outside, target_is_directory=True)
     name = settled(OutputName.of("{scene}/{layer}"))
     fields = Fields(texts={TextKey.SCENE: "escape", TextKey.LAYER: "frame"})
-    (_,) = refused(name.path(root, fields, suffix=".exr"), Reason.OUTSIDE)
+    assert len(refused(name.path(root, fields, suffix=".exr"), Reason.OUTSIDE)) == 1
 
 
 # --- [VERSIONING_AND_STEPPING]

@@ -51,9 +51,7 @@ public struct MarkdownDocument: Equatable, Hashable, Sendable {
 
     // --- [PARSING]
 
-    private typealias Run = (text: AttributedString, path: [PresentationIntent.IntentType])
-
-    private static func parseBlocks(_ runs: ArraySlice<Run>, depth: Int) -> [MarkdownBlock] {
+    private static func parseBlocks(_ runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>, depth: Int) -> [MarkdownBlock] {
         runs.chunked(on: { run in run.path.dropFirst(depth).first?.identity }).map { _, group in
             switch group.first?.path.dropFirst(depth).first?.kind {
                 case .header(let level): .heading(level: level, text: inlineText(group))
@@ -72,18 +70,18 @@ public struct MarkdownDocument: Equatable, Hashable, Sendable {
         }
     }
 
-    private static func codeBlock(language: String?, runs: ArraySlice<Run>) -> MarkdownBlock {
+    private static func codeBlock(language: String?, runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>) -> MarkdownBlock {
         let code = String(inlineText(runs).characters)
         return .codeBlock(language: language, code: code.hasSuffix("\n") ? String(code.dropLast()) : code)
     }
 
-    private static func inlineText(_ runs: ArraySlice<Run>) -> AttributedString {
+    private static func inlineText(_ runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>) -> AttributedString {
         var text = runs.reduce(into: AttributedString()) { text, run in text.append(run.text) }
         text.presentationIntent = nil
         return text
     }
 
-    private static func listItems(_ runs: ArraySlice<Run>, depth: Int) -> [MarkdownListItem] {
+    private static func listItems(_ runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>, depth: Int) -> [MarkdownListItem] {
         runs.chunked(on: { run in run.path.dropFirst(depth).first?.identity }).map { _, group in
             let paragraphs = group.chunked(on: { run in run.path.dropFirst(depth + 1).first?.identity }).map { _, paragraph in inlineText(paragraph) }
             let text = paragraphs.reduce(into: AttributedString()) { content, paragraph in
@@ -101,7 +99,7 @@ public struct MarkdownDocument: Equatable, Hashable, Sendable {
         }
     }
 
-    private static func table(_ runs: ArraySlice<Run>, columns: Int, depth: Int) -> MarkdownBlock {
+    private static func table(_ runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>, columns: Int, depth: Int) -> MarkdownBlock {
         let rows = runs.chunked(on: { run in run.path.dropFirst(depth).first?.identity }).compactMap { _, row -> (isHeader: Bool, cells: [AttributedString])? in
             let isHeader: Bool
             switch row.first?.path.dropFirst(depth).first?.kind {

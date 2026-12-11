@@ -258,23 +258,21 @@ fn scaled(matrix: &DMatrix<f64>, scales: &DVector<f64>) -> DMatrix<f64> {
     DMatrix::from_iterator(matrix.nrows(), matrix.ncols(), iter::zip(matrix.iter(), scales.iter().cycle()).map(|(entry, scale)| entry * scale))
 }
 
-fn decompose(design: &DMatrix<f64>) -> Result<Spectrum, RegressionError> {
-    let (points, parameters) = design.shape();
-    let svd = MatRef::from_column_major_slice(design.as_slice(), points, parameters).thin_svd().map_err(|SvdError::NoConvergence| AnalysisError::NoConvergence)?;
-    let (left, right) = (svd.U(), svd.V());
-    let [shorter, longer] = cmp::minmax(points, parameters);
-    let singular = DVector::from_iterator(shorter, svd.S().column_vector().iter().copied());
-    let threshold = f64::EPSILON * convert::<usize, f64>(longer) * singular.amax();
-    Ok(Spectrum {
-        left: DMatrix::from_fn(points, singular.len(), |row, column| left[(row, column)]),
-        right: DMatrix::from_fn(parameters, singular.len(), |row, column| right[(row, column)]),
-        rank: singular.iter().filter(|&&value| value > threshold).count(),
-        singular,
-    })
-}
-
 fn estimate(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization: Regularization, solved: Option<&DVector<f64>>, hooks: SearchHooks<'_>) -> Result<Estimate, RegressionError> {
-    let spectrum = decompose(design)?;
+    let spectrum = {
+        let (rows, columns) = design.shape();
+        let svd = MatRef::from_column_major_slice(design.as_slice(), rows, columns).thin_svd().map_err(|SvdError::NoConvergence| AnalysisError::NoConvergence)?;
+        let (left, right) = (svd.U(), svd.V());
+        let [shorter, longer] = cmp::minmax(rows, columns);
+        let singular = DVector::from_iterator(shorter, svd.S().column_vector().iter().copied());
+        let threshold = f64::EPSILON * convert::<usize, f64>(longer) * singular.amax();
+        Spectrum {
+            left: DMatrix::from_fn(rows, singular.len(), |row, column| left[(row, column)]),
+            right: DMatrix::from_fn(columns, singular.len(), |row, column| right[(row, column)]),
+            rank: singular.iter().filter(|&&value| value > threshold).count(),
+            singular,
+        }
+    };
     let filters = |lambda: f64| {
         let scale = lambda.sqrt();
         spectrum.singular.iter().enumerate().map(move |(index, &value)| {
@@ -495,13 +493,6 @@ where M: Model {
     values.iter().position(|residual| !residual.is_finite()).map_or(Ok(values), |index| Err(RegressionError::Model { point: index }))
 }
 
-fn slopes<M>(model: &M, observations: &Observations, scales: &DVector<f64>, point: &DVector<f64>) -> Result<DMatrix<f64>, RegressionError>
-where M: Model {
-    let (_, slopes) = jacobian(|parameters: DVector<DualDVec64>| DVector::from_iterator(scales.len(), residuals(model, observations, scales, parameters.as_view())), point);
-    refused_slopes(&slopes).next().transpose()?;
-    Ok(slopes)
-}
-
 fn minima<K, R, J>(space: &Space<K>, starts: DMatrixView<'_, f64>, options: Options, residual: &R, jacobian: &J) -> Result<(NEVec<Minimum>, Vec<RegressionError>), NEVec<RegressionError>>
 where
     K: Sync,
@@ -576,8 +567,11 @@ where
 {
     [single_response(observations), observations.determines(space.len().get()).map_err(RegressionError::from)].into_iter().collect::<Validated<(), _>>().ok()?;
     let scales = scales(observations);
-    let (distinct, failures) =
-        minima(space, starts, options, &|point: &DVector<f64>| finite_residuals(model, observations, &scales, point), &|point: &DVector<f64>| slopes(model, observations, &scales, point))?;
+    let (distinct, failures) = minima(space, starts, options, &|point: &DVector<f64>| finite_residuals(model, observations, &scales, point), &|point: &DVector<f64>| {
+        let (_, slopes) = jacobian(|parameters: DVector<DualDVec64>| DVector::from_iterator(scales.len(), residuals(model, observations, &scales, parameters.as_view())), point);
+        refused_slopes(&slopes).next().transpose()?;
+        Ok(slopes)
+    })?;
     let point = &distinct.first().point;
     Ok(Fit { estimate: linearized(model, observations, &scales, options, point, hooks)?, active: active(space, point), minima: distinct, failures })
 }
@@ -678,10 +672,6 @@ where M: Model {
 
 // --- [READINGS]
 
-fn refused_influence(response: usize, values: &DVector<f64>) -> Validated<(), RegressionError> {
-    values.iter().positions(|value| !value.is_finite()).map(|point| Err(RegressionError::Influence { response, point })).collect()
-}
-
 pub fn uncertainty(estimate: &Estimate, estimator: Estimator) -> Result<Vec<Uncertainty>, NEVec<RegressionError>> {
     let (pseudoinverse, points, freedom) = (&estimate.pseudoinverse, estimate.leverage.len(), estimate.freedom());
     let gram = LazyCell::new(|| pseudoinverse * pseudoinverse.transpose());
@@ -694,7 +684,12 @@ pub fn uncertainty(estimate: &Estimate, estimator: Estimator) -> Result<Vec<Unce
             Estimator::Hc3 => {
                 let factors = lack.transpose().zip_map(&estimate.leverage, |entry, leverage| entry / (1.0 - leverage));
                 let influence = scored(&factors);
-                refused_influence(response, &factors).map(|()| (&influence * influence.transpose(), reduced, freedom))
+                factors
+                    .iter()
+                    .positions(|value| !value.is_finite())
+                    .map(|point| Err(RegressionError::Influence { response, point }))
+                    .collect::<Validated<(), _>>()
+                    .map(|()| (&influence * influence.transpose(), reduced, freedom))
             }
             Estimator::NeweyWest { lags } => {
                 let influence = scored(&lack.transpose());

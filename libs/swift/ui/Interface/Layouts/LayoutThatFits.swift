@@ -52,21 +52,15 @@ public struct LayoutThatFits: Layout {
     }
 
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize {
-        guard !layouts.isEmpty else { return .zero }
-        let selected = selectLayout(for: proposal, subviews: subviews, cache: &cache)
-        return layouts[selected].sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache.layoutCaches[selected])
+        withSelectedLayout(for: proposal, subviews: subviews, cache: &cache, fallback: .zero) { layout, resolved, layoutCache in
+            layout.sizeThatFits(proposal: resolved, subviews: subviews, cache: &layoutCache)
+        }
     }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
-        guard !layouts.isEmpty else { return }
-        let resolvedProposal = ProposedViewSize(proposal.replacingUnspecifiedDimensions(by: bounds.size))
-        let selected = selectLayout(for: resolvedProposal, subviews: subviews, cache: &cache)
-        layouts[selected].placeSubviews(
-            in: bounds,
-            proposal: resolvedProposal,
-            subviews: subviews,
-            cache: &cache.layoutCaches[selected],
-        )
+        withSelectedLayout(for: proposal, subviews: subviews, cache: &cache, fallback: (), in: bounds) { layout, resolved, layoutCache in
+            layout.placeSubviews(in: bounds, proposal: resolved, subviews: subviews, cache: &layoutCache)
+        }
     }
 
     public func explicitAlignment(
@@ -76,10 +70,9 @@ public struct LayoutThatFits: Layout {
         subviews: Subviews,
         cache: inout CacheData,
     ) -> CGFloat? {
-        guard !layouts.isEmpty else { return nil }
-        let resolvedProposal = ProposedViewSize(proposal.replacingUnspecifiedDimensions(by: bounds.size))
-        let selected = selectLayout(for: resolvedProposal, subviews: subviews, cache: &cache)
-        return layouts[selected].explicitAlignment(of: guide, in: bounds, proposal: resolvedProposal, subviews: subviews, cache: &cache.layoutCaches[selected])
+        withSelectedLayout(for: proposal, subviews: subviews, cache: &cache, fallback: nil, in: bounds) { layout, resolved, layoutCache in
+            layout.explicitAlignment(of: guide, in: bounds, proposal: resolved, subviews: subviews, cache: &layoutCache)
+        }
     }
 
     public func explicitAlignment(
@@ -89,10 +82,9 @@ public struct LayoutThatFits: Layout {
         subviews: Subviews,
         cache: inout CacheData,
     ) -> CGFloat? {
-        guard !layouts.isEmpty else { return nil }
-        let resolvedProposal = ProposedViewSize(proposal.replacingUnspecifiedDimensions(by: bounds.size))
-        let selected = selectLayout(for: resolvedProposal, subviews: subviews, cache: &cache)
-        return layouts[selected].explicitAlignment(of: guide, in: bounds, proposal: resolvedProposal, subviews: subviews, cache: &cache.layoutCaches[selected])
+        withSelectedLayout(for: proposal, subviews: subviews, cache: &cache, fallback: nil, in: bounds) { layout, resolved, layoutCache in
+            layout.explicitAlignment(of: guide, in: bounds, proposal: resolved, subviews: subviews, cache: &layoutCache)
+        }
     }
 
     public func spacing(subviews: Subviews, cache: inout CacheData) -> ViewSpacing {
@@ -103,6 +95,20 @@ public struct LayoutThatFits: Layout {
     }
 
     // --- [SELECTION]
+
+    private func withSelectedLayout<Result>(
+        for proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout CacheData,
+        fallback: Result,
+        in bounds: CGRect? = nil,
+        body: (AnyLayout, ProposedViewSize, inout AnyLayout.Cache) -> Result,
+    ) -> Result {
+        guard !layouts.isEmpty else { return fallback }
+        let resolved = bounds.map { rect in ProposedViewSize(proposal.replacingUnspecifiedDimensions(by: rect.size)) } ?? proposal
+        let selected = selectLayout(for: resolved, subviews: subviews, cache: &cache)
+        return body(layouts[selected], resolved, &cache.layoutCaches[selected])
+    }
 
     private func selectLayout(for proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> Int {
         if cache.layoutCaches.count != layouts.count {

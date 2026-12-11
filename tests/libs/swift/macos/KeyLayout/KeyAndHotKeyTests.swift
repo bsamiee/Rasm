@@ -1,7 +1,8 @@
 import CoreGraphics
 import CustomDump
+import Errors
 import Foundation
-import KeyLayout
+@testable import KeyLayout
 import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -32,9 +33,19 @@ struct KeyAndHotKeyTests {
     @Test
     func specialKeysRoundTripMenuGlyphCodes() {
         for special in Key.Special.allCases {
-            expectNoDifference(Key.Special(glyph: special.codes.glyph), special)
+            if let glyph = special.codes.glyph {
+                expectNoDifference(Key.Special(glyph: glyph), special)
+            }
         }
         expectNoDifference(Key.Special(glyph: -999), nil)
+        expectNoDifference(Key.Special.globe.codes.key, 0xB3)
+        expectNoDifference(Key.Special.f20.codes.key, 0x5A)
+        expectNoDifference(Key.Special.capsLock.codes.key, 0x39)
+        expectNoDifference(Key.Special.fn.codes.key, 0x3F)
+        expectNoDifference(Key.Special.volumeUp.codes.key, 0x48)
+        expectNoDifference(Key.Special.volumeDown.codes.key, 0x49)
+        expectNoDifference(Key.Special.mute.codes.key, 0x4A)
+        expectNoDifference(Set(Key.Special.allCases.map(\.codes.key)).count, Key.Special.allCases.count)
     }
 
     @Test
@@ -76,13 +87,27 @@ struct KeyAndHotKeyTests {
         let fallback = try Key.character("é").strokes(holding: []) { _, _ in nil }
         expectNoDifference(fallback, [Stroke(code: Key.unmappedCode, flags: [], text: .unicode("é"))])
 
-        let thrown = #expect(throws: KeyLayoutError.self) {
+        let thrown = #expect(throws: DomainError<KeyLayoutReason>.self) {
             _ = try Key.character("é").strokes(holding: [.command, .shift]) { _, _ in nil }
         }
         expectNoDifference(thrown?.subject, "command+shift+é")
         expectNoDifference(thrown?.reason, .absent)
 
-        expectNoDifference(Modifier.byCode.count, Modifier.allCases.count)
+        expectNoDifference(Modifier.byCode.count, 9)
+        expectNoDifference(Modifier.function.layoutState, 0)
+    }
+
+    @Test
+    func modifierMasksRoundTripLogicalAndSidedEventFlags() {
+        let mask: ModifierMask = [.command, .shift, .option, .control, .function, .capsLock]
+        expectNoDifference(ModifierMask(flags: mask.cgEventFlags), mask)
+        expectNoDifference(ModifierMask(carbonModifiers: Int(mask.carbonModifiers)), mask)
+        expectNoDifference(mask.modifiers, Set(Modifier.allCases))
+
+        let sided: SidedModifierMask = [.leftCommand, .rightShift, .rightOption, .leftControl, .function]
+        expectNoDifference(SidedModifierMask(flags: sided.cgEventFlags), sided)
+        expectNoDifference(sided.logical, [.command, .shift, .option, .control, .function])
+        expectNoDifference(SidedModifierMask(flags: SidedModifierMask.rightCommand.cgEventFlags), .rightCommand)
     }
 
     @Test
@@ -107,5 +132,14 @@ struct KeyAndHotKeyTests {
         GlobalHotKey.isSuspended = false
         let resumed = GlobalHotKey.isSuspended
         #expect(!resumed)
+
+        GlobalHotKey.withSuspended {
+            #expect(GlobalHotKey.isSuspended)
+            GlobalHotKey.withSuspended {
+                #expect(GlobalHotKey.isSuspended)
+            }
+            #expect(GlobalHotKey.isSuspended)
+        }
+        #expect(!GlobalHotKey.isSuspended)
     }
 }

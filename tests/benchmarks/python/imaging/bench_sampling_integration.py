@@ -43,10 +43,10 @@ def test_bench_sobol_integration_and_population_splat(benchmark: BenchmarkFixtur
 @pytest.mark.parametrize("tile_size,pupil_grid", [pytest.param(64, 4, id="easy-64-p4"), pytest.param(256, 10, id="hard-256-p10")])
 def test_bench_pupil_diffraction_specks_and_gaussian_tile(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, tile_size: int, pupil_grid: int) -> None:
     """Measures `Pupil.kernel` FFT diffraction PSF, `Specks.field`, and correlated `tiles.gaussian_tile`."""
-    data_raster = Raster(bounds=Region(left=0.0, bottom=0.0, right=1.0, top=1.0), shape=(pupil_grid, pupil_grid))
-    camera_raster = Raster(bounds=Region(left=0.0, bottom=0.0, right=1.0, top=1.0), shape=(pupil_grid * 2, pupil_grid * 2))
+    data_raster = Raster(bounds=Region(), shape=(pupil_grid, pupil_grid))
+    camera_raster = Raster(bounds=Region(), shape=(pupil_grid * 2, pupil_grid * 2))
     pupil = Pupil(iris=Aperture(blades=7, roundness=0.2, obstruction=0.15), core=0.05)
-    specks = Specks(coverage=0.20, scale=0.08, seed=19)
+    specks = Specks(scale=0.08, seed=19)
     seed_hash = content_hash(Pupil)
 
     def run() -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float32], npt.NDArray[np.float32]]:

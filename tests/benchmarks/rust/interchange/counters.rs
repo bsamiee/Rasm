@@ -1,4 +1,4 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, RusageCounters, must};

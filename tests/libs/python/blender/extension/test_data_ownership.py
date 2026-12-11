@@ -42,7 +42,7 @@ def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Ident
     scene.world = foreign
 
     installed = settled(worlds.created(identity, bpy.data.worlds.new, foreign.name))
-    assert installed.use_fake_user is True
+    assert installed.use_fake_user
     installed.color = (0.125, 0.375, 0.625)
     saved_names = (installed.name, foreign.name)
 
@@ -66,14 +66,14 @@ def test_saved_never_and_used_enforce_runtime_flags_reload_and_zero_user_purge(i
     used_row = Ownership(kind=bpy.types.World, key="used_world", saved=Saved.USED, single=False)
 
     runtime_world = settled(ephemeral.created(identity, bpy.data.worlds.new, "Ephemeral"))
-    assert runtime_world.is_runtime_data is True
-    assert runtime_world.use_fake_user is False
+    assert runtime_world.is_runtime_data
+    assert not runtime_world.use_fake_user
 
     kept = settled(used_row.created(identity, bpy.data.worlds.new, "KeptUsed"))
     orphan = settled(used_row.created(identity, bpy.data.worlds.new, "OrphanUsed"))
     orphan_name, kept_name = orphan.name, kept.name
-    assert kept.is_runtime_data is False
-    assert kept.use_fake_user is False
+    assert not kept.is_runtime_data
+    assert not kept.use_fake_user
     scene.world = kept
 
     assert settled(used_row.removed(identity)) == 1
@@ -99,7 +99,7 @@ def test_single_picks_lowest_session_uid_and_multi_serves_per_source(identity: I
     assert set(multi.serving(identity, scene)) == {first, second}
     assert multi.serving(identity, other_scene) == (third,)
 
-    single = Ownership(kind=bpy.types.World, key="multi_world", saved=Saved.USED, single=True)
+    single = Ownership(kind=bpy.types.World, key="multi_world", saved=Saved.USED)
     expected = min((first, second), key=lambda block: block.session_uid)
     assert single.found(identity, of=Some(scene)) == Some(expected)
 
@@ -132,7 +132,7 @@ def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     linked_holder = bpy.data.worlds["OriginalWorld", str(lib_blend)]
     assert linked_holder.library is not None
     assert worlds.marked(identity, linked_holder).is_some()
-    assert worlds.held(identity) == ()
+    assert not worlds.held(identity)
     assert worlds.found(identity) == NOTHING
     built_holder: list[bpy.types.World] = []
 
@@ -148,7 +148,7 @@ def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
 
 def test_import_merge_deduplicates_appended_saved_singleton(registered: Registered, tmp_path: Path) -> None:
     """Appending a `.blend` holding a marked singleton remaps users to the earliest local holder and removes the imported duplicate."""
-    worlds = Ownership(kind=bpy.types.World, key="merged_world", saved=Saved.ALWAYS, single=True)
+    worlds = Ownership(kind=bpy.types.World, key="merged_world", saved=Saved.ALWAYS)
     active_identity = registered((worlds,))
     exported = settled(worlds.created(active_identity, bpy.data.worlds.new, "SharedWorld"))
     exported.color = (0.1, 0.2, 0.3)

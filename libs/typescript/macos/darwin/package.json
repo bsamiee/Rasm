@@ -23,7 +23,6 @@
     },
     "exports": {
         "./ffi": "./ffi.ts",
-        "./sdk": "./sdk.ts",
         "./frameworks/core-foundation": "./frameworks/core-foundation.ts",
         "./frameworks/keychain": "./frameworks/keychain.ts",
         "./frameworks/vision": "./frameworks/vision.ts",
@@ -32,6 +31,7 @@
         "./launchd": "./launchd.ts",
         "./notifications": "./notifications.ts",
         "./processes": "./processes.ts",
+        "./sdk": "./sdk.ts",
         "./telemetry/kernel-statistics": "./telemetry/kernel-statistics.ts",
         "./telemetry/unified-log": "./telemetry/unified-log.ts",
         "./package.json": "./package.json"
@@ -41,6 +41,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./ffi": "./dist/ffi.js",
             "./frameworks/core-foundation": "./dist/frameworks/core-foundation.js",
             "./frameworks/keychain": "./dist/frameworks/keychain.js",
             "./frameworks/vision": "./dist/frameworks/vision.js",
@@ -49,6 +50,7 @@
             "./launchd": "./dist/launchd.js",
             "./notifications": "./dist/notifications.js",
             "./processes": "./dist/processes.js",
+            "./sdk": "./dist/sdk.js",
             "./telemetry/kernel-statistics": "./dist/telemetry/kernel-statistics.js",
             "./telemetry/unified-log": "./dist/telemetry/unified-log.js",
             "./package.json": "./package.json"
@@ -100,11 +102,10 @@
                     {
                         "input": "default",
                         "projects": [
-                            "CodingMacros",
                             "DarwinExports",
                             "Encoding",
                             "Errors",
-                            "ErrorsMacros"
+                            "SyntaxMacros"
                         ]
                     },
                     "{workspaceRoot}/Package.swift",

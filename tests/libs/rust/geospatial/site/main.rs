@@ -1,4 +1,15 @@
+#![feature(deref_patterns)]
+
 use rasm_site::{ElevationError, SiteError};
+
+// --- [TYPES] -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    GeometryRefusal,
+    GeodesicCourse,
+    SingleProjectedRectangle,
+}
 
 // --- [ERRORS] ----------------------------------------------------------------------------
 
@@ -8,8 +19,8 @@ enum Failure {
     Site(#[from] SiteError),
     #[error(transparent)]
     Elevation(#[from] ElevationError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 // --- [COMPOSITION] -----------------------------------------------------------------------

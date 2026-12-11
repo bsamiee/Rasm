@@ -24,7 +24,7 @@ impl RusageCounters {
     #[cfg(target_os = "macos")]
     pub fn capture() -> Result<Self, BenchError> {
         use libproc::libproc::pid_rusage::{RUsageInfoV4, pidrusage};
-        let pid = i32::try_from(std::process::id()).map_err(|error| BenchError::Rusage(error.to_string()))?;
+        let pid = i32::try_from(std::process::id())?;
         let info = pidrusage::<RUsageInfoV4>(pid).map_err(BenchError::Rusage)?;
         (info.ri_instructions > 0 && info.ri_cycles > 0)
             .then_some(Self { instructions: info.ri_instructions, cycles: info.ri_cycles, phys_footprint: info.ri_phys_footprint, resident_size: info.ri_resident_size })

@@ -1,0 +1,26 @@
+#pragma once
+
+#include "graphics/shading/primitives.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum Channel_source_code : uint32_t {
+    channel_source_code_input_red,
+    channel_source_code_input_green,
+    channel_source_code_input_blue,
+    channel_source_code_input_alpha,
+    channel_source_code_source_red,
+    channel_source_code_source_green,
+    channel_source_code_source_blue,
+    channel_source_code_source_alpha,
+} Channel_source_code;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct Channels_parameters {
+    rasm_metal_table_texture source;
+    Channel_source_code red;
+    Channel_source_code green;
+    Channel_source_code blue;
+    Channel_source_code alpha;
+} Channels_parameters;

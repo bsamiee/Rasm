@@ -1,4 +1,5 @@
 use core::hint::black_box;
+use core::iter;
 
 use itertools::Itertools as _;
 use kurbo::{ParamCurve as _, Point, Rect, Shape as _};
@@ -37,16 +38,64 @@ impl Panel {
     fn boundary(self) -> impl Iterator<Item = [Point; 2]> {
         let Rect { x0, y0, x1, y1 } = self.bounds;
         let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(Point::from);
-        corners.into_iter().zip(corners.into_iter().cycle().skip(1)).map(<[Point; 2]>::from)
+        iter::zip(corners, corners.into_iter().cycle().skip(1)).map(<[Point; 2]>::from)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
+    let elevation_view = |count: u32, elevation: Elevation| {
+        let visibility_key = |ends: [Point; 2], visibility: Visibility| {
+            let [x0, y0, x1, y1] = segment_key(ends);
+            [u64::from(visibility == Visibility::Visible), x0, y0, x1, y1]
+        };
+        let copies = match elevation {
+            Elevation::Sparse => 1,
+            Elevation::Overdraw => 5,
+        };
+        let bays = count / (4 * copies);
+        let panels = (0..bays)
+            .flat_map(|index| {
+                let origin = bay(index);
+                (0..copies).map(move |layer| {
+                    let inset = f64::from(layer);
+                    Panel { bounds: Rect::new(origin.x + inset, origin.y + inset, origin.x + 12.0 - inset, origin.y + 12.0 - inset), depth: 2.0_f64.mul_add(-inset, -2.0) }
+                })
+            })
+            .collect::<Vec<_>>();
+        let bodies = panels.iter().copied().map(Panel::mesh).collect::<Vec<_>>();
+        let expected = panels.iter().copied().enumerate().flat_map(move |(index, panel)| {
+            let visibility = if index.is_multiple_of(must(usize::try_from(copies))) { Visibility::Visible } else { Visibility::Hidden };
+            panel.boundary().map(move |ends| visibility_key(ends, visibility))
+        });
+        let projection = projection(bays);
+        Prepared::new(
+            move || value(edges(&view(black_box(bodies.clone()), black_box(projection)))),
+            |actual| {
+                assert!(actual.iter().all(|edge| edge.class.kind == EdgeKind::Boundary), "disjoint façade panels have boundary features only");
+                let visible = actual
+                    .iter()
+                    .filter(|edge| edge.class.visibility == Visibility::Visible)
+                    .flat_map(|edge| edge.path.segments())
+                    .filter(|segment| segment.start().distance(segment.end()) > tolerance().get())
+                    .count();
+                assert_eq!(visible, must(usize::try_from(bays * 4)), "front-most façade segment count");
+                checked_keys(
+                    expected,
+                    actual.iter().flat_map(|edge| {
+                        edge.path
+                            .segments()
+                            .filter(|segment| segment.start().distance(segment.end()) > tolerance().get())
+                            .map(|segment| visibility_key([segment.start(), segment.end()], edge.class.visibility))
+                    }),
+                )
+            },
+        )
+    };
     [5_000, 80_000]
         .into_iter()
-        .flat_map(|count| {
+        .flat_map(move |count| {
             [("sparse", Elevation::Sparse), ("overdraw", Elevation::Overdraw)]
                 .map(|(name, elevation)| Case::new(format!("hlr/{name}/{count}"), Measurement::Native, move || elevation_view(count, elevation)))
         })
@@ -58,56 +107,6 @@ fn bay(index: u32) -> Point { Point::new(f64::from(index % 128) * 16.0, f64::fro
 fn projection(bays: u32) -> Projection { Projection::Parallel { volume: Orthographic3::new(-1.0, 2048.0, -1.0, 16.0 * f64::from(bays.div_ceil(128)), 1.0, 32.0), .. } }
 
 fn view(bodies: Vec<Body>, projection: Projection) -> View { value(View::new(Isometry3::identity(), projection, bodies, must(Deflection::try_new(0.35)), tolerance(), None)) }
-
-fn visibility_key(ends: [Point; 2], visibility: Visibility) -> [u64; 5] {
-    let [x0, y0, x1, y1] = segment_key(ends);
-    [u64::from(visibility == Visibility::Visible), x0, y0, x1, y1]
-}
-
-fn elevation_view(count: u32, elevation: Elevation) -> Prepared {
-    let copies = match elevation {
-        Elevation::Sparse => 1,
-        Elevation::Overdraw => 5,
-    };
-    let bays = count / (4 * copies);
-    let panels = (0..bays)
-        .flat_map(|index| {
-            let origin = bay(index);
-            (0..copies).map(move |layer| {
-                let inset = f64::from(layer);
-                Panel { bounds: Rect::new(origin.x + inset, origin.y + inset, origin.x + 12.0 - inset, origin.y + 12.0 - inset), depth: 2.0_f64.mul_add(-inset, -2.0) }
-            })
-        })
-        .collect::<Vec<_>>();
-    let bodies = panels.iter().copied().map(Panel::mesh).collect::<Vec<_>>();
-    let expected = panels.iter().copied().enumerate().flat_map(|(index, panel)| {
-        let visibility = if index.is_multiple_of(must(usize::try_from(copies))) { Visibility::Visible } else { Visibility::Hidden };
-        panel.boundary().map(move |ends| visibility_key(ends, visibility))
-    });
-    let projection = projection(bays);
-    Prepared::new(
-        move || value(edges(&view(black_box(bodies.clone()), black_box(projection)))),
-        |actual| {
-            assert!(actual.iter().all(|edge| edge.class.kind == EdgeKind::Boundary), "disjoint façade panels have boundary features only");
-            let visible = actual
-                .iter()
-                .filter(|edge| edge.class.visibility == Visibility::Visible)
-                .flat_map(|edge| edge.path.segments())
-                .filter(|segment| segment.start().distance(segment.end()) > tolerance().get())
-                .count();
-            assert_eq!(visible, must(usize::try_from(bays * 4)), "front-most façade segment count");
-            checked_keys(
-                expected,
-                actual.iter().flat_map(|edge| {
-                    edge.path
-                        .segments()
-                        .filter(|segment| segment.start().distance(segment.end()) > tolerance().get())
-                        .map(|segment| visibility_key([segment.start(), segment.end()], edge.class.visibility))
-                }),
-            )
-        },
-    )
-}
 
 fn sunward(bays: u32) -> Prepared {
     let bodies = (0..bays)

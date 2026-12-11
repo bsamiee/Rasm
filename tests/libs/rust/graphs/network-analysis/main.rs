@@ -4,6 +4,14 @@ use rasm_network_analysis::NetworkError;
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::PositiveFinite;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    ForwardRoute,
+    SegmentTurn,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -12,8 +20,8 @@ enum Failure {
     Network(#[from] NetworkError<NodeIndex, EdgeIndex>),
     #[error(transparent)]
     Number(#[from] InvalidNumber),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

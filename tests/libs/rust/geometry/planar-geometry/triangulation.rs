@@ -9,12 +9,6 @@ use crate::fixtures::{Failure, circle, rect, tol};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn signed_triangle_area(first: Point2<f64>, second: Point2<f64>, third: Point2<f64>) -> f64 {
-    let ab = second - first;
-    let ac = third - first;
-    0.5 * ab.x.mul_add(ac.y, -(ab.y * ac.x))
-}
-
 #[test]
 fn triangulation_of_island_in_hole_conserves_area_is_ccw_and_maps_sites() -> Result<(), Failure> {
     let eps = tol(1.0e-7)?;
@@ -36,7 +30,8 @@ fn triangulation_of_island_in_hole_conserves_area_is_ccw_and_maps_sites() -> Res
         .iter()
         .map(|triangle| {
             let [first, second, third] = triangle.map(|index| vertices[index]);
-            let area = signed_triangle_area(first, second, third);
+            let (ab, ac) = (second - first, third - first);
+            let area = 0.5 * ab.x.mul_add(ac.y, -(ab.y * ac.x));
             let centroid = (first.coords + second.coords + third.coords) / 3.0;
             let radius = centroid.x.abs().max(centroid.y.abs());
             assert!(area > 0.0 && area <= 16.0 + 1.0e-8, "CCW refined triangle {triangle:?} has area {area}");

@@ -11,7 +11,7 @@ use rand::rngs::StdRng;
 use rasm_stats::{Bounds, BoundsError, Design, StatsError, Window, WindowError, sample};
 use rstest::rstest;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ fn factorial_spans_the_entire_cartesian_grid(#[case] levels: NonZero<u16>, #[cas
 #[test]
 fn factorial_overflow_is_refused_before_allocation() -> Result<(), Failure> {
     let bounds = Bounds::try_new(RangeInclusive { start: 0.0, last: 1.0 })?;
-    let space = NEBTreeMap::try_from_map((0..usize::BITS).map(|index| (index, bounds)).collect()).ok_or(Failure::Missing("nonempty space"))?;
+    let space = NEBTreeMap::try_from_map((0..usize::BITS).map(|index| (index, bounds)).collect()).ok_or(Failure::Missing(Missing::NonemptySpace))?;
     let levels = const { NonZero::new(2).unwrap() };
     assert_matches!(sample(&space, Design::Factorial { levels }, &mut StdRng::seed_from_u64(42)), Err(StatsError::Factorial { levels: actual, dimensions }) if actual == levels && dimensions.get() == usize::BITS as usize);
     Ok(())

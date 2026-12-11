@@ -1,9 +1,8 @@
-@unsafe @preconcurrency import CoreGraphics
-import CoreText
-import Foundation
-import ImageIO
-import Imaging
-import UniformTypeIdentifiers
+@unsafe @preconcurrency internal import CoreGraphics
+internal import CoreText
+internal import Errors
+internal import Foundation
+internal import Imaging
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,39 +12,7 @@ private let annotationText = CGColor(gray: 1, alpha: 1)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGImage {
-    func png() throws(AutomationError) -> Data {
-        do throws(ImagingError) {
-            return try encodedData(as: .png)
-        } catch {
-            throw AutomationError(error)
-        }
-    }
-
-    func scaled(longestSide: Capture.LongestSide) throws(AutomationError) -> CGImage {
-        do throws(ImagingError) {
-            return try scaled(longestSide: longestSide.rawValue)
-        } catch {
-            throw AutomationError(error)
-        }
-    }
-
-    func didDraw(after first: CGImage, _ second: CGImage) throws(AutomationError) -> Bool {
-        do throws(ImagingError) {
-            return try drew(after: first, second)
-        } catch {
-            throw AutomationError(error)
-        }
-    }
-
-    func regionContrasts(in regions: [CGRect]) throws(AutomationError) -> [Float] {
-        do throws(ImagingError) {
-            return try contrasts(in: regions)
-        } catch {
-            throw AutomationError(error)
-        }
-    }
-
-    func draw(_ annotations: [Capture.Annotation], in area: CGRect) throws(AutomationError) -> CGImage {
+    func draw(_ annotations: [Capture.Annotation], in area: CGRect) throws(DomainError<AutomationReason>) -> CGImage {
         guard width > 0, height > 0, area.width > 0, area.height > 0 else { return self }
         let meeting: [Capture.Annotation] = annotations.filter { annotation in annotation.frame.intersects(area) }
         guard !meeting.isEmpty else { return self }
@@ -62,7 +29,7 @@ extension CGImage {
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             )
         else {
-            throw AutomationError(subject: subject, reason: .absent)
+            throw DomainError<AutomationReason>(subject: subject, reason: .absent)
         }
         let scale: (x: CGFloat, y: CGFloat) = (CGFloat(width) / area.width, CGFloat(height) / area.height)
         let pixel: CGFloat = min(scale.x, scale.y)
@@ -117,19 +84,7 @@ extension CGImage {
             context.textPosition = CGPoint(x: entry.label.minX + entry.baselineOffset / 4, y: entry.label.minY + entry.baselineOffset)
             CTLineDraw(entry.line, context)
         }
-        guard let marked = context.makeImage() else { throw AutomationError(subject: subject, reason: .absent) }
+        guard let marked = context.makeImage() else { throw DomainError<AutomationReason>(subject: subject, reason: .absent) }
         return marked
-    }
-}
-
-extension Data {
-    func scale(longestSide: Capture.LongestSide) throws(AutomationError) -> CGImage {
-        let subject = "image data (\(count) bytes)"
-        guard let source = CGImageSourceCreateWithData(self as CFData, nil),
-            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else {
-            throw AutomationError(subject: subject, reason: .absent)
-        }
-        return try image.scaled(longestSide: longestSide)
     }
 }

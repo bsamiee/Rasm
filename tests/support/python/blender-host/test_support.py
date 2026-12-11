@@ -150,7 +150,7 @@ def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: P
     profile.mkdir()
     artifacts.mkdir()
     (profile / "info.log").write_text('{"severity_number": 9, "body": "ok"}\n{"severity_number": 13, "body": "warn"}\n', encoding="utf-8")
-    assert collect_profile_faults(profile, artifacts) == ()
+    assert not collect_profile_faults(profile, artifacts)
 
     (profile / "err.log").write_text('{"severity_number": 17, "body": "boom"}\n', encoding="utf-8")
     (profile / "blender.crash.txt").write_text("SIGSEGV\n", encoding="utf-8")
@@ -219,7 +219,7 @@ def test_no_datablock_leaks_context_catches_leaked_mesh():
     result = run_blender_pytest(SessionOptions(archive=archive, artifacts=artifacts, mode=RunMode.HEADLESS, pytest_args=(str(suite), "--junitxml", str(xml))), echo=False)
 
     assert result.exit_code == 0, (artifacts / "blender.log").read_text(encoding="utf-8", errors="replace")
-    assert result.profile_faults == ()
+    assert not result.profile_faults
     assert result.verdict is not None
     assert result.verdict.exit_code == 0
     assert result.verdict.origins is not None

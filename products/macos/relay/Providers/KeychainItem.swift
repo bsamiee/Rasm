@@ -1,9 +1,11 @@
 internal import Encoding
+internal import Errors
 internal import Files
 internal import Foundation
 internal import Processes
 internal import Security
 internal import Subprocess
+internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -47,14 +49,14 @@ nonisolated struct KeychainItem: Sendable {
             workingDirectory: URL.homeDirectory.filePath,
             platformOptions: .session(shutDownWithin: .seconds(2)),
         )
-        do throws(ProcessError) {
+        do throws(DomainError<ProcessReason>) {
             return try await invocation.run(input: input, output: .string(limit: 1 << 20), error: .string(limit: 1 << 20), within: .seconds(15)) { _ in }.standardOutput
         } catch {
             return switch error.reason {
                 case .exit(.exited(code(errSecItemNotFound)), _): nil
                 case .exit(.exited(code(errSecInteractionNotAllowed)), _): throw AccountError(subject: "Keychain", reason: .interactionNotAllowed)
                 case .cancelled: throw AccountError(subject: "Keychain", reason: .cancelled)
-                default: throw AccountError(subject: "Keychain", reason: .process(ProcessError(subject: invocation.executable.description, reason: error.reason)))
+                default: throw AccountError(subject: "Keychain", reason: .process(DomainError<ProcessReason>(subject: invocation.executable.description, reason: error.reason)))
             }
         }
     }

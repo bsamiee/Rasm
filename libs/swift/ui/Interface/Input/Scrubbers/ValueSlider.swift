@@ -2,7 +2,6 @@ internal import Appearance
 public import CasePaths
 public import Foundation
 public import Interaction
-internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -282,10 +281,13 @@ struct TrackSlider<Track: View>: View {
     private func thumb(_ handle: RangeBoundHandle, diameter: CGFloat) -> some View {
         let value = handle == .lower ? bounds.lowerBound : bounds.upperBound
         let label = title ?? Text(handle == .lower ? "Lower bound" : "Upper bound", bundle: .module)
+        let borderColor = active?.handle == handle ? theme.colors.accent : theme.colors.border
+        let formattedValue = Text(value, format: format)
+        let valueLabel: Text = unit.map { Text("\(formattedValue) \($0)") } ?? formattedValue
         return Circle()
             .fill(theme.colors.canvas)
             .frame(width: diameter, height: diameter)
-            .hairlineBorder(active?.handle == handle ? theme.colors.accent : theme.colors.border, in: Circle(), widthMultiplier: 1.5)
+            .hairlineBorder(borderColor, in: Circle(), widthMultiplier: 1.5)
             .focusVisibleRing(isFocused: focusedHandle == handle, in: Circle())
             .shadow(radius: 1.5)
             .focusable(isEnabled)
@@ -298,15 +300,19 @@ struct TrackSlider<Track: View>: View {
                 return .handled
             }
             .accessibilityLabel(label)
-            .accessibilityValue(unit.map { Text("\(Text(value, format: format)) \($0)") } ?? Text(value, format: format))
+            .accessibilityValue(valueLabel)
             .accessibilityAdjustableAction { direction in
-                guard isEnabled else { return }
-                switch direction {
-                    case .increment: change(handle, to: scale.advance(value, steps: 1))
-                    case .decrement: change(handle, to: scale.advance(value, steps: -1))
-                    @unknown default: break
-                }
+                adjust(handle, value: value, direction: direction)
             }
+    }
+
+    private func adjust(_ handle: RangeBoundHandle, value: Double, direction: AccessibilityAdjustmentDirection) {
+        guard isEnabled else { return }
+        switch direction {
+            case .increment: change(handle, to: scale.advance(value, steps: 1))
+            case .decrement: change(handle, to: scale.advance(value, steps: -1))
+            @unknown default: break
+        }
     }
 
     private func change(_ handle: RangeBoundHandle, to candidate: Double) {

@@ -119,7 +119,7 @@ public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStat
         archetype: PanelArchetype = .popover,
         defaults: UserDefaults = .standard,
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
-        spaceBinder: @escaping WindowSpaceBinder = { _ in },
+        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
         @ContentBuilder content: () -> Content,
     ) {
         self.autosaveName = autosaveName

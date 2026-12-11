@@ -1,5 +1,6 @@
 import AppKit
 import Applications
+import Errors
 import Foundation
 import Testing
 
@@ -83,7 +84,7 @@ struct InstallationTests {
             #expect(matchesDetails)
 
             let mismatch = NSPredicate(format: "%K == %@", NSMetadataItemCFBundleIdentifierKey, "com.other.app")
-            let error = #expect(throws: ApplicationError.self) {
+            let error = #expect(throws: DomainError<ApplicationReason>.self) {
                 try Installation(at: bundle, matching: mismatch)
             }
             let outsideScope = error?.reason == .outsideScope
@@ -95,7 +96,7 @@ struct InstallationTests {
     func throwsAbsentWhenBundleHasNoInfoPlist() throws {
         try withTemporaryBundle { _ in
         } verify: { bundle in
-            let error = #expect(throws: ApplicationError.self) {
+            let error = #expect(throws: DomainError<ApplicationReason>.self) {
                 try Installation(at: bundle)
             }
             let absent = error?.reason == .absent

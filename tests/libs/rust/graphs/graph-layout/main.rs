@@ -1,9 +1,46 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use kurbo::{BezPath, Rect, Shape as _, Size};
 use petgraph::stable_graph::StableDiGraph;
 use rasm_graph_layout::{Drawing, Extent, LayoutError, Node};
 use typed_floats::InvalidNumber;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    ValidExtent,
+    FirstPathSegment,
+    ClusterTitle,
+    RequestedForceEdgeLabel,
+    NonemptyTitleExtent,
+    RoutePoints,
+    DotEdgeSpline,
+    DotPointCoordinatePair,
+    ArrowTip,
+    TwoTipsAndFourControls,
+    TwoArrowTips,
+    GraphMlDataKeyDeclaration,
+    GraphMlDataValue,
+    GraphMlGraph,
+    KeyId,
+    NodeId,
+    GraphMlEdgePath,
+    GraphMlEdgeId,
+    LabeledDotEdge,
+    DotArrowTip,
+    DotLastJoint,
+    DotClippedEnd,
+    SegmentedParallelEdge,
+    LinearRoutePoint,
+    LoopPoints,
+    TerminalLine,
+    LastPoint,
+    NormalizedTension,
+    DagArc,
+    RequestedLayeredEdgeLabel,
+    OneDimensionalTitle,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -21,13 +58,13 @@ enum Failure {
     Parse(#[from] core::num::ParseFloatError),
     #[error(transparent)]
     Svg(#[from] kurbo::SvgParseError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn extent(width: f64, height: f64) -> Result<Extent, Failure> { Extent::try_new(Size::new(width, height)).map_err(|_| Failure::Missing("valid extent")) }
+fn extent(width: f64, height: f64) -> Result<Extent, Failure> { Extent::try_new(Size::new(width, height)).map_err(|_| Failure::Missing(Missing::ValidExtent)) }
 
 fn node(width: f64, height: f64) -> Result<Node, Failure> { Ok(Node { extent: extent(width, height)?, .. }) }
 
@@ -68,7 +105,7 @@ fn canvas_encloses<N, E>(drawing: &Drawing<N, E>) {
 fn endpoints(path: &BezPath) -> Result<(kurbo::Point, kurbo::Point), Failure> {
     use kurbo::ParamCurve as _;
     let mut segments = path.segments();
-    let first = segments.next().ok_or(Failure::Missing("first path segment"))?;
+    let first = segments.next().ok_or(Failure::Missing(Missing::FirstPathSegment))?;
     Ok((first.start(), segments.last().unwrap_or(first).end()))
 }
 

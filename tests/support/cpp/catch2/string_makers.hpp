@@ -12,7 +12,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "metal/bridge.h"
+#include "graphics/denoising/denoiser.h"
 #include "rhino/core/runtime.h"
 #include "rhino/core/status.hpp"
 

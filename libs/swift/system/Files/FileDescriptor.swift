@@ -1,6 +1,6 @@
-import Darwin
+internal import Darwin
 package import Dispatch
-import Errors
+internal import Errors
 package import Foundation
 package import System
 
@@ -14,7 +14,7 @@ package struct OwnedFileDescriptor: ~Copyable, Sendable {
     }
 
     deinit {
-        _ = try? descriptor.close()
+        _ = Darwin.close(descriptor.rawValue)
     }
 
     package consuming func intoRaw() -> FileDescriptor {
@@ -24,8 +24,42 @@ package struct OwnedFileDescriptor: ~Copyable, Sendable {
     }
 
     package consuming func close() throws(Errno) {
+        try intoRaw().closeTyped()
+    }
+
+    package consuming func closing<Value>(_ body: (FileDescriptor) throws -> Value) throws -> Value {
         let raw = intoRaw()
-        try raw.closeTyped()
+        return try AggregateError.withCleanup({ try body(raw) }, cleanup: { try raw.closeTyped() })
+    }
+
+    package consuming func closing<Value, Failure: Error>(
+        _ body: (FileDescriptor) throws(Failure) -> Value,
+        mapClose: (Errno) -> Failure,
+        combine: (Failure, Failure) -> Failure,
+    ) throws(Failure) -> Value {
+        let raw = intoRaw()
+        return try AggregateError.withCleanup(
+            { () throws(Failure) in try body(raw) },
+            cleanup: { () throws(Failure) in
+                do throws(Errno) { try raw.closeTyped() } catch { throw mapClose(error) }
+            },
+            combine: combine,
+        )
+    }
+
+    package consuming func closing<Value, Failure: Error>(
+        _ body: (FileDescriptor) async throws(Failure) -> Value,
+        mapClose: (Errno) -> Failure,
+        combine: (Failure, Failure) -> Failure,
+    ) async throws(Failure) -> Value {
+        let raw = intoRaw()
+        return try await AggregateError.withCleanup(
+            { () async throws(Failure) in try await body(raw) },
+            cleanup: { () async throws(Failure) in
+                do throws(Errno) { try raw.closeTyped() } catch { throw mapClose(error) }
+            },
+            combine: combine,
+        )
     }
 }
 
@@ -82,34 +116,30 @@ extension FileDescriptor {
         guard permissions != nil || !options.contains(.create) else { throw .invalidArgument }
         let flags = mode.rawValue | options.rawValue
         let modeBits = permissions?.rawValue ?? 0
-        func attempt() -> Result<FileDescriptor, Errno> {
+        while true {
             let descriptor: Int32 = unsafe path.withPlatformString { platformPath in
                 unsafe openat(directory.rawValue, platformPath, flags, modeBits)
             }
-            if descriptor >= 0 { return .success(FileDescriptor(rawValue: descriptor)) }
+            if descriptor >= 0 { return FileDescriptor(rawValue: descriptor) }
             let failure = Errno(rawValue: errno)
-            return retryOnInterrupt && failure == .interrupted ? attempt() : .failure(failure)
+            guard retryOnInterrupt, failure == .interrupted else { throw failure }
         }
-        return try attempt().get()
     }
 
     package func path() throws(Errno) -> FilePath {
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard unsafe fcntl(rawValue, F_GETPATH, &buffer) != -1 else { throw Errno(rawValue: errno) }
-        return FilePath(platformString: buffer)
+        try withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXPATHLEN)) { buffer throws(Errno) -> FilePath in
+            guard let base = buffer.baseAddress else { throw .ioError }
+            unsafe buffer.initialize(repeating: 0)
+            defer { unsafe buffer.deinitialize() }
+            guard unsafe fcntl(rawValue, F_GETPATH, base) != -1 else { throw Errno(rawValue: errno) }
+            return unsafe FilePath(platformString: base)
+        }
     }
 
     // --- [LIFETIME]
 
     package func closing<Value, Failure: Error>(after operation: () throws(Failure) -> Value) throws -> Value {
-        let outcome = Result(catching: operation)
-        let cleanup = Result(catching: close)
-        switch (outcome, cleanup) {
-            case (.success(let value), .success): return value
-            case (.failure(let error), .success): throw error
-            case (.success, .failure(let closing)): throw closing
-            case (.failure(let error), .failure(let closing)): throw AggregateError<any Error>(first: error, remaining: [closing])
-        }
+        try AggregateError.withCleanup(operation, cleanup: close)
     }
 
     // --- [READING]
@@ -128,9 +158,12 @@ extension FileDescriptor {
         guard length > 0 else { return Data() }
         var data = Data(count: length)
         let count: Int = try unsafe data.withUnsafeMutableBytes { buffer throws(Errno) in
-            let readCount = unsafe Darwin.pread(rawValue, buffer.baseAddress, buffer.count, off_t(offset))
-            guard readCount >= 0 else { throw Errno(rawValue: errno) }
-            return readCount
+            while true {
+                let readCount = unsafe Darwin.pread(rawValue, buffer.baseAddress, buffer.count, off_t(offset))
+                if readCount >= 0 { return readCount }
+                let failure = Errno(rawValue: errno)
+                guard failure == .interrupted else { throw failure }
+            }
         }
         if count < length { data.count = count }
         return data
@@ -148,11 +181,14 @@ extension FileDescriptor {
             continuation.onTermination = { _ in channel.close(flags: .stop) }
             channel.read(offset: 0, length: .max, queue: queue) { done, data, error in
                 if let data, !data.isEmpty { continuation.yield(.success(Data(data))) }
-                if error != 0 {
-                    if error != Errno.canceled.rawValue { continuation.yield(.failure(Errno(rawValue: error))) }
-                    continuation.finish()
-                } else if done {
-                    continuation.finish()
+                switch (error, done) {
+                    case (Errno.canceled.rawValue, _), (0, true):
+                        continuation.finish()
+                    case (0, false):
+                        break
+                    case (let code, _):
+                        continuation.yield(.failure(Errno(rawValue: code)))
+                        continuation.finish()
                 }
             }
         }
@@ -175,15 +211,23 @@ extension FileDescriptor {
                 case .shared: LOCK_SH
                 case .exclusive: LOCK_EX
             }
-        if flock(rawValue, operation | LOCK_NB) == 0 { return }
-        let initial = Errno(rawValue: errno)
-        guard initial == .wouldBlock else { throw initial }
+        if try tryLock(operation: operation) { return }
         for await _ in try FileEvent.events(of: self, eventMask: .funlock) {
-            guard flock(rawValue, operation | LOCK_NB) != 0 else { return }
-            let error = Errno(rawValue: errno)
-            guard error == .wouldBlock else { throw error }
+            guard try !tryLock(operation: operation) else { return }
         }
         throw .canceled
+    }
+
+    private func tryLock(operation: Int32) throws(Errno) -> Bool {
+        while true {
+            if flock(rawValue, operation | LOCK_NB) == 0 { return true }
+            let error = Errno(rawValue: errno)
+            switch error {
+                case .interrupted: continue
+                case .wouldBlock: return false
+                default: throw error
+            }
+        }
     }
 
     // --- [SYNCHRONIZATION]
@@ -235,15 +279,17 @@ extension FileDescriptor {
     }
 
     private static func sized(_ read: (UnsafeMutableRawBufferPointer) -> Int) throws(Errno) -> Data {
-        let size: Int = unsafe read(UnsafeMutableRawBufferPointer(start: nil, count: 0))
-        guard size != -1 else { throw Errno(rawValue: errno) }
-        guard size > 0 else { return Data() }
-        var value = Data(count: size)
-        let filled: Int = unsafe value.withUnsafeMutableBytes(read)
-        switch (filled, Errno(rawValue: errno)) {
-            case (0..., _): return filled == size ? value : value.prefix(filled)
-            case (_, .outOfRange): return try unsafe sized(read)
-            case (_, let error): throw error
+        while true {
+            let size: Int = unsafe read(UnsafeMutableRawBufferPointer(start: nil, count: 0))
+            guard size != -1 else { throw Errno(rawValue: errno) }
+            guard size > 0 else { return Data() }
+            var value = Data(count: size)
+            let filled: Int = unsafe value.withUnsafeMutableBytes(read)
+            switch (filled, Errno(rawValue: errno)) {
+                case (0..., _): return filled == size ? value : value.prefix(filled)
+                case (_, .outOfRange): continue
+                case (_, let error): throw error
+            }
         }
     }
 }

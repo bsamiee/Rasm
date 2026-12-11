@@ -43,7 +43,7 @@ def test_film_handles_negative_zero_hdr_and_extreme_values_without_nonfinite_out
 
 def test_film_refuses_equal_black_and_white_density_without_explicit_black_point() -> None:
     """When black and white print densities coincide and black_point is None, development refuses OUTSIDE."""
-    collapsed = Film(low=50.0, negative=FilmStock(exposure=-50.0, density=0.01), positive=FilmStock(exposure=-50.0), black_point=None)
+    collapsed = Film(low=50.0, negative=FilmStock(exposure=-50.0, density=0.01), positive=FilmStock(exposure=-50.0))
     sample = np.array([[0.18, 0.18, 0.18]], dtype=np.float32)
     assert len(refused(collapsed.developed(sample), Reason.OUTSIDE)) == 1
 
@@ -66,7 +66,7 @@ def test_film_black_point_and_saturation_shift_shadow_and_chroma_as_expected() -
 
 def test_film_transform_tetrahedral_lut_matches_direct_development() -> None:
     """Baked tetrahedral LUT matches direct Film.developed at lattice nodes and across interior samples."""
-    film = Film(lattice=Lattice(size=33, spacing=Logarithmic()))
+    film = Film(lattice=Lattice(spacing=Logarithmic()))
     transform = settled(film.transform())
     config = PyOpenColorIO.Config.CreateRaw()
 

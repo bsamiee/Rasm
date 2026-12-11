@@ -8,7 +8,7 @@ use proptest::property_test;
 use rasm_dependency_graph::{Activity, Constraint, DependencyError, Event, Float, Precedence, Refusal, evaluation, schedule};
 use rstest::rstest;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ fn schedule_matches_hand_computed_critical_path() -> Result<(), Failure> {
     let network = evaluation(graph)?;
     let planned = schedule(&network, |duration: &u32| *duration, |_: &u32| EnumMap::default(), finish_to_start, 0, None)?;
     let activity = |early, late, float| Activity { early: EnumMap::from_array(early), late: EnumMap::from_array(late), float: EnumMap::from_array(float) };
-    let edge = |source, target| network.find_edge(source, target).ok_or(Failure::Missing("diamond edge"));
+    let edge = |source, target| network.find_edge(source, target).ok_or(Failure::Missing(Missing::DiamondEdge));
     assert_eq!(planned.makespan, 8, "makespan is the longest path 3 + 4 + 1");
     assert_eq!(
         planned.activities,
@@ -142,9 +142,7 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
     let mut early = vec![start; durations.len()];
     for node in 0..durations.len() {
         let (es, _, ef, _) = constraints[node];
-        early[node] = es
-            .into_iter()
-            .chain(ef.map(|finish| finish - durations[node]))
+        early[node] = iter::chain(es, ef.map(|finish| finish - durations[node]))
             .chain(all_linked.iter().filter(|((_, target), _)| *target == node).map(|&((source, _), prec)| at(early[source], source, prec.predecessor) + prec.lag - at(0, node, prec.successor)))
             .fold(start, i64::max);
     }
@@ -154,10 +152,7 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
     let mut late = vec![close; durations.len()];
     for node in (0..durations.len()).rev() {
         let (_, ls, _, lf) = constraints[node];
-        late[node] = ls
-            .map(|bound| bound + durations[node])
-            .into_iter()
-            .chain(lf)
+        late[node] = iter::chain(ls.map(|bound| bound + durations[node]), lf)
             .chain(
                 all_linked
                     .iter()

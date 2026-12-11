@@ -1,6 +1,7 @@
 internal import Clocks
 internal import CustomDump
 internal import Darwin
+internal import Errors
 internal import Subprocess
 internal import TestSupport
 internal import Testing
@@ -13,7 +14,7 @@ internal import Testing
 struct ChildProcessTests {
     @Test(arguments: [TerminationStatus.exited(3), .signaled(SIGTERM)])
     func failsWithTheExitStatusAndWholeStandardErrorOfAnUnsuccessfulChild(status: TerminationStatus) async throws {
-        let failure = await #expect(throws: ProcessError.self) {
+        let failure = await #expect(throws: DomainError<ProcessReason>.self) {
             try await Configuration.execute(subject: "child", within: .seconds(10), clock: TestClock()) {
                 (status, "first\nlast\n \n", ())
             }
@@ -25,7 +26,7 @@ struct ChildProcessTests {
     func reportsCancellationInPlaceOfTheSignalItsTeardownSent() async {
         let (started, markStarted) = AsyncStream<Void>.makeStream()
         let task = Task { () async -> ProcessReason? in
-            do throws(ProcessError) {
+            do throws(DomainError<ProcessReason>) {
                 try await Configuration.execute(subject: "sleep 60", clock: TestClock()) {
                     markStarted.yield()
                     markStarted.finish()
@@ -47,7 +48,7 @@ struct ChildProcessTests {
     func expiresAtTheConfiguredTimeoutAndCancelsTheExecution() async {
         let clock = ImmediateClock<Duration>()
         let (interruptions, interrupted) = AsyncStream<Void>.makeStream()
-        let failure = await #expect(throws: ProcessError.self) {
+        let failure = await #expect(throws: DomainError<ProcessReason>.self) {
             try await Configuration.execute(subject: "slow-command", within: .seconds(1), clock: clock) {
                 do {
                     try await NeverCompleting.wait()

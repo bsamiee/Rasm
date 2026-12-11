@@ -1,5 +1,5 @@
-import Darwin
-import Errors
+internal import Darwin
+package import Errors
 package import Foundation
 package import System
 
@@ -27,21 +27,17 @@ extension URL {
         return URL(filePath: unsafe String(cString: resolved))
     }
 
-    package func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite) throws(FileError) {
+    package func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite) throws(DomainError<FileReason>) {
         let directory = deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
-            throw FileError(file: directory, error)
+            throw DomainError<FileReason>(file: directory, error)
         }
         let stagingPath = directory.appending(component: ".\(UUID().uuidString).tmp").filePath
-        let descriptor = try Result { () throws -> FileDescriptor in
-            try FileDescriptor.open(stagingPath, .writeOnly, options: [.create, .exclusiveCreate, .closeOnExec], permissions: permissions)
-        }
-        .mapError { error in FileError(file: self, error) }
-        .get()
+        let owned = try openStagingDescriptor(at: stagingPath, permissions: permissions)
         do {
-            try descriptor.closing {
+            try owned.closing { descriptor in
                 try descriptor.writeAll(data)
                 guard fchmod(descriptor.rawValue, permissions.rawValue) == 0 else { throw Errno(rawValue: errno) }
                 guard
@@ -55,9 +51,19 @@ extension URL {
                 unsafe unlink(path) == 0 ? nil : Errno(rawValue: errno)
             }
             if let cleanup, cleanup != .noSuchFileOrDirectory {
-                throw FileError(file: self, AggregateError<any Error>(first: error, remaining: [FileError(file: stagingPath.url, cleanup)]))
+                throw DomainError<FileReason>(file: self, AggregateError<any Error>(first: error, remaining: [DomainError<FileReason>(file: stagingPath.url, cleanup)]))
             }
-            throw FileError(file: self, error)
+            throw DomainError<FileReason>(file: self, error)
+        }
+    }
+
+    private func openStagingDescriptor(at stagingPath: FilePath, permissions: FilePermissions) throws(DomainError<FileReason>) -> OwnedFileDescriptor {
+        do {
+            return OwnedFileDescriptor(
+                try FileDescriptor.open(stagingPath, .writeOnly, options: [.create, .exclusiveCreate, .closeOnExec], permissions: permissions)
+            )
+        } catch {
+            throw DomainError<FileReason>(file: self, error)
         }
     }
 
@@ -75,26 +81,21 @@ extension URL {
                 attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue],
             )
         } catch {
-            throw FileError(file: directory, error)
+            throw DomainError<FileReason>(file: directory, error)
         }
-        let result = await Result { try await body(directory) }
-        let removed: Result<Void, FileError> = Result {
-            _ = try directory.ifPresent { try FileManager.default.removeItem(at: directory) }
-        }
-        .mapError { error in FileError(file: directory, error) }
-        switch (result, removed) {
-            case (.success(let value), .success): return value
-            case (.success, .failure(let cleanup)): throw cleanup
-            case (.failure(let failure), .success): throw failure
-            case (.failure(let failure), .failure(let cleanup)): throw AggregateError(first: failure, remaining: [cleanup])
-        }
+        return try await AggregateError.withCleanup(
+            { try await body(directory) },
+            cleanup: {
+                do { _ = try directory.ifPresent { try FileManager.default.removeItem(at: directory) } } catch { throw DomainError<FileReason>(file: directory, error) }
+            },
+        )
     }
 
-    package func trash() throws(FileError) {
+    package func trash() throws(DomainError<FileReason>) {
         do {
             try unsafe FileManager.default.trashItem(at: self, resultingItemURL: nil)
         } catch {
-            throw FileError(file: self, error)
+            throw DomainError<FileReason>(file: self, error)
         }
     }
 }

@@ -1,10 +1,10 @@
-import Encoding
-import Foundation
+internal import Encoding
+internal import Foundation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FixedWidthInteger where Self: UnsignedInteger {
-    package init?(codeString text: String) {
+    public init?(codeString text: String) {
         let width = Self.bitWidth / 8
         let hex: [UInt8]? = text.utf8.count == 2 + 2 * width && text.hasPrefix("0x") ? Hex.decode(text.dropFirst(2)) : nil
         switch hex ?? (text.unicodeScalars.count == width ? text.data(using: .macOSRoman).map { data in [UInt8](data) } : nil) {
@@ -13,7 +13,7 @@ extension FixedWidthInteger where Self: UnsignedInteger {
         }
     }
 
-    package var codeString: String {
+    public var codeString: String {
         let bytes = stride(from: Self.bitWidth - 8, through: 0, by: -8).map { shift in UInt8(truncatingIfNeeded: self >> shift) }
         return (bytes.contains { byte in byte < 0x20 || byte == 0x7F } ? nil : String(bytes: bytes, encoding: .macOSRoman)) ?? "0x" + Hex.encode(bytes, uppercase: true)
     }

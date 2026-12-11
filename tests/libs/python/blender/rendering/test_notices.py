@@ -41,7 +41,8 @@ class _Publish(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _status_fault(outcome: Outcome[None], /) -> int:
-    (fault,) = refused(outcome, Reason.FAILED, cause=httpx2.HTTPStatusError)
+    fault, *extra = refused(outcome, Reason.FAILED, cause=httpx2.HTTPStatusError)
+    assert not extra
     assert isinstance(fault.cause, httpx2.HTTPStatusError)
     return fault.cause.response.status_code
 
@@ -71,18 +72,18 @@ def test_endpoint_refuses_nonpositive_durations(timeout: timedelta, deadline: ti
 @pytest.mark.parametrize(
     "notice, expected",
     [
-        (Started(jobs=3, frames=48), _Publish(topic="studio", title="Render Started", message="48 frames in 3 jobs", priority=3, tags=("racehorse",))),
+        (Started(jobs=3, frames=48), _Publish(topic="studio", title="Render Started", message="48 frames in 3 jobs", tags=("racehorse",))),
         (
             Estimated(forecast=Forecast(left=timedelta(minutes=5, seconds=12, microseconds=900_000), finish=NOTHING)),
-            _Publish(topic="studio", title="Render Estimated", message="0:05:12 left", priority=3, tags=("hourglass",)),
+            _Publish(topic="studio", title="Render Estimated", message="0:05:12 left", tags=("hourglass",)),
         ),
         (
             Completed(frames=48, elapsed=timedelta(minutes=2, seconds=3, microseconds=400_000)),
-            _Publish(topic="studio", title="Render Completed", message="48 frames in 0:02:03", priority=3, tags=("white_check_mark",)),
+            _Publish(topic="studio", title="Render Completed", message="48 frames in 0:02:03", tags=("white_check_mark",)),
         ),
         (Cancelled(frames=19), _Publish(topic="studio", title="Render Cancelled", message="Stopped after 19 frames", priority=4, tags=("warning",))),
         (Failed(job="Scene 7-31", reason="exit 139"), _Publish(topic="studio", title="Render Failed", message="Scene 7-31 · exit 139", priority=5, tags=("x",))),
-        (Test(), _Publish(topic="studio", title="Render Test", message="Render queue notifications configured", priority=3, tags=())),
+        (Test(), _Publish(topic="studio", title="Render Test", message="Render queue notifications configured", tags=())),
     ],
 )
 def test_every_notice_variant_posts_its_ntfy_json_publish(hosted: Hosted, notice: Notice, expected: _Publish) -> None:
@@ -187,7 +188,7 @@ def test_a_gated_stalled_server_produces_a_read_timeout_fault() -> None:
         peer.start()
         try:
             outcome = published(Listener(server=Endpoint(url=f"http://127.0.0.1:{port}", timeout=timedelta(milliseconds=50)), topic="studio"), Test())
-            (_,) = refused(outcome, Reason.FAILED, cause=httpx2.ReadTimeout)
+            assert len(refused(outcome, Reason.FAILED, cause=httpx2.ReadTimeout)) == 1
             assert accepted.is_set()
         finally:
             release.set()
@@ -201,7 +202,7 @@ def test_a_notice_to_a_closed_port_is_a_connect_fault() -> None:
         unused.bind(("127.0.0.1", 0))
         port = unused.getsockname()[1]
     outcome = published(Listener(server=Endpoint(url=f"http://127.0.0.1:{port}", timeout=timedelta(seconds=1)), topic="studio"), Test())
-    (_,) = refused(outcome, Reason.FAILED, cause=httpx2.ConnectError)
+    assert len(refused(outcome, Reason.FAILED, cause=httpx2.ConnectError)) == 1
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

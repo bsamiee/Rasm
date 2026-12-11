@@ -17,8 +17,8 @@ use tokio::sync::{Notify, watch};
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::task::AbortOnDropHandle;
 
-use crate::Failure;
 use crate::protocol::Client;
+use crate::{Failure, Missing};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -87,7 +87,7 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
         Ok(app)
     })
     .await?;
-    let app = captured.ok_or(Failure::Missing("captured app"))?;
+    let app = captured.ok_or(Failure::Missing(Missing::CapturedApp))?;
 
     let (mut first, mut second) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
     drop(first.asked(1, "resources/subscribe", json!({ "uri": "shared://item" })).await?);
@@ -114,7 +114,7 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     let mut other_client = Client::opened_with(&hub, task_caps).await?;
     let created = task_client.asked(10, "tools/call", json!({ "name": "slow", "arguments": {} })).await?;
     assert_eq!(created["result"]["resultType"], "task", "slow call materializes an async task");
-    let task_id = created["result"]["taskId"].as_str().ok_or(Failure::Missing("taskId"))?.to_owned();
+    let task_id = created["result"]["taskId"].as_str().ok_or(Failure::Missing(Missing::TaskId))?.to_owned();
     let stolen = other_client.asked(11, "tasks/get", json!({ "taskId": task_id })).await?;
     assert_eq!(stolen["error"]["code"], json!(ErrorCode::INVALID_PARAMS.0), "other connection cannot read task");
     assert_eq!(stolen["error"]["data"]["_tag"], "Task", "error tag names Task ownership violation");

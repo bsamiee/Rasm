@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{self, Instant};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
+use validated::Validated;
 
 use super::GRACE;
 use crate::Failure;
@@ -81,7 +82,9 @@ async fn every_bound_address_serves_the_router() -> Result<(), Failure> {
         }))
         .await
         .into_iter()
-        .collect::<Result<(), Failure>>()
+        .collect::<Validated<(), Failure>>()
+        .ok()
+        .map_err(Failure::from)
     };
     let (outcome, verified) = time::timeout(GRACE, async { tokio::join!(server, exercise) }).await?;
     verified?;

@@ -147,24 +147,24 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, cal
 
     settled(call_op(active, rasm_extension.scene.light_bulk.key, {"factor": 2.0, "use_temperature": True, "temperature": 5500.0}))
     assert (l1_data.energy, l2_data.energy) == pytest.approx((200.0, 80.0))
-    assert l1_data.use_temperature is True
+    assert l1_data.use_temperature
     assert l1_data.temperature == pytest.approx(5500.0)
 
     settled(call_op(active, rasm_extension.scene.light_groups_assign.key, {"lights": "PerEmitter"}))
     assert l1.lightgroup == "KeyLight"
 
     settled(call_op(active, rasm_extension.scene.light_split.key, {"lobes": {"visible_diffuse", "visible_glossy"}}))
-    assert l1.hide_render is True
+    assert l1.hide_render
     children = [obj for obj in scene.objects if obj.parent == l1]
     assert {child.lightgroup for child in children} == {"KeyLight_diffuse visibility", "KeyLight_glossy visibility"}
 
     settled(call_op(active, rasm_extension.scene.light_split_toggle.key, {}))
-    assert l1.hide_get(view_layer=view_layer) is True
-    assert all(child.hide_get(view_layer=view_layer) is False for child in children)
+    assert l1.hide_get(view_layer=view_layer)
+    assert not any(child.hide_get(view_layer=view_layer) for child in children)
     l1.hide_set(state=False, view_layer=view_layer)
     l1.select_set(state=True)
     settled(call_op(active, rasm_extension.scene.light_unsplit.key, {}))
-    assert l1.hide_render is False
+    assert not scene.objects[l1.name].hide_render
     assert not any(obj.parent == l1 for obj in scene.objects)
 
     sun_cfg = settled(sun_att.read(active, scene))

@@ -1,3 +1,4 @@
+internal import Color
 public import Motion
 public import SwiftUI
 

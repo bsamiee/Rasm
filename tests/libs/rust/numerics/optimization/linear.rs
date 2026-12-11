@@ -7,7 +7,7 @@ use nalgebra::{DMatrix, DVector};
 use rasm_optimization::{Coverage, Input, Integrality, OptimizeError, Resource, allocation};
 use rstest::rstest;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ fn transportation_lp_has_primal_and_dual_optimum() -> Result<(), Failure> {
     assert_eq!(solved.shares.shape(), (3, 2));
     assert_abs_diff_eq!(solved.shares.as_slice(), [0.5, 0.0, 0.0, 0.0, 0.5, 0.5].as_slice(), epsilon = 1.0e-9);
     assert_abs_diff_eq!(solved.objective, 4.0, epsilon = 1.0e-9);
-    let duals = solved.duals.ok_or(Failure::Missing("LP shadow prices"))?;
+    let duals = solved.duals.ok_or(Failure::Missing(Missing::LpShadowPrices))?;
     assert!(duals.capacities.iter().all(|&price| price <= 1.0e-9), "capacity prices in a minimization: {:?}", duals.capacities);
     let dual_objective = 0.5_f64.mul_add(duals.coverage.sum(), duals.capacities.row(0).dot(&capacities.transpose()));
     let reduced = DMatrix::from_fn(3, 2, |row, col| costs[(row, col)] - duals.coverage[row] - duals.capacities[(0, col)]);
@@ -48,7 +48,7 @@ fn totally_unimodular_transport_matches_exhaustive_assignments(#[case] integrali
             (assignment, objective)
         })
         .min_by(|(_, left), (_, right)| left.total_cmp(right))
-        .ok_or(Failure::Missing("feasible assignments"))?;
+        .ok_or(Failure::Missing(Missing::FeasibleAssignments))?;
     let shares = DMatrix::from_fn(3, 2, |item, site| f64::from(oracle[item] == site));
     let result = allocation(
         costs.as_view(),
@@ -142,7 +142,7 @@ fn model_can_add_variables_and_binding_constraints() -> Result<(), Failure> {
     assert_eq!(solved.variables.len(), 1);
     assert_abs_diff_eq!(solved.variables[0], 0.0, epsilon = 1.0e-9);
     assert_abs_diff_eq!(solved.objective, 7.75, epsilon = 1.0e-9);
-    let duals = solved.duals.ok_or(Failure::Missing("model dual prices"))?;
+    let duals = solved.duals.ok_or(Failure::Missing(Missing::ModelDualPrices))?;
     assert_eq!(duals.constraints.len(), 1);
     assert_abs_diff_eq!(duals.constraints[0], 9.0, epsilon = 1.0e-9);
     Ok(())

@@ -1,14 +1,19 @@
-use core::error::Error;
+use core::fmt;
 use core::hash::{Hash, Hasher as _};
 use core::hint::black_box;
+use core::num::TryFromIntError;
 use std::io;
+use std::path::PathBuf;
+use std::process::ExitStatus;
 
 use criterion::Throughput;
-use rasm_bench::{Xxh3, assert_digest};
+use nonempty_collections::NEVec;
+use rasm_bench::{BenchError, assert_digest};
+use xxhash_rust::xxh3::Xxh3;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub(crate) type Outcome<T> = Result<T, Box<dyn Error>>;
+pub(crate) type Outcome<T> = Result<T, Failure>;
 pub(crate) type Prepare = Box<dyn FnOnce() -> Outcome<Prepared>>;
 type Execution = dyn Fn(Validation) -> Outcome<u64>;
 
@@ -115,6 +120,58 @@ impl Prepared {
     pub(crate) fn measure(&self) -> Outcome<()> { (self.execute)(Validation::Measure).map(drop) }
 }
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Failure {
+    #[error(transparent)]
+    Bench(#[from] BenchError),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Fmt(#[from] fmt::Error),
+    #[error(transparent)]
+    Int(#[from] TryFromIntError),
+    #[error(transparent)]
+    Clap(#[from] clap::Error),
+    #[error("layered settings decode failed ({} total): {}", .0.len(), .0.first())]
+    Settings(NEVec<rasm_cli::CommandError>),
+    #[error(transparent)]
+    Process(#[from] rasm_process::ProcessError),
+    #[error(transparent)]
+    Timeout(#[from] tokio::time::error::Elapsed),
+    #[error(transparent)]
+    Otel(#[from] opentelemetry_sdk::error::OTelSdkError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    JsonPath(#[from] serde_path_to_error::Error<serde_json::Error>),
+    #[error(transparent)]
+    Proto(#[from] prost::DecodeError),
+    #[error("benchmark fixture directory is not UTF-8: {}", .0.display())]
+    NonUtf8Path(PathBuf),
+    #[error("echo stream was not drained before reap")]
+    EchoNotDrained,
+    #[error("echo process did not exit successfully: {0}")]
+    EchoExited(ExitStatus),
+    #[error("structured JSON output lacks its final newline")]
+    MissingTrailingNewline,
+    #[error("OTLP batch lost its resource")]
+    MissingResource,
+    #[error("OTLP batch lost its instrumentation scope")]
+    MissingInstrumentationScope,
+    #[error("OTLP span lost sequence attribute")]
+    MissingSequenceAttribute,
+    #[error("OTLP span lost route attribute")]
+    MissingRouteAttribute,
+    #[error("OTLP span lacks ID or time, or lost recorded data")]
+    InvalidSpanData,
+    #[error("OTLP span event lost its byte count")]
+    MissingEventByteCount,
+    #[error("echo batch failed ({} total): {}", .0.len(), .0.first())]
+    Batch(NEVec<Self>),
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn fingerprint(value: &impl Hash) -> u64 {
@@ -122,8 +179,6 @@ fn fingerprint(value: &impl Hash) -> u64 {
     value.hash(&mut hasher);
     hasher.finish()
 }
-
-fn invariant(message: &'static str) -> io::Error { io::Error::other(message) }
 
 pub(crate) fn visit(suite: Suite, peer: &'static str, mut run: impl FnMut(String, &'static str, &'static str, Throughput, AllocationGate, Prepare) -> Outcome<()>) -> Outcome<()> {
     for Case { id, prepare } in suite.cases(peer) {

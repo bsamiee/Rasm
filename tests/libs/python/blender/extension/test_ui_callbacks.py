@@ -117,7 +117,12 @@ def test_callbacks_silent_after_unregister(addon: ModuleType, ui_pump: UiPump, t
     def verify_silent(target_frame: int) -> Generator[float]:
         witness_notes: list[int] = []
         witness_draws: list[int] = []
-        witness = Subscription(owner=bpy.types.Scene, setting=setting, body=lambda: (witness_notes.append(_frame()), Ok(None))[1])
+
+        def record_note() -> Outcome[None]:
+            witness_notes.append(_frame())
+            return Ok(None)
+
+        witness = Subscription(owner=bpy.types.Scene, setting=setting, body=record_note)
         with Registration(addon.__name__, (witness,)).opened() as active:
             settled(active)
             watch = bpy.types.SpaceView3D.draw_handler_add(lambda: witness_draws.append(_frame()), (), "WINDOW", "POST_PIXEL")

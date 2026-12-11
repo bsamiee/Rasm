@@ -1,24 +1,37 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use std::alloc::System;
 
 use clap::Parser as _;
-use rasm_bench::{NativeOptions, NativeReport, NeverGrowInPlaceAlloc, must};
+use rasm_bench::{BenchError, NativeOptions, NativeReport, NeverGrowInPlaceAlloc, must};
 
-use crate::workloads::{Outcome, visit};
+use crate::workloads::{Failure, visit};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NATIVE_SAMPLES: usize = 10;
 
 #[global_allocator]
 static ALLOCATOR: NeverGrowInPlaceAlloc = NeverGrowInPlaceAlloc::new(System);
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+enum NativeFailure {
+    #[error(transparent)]
+    Bench(#[from] BenchError),
+    #[error(transparent)]
+    Workload(Box<Failure>),
+}
+
+impl From<Failure> for NativeFailure {
+    fn from(value: Failure) -> Self { Self::Workload(Box::new(value)) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn run(options: &NativeOptions) -> Outcome<()> {
+fn run(options: &NativeOptions) -> Result<(), NativeFailure> {
+    const NATIVE_SAMPLES: usize = 10;
     let mut reports = Vec::new();
-    visit(
+    visit::<NativeFailure>(
         |_| true,
         |domain, name, _, zero_alloc, mut case| {
             let full = format!("{domain}/{name}");
@@ -36,7 +49,7 @@ fn run(options: &NativeOptions) -> Outcome<()> {
                 Ok(sample)
             })
             .take(NATIVE_SAMPLES)
-            .collect::<Outcome<Vec<_>>>()?;
+            .collect::<Result<Vec<_>, NativeFailure>>()?;
             reports.push(NativeReport::allocation(&full, digest, &samples)?);
             Ok(())
         },

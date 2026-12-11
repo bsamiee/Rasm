@@ -4,6 +4,7 @@ import math
 
 from hypothesis import given, strategies
 import numpy as np
+import numpy.typing as npt
 import OpenImageIO
 import pytest
 
@@ -107,8 +108,8 @@ def test_stmap_warp_honors_all_four_oiio_wrap_modes(wrap: OpenImageIO.Wrap) -> N
     axis = (np.arange(8, dtype=np.float32) + 0.5) / 8
     plane = np.stack((*np.meshgrid(axis, axis), np.ones((8, 8), dtype=np.float32)), axis=-1)
 
-    def shifted(samples: np.ndarray) -> np.ndarray:
-        return samples + np.array([1.0, 0.0, 0.0])
+    def shifted(samples: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return samples + np.array([1.0, 0.0, 0.0], dtype=np.float64)
 
     warped = settled(StMap.bake(8, 8, shifted, (wrap, wrap), source_size=(8, 8)).warp(plane))
     expected = {OpenImageIO.Wrap.Black: np.zeros_like(plane), OpenImageIO.Wrap.Clamp: np.repeat(plane[:, -1:], 8, axis=1), OpenImageIO.Wrap.Periodic: plane, OpenImageIO.Wrap.Mirror: plane[:, ::-1]}

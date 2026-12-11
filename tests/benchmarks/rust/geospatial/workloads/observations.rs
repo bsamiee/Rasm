@@ -1,11 +1,12 @@
 use core::f64::consts::TAU;
 use core::hash::{Hash as _, Hasher as _};
+use core::iter;
 use std::io::Cursor;
 
 use itertools::Either;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use rasm_bench::{Xxh3, assert_digest};
+use rasm_bench::assert_digest;
 use rasm_site::{Elevation, Place, Position};
 use rasm_weather::epw::{self, Epw};
 use rasm_weather::gridded::{self, Sampled};
@@ -24,12 +25,12 @@ use uom::si::ratio::{percent, ratio};
 use uom::si::thermodynamic_temperature::{degree_celsius, kelvin};
 use uom::si::time::{day as time_day, hour as time_hour};
 use uom::si::velocity::meter_per_second;
+use xxhash_rust::xxh3::Xxh3;
 
-use super::{Failure, Regime};
+use super::{Failure, Oracle, Regime};
 
 // --- [CONSTANTS] ------------------------------------------------------------------------
 
-const MONTH_DAYS: [u8; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 pub(crate) const ANNUAL_HOURS: usize = 365 * 24;
 
 // --- [MODELS] ---------------------------------------------------------------------------
@@ -43,6 +44,7 @@ pub(crate) struct EpwYear {
 
 impl EpwYear {
     pub(crate) fn new(regime: Regime) -> Self {
+        const MONTH_DAYS: [u8; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
         let header = concat!(
             "LOCATION,Front Range,Colorado,USA,Synthetic annual climate,012345,40,-105,-7,1600\n",
             "DESIGN CONDITIONS,0\n",
@@ -104,14 +106,14 @@ impl EpwYear {
             && (place.elevation.get::<meter>() - 1600.0).abs() < 1.0e-10
             && epw.years.is_none())
         .then_some(())
-        .ok_or(Failure::Oracle("EPW annual location and row count"))?;
+        .ok_or(Failure::Oracle(Oracle::EpwLocation))?;
         let mut hasher = Xxh3::new();
         let mut oracle = Xxh3::new();
-        for ((record, expected), index) in hours.iter().zip(&self.expected).zip(0_i64..) {
+        for ((record, expected), index) in iter::zip(hours, &self.expected).zip(0_i64..) {
             let expected_start = start.checked_add(SignedDuration::from_hours(index))?;
             (record.interval.start == expected_start && record.interval.end == expected_start.checked_add(SignedDuration::from_hours(1))?)
                 .then_some(())
-                .ok_or(Failure::Oracle("EPW exact annual hourly timestamps"))?;
+                .ok_or(Failure::Oracle(Oracle::EpwTimestamps))?;
             let readings = [
                 record.dry_bulb.map(|value| value.get::<degree_celsius>()),
                 record.relative_humidity.map(|value| value.get::<percent>()),
@@ -151,20 +153,20 @@ impl EpwYear {
                     [expected[0] - 5.0, 84_900.0, 101.0, 902.0, 311.0, 32_000.0, 41_000.0, 23_000.0, 4567.0, 270.0, 3.7, 0.8, 0.5, 12.5, 21.0, 0.125, 7.0, 3.0, 0.23, 4.5, 2.0].map(Some),
                 ),
             };
-            (record.flags.as_deref() == flags && record.present_weather == weather && record.ceiling == ceiling).then_some(()).ok_or(Failure::Oracle("EPW text, weather codes and ceiling"))?;
+            (record.flags.as_deref() == flags && record.present_weather == weather && record.ceiling == ceiling).then_some(()).ok_or(Failure::Oracle(Oracle::EpwMetadata))?;
             record.interval.start.as_second().hash(&mut hasher);
             expected_start.as_second().hash(&mut oracle);
             record.flags.as_deref().hash(&mut hasher);
             flags.hash(&mut oracle);
             record.present_weather.hash(&mut hasher);
             weather.hash(&mut oracle);
-            for (found, stated) in readings.into_iter().chain(optional).zip(expected.map(Some).into_iter().chain(expected_optional)) {
+            for (found, stated) in iter::zip(iter::chain(readings, optional), iter::chain(expected.map(Some), expected_optional)) {
                 let agrees = match (found, stated) {
                     (Some(value), Some(wanted)) => (value - wanted).abs() < 1.0e-9,
                     (None, None) => true,
                     _ => false,
                 };
-                agrees.then_some(()).ok_or(Failure::Oracle("EPW numeric field decoding and missing-value semantics"))?;
+                agrees.then_some(()).ok_or(Failure::Oracle(Oracle::EpwNumeric))?;
                 hasher.write_u8(u8::from(found.is_some()));
                 oracle.write_u8(u8::from(stated.is_some()));
                 hasher.write(found.map(|value| (value * 1.0e6).round().to_le_bytes()).as_slice().as_flattened());
@@ -239,10 +241,10 @@ impl Comfort {
         self.inputs
             .iter()
             .map(|input| {
-                let (temperature, stress) = utci(input.outdoor, input.wind).ok_or(Failure::Oracle("UTCI applicable input"))?;
+                let (temperature, stress) = utci(input.outdoor, input.wind).ok_or(Failure::Oracle(Oracle::UtciInput))?;
                 let vote =
                     pmv(input.indoor, MetabolicRate::from_met(1.2), ClothingInsulation::from_clo(1.054_444_347), Either::Left(PmvPpdIsoOptions { round_output: false, ..PmvPpdIsoOptions::default() }))
-                        .ok_or(Failure::Oracle("ISO 7730 PMV applicable input"))?;
+                        .ok_or(Failure::Oracle(Oracle::PmvInput))?;
                 Ok(ComfortReading { temperature, stress, vote })
             })
             .collect()
@@ -250,7 +252,7 @@ impl Comfort {
 
     pub(crate) fn verify(&self, found: &[ComfortReading]) -> Result<u64, Failure> {
         let [first, cold, ..] = found else {
-            return Err(Failure::Oracle("thermal comfort control observations"));
+            return Err(Failure::Oracle(Oracle::ComfortControls));
         };
         (found.len() == self.inputs.len()
             && (first.temperature.get::<degree_celsius>() - 38.887_683).abs() < 0.01
@@ -260,7 +262,7 @@ impl Comfort {
             && (cold.temperature.get::<degree_celsius>() + 21.4).abs() < 0.6
             && cold.stress == StressCategory::StrongColdStress)
             .then_some(())
-            .ok_or(Failure::Oracle("published UTCI and ISO 7730 Annex D reference vectors"))?;
+            .ok_or(Failure::Oracle(Oracle::ComfortReference))?;
         let mut hasher = Xxh3::new();
         for reading in found {
             let ComfortReading { temperature, stress, vote } = *reading;
@@ -273,7 +275,7 @@ impl Comfort {
                 && StressCategory::from_utci_opt(thermalcomfort::Temperature::from_celsius(celsius)) == Some(stress)
                 && vote.compliance.is_none())
             .then_some(())
-            .ok_or(Failure::Oracle("bounded UTCI and ISO 7730 dissatisfied percentage"))?;
+            .ok_or(Failure::Oracle(Oracle::ComfortBounds))?;
             for value in [celsius, pmv, ppd] {
                 hasher.write(&(value * 1.0e6).round().to_le_bytes());
             }
@@ -309,31 +311,73 @@ impl Grid {
                 })
             })
             .collect::<Result<Vec<_>, Failure>>()?;
-        let bytes = (1..=leads).map(|lead| grib_message(width, lead)).collect::<Result<Vec<_>, _>>()?.concat();
+        let bytes = (1..=leads)
+            .map(|lead| -> Result<Vec<u8>, Failure> {
+                let side = u32::from(width);
+                let points = side.pow(2);
+                let last = (side - 1) * 1_000_000;
+                let date = [2024_u16.to_be_bytes().to_vec(), vec![1, 1, 0, 0, 0]].concat();
+                let section = |number: u8, payload: Vec<u8>| -> Result<Vec<u8>, Failure> { Ok([u32::try_from(payload.len() + 5)?.to_be_bytes().to_vec(), vec![number], payload].concat()) };
+                let increments = (0..width).flat_map(|row| (0..width).map(move |column| row + 2 * column)).collect::<Vec<_>>();
+                let grid = [
+                    vec![0],
+                    points.to_be_bytes().to_vec(),
+                    vec![0, 0],
+                    0_u16.to_be_bytes().to_vec(),
+                    vec![6],
+                    vec![255; 15],
+                    side.to_be_bytes().repeat(2),
+                    0_u32.to_be_bytes().to_vec(),
+                    u32::MAX.to_be_bytes().to_vec(),
+                    0_u32.to_be_bytes().repeat(2),
+                    vec![0b0011_0000],
+                    last.to_be_bytes().repeat(2),
+                    1_000_000_u32.to_be_bytes().repeat(2),
+                    vec![0b0100_0000],
+                ]
+                .concat();
+                let reference = 270.0_f32 + f32::from(u16::try_from(lead)?) / 8.0;
+                let payload = [
+                    section(1, [vec![0, 7, 0, 0, 35, 0, 1], date, vec![0, 1]].concat())?,
+                    section(3, grid)?,
+                    section(
+                        4,
+                        [vec![0, 0], 0_u16.to_be_bytes().to_vec(), vec![0, 0, 2, 0, 1, 0, 0, 0, 1], lead.to_be_bytes().to_vec(), vec![103, 0], 2_u32.to_be_bytes().to_vec(), vec![255; 6]].concat(),
+                    )?,
+                    section(5, [points.to_be_bytes().to_vec(), vec![0, 0], reference.to_be_bytes().to_vec(), vec![0x80, 3, 0, 0, 8, 0]].concat())?,
+                    section(6, vec![255])?,
+                    section(7, increments)?,
+                    b"7777".to_vec(),
+                ]
+                .concat();
+                Ok([b"GRIB\0\0\0\x02".to_vec(), u64::try_from(payload.len() + 16)?.to_be_bytes().to_vec(), payload].concat())
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .concat();
         Ok(Self { places, bytes, leads })
     }
 
     pub(crate) fn evaluate(&self) -> Result<Vec<Sampled>, Failure> { Ok(gridded::read(&self.places, [Cursor::new(self.bytes.as_slice())])?) }
 
     pub(crate) fn verify(&self, found: &[Sampled]) -> Result<u64, Failure> {
-        (found.len() == self.places.len()).then_some(()).ok_or(Failure::Oracle("GRIB site count"))?;
+        (found.len() == self.places.len()).then_some(()).ok_or(Failure::Oracle(Oracle::GribSiteCount))?;
         let start: Timestamp = "2024-01-01T00:00:00Z".parse()?;
         let mut hasher = Xxh3::new();
         let mut oracle = Xxh3::new();
-        for (sample, place) in found.iter().zip(&self.places) {
-            let series = sample.members.get(&None).ok_or(Failure::Oracle("deterministic GRIB member"))?;
+        for (sample, place) in iter::zip(found, &self.places) {
+            let series = sample.members.get(&None).ok_or(Failure::Oracle(Oracle::GribMember))?;
             let observed_place: &Place = series.as_ref();
             let hours: &[Hour] = series.as_ref();
             (sample.members.len() == 1 && sample.surface.is_none() && observed_place == place && hours.len() == usize::try_from(self.leads)?)
                 .then_some(())
-                .ok_or(Failure::Oracle("GRIB site identity and deterministic forecast lead count"))?;
-            for (hour, lead) in hours.iter().zip(1..=self.leads) {
+                .ok_or(Failure::Oracle(Oracle::GribIdentity))?;
+            for (hour, lead) in iter::zip(hours, 1..=self.leads) {
                 let end = start.checked_add(SignedDuration::from_hours(i64::from(lead)))?;
                 let expected = 270.0 + 2.0_f64.mul_add(place.position.longitude().get::<degree>(), f64::from(lead) + place.position.latitude().get::<degree>()) / 8.0;
-                let got = hour.dry_bulb.ok_or(Failure::Oracle("interpolated GRIB temperature"))?.get::<kelvin>();
+                let got = hour.dry_bulb.ok_or(Failure::Oracle(Oracle::GribTemperature))?.get::<kelvin>();
                 (hour.interval.end == end && hour.interval.start == end.checked_sub(SignedDuration::from_hours(1))? && (got - expected).abs() < 1.0e-8)
                     .then_some(())
-                    .ok_or(Failure::Oracle("GRIB affine temperature field and forecast timestamps"))?;
+                    .ok_or(Failure::Oracle(Oracle::GribAffineField))?;
                 hasher.write(&(got * 1.0e6).round().to_le_bytes());
                 oracle.write(&(expected * 1.0e6).round().to_le_bytes());
             }
@@ -342,44 +386,4 @@ impl Grid {
         assert_digest(oracle.finish(), digest)?;
         Ok(digest)
     }
-}
-
-// --- [OPERATIONS] -----------------------------------------------------------------------
-
-fn grib_message(width: u8, lead: u32) -> Result<Vec<u8>, Failure> {
-    let side = u32::from(width);
-    let points = side.pow(2);
-    let last = (side - 1) * 1_000_000;
-    let date = [2024_u16.to_be_bytes().to_vec(), vec![1, 1, 0, 0, 0]].concat();
-    let section = |number: u8, payload: Vec<u8>| -> Result<Vec<u8>, Failure> { Ok([u32::try_from(payload.len() + 5)?.to_be_bytes().to_vec(), vec![number], payload].concat()) };
-    let increments = (0..width).flat_map(|row| (0..width).map(move |column| row + 2 * column)).collect::<Vec<_>>();
-    let grid = [
-        vec![0],
-        points.to_be_bytes().to_vec(),
-        vec![0, 0],
-        0_u16.to_be_bytes().to_vec(),
-        vec![6],
-        vec![255; 15],
-        side.to_be_bytes().repeat(2),
-        0_u32.to_be_bytes().to_vec(),
-        u32::MAX.to_be_bytes().to_vec(),
-        0_u32.to_be_bytes().repeat(2),
-        vec![0b0011_0000],
-        last.to_be_bytes().repeat(2),
-        1_000_000_u32.to_be_bytes().repeat(2),
-        vec![0b0100_0000],
-    ]
-    .concat();
-    let reference = 270.0_f32 + f32::from(u16::try_from(lead)?) / 8.0;
-    let payload = [
-        section(1, [vec![0, 7, 0, 0, 35, 0, 1], date, vec![0, 1]].concat())?,
-        section(3, grid)?,
-        section(4, [vec![0, 0], 0_u16.to_be_bytes().to_vec(), vec![0, 0, 2, 0, 1, 0, 0, 0, 1], lead.to_be_bytes().to_vec(), vec![103, 0], 2_u32.to_be_bytes().to_vec(), vec![255; 6]].concat())?,
-        section(5, [points.to_be_bytes().to_vec(), vec![0, 0], reference.to_be_bytes().to_vec(), vec![0x80, 3, 0, 0, 8, 0]].concat())?,
-        section(6, vec![255])?,
-        section(7, increments)?,
-        b"7777".to_vec(),
-    ]
-    .concat();
-    Ok([b"GRIB\0\0\0\x02".to_vec(), u64::try_from(payload.len() + 16)?.to_be_bytes().to_vec(), payload].concat())
 }

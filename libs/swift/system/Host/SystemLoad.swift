@@ -1,5 +1,6 @@
 package import Darwin
-import Errors
+package import Errors
+internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,7 +36,7 @@ package struct SystemLoad: Encodable, Sendable {
             (self.start, self.end) = (start, end)
         }
 
-        package init(since start: SystemLoad) throws(HostError) {
+        package init(since start: SystemLoad) throws(DomainError<HostReason>) {
             try self.init(start: start, end: SystemLoad())
         }
 
@@ -114,42 +115,56 @@ package struct SystemLoad: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SystemLoad {
-    package init() throws(HostError) {
-        let host: host_t = mach_host_self()
-        defer { _ = unsafe mach_port_deallocate(mach_task_self_, host) }
+    package init() throws(DomainError<HostReason>) {
+        let host = Mach.Port<Mach.SendRight>(name: mach_host_self())
+        let (processors, vmStatistics) = try host.withBorrowedName { name in
+            Result { () throws(DomainError<HostReason>) in try Self.readHostMetrics(on: name) }
+        }.get()
+        let loadAverage: SIMD3<Double> = try withUnsafeTemporaryAllocation(of: Double.self, capacity: SIMD3<Double>.scalarCount) { buffer throws(DomainError<HostReason>) in
+            guard let base = buffer.baseAddress else { throw DomainError<HostReason>(subject: "getloadavg", reason: .absent) }
+            unsafe buffer.initialize(repeating: 0)
+            defer { unsafe buffer.deinitialize() }
+            let sampled: Int32 = unsafe getloadavg(base, Int32(buffer.count))
+            guard sampled == buffer.count else { throw DomainError<HostReason>(subject: "getloadavg", reason: .size(expected: buffer.count, read: Int(sampled))) }
+            return unsafe SIMD3(buffer[0], buffer[1], buffer[2])
+        }
+        try self.init(
+            processors: processors,
+            vmStatistics: vmStatistics,
+            swapUsage: Sysctl.value([CTL_VM, VM_SWAPUSAGE], as: xsw_usage.self),
+            memoryFreePercentage: Int(Sysctl.value("kern.memorystatus_level", as: UInt32.self)),
+            loadAverage: loadAverage,
+        )
+    }
+
+    private static func readHostMetrics(on name: host_t) throws(DomainError<HostReason>) -> ([SIMD4<UInt32>], vm_statistics64) {
         let processorSubject = "host_processor_info \(processor_cpu_load_info.self)"
         var processorCount: natural_t = 0
         var loads: processor_info_array_t?
         var words: mach_msg_type_number_t = 0
-        let loaded: kern_return_t = unsafe host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &processorCount, &loads, &words)
-        guard loaded == KERN_SUCCESS else { throw HostError(subject: processorSubject, reason: .mach(MachStatus(loaded))) }
+        let loaded: kern_return_t = unsafe host_processor_info(name, PROCESSOR_CPU_LOAD_INFO, &processorCount, &loads, &words)
+        guard loaded == KERN_SUCCESS else { throw DomainError<HostReason>(subject: processorSubject, reason: .mach(MachStatus(loaded))) }
         defer { _ = unsafe vm_deallocate(mach_task_self_, vm_address_t(bitPattern: loads), vm_size_t(words) * vm_size_t(MemoryLayout<integer_t>.stride)) }
         let expected: Int = Int(processorCount) * Int(CPU_STATE_MAX)
-        guard Int(words) == expected else { throw HostError(subject: processorSubject, reason: .size(expected: expected, read: Int(words))) }
-        let processors: [SIMD4<UInt32>] = unsafe UnsafeRawBufferPointer(start: loads, count: Int(words) * MemoryLayout<integer_t>.stride).withMemoryRebound(to: processor_cpu_load_info.self) {
-            cpus in unsafe cpus.map { cpu in SIMD4(cpu.cpu_ticks.0, cpu.cpu_ticks.1, cpu.cpu_ticks.2, cpu.cpu_ticks.3) }
-        }
+        guard Int(words) == expected else { throw DomainError<HostReason>(subject: processorSubject, reason: .size(expected: expected, read: Int(words))) }
+        let processors: [SIMD4<UInt32>] = unsafe UnsafeRawBufferPointer(start: loads, count: Int(words) * MemoryLayout<integer_t>.stride)
+            .withMemoryRebound(to: processor_cpu_load_info.self) { cpus in
+                unsafe cpus.map { cpu in SIMD4(cpu.cpu_ticks.0, cpu.cpu_ticks.1, cpu.cpu_ticks.2, cpu.cpu_ticks.3) }
+            }
         let statisticsSubject = "host_statistics64 \(vm_statistics64.self)"
         let capacity: Int = MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.stride
         var vmStatistics = vm_statistics64()
         var count = mach_msg_type_number_t(capacity)
         let read: kern_return_t = withUnsafeMutablePointer(to: &vmStatistics) { statistics in
             unsafe statistics.withMemoryRebound(to: integer_t.self, capacity: capacity) { words in
-                unsafe host_statistics64(host, HOST_VM_INFO64, words, &count)
+                unsafe host_statistics64(name, HOST_VM_INFO64, words, &count)
             }
         }
-        guard read == KERN_SUCCESS else { throw HostError(subject: statisticsSubject, reason: .mach(MachStatus(read))) }
+        guard read == KERN_SUCCESS else { throw DomainError<HostReason>(subject: statisticsSubject, reason: .mach(MachStatus(read))) }
         let filled: Int = Int(count) * MemoryLayout<integer_t>.stride
-        guard filled == MemoryLayout<vm_statistics64>.size else { throw HostError(subject: statisticsSubject, reason: .size(expected: MemoryLayout<vm_statistics64>.size, read: filled)) }
-        var averages: [Double] = Array(repeating: 0, count: SIMD3<Double>.scalarCount)
-        let sampled: Int32 = unsafe getloadavg(&averages, Int32(averages.count))
-        guard sampled == averages.count else { throw HostError(subject: "getloadavg", reason: .size(expected: averages.count, read: Int(sampled))) }
-        try self.init(
-            processors: processors,
-            vmStatistics: vmStatistics,
-            swapUsage: Sysctl.value([CTL_VM, VM_SWAPUSAGE], xsw_usage()),
-            memoryFreePercentage: Int(Sysctl.value("kern.memorystatus_level", UInt32())),
-            loadAverage: SIMD3(averages),
-        )
+        guard filled == MemoryLayout<vm_statistics64>.size else {
+            throw DomainError<HostReason>(subject: statisticsSubject, reason: .size(expected: MemoryLayout<vm_statistics64>.size, read: filled))
+        }
+        return (processors, vmStatistics)
     }
 }

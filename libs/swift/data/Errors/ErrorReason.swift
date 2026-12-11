@@ -37,4 +37,4 @@ extension ErrorReason {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 @attached(extension, conformances: ErrorReason, Equatable, Sendable, names: named(wireCase), named(underlyingErrors))
-public macro ErrorReason() = #externalMacro(module: "ErrorsMacros", type: "ErrorReasonMacro")
+public macro ErrorReason() = #externalMacro(module: "SyntaxMacros", type: "ErrorReasonMacro")

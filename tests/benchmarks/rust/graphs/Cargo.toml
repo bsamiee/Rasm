@@ -44,7 +44,7 @@ rasm-bench            = { workspace = true }
 rasm-dependency-graph = { workspace = true }
 rasm-graph-layout     = { workspace = true }
 rasm-network-analysis = { workspace = true }
-tango-bench           = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+tango-bench           = { workspace = true }
 typed_floats          = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

@@ -162,4 +162,62 @@ describe('boundaries', () => {
         expect(violations).toStrictEqual(expect.arrayContaining(expected));
         expect(violations).toHaveLength(expected.length);
     });
+
+    it('allows app dependencies only from layers opting in with allowApps when the target layer is permitted, while still blocking denied layers, non-opted layers, and cycles', async () => {
+        const expected = [
+            { sourceProject: 'lib-consumer', file: 'libs/consumer/entry.ts', message: 'A dependency on an app project is forbidden (found "lib-cli")' },
+            { sourceProject: 'lib-test-bad', file: 'tests/libs/bad/suite.test.ts', message: 'A dependency on an app project is forbidden (found "web-app")' },
+            {
+                sourceProject: 'lib-test-bad',
+                file: 'tests/libs/bad/suite.test.ts',
+                message: 'A project tagged with "layer:tests/libs" can only depend on projects with tags: "layer:libs", "layer:tests/support" (found "web-app")',
+            },
+            { sourceProject: 'prod-test-denied', file: 'tests/products/denied/suite.test.ts', message: 'A dependency on an app project is forbidden (found "restricted-app")' },
+            {
+                sourceProject: 'prod-test-denied',
+                file: 'tests/products/denied/suite.test.ts',
+                message: 'A project tagged with "scope:tests/products/denied" cannot depend on any projects with tags: "layer:products/restricted" (found "restricted-app")',
+            },
+            { sourceProject: 'cycle-app', file: 'products/apps/cycle/main.ts', message: 'Circular dependency detected: cycle-test <-> cycle-app' },
+            {
+                sourceProject: 'cycle-app',
+                file: 'products/apps/cycle/main.ts',
+                message: 'A project tagged with "scope:products/apps/cycle" can only depend on projects with tags: "layer:libs", "scope:products/apps/cycle" (found "cycle-test")',
+            },
+            { sourceProject: 'cycle-test', file: 'tests/products/cycle/project.json', message: 'Circular dependency detected: cycle-app <-> cycle-test' },
+        ];
+
+        const options = {
+            layers: {
+                libs: { dependsOn: ['libs'] },
+                products: { dependsOn: ['libs'], scoped: true },
+                'tests/support': { dependsOn: ['libs', 'tests/support'] },
+                'tests/libs': { dependsOn: ['libs', 'tests/support'], allowApps: true },
+                'tests/products': { dependsOn: ['libs', 'products', 'tests/support'], notDependsOn: ['products/restricted'], scoped: true, allowApps: true },
+            },
+        };
+        const { data, error } = await resolveRule({ rule: './tools/conformance/boundaries/rule.ts', options });
+        assert(data !== null, String(error));
+
+        const violations = await reported(
+            data.ruleModule,
+            options,
+        )({
+            projects: {
+                'lib-cli': { root: 'libs/cli', type: 'app', projectFiles: ['main.ts'] },
+                'lib-consumer': { root: 'libs/consumer', projectFiles: ['entry.ts'], depsItCreates: ['lib-cli'] },
+                'lib-test-ok': { root: 'tests/libs/cli', projectFiles: ['cli.test.ts'], depsItCreates: ['lib-cli'] },
+                'web-app': { root: 'products/apps/web', type: 'app', projectFiles: ['main.ts'] },
+                'prod-test-ok': { root: 'tests/products/web', projectFiles: ['web.test.ts'], depsItCreates: ['web-app'] },
+                'lib-test-bad': { root: 'tests/libs/bad', projectFiles: ['suite.test.ts'], depsItCreates: ['web-app'] },
+                'restricted-app': { root: 'products/restricted/app', type: 'app', projectFiles: ['main.ts'] },
+                'prod-test-denied': { root: 'tests/products/denied', projectFiles: ['suite.test.ts'], depsItCreates: ['restricted-app'] },
+                'cycle-app': { root: 'products/apps/cycle', type: 'app', projectFiles: ['main.ts'], depsItCreates: ['cycle-test'] },
+                'cycle-test': { root: 'tests/products/cycle', projectFiles: ['project.json', 'cycle.test.ts'], depsItCreates: ['cycle-app'] },
+            },
+        });
+
+        expect(violations).toStrictEqual(expect.arrayContaining(expected));
+        expect(violations).toHaveLength(expected.length);
+    });
 });

@@ -1,5 +1,5 @@
-use core::assert_matches;
 use core::num::NonZero;
+use core::{assert_matches, iter};
 use std::sync::Arc;
 
 use approx::assert_abs_diff_eq;
@@ -14,12 +14,12 @@ use rasm_drafting::{
 };
 use rasm_drawing::{Anchor, Baseline, Color, Element, Path, Placement, Text, Width};
 use rstest::rstest;
-use rust_decimal::Decimal as Dec;
+use rust_decimal::Decimal;
 use uom::ConstZero;
 use uom::si::f64::Length;
 use uom::si::length::millimeter;
 
-use crate::{Failure, black_pen, default_style, test_typesetter};
+use crate::{Failure, Missing, black_pen, default_style, fill_region, glyph_run, stroke_path, test_typesetter};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,19 +34,12 @@ fn leader_with_underline_frame_draws_single_landing_underline_without_double_str
         curve: Curve::Straight,
     };
     let drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Leader(leader)])?;
-    let strokes = drawn.graphics[0]
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Stroke { path, .. } => Some(path),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let &[stroke] = strokes.as_slice() else {
-        return Err(Failure::Missing("one combined leader and underline stroke"));
+    let strokes = drawn.graphics[0].elements.iter().filter_map(stroke_path).collect::<Vec<_>>();
+    let [stroke] = &strokes else {
+        return Err(Failure::Missing(Missing::LeaderStroke));
     };
     let Some(PathSeg::Line(landing)) = stroke.segments().next() else {
-        return Err(Failure::Missing("leader landing"));
+        return Err(Failure::Missing(Missing::LeaderLanding));
     };
     let mask = drawn.mask.bounding_box();
     assert_eq!(landing.p0, Point::new(10.0, 10.0));
@@ -67,31 +60,17 @@ fn spline_leader_places_a_circular_dot_and_approaches_its_horizontal_landing() -
         curve: Curve::Spline,
     };
     let spline_drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Leader(spline_leader)])?;
-    let dots = spline_drawn.graphics[0]
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Fill { region, .. } => Some(region),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let &[dot] = dots.as_slice() else {
-        return Err(Failure::Missing("dot terminator"));
+    let dots = spline_drawn.graphics[0].elements.iter().filter_map(fill_region).collect::<Vec<_>>();
+    let [dot] = &dots else {
+        return Err(Failure::Missing(Missing::DotTerminator));
     };
     assert_abs_diff_eq!(dot.area().abs(), core::f64::consts::PI * 1.25_f64.powi(2), epsilon = 1.0e-2);
     assert_abs_diff_eq!(dot.bounding_box().center().x, 20.0, epsilon = 1.0e-3);
     assert_abs_diff_eq!(dot.bounding_box().center().y, 0.0, epsilon = 1.0e-3);
-    let stroke = spline_drawn.graphics[0]
-        .elements
-        .iter()
-        .find_map(|element| match element {
-            Element::Stroke { path, .. } => Some(path),
-            _ => None,
-        })
-        .ok_or(Failure::Missing("spline and landing"))?;
+    let stroke = spline_drawn.graphics[0].elements.iter().find_map(stroke_path).ok_or(Failure::Missing(Missing::LeaderStroke))?;
     assert_matches!(stroke.segments().next(), Some(PathSeg::Line(line)) if line == Line::new((5.0, 10.0), (2.0, 10.0)));
     let Some(PathSeg::Quad(approach)) = stroke.segments().last() else {
-        return Err(Failure::Missing("quadratic spline approach"));
+        return Err(Failure::Missing(Missing::SplineApproach));
     };
     assert_eq!(approach.p2, Point::new(5.0, 10.0));
     assert_abs_diff_eq!(approach.p1.y, approach.p2.y, epsilon = 1.0e-9);
@@ -111,14 +90,7 @@ fn feature_control_frame_renders_gdt_characteristic_zone_modifiers_and_datums() 
         datums: vec![Datum { letter: Arc::from("A"), .. }, Datum { letter: Arc::from("B"), modifiers: vec![Modifier::MaximumMaterial] }],
     };
     let drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::FeatureControl(gdt)])?;
-    let texts: Vec<String> = drawn.graphics[0]
-        .elements
-        .iter()
-        .filter_map(|el| match el {
-            Element::Glyphs { run, .. } => Some(run.text.to_string()),
-            _ => None,
-        })
-        .collect();
+    let texts: Vec<String> = drawn.graphics[0].elements.iter().filter_map(glyph_run).map(|run| run.text.to_string()).collect();
     let cells = ["⌖", "⌀0.2Ⓜ", "A", "BⓂ"];
     assert_eq!(texts, cells);
     let sizes = cells
@@ -139,16 +111,9 @@ fn feature_control_frame_renders_gdt_characteristic_zone_modifiers_and_datums() 
         .collect::<Result<Vec<_>, _>>()?;
     let width = sizes.iter().map(|size| size.width).sum::<f64>();
     let height = sizes.iter().map(|size| size.height).fold(0.0, f64::max);
-    let strokes = drawn.graphics[0]
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Stroke { path, .. } => Some(path),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let &[border, columns] = strokes.as_slice() else {
-        return Err(Failure::Missing("GD&T border and column rules"));
+    let strokes = drawn.graphics[0].elements.iter().filter_map(stroke_path).collect::<Vec<_>>();
+    let [border, columns] = &strokes else {
+        return Err(Failure::Missing(Missing::FrameStrokes));
     };
     let frame = border.bounding_box();
     assert_abs_diff_eq!(frame.x0, 0.0, epsilon = 1.0e-3);
@@ -162,7 +127,7 @@ fn feature_control_frame_renders_gdt_characteristic_zone_modifiers_and_datums() 
         *x += size.width;
         Some(*x)
     });
-    for (divider, x) in verticals.into_iter().zip(expected_boundaries) {
+    for (divider, x) in iter::zip(verticals, expected_boundaries) {
         assert_abs_diff_eq!(divider.x0, x, epsilon = 1.0e-3);
         assert_abs_diff_eq!(divider.x1, x, epsilon = 1.0e-3);
         assert_abs_diff_eq!(divider.y0, 0.0, epsilon = 1.0e-3);
@@ -180,14 +145,7 @@ fn closed_arrow_first_segment_places_the_label_along_its_midpoint_tangent(#[case
     let closed_loop = Path::try_new(BezPath::from_vec(vec![PathEl::MoveTo(Point::ORIGIN), PathEl::CurveTo(first_control, second_control, Point::ORIGIN)]))?;
     let mark = Mark::Arrow { path: closed_loop, start: None, label: Some(Label { content: Arc::from("LOOP"), .. }) };
     let drawing = draw(&mut typesetter, &style, Placement::default(), [Annotation::Mark(Box::new(mark))])?;
-    let run = drawing.graphics[0]
-        .elements
-        .iter()
-        .find_map(|element| match element {
-            Element::Glyphs { run, .. } => Some(run),
-            _ => None,
-        })
-        .ok_or(Failure::Missing("closed arrow label"))?;
+    let run = drawing.graphics[0].elements.iter().find_map(glyph_run).ok_or(Failure::Missing(Missing::GlyphRun))?;
     assert_eq!(run.text.as_ref(), "LOOP");
     let [x, y, ..] = run.placement.as_coeffs();
     assert_abs_diff_eq!(x, direction.0, epsilon = 1.0e-8);
@@ -214,11 +172,9 @@ fn cut_from_zero_derivative_endpoint_uses_one_sided_tangent_for_arrows() -> Resu
     let verticals = drawing.graphics[0]
         .elements
         .iter()
-        .filter_map(|element| match element {
-            Element::Stroke { path, .. } => match path.segments().next() {
-                Some(PathSeg::Line(line)) if (line.p1.x - line.p0.x).abs() < 1.0e-6 => Some(line),
-                _ => None,
-            },
+        .filter_map(stroke_path)
+        .filter_map(|path| match path.segments().next() {
+            Some(PathSeg::Line(line)) if (line.p1.x - line.p0.x).abs() < 1.0e-6 => Some(line),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -232,8 +188,8 @@ fn insulation_from_zero_derivative_endpoint_alternates_sides_at_half_thickness_s
     let style = default_style()?;
     let mark = Mark::Insulation { path: zero_derivative_path()?, thickness: Length::new::<millimeter>(4.0) };
     let drawing = draw(&mut typesetter, &style, Placement::default(), [Annotation::Mark(Box::new(mark))])?;
-    let [Element::Stroke { path, .. }] = drawing.graphics[0].elements.as_slice() else {
-        return Err(Failure::Missing("insulation curve"));
+    let [Element::Stroke { path, .. }] = &drawing.graphics[0].elements else {
+        return Err(Failure::Missing(Missing::MarkStroke));
     };
     let points = path
         .elements()
@@ -261,13 +217,14 @@ fn break_stations_refuse_overlapping_or_overrunning_zigzags(#[case] stations: no
     let style = default_style()?;
     let mark = Mark::Break { line: Line::new((0.0, 0.0), (10.0, 0.0)), size: Width::try_new(4.0)?, form: Breakline::Zigzag { stations } };
     let Err(errors) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Mark(Box::new(mark))]) else {
-        return Err(Failure::Missing("invalid zigzag station refusal"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
-    assert_matches!(errors.first(), DraftingError::Within { source, .. } if match source.as_ref() {
-        DraftingError::Geometry(got) => *got == want,
-        DraftingError::Within { source: inner, .. } => matches!(inner.as_ref(), DraftingError::Geometry(got) if *got == want),
-        _ => false,
-    });
+    assert_matches!(
+        errors.first(),
+        DraftingError::Within { source, .. }
+            if matches!(source.as_ref(), DraftingError::Geometry(got) if *got == want)
+            || matches!(source.as_ref(), DraftingError::Within { source: inner, .. } if matches!(inner.as_ref(), DraftingError::Geometry(got) if *got == want))
+    );
     Ok(())
 }
 
@@ -277,8 +234,8 @@ fn adjacent_zigzags_fit_at_exact_spacing_without_reversing() -> Result<(), Failu
     let style = default_style()?;
     let mark = Mark::Break { line: Line::new((0.0, 0.0), (10.0, 0.0)), size: Width::try_new(2.0)?, form: Breakline::Zigzag { stations: nev![0.6, 0.4] } };
     let drawing = draw(&mut typesetter, &style, Placement::default(), [Annotation::Mark(Box::new(mark))])?;
-    let [Element::Stroke { path, .. }] = drawing.graphics[0].elements.as_slice() else {
-        return Err(Failure::Missing("zigzag polyline"));
+    let [Element::Stroke { path, .. }] = &drawing.graphics[0].elements else {
+        return Err(Failure::Missing(Missing::MarkStroke));
     };
     let expected = [(0.0, 0.0), (3.0, 0.0), (3.5, -1.0), (4.5, 1.0), (5.0, 0.0), (5.0, 0.0), (5.5, -1.0), (6.5, 1.0), (7.0, 0.0), (10.0, 0.0)].map(Point::from);
     let got = path
@@ -318,50 +275,43 @@ fn marks_generate_outward_clouds_alternating_waves_graduated_bars_and_extended_a
         })),
     ];
     let drawn = draw(&mut typesetter, &style, Placement::default(), marks)?;
-    let [cloud, wave, bar, center, axis] = drawn.graphics.as_slice() else {
-        return Err(Failure::Missing("five mark drawings"));
+    let [cloud, wave, bar, center, axis] = &drawn.graphics else {
+        return Err(Failure::Missing(Missing::MarkGraphics));
     };
-    let [Element::Stroke { path: scallops, .. }] = cloud.elements.as_slice() else {
-        return Err(Failure::Missing("revision cloud path"));
+    let [Element::Stroke { path: scallops, .. }] = &cloud.elements else {
+        return Err(Failure::Missing(Missing::MarkStroke));
     };
     assert_eq!(scallops.elements().last(), Some(&PathEl::ClosePath));
     let cloud_box = scallops.bounding_box();
     assert!(cloud_box.x0 < 0.0 && cloud_box.y0 < 0.0 && cloud_box.x1 > 20.0 && cloud_box.y1 > 10.0, "outward cloud scallops {cloud_box:?}");
-    let [Element::Stroke { path: undulation, .. }] = wave.elements.as_slice() else {
-        return Err(Failure::Missing("wavy break path"));
+    let [Element::Stroke { path: undulation, .. }] = &wave.elements else {
+        return Err(Failure::Missing(Missing::MarkStroke));
     };
     assert_eq!(undulation.segments().next().map(|segment| segment.start()), Some(Point::ORIGIN));
     assert_eq!(undulation.segments().last().map(|segment| segment.end()), Some(Point::new(12.0, 0.0)));
     let extrema = undulation.segments().map(|segment| segment.eval(0.5)).collect::<Vec<_>>();
     assert_eq!(extrema, [(1.0, -1.0), (3.0, 1.0), (5.0, -1.0), (7.0, 1.0), (9.0, -1.0), (11.0, 1.0)].map(Point::from));
-    let numbers = bar
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Glyphs { run, .. } => Some(run.text.as_ref()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let numbers = bar.elements.iter().filter_map(glyph_run).map(|run| run.text.as_ref()).collect::<Vec<_>>();
     assert_eq!(numbers, ["10.0", "0", "10.0", "20.0"]);
     let Some(Element::Fill { region, .. }) = bar.elements.first() else {
-        return Err(Failure::Missing("alternating scale bar fill"));
+        return Err(Failure::Missing(Missing::ScaleBarFill));
     };
     assert_abs_diff_eq!(region.area().abs(), 30.0, epsilon = 1.0e-6);
     let Some(Element::Stroke { path, .. }) = bar.elements.get(1) else {
-        return Err(Failure::Missing("scale bar outline and ticks"));
+        return Err(Failure::Missing(Missing::MarkStroke));
     };
     assert_abs_diff_eq!(path.bounding_box().x0, -10.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(path.bounding_box().x1, 20.0, epsilon = 1.0e-6);
     insta::with_settings!({ prepend_module_to_snapshot => false }, {
         insta::assert_snapshot!("scale-bar", path.to_svg());
     });
-    let [Element::Stroke { path: short, .. }, Element::Stroke { path: long, .. }] = center.elements.as_slice() else {
-        return Err(Failure::Missing("center cross and extension"));
+    let [Element::Stroke { path: short, .. }, Element::Stroke { path: long, .. }] = &center.elements else {
+        return Err(Failure::Missing(Missing::MarkStroke));
     };
     assert_abs_diff_eq!(short.perimeter(1.0e-5), 8.0);
     assert_abs_diff_eq!(long.perimeter(1.0e-5), 38.0);
     let Some(Element::Stroke { path: axis_line, .. }) = axis.elements.first() else {
-        return Err(Failure::Missing("axis line"));
+        return Err(Failure::Missing(Missing::MarkStroke));
     };
     assert_eq!(axis_line.segments().next().map(|segment| segment.start()), Some(Point::new(0.0, -3.0)));
     assert_eq!(axis_line.segments().last().map(|segment| segment.end()), Some(Point::new(0.0, 33.0)));
@@ -388,52 +338,31 @@ fn legend_key_and_ramp_have_labels_and_equal_area_gradient_bands() -> Result<(),
                 Entry { swatches: nev![Swatch::Symbol(Arc::clone(&sym))], outline: None, label: Label { content: Arc::from("Tree"), .. } },
             ],
             swatch: Size::new(6.0, 4.0),
-            columns: NonZero::new(2).ok_or(Failure::Missing("nonzero"))?,
+            columns: const { NonZero::new(2).unwrap() },
         }),
     };
     let ramp = Legend {
         at: Point::new(0.0, 30.0),
         layout: Layout::Ramp(Ramp {
             gradient: Arc::new(colorgrad::preset::viridis()),
-            bands: NonZero::new(8).ok_or(Failure::Missing("nonzero"))?,
+            bands: const { NonZero::new(8).unwrap() },
             ticks: vec![0.0, 0.5, 1.0],
-            decimal: rasm_drafting::notation::Decimal { increment: rasm_drafting::notation::Increment::try_new(Dec::new(1, 1))?, .. },
+            decimal: rasm_drafting::notation::Decimal { increment: rasm_drafting::notation::Increment::try_new(Decimal::new(1, 1))?, .. },
             extent: Size::new(40.0, 5.0),
         }),
     };
     let drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Legend(key), Annotation::Legend(ramp)])?;
-    let [key_graphics, ramp_graphics] = drawn.graphics.as_slice() else {
-        return Err(Failure::Missing("key and ramp graphics"));
+    let [key_graphics, ramp_graphics] = &drawn.graphics else {
+        return Err(Failure::Missing(Missing::LegendGraphics));
     };
-    let key_labels = key_graphics
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Glyphs { run, .. } => Some(run.text.as_ref()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let key_labels = key_graphics.elements.iter().filter_map(glyph_run).map(|run| run.text.as_ref()).collect::<Vec<_>>();
     assert_eq!(key_labels, ["Wall", "Core", "Tree"]);
-    let band_areas = ramp_graphics
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Fill { region, .. } => Some(region.area().abs()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let band_areas = ramp_graphics.elements.iter().filter_map(fill_region).map(|region| region.area().abs()).collect::<Vec<_>>();
     assert_eq!(band_areas.len(), 8);
     for area in band_areas {
         assert_abs_diff_eq!(area, 25.0, epsilon = 1.0e-6);
     }
-    let ticks = ramp_graphics
-        .elements
-        .iter()
-        .filter_map(|element| match element {
-            Element::Glyphs { run, .. } => Some(run.text.as_ref()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let ticks = ramp_graphics.elements.iter().filter_map(glyph_run).map(|run| run.text.as_ref()).collect::<Vec<_>>();
     assert_eq!(ticks, ["0", "0.5", "1.0"]);
     Ok(())
 }
@@ -449,11 +378,11 @@ fn legend_symbol_with_zero_height_refuses_geometry_extent() -> Result<(), Failur
         layout: Layout::Key(Key {
             entries: nev![Entry { swatches: nev![Swatch::Symbol(sym)], outline: None, label: Label { content: Arc::from("Bad"), .. } }],
             swatch: Size::new(6.0, 0.0),
-            columns: NonZero::new(1).ok_or(Failure::Missing("nonzero"))?,
+            columns: const { NonZero::new(1).unwrap() },
         }),
     };
     let Err(errors) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Legend(zero_height_symbol)]) else {
-        return Err(Failure::Missing("Extent error for zero-height symbol swatch"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_matches!(
         errors.first(),

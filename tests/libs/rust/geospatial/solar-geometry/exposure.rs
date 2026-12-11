@@ -17,7 +17,7 @@ use uom::si::f64::Time;
 use uom::si::ratio::ratio;
 use uom::si::time::second;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ fn sky_through_stacked_sheets_is_the_product_of_their_transmittances(#[case] upp
     let covered = Assembly::new(BvhBuildStrategy::default(), [sheet(1.0), sheet(2.0)])?;
     let translucent = iter::once((0, 0.6))
         .chain(upper.map(|passed| (1, passed)))
-        .map(|(element, passed)| NormalizedF64::new(passed).ok_or(Failure::Missing("normalized transmittance")).map(|value| (element, value)))
+        .map(|(element, passed)| NormalizedF64::new(passed).ok_or(Failure::Missing(Missing::Transmittance)).map(|value| (element, value)))
         .collect::<Result<HashMap<_, _>, _>>()?;
     let offset = PositiveFinite::new(1.0e-6)?;
     let seen = sky_view(&covered, &translucent, offset, NonZero::<u8>::MIN, &[sensor(Vector3::z())], SkyMeasure::ViewFactor)?;
@@ -58,7 +58,7 @@ fn incidence_follows_cosine_law_backface_zero_and_sheet_attenuation() -> Result<
     let offset = PositiveFinite::new(1.0e-6)?;
     let sensors = [sensor(Vector3::z()), sensor(Vector3::new(0.6, 0.0, 0.8)), sensor(-Vector3::z())];
     let directions = [Unit::new_normalize(Vector3::new(0.6, 0.0, 0.8)), Unit::new_normalize(Vector3::z())];
-    let translucent = HashMap::from([(0, NormalizedF64::new(0.5).ok_or(Failure::Missing("transmittance"))?)]);
+    let translucent = HashMap::from([(0, NormalizedF64::new(0.5).ok_or(Failure::Missing(Missing::Transmittance))?)]);
     let found = incidence(&covered, &translucent, offset, &sensors, &directions)?;
     assert_abs_diff_eq!(found[(0, 0)], 0.5 * 0.8, epsilon = 1.0e-12);
     assert_abs_diff_eq!(found[(1, 0)], 0.5 * 1.0, epsilon = 1.0e-12);

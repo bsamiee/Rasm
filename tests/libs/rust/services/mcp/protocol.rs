@@ -6,15 +6,17 @@ use std::sync::Arc;
 use rasm_mcp::{Hub, HubService, Progress, Routers, Server, Settings};
 use rmcp::handler::server::common::Extension;
 use rmcp::model::Implementation;
+use rmcp::service::{QuitReason, ServerInitializeError};
 use rmcp::{ServerHandler, ServiceExt as _, tool, tool_router};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf};
 use tokio::sync::Semaphore;
+use tokio::task::JoinError;
 use tokio::time;
 use tokio_util::task::AbortOnDropHandle;
 
-use crate::Failure;
 use crate::everything::{Everything, WATCHED, everything};
+use crate::{Failure, Missing};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,7 +27,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub(crate) struct Client {
     lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
     writer: WriteHalf<DuplexStream>,
-    _serving: AbortOnDropHandle<()>,
+    _serving: AbortOnDropHandle<Result<Result<QuitReason, JoinError>, ServerInitializeError>>,
 }
 
 impl Client {
@@ -39,9 +41,8 @@ impl Client {
         let (near, far) = tokio::io::duplex(64 << 10);
         let connection = hub.connection();
         let serving = AbortOnDropHandle::new(tokio::spawn(async move {
-            if let Ok(running) = Box::pin(connection.serve(far)).await {
-                drop(running.waiting().await);
-            }
+            let running = Box::pin(connection.serve(far)).await?;
+            Ok(running.waiting().await)
         }));
         let (reader, writer) = tokio::io::split(near);
         let mut client = Self { lines: BufReader::new(reader).lines(), writer, _serving: serving };
@@ -60,7 +61,7 @@ impl Client {
     }
 
     pub(crate) async fn next(&mut self) -> Result<Value, Failure> {
-        let line = time::timeout(PATIENCE, self.lines.next_line()).await??.ok_or(Failure::Missing("server response line"))?;
+        let line = time::timeout(PATIENCE, self.lines.next_line()).await??.ok_or(Failure::Missing(Missing::ServerResponseLine))?;
         Ok(line.parse()?)
     }
 
@@ -216,7 +217,7 @@ async fn pagination_cursors_walk_every_tool_in_sorted_order_without_duplicates_o
     for (request_id, (expected, next)) in (1_u64..).zip([(["alpha", "beta"], json!("beta")), (["delta", "epsilon"], json!("epsilon")), (["gamma", "noisy_progress"], Value::Null)]) {
         let params = cursor.as_str().map_or_else(|| json!({}), |token| json!({ "cursor": token }));
         let page = client.asked(request_id, "tools/list", params).await?;
-        let names = page["result"]["tools"].as_array().ok_or(Failure::Missing("tools array"))?.iter().map(|item| item["name"].as_str()).collect::<Vec<_>>();
+        let names = page["result"]["tools"].as_array().ok_or(Failure::Missing(Missing::ToolsArray))?.iter().map(|item| item["name"].as_str()).collect::<Vec<_>>();
         assert_eq!(names, expected.map(Some), "each page contains the expected tool names exactly once");
         assert_eq!(page["result"]["nextCursor"], next, "the continuation belongs to the last returned tool until the final page");
         cursor = page["result"]["nextCursor"].clone();

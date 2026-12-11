@@ -123,7 +123,7 @@ def test_blinds_modulate_rows_between_shade_and_unity() -> None:
 
 def test_rim_and_vignette_follow_radial_reach_boundaries() -> None:
     """Rim adds zero inside radius and rises toward corners; vignette=1 darkens outer corners while leaving center near 1."""
-    rim_only = settled(ReferenceImage(level=0.0, rim=Rim(amount=1.0, radius=0.5, falloff=2.0, color=(1.0, 0.5, 0.0))).plane(9))
+    rim_only = settled(ReferenceImage(level=0.0, rim=Rim(amount=1.0, falloff=2.0, color=(1.0, 0.5, 0.0))).plane(9))
     assert float(rim_only[4, 4, 0]) == 0.0
     corner_reach = math.hypot(8.0 / 9.0, 8.0 / 9.0)
     expected_corner = (corner_reach - 0.5) ** 2
@@ -145,7 +145,7 @@ def test_rim_and_vignette_follow_radial_reach_boundaries() -> None:
 )
 def test_plane_floating_point_overflow_returns_failed_fault(image: ReferenceImage) -> None:
     """Floating-point overflow during plane synthesis returns a FAILED fault rather than raising or returning inf."""
-    (_,) = refused(image.plane(8), Reason.FAILED)
+    assert len(refused(image.plane(8), Reason.FAILED)) == 1
 
 
 # --- [PRESETS]

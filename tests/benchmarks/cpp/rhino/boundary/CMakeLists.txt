@@ -1,4 +1,4 @@
-if(NOT "benchmark" IN_LIST VCPKG_MANIFEST_FEATURES OR NOT TARGET rasm-rhino-abi OR NOT TARGET rasm-bench-support)
+if(NOT "benchmark" IN_LIST VCPKG_MANIFEST_FEATURES OR NOT TARGET rasm-rhino-abi OR NOT TARGET rasm-bench)
     return()
 endif()
 
@@ -11,4 +11,4 @@ find_package(benchmark CONFIG REQUIRED)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_executable(rasm-rhino-boundary-bench main.cpp)
-target_link_libraries(rasm-rhino-boundary-bench PRIVATE rasm-rhino-abi rasm-bench-support benchmark::benchmark)
+target_link_libraries(rasm-rhino-boundary-bench PRIVATE rasm-rhino-abi rasm-bench benchmark::benchmark)

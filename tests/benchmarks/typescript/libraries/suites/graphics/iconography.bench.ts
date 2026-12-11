@@ -74,11 +74,12 @@ const SYMBOLS = [
     'design_services',
 ];
 
+const SYMBOLS_ROOT = new URL('outlined/', import.meta.resolve('@material-symbols/svg-400/package.json'));
 const RENDER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layer)), Digest.layerWebCrypto);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readCorpus = Effect.forEach(SYMBOLS, (name) => FileSystem.FileSystem.use((fs) => fs.readFileString(fileURLToPath(import.meta.resolve(`@material-symbols/svg-400/outlined/${name}.svg`)))).pipe(Effect.map((source) => ({ name, source: source.replace('<svg ', '<svg fill="currentColor" ') }))));
+const readCorpus = Effect.forEach(SYMBOLS, (name) => FileSystem.FileSystem.use((fs) => fs.readFileString(fileURLToPath(new URL(`${name}.svg`, SYMBOLS_ROOT)))).pipe(Effect.map((source) => ({ name, source: source.replace('<svg ', '<svg fill="currentColor" ') }))));
 
 const masters = Effect.flatMap(
     readCorpus,

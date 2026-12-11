@@ -1,10 +1,19 @@
 use cavalier_contours::polyline::PlineSource as _;
-use cavalier_contours::shape_algorithms::IndexedPolyline;
 use nalgebra::Point2;
 use nonempty_collections::NEVec;
 use rasm_planar_geometry::{Closure, PlanarError, Polyline, Region};
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::StrictlyPositiveFinite;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Missing {
+    NearestSite,
+    WrappedSlice,
+    ClearanceToWall,
+    ReversedInterval,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -14,8 +23,8 @@ pub(crate) enum Failure {
     Planar(#[from] PlanarError),
     #[error(transparent)]
     Float(#[from] InvalidNumber),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,8 +35,6 @@ pub(crate) fn total_length<const C: Closure>(poly: &Polyline<C>) -> f64 {
     let lengths: &NEVec<f64> = poly.as_ref();
     *lengths.last()
 }
-
-pub(crate) fn indexed<const C: Closure>(poly: &Polyline<C>) -> &IndexedPolyline<f64> { poly.as_ref() }
 
 pub(crate) fn rect(min_x: f64, min_y: f64, max_x: f64, max_y: f64, eps: StrictlyPositiveFinite) -> Result<Polyline<{ Closure::Closed }>, Failure> {
     Ok(Polyline::new([(Point2::new(min_x, min_y), 0.0), (Point2::new(max_x, min_y), 0.0), (Point2::new(max_x, max_y), 0.0), (Point2::new(min_x, max_y), 0.0)], eps)?)

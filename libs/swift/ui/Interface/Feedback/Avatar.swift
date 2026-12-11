@@ -1,4 +1,5 @@
 public import Appearance
+internal import Color
 internal import Foundation
 public import SwiftUI
 

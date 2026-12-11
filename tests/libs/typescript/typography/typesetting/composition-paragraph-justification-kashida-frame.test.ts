@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { assert, describe, it } from '@effect/vitest';
 import { Caret } from '@rasm/typography/composition/caret';
 import { Decoration } from '@rasm/typography/composition/decoration';
@@ -28,9 +27,8 @@ import { SyntheticFont } from '#/synthetic-font';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REQUIRE = createRequire(import.meta.url);
-const INTER_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
-const GOOGLE_SANS_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2'));
+const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
+const GOOGLE_SANS_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')));
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
 const PROSE = 'Typography is the art and technique of arranging type to make written language legible, readable, and appealing when displayed.';
 

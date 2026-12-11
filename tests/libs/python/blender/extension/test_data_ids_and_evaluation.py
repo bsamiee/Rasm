@@ -29,13 +29,6 @@ def _cube_object(scene: bpy.types.Scene, name: str = "UnitCube") -> bpy.types.Ob
     return obj
 
 
-def _abort_in_meshed(cube: bpy.types.Object, depsgraph: bpy.types.Depsgraph, captured: list[bpy.types.Mesh]) -> None:
-    with meshed(cube, depsgraph) as held:
-        captured.append(settled(held))
-        assert len(captured[0].vertices) == 8
-        raise RuntimeError("abort inside meshed")
-
-
 def test_handle_survives_undo_and_resolves_embedded_node_trees(scene: bpy.types.Scene) -> None:
     """`Handle` resolves across `ed.undo()` and unrelated deletions, tracks embedded `NodeTree` via its holder's `session_uid`, and expires after removal."""
     cube = _cube_object(scene)
@@ -57,11 +50,12 @@ def test_handle_survives_undo_and_resolves_embedded_node_trees(scene: bpy.types.
     resolved_tree = settled(tree_handle.resolve())
     assert resolved_tree.id_data == bpy.data.materials["ProbeMat"].node_tree
 
-    tracked: dict[Handle[bpy.types.ID], str] = {cube_handle: "cube", tree_handle: "tree"}
+    cube_id = Handle[bpy.types.ID].of(cube)
+    tracked: dict[Handle[bpy.types.ID], str] = {cube_id: "cube", Handle[bpy.types.ID].of(mat.node_tree): "tree"}
     bpy.data.batch_remove(ids=(bpy.data.materials["ProbeMat"],))
     live = retained(tracked, bpy.data.all_ids)
-    assert set(live.keys()) == {cube_handle}
-    assert set(tracked.keys()) == {cube_handle}
+    assert set(live.keys()) == {cube_id}
+    assert set(tracked.keys()) == {cube_id}
     refused(tree_handle.resolve(), Reason.ABSENT)
 
 
@@ -69,7 +63,7 @@ def test_idname_distinguishes_local_and_linked_blocks(tmp_path: Path) -> None:
     """`IdName.resolve` separates local `(name, None)` from linked `(name, filepath)` and returns `NOTHING` on wrong kind or missing name."""
     local = bpy.data.worlds.new("SharedName")
     local_id = IdName.of(local)
-    assert local_id == IdName(name="SharedName", library=None)
+    assert local_id == IdName(name="SharedName")
     assert local_id.resolve(bpy.types.World) == Some(local)
     assert local_id.resolve(bpy.types.Mesh) == NOTHING
     assert IdName(name="Missing").resolve(bpy.types.World) == NOTHING
@@ -97,8 +91,15 @@ def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(reg
     depsgraph = bpy.context.evaluated_depsgraph_get()
 
     captured: list[bpy.types.Mesh] = []
+
+    def abort_in_meshed() -> None:
+        with meshed(cube, depsgraph) as held:
+            captured.append(settled(held))
+            assert len(captured[0].vertices) == 8
+            raise RuntimeError("abort inside meshed")
+
     with pytest.raises(RuntimeError, match="abort inside meshed"):
-        _abort_in_meshed(cube, depsgraph, captured)
+        abort_in_meshed()
     with pytest.raises(ReferenceError):
         _ = len(captured[0].vertices)
 

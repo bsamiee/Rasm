@@ -41,7 +41,7 @@ def _canonical[V, K: Hashable, N: Hashable](tree: Tree[V, K, N]) -> tuple[tuple[
 @given(before=_trees(), after=_trees())
 def test_tree_diff_and_merge_satisfy_identity_and_exact_reconstruction_laws(before: Tree[int, str, str], after: Tree[int, str, str]) -> None:
     """`diff(t, t) == ()`, `merge(t, ()) == t`, and `merge(before, diff(before, after))` reconstructs `after`'s roots, children, places, and value maps for arbitrary keyed trees."""
-    assert diff(before, before) == ()
+    assert not diff(before, before)
     assert merge(before, ()) == before
 
     edits = diff(before, after)

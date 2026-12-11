@@ -25,64 +25,6 @@ from rasm_rendering import cleared, Ending, Frames, FrameTime, HostCommands, Job
 
 type _LocalQueue = tuple[Run, RenderQueue, HostCommands, Event, RecordFile[Progress]]
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_FAST_WORKER = """
-import base64
-import json
-from pathlib import Path
-import sys
-
-payload = json.loads(base64.b64decode(sys.argv[1]))
-folder = Path(sys.argv[2])
-queue_path = Path(payload["queue"])
-progress_path = folder / f"{queue_path.stem}.progress.json"
-progress = json.loads(progress_path.read_text(encoding="utf-8"))
-marked = {(mark["job"], mark["frame"]) for mark in progress.get("marks", ())}
-pending = [tuple(step) for step in progress.get("pending", ()) if tuple(step) not in marked]
-
-attempts_path = folder / "attempts"
-attempts_path.write_text(str(int(attempts_path.read_text(encoding="utf-8")) + 1) if attempts_path.exists() else "1", encoding="utf-8")
-
-codes_path = folder / "exit-codes"
-if codes_path.exists():
-    codes = [int(token) for token in codes_path.read_text(encoding="utf-8").split(",") if token]
-    if codes:
-        code, rest = codes[0], codes[1:]
-        codes_path.write_text(",".join(str(item) for item in rest), encoding="utf-8")
-        if code != 0:
-            print(f"worker-crash-{code}", flush=True)
-            raise SystemExit(code)
-
-no_progress = folder / "no-progress"
-if no_progress.exists():
-    no_progress.unlink()
-    raise SystemExit(0)
-
-if len(pending) == 2 and (folder / "hold").exists():
-    part, frame = pending[0]
-    progress["marks"] = [*progress.get("marks", ()), {"job": part, "frame": frame, "elapsed": "PT1S"}]
-    progress_path.write_text(json.dumps(progress), encoding="utf-8")
-    print("ready", flush=True)
-    sys.stdin.buffer.read(1)
-    raise SystemExit(1)
-
-progress["marks"] = [*progress.get("marks", ()), *({"job": part, "frame": frame, "elapsed": "PT1S"} for part, frame in pending)]
-progress_path.write_text(json.dumps(progress), encoding="utf-8")
-"""
-
-_GROUP_WORKER = """
-from pathlib import Path
-import subprocess
-import sys
-
-folder = Path(sys.argv[2])
-descendant = subprocess.Popen((sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-(folder / "descendant.pid").write_text(str(descendant.pid), encoding="utf-8")
-print("ready", flush=True)
-sys.stdin.buffer.read(1)
-"""
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -120,6 +62,14 @@ def _exchange(port: int, payload: bytes) -> bytes:
 def _cancel_raw(progress: Progress) -> bytes:
     assert progress.control is not None
     return _exchange(progress.control.port, msgspec.json.encode((progress.control.attempt, "cancel_shutdown")) + b"\n")
+
+
+def _power_off(calls: list[None], /, *, delay: timedelta = timedelta(0)) -> supervision.PowerOff:
+    def performed() -> Outcome[None]:
+        calls.append(None)
+        return Ok(None)
+
+    return supervision.PowerOff(delay=delay, perform=performed)
 
 
 # --- [IDENTITY]
@@ -173,9 +123,9 @@ def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(loca
         assert ready.wait(10), host.folder
         active = settled(records.read())
         assert host.active(queue.stem)
-        (_,) = refused(supervision.supervise(run, queue, host, interval), Reason.UNMET)
-        (_,) = refused(run.started(queue, host), Reason.UNMET)
-        (_,) = refused(supervision.shutdown_cancelled(active), Reason.ABSENT)
+        assert len(refused(supervision.supervise(run, queue, host, interval), Reason.UNMET)) == 1
+        assert len(refused(run.started(queue, host), Reason.UNMET)) == 1
+        assert len(refused(supervision.shutdown_cancelled(active), Reason.ABSENT)) == 1
         assert active.control is not None
         port, attempt = active.control.port, active.control.attempt
         assert _exchange(port, msgspec.json.encode((uuid4(), "stop")) + b"\n") == b"0"
@@ -204,8 +154,9 @@ def test_worker_returning_success_without_marks_fails_the_run(local_queue: _Loca
     run, queue, host, _, records = local_queue
     Path(host.folder, "no-progress").touch()
     calls: list[None] = []
-    action = supervision.PowerOff(delay=timedelta(0), perform=lambda: Ok(calls.append(None)))
-    (fault,) = refused(supervision.supervise(run, queue, host, timedelta(seconds=1), power_off=action), Reason.UNMET)
+    action = _power_off(calls)
+    fault, *extra = refused(supervision.supervise(run, queue, host, timedelta(seconds=1), power_off=action), Reason.UNMET)
+    assert not extra
     assert not calls
     assert fault.cause == ((0, 7), (0, 9))
     progress = settled(records.read())
@@ -249,7 +200,8 @@ def test_supervise_refuses_exhausted_or_unrecoverable_worker_crashes(local_queue
     run, queue, host, _, _ = local_queue
     Path(host.folder, "exit-codes").write_text(codes, encoding="utf-8")
     retrying = msgspec.structs.replace(run, target=LocalMachine(retries=retries))
-    (fault,) = refused(supervision.supervise(retrying, queue, host, timedelta(seconds=1)), Reason.FAILED, cause=subprocess.CalledProcessError)
+    fault, *extra = refused(supervision.supervise(retrying, queue, host, timedelta(seconds=1)), Reason.FAILED, cause=subprocess.CalledProcessError)
+    assert not extra
     assert isinstance(fault.cause, subprocess.CalledProcessError)
     assert fault.cause.returncode == code
     assert f"worker-crash-{code}" in fault.cause.output
@@ -260,7 +212,18 @@ def test_supervise_refuses_exhausted_or_unrecoverable_worker_crashes(local_queue
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups via setsid/killpg")
 def test_supervise_terminates_worker_process_group_on_stop(tmp_path: Path, render_worker: Callable[[str], tuple[HostCommands, Event, list[str]]], make_job: partial[Job]) -> None:
     """Stop kills both the owned worker and its process group descendants."""
-    host, ready, lines = render_worker(_GROUP_WORKER)
+    group_worker = """
+from pathlib import Path
+import subprocess
+import sys
+
+folder = Path(sys.argv[2])
+descendant = subprocess.Popen((sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+(folder / "descendant.pid").write_text(str(descendant.pid), encoding="utf-8")
+print("ready", flush=True)
+sys.stdin.buffer.read(1)
+"""
+    host, ready, lines = render_worker(group_worker)
     job = make_job(file=str(tmp_path / "scene.blend"), frames=Frames(start=1, end=1, step=1), output_root=str(tmp_path))
     queue = RenderQueue(jobs=(job,), blender="test", extension="test")
     run = Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=LocalMachine(retries=0))
@@ -361,7 +324,7 @@ def test_stop_and_abort_during_started_marks_cancelled_without_power_off(local_q
     """An exception raised after stop inside started writes Ending.CANCELLED and skips power_off."""
     run, queue, host, _, records = local_queue
     calls: list[None] = []
-    action = supervision.PowerOff(delay=timedelta(0), perform=lambda: Ok(calls.append(None)))
+    action = _power_off(calls)
 
     def stop_and_raise(progress: Progress) -> None:
         assert supervision.stop(progress) == Ok(None)
@@ -378,7 +341,7 @@ def test_exception_in_finished_releases_lease_without_power_off(local_queue: _Lo
     """An exception escaping the finished hook releases the queue lease and does not run power_off."""
     run, queue, host, _, records = local_queue
     calls: list[None] = []
-    action = supervision.PowerOff(delay=timedelta(0), perform=lambda: Ok(calls.append(None)))
+    action = _power_off(calls)
     settled(records.written(_complete_progress(queue)))
 
     def abort(_progress: Progress) -> None:
@@ -397,7 +360,7 @@ def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(local_qu
     run, queue, host, _, records = local_queue
     calls: list[None] = []
     entered = Queue[Progress]()
-    action = supervision.PowerOff(delay=timedelta(seconds=30), perform=lambda: Ok(calls.append(None)))
+    action = _power_off(calls, delay=timedelta(seconds=30))
     settled(records.written(_complete_progress(queue)))
 
     with _supervising(records, lambda: supervision.supervise(run, queue, host, timedelta(seconds=1), finished=entered.put, power_off=action), supervision.shutdown_cancelled) as outcomes:
@@ -422,7 +385,7 @@ def test_uncancelled_power_off_runs_once_after_success(local_queue: _LocalQueue)
     """A successful run with an uncancelled power_off invokes its perform callback once and closes its control."""
     run, queue, host, _, records = local_queue
     calls: list[None] = []
-    action = supervision.PowerOff(delay=timedelta(0), perform=lambda: Ok(calls.append(None)))
+    action = _power_off(calls)
     settled(records.written(_complete_progress(queue)))
 
     progress = settled(supervision.supervise(run, queue, host, timedelta(seconds=1), power_off=action))
@@ -438,7 +401,50 @@ def test_uncancelled_power_off_runs_once_after_success(local_queue: _LocalQueue)
 @pytest.fixture
 def local_queue(tmp_path: Path, render_worker: Callable[[str], tuple[HostCommands, Event, list[str]]], make_job: partial[Job]) -> _LocalQueue:
     """Builds a two-frame queue with a lightweight process synchronized on stdin EOF."""
-    host, ready, _ = render_worker(_FAST_WORKER)
+    fast_worker = """
+import base64
+import json
+from pathlib import Path
+import sys
+
+payload = json.loads(base64.b64decode(sys.argv[1]))
+folder = Path(sys.argv[2])
+queue_path = Path(payload["queue"])
+progress_path = folder / f"{queue_path.stem}.progress.json"
+progress = json.loads(progress_path.read_text(encoding="utf-8"))
+marked = {(mark["job"], mark["frame"]) for mark in progress.get("marks", ())}
+pending = [tuple(step) for step in progress.get("pending", ()) if tuple(step) not in marked]
+
+attempts_path = folder / "attempts"
+attempts_path.write_text(str(int(attempts_path.read_text(encoding="utf-8")) + 1) if attempts_path.exists() else "1", encoding="utf-8")
+
+codes_path = folder / "exit-codes"
+if codes_path.exists():
+    codes = [int(token) for token in codes_path.read_text(encoding="utf-8").split(",") if token]
+    if codes:
+        code, rest = codes[0], codes[1:]
+        codes_path.write_text(",".join(str(item) for item in rest), encoding="utf-8")
+        if code != 0:
+            print(f"worker-crash-{code}", flush=True)
+            raise SystemExit(code)
+
+no_progress = folder / "no-progress"
+if no_progress.exists():
+    no_progress.unlink()
+    raise SystemExit(0)
+
+if len(pending) == 2 and (folder / "hold").exists():
+    part, frame = pending[0]
+    progress["marks"] = [*progress.get("marks", ()), {"job": part, "frame": frame, "elapsed": "PT1S"}]
+    progress_path.write_text(json.dumps(progress), encoding="utf-8")
+    print("ready", flush=True)
+    sys.stdin.buffer.read(1)
+    raise SystemExit(1)
+
+progress["marks"] = [*progress.get("marks", ()), *({"job": part, "frame": frame, "elapsed": "PT1S"} for part, frame in pending)]
+progress_path.write_text(json.dumps(progress), encoding="utf-8")
+"""
+    host, ready, _ = render_worker(fast_worker)
     job = make_job(
         file=str(tmp_path / "snapshots" / ("1" * 32) / "0_Scene.blend"),
         scene="Scene",

@@ -4,7 +4,7 @@ import Foundation
 @unsafe @preconcurrency import Metal
 import MetalPipeline
 import Motion
-import ShaderABI
+import ShaderLayout
 import SwiftUI
 import TestSupport
 import Testing
@@ -13,7 +13,7 @@ import Testing
 
 @Suite("ClearGlass & PhysicalLiquidLens Optical Oracle Tests")
 struct RefractionOracleTests {
-    @Test("ClearGlassSurface preserves exterior texels and bends/disperses interior")
+    @Test("ClearGlass preserves exterior texels and bends/disperses interior")
     func clearGlassOpticalParity() async throws {
         let harness = try MetalOracleHarness()
         let ring = try FrameRing(device: harness.device, depth: .double, label: "RefractionOracleTests.ClearGlass")
@@ -22,7 +22,7 @@ struct RefractionOracleTests {
         let source = try makeCheckerboardTexture(harness: harness, width: width, height: height)
         let destination = try harness.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm)
 
-        let effect = ClearGlassSurface(
+        let effect = GlassEffect.clearGlass(
             cornerRadii: SIMD4(repeating: 8),
             tint: .white,
             tintOpacity: 0.05,
@@ -35,18 +35,9 @@ struct RefractionOracleTests {
             rimWidth: 1.5,
             specularStrength: 0.2,
         )
-        let glassContext = EffectContext(
-            interaction: .idle,
-            time: 0,
-            theme: .default,
-            colorScheme: .dark,
-            contrast: .standard,
-            pixelLength: 0.5,
-            reduceTransparency: false,
-            isRTL: false,
-        )
+        let glassContext = EffectContext.idle
 
-        let insetEffect = ClearGlassSurface(
+        let insetEffect = GlassEffect.clearGlass(
             cornerRadii: SIMD4(repeating: 8),
             tint: .white,
             tintOpacity: 0.1,
@@ -63,7 +54,7 @@ struct RefractionOracleTests {
         let uniforms = makeCenteredUniforms(
             for: insetEffect,
             canvasSize: CGSize(width: width, height: height),
-            glassExtent: CGSize(width: 16, height: 16),
+            glassSize: CGSize(width: 32, height: 32),
             context: glassContext,
         )
         let library = try EffectLibrary.makeMetal4EffectsLibrary(device: harness.device)
@@ -84,18 +75,21 @@ struct RefractionOracleTests {
         let outputPixels = MetalOracleHarness.readRGBA8Texels(from: destination)
 
         let cornerOffset = (2 * width + 2) * 4
-        let exteriorMatches =
-            outputPixels[cornerOffset] == inputPixels[cornerOffset]
-            && outputPixels[cornerOffset + 1] == inputPixels[cornerOffset + 1]
-            && outputPixels[cornerOffset + 2] == inputPixels[cornerOffset + 2]
-        #expect(exteriorMatches)
+        let cornerMatches = outputPixels[cornerOffset..<(cornerOffset + 4)].elementsEqual(inputPixels[cornerOffset..<(cornerOffset + 4)])
+        #expect(cornerMatches)
+        #expect(
+            (0..<(width * height)).allSatisfy { index in
+                let offset = 4 * index
+                return outputPixels[offset..<(offset + 3)].allSatisfy { Int($0) <= Int(outputPixels[offset + 3]) + 1 }
+            }
+        )
 
         let parity = MetalOracleHarness.compareRGBA8(outputPixels, expected: inputPixels, tolerance: 2)
         let hasInteriorDelta = parity.mismatchedCount > 0
         #expect(hasInteriorDelta)
 
         let reducedContext = EffectContext(reduceTransparency: true)
-        let reducedUniforms = effect.makeUniforms(size: CGSize(width: width, height: height), context: reducedContext, budget: .reduced)
+        let reducedUniforms = effect.makeClearGlassUniforms(size: CGSize(width: width, height: height), context: reducedContext, budget: .reduced)
         let frostZeroed = reducedUniforms.frost == 0
         #expect(frostZeroed)
 
@@ -117,7 +111,7 @@ struct RefractionOracleTests {
         let source = try makeCheckerboardTexture(harness: harness, width: width, height: height)
         let destination = try harness.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm)
 
-        let lens = PhysicalLiquidLens(
+        let lens = GlassEffect.liquidLens(
             cornerRadius: 8,
             thickness: 10,
             refractiveIndex: 1.52,
@@ -137,7 +131,7 @@ struct RefractionOracleTests {
             fresnel_strength: 0.75,
             band_angle: 0.6,
             band_width: 0.25,
-            flags: 0,
+            flags: [],
         )
         let library = try EffectLibrary.makeMetal4EffectsLibrary(device: harness.device)
         let uniformsBuffer = try harness.makeBuffer(copying: uniforms)
@@ -157,10 +151,14 @@ struct RefractionOracleTests {
         let outputPixels = MetalOracleHarness.readRGBA8Texels(from: destination)
 
         let outsideOffset = (2 * width + 2) * 4
-        let outsideMatches =
-            outputPixels[outsideOffset] == inputPixels[outsideOffset]
-            && outputPixels[outsideOffset + 1] == inputPixels[outsideOffset + 1]
+        let outsideMatches = outputPixels[outsideOffset..<(outsideOffset + 4)].elementsEqual(inputPixels[outsideOffset..<(outsideOffset + 4)])
         #expect(outsideMatches)
+        #expect(
+            (0..<(width * height)).allSatisfy { index in
+                let offset = 4 * index
+                return outputPixels[offset..<(offset + 3)].allSatisfy { Int($0) <= Int(outputPixels[offset + 3]) + 1 }
+            }
+        )
 
         let parity = MetalOracleHarness.compareRGBA8(outputPixels, expected: inputPixels, tolerance: 2)
         let hasLensDelta = parity.mismatchedCount > 0
@@ -176,13 +174,18 @@ struct RefractionOracleTests {
     }
 
     private func makeCenteredUniforms(
-        for effect: ClearGlassSurface,
+        for effect: GlassEffect,
         canvasSize: CGSize,
-        glassExtent: CGSize,
+        glassSize: CGSize,
         context: EffectContext,
     ) -> rasm_clear_glass_uniforms {
-        var base = effect.makeUniforms(size: canvasSize, context: context, budget: .full)
-        base.bounds = SIMD4(Float(canvasSize.width) * 0.5, Float(canvasSize.height) * 0.5, Float(glassExtent.width), Float(glassExtent.height))
+        var base = effect.makeClearGlassUniforms(size: canvasSize, context: context, budget: .full)
+        base.bounds = SIMD4(
+            Float(canvasSize.width - glassSize.width) * 0.5,
+            Float(canvasSize.height - glassSize.height) * 0.5,
+            Float(glassSize.width),
+            Float(glassSize.height),
+        )
         return base
     }
 
@@ -193,7 +196,7 @@ struct RefractionOracleTests {
             let x = index % width
             let y = index / width
             let tile = ((x / 4) + (y / 4)) & 1
-            return tile == 0 ? [220, 60, 40, 255] : [40, 140, 220, 255]
+            return tile == 0 ? [110, 30, 20, 128] : [40, 140, 220, 255]
         }
         pixels.withUnsafeBytes { raw in
             if let base = raw.baseAddress {

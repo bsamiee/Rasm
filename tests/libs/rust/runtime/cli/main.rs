@@ -1,3 +1,5 @@
+#![feature(deref_patterns)]
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod augmented;

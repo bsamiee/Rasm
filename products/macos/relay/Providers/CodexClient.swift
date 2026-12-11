@@ -1,6 +1,8 @@
 internal import AppKit
 internal import CasePathsCore
 internal import Concurrency
+internal import Encoding
+internal import Errors
 internal import Files
 internal import Foundation
 internal import Logging
@@ -19,8 +21,6 @@ private nonisolated struct CodexPackage: Decodable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 actor CodexClient {
-    typealias Connection = RPCConnection<CodexProtocol.Method, AccountError>
-
     // --- [STATE]
 
     private static let desktopBundleIdentifier: String = "com.openai.codex"
@@ -29,7 +29,7 @@ actor CodexClient {
     private let locations: FileLocations
     private let environment: [Environment.Key: String]
     private let logger = Logger(label: String(reflecting: CodexClient.self))
-    private var servers: [URL: (connection: Connection, task: Task<Void, Never>, identity: AccountIdentity?)] = [:]
+    private var servers: [URL: (connection: RPCConnection<CodexProtocol.Method, AccountError>, task: Task<Void, Never>, identity: AccountIdentity?)] = [:]
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
         self.locations = locations
@@ -52,12 +52,12 @@ actor CodexClient {
 
     nonisolated var driver: ProviderDriver {
         ProviderDriver(
-            activeIdentity: { account in try await self.activeIdentity(active: account) },
-            activate: { account, outgoing, _ in try await self.activate(account, outgoing: outgoing) },
-            signIn: { target in .identity(try await self.signIn(target)) },
-            signOut: { account, isActive in try await self.signOut(account, isActive: isActive) },
-            deletePrivateStore: { id in try await self.deletePrivateStore(id: id) },
-            usage: .polling { account, isActive in try await self.prepareUsage(for: account, isActive: isActive) },
+            activeIdentity: { account async throws(AccountError) in try await self.activeIdentity(active: account) },
+            activate: { account, outgoing, _ async throws(AccountError) in try await self.activate(account, outgoing: outgoing) },
+            signIn: { target async throws(AccountError) in .identity(try await self.signIn(target)) },
+            signOut: { account, isActive async throws(AccountError) in try await self.signOut(account, isActive: isActive) },
+            deletePrivateStore: { id async throws(AccountError) in try await self.deletePrivateStore(id: id) },
+            usage: .polling { account, isActive async throws(AccountError) in try await self.prepareUsage(for: account, isActive: isActive) },
         )
     }
 
@@ -71,7 +71,8 @@ actor CodexClient {
 
     func preconditions() async throws(AccountError) {
         let response = try await connection(for: activeHome).request(.configRead, params: CodexProtocol.ConfigReadParams(includeLayers: false), returning: CodexProtocol.EffectiveConfig.self)
-        guard response.config.cliAuthCredentialsStore ?? .known(.file) == .known(.file) else { throw AccountError(.openAI, .keyringStorage) }
+        let store = response.config.cliAuthCredentialsStore ?? .known(.file)
+        guard store == .known(.file) else { throw AccountError(.openAI, .keyringStorage) }
         guard response.config.forcedChatgptWorkspaceId == nil else { throw AccountError(.openAI, .forcedWorkspace) }
     }
 
@@ -164,7 +165,7 @@ actor CodexClient {
         for home in Array(servers.keys) { await stopServer(home) }
     }
 
-    private func connection(for home: URL) async throws(AccountError) -> Connection {
+    private func connection(for home: URL) async throws(AccountError) -> RPCConnection<CodexProtocol.Method, AccountError> {
         let identity = try CodexAuthFile.read(in: home)?.identity
         if let server = servers[home], server.identity == identity, !server.connection.isClosed { return server.connection }
         await stopServer(home)
@@ -177,7 +178,7 @@ actor CodexClient {
             else { throw AccountError(subject: Provider.openAI.tool, reason: .notInstalled) }
             executable = package.appending(path: try JSONDecoder().decode(CodexPackage.self, from: manifest, subject: "codex-package.json").entrypoint).filePath
         } catch {
-            throw AccountError(subject: Provider.openAI.tool, reason: .process(ProcessError(subject: "codex", error)))
+            throw AccountError(subject: Provider.openAI.tool, reason: .process(DomainError<ProcessReason>(subject: "codex", error)))
         }
         try home.createDirectory()
         let excluded: Set<Environment.Key> = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"]
@@ -191,7 +192,7 @@ actor CodexClient {
             platformOptions: .session(shutDownWithin: .seconds(2)),
         )
         let subject = "Codex app server"
-        let ready = Deferred<Result<Connection, AccountError>>()
+        let ready = Deferred<Result<RPCConnection<CodexProtocol.Method, AccountError>, AccountError>>()
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in
             let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
             do {
@@ -206,7 +207,7 @@ actor CodexClient {
                             logger.error("codex app-server standard error read failed", error: error)
                         }
                     }()
-                    await Connection.run(
+                    await RPCConnection<CodexProtocol.Method, AccountError>.run(
                         reading: execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"]), bufferingPolicy: .unbounded).map { line in Data(line.utf8) },
                         writing: { line in _ = try await execution.standardInputWriter.write(line) },
                         timeout: .seconds(60),
@@ -228,14 +229,14 @@ actor CodexClient {
                     await standardError
                 }
                 .terminationStatus
-                ready.resolve(.failure(AccountError(.openAI, child: ProcessError(subject: invocation.executable.description, reason: .exit(status, standardError: "")))))
+                ready.resolve(.failure(AccountError(.openAI, child: DomainError<ProcessReason>(subject: invocation.executable.description, reason: .exit(status, standardError: "")))))
                 logger.log(
                     level: Task.isCancelled ? .info : .notice,
                     "codex app-server ended",
                     metadata: fields.merging(["status": "\(status, privacy: .public)", "stoppedByRelay": .stringConvertible(Task.isCancelled)]) { _, stated in stated },
                 )
             } catch {
-                ready.resolve(.failure(AccountError(.openAI, child: ProcessError(subject: invocation.executable.description, error))))
+                ready.resolve(.failure(AccountError(.openAI, child: DomainError<ProcessReason>(subject: invocation.executable.description, error))))
             }
         }
         do {

@@ -3,6 +3,7 @@
 import copy
 import pathlib
 
+from expression import option
 import numpy as np
 import PyOpenColorIO
 
@@ -94,5 +95,5 @@ def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config:
     probes = np.array([[0.25, 0.5, 0.75]], dtype=np.float32)
     expected = np.power(probes, 0.8)
     for config in (from_archive, from_disk):
-        assert config.getColorSpace("DoubleRec709") is not None
+        assert option.of_optional(config.getColorSpace("DoubleRec709")).is_some()
         np.testing.assert_allclose(settled(converted(config, config.getViewTransform("PackView").getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE), probes)), expected, atol=1e-5)

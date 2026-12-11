@@ -103,7 +103,7 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
                 left, right, standing = np.array([(glyph.name.form.left, glyph.name.form.right, glyph.name.codes[0] in script.standing) for glyph in letters], dtype=np.bool).reshape(-1, 3).T
                 floor, above = self.floor * source.upm, sum(strip.ymin < 0 for strip in strips)
                 reach = maximum_filter1d(ends, 2 * math.ceil(floor / (frame.height / self.rows or math.inf)) + 1, mode="constant", cval=-math.inf)
-                clear, carried = ((floor - start[:, None] + end).max(axis=2) for start, end in zip(starts[:, ~left], reach[:, ~right], strict=True))
+                clear, carried = ((floor - starts[index, ~left][:, None] + reach[index, ~right]).max(axis=2) for index in (0, 1))
                 following = (floor - starts[0, ~left] + reach[0, right].max(axis=0, initial=-math.inf)).max(axis=1)[:, None] - np.where(left, [glyph.advance for glyph in letters], math.inf)[~right]
                 gaps = (starts[0, ~left][:, None, above:] - ends[0, ~right][:, above:]).min(axis=2, initial=math.inf)
                 facing = np.isfinite(gaps)

@@ -1,5 +1,5 @@
 import Applications
-import AutomationServer
+internal import Automation
 import Foundation
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

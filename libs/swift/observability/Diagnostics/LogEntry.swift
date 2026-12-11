@@ -1,6 +1,6 @@
 internal import AsyncAlgorithms
 internal import Dispatch
-internal import Errors
+package import Errors
 internal import Files
 package import Foundation
 internal import OSLog
@@ -124,8 +124,8 @@ extension LogEntry.Source {
     fileprivate func predicate(
         levels: [LogEntry.Level]?,
         containing text: String?,
-        codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignatureInfo?)?,
-    ) throws(DiagnosticError) -> NSPredicate {
+        codeSignature: (@Sendable (FilePath) throws(DomainError<DiagnosticReason>) -> CodeSignatureInfo?)?,
+    ) throws(DomainError<DiagnosticReason>) -> NSPredicate {
         let image: FilePath?
         do throws(Errno) {
             image =
@@ -136,7 +136,7 @@ extension LogEntry.Source {
         } catch  where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) {
             image = nil
         } catch {
-            throw DiagnosticError(subject: subject, reason: .system(error))
+            throw DomainError<DiagnosticReason>(subject: subject, reason: .system(error))
         }
         let own: NSPredicate =
             switch self {
@@ -153,7 +153,7 @@ extension LogEntry.Source {
             levels.map { _ in levelPredicate }, text.map { text in NSPredicate(format: "%K CONTAINS[c] %@", #keyPath(OSLogEntry.composedMessage), text) },
         ]
         guard levels == nil, text == nil else { return NSCompoundPredicate(andPredicateWithSubpredicates: scope + asked.compactMap(\.self)) }
-        let signature = try image.flatMap { path throws(DiagnosticError) in try codeSignature?(path) }
+        let signature = try image.flatMap { path throws(DomainError<DiagnosticReason>) in try codeSignature?(path) }
         let root = signature?.location
         let sender: [NSPredicate] =
             root.map { root in [NSPredicate(format: "senderImagePath == %@ OR senderImagePath BEGINSWITH %@", root.string, root.string + "/")] } ?? []
@@ -179,9 +179,9 @@ extension LogEntry {
         limit: Int,
         levels: [Level]? = nil,
         containing text: String? = nil,
-        codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignatureInfo?)? = nil,
-    ) async throws(DiagnosticError) -> [Self] {
-        try await withTaskExecutorPreference(queue) { () throws(DiagnosticError) -> [Self] in
+        codeSignature: (@Sendable (FilePath) throws(DomainError<DiagnosticReason>) -> CodeSignatureInfo?)? = nil,
+    ) async throws(DomainError<DiagnosticReason>) -> [Self] {
+        try await withTaskExecutorPreference(queue) { () throws(DomainError<DiagnosticReason>) -> [Self] in
             let matching = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature)
             do {
                 let current = try ProcessInstance.current()
@@ -207,13 +207,14 @@ extension LogEntry {
                     let batch: [Self] = entries.lazy
                         .prefix { entry in end.map { end in entry.date < end } ?? true }
                         .compactMap { entry in (entry as? OSLogEntryLog).map(Self.init(_:)) }
-                    found += batch
+                    found +=
+                        batch
                         .suffix(limit - found.count)
                         .reversed()
                 }
                 return found
             } catch {
-                throw DiagnosticError(subject: source.subject, error)
+                throw DomainError<DiagnosticReason>(subject: source.subject, error)
             }
         }
     }
@@ -224,9 +225,9 @@ extension LogEntry {
         of source: Source,
         levels: [Level]? = nil,
         containing text: String? = nil,
-        codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignatureInfo?)? = nil,
-        _ read: (any AsyncSequence<Self, DiagnosticError>) async throws(DiagnosticError) -> Void,
-    ) async throws(DiagnosticError) {
+        codeSignature: (@Sendable (FilePath) throws(DomainError<DiagnosticReason>) -> CodeSignatureInfo?)? = nil,
+        _ read: (any AsyncSequence<Self, DomainError<DiagnosticReason>>) async throws(DomainError<DiagnosticReason>) -> Void,
+    ) async throws(DomainError<DiagnosticReason>) {
         let level: [String] = Level.allCases.first { level in levels?.contains(level) ?? true }.map { level in ["--level", level.codes.streamed] } ?? []
         let format: String = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature).predicateFormat
         let arguments: [String] = ["stream", "--style", "ndjson", "--predicate", format] + level
@@ -239,16 +240,19 @@ extension LogEntry {
                     execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst()
                         .filter { line in !line.isEmpty }
                         .map { line throws -> Self in try decoder.decode(Self.self, from: Data(line.utf8)) }
-                        .mapError { error in DiagnosticError(subject: source.subject, error) }
+                        .mapError { error in DomainError<DiagnosticReason>(subject: source.subject, error) }
                 )
             }
             switch (ran.terminationStatus, ran.standardError) {
                 case (.exited(0), _), (.signaled(SIGTERM), _): break
                 case (let status, let standardError):
-                    throw DiagnosticError(subject: source.subject, reason: .process(ProcessError(subject: source.subject, reason: .exit(status, standardError: standardError))))
+                    throw DomainError<DiagnosticReason>(
+                        subject: source.subject,
+                        reason: .process(DomainError<ProcessReason>(subject: source.subject, reason: .exit(status, standardError: standardError))),
+                    )
             }
         } catch {
-            throw DiagnosticError(subject: source.subject, error)
+            throw DomainError<DiagnosticReason>(subject: source.subject, error)
         }
     }
 }

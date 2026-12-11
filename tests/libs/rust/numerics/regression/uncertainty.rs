@@ -1,6 +1,6 @@
-use core::assert_matches;
 use core::num::NonZero;
 use core::range::RangeInclusive;
+use core::{assert_matches, iter};
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use nalgebra::{DMatrix, DVector, DVectorView};
@@ -108,7 +108,7 @@ fn indefinite_observed_information_does_not_report_negative_variance() -> Result
 
 #[property_test]
 fn weighted_covariance_is_psd_and_prediction_interval_contains_confidence(#[strategy = proptest::collection::vec((-20_i32..21, 1_u32..6), 5..10)] readings: Vec<(i32, u32)>) {
-    let x = (0..readings.len()).map(nalgebra::convert::<usize, f64>).collect::<Vec<_>>();
+    let x = Vec::from_fn(readings.len(), nalgebra::convert::<usize, f64>);
     let y = readings.iter().map(|(value, _)| f64::from(*value)).collect::<Vec<_>>();
     let weights = readings.iter().map(|(_, weight)| f64::from(*weight)).collect::<Vec<_>>();
     let (polynomial, estimate) = fit(&observations(&x, &y, Some(&weights))?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { .. }, (None, None)).map_err(Failure::from)?;
@@ -122,7 +122,7 @@ fn weighted_covariance_is_psd_and_prediction_interval_contains_confidence(#[stra
     let predicted = band(&prediction, level, Band::Prediction)?;
     prop_assert_eq!((confidence.len(), predicted.len()), (3, 3));
     prop_assert!(
-        confidence.iter().zip(&predicted).all(|(confidence_span, prediction_span)| prediction_span.start <= confidence_span.start && confidence_span.last <= prediction_span.last),
+        iter::zip(&confidence, &predicted).all(|(confidence_span, prediction_span)| prediction_span.start <= confidence_span.start && confidence_span.last <= prediction_span.last),
         "confidence {confidence:?} must be contained in prediction {predicted:?}"
     );
 }

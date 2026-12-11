@@ -1,3 +1,5 @@
+use core::iter;
+
 use approx::assert_abs_diff_eq;
 use nalgebra::{DVector, Point3, Vector3};
 use proptest::test_runner::TestCaseError;
@@ -44,7 +46,7 @@ fn discrete_parabolic_funicular_matches_exact_quadratic(#[case] density: f64, #[
     let network = Network::new(nodes, edges)?;
     let form = densities::equilibrium(&network, DVector::from_element(interior + 1, density).as_view())?;
     assert_eq!(form.positions.len(), 7);
-    for (forward, position) in [1.0, 2.0, 3.0, 4.0, 5.0].into_iter().zip(form.positions.iter().skip(1)) {
+    for (forward, position) in iter::zip([1.0, 2.0, 3.0, 4.0, 5.0], form.positions.iter().skip(1)) {
         let backward = 6.0 - forward;
         let expected_z = -(load / (2.0 * density)) * forward * backward;
         assert_abs_diff_eq!(position.x, forward, epsilon = 1.0e-12);
@@ -57,7 +59,7 @@ fn discrete_parabolic_funicular_matches_exact_quadratic(#[case] density: f64, #[
 fn harmonic_saddle_with_asymmetric_densities_has_exact_center() -> Result<(), Failure> {
     let corners = [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 1.0), Point3::new(2.0, 2.0, 0.0), Point3::new(0.0, 2.0, 1.0)];
     let weights = [1.0, 2.0, 3.0, 4.0];
-    let nodes = corners.into_iter().map(Node::Support).chain(core::iter::once(Node::Free { position: Point3::origin(), load: Vector3::zeros() })).collect();
+    let nodes = corners.into_iter().map(Node::Support).chain(iter::once(Node::Free { position: Point3::origin(), load: Vector3::zeros() })).collect();
     let network = Network::new(nodes, vec![[0, 4], [1, 4], [2, 4], [3, 4]])?;
     let form = densities::equilibrium(&network, DVector::from_column_slice(&weights).as_view())?;
     let expected = Vector3::new(1.0, 1.4, 0.6);
@@ -96,10 +98,7 @@ fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strateg
     }
 
     let (total_force, total_moment) = net.nodes.iter().enumerate().try_fold((Vector3::zeros(), Vector3::zeros()), |(force_acc, moment_acc), (index, node)| {
-        let internal = net
-            .edges
-            .iter()
-            .zip(values.iter())
+        let internal = iter::zip(&net.edges, values.iter())
             .filter_map(|(&[start, end], &density)| match index {
                 slot if slot == start => Some((form.positions[start] - form.positions[end]) * density),
                 slot if slot == end => Some((form.positions[end] - form.positions[start]) * density),
@@ -138,7 +137,7 @@ fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strateg
     let scaled = densities::equilibrium(&unloaded, scaled_values.as_view()).map_err(Failure::from)?;
     prop_assert_eq!(base.positions.len(), net.nodes.len());
     prop_assert_eq!(scaled.positions.len(), net.nodes.len());
-    for (first, second) in base.positions.iter().zip(&scaled.positions) {
+    for (first, second) in iter::zip(&base.positions, &scaled.positions) {
         prop_assert!((first - second).norm() < 1.0e-9, "unloaded form invariant under uniform density scaling");
     }
     Ok(())

@@ -15,7 +15,7 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
-use crate::{Failure, default_style, test_typesetter};
+use crate::{Failure, Missing, default_style, glyph_run, test_typesetter};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ use crate::{Failure, default_style, test_typesetter};
 fn typesetter_reports_corrupt_fonts_and_unknown_generic_or_fallback_families() -> Result<(), Failure> {
     let bad_blob = Blob::new(Arc::new(b"not a valid font".to_vec()));
     let Err(errors) = Typesetter::new([bad_blob], [(GenericFamily::Serif, Arc::from("MissingFont"))], [(parlance::Script::from_bytes(*b"Latn"), Arc::from("MissingFallback"))]) else {
-        return Err(Failure::Missing("corrupt font and unknown family errors"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_eq!(errors.len().get(), 3);
     assert_matches!(errors[0], DraftingError::Font { position: 0 });
@@ -38,26 +38,26 @@ fn typeset_and_shape_produce_glyphs_and_non_empty_outlines() -> Result<(), Failu
     let style = default_style()?;
     let text = Text { content: Arc::from("H"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: StrictlyPositiveFinite::new(5.0)?, placement: Placement::default(), .. };
     let block = typesetter.typeset(&text)?;
-    let [run] = block.runs.as_slice() else {
-        return Err(Failure::Missing("one shaped H glyph run"));
+    let [run] = &block.runs else {
+        return Err(Failure::Missing(Missing::GlyphRun));
     };
     assert_eq!(run.text.as_ref(), "H");
     assert_eq!(run.glyphs.len(), 1);
 
     let element = Element::Text { text, color: style.pen.color, .. };
     let as_glyphs = typesetter.shape(vec![element.clone()], Output::Glyphs)?;
-    assert_matches!(as_glyphs.as_slice(), [Element::Glyphs { run: shaped, .. }] if shaped.text.as_ref() == "H" && shaped.glyphs.len() == 1);
+    assert_matches!(&as_glyphs, [Element::Glyphs { run: shaped, .. }] if shaped.text.as_ref() == "H" && shaped.glyphs.len() == 1);
 
     let as_outlines = typesetter.shape(vec![element], Output::Outlines(style.tolerance))?;
-    let [Element::Fill { region, .. }] = as_outlines.as_slice() else {
-        return Err(Failure::Missing("outlined H glyph"));
+    let [Element::Fill { region, .. }] = &as_outlines else {
+        return Err(Failure::Missing(Missing::GlyphOutline));
     };
     assert_eq!(run.family.as_ref(), "Libertinus Serif");
     let face = ttf_parser::Face::parse(run.font.data.data(), run.font.index)?;
-    let glyph = face.glyph_index('H').ok_or(Failure::Missing("H in the font cmap"))?;
+    let glyph = face.glyph_index('H').ok_or(Failure::Missing(Missing::FontMetric))?;
     assert_eq!(run.glyphs[0].id, u32::from(glyph.0));
-    let glyph_box = face.glyph_bounding_box(glyph).ok_or(Failure::Missing("H font bounding box"))?;
-    let cap_height = face.capital_height().ok_or(Failure::Missing("OS/2 cap height metric"))?;
+    let glyph_box = face.glyph_bounding_box(glyph).ok_or(Failure::Missing(Missing::FontMetric))?;
+    let cap_height = face.capital_height().ok_or(Failure::Missing(Missing::FontMetric))?;
     let ink_height = f64::from(glyph_box.y_max - glyph_box.y_min);
     assert_abs_diff_eq!(region.bounding_box().height(), 5.0 * ink_height / f64::from(cap_height), epsilon = 1.0e-3);
     assert!(region.area().abs() > 1.0, "H ink area at 5 mm ISO cap height");
@@ -65,13 +65,13 @@ fn typeset_and_shape_produce_glyphs_and_non_empty_outlines() -> Result<(), Failu
     let unknown_text =
         Text { content: Arc::from("X"), family: FontFamily::Single(FontFamilyName::Named("NoSuchFamily".into())), size: StrictlyPositiveFinite::new(5.0)?, placement: Placement::default(), .. };
     let Err(unknown_errs) = typesetter.typeset(&unknown_text) else {
-        return Err(Failure::Missing("unknown family error"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_matches!(unknown_errs.first(), DraftingError::Unknown { lookup: Lookup::Family, .. });
 
     let no_cap_text = Text { content: Arc::from("X"), family: FontFamily::Single(GenericFamily::Monospace.into()), size: StrictlyPositiveFinite::new(5.0)?, placement: Placement::default(), .. };
     let Err(cap_errs) = typesetter.typeset(&no_cap_text) else {
-        return Err(Failure::Missing("CapHeight error"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_matches!(cap_errs.first(), DraftingError::Face { defect: rasm_drafting::Defect::CapHeight, .. });
     Ok(())
@@ -91,14 +91,7 @@ fn note_orientation_keeps_iso_right_reading_across_all_octants(#[case] angle_rad
     let style = default_style()?;
     let note = Note { at: Point::new(10.0, 20.0), angle: Angle::new::<radian>(angle_rad), label: Label { content: Arc::from("A1"), .. }, .. };
     let drawing = draw(&mut typesetter, &style, Placement::default(), [Annotation::Note(note)])?;
-    let run = drawing.graphics[0]
-        .elements
-        .iter()
-        .find_map(|el| match el {
-            Element::Glyphs { run, .. } => Some(run),
-            _ => None,
-        })
-        .ok_or(Failure::Missing("glyph run"))?;
+    let run = drawing.graphics[0].elements.iter().find_map(glyph_run).ok_or(Failure::Missing(Missing::GlyphRun))?;
     let [axis_x, axis_y, ..] = run.placement.as_coeffs();
     let direction = Vec2::new(axis_x, axis_y).normalize();
     let expected = Vec2::from_angle(wanted_rad);
@@ -113,7 +106,7 @@ fn label_with_zero_fit_width_refuses_with_geometry_extent_not_singular_placement
     let style = default_style()?;
     let note = Note { at: Point::ORIGIN, label: Label { content: Arc::from("FIT"), fit: Some(Width::try_new(0.0)?), .. }, .. };
     let Err(errors) = draw(&mut typesetter, &style, Placement::default(), [Annotation::Note(note)]) else {
-        return Err(Failure::Missing("Extent error for fit=0"));
+        return Err(Failure::Missing(Missing::Refusal));
     };
     assert_matches!(errors.first(), DraftingError::Within { source, .. } if matches!(source.as_ref(), DraftingError::Geometry(Geometry::Extent)));
     Ok(())

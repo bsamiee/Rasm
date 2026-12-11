@@ -27,11 +27,9 @@ public struct SoundSamples: Hashable, Sendable {
 
 @MainActor
 public final class HapticGate<ClockType: Clock<Duration>> {
-    public typealias Performer = @MainActor (NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime) -> Void
-
     public nonisolated static var defaultMinimumInterval: Duration { .milliseconds(20) }
 
-    public nonisolated static var defaultPerformer: Performer {
+    public nonisolated static var defaultPerformer: @MainActor (NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime) -> Void {
         { pattern, timing in
             NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: timing)
         }
@@ -39,13 +37,13 @@ public final class HapticGate<ClockType: Clock<Duration>> {
 
     private let clock: ClockType
     private let minimumInterval: Duration
-    private let performer: Performer
+    private let performer: @MainActor (NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime) -> Void
     private var lastPerformedAt: ClockType.Instant?
 
     public init(
         clock: ClockType,
         minimumInterval: Duration = HapticGate.defaultMinimumInterval,
-        performer: @escaping Performer = HapticGate.defaultPerformer,
+        performer: @escaping @MainActor (NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime) -> Void = HapticGate.defaultPerformer,
     ) {
         self.minimumInterval = max(.zero, minimumInterval)
         self.clock = clock
@@ -75,7 +73,7 @@ extension HapticGate where ClockType == ContinuousClock {
 
     public convenience init(
         minimumInterval: Duration = HapticGate.defaultMinimumInterval,
-        performer: @escaping Performer = HapticGate.defaultPerformer,
+        performer: @escaping @MainActor (NSHapticFeedbackManager.FeedbackPattern, NSHapticFeedbackManager.PerformanceTime) -> Void = HapticGate.defaultPerformer,
     ) {
         self.init(clock: ContinuousClock(), minimumInterval: minimumInterval, performer: performer)
     }

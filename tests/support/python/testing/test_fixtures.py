@@ -133,7 +133,7 @@ def test_hosted_captures_method_path_headers_and_body(hosted: Hosted) -> None:
     raw = _exchange(url, b"POST /jobs/submit HTTP/1.0\r\nHost: 127.0.0.1\r\nX-Trace: req-99\r\nContent-Length: 7\r\n\r\nframe-7")
     head, _, payload = raw.partition(b"\r\n\r\n")
 
-    assert head.startswith(b"HTTP/1.1 201 ") or head.startswith(b"HTTP/1.0 201 ")
+    assert head.startswith((b"HTTP/1.1 201 ", b"HTTP/1.0 201 "))
     assert b"x-echo: req-99" in head.lower()
     assert payload == b"FRAME-7"
     assert len(received) == 1
@@ -161,7 +161,7 @@ def test_hosted_answer_gate_blocks_response_until_event_releases(hosted: Hosted,
     portal.call(release.set)
     raw = future.result(timeout=5)
     head, _, payload = raw.partition(b"\r\n\r\n")
-    assert head.startswith(b"HTTP/1.1 202 ") or head.startswith(b"HTTP/1.0 202 ")
+    assert head.startswith((b"HTTP/1.1 202 ", b"HTTP/1.0 202 "))
     assert payload == b"released"
 
 

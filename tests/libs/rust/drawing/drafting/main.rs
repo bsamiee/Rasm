@@ -1,4 +1,4 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use std::sync::Arc;
 
@@ -8,13 +8,45 @@ use nonempty_collections::NEVec;
 use parlance::{FontFamily, GenericFamily};
 use rasm_drafting::notation::{Decimal, Increment, Subdivision};
 use rasm_drafting::{Arrowhead, DraftingError, Head, IncludedAngle, IncludedAngleError, Lettering, Style, Terminator, Typesetter, leaders};
-use rasm_drawing::{Color, LineworkError, Pen, PositiveLength, PositiveLengthError, ResolutionError, Width, WidthError};
+use rasm_drawing::{Color, Element, GlyphRun, LineworkError, Path, Pen, PositiveLength, PositiveLengthError, Region, ResolutionError, Width, WidthError};
 use rust_decimal::Decimal as Dec;
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::millimeter;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    CrossSheetLink,
+    DimensionExtension,
+    DimensionSpan,
+    DotTerminator,
+    FontMetric,
+    FrameStrokes,
+    GlyphCluster,
+    GlyphOutline,
+    GlyphRun,
+    LeaderLanding,
+    LeaderStroke,
+    LegendGraphics,
+    LineBreak,
+    MarkGraphics,
+    MarkStroke,
+    ModelLayer,
+    NonZero,
+    NotesLayer,
+    PlacedRaster,
+    Refusal,
+    ScaleBarFill,
+    Sheet,
+    SplineApproach,
+    SymbolFill,
+    ToleranceLines,
+    Viewports,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -46,8 +78,8 @@ enum Failure {
     Increment(#[from] rasm_drafting::notation::IncrementError),
     #[error(transparent)]
     Denominator(#[from] rasm_drafting::notation::DenominatorError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<DraftingError>> for Failure {
@@ -59,6 +91,27 @@ impl From<NEVec<LineworkError>> for Failure {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn stroke_path(element: &Element) -> Option<&Path> {
+    match element {
+        Element::Stroke { path, .. } => Some(path),
+        Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+    }
+}
+
+fn fill_region(element: &Element) -> Option<&Region> {
+    match element {
+        Element::Fill { region, .. } => Some(region),
+        Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+    }
+}
+
+fn glyph_run(element: &Element) -> Option<&GlyphRun> {
+    match element {
+        Element::Glyphs { run, .. } => Some(run),
+        Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+    }
+}
 
 fn test_typesetter() -> Result<Typesetter, Failure> {
     let blobs = typst_kit::fonts::embedded().map(|(font, _)| Blob::new(Arc::new(font.data().as_slice().to_vec())));

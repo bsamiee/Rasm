@@ -1,3 +1,4 @@
+package import Errors
 package import Foundation
 package import System
 
@@ -45,19 +46,19 @@ package struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
 
     // --- [OPERATIONS]
 
-    package func load() throws(FileError) -> [Entry] {
+    package func load() throws(DomainError<FileReason>) -> [Entry] {
         let target = url
-        guard let data = try FileError.ifPresent(target, { try Data(contentsOf: target) }) else { return [] }
+        guard let data = try DomainError<FileReason>.ifPresent(target, { try Data(contentsOf: target) }) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = dateCoding.decoding
         do {
             return try decoder.decode([Entry].self, from: data)
         } catch {
-            throw FileError(file: target, error)
+            throw DomainError<FileReason>(file: target, error)
         }
     }
 
-    package func save(_ entries: [Entry]) throws(FileError) {
+    package func save(_ entries: [Entry]) throws(DomainError<FileReason>) {
         let target = url
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -65,13 +66,13 @@ package struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
         do {
             try target.writeAtomically(try encoder.encode(entries), permissions: permissions)
         } catch {
-            throw FileError(file: target, error)
+            throw DomainError<FileReason>(file: target, error)
         }
     }
 
-    package func remove() throws(FileError) {
+    package func remove() throws(DomainError<FileReason>) {
         let target = url
-        _ = try FileError.ifPresent(target) {
+        _ = try DomainError<FileReason>.ifPresent(target) {
             try FileManager.default.removeItem(at: target)
         }
     }

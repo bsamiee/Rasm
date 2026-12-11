@@ -1,7 +1,9 @@
 #![feature(default_field_values)]
 
+use core::iter;
 use core::num::NonZero;
 use core::ops::ControlFlow;
+use std::io;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -9,7 +11,7 @@ use clap::builder::Styles;
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 use futures::stream;
 use rasm_telemetry::process::{self, Filter};
-use rasm_tui::{Action, Binding, Effects, Input, Mode, Program, ScreenError};
+use rasm_tui::{Action, Binding, Effects, Input, Mode, Operation, Program, ScreenError};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
@@ -64,21 +66,24 @@ impl Program for Fixture {
         match input {
             Input::End => {
                 for index in 0..self.history_count {
-                    tracing::info!("history-{index:03}");
+                    tracing::info!(history = index, "history");
                 }
                 tracing::info!("held-session-record");
                 self.marker = "ready";
             }
-            Input::Action(Command::Mark) => {
-                assert_eq!(effects.unbounded_send(Box::pin(stream::once(async { Ok(Item::Marked) }))).map_err(|_| ()), Ok(()), "fixture effect receiver must remain open");
-            }
+            Input::Action(Command::Mark) =>
+                if let Err(error) = effects.unbounded_send(Box::pin(stream::once(async { Ok(Item::Marked) }))) {
+                    return ControlFlow::Break(Err(ScreenError::Terminal {
+                        operation: Operation::Read,
+                        source: io::Error::other(if error.is_full() { "fixture effect channel full" } else { "fixture effect receiver closed" }),
+                    }));
+                },
             Input::Item(Item::Marked) => {
                 tracing::debug!("debug-session-record");
                 self.marker = "marked";
             }
-            Input::Action(Command::Fail) => {
-                assert_eq!(self.marker, "unreachable", "fixture deliberate panic");
-            }
+            #[expect(clippy::panic, reason = "Command::Fail deliberately panics to verify terminal restoration and telemetry flush on panic")]
+            Input::Action(Command::Fail) => panic!("fixture deliberate panic"),
             Input::Action(Command::Stop) => return ControlFlow::Break(Ok(())),
             Input::Action(Command::OverrideQuit) => self.marker = "overrode-quit",
             Input::Action(Command::OverrideHelp) => self.marker = "overrode-help",
@@ -106,7 +111,7 @@ impl Program for Fixture {
 fn main() -> ExitCode {
     #[cfg(unix)]
     if let Err(source) = nix::unistd::setsid() {
-        return sysexits::ExitCode::from(std::io::Error::from(source)).into();
+        return sysexits::ExitCode::from(io::Error::from(source)).into();
     }
     rasm_tui::run(
         process::Program { scopes: vec![(module_path!(), None)], .. },
@@ -126,7 +131,7 @@ fn main() -> ExitCode {
                 .into_iter()
                 .flatten();
 
-            Ok((Fixture { filter: invocation.filter, keys: keys.into_iter().chain(overrides).collect(), marker: "starting", history_count: invocation.args.history_count }, stream::empty()))
+            Ok((Fixture { filter: invocation.filter, keys: iter::chain(keys, overrides).collect(), marker: "starting", history_count: invocation.args.history_count }, stream::empty()))
         },
     )
 }

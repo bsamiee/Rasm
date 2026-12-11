@@ -137,7 +137,7 @@ public sealed class WidgetMathAndGraphsTests {
             ("root", Seq("ok", "missing")),
             ("ok", Seq("leaf")),
             ("leaf", Seq<string>()));
-        (ArrayBidirectionalGraph<string, SEquatableEdge<string>> reached, HashMap<string, Fin<Seq<SEquatableEdge<string>>>> readings) = await Graphs.Reached<string, Seq<SEquatableEdge<string>>, SEquatableEdge<string>>(
+        (ArrayBidirectionalGraph<string, SEquatableEdge<string>> reached, HashMap<string, Fin<Seq<SEquatableEdge<string>>>> readings) = await Graphs.Reached(
             "root",
             vertex => adj.Find(vertex).Match(
                 Some: neighbors => IO.pure(neighbors.Map(target => new SEquatableEdge<string>(vertex, target)).Strict()),

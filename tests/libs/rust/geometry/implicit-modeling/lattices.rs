@@ -1,4 +1,5 @@
 use core::f64::consts::FRAC_1_SQRT_2;
+use core::iter;
 use core::num::NonZero;
 
 use approx::assert_abs_diff_eq;
@@ -8,7 +9,7 @@ use nalgebra::{Matrix3, Point3, Vector3};
 use rasm_implicit_modeling::{Evaluation, Field, Form, Lattice, Shape, Truss, UnitCell, lattice, sample, solid, truss};
 use rstest::rstest;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,11 +35,11 @@ fn unit_cell_refuses_invalid_affine_bases(#[case] edges: Matrix3<f64>) {
 #[case::frd(Lattice::Frd, [6.0, 1.0, 0.0])]
 fn tpms_lattice_nodal_values_and_sheared_periodicity(#[case] kind: Lattice, #[case] expected: [f64; 3]) -> Result<(), Failure> {
     let edges = Matrix3::new(2.0, 0.5, 0.0, 0.0, 1.5, 0.25, 0.3, 0.0, 1.8);
-    let cell = UnitCell::new(edges).ok_or(Failure::Missing("unit cell"))?;
+    let cell = UnitCell::new(edges).ok_or(Failure::Missing(Missing::UnitCell))?;
     let shape = Shape::from(Field { origin: Point3::origin(), tree: lattice(kind, cell) });
     let points = [Vector3::zeros(), Vector3::new(0.125, 0.25, 0.5), Vector3::new(0.125, 0.125, 0.25)].map(|phase| Point3::from(edges * phase));
     let shift = edges * Vector3::new(1.0, -2.0, 1.0);
-    let values = sample::<f64>(&shape, &eval_single(), points.into_iter().chain(points.map(|point| point + shift)))?;
+    let values = sample::<f64>(&shape, &eval_single(), iter::chain(points, points.map(|point| point + shift)))?;
     assert_abs_diff_eq!(&values[..3], expected.as_slice(), epsilon = 1.0e-4);
     assert_abs_diff_eq!(&values[3..], expected.as_slice(), epsilon = 1.0e-4);
     Ok(())
@@ -52,7 +53,7 @@ fn tpms_lattice_nodal_values_and_sheared_periodicity(#[case] kind: Lattice, #[ca
 #[case::sheet_50(Form::Sheet, 0.5)]
 #[case::sheet_90(Form::Sheet, 0.9)]
 fn solid_volume_fraction_matches_requested_density(#[case] form: Form, #[case] density: f32) -> Result<(), Failure> {
-    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing("unit cell"))?;
+    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing(Missing::UnitCell))?;
     let evaluation = eval_single();
     let tree = solid(&evaluation, Lattice::Gyroid, cell, form, density, const { NonZero::new(32).unwrap() })?;
     let shape = Shape::from(Field { origin: Point3::origin(), tree });
@@ -67,7 +68,7 @@ fn solid_volume_fraction_matches_requested_density(#[case] form: Form, #[case] d
 #[case::network(Form::Network, [false, true, false])]
 #[case::sheet(Form::Sheet, [false, false, true])]
 fn solid_forms_select_different_nodal_regions(#[case] form: Form, #[case] expected_inside: [bool; 3]) -> Result<(), Failure> {
-    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing("unit cell"))?;
+    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing(Missing::UnitCell))?;
     let evaluation = eval_single();
     let tree = solid(&evaluation, Lattice::Gyroid, cell, form, 0.3_f32, const { NonZero::new(32).unwrap() })?;
     let shape = Shape::from(Field { origin: Point3::origin(), tree });
@@ -80,7 +81,7 @@ fn solid_forms_select_different_nodal_regions(#[case] form: Form, #[case] expect
 #[case::network(Form::Network)]
 #[case::sheet(Form::Sheet)]
 fn density_field_grades_neighboring_cells_independently(#[case] form: Form) -> Result<(), Failure> {
-    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing("unit cell"))?;
+    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing(Missing::UnitCell))?;
     let evaluation = eval_single();
     let density = Tree::x().floor() * 0.4 + 0.3;
     let tree = solid(&evaluation, Lattice::Gyroid, cell, form, density, const { NonZero::new(32).unwrap() })?;
@@ -102,7 +103,7 @@ fn density_field_grades_neighboring_cells_independently(#[case] form: Form) -> R
 #[case::kelvin(Truss::Kelvin, Point3::new(0.5, 0.25, 0.0), Point3::new(0.5, 0.5, 0.5), false)]
 fn periodic_trusses_contain_nodes_and_repeat(#[case] kind: Truss, #[case] node: Point3<f64>, #[case] probe: Point3<f64>, #[case] occupied: bool) -> Result<(), Failure> {
     let edges = Matrix3::new(1.0, 0.15, 0.0, 0.0, 1.0, 0.1, 0.0, 0.0, 1.0);
-    let cell = UnitCell::new(edges).ok_or(Failure::Missing("unit cell"))?;
+    let cell = UnitCell::new(edges).ok_or(Failure::Missing(Missing::UnitCell))?;
     let shape = Shape::from(Field { origin: Point3::origin(), tree: truss(kind, cell, 0.08_f32, 0.02) });
     let probe = Point3::from(edges * probe.coords);
     let values = sample::<f64>(&shape, &eval_single(), [Point3::from(edges * node.coords), probe, probe + edges * Vector3::new(1.0, -1.0, 2.0)])?;
@@ -118,7 +119,7 @@ fn periodic_trusses_contain_nodes_and_repeat(#[case] kind: Truss, #[case] node: 
 #[case::perpendicular_offset(Point3::new(0.30, 0.20, 0.25), 0.005_f64.sqrt() - 0.1)]
 #[case::cell_edge_midpoint(Point3::new(0.5, 0.0, 0.0), (1.0_f64 / 6.0).sqrt() - 0.1)]
 fn zero_fillet_bcc_is_exact_distance_to_unblended_struts(#[case] point: Point3<f64>, #[case] expected: f64) -> Result<(), Failure> {
-    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing("unit cell"))?;
+    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing(Missing::UnitCell))?;
     let shape = Shape::from(Field { origin: Point3::origin(), tree: truss(Truss::BodyCenteredCubic, cell, 0.1_f32, 0.0) });
     let values = sample::<f64>(&shape, &eval_single(), [point])?;
     assert_abs_diff_eq!(values[0], expected, epsilon = 1.0e-5);
@@ -127,7 +128,7 @@ fn zero_fillet_bcc_is_exact_distance_to_unblended_struts(#[case] point: Point3<f
 
 #[test]
 fn positive_fillet_widens_bcc_joint_without_changing_isolated_strut() -> Result<(), Failure> {
-    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing("unit cell"))?;
+    let cell = UnitCell::new(Matrix3::identity()).ok_or(Failure::Missing(Missing::UnitCell))?;
     let shape = Shape::from(Field { origin: Point3::origin(), tree: truss(Truss::BodyCenteredCubic, cell, 0.1_f32, 0.04) });
     let values = sample::<f64>(&shape, &eval_single(), [Point3::new(0.5, 0.5, 0.5), Point3::new(0.25, 0.25, 0.25)])?;
     assert!(values[0] < -0.11, "joint blending must lower the field below the unblended radius: {}", values[0]);

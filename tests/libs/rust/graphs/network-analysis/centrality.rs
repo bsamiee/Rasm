@@ -20,7 +20,7 @@ fn convergence() -> Convergence { Convergence { max_iter: NonZero::new(1000), to
 
 #[track_caller]
 fn assert_scores(actual: &BTreeMap<NodeIndex, Centrality>, expected: &[[f64; 4]]) {
-    assert_eq!(actual.keys().copied().collect::<Vec<_>>(), (0..expected.len()).map(NodeIndex::new).collect::<Vec<_>>());
+    assert_eq!(actual.keys().copied().collect::<Vec<_>>(), Vec::from_fn(expected.len(), NodeIndex::new));
     for (index, &[reach, farness, gravity, betweenness]) in expected.iter().enumerate() {
         let got = actual[&NodeIndex::new(index)];
         assert_abs_diff_eq!(got.reach, reach, epsilon = 1.0e-12);

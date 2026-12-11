@@ -81,7 +81,8 @@ rasm-regression         = { workspace = true }
 rasm-signal-processing  = { workspace = true }
 rasm-stats              = { workspace = true }
 rayon                   = { workspace = true }
-tango-bench             = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+tango-bench             = { workspace = true }
+thiserror               = { workspace = true }
 typed_floats            = { workspace = true }
 uom                     = { workspace = true }
 

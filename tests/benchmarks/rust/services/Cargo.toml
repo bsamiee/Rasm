@@ -27,20 +27,23 @@ harness = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-axum           = { workspace = true }
-bytes          = { workspace = true }
-clap           = { workspace = true }
-criterion      = { workspace = true }
-futures        = { workspace = true }
-http           = { workspace = true }
-http-body-util = { workspace = true }
-hyper          = { workspace = true }
-hyper-util     = { workspace = true }
-rasm-bench     = { workspace = true }
-rasm-http      = { workspace = true }
-thiserror      = { workspace = true }
-tokio          = { workspace = true }
-tokio-util     = { workspace = true }
+axum                 = { workspace = true }
+bytes                = { workspace = true }
+clap                 = { workspace = true }
+criterion            = { workspace = true }
+futures              = { workspace = true }
+http                 = { workspace = true }
+http-body-util       = { workspace = true }
+hyper                = { workspace = true }
+hyper-util           = { workspace = true }
+nonempty-collections = { workspace = true }
+rasm-bench           = { workspace = true }
+rasm-http            = { workspace = true }
+thiserror            = { workspace = true }
+tokio                = { workspace = true }
+tokio-util           = { workspace = true }
+validated            = { workspace = true }
+xxhash-rust          = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

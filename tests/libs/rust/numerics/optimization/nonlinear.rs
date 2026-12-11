@@ -3,6 +3,7 @@ use core::cell::Cell;
 use core::range::RangeInclusive;
 
 use approx::assert_abs_diff_eq;
+use bounded_integer::BoundedU32;
 use itertools::Either;
 use nalgebra::{DVector, dvector};
 use nlopt::Algorithm;
@@ -17,11 +18,7 @@ use crate::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn settings(algorithm: Algorithm) -> Result<Settings<'static>, Failure> {
-    Ok(Settings {
-        optimizer: Optimizer { algorithm, maxeval: 5_000.try_into().map_err(|_| Failure::Missing("valid evaluation budget"))?, xtol_rel: Some(StrictlyPositiveFinite::try_from(1.0e-9)?), .. },
-        seed: 17,
-        ..
-    })
+    Ok(Settings { optimizer: Optimizer { algorithm, maxeval: BoundedU32::const_new::<5_000>(), xtol_rel: Some(StrictlyPositiveFinite::try_from(1.0e-9)?), .. }, seed: 17, .. })
 }
 
 fn plane() -> Result<Space<usize>, Failure> {
@@ -133,6 +130,10 @@ fn bounded_global_search_escapes_inferior_local_well() -> Result<(), Failure> {
 
 #[test]
 fn objective_error_is_returned_without_reinvoking_user_callback() -> Result<(), Failure> {
+    #[derive(Debug, PartialEq, Eq, thiserror::Error)]
+    #[error("objective domain failure")]
+    struct DomainFailure;
+
     let calls = Cell::new(0_u32);
     let outcome = optimize(
         &plane()?,
@@ -140,11 +141,11 @@ fn objective_error_is_returned_without_reinvoking_user_callback() -> Result<(), 
         Target::Minimize,
         |_, _| {
             calls.set(calls.get() + 1);
-            Err("objective domain failure")
+            Err(DomainFailure)
         },
         &settings(Algorithm::Cobyla)?,
     );
-    assert_matches!(outcome, Err(Either::Left("objective domain failure")));
+    assert_matches!(outcome, Err(Either::Left(DomainFailure)));
     assert_eq!(calls.get(), 1);
     Ok(())
 }

@@ -167,7 +167,7 @@ struct ScriptingDictionaryTests {
 
     @Test
     func resolvesTextAgainstEveryEnumerationTypingTheParameter() throws {
-        let types: Set<String> = ["script language", "save options"]
+        let types: Set<ScriptingDictionary.TypeName> = ["script language", "save options"]
         expectNoDifference(try AppleEventValue.text("yes").descriptor(as: types, in: dictionary).enumCodeValue, FourCharCode(kAEYes))
         expectNoDifference(try AppleEventValue.text("uxpscript").descriptor(as: types, in: dictionary).enumCodeValue, try #require(FourCharCode(codeString: "USLg")))
         expectNoDifference(try AppleEventValue.text("yes").descriptor(as: ["script language"], in: dictionary).descriptorType, DescType(typeUnicodeText))

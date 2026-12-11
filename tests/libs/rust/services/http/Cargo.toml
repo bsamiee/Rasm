@@ -7,6 +7,9 @@ publish           = false
 autotests         = false
 description       = "Loopback HTTP server lifecycle and address binding tests"
 
+[package.metadata.cargo-shear]
+ignored = ["tracing"] # `#[tracing_test::traced_test]` macro expansion references `tracing` directly
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[test]]
@@ -16,22 +19,24 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-axum           = { workspace = true }
-bytes          = { workspace = true }
-futures        = { workspace = true }
-http           = { workspace = true }
-http-body-util = { workspace = true }
-hyper          = { workspace = true }
-hyper-util     = { workspace = true }
-rasm-http      = { workspace = true }
-rstest         = { workspace = true }
-sysexits       = { workspace = true }
-thiserror      = { workspace = true }
-tokio          = { workspace = true, features = ["test-util"] }
-tokio-stream   = { workspace = true }
-tokio-util     = { workspace = true }
-tracing        = { workspace = true }
-tracing-test   = { workspace = true, features = ["no-env-filter"] }
+axum                 = { workspace = true }
+bytes                = { workspace = true }
+futures              = { workspace = true }
+http                 = { workspace = true }
+http-body-util       = { workspace = true }
+hyper                = { workspace = true }
+hyper-util           = { workspace = true }
+nonempty-collections = { workspace = true }
+rasm-http            = { workspace = true }
+rstest               = { workspace = true }
+sysexits             = { workspace = true }
+thiserror            = { workspace = true }
+tokio                = { workspace = true, features = ["test-util"] }
+tokio-stream         = { workspace = true }
+tokio-util           = { workspace = true }
+tracing              = { workspace = true }
+tracing-test         = { workspace = true, features = ["no-env-filter"] }
+validated            = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -9,7 +9,7 @@ use tokio::io::AsyncReadExt as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::time::timeout;
 
-use crate::{BOUND, Failure, GRACE, peer};
+use crate::{BOUND, Failure, GRACE, Missing, peer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,11 +37,11 @@ async fn a_stop_with_remaining_time_allows_normal_exit() -> Result<(), Failure> 
     let mut command = peer(folder.path(), "wait-input");
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = grouped(command, GRACE)?;
-    let mut reader = BufReader::new(child.stdout().take().ok_or(Failure::Missing("stdout"))?);
+    let mut reader = BufReader::new(child.stdout().take().ok_or(Failure::Missing(Missing::Stdout))?);
     let mut started = String::new();
     timeout(BOUND, reader.read_line(&mut started)).await??;
     assert_eq!(started, "ready\n");
-    let mut writer = child.stdin().take().ok_or(Failure::Missing("stdin"))?;
+    let mut writer = child.stdin().take().ok_or(Failure::Missing(Missing::Stdin))?;
     let stopping = tokio::sync::Notify::new();
     let requested = async {
         stopping.notify_one();
@@ -63,7 +63,7 @@ async fn stop_allows_term_handler_to_exit_with_its_own_status() -> Result<(), Fa
     let mut command = peer(folder.path(), "term");
     command.stdout(Stdio::piped());
     let mut child = grouped(command, GRACE)?;
-    let mut reader = BufReader::new(child.stdout().take().ok_or(Failure::Missing("stdout"))?);
+    let mut reader = BufReader::new(child.stdout().take().ok_or(Failure::Missing(Missing::Stdout))?);
     let mut started = String::new();
     timeout(BOUND, reader.read_line(&mut started)).await??;
     assert_eq!(started, "ready\n");
@@ -81,7 +81,7 @@ async fn term_ignoring_child_is_killed_after_grace() -> Result<(), Failure> {
     let mut command = peer(folder.path(), "ignore-term");
     command.stdout(Stdio::piped());
     let mut child = grouped(command, GRACE)?;
-    let mut reader = BufReader::new(child.stdout().take().ok_or(Failure::Missing("stdout"))?);
+    let mut reader = BufReader::new(child.stdout().take().ok_or(Failure::Missing(Missing::Stdout))?);
     let mut started = String::new();
     timeout(BOUND, reader.read_line(&mut started)).await??;
     assert_eq!(started, "ready\n");

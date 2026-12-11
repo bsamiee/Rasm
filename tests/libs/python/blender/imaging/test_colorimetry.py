@@ -6,6 +6,7 @@ import colour
 from expression import NOTHING
 from hypothesis import given, strategies
 import numpy as np
+import numpy.typing as npt
 import PyOpenColorIO
 import pytest
 
@@ -33,8 +34,8 @@ def test_white_point_roundtrips_robertson_xyz_and_is_scale_invariant(temperature
     assert recovered.duv == pytest.approx(duv, abs=1e-4)
 
 
-@pytest.mark.parametrize("tristimulus", [np.array([0.0, 0.0, 0.0]), np.array([-1.0, -1.0, -1.0]), np.array([0.0, 0.0, 1.0]), WhitePoint(temperature=WhitePoint.hottest, duv=0.0).xyz])
-def test_white_point_returns_nothing_at_hottest_isotherm_or_degenerate_xyz(tristimulus: np.ndarray) -> None:
+@pytest.mark.parametrize("tristimulus", [np.array([0.0, 0.0, 0.0]), np.array([-1.0, -1.0, -1.0]), np.array([0.0, 0.0, 1.0]), WhitePoint(temperature=WhitePoint.hottest).xyz])
+def test_white_point_returns_nothing_at_hottest_isotherm_or_degenerate_xyz(tristimulus: npt.NDArray[np.float64]) -> None:
     """Zero, negative-UCS, out-of-Duv, and hottest-isotherm inputs return NOTHING."""
     assert WhitePoint.of(tristimulus) is NOTHING
 

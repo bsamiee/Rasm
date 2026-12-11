@@ -1,8 +1,10 @@
-import AppKit
+internal import AppKit
+package import Errors
+package import Foundation
 package import Logging
-import Processes
-import Sparkle
-import Trust
+internal import Processes
+internal import Sparkle
+internal import Trust
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -19,9 +21,12 @@ package struct SoftwareUpdate {
         }
 
         func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error _: (any Error)?) {
-            let running = Result { () throws -> Bool in try CodeSignature.runsInstalledCode(ProcessInstance.current()) }
-            if case .failure(let error) = running { logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error) }
-            guard case .success(false) = running else { return }
+            do {
+                guard try !CodeSignature.runsInstalledCode(ProcessInstance.current()) else { return }
+            } catch {
+                logger.notice("Running code could not be checked against the installed bundle, so the bundle is not reopened", error: error)
+                return
+            }
             let background = NSWorkspace.OpenConfiguration()
             background.activates = false
             NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: background) { [logger] _, error in
@@ -74,10 +79,17 @@ package struct SoftwareUpdate {
 
     private let updater: SPUUpdater
     private let delegate: Delegate
+    package let startupError: DomainError<ApplicationReason>?
 
-    package init(logger: Logger = Logger(label: String(reflecting: Self.self))) {
+    package init(logger: Logger = Logger(label: String(reflecting: Self.self)), bundle: Bundle = .main) {
         delegate = Delegate(logger: logger)
-        updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: SPUStandardUserDriver(hostBundle: .main, delegate: delegate), delegate: delegate)
-        do { try updater.start() } catch { delegate.logger.error("Software update service could not start", error: error) }
+        updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: SPUStandardUserDriver(hostBundle: bundle, delegate: delegate), delegate: delegate)
+        do {
+            try updater.start()
+            startupError = nil
+        } catch {
+            delegate.logger.error("Software update service could not start", error: error)
+            startupError = DomainError<ApplicationReason>(subject: bundle.bundlePath, error)
+        }
     }
 }

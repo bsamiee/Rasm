@@ -36,7 +36,7 @@ public sealed class ProjectionTests {
     };
 
     [Theory]
-    [TraitAttribute("Platform", "macOS")]
+    [Trait("Platform", "macOS")]
     [MemberData(nameof(ShortcutKeys))]
     public Task MappedPhysicalKeyTargetsItsDeclaredShortcut(Keys key, ConsoleKey expected) =>
         Application.Instance.InvokeAsync(() => {
@@ -61,7 +61,7 @@ public sealed class ProjectionTests {
         });
 
     [Theory]
-    [TraitAttribute("Platform", "macOS")]
+    [Trait("Platform", "macOS")]
     [InlineData(Keys.Keypad0, ConsoleKey.NumPad0, ConsoleKey.D0)]
     [InlineData(Keys.Keypad9, ConsoleKey.NumPad9, ConsoleKey.D9)]
     public Task KeypadDigitsDoNotActivateEitherNumberShortcut(Keys key, ConsoleKey keypad, ConsoleKey digit) =>
@@ -79,7 +79,7 @@ public sealed class ProjectionTests {
         });
 
     [Theory]
-    [TraitAttribute("Platform", "macOS")]
+    [Trait("Platform", "macOS")]
     [InlineData(Keys.None, false, false, false)]
     [InlineData(Keys.Application, true, false, false)]
     [InlineData(Keys.Alt, false, true, false)]

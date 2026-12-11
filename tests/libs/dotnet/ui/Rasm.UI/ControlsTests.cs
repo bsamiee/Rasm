@@ -32,7 +32,7 @@ public sealed class ControlsTests {
     }
 
     private static Seq<View> DirectChildren(View view) =>
-        view.Switch<Seq<View>>(
+        view.Switch(
             box: static _ => [],
             flex: static flex => flex.Children,
             grid: static grid => grid.Rows.Flatten(),

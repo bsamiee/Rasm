@@ -1,9 +1,9 @@
-import AppKit
-@unsafe @preconcurrency import ApplicationServices.HIServices
-import CasePathsCore
-import CoreGraphics
-import Foundation
-import KeyLayout
+internal import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import CasePathsCore
+internal import CoreGraphics
+internal import Foundation
+internal import KeyLayout
 package import WindowServer
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,6 +12,7 @@ private let whitespaceCharacters: CharacterSet = .whitespacesAndNewlines
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+@dynamicMemberLookup
 struct Control: Encodable, Equatable, Sendable {
     // --- [TYPES]
 
@@ -70,7 +71,7 @@ struct Control: Encodable, Equatable, Sendable {
             .secureTextField: .text,
         ]
 
-        init?(_ element: Element, measured: Bool, recognized: RecognizedText? = nil) {
+        init?(_ element: AccessibilityElement, measured: Bool, recognized: RecognizedText? = nil) {
             let role: NSAccessibility.Role = element.role ?? .unknown
             let value: AttributeValue? = element.values[.value]
             let label = element.label(recognized: recognized)
@@ -80,6 +81,7 @@ struct Control: Encodable, Equatable, Sendable {
                 switch (Self.roles[role], subrole) {
                     case (.item, _) where role == .menuItem && label == nil: nil
                     case (.item, _): .item
+                    case (_, _) where element.subrole == .secureTextField: .text
                     case (_, _) where measured && (role == .textField || role == .button): .measure
                     case (_, .some(let kind)), (.some(let kind), .none): kind
                     case (.none, .none) where value?.number != nil && (role == .group || role == .unknown): .number
@@ -123,7 +125,7 @@ struct Control: Encodable, Equatable, Sendable {
         let step: Double?
         let wraps: Bool?
 
-        init?(_ element: Element) {
+        init?(_ element: AccessibilityElement) {
             let minimum: Double? = element.values[.minValue]?.number
             let maximum: Double? = element.values[.maxValue]?.number
             let step: Double? = element.values[.valueIncrement]?.number
@@ -139,6 +141,37 @@ struct Control: Encodable, Equatable, Sendable {
     struct Shortcut: Encodable, Equatable, Sendable {
         let key: Key
         let modifiers: [Modifier]
+
+        private static let named: [Key.Special] = Key.Special.allCases.filter { special in
+            switch special {
+                case .f20, .globe, .fn, .capsLock, .volumeUp, .volumeDown, .mute: false
+                case .return, .enter, .tab, .space, .delete, .forwardDelete, .escape, .clear, .home, .end, .pageUp, .pageDown,
+                    .left, .right, .down, .up, .help, .contextualMenu, .eisu, .kana, .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8,
+                    .f9, .f10, .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19:
+                    true
+            }
+        }
+
+        init?(_ element: AccessibilityElement) {
+            let character: Key? = element.text(.menuItemCmdChar).flatMap { text in
+                text.count == 1 ? text.first.map { character in Key.Special(character: character).map(Key.special) ?? .character(character) } : nil
+            }
+            let virtual: Key? = element.values[.menuItemCmdVirtualKey]?.integer.map { code in
+                let keyCode = CGKeyCode(clamping: code)
+                let glyph = element.values[.menuItemCmdGlyph]?.integer.flatMap(Key.Special.init(glyph:))
+                let special =
+                    glyph.flatMap { special in Self.named.contains(special) ? special : nil }
+                    ?? Self.named.first { candidate in candidate.codes.key == keyCode }
+                return special.map(Key.special) ?? .code(keyCode)
+            }
+            guard let key = character ?? virtual else { return nil }
+            let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: element.values[.menuItemCmdModifiers]?.integer ?? 0))
+            let masks: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)]
+            self.key = key
+            let base: [Modifier] = mask.contains(.noCommand) ? [] : [.command]
+            let extra: [Modifier] = masks.compactMap { pair in mask.contains(pair.mask) ? pair.modifier : nil }
+            modifiers = base + extra
+        }
     }
 
     enum Popup: String, Encodable, Sendable {
@@ -188,8 +221,8 @@ struct Control: Encodable, Equatable, Sendable {
         let attributes: [String: AttributeValue]
         let frame: CGRect?
 
-        func referring(to refs: [Int: Int], in held: [Int: Element]) -> Self {
-            let attachment: Element? = attributes[NSAttributedString.Key.accessibilityAttachment.rawValue]?.element.flatMap { id in held[id] }
+        func referring(to refs: [Int: Int], in held: [Int: AccessibilityElement]) -> Self {
+            let attachment: AccessibilityElement? = attributes[NSAttributedString.Key.accessibilityAttachment.rawValue]?.element.flatMap { id in held[id] }
             let translated: [String: AttributeValue] = attributes.compactMapValues { attribute in
                 attribute.referring(to: refs)
             }
@@ -205,59 +238,149 @@ struct Control: Encodable, Equatable, Sendable {
         let contentSize: CGSize?
         let horizontalScrollBar: Double?
         let verticalScrollBar: Double?
+
+        init?(area: AccessibilityElement?, in held: [Int: AccessibilityElement]) {
+            guard let area, area.role == .scrollArea else { return nil }
+            let content = area.values[.contentSize]?.size
+            let room = area.frame?.size
+            let axes: [(NSAccessibility.Attribute, KeyPath<CGSize, CGFloat>)] = [(.horizontalScrollBar, \.width), (.verticalScrollBar, \.height)]
+            let entries: [(NSAccessibility.Attribute, Double)] = axes.compactMap { attribute, axis in
+                guard content.flatMap({ content in room.map { shown in content[keyPath: axis] > shown[keyPath: axis] } }) != false else { return nil }
+                return area.values[attribute]?.element.flatMap { bar in held[bar]?.values[.value]?.number }.map { position in (attribute, position) }
+            }
+            let bars = Dictionary(uniqueKeysWithValues: entries)
+            contentSize = content
+            horizontalScrollBar = bars[.horizontalScrollBar]
+            verticalScrollBar = bars[.verticalScrollBar]
+        }
     }
 
-    // --- [PROPERTIES]
+    struct Presentation: Encodable, Equatable, Sendable {
+        let label: Label?
+        let labels: [String]?
+        let section: String?
+        let help: String?
+        let frame: CGRect?
+    }
+
+    struct Interaction: Encodable, Equatable, Sendable {
+        var value: AttributeValue?
+        let enabled: Bool?
+        let focused: Bool?
+        let selected: Evidence?
+        let options: [Option]?
+        let range: Range?
+        let opens: Int?
+        let opensPopup: Bool?
+        let popup: Popup?
+        let expanded: Bool?
+        let actions: [String]?
+        let alternateUIVisible: Bool?
+        let invalid: Invalid?
+        let required: Bool?
+        let current: Current?
+
+        private enum CodingKeys: CodingKey {
+            case value, enabled, focused, selected, range, opens, opensPopup, popup, expanded, actions, alternateUIVisible, invalid, required, current
+        }
+    }
+
+    struct Menu: Encodable, Equatable, Sendable {
+        let mark: String?
+        let shortcut: Shortcut?
+        let separated: Bool?
+        let alternate: Int?
+    }
+
+    struct Collection: Encodable, Equatable, Sendable {
+        let level: Int?
+        let index: Int?
+        let parent: Int?
+        let disclosedBy: Int?
+        let total: Int?
+        let sort: Sort?
+        let column: String?
+        let scroll: Scroll?
+
+        private enum CodingKeys: CodingKey {
+            case level, index, disclosedBy, total, sort, column, scroll
+        }
+    }
+
+    struct Text: Encodable, Equatable, Sendable {
+        let placeholder: String?
+        let selectedTextRanges: [TextRange]?
+        var numberOfCharacters: Int?
+        let insertionPointLineNumber: Int?
+        let runs: [Run]?
+    }
+
+    // --- [IDENTITY]
 
     let ref: Int
     let locator: Locator
     let kind: Kind
     let role: NSAccessibility.Role
     let subrole: NSAccessibility.Subrole?
-    let group: Bool?
-    let label: Label?
-    let labels: [String]?
-    let section: String?
-    var value: AttributeValue?
-    let enabled: Bool?
-    let focused: Bool?
-    let selected: Evidence?
-    let help: String?
-    let frame: CGRect?
-    let positional: Bool
-    let options: [Option]?
-    let range: Range?
-    let mark: String?
-    let shortcut: Shortcut?
-    let opens: Int?
-    let opensPopup: Bool?
-    let popup: Popup?
-    let separated: Bool?
-    let alternate: Int?
-    let placeholder: String?
-    let level: Int?
-    let index: Int?
-    let parent: Int?
-    let expanded: Bool?
-    let actions: [String]?
-    let alternateUIVisible: Bool?
-    let disclosedBy: Int?
-    let total: Int?
-    let sort: Sort?
-    let column: String?
-    let scroll: Scroll?
-    let selectedTextRanges: [TextRange]?
-    var numberOfCharacters: Int?
-    let insertionPointLineNumber: Int?
-    let runs: [Run]?
-    let invalid: Invalid?
-    let required: Bool?
-    let current: Current?
+    var positional: Bool { locator.positional }
+    var group: Bool? { role == .group ? true : nil }
+
+    // --- [DETAILS]
+
+    let presentation: Presentation
+    var interaction: Interaction
+    let menu: Menu
+    let collection: Collection
+    var text: Text
+
+    subscript<Value>(dynamicMember keyPath: KeyPath<Presentation, Value>) -> Value {
+        presentation[keyPath: keyPath]
+    }
+
+    subscript<Value>(dynamicMember keyPath: KeyPath<Interaction, Value>) -> Value {
+        interaction[keyPath: keyPath]
+    }
+
+    subscript<Value>(dynamicMember keyPath: WritableKeyPath<Interaction, Value>) -> Value {
+        get { interaction[keyPath: keyPath] }
+        set { interaction[keyPath: keyPath] = newValue }
+    }
+
+    subscript<Value>(dynamicMember keyPath: KeyPath<Menu, Value>) -> Value {
+        menu[keyPath: keyPath]
+    }
+
+    subscript<Value>(dynamicMember keyPath: KeyPath<Collection, Value>) -> Value {
+        collection[keyPath: keyPath]
+    }
+
+    subscript<Value>(dynamicMember keyPath: KeyPath<Text, Value>) -> Value {
+        text[keyPath: keyPath]
+    }
+
+    subscript<Value>(dynamicMember keyPath: WritableKeyPath<Text, Value>) -> Value {
+        get { text[keyPath: keyPath] }
+        set { text[keyPath: keyPath] = newValue }
+    }
+
+    // --- [CODING]
 
     private enum CodingKeys: CodingKey {
-        case ref, locator, kind, group, label, labels, section, value, enabled, focused, selected, help, frame, positional, range, mark, shortcut, opens, opensPopup, popup, separated,
-            alternate, placeholder, level, index, expanded, actions, alternateUIVisible, disclosedBy, total, sort, column, scroll, selectedTextRanges, numberOfCharacters,
-            insertionPointLineNumber, runs, invalid, required, current
+        case ref, locator, kind, group, positional
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(ref, forKey: .ref)
+        try fields.encode(locator, forKey: .locator)
+        try fields.encode(kind, forKey: .kind)
+        try fields.encodeIfPresent(group, forKey: .group)
+        try fields.encode(positional, forKey: .positional)
+        try presentation.encode(to: encoder)
+        try interaction.encode(to: encoder)
+        try menu.encode(to: encoder)
+        try collection.encode(to: encoder)
+        try text.encode(to: encoder)
     }
 }
 
@@ -290,7 +413,7 @@ struct Container: Encodable, Equatable, Sendable {
             .applicationAlertDialog: .dialog, .floatingWindow: .panel, .systemFloatingWindow: .panel,
         ]
 
-        init?(_ element: Element, root: Bool, in snapshot: AccessibilitySnapshot) {
+        init?(_ element: AccessibilityElement, root: Bool, in snapshot: AccessibilitySnapshot) {
             guard element.role != .application else { return nil }
             let stated: Self? = element.role.flatMap { role in Self.roles[role] } ?? element.subrole.flatMap { subrole in Self.subroles[subrole] }
             let kind: Self? =
@@ -348,7 +471,7 @@ struct Container: Encodable, Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Element {
+extension AccessibilityElement {
     var statesSelection: Bool {
         let subroles: [NSAccessibility.Subrole] = [.segment, .tabButtonSubrole]
         return role == .radioButton || subrole.map(subroles.contains) == true
@@ -391,29 +514,29 @@ extension Element {
         values[.ariaPosInSet]?.integer.map { place in place - 1 }
     }
 
-    func members(in held: [Int: Element], paging page: AccessibilitySnapshot.Page?) -> [Int] {
+    func members(in held: [Int: AccessibilityElement], paging page: AccessibilitySnapshot.Page?) -> [Int] {
         children(paging: page).flatMap { child -> [Int] in
             let set: [Int] = held[child].map { member in member.position == nil ? member.positioned(in: held) : [] } ?? []
             return set.isEmpty ? [child] : set
         }
     }
 
-    func members(in held: [Int: Element], paging page: AccessibilitySnapshot.Page?, within window: Range<Int>) -> [Int] {
+    func members(in held: [Int: AccessibilityElement], paging page: AccessibilitySnapshot.Page?, within window: Range<Int>) -> [Int] {
         let members = members(in: held, paging: page)
         return Array(members[min(window.lowerBound, members.count)..<min(window.upperBound, members.count)])
     }
 
-    func indices(of members: [Int], in held: [Int: Element]) -> [(Int, Int)] {
+    func indices(of members: [Int], in held: [Int: AccessibilityElement]) -> [(Int, Int)] {
         let listed = members.compactMap { id in held[id] }
         let keyed = listed.compactMap { member in index(of: member).map { place in (member.id, place) } }
         return listed.contains { member in member.position == nil } && keyed.count < listed.count ? [] : keyed
     }
 
-    private func index(of member: Element) -> Int? {
+    private func index(of member: AccessibilityElement) -> Int? {
         member.position ?? values[.children]?.elements.firstIndex(of: member.id)
     }
 
-    private func positioned(in held: [Int: Element]) -> [Int] {
+    private func positioned(in held: [Int: AccessibilityElement]) -> [Int] {
         Array(
             sequence(state: (pending: [id], seen: Set<Int>())) { state -> Int? in
                 while let next = state.pending.popLast() {
@@ -426,9 +549,9 @@ extension Element {
         )
     }
 
-    func tabs(in held: [Int: Element]) -> [Element] {
-        let stated: [Element] = (values[.tabs]?.elements ?? []).compactMap { tab in held[tab] }
-        let selecting: [Element] = elementChildren.compactMap { child in held[child] }.filter(\.statesSelection)
+    func tabs(in held: [Int: AccessibilityElement]) -> [AccessibilityElement] {
+        let stated: [AccessibilityElement] = (values[.tabs]?.elements ?? []).compactMap { tab in held[tab] }
+        let selecting: [AccessibilityElement] = elementChildren.compactMap { child in held[child] }.filter(\.statesSelection)
         return stated + selecting.filter { tab in !stated.contains(where: { held in held.id == tab.id }) }
     }
 
@@ -460,8 +583,8 @@ extension Element {
             .map { text in Control.Label(text: text, source: source) }
     }
 
-    func caption(in held: [Int: Element]) -> Control.Label? {
-        let titled: Element? = values[.titleUIElement]?.element.flatMap { title in held[title] }
+    func caption(in held: [Int: AccessibilityElement]) -> Control.Label? {
+        let titled: AccessibilityElement? = values[.titleUIElement]?.element.flatMap { title in held[title] }
         return titled.flatMap { element in element.label(recognized: nil) ?? element.labelled(.value) }
     }
 

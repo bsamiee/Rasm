@@ -1,6 +1,6 @@
-use core::assert_matches;
 use core::f64::consts::PI;
 use core::range::Range;
+use core::{assert_matches, iter};
 use std::collections::HashMap;
 
 use approx::assert_abs_diff_eq;
@@ -61,8 +61,8 @@ enum Failure {
     Assembly(NEVec<ProximityError>),
     #[error(transparent)]
     Float(#[from] InvalidNumber),
-    #[error("missing {0}")]
-    Missing(&'static str),
+    #[error("missing fixture global horizontal irradiance")]
+    FixtureGhi,
     #[error("invalid test sky {0}")]
     Kind(u8),
     #[error("expected {0:?} sensor spectrum")]
@@ -128,7 +128,7 @@ fn assert_distribution(sky: &Matrix, expected: [f64; 3]) {
     let radiance: &Array2<f64> = sky.as_ref();
     assert_eq!(radiance.dim(), (146, 1));
     let zenith = radiance[(145, 0)];
-    [1, 16, 97].into_iter().zip(expected).for_each(|(patch, expected_ratio)| assert_abs_diff_eq!(radiance[(patch, 0)] / zenith, expected_ratio, epsilon = 3.0e-6));
+    iter::zip([1, 16, 97], expected).for_each(|(patch, expected_ratio)| assert_abs_diff_eq!(radiance[(patch, 0)] / zenith, expected_ratio, epsilon = 3.0e-6));
 }
 
 #[rstest]
@@ -149,7 +149,7 @@ fn assert_distribution(sky: &Matrix, expected: [f64; 3]) {
 fn perez_1993_distribution_and_horizontal_energy(#[case] clearness: f64, #[case] bin: usize) -> Result<(), Failure> {
     let sun = golden()?;
     let hour = stated(&sun, interval()?, DIFFUSE, clearness_to_dni(clearness, DIFFUSE))?;
-    let global = hour.global_irradiance.ok_or(Failure::Missing("fixture GHI"))?.get::<watt_per_square_meter>();
+    let global = hour.global_irradiance.ok_or(Failure::FixtureGhi)?.get::<watt_per_square_meter>();
     let hours = Hours::try_new(sun, vec![hour])?;
     let (groups, sky) = matrix(&hours, Sky { .. }, |_, _| Some(0))?;
     assert_eq!(groups, [(0, Time::new::<second>(3600.0))]);
@@ -203,7 +203,7 @@ fn perez_1990_efficacy_uses_measured_brightness(#[case] clearness: f64, #[case] 
 fn iso_15469_cie_distribution_and_horizontal_energy(#[case] kind: u8, #[case] ratios: [f64; 3]) -> Result<(), Failure> {
     let sun = golden()?;
     let hour = stated(&sun, interval()?, DIFFUSE, 400.0)?;
-    let global = hour.global_irradiance.ok_or(Failure::Missing("fixture GHI"))?.get::<watt_per_square_meter>();
+    let global = hour.global_irradiance.ok_or(Failure::FixtureGhi)?.get::<watt_per_square_meter>();
     let hours = Hours::try_new(sun, vec![hour])?;
     let (_, sky) = matrix(&hours, Sky { model: cie(kind)?, .. }, |_, _| Some(0))?;
     assert_distribution(&sky, ratios);
@@ -220,7 +220,7 @@ fn iso_15469_cie_distribution_and_horizontal_energy(#[case] kind: u8, #[case] ra
 fn horizontal_energy_is_conserved_even_at_zero_and_sub_threshold(#[case] diffuse: f64, #[case] normal: f64) -> Result<(), Failure> {
     let sun = golden()?;
     let hour = stated(&sun, interval()?, diffuse, normal)?;
-    let global = hour.global_irradiance.ok_or(Failure::Missing("fixture GHI"))?.get::<watt_per_square_meter>();
+    let global = hour.global_irradiance.ok_or(Failure::FixtureGhi)?.get::<watt_per_square_meter>();
     let (_, sky) = matrix(&Hours::try_new(sun, vec![hour])?, Sky { .. }, |_, _| Some(0))?;
     assert_abs_diff_eq!(diffuse_horizontal(&sky, 0), diffuse, epsilon = 1.0e-9);
     assert_abs_diff_eq!(horizontal_received(&sky)?[0], global, epsilon = 1.0e-9);
@@ -292,7 +292,7 @@ fn groups_are_sorted_and_weighted_by_elapsed_time_instead_of_sample_count() -> R
 fn lambertian_ground_uses_explicit_reflectance_before_record_albedo(#[case] reflectance: Option<f64>, #[case] albedo: Option<f64>, #[case] expected: f64) -> Result<(), Failure> {
     let sun = golden()?;
     let hour = Hour { albedo: albedo.map(Ratio::new::<ratio>), ..stated(&sun, interval()?, DIFFUSE, 400.0)? };
-    let global = hour.global_irradiance.ok_or(Failure::Missing("fixture GHI"))?.get::<watt_per_square_meter>();
+    let global = hour.global_irradiance.ok_or(Failure::FixtureGhi)?.get::<watt_per_square_meter>();
     let (_, sky) = matrix(&Hours::try_new(sun, vec![hour])?, Sky { model: cie(5)?, reflectance: reflectance.map(Ratio::new::<ratio>), .. }, |_, _| Some(0))?;
     let radiance: &Array2<f64> = sky.as_ref();
     assert_abs_diff_eq!(radiance[(0, 0)], expected * global / PI, epsilon = 1.0e-9);

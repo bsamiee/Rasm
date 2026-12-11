@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import bpy
 from expression import NOTHING, Some
 import numpy as np
-import numpy.typing as npt
 import PyOpenColorIO
 import pytest
 
@@ -18,24 +17,6 @@ from rasm.testing import refused, settled
 from rasm.testing.arrays import swatch_row, uniform_rgba
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _khronos_pbr_neutral_oracle(rgb: npt.NDArray[np.float64], /) -> npt.NDArray[np.float64]:
-    """Independent reference implementation of the published Khronos PBR Neutral tone mapper specification."""
-    start_compression = 0.8 - 0.04
-    desaturation = 0.15
-    pos = np.maximum(rgb, 0.0)
-    x = np.min(pos, axis=-1, keepdims=True)
-    offset = np.where(x < 0.08, x - 6.25 * x * x, 0.04)
-    color = pos - offset
-    peak = np.max(color, axis=-1, keepdims=True)
-    d = 1.0 - start_compression
-    new_peak = 1.0 - (d * d) / (peak + d - start_compression)
-    scaled = color * (new_peak / np.where(peak > 0.0, peak, 1.0))
-    g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0)
-    compressed = scaled * (1.0 - g) + new_peak * g
-    return np.where(peak < start_compression, color, compressed)
-
 
 # --- [EXPOSURE_AND_LEVELS]
 
@@ -236,7 +217,17 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     to_709 = PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709)
     from_709 = PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR)
     in_709 = settled(darkroom.imaging.converted(ocio_config, to_709, plane[0, :, :3])).astype(np.float64)
-    mapped_709 = _khronos_pbr_neutral_oracle(in_709).astype(np.float32)
+    start_compression = 0.8 - 0.04
+    desaturation = 0.15
+    pos = np.maximum(in_709, 0.0)
+    x = np.min(pos, axis=-1, keepdims=True)
+    color = pos - np.where(x < 0.08, x - 6.25 * x * x, 0.04)
+    peak = np.max(color, axis=-1, keepdims=True)
+    d = 1.0 - start_compression
+    new_peak = 1.0 - (d * d) / (peak + d - start_compression)
+    scaled = color * (new_peak / np.where(peak > 0.0, peak, 1.0))
+    g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0)
+    mapped_709 = np.where(peak < start_compression, color, scaled * (1.0 - g) + new_peak * g).astype(np.float32)
     expected = settled(darkroom.imaging.converted(ocio_config, from_709, mapped_709))
     assert_pixels_close(out[0, :, :3], expected, rtol=1e-3, atol=2e-3, label="khronos-pbr-neutral")
 

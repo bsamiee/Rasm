@@ -44,7 +44,6 @@ foreach(
     IN
     ITEMS
         "libs/cpp/data/*"
-        "libs/cpp/metal"
         "libs/cpp/graphics/shading"
         "libs/cpp/graphics/*"
         "libs/cpp/rhino/core"
@@ -54,6 +53,8 @@ foreach(
         "libs/cpp/rhino/viewport"
         "libs/cpp/rhino/interactive"
         "libs/cpp/rhino/session"
+        "libs/cpp/*"
+        "libs/cpp/*/*"
         "tests/libs/cpp/*/*"
         "tests/support/cpp/*"
         "tests/benchmarks/cpp/*/*"

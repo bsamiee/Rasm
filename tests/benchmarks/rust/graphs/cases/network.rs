@@ -56,7 +56,7 @@ impl Shape {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn origins(count: usize) -> Vec<NodeIndex> { (0..8).map(|source| NodeIndex::new(source * count / 8)).collect() }
+fn origins(count: usize) -> Vec<NodeIndex> { Vec::from_fn(8, |source| NodeIndex::new(source * count / 8)) }
 
 fn one() -> PositiveFinite { PositiveFinite::from(1_u16) }
 
@@ -65,20 +65,10 @@ fn distance_reference(graph: &Graph, source: NodeIndex) -> Vec<u32> {
     graph.node_indices().map(|node| distances[&node]).collect()
 }
 
-fn catchments<'graph>(graph: &'graph Graph, sources: &'graph [NodeIndex]) -> impl Iterator<Item = Tree<&'graph Graph>> {
-    sources.iter().map(move |&source| must(catchment(black_box(graph), source, |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, Catchment { .. })))
-}
-
-fn routes<'graph>(graph: &'graph Graph, pairs: &'graph [(NodeIndex, NodeIndex)], landmarks: &'graph [u32]) -> impl Iterator<Item = Route<EdgeReference<'graph, u16>>> {
-    pairs.iter().map(move |&(source, sink)| {
-        must(
-            must(route(black_box(graph), source, |node| node == sink, |_| one(), |node| PositiveFinite::from(must(u16::try_from(landmarks[node.index()].abs_diff(landmarks[sink.index()]))))))
-                .ok_or("connected route absent"),
-        )
-    })
-}
-
 fn dijkstra_case(shape: Shape, count: usize) -> Case {
+    fn catchments<'graph>(graph: &'graph Graph, sources: &'graph [NodeIndex]) -> impl Iterator<Item = Tree<&'graph Graph>> {
+        sources.iter().map(move |&source| must(catchment(black_box(graph), source, |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, Catchment { .. })))
+    }
     Case::new(format!("network/{}/dijkstra-8-origins/{count}", shape.label()), move || {
         let graph = shape.graph(count);
         let sources = origins(count);
@@ -102,12 +92,20 @@ fn dijkstra_case(shape: Shape, count: usize) -> Case {
 }
 
 fn astar_case(shape: Shape, count: usize) -> Case {
+    fn routes<'graph>(graph: &'graph Graph, pairs: &'graph [(NodeIndex, NodeIndex)], landmarks: &'graph [u32]) -> impl Iterator<Item = Route<EdgeReference<'graph, u16>>> {
+        pairs.iter().map(move |&(source, sink)| {
+            must(
+                must(route(black_box(graph), source, |node| node == sink, |_| one(), |node| PositiveFinite::from(must(u16::try_from(landmarks[node.index()].abs_diff(landmarks[sink.index()]))))))
+                    .ok_or("connected route absent"),
+            )
+        })
+    }
     Case::new(format!("network/{}/astar-8-landmark-routes/{count}", shape.label()), move || {
         let graph = shape.graph(count);
         let pairs = origins(count).into_iter().map(|source| (source, NodeIndex::new((source.index() + count / 3) % count))).collect::<Vec<_>>();
         let landmarks = distance_reference(&graph, NodeIndex::new(0));
         let expected = digest_chunks(pairs.iter().map(|&(source, sink)| u64::from(distance_reference(&graph, source)[sink.index()]).to_le_bytes()));
-        let searched = pairs.iter().zip(routes(&graph, &pairs, &landmarks)).map(|(&(source, sink), found)| {
+        let searched = iter::zip(&pairs, routes(&graph, &pairs, &landmarks)).map(|(&(source, sink), found)| {
             let terminal = found.steps.iter().fold(source, |from, step| {
                 assert_eq!(step.source(), from, "route must be contiguous");
                 step.target()
@@ -178,70 +176,68 @@ fn brandes_case(shape: Shape, count: usize) -> Case {
     })
 }
 
-fn flow_case(shape: Shape, count: usize) -> Case {
-    Case::new(format!("network/{}/dinic-multi-terminal/{count}", shape.label()), move || {
-        let graph = shape.graph(count);
-        let capacity = |edge: EdgeReference<'_, u16>| PositiveFinite::from(must(u16::try_from(1 + (edge.source().index() + edge.target().index()) % 9)));
-        let supply = (0..16).map(NodeIndex::new).collect::<BTreeSet<_>>();
-        let demand = (count - 16..count).map(NodeIndex::new).collect::<BTreeSet<_>>();
-        let flow = must(maximum(&graph, &supply, &demand, capacity));
-        let Flow { cut, flows } = &flow;
-        assert!(cut.value > 0.0 && supply.is_subset(&cut.side) && demand.is_disjoint(&cut.side), "flow cut must separate the connected terminal sets");
-        let crossing = graph.edge_references().filter(|edge| cut.side.contains(&edge.source()) != cut.side.contains(&edge.target())).collect::<Vec<_>>();
-        assert_eq!(crossing.iter().map(EdgeRef::id).collect::<BTreeSet<_>>(), cut.edges, "reported cut must contain exactly crossing edges");
-        let cut_capacity = crossing.into_iter().map(|edge| capacity(edge).get()).sum::<f64>();
-        let mut balances = vec![0.0; count];
-        for edge in graph.edge_references() {
-            let net = flows.get(&edge.id()).copied().unwrap_or_default();
-            assert!(net.abs() <= capacity(edge).get(), "flow must respect edge capacity");
-            balances[edge.source().index()] += net;
-            balances[edge.target().index()] -= net;
-        }
-        assert!(graph.node_indices().filter(|node| !supply.contains(node) && !demand.contains(node)).all(|node| balances[node.index()].abs() < 1.0e-9), "flow must conserve interior mass");
-        assert!((supply.iter().map(|node| balances[node.index()]).sum::<f64>() - cut_capacity).abs() < 1.0e-9, "feasible supply equal to cut capacity proves optimal max flow");
-        assert!((demand.iter().map(|node| balances[node.index()]).sum::<f64>() + cut_capacity).abs() < 1.0e-9, "flow must meet terminal demand");
-        assert_eq!(cut.value.to_bits(), cut_capacity.to_bits(), "reported Dinic value must match independently certified capacity");
-        let run = move || must(maximum(black_box(&graph), &supply, &demand, capacity));
-        prepared(digest_chunks([cut_capacity.to_le_bytes()]), None, run)
-    })
-}
-
-fn community_case(shape: Shape, count: usize) -> Case {
-    Case::new(format!("network/{}/leiden/{count}", shape.label()), move || {
-        let graph = shape.graph(count);
-        let config = LeidenConfig { seed: Some(0xA124), ..LeidenConfig::default() };
-        let result = must(communities(&graph, &BTreeMap::new(), |_| one(), |_| one(), config.clone()));
-        assert_eq!(result.membership.len(), count, "Leiden must assign every node");
-        let mut membership = graph.node_indices().map(|node| (result.membership[&node], node)).collect::<Vec<_>>();
-        membership.sort_unstable();
-        let summaries = membership
-            .chunk_by(|left, right| left.0 == right.0)
-            .map(|group| {
-                let nodes = group.iter().map(|&(_, node)| node).collect::<Vec<_>>();
-                let degree = nodes.iter().map(|&node| graph.neighbors(node).count()).sum::<usize>();
-                let inside = nodes.iter().map(|&node| graph.neighbors(node).filter(|neighbor| result.membership[neighbor] == result.membership[&node]).count()).sum::<usize>() / 2;
-                (nodes, degree, inside)
-            })
-            .collect::<Vec<_>>();
-        let edges = f64::from(must(u32::try_from(graph.edge_count())));
-        let modularity = summaries
-            .iter()
-            .map(|(_, degree, inside)| {
-                let degree_fraction = f64::from(must(u32::try_from(*degree))) / (2.0 * edges);
-                degree_fraction.mul_add(-degree_fraction, f64::from(must(u32::try_from(*inside))) / edges)
-            })
-            .sum::<f64>();
-        assert!((modularity - result.quality).abs() < 1.0e-8 && modularity > 0.0, "returned membership must have positive independently computed modularity");
-        let groups = summaries.into_iter().map(|(nodes, _, _)| nodes).collect::<BTreeSet<_>>();
-        let checksum = digest_chunks(
-            groups.into_iter().flat_map(|nodes| iter::once(must(u64::try_from(nodes.len()))).chain(nodes.into_iter().map(|node| must(u64::try_from(node.index()))))).map(u64::to_le_bytes),
-        );
-        prepared(checksum, None, move || must(communities(black_box(&graph), &BTreeMap::new(), |_| one(), |_| one(), config.clone())))
-    })
-}
-
 pub(super) fn cases() -> impl Iterator<Item = Case> {
-    [1_000, 20_000].into_iter().flat_map(|count| {
+    let flow_case = |shape: Shape, count: usize| {
+        Case::new(format!("network/{}/dinic-multi-terminal/{count}", shape.label()), move || {
+            let graph = shape.graph(count);
+            let capacity = |edge: EdgeReference<'_, u16>| PositiveFinite::from(must(u16::try_from(1 + (edge.source().index() + edge.target().index()) % 9)));
+            let supply = (0..16).map(NodeIndex::new).collect::<BTreeSet<_>>();
+            let demand = (count - 16..count).map(NodeIndex::new).collect::<BTreeSet<_>>();
+            let flow = must(maximum(&graph, &supply, &demand, capacity));
+            let Flow { cut, flows } = &flow;
+            assert!(cut.value > 0.0 && supply.is_subset(&cut.side) && demand.is_disjoint(&cut.side), "flow cut must separate the connected terminal sets");
+            let crossing = graph.edge_references().filter(|edge| cut.side.contains(&edge.source()) != cut.side.contains(&edge.target())).collect::<Vec<_>>();
+            assert_eq!(crossing.iter().map(EdgeRef::id).collect::<BTreeSet<_>>(), cut.edges, "reported cut must contain exactly crossing edges");
+            let cut_capacity = crossing.into_iter().map(|edge| capacity(edge).get()).sum::<f64>();
+            let mut balances = vec![0.0; count];
+            for edge in graph.edge_references() {
+                let net = flows.get(&edge.id()).copied().unwrap_or_default();
+                assert!(net.abs() <= capacity(edge).get(), "flow must respect edge capacity");
+                balances[edge.source().index()] += net;
+                balances[edge.target().index()] -= net;
+            }
+            assert!(graph.node_indices().filter(|node| !supply.contains(node) && !demand.contains(node)).all(|node| balances[node.index()].abs() < 1.0e-9), "flow must conserve interior mass");
+            assert!((supply.iter().map(|node| balances[node.index()]).sum::<f64>() - cut_capacity).abs() < 1.0e-9, "feasible supply equal to cut capacity proves optimal max flow");
+            assert!((demand.iter().map(|node| balances[node.index()]).sum::<f64>() + cut_capacity).abs() < 1.0e-9, "flow must meet terminal demand");
+            assert_eq!(cut.value.to_bits(), cut_capacity.to_bits(), "reported Dinic value must match independently certified capacity");
+            let run = move || must(maximum(black_box(&graph), &supply, &demand, capacity));
+            prepared(digest_chunks([cut_capacity.to_le_bytes()]), None, run)
+        })
+    };
+    let community_case = |shape: Shape, count: usize| {
+        Case::new(format!("network/{}/leiden/{count}", shape.label()), move || {
+            let graph = shape.graph(count);
+            let config = LeidenConfig { seed: Some(0xA124), ..LeidenConfig::default() };
+            let result = must(communities(&graph, &BTreeMap::new(), |_| one(), |_| one(), config.clone()));
+            assert_eq!(result.membership.len(), count, "Leiden must assign every node");
+            let mut membership = graph.node_indices().map(|node| (result.membership[&node], node)).collect::<Vec<_>>();
+            membership.sort_unstable();
+            let summaries = membership
+                .chunk_by(|left, right| left.0 == right.0)
+                .map(|group| {
+                    let nodes = group.iter().map(|&(_, node)| node).collect::<Vec<_>>();
+                    let degree = nodes.iter().map(|&node| graph.neighbors(node).count()).sum::<usize>();
+                    let inside = nodes.iter().map(|&node| graph.neighbors(node).filter(|neighbor| result.membership[neighbor] == result.membership[&node]).count()).sum::<usize>() / 2;
+                    (nodes, degree, inside)
+                })
+                .collect::<Vec<_>>();
+            let edges = f64::from(must(u32::try_from(graph.edge_count())));
+            let modularity = summaries
+                .iter()
+                .map(|(_, degree, inside)| {
+                    let degree_fraction = f64::from(must(u32::try_from(*degree))) / (2.0 * edges);
+                    degree_fraction.mul_add(-degree_fraction, f64::from(must(u32::try_from(*inside))) / edges)
+                })
+                .sum::<f64>();
+            assert!((modularity - result.quality).abs() < 1.0e-8 && modularity > 0.0, "returned membership must have positive independently computed modularity");
+            let groups = summaries.into_iter().map(|(nodes, _, _)| nodes).collect::<BTreeSet<_>>();
+            let checksum = digest_chunks(
+                groups.into_iter().flat_map(|nodes| iter::once(must(u64::try_from(nodes.len()))).chain(nodes.into_iter().map(|node| must(u64::try_from(node.index()))))).map(u64::to_le_bytes),
+            );
+            prepared(checksum, None, move || must(communities(black_box(&graph), &BTreeMap::new(), |_| one(), |_| one(), config.clone())))
+        })
+    };
+    [1_000, 20_000].into_iter().flat_map(move |count| {
         [Shape::Sparse, Shape::PowerLaw]
             .into_iter()
             .flat_map(move |shape| [dijkstra_case(shape, count), astar_case(shape, count), brandes_case(shape, count), flow_case(shape, count), community_case(shape, count)])

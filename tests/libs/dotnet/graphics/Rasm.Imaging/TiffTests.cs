@@ -137,9 +137,9 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
             Assert.True(tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.RGB));
             Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
             byte[] bytes = bits switch {
-                16 => MemoryMarshal.AsBytes<Half>([(Half)0.25f, (Half)0.5f, (Half)0.75f, (Half)1f, (Half)0.125f, (Half)0.375f]).ToArray(),
-                32 => MemoryMarshal.AsBytes<float>([0.25f, 0.5f, 0.75f, 1f, 0.125f, 0.375f]).ToArray(),
-                _ => MemoryMarshal.AsBytes<double>([0.25d, 0.5d, 0.75d, 1d, 0.125d, 0.375d]).ToArray(),
+                16 => MemoryMarshal.AsBytes([(Half)0.25f, (Half)0.5f, (Half)0.75f, (Half)1f, (Half)0.125f, (Half)0.375f]).ToArray(),
+                32 => MemoryMarshal.AsBytes([0.25f, 0.5f, 0.75f, 1f, 0.125f, 0.375f]).ToArray(),
+                _ => MemoryMarshal.AsBytes([0.25d, 0.5d, 0.75d, 1d, 0.125d, 0.375d]).ToArray(),
             };
             Assert.True(tiff.WriteScanline(bytes, 0));
         }
@@ -161,9 +161,9 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
             Assert.True(tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.RGB));
             Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.SEPARATE));
             Assert.True(tiff.SetField(TiffTag.ROWSPERSTRIP, 1));
-            Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes<float>([0.1f, 0.4f]).ToArray(), 0, 0));
-            Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes<float>([0.2f, 0.5f]).ToArray(), 0, 1));
-            Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes<float>([0.3f, 0.6f]).ToArray(), 0, 2));
+            Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes([0.1f, 0.4f]).ToArray(), 0, 0));
+            Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes([0.2f, 0.5f]).ToArray(), 0, 1));
+            Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes([0.3f, 0.6f]).ToArray(), 0, 2));
         }
         PixelFrame separate = await ImageFile.Read(separatePath).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal([0.1f, 0.2f, 0.3f, 1f, 0.4f, 0.5f, 0.6f, 1f], separate.Block.ToArray());
@@ -177,7 +177,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
             Assert.True(tiff.SetField(TiffTag.SAMPLESPERPIXEL, 1));
             Assert.True(tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.MINISBLACK));
             Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
-            Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes<float>([0.25f, 0.75f]).ToArray(), 0));
+            Assert.True(tiff.WriteScanline(MemoryMarshal.AsBytes([0.25f, 0.75f]).ToArray(), 0));
         }
         PixelFrame gray = await ImageFile.Read(grayPath).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal([0.25f, 0.25f, 0.25f, 1f, 0.75f, 0.75f, 0.75f, 1f], gray.Block.ToArray());

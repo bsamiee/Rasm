@@ -1,7 +1,11 @@
+use core::fmt::{self, Display};
+
 use itertools::Itertools as _;
 use nalgebra::Point3;
 use nonempty_collections::NEVec;
 use parry3d_f64::shape::TriMesh;
+
+use crate::Runner;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,24 +15,18 @@ pub(crate) enum AllocationGate {
     RayBatch,
 }
 
-pub(crate) trait Runner {
-    fn case<P, W, V, T>(&mut self, name: String, gate: AllocationGate, prepare: P)
-    where
-        P: Fn() -> (W, V) + 'static,
-        W: Fn() -> T + 'static,
-        V: Fn(&T) -> u64 + 'static,
-        T: 'static;
+// --- [ERRORS] --------------------------------------------------------------------------
+
+pub(crate) struct Errors<E>(pub(crate) NEVec<E>);
+
+impl<E: Display> Display for Errors<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}", self.0.iter().format("; ")) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn close(actual: f64, expected: f64, tolerance: f64) {
     assert!((actual - expected).abs() <= tolerance, "expected {expected}, got {actual}, tolerance {tolerance}");
-}
-
-pub(crate) fn describe_errors<E>(errors: NEVec<E>) -> String
-where E: core::fmt::Display {
-    errors.into_iter().map(|error| error.to_string()).join("; ")
 }
 
 pub(crate) fn surface_area(mesh: &TriMesh) -> f64 {
@@ -55,7 +53,7 @@ mod mesh;
 mod planar;
 mod proximity;
 
-pub(crate) fn register(runner: &mut impl Runner) {
+pub(crate) fn register(runner: &mut Runner) {
     mesh::register(runner);
     proximity::register(runner);
     planar::register(runner);

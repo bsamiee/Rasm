@@ -2,11 +2,10 @@ internal import AppKit
 internal import Appearance
 public import CasePaths
 public import Foundation
-internal import Interaction
+public import Interaction
 internal import Motion
 internal import Observation
 internal import OrderedCollections
-public import Pointer
 public import SwiftUI
 public import Windowing
 
@@ -90,7 +89,7 @@ final class OverlayEntry: Identifiable {
     let requiresTwoStageEscape: Bool
     let panelProfileOverride: PanelProfile?
     let context: OverlayPresentationContext
-    let closeVeto: OverlayCloseVeto?
+    let closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?
     private let contentStorage: @MainActor () -> AnyView
 
     init<Content: View>(
@@ -106,7 +105,7 @@ final class OverlayEntry: Identifiable {
         requiresTwoStageEscape: Bool,
         panelProfileOverride: PanelProfile?,
         context: OverlayPresentationContext,
-        closeVeto: OverlayCloseVeto?,
+        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?,
         content: @escaping @MainActor () -> Content,
     ) {
         self.id = id
@@ -974,22 +973,19 @@ private struct OverlayCardGestureModifier: ViewModifier {
 private struct OverlayGroupLayout: Layout {
     // --- [TYPES]
 
-    private typealias Card = (view: LayoutSubview, position: OverlayCardPosition)
-    private typealias MeasuredCard = (id: UUID, dimensions: ViewDimensions)
-
     struct Placement {
         let frame: CGRect
         let proposal: ProposedViewSize
     }
 
     private struct Row {
-        let cards: [Card]
+        let cards: [(view: LayoutSubview, position: OverlayCardPosition)]
         let spacing: ViewSpacing
         let flexibility: CGFloat
     }
 
     private struct MeasuredRow {
-        let cards: [MeasuredCard]
+        let cards: [(id: UUID, dimensions: ViewDimensions)]
         let proposal: ProposedViewSize
         let above: CGFloat
         let below: CGFloat
@@ -1028,7 +1024,7 @@ private struct OverlayGroupLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout [UUID: Placement]) {
-        let cards: [Card] = subviews.compactMap { view in
+        let cards: [(view: LayoutSubview, position: OverlayCardPosition)] = subviews.compactMap { view in
             view[OverlayCardPosition.self].map { position in (view, position) }
         }
         let active = cards.filter { card in !card.position.isDeparting || cache[card.position.id] == nil }
@@ -1067,7 +1063,7 @@ private struct OverlayGroupLayout: Layout {
         let guide = alignment.vertical
         for (offset, index) in indices.enumerated() {
             let proposal = ProposedViewSize(width: width, height: max(0, remaining) / CGFloat(rows.count - offset))
-            let cards: [MeasuredCard] = rows[index].cards.map { card in
+            let cards: [(id: UUID, dimensions: ViewDimensions)] = rows[index].cards.map { card in
                 (card.position.id, card.view.dimensions(in: proposal))
             }
             let extents = cards.reduce(into: AlignmentExtents()) { extents, card in

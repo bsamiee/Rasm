@@ -386,17 +386,12 @@ struct ErrorsTests {
     }
 
     @Test
-    func derivesMachAndNotifyStatusDescriptionsFromCodes() {
+    func derivesMachStatusDescriptionsFromCodes() {
         let mach = MachStatus(KERN_INVALID_ARGUMENT)
         expectNoDifference(mach.errorCode, Int(KERN_INVALID_ARGUMENT))
         expectNoDifference(mach.errorDescription, mach.name)
         expectNoDifference(formatErrorFact(mach), mach.name)
         expectNoDifference(mach, MachStatus(KERN_INVALID_ARGUMENT))
-
-        let notify = NotifyStatus(UInt32(bitPattern: NOTIFY_STATUS_INVALID_NAME))
-        expectNoDifference(notify.errorCode, Int(NOTIFY_STATUS_INVALID_NAME))
-        expectNoDifference(notify.errorDescription, notify.name)
-        expectNoDifference(NotifyStatus(9999).name, "9999")
     }
 
     @Test

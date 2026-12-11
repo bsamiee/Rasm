@@ -21,7 +21,7 @@ use uom::si::f64::{Length, LinearNumberDensity};
 use uom::si::length::millimeter;
 use uom::si::linear_number_density::per_millimeter;
 
-use crate::{Failure, sample_glyph_run};
+use crate::{Failure, Missing, sample_glyph_run};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -107,11 +107,11 @@ fn transform_accumulates_overflowing_dash_and_offset_errors() -> Result<(), Fail
     let linetype = Linetype { dashes: Dashes::try_new(nev![1.0e220, 1.0e220])?, alignment: Alignment::Start { dash_offset: NonNaNFinite::new(1.0e220)? }, target: Target::Model };
     let element = Element::Stroke { path, pen: sample_pen()?, linetype: Some(linetype) };
     let Err(errors) = transform(vec![element], huge) else {
-        return Err(Failure::Missing("overflow error"));
+        return Err(Failure::Missing(Missing::OverflowError));
     };
     assert_eq!(errors.len().get(), 1);
     let LineworkError::Element { index: 0, errors: inner } = errors.first() else {
-        return Err(Failure::Missing("Element error"));
+        return Err(Failure::Missing(Missing::ElementError));
     };
     assert_eq!(inner.len().get(), 2);
     assert_matches!(&*inner[0], LineworkError::Scaled(Dash::Array));
@@ -159,21 +159,21 @@ fn check_transform_rebase(matrix: Affine, scale: f64, target: Target) -> Result<
             Element::Clip { region: clip, keep: Side::Inside, elements: inner },
         ] = drawn
         else {
-            return Err(Failure::Missing("transformed elements in paint order"));
+            return Err(Failure::Missing(Missing::TransformedElementsInPaintOrder));
         };
         let segments = moved_path.segments().collect::<Vec<_>>();
-        let [segment] = segments.as_slice() else {
-            return Err(Failure::Missing("one transformed segment"));
+        let [segment] = &segments else {
+            return Err(Failure::Missing(Missing::OneTransformedSegment));
         };
         assert_abs_diff_eq!(segment.start().distance(matrix * Point::ORIGIN), 0.0, epsilon = 1.0e-9);
         assert_abs_diff_eq!(segment.end().distance(matrix * Point::new(5.0, 2.0)), 0.0, epsilon = 1.0e-9);
         assert_eq!(stroke_pen, &pen);
         assert_eq!([linetype.target, pattern.target, moved_text.target, run.target], [expected_target; 4]);
-        let [on, off] = linetype.dashes.as_ref().as_slice() else {
-            return Err(Failure::Missing("two dash lengths"));
+        let [on, off] = linetype.dashes.as_ref() else {
+            return Err(Failure::Missing(Missing::TwoDashLengths));
         };
         let Alignment::Start { dash_offset } = linetype.alignment else {
-            return Err(Failure::Missing("start alignment"));
+            return Err(Failure::Missing(Missing::StartAlignment));
         };
         assert_relative_eq!(*on, 4.0 * mark_scale, epsilon = 1.0e-9);
         assert_relative_eq!(*off, 2.0 * mark_scale, epsilon = 1.0e-9);

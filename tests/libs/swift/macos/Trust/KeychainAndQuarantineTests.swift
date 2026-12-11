@@ -28,9 +28,9 @@ struct KeychainAndQuarantineTests {
     }
 
     @Test
-    func keychainItemAttributesAndOptionsBuildDataProtectionAndLegacyQueries() {
+    func keychainItemAttributesAndOptionsBuildDataProtectionAndLegacyQueries() throws {
         let defaultStore = KeychainStore()
-        expectNoDifference(defaultStore.options, KeychainStore.Options(protection: .dataProtection, accessGroup: nil, synchronizable: false))
+        expectNoDifference(defaultStore, KeychainStore(protection: .dataProtection, accessGroup: nil, synchronizable: false))
 
         let generic = KeychainStore.Item.genericPassword(service: "com.example.service", account: "alice")
         expectNoDifference(generic.subject, "com.example.service/alice")
@@ -52,8 +52,12 @@ struct KeychainAndQuarantineTests {
         expectNoDifference(internetAttributes[kSecAttrProtocol as String] as? String, kSecAttrProtocolHTTPS as String)
         expectNoDifference(internetAttributes[kSecAttrPort as String] as? Int, 443)
 
-        let context = LAContext()
-        let protected = KeychainStore(options: KeychainStore.Options(protection: .dataProtection, accessGroup: "TEAM.shared", synchronizable: true))
+        let context = KeychainStore.nonInteractiveContext()
+        #expect(context.interactionNotAllowed)
+        let protected = KeychainStore().with { store in
+            store.accessGroup = "TEAM.shared"
+            store.synchronizable = true
+        }
         let protectedQuery = protected.baseQuery(for: generic, context: context, extra: [kSecReturnData as String: true])
         expectNoDifference(protectedQuery[kSecUseDataProtectionKeychain as String] as? Bool, true)
         expectNoDifference(protectedQuery[kSecAttrAccessGroup as String] as? String, "TEAM.shared")
@@ -61,7 +65,17 @@ struct KeychainAndQuarantineTests {
         expectNoDifference(protectedQuery[kSecReturnData as String] as? Bool, true)
         #expect(protectedQuery[kSecUseAuthenticationContext as String] as? LAContext === context)
 
-        let legacy = KeychainStore(options: KeychainStore.Options(protection: .legacyLogin))
+        let biometricAttrs = try protected.protectionAttributes(
+            accessibility: .whenUnlockedThisDeviceOnly,
+            accessControlFlags: [.biometryCurrentSet],
+            subject: generic.subject,
+        )
+        let hasAccessControl = biometricAttrs[kSecAttrAccessControl as String] != nil
+        let hasAccessible = biometricAttrs[kSecAttrAccessible as String] != nil
+        #expect(hasAccessControl)
+        #expect(!hasAccessible)
+
+        let legacy = KeychainStore(protection: .legacyLogin)
         let legacyQuery = legacy.baseQuery(for: generic, context: nil)
         let legacyKeys = Set(legacyQuery.keys)
         #expect(!legacyKeys.contains(kSecUseDataProtectionKeychain as String))

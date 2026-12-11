@@ -45,7 +45,7 @@ where I: IntoIterator<Item: Borrow<(ObjectId, Group)>> {
         })
         .try_collect::<HashMap<_, _>>()?;
     let ocgs = held.into_iter().map(|(id, stated)| (id, requested.get(&id).cloned().unwrap_or(stated))).collect::<Vec<_>>();
-    match ocgs.as_slice() {
+    match &ocgs {
         [] => Ok(document.clone()),
         ocgs => crate::revised(document, |structure| apply(structure, ocgs, application)),
     }
@@ -61,7 +61,23 @@ pub(crate) fn apply(structure: &mut lopdf::Document, ocgs: &[(ObjectId, Group)],
     });
     let split = ocgs.iter().find(|(_, group)| group.print != group.view);
     split.filter(|_| forbids).map_or(Ok(()), |(_, group)| Err(PdfError::Named { name: Arc::clone(&group.name), refusal: Refusal::Usage }))?;
-    ocgs.iter().try_for_each(|(id, group)| stamp(structure, *id, group))?;
+    let subdictionary = |document: &lopdf::Document, parent: &Dictionary, key: &[u8]| crate::nested(document, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
+    ocgs.iter().try_for_each(|(id, group)| {
+        let mut usage = subdictionary(structure, structure.get_dictionary(*id)?, USAGE)?;
+        for (category, key, visibility) in [(PRINT, PRINT_STATE, group.print), (VIEW, VIEW_STATE, group.view)] {
+            let state = match visibility {
+                Visibility::Visible => ON,
+                Visibility::Hidden => OFF,
+            };
+            let mut stated = subdictionary(structure, &usage, category)?;
+            stated.set(key, Object::Name(state.to_vec()));
+            usage.set(category, stated);
+        }
+        structure.get_dictionary_mut(*id).map(|ocg| {
+            ocg.set(NAME, text_string(&group.name));
+            ocg.set(USAGE, usage);
+        })
+    })?;
     let all = ocgs.iter().map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
     let shown = |visibility: Visibility| ocgs.iter().filter(|(_, group)| group.view == visibility).map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
     let mut properties = subdictionary(structure, structure.catalog()?, OCPROPERTIES)?;
@@ -182,27 +198,6 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
         .map_err(|errors| PdfError::Refused(errors.into_nonempty_iter().flat_map(convert::identity).collect()))
 }
 
-fn stamp(structure: &mut lopdf::Document, id: ObjectId, group: &Group) -> Result<(), lopdf::Error> {
-    let mut usage = subdictionary(structure, structure.get_dictionary(id)?, USAGE)?;
-    for (category, key, visibility) in [(PRINT, PRINT_STATE, group.print), (VIEW, VIEW_STATE, group.view)] {
-        let state = match visibility {
-            Visibility::Visible => ON,
-            Visibility::Hidden => OFF,
-        };
-        let mut stated = subdictionary(structure, &usage, category)?;
-        stated.set(key, Object::Name(state.to_vec()));
-        usage.set(category, stated);
-    }
-    structure.get_dictionary_mut(id).map(|ocg| {
-        ocg.set(NAME, text_string(&group.name));
-        ocg.set(USAGE, usage);
-    })
-}
-
 fn applications<'structure>(structure: &'structure lopdf::Document, configuration: &'structure Dictionary) -> Result<Vec<&'structure Dictionary>, lopdf::Error> {
     entry(structure, configuration, AS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(|listed| crate::resolved(structure, listed).and_then(Object::as_dict)).try_collect::<Vec<_>>()
-}
-
-fn subdictionary(structure: &lopdf::Document, parent: &Dictionary, key: &[u8]) -> Result<Dictionary, lopdf::Error> {
-    crate::nested(structure, parent, &[key]).map(|found| found.cloned().unwrap_or_default())
 }

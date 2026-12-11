@@ -11,11 +11,11 @@ use uom::si::f64::LinearNumberDensity;
 use uom::si::linear_number_density::per_inch;
 
 use super::extraction::raw_pdf;
-use crate::{Failure, cmyk_intent};
+use crate::{Failure, Missing, cmyk_intent};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn resolution(dpi: f64) -> Result<rasm_drawing::Resolution, Failure> { rasm_drawing::Resolution::try_new(LinearNumberDensity::new::<per_inch>(dpi)).map_err(|_| Failure::Missing("resolution")) }
+fn resolution(dpi: f64) -> Result<rasm_drawing::Resolution, Failure> { Ok(rasm_drawing::Resolution::try_new(LinearNumberDensity::new::<per_inch>(dpi))?) }
 
 #[rstest]
 #[case::exact_divisor(20)]
@@ -23,7 +23,7 @@ fn resolution(dpi: f64) -> Result<rasm_drawing::Resolution, Failure> { rasm_draw
 fn render_tiles_match_whole_page_including_boundary_pixels(#[case] tile: u16) -> Result<(), Failure> {
     let doc = raw_pdf(&[b"0 1 0 rg 20 20 160 60 re f 1 0 1 rg 40 40 20 20 re f"])?;
     let whole = render(&doc, 0, &Raster { resolution: resolution(72.0)?, .. })?;
-    let tiled = render(&doc, 0, &Raster { resolution: resolution(72.0)?, tile: NonZero::new(tile).ok_or(Failure::Missing("tile"))?, .. })?;
+    let tiled = render(&doc, 0, &Raster { resolution: resolution(72.0)?, tile: NonZero::new(tile).ok_or(Failure::Missing(Missing::Tile))?, .. })?;
     assert_eq!(whole.dimensions(), (200, 100));
     assert_eq!(tiled.dimensions(), whole.dimensions(), "tile size {tile}");
     let mismatch = tiled.enumerate_pixels().zip(whole.pixels()).find_map(|((x, y, got), want)| (got != want).then_some((x, y, got, want)));
@@ -77,7 +77,7 @@ fn compare_scores_identical_pages_as_one_and_penalizes_shifted_geometry() -> Res
     assert!(shifted.score < 0.95, "nonoverlapping shapes score {}", shifted.score);
     assert_matches!(
         compare([(&source, 4), (&source, 5)], &raster, &Algorithm::MSSIMSimple),
-        Err(PdfError::Refused(errors)) if matches!(errors.as_ref().as_slice(), [(Subject::Part(0), PdfError::Page { index: 4, count: 2 }), (Subject::Part(1), PdfError::Page { index: 5, count: 2 })])
+        Err(PdfError::Refused(errors)) if matches!(errors.as_ref(), [(Subject::Part(0), PdfError::Page { index: 4, count: 2 }), (Subject::Part(1), PdfError::Page { index: 5, count: 2 })])
     );
     Ok(())
 }

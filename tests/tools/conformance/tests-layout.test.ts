@@ -50,6 +50,25 @@ describe('tests-layout', () => {
         ).resolves.toStrictEqual([]);
     });
 
+    it('allows conditional OutputType Library stubs on non-host benchmarks while rejecting unconditional declarations', async () => {
+        await expect(
+            checked({
+                'tests/benchmarks/dotnet/Rasm.Metal/Rasm.Metal.Benchmarks.csproj': `<Project><PropertyGroup><OutputType Condition="'$(_MetalHost)' != 'true'">Library</OutputType></PropertyGroup></Project>`,
+                'tests/benchmarks/dotnet/Rasm.Metal/ConditionalGroup.csproj': `<Project><PropertyGroup Condition="'$(_MetalHost)' != 'true'"><OutputType>Library</OutputType></PropertyGroup></Project>`,
+            }),
+        ).resolves.toStrictEqual([]);
+
+        await expect(
+            checked({
+                'tests/benchmarks/dotnet/Rasm.Metal/Unconditional.csproj': '<Project><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>',
+                'tests/benchmarks/dotnet/Rasm.Metal/EmptyCondition.csproj': '<Project><PropertyGroup><OutputType Condition="">Library</OutputType></PropertyGroup></Project>',
+            }),
+        ).resolves.toStrictEqual([
+            { file: 'tests/benchmarks/dotnet/Rasm.Metal/EmptyCondition.csproj', message: 'benchmark manifests must not declare OutputType Library' },
+            { file: 'tests/benchmarks/dotnet/Rasm.Metal/Unconditional.csproj', message: 'benchmark manifests must not declare OutputType Library' },
+        ]);
+    });
+
     it('accepts absent test trees', async () => {
         await expect(checked({})).resolves.toStrictEqual([]);
     });

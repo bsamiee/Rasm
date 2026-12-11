@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Color
 internal import CustomDump
 internal import Foundation
 internal import Interaction
@@ -232,5 +233,14 @@ struct ContainersAndPickersTests {
         expectNoDifference(singleImage.size, CGSize(width: 420, height: 220))
         let outcomesDistinct = GuidedFlowOutcome.completed != GuidedFlowOutcome.dismissed
         #expect(outcomesDistinct)
+    }
+
+    @Test("ColorSwatch encodes linear RGB through ColorGamut.sRGB transfer curve")
+    func colorSwatchSRGBEncoding() {
+        let midLinear = PerceptualColor(gamut: .sRGB, linear: SIMD3(0.5, 0.5, 0.5))
+        let swatch = ColorSwatch(color: midLinear, weight: 0.5)
+        let bytes = swatch.encodedSRGBBytes
+        let encodedOK = abs(bytes.red - 188) <= 1 && abs(bytes.green - 188) <= 1 && abs(bytes.blue - 188) <= 1
+        #expect(encodedOK)
     }
 }

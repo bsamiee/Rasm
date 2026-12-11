@@ -42,6 +42,7 @@ clap                 = { workspace = true }
 color                = { workspace = true }
 comemo               = "0.5.1"
 criterion            = { workspace = true }
+dhat                 = { workspace = true }
 fontdb               = { workspace = true }
 indexmap             = { workspace = true }
 itertools            = { workspace = true }
@@ -60,6 +61,7 @@ rasm-typst           = { workspace = true }
 rasm-workbooks       = { workspace = true }
 rayon                = { workspace = true }
 rust_xlsxwriter      = { workspace = true, features = ["constant_memory"] }
+thiserror            = { workspace = true }
 typed_floats         = { workspace = true }
 typst                = { workspace = true }
 typst-bundle         = { workspace = true }
@@ -67,6 +69,7 @@ typst-kit            = { workspace = true, features = ["embedded-fonts"] }
 typst-layout         = { workspace = true }
 umya-spreadsheet     = { workspace = true }
 uom                  = { workspace = true }
+xxhash-rust          = { workspace = true }
 
 # --- [FEATURES] -------------------------------------------------------------------------
 

@@ -1,6 +1,0 @@
-module ShaderABI {
-    header "ui_shader_types.h"
-    header "overlay_shader_types.h"
-    header "compute_shader_types.h"
-    export *
-}

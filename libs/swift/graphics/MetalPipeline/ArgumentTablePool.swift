@@ -43,20 +43,24 @@ public struct ArgumentTableWriter: ~Copyable, ~Sendable {
         table.setTexture(resourceID, index: index)
     }
 
-    public func setTexture(_ texture: any MTLTexture, at index: Int) {
-        table.setTexture(texture.gpuResourceID, index: index)
+    public func setTexture(_ texture: any MTLTexture, at index: Int, residency: inout RecordingResidency) {
+        residency.retain(texture)
+        setTexture(texture.gpuResourceID, at: index)
     }
 
-    public func setBuffer(_ buffer: any MTLBuffer, at index: Int, offset: Int = 0) {
-        table.setAddress(buffer.gpuAddress + UInt64(offset), index: index)
+    public func setBuffer(_ buffer: any MTLBuffer, at index: Int, residency: inout RecordingResidency, offset: Int = 0) {
+        precondition(offset >= 0 && offset <= buffer.length)
+        residency.retain(buffer)
+        setAddress(buffer.gpuAddress + UInt64(offset), at: index)
     }
 
     public func setSamplerState(_ resourceID: MTLResourceID, at index: Int) {
         table.setSamplerState(resourceID, index: index)
     }
 
-    public func setSamplerState(_ sampler: any MTLSamplerState, at index: Int) {
-        table.setSamplerState(sampler.gpuResourceID, index: index)
+    public func setSamplerState(_ sampler: any MTLSamplerState, at index: Int, residency: inout RecordingResidency) {
+        residency.retain(sampler: sampler)
+        setSamplerState(sampler.gpuResourceID, at: index)
     }
 }
 
@@ -104,11 +108,9 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
         descriptor.maxTextureBindCount = sizes.textures
         descriptor.maxSamplerStateBindCount = sizes.samplers
         descriptor.initializeBindings = true
-        return try Result(catching: { try device.makeArgumentTable(descriptor: descriptor) })
-            .mapError { error in
-                MetalPipelineError(subject: "ArgumentTablePool", reason: .resourceCreationFailed("MTL4ArgumentTable: \(error.localizedDescription)"))
-            }
-            .get()
+        return try mapMetalError(subject: "ArgumentTablePool", { error in .resourceCreationFailed("MTL4ArgumentTable: \(error.localizedDescription)") }) {
+            try device.makeArgumentTable(descriptor: descriptor)
+        }
     }
 
     private static func clear(_ table: any MTL4ArgumentTable, sizes: ArgumentTableSizes) {

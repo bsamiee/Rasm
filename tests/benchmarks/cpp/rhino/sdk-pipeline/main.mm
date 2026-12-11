@@ -58,12 +58,12 @@ constexpr std::size_t pick_pointer_count = 256U;
 
 auto place(ON_3dPoint point) noexcept -> rasm_rhino_place { return {.x = {.constant = point.x, .program = {}}, .y = {.constant = point.y, .program = {}}, .z = {.constant = point.z, .program = {}}}; }
 
-template <ON::view_projection projection>
+template <ON::view_projection Projection>
 auto make_viewport() -> ON_Viewport {
     ON_Viewport viewport;
-    bool configured = viewport.SetProjection(projection) && viewport.SetCameraLocation(ON_3dPoint{45.0, -55.0, 38.0}) && viewport.SetCameraDirection(ON_3dVector{-45.0, 55.0, -38.0})
+    bool configured = viewport.SetProjection(Projection) && viewport.SetCameraLocation(ON_3dPoint{45.0, -55.0, 38.0}) && viewport.SetCameraDirection(ON_3dVector{-45.0, 55.0, -38.0})
                       && viewport.SetCameraUp(ON_3dVector::ZAxis)
-                      && (projection == ON::perspective_view ? viewport.SetFrustum(-1.6, 1.6, -0.9, 0.9, 1.0, 400.0) : viewport.SetFrustum(-80.0, 80.0, -45.0, 45.0, 1.0, 400.0))
+                      && (Projection == ON::perspective_view ? viewport.SetFrustum(-1.6, 1.6, -0.9, 0.9, 1.0, 400.0) : viewport.SetFrustum(-80.0, 80.0, -45.0, 45.0, 1.0, 400.0))
                       && viewport.SetScreenPort(0, 1920, 1080, 0, 0, 1);
     benchmark::DoNotOptimize(configured);
     return viewport;
@@ -86,28 +86,35 @@ auto primitive_builds_bench(benchmark::State& state) -> void {
     Rows rows{};
     rows.parts.resize(1U);
     rows.parts.front().primitives.count = count;
-    rows.primitives =
-        std::views::iota(0U, count)
-        | std::views::transform([&](std::uint32_t index) {
-              const auto origin = place(ON_3dPoint{lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 20.0});
-              const double angle = lcg.next_unit() * ON_2PI;
-              const double outer = 2.5 + lcg.next_unit() * 4.0;
-              const double extent = 0.5 + lcg.next_unit() * (ON_2PI - 0.6);
-              const rasm_rhino_plane plane{
-                  .origin = {}, .xaxis = {std::cos(angle), std::sin(angle), 0.0}, .yaxis = {-std::sin(angle), std::cos(angle), 0.0}, .zaxis = {0.0, 0.0, 1.0}, .equation = {0.0, 0.0, 1.0, 0.0}};
-              const std::array inner{outer, 0.5 * outer, 0.0};
-              return Primitive{.shape = rasm_rhino_sector{
-                                   .plane = plane,
-                                   .origin = origin,
-                                   .inner = {.constant = inner[index % inner.size()], .program = {}},
-                                   .outer = {.constant = outer, .program = {}},
-                                   .from = {},
-                                   .to = {.constant = extent, .program = {}},
-                                   .start_arrow = 0,
-                                   .end_arrow = 0,
-                               }};
-          })
-        | std::ranges::to<std::vector>();
+    rows.primitives = std::views::iota(0U, count)
+                      | std::views::transform([&](std::uint32_t index) {
+                            const auto origin = place(ON_3dPoint{lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 20.0});
+                            const double angle = lcg.next_unit() * ON_2PI;
+                            const double outer = 2.5 + (lcg.next_unit() * 4.0);
+                            const double extent = 0.5 + (lcg.next_unit() * (ON_2PI - 0.6));
+                            const rasm_rhino_plane plane{
+                                .origin = {},
+                                .xaxis = {.x = std::cos(angle), .y = std::sin(angle), .z = 0.0},
+                                .yaxis = {.x = -std::sin(angle), .y = std::cos(angle), .z = 0.0},
+                                .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
+                                .equation = {0.0, 0.0, 1.0, 0.0},
+                            };
+                            const std::array inner{outer, 0.5 * outer, 0.0};
+                            return Primitive{
+                                .shape =
+                                    rasm_rhino_sector{
+                                        .plane = plane,
+                                        .origin = origin,
+                                        .inner = {.constant = inner[index % inner.size()], .program = {}},
+                                        .outer = {.constant = outer, .program = {}},
+                                        .from = {},
+                                        .to = {.constant = extent, .program = {}},
+                                        .start_arrow = 0,
+                                        .end_arrow = 0,
+                                    },
+                            };
+                        })
+                      | std::ranges::to<std::vector>();
     const List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
     Evaluation evaluation{};
     evaluation.built.resize(count);
@@ -142,12 +149,12 @@ auto primitive_builds_bench(benchmark::State& state) -> void {
     state.SetComplexityN(state.range(0));
 }
 
-template <ON::view_projection projection>
+template <ON::view_projection Projection>
 auto hit_testing_bench(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
-    Deterministic_lcg lcg{sdk_pipeline_seed ^ count ^ static_cast<std::uint32_t>(projection)};
+    Deterministic_lcg lcg{sdk_pipeline_seed ^ count ^ static_cast<std::uint32_t>(Projection)};
     CRhinoViewport viewport;
-    const auto vp = make_viewport<projection>();
+    const auto vp = make_viewport<Projection>();
     if (!viewport.SetVP(vp, false, false)) {
         state.SkipWithError("Rhino viewport could not be initialized");
         return;

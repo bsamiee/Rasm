@@ -1,6 +1,6 @@
 #![feature(default_field_values)]
 
-use std::io::{self, Write as _};
+use std::io;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -9,6 +9,7 @@ use nonempty_collections::NEVec;
 use rasm_cli::{Artifact, CommandError, DERIVED, Folder, Invocation, Layers};
 use rasm_telemetry::process::Program;
 use serde_json::json;
+use tokio::io::AsyncWriteExt as _;
 use tokio::runtime::Builder;
 use tracing_subscriber::layer::Identity;
 
@@ -49,11 +50,12 @@ fn main() -> ExitCode {
                 "state": folders[Folder::State].as_ref().map(|path| path.as_str()),
                 "runtime": folders[Folder::Runtime].as_ref().map(|path| path.as_str()),
             });
-            writeln!(io::stdout(), "{rendered}").map_err(CommandError::from).map_err(NEVec::new)?;
+            let mut stdout = tokio::io::stdout();
+            stdout.write_all(format!("{rendered}\n").as_bytes()).await.map_err(CommandError::from).map_err(NEVec::new)?;
             if args.wait {
-                io::stdout().flush().map_err(CommandError::from).map_err(NEVec::new)?;
+                stdout.flush().await.map_err(CommandError::from).map_err(NEVec::new)?;
                 signals.next().await.ok_or_else(|| NEVec::new(CommandError::File(io::Error::other("signals ended"))))?;
-                writeln!(io::stdout(), "shutdown").map_err(CommandError::from).map_err(NEVec::new)?;
+                stdout.write_all(b"shutdown\n").await.map_err(CommandError::from).map_err(NEVec::new)?;
             }
             Ok(())
         },

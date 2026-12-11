@@ -141,7 +141,7 @@ def test_history_add_coalesces_strictly_inside_half_open_window_when_future_is_e
     """Coalescing requires an empty future, a differing head, and a non-negative delta strictly below the interval."""
     start = History(past=(Dated(moment=_T0, value="A"), Dated(moment=_T0 - datetime.timedelta(minutes=1), value="old")), future=future)
     moment = _T0 + datetime.timedelta(seconds=delta)
-    updated = start.add(Dated(moment=moment, value="B"), Retention(capacity=10, interval=datetime.timedelta(seconds=interval)))
+    updated = start.add(Dated(moment=moment, value="B"), Retention(interval=datetime.timedelta(seconds=interval)))
     assert (updated.future, tuple(entry.value for entry in updated.past), updated.past[0].moment) == ((), values, moment)
 
 
@@ -153,7 +153,7 @@ def test_history_add_deduplicates_older_entries_and_enforces_capacity() -> None:
         future=(Dated(moment=_T0 + datetime.timedelta(seconds=30), value="R"),),
     )
     revisited = history.add(Dated(moment=_T0 + datetime.timedelta(seconds=10), value="B"), retention)
-    assert revisited.future == ()
+    assert not revisited.future
     assert tuple(entry.value for entry in revisited.past) == ("B", "A", "C")
 
     same_as_head = revisited.add(Dated(moment=_T0 + datetime.timedelta(seconds=11), value="B"), retention)

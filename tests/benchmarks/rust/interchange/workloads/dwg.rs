@@ -1,7 +1,7 @@
 use core::cell::RefCell;
 use core::f64::consts::FRAC_PI_2;
 use core::hint::black_box;
-use core::mem;
+use core::{iter, mem};
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -10,14 +10,15 @@ use acadrust::objects::{Layout, ObjectType, PlotPaperUnits};
 use acadrust::tables::BlockRecord;
 use acadrust::{CadDocument, DwgReadOptions, DxfVersion, ReadOutcome, Vector3};
 use kurbo::{PathEl, Point, Rect, Shape as _};
-use rasm_bench::{Xxh3, assert_digest, must};
+use rasm_bench::{assert_digest, must};
 use rasm_drawing::Element;
 use rasm_drawing::pages::{Layer, affine};
 use rasm_dwg::linework::{Projection, layers};
 use rasm_dwg::{Format, Reading, Unit, layouts, read, write};
 use typed_floats::tf64::StrictlyPositiveFinite;
+use xxhash_rust::xxh3::Xxh3;
 
-use super::{Prepared, Regime, must_many, prepared};
+use super::{Failure, Prepared, Regime, must_many, prepared};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,7 +73,7 @@ const TOLERANCE: f64 = 0.001;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fn block_shapes(regime: Regime) -> &'static [Shape] {
+fn block_shapes(regime: Regime) -> &'static [Shape] {
     match regime {
         Regime::Compact => &[Shape::Line, Shape::Arc],
         Regime::Complex => &[Shape::Line, Shape::Arc, Shape::Spline],
@@ -141,42 +142,41 @@ fn fixture(count: u32, regime: Regime) -> Arc<[u8]> {
 
 fn decoded(bytes: &Arc<[u8]>) -> ReadOutcome { must(read(Cursor::new(Arc::clone(black_box(bytes))), Reading { options: DwgReadOptions { failsafe: false, ..DwgReadOptions::default() }, .. })) }
 
-fn source_entity(entity: &EntityType) -> (f64, Shape) {
-    match entity {
-        EntityType::Line(line) => {
-            assert!((line.end.x - line.start.x - 4.0).abs() < 1.0e-9, "line width");
-            assert!([line.start.y, line.end.y, line.start.z, line.end.z].into_iter().all(|coordinate| coordinate.abs() < 1.0e-9), "line baseline");
-            (line.start.x, Shape::Line)
-        }
-        EntityType::Arc(arc) => {
-            assert!((arc.radius - 2.0).abs() < 1.0e-9 && (arc.center.y - 2.0).abs() < 1.0e-9 && arc.center.z.abs() < 1.0e-9, "arc radius and center");
-            assert!(arc.start_angle.abs() < 1.0e-9 && (arc.end_angle - FRAC_PI_2).abs() < 1.0e-9, "arc quarter sweep");
-            (arc.center.x - 2.0, Shape::Arc)
-        }
-        EntityType::Spline(spline) => {
-            assert!(spline.flags.rational && spline.degree == 2, "rational quadratic spline");
-            let [start, middle, end] = spline.control_points.as_slice() else {
-                return must(Err("spline control points"));
-            };
-            assert!((middle.x - start.x - 2.0).abs() < 1.0e-9 && (middle.y - 4.0).abs() < 1.0e-9, "middle spline control point");
-            assert!((end.x - start.x - 4.0).abs() < 1.0e-9 && end.y.abs() < 1.0e-9 && start.y.abs() < 1.0e-9, "spline endpoints");
-            assert!([start.z, middle.z, end.z].into_iter().all(|coordinate| coordinate.abs() < 1.0e-9), "planar spline control points");
-            for (name, observed, expected) in [("weights", spline.weights.as_slice(), [1.0, 0.75, 1.0].as_slice()), ("knots", spline.knots.as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0].as_slice())] {
-                assert_eq!(observed.len(), expected.len(), "rational spline {name} count");
-                assert!(observed.iter().zip(expected).all(|(got, want)| (got - want).abs() < 1.0e-9), "rational spline {name}");
-            }
-            (start.x, Shape::Spline)
-        }
-        EntityType::Insert(insert) => {
-            assert_eq!(insert.block_name, BLOCK, "insert block reference");
-            assert!(insert.insert_point.y.abs() < 1.0e-9 && insert.insert_point.z.abs() < 1.0e-9, "insert baseline");
-            (insert.insert_point.x, Shape::Insert)
-        }
-        _ => must(Err("unexpected source entity")),
-    }
-}
-
 fn verify_decoded(count: u32, regime: Regime, outcome: &ReadOutcome) -> u64 {
+    fn source_entity(entity: &EntityType) -> (f64, Shape) {
+        match entity {
+            EntityType::Line(line) => {
+                assert!((line.end.x - line.start.x - 4.0).abs() < 1.0e-9, "line width");
+                assert!([line.start.y, line.end.y, line.start.z, line.end.z].into_iter().all(|coordinate| coordinate.abs() < 1.0e-9), "line baseline");
+                (line.start.x, Shape::Line)
+            }
+            EntityType::Arc(arc) => {
+                assert!((arc.radius - 2.0).abs() < 1.0e-9 && (arc.center.y - 2.0).abs() < 1.0e-9 && arc.center.z.abs() < 1.0e-9, "arc radius and center");
+                assert!(arc.start_angle.abs() < 1.0e-9 && (arc.end_angle - FRAC_PI_2).abs() < 1.0e-9, "arc quarter sweep");
+                (arc.center.x - 2.0, Shape::Arc)
+            }
+            EntityType::Spline(spline) => {
+                assert!(spline.flags.rational && spline.degree == 2, "rational quadratic spline");
+                let [start, middle, end] = &spline.control_points else {
+                    return must(Err(Failure::SplineControlPoints));
+                };
+                assert!((middle.x - start.x - 2.0).abs() < 1.0e-9 && (middle.y - 4.0).abs() < 1.0e-9, "middle spline control point");
+                assert!((end.x - start.x - 4.0).abs() < 1.0e-9 && end.y.abs() < 1.0e-9 && start.y.abs() < 1.0e-9, "spline endpoints");
+                assert!([start.z, middle.z, end.z].into_iter().all(|coordinate| coordinate.abs() < 1.0e-9), "planar spline control points");
+                for (name, observed, expected) in [("weights", spline.weights.as_slice(), [1.0, 0.75, 1.0].as_slice()), ("knots", spline.knots.as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0].as_slice())] {
+                    assert_eq!(observed.len(), expected.len(), "rational spline {name} count");
+                    assert!(iter::zip(observed, expected).all(|(got, want)| (got - want).abs() < 1.0e-9), "rational spline {name}");
+                }
+                (start.x, Shape::Spline)
+            }
+            EntityType::Insert(insert) => {
+                assert_eq!(insert.block_name, BLOCK, "insert block reference");
+                assert!(insert.insert_point.y.abs() < 1.0e-9 && insert.insert_point.z.abs() < 1.0e-9, "insert baseline");
+                (insert.insert_point.x, Shape::Insert)
+            }
+            _ => must(Err(Failure::UnexpectedSourceEntity)),
+        }
+    }
     assert_eq!(outcome.document.header.insertion_units, Unit::Millimeters as i16, "decoded insertion units");
     assert!(outcome.stats.has_usable_drawing_data(), "decoded DWG records");
     assert!(!outcome.stats.recovered(), "DWG reader reported recovery");
@@ -202,7 +202,7 @@ fn verify_decoded(count: u32, regime: Regime, outcome: &ReadOutcome) -> u64 {
         .collect::<Vec<_>>();
     block.sort_unstable();
     assert_eq!(block, block_shapes(regime), "block contains all source shapes");
-    for (expected_shape, observed_shape) in block_shapes(regime).iter().zip(block) {
+    for (expected_shape, observed_shape) in iter::zip(block_shapes(regime), block) {
         expected.update(&[expected_shape.code()]);
         actual.update(&[observed_shape.code()]);
     }
@@ -215,7 +215,7 @@ fn verify_decoded(count: u32, regime: Regime, outcome: &ReadOutcome) -> u64 {
             assert!((line.end - Vector3::new(410.0, 10.0, 0.0)).length() < 1.0e-9, "paper border end");
             (overall, viewports, borders + 1)
         }
-        _ => must(Err("unexpected paper-space entity")),
+        _ => must(Err(Failure::UnexpectedPaperEntity)),
     });
     assert_eq!((overall, viewports, borders), (1, 1, 1), "DWG paper space must preserve both the overall and detail viewports and the border");
     let digest = actual.digest();
@@ -230,67 +230,65 @@ fn close(actual: Rect, expected: Rect) {
     );
 }
 
-fn expected_bounds(shape: Shape, x: f64) -> Rect {
-    match shape {
-        Shape::Line => Rect::new(x, 0.0, x + 4.0, 0.0),
-        Shape::Arc => Rect::new(x + 2.0, 2.0, x + 4.0, 4.0),
-        Shape::Spline => Rect::new(x, 0.0, x + 4.0, 12.0 / 7.0),
-        Shape::Insert => must(Err("unexpanded insert")),
-    }
-}
-
-fn verify_layers(count: u32, regime: Regime, layers: &[Layer]) -> u64 {
-    let mut observed = layers
-        .iter()
-        .flat_map(|layer| &layer.elements)
-        .map(|element| {
-            let Element::Stroke { path, .. } = element else {
-                return must(Err("expected projected stroke"));
-            };
-            let shape = match (path.elements().iter().any(|command| matches!(command, PathEl::CurveTo(..))), path.elements().len()) {
-                (true, _) => Shape::Arc,
-                (false, 0..=2) => Shape::Line,
-                (false, _) => Shape::Spline,
-            };
-            (shape, path.bounding_box())
-        })
-        .collect::<Vec<_>>();
-    let order = |(left_shape, left_bounds): &(Shape, Rect), (right_shape, right_bounds): &(Shape, Rect)| left_bounds.x0.total_cmp(&right_bounds.x0).then(left_shape.cmp(right_shape));
-    observed.sort_unstable_by(order);
-    let mut expected = (0..model_count(count, regime))
-        .flat_map(|index| {
-            let shape = Shape::of(index, regime);
-            let shapes = match shape {
-                Shape::Insert => block_shapes(regime).to_vec(),
-                _ => vec![shape],
-            };
-            shapes.into_iter().map(move |expanded| (expanded, expected_bounds(expanded, station(index))))
-        })
-        .collect::<Vec<_>>();
-    expected.sort_unstable_by(order);
-    assert_eq!(observed.len(), expected.len(), "expanded stroke count");
-    let (mut want, mut got) = (Xxh3::new(), Xxh3::new());
-    for ((shape, bounds), (expected_shape, expected_bounds)) in observed.into_iter().zip(expected) {
-        close(bounds, expected_bounds);
-        want.update(&[expected_shape.code()]);
-        got.update(&[shape.code()]);
-        for (expected_coordinate, observed_coordinate) in [expected_bounds.x0, expected_bounds.y0, expected_bounds.x1, expected_bounds.y1].into_iter().zip([bounds.x0, bounds.y0, bounds.x1, bounds.y1])
-        {
-            want.update(&((expected_coordinate * 10.0).round() + 0.0).to_bits().to_le_bytes());
-            got.update(&((observed_coordinate * 10.0).round() + 0.0).to_bits().to_le_bytes());
-        }
-    }
-    let digest = got.digest();
-    must(assert_digest(want.digest(), digest));
-    digest
-}
-
 pub(super) fn parse(count: u32, regime: Regime) -> Prepared {
     let bytes = fixture(count, regime);
     prepared(move || decoded(&bytes), move |outcome| verify_decoded(count, regime, outcome))
 }
 
 pub(super) fn expand(count: u32, regime: Regime) -> Prepared {
+    fn verify_layers(count: u32, regime: Regime, layers: &[Layer]) -> u64 {
+        fn expected_bounds(shape: Shape, x: f64) -> Rect {
+            match shape {
+                Shape::Line => Rect::new(x, 0.0, x + 4.0, 0.0),
+                Shape::Arc => Rect::new(x + 2.0, 2.0, x + 4.0, 4.0),
+                Shape::Spline => Rect::new(x, 0.0, x + 4.0, 12.0 / 7.0),
+                Shape::Insert => must(Err(Failure::UnexpandedInsert)),
+            }
+        }
+        let mut observed = layers
+            .iter()
+            .flat_map(|layer| &layer.elements)
+            .map(|element| {
+                let Element::Stroke { path, .. } = element else {
+                    return must(Err(Failure::ExpectedStroke));
+                };
+                let shape = match (path.elements().iter().any(|command| matches!(command, PathEl::CurveTo(..))), path.elements().len()) {
+                    (true, _) => Shape::Arc,
+                    (false, 0..=2) => Shape::Line,
+                    (false, _) => Shape::Spline,
+                };
+                (shape, path.bounding_box())
+            })
+            .collect::<Vec<_>>();
+        let order = |(left_shape, left_bounds): &(Shape, Rect), (right_shape, right_bounds): &(Shape, Rect)| left_bounds.x0.total_cmp(&right_bounds.x0).then(left_shape.cmp(right_shape));
+        observed.sort_unstable_by(order);
+        let mut expected = (0..model_count(count, regime))
+            .flat_map(|index| {
+                let shape = Shape::of(index, regime);
+                let shapes = match shape {
+                    Shape::Insert => block_shapes(regime).to_vec(),
+                    Shape::Line | Shape::Arc | Shape::Spline => vec![shape],
+                };
+                shapes.into_iter().map(move |expanded| (expanded, expected_bounds(expanded, station(index))))
+            })
+            .collect::<Vec<_>>();
+        expected.sort_unstable_by(order);
+        assert_eq!(observed.len(), expected.len(), "expanded stroke count");
+        let (mut want, mut got) = (Xxh3::new(), Xxh3::new());
+        for ((shape, bounds), (expected_shape, expected_bounds)) in iter::zip(observed, expected) {
+            close(bounds, expected_bounds);
+            want.update(&[expected_shape.code()]);
+            got.update(&[shape.code()]);
+            for (expected_coordinate, observed_coordinate) in iter::zip([expected_bounds.x0, expected_bounds.y0, expected_bounds.x1, expected_bounds.y1], [bounds.x0, bounds.y0, bounds.x1, bounds.y1])
+            {
+                want.update(&((expected_coordinate * 10.0).round() + 0.0).to_bits().to_le_bytes());
+                got.update(&((observed_coordinate * 10.0).round() + 0.0).to_bits().to_le_bytes());
+            }
+        }
+        let digest = got.digest();
+        must(assert_digest(want.digest(), digest));
+        digest
+    }
     let outcome = decoded(&fixture(count, regime));
     let _verified = verify_decoded(count, regime, &outcome);
     let document = RefCell::new(outcome.document);
@@ -318,7 +316,7 @@ pub(super) fn expand(count: u32, regime: Regime) -> Prepared {
             }
             let mut paper = page.layers.iter().flat_map(|layer| &layer.elements);
             let Some(Element::Stroke { path, .. }) = paper.next() else {
-                return must(Err("paper border"));
+                return must(Err(Failure::MissingPaperBorder));
             };
             assert!(paper.next().is_none(), "only one paper border");
             close(path.bounding_box(), Rect::new(10.0, 287.0, 410.0, 287.0));

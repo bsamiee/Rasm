@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
@@ -8,7 +9,7 @@ use newtype_uuid::GenericUuid as _;
 use rasm_bcf::{CommentUuid, Document, Extension, IfcGuid, Project, Text, Topic, Uuid, ViewSetupHint, presentation, read};
 use rstest::rstest;
 
-use crate::{Failure, PNG_1X1, text, topic_uuid, viewpoint_uuid, zip_bytes};
+use crate::{Failure, Missing, PNG_1X1, text, topic_uuid, viewpoint_uuid, zip_bytes};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -110,18 +111,21 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
     assert_eq!(extensions[Extension::User], IndexSet::from([text("legacy@example.com")?]), "namespaced XSD UserIdType");
     let docs = AsRef::<IndexMap<_, Document>>::as_ref(&issues);
     assert_eq!(docs.len(), 1, "internal ../doc.pdf promoted to Document");
-    let doc = docs.values().next().ok_or(Failure::Missing("upgraded document"))?;
+    let doc = docs.values().next().ok_or(Failure::Missing(Missing::UpgradedDocument))?;
     assert_eq!(doc.filename.as_str(), "doc.pdf");
     assert_eq!(doc.content.as_ref(), b"%PDF-1.4\n");
-    let topic = AsRef::<IndexMap<_, Topic>>::as_ref(&issues).get(&tid).ok_or(Failure::Missing("topic"))?;
-    assert_eq!(topic.files.iter().map(|file| file.reference.as_ref().map(|resource| (resource.reference.as_str(), resource.content.as_deref()))).collect::<Vec<_>>(), vec![Some(("arch.ifc", Some(b"IFC".as_slice())))]);
+    let topic = AsRef::<IndexMap<_, Topic>>::as_ref(&issues).get(&tid).ok_or(Failure::Missing(Missing::Topic))?;
+    assert_eq!(
+        topic.files.iter().map(|file| file.reference.as_ref().map(|resource| (resource.reference.as_str(), resource.content.as_deref()))).collect::<Vec<_>>(),
+        vec![Some(("arch.ifc", Some(b"IFC".as_slice())))]
+    );
     assert_eq!(topic.labels, IndexSet::from([text("Arch")?]));
     assert_eq!(topic.reference_links, vec![text("https://example.com/issue/1")?]);
     assert_eq!(topic.comments[&CommentUuid::from_untyped_uuid(cid)].remark, EitherOrBoth::Both(text("Check clearance")?, vid));
     assert_eq!(topic.document_references.len(), 2);
     assert!(topic.document_references.values().any(|r| matches!(&r.target, Either::Right(url) if url.as_str() == "https://example.com/ext.pdf")));
     assert!(topic.document_references.values().any(|r| matches!(r.target, Either::Left(id) if docs.contains_key(&id))));
-    let vis = topic.viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing("visualization"))?;
+    let vis = topic.viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
     assert_eq!(topic.viewpoints[&vid].snapshot.as_ref().map(AsRef::<[u8]>::as_ref), Some(PNG_1X1));
     assert_eq!(vis.camera.aspect_ratio.into_inner(), 1.0, "missing BCF 2.1 AspectRatio defaults to 1.0");
     Ok(())
@@ -162,15 +166,15 @@ fn bcf21_view_setup_hints_preserve_default_and_category_visibility(#[case] state
     );
     let bytes = zip_bytes(&[("bcf.version", VERSION_21.as_bytes()), (&format!("{tid}/markup.bcf"), markup.as_bytes()), (&format!("{tid}/view.bcfv"), bcfv.as_bytes())])?;
     let issues = read(Cursor::new(bytes))?;
-    let vis = AsRef::<IndexMap<_, Topic>>::as_ref(&issues)[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing("visualization"))?;
-    let visibility = vis.components.visibility.as_ref().ok_or(Failure::Missing("visibility"))?;
+    let vis = AsRef::<IndexMap<_, Topic>>::as_ref(&issues)[&tid].viewpoints[&vid].visualization.as_ref().ok_or(Failure::Missing(Missing::Visualization))?;
+    let visibility = vis.components.visibility.as_ref().ok_or(Failure::Missing(Missing::Visibility))?;
     assert_eq!(visibility.default, expected_default, "BCF 2.1 default for {stated}");
     assert_eq!(visibility.view_setup_hints, BTreeSet::from([ViewSetupHint::Spaces]));
     let wall = EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(0x0001)));
     let present = presentation(&vis.components);
     assert_eq!(present(Some(&wall), None).is_some(), expected_default, "regular component visibility");
-    assert!(present(Some(&wall), Some(ViewSetupHint::Spaces)).is_some(), "SpacesVisible=true must remain visible");
-    assert!(present(Some(&wall), Some(ViewSetupHint::Openings)).is_none(), "OpeningsVisible=false must stay hidden");
+    assert_matches!(present(Some(&wall), Some(ViewSetupHint::Spaces)), Some(_), "SpacesVisible=true must remain visible");
+    assert_matches!(present(Some(&wall), Some(ViewSetupHint::Openings)), None, "OpeningsVisible=false must stay hidden");
     Ok(())
 }
 

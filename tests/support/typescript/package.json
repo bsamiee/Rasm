@@ -50,13 +50,13 @@
         "./nx/windows-path": "./nx/windows-path.ts",
         "./nx/workspace": "./nx/workspace.ts",
         "./nx/workspace-env": "./nx/workspace-env.ts",
-        "./package.json": "./package.json",
         "./playwright/config": "./playwright/config.ts",
         "./playwright/extension": "./playwright/extension.ts",
         "./vitest": "./vitest.ts",
         "./web/accessibility": "./web/accessibility.ts",
         "./web/html": "./web/html.ts",
-        "./web/served": "./web/served.ts"
+        "./web/served": "./web/served.ts",
+        "./package.json": "./package.json"
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",

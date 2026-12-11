@@ -13,7 +13,10 @@ fn benchmarks() -> Vec<Benchmark> {
     #[cfg(target_os = "macos")]
     must(rasm_bench::request_interactive_qos());
     Scenario::all()
-        .filter(|scenario| matches!(scenario.workload, Workload::ParquetLookup))
+        .filter(|scenario| match scenario.workload {
+            Workload::ParquetLookup => true,
+            Workload::ParquetScan | Workload::IpcGroupBy => false,
+        })
         .map(|scenario| {
             let name = format!("arrow/{}/{}", scenario.workload.name(), scenario.parameter());
             benchmark_fn(name, move |bencher| {

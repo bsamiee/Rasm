@@ -12,7 +12,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
 
-from rasm.testing.hosting import Answer, Hosted, Received
+from rasm.testing.hosting import Answer, Hosted
 from rasm_telemetry.otlp import Collector
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -20,19 +20,6 @@ from rasm_telemetry.otlp import Collector
 pytestmark = pytest.mark.usefixtures("isolated_telemetry")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _decoded(request: Received, /) -> ExportTraceServiceRequest:
-    match request.headers.get("content-encoding"):
-        case "gzip":
-            payload = gzip.decompress(request.body)
-        case "deflate":
-            payload = zlib.decompress(request.body)
-        case _:
-            payload = request.body
-    envelope = ExportTraceServiceRequest()
-    envelope.ParseFromString(payload)
-    return envelope
 
 
 @pytest.mark.parametrize(
@@ -76,7 +63,15 @@ def test_collector_posts_protobuf_spans(
     (request,) = received
     assert (request.method, request.path, request.headers.get("content-encoding")) == ("POST", path, encoding)
     assert headers.items() <= request.headers.items()
-    envelope = _decoded(request)
+    match request.headers.get("content-encoding"):
+        case "gzip":
+            payload = gzip.decompress(request.body)
+        case "deflate":
+            payload = zlib.decompress(request.body)
+        case _:
+            payload = request.body
+    envelope = ExportTraceServiceRequest()
+    envelope.ParseFromString(payload)
     (wire_span,) = (span for resource_spans in envelope.resource_spans for scope_spans in resource_spans.scope_spans for span in scope_spans.spans)
     (mem_span,) = memory.get_finished_spans()
     assert mem_span.context is not None

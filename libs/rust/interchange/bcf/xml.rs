@@ -367,9 +367,7 @@ impl<'xml> Writer<'xml> {
         self.keyed(node, ancestors, element, None, &keys.iter().map(|&key| (key, ())).collect::<IndexMap<_, _>>())
     }
 
-    pub(super) fn file(&self, name: &str, content: &[u8], method: CompressionMethod) -> Result<(), BcfError> {
-        (self.store)(&resolve(self.entry, name)?, content, Sha256::digest(content), method)
-    }
+    pub(super) fn file(&self, name: &str, content: &[u8], method: CompressionMethod) -> Result<(), BcfError> { (self.store)(&resolve(self.entry, name)?, content, Sha256::digest(content), method) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -452,7 +450,8 @@ pub(super) fn document<T>(
             (&["Components"], "ViewSetupHints", "ViewSetupHints", VISIBILITY_PATH),
         ];
         let document_element = xot.document_element(document)?;
-        if xot.node_name(document_element).is_some_and(|id| xot.local_name_str(id) == "ProjectExtension") {
+        let namespace = xot.node_name(document_element).map_or_else(|| xot.no_namespace(), |id| xot.namespace_for_name(id));
+        if xot.name_ns("ProjectExtension", namespace).is_some_and(|expected| xot.node_name(document_element) == Some(expected)) {
             rename(xot, document_element, PROJECT_INFO.1);
         }
         UPGRADES.iter().try_for_each(|&(parents, child, renamed, ancestors)| -> Result<(), xot::Error> {
@@ -473,12 +472,14 @@ pub(super) fn document<T>(
             })
         })?;
         let (external, is_external) = (xot.add_name(EXTERNAL), xot.add_name(IS_EXTERNAL));
+        let cameras = [ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA].map(|name| xot.name_ns(name, namespace));
+        let aspect_ratio = xot.name_ns(ASPECT_RATIO, namespace);
         xot.descendants(document_element).collect::<Vec<_>>().into_iter().try_for_each(|node| -> Result<(), xot::Error> {
             if let Some(value) = xot.get_attribute(node, external).map(str::to_owned) {
                 xot.set_attribute(node, is_external, value);
             }
-            let is_camera = xot.node_name(node).is_some_and(|id| matches!(xot.local_name_str(id), ORTHOGONAL_CAMERA | PERSPECTIVE_CAMERA));
-            if is_camera && xot.children(node).all(|child| xot.node_name(child).is_none_or(|id| xot.local_name_str(id) != ASPECT_RATIO)) {
+            let is_camera = xot.node_name(node).is_some_and(|id| cameras.contains(&Some(id)));
+            if is_camera && aspect_ratio.is_none_or(|expected| xot.children(node).all(|child| xot.node_name(child) != Some(expected))) {
                 let ratio = appended(xot, node, ASPECT_RATIO)?;
                 xot.append_text(ratio, "1")
             } else {

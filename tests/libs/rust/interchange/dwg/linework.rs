@@ -21,7 +21,7 @@ use rstest::rstest;
 use strict_num::NormalizedF64;
 use typed_floats::tf64::NonNaNFinite;
 
-use crate::{Failure, authoring, mm_doc, mm_unit, placement, projection, rect_region, srgb_pen, tol, visible_layer};
+use crate::{Failure, Missing, authoring, mm_doc, mm_unit, placement, projection, rect_region, srgb_pen, tol, visible_layer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,12 +55,12 @@ fn wipeout_inside_inserted_block_clips_prior_model_space_entities() -> Result<()
     doc.add_entity(EntityType::Line(Line::from_coords(7.0, 2.0, 0.0, 13.0, 2.0, 0.0)))?;
     let (_, out) = layers(&mut doc, &projection()?)?;
     let elements = out.into_iter().flat_map(|layer| layer.elements).collect::<Vec<_>>();
-    let [Element::Clip { region, keep: Side::Outside, elements: clipped }, Element::Stroke { path: after, .. }] = elements.as_slice() else {
-        return Err(Failure::Missing("outside clip followed by unmasked stroke"));
+    let [Element::Clip { region, keep: Side::Outside, elements: clipped }, Element::Stroke { path: after, .. }] = &elements else {
+        return Err(Failure::Missing(Missing::OutsideClipFollowedByUnmaskedStroke));
     };
     assert_eq!(region.bounding_box(), Rect::new(5.0, 0.0, 15.0, 10.0));
-    assert_abs_diff_eq!(region.area(), 100.0, epsilon = 1e-6);
-    let [Element::Stroke { path: before, .. }] = clipped.as_slice() else { return Err(Failure::Missing("clipped preceding stroke")) };
+    assert_abs_diff_eq!(region.area(), 100.0, epsilon = 1.0e-6);
+    let [Element::Stroke { path: before, .. }] = clipped.as_slice() else { return Err(Failure::Missing(Missing::ClippedPrecedingStroke)) };
     assert_eq!(before.bounding_box(), Rect::new(0.0, 5.0, 20.0, 5.0));
     assert_eq!(after.bounding_box(), Rect::new(7.0, 2.0, 13.0, 2.0));
     Ok(())
@@ -100,7 +100,7 @@ fn sort_entities_table_reorders_draw_sequence() -> Result<(), Failure> {
         .flat_map(|layer| layer.elements)
         .filter_map(|el| match el {
             Element::Stroke { path, .. } => Some(path.into_inner().bounding_box().x0),
-            _ => None,
+            Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
         .collect();
     assert_eq!(xs, vec![10.0, 0.0], "SortEntitiesTable lower sort handle draws first");
@@ -125,15 +125,15 @@ fn pdmode_and_pdsize_render_point_markers(#[case] mode: i16, #[case] expected: R
         .flat_map(|layer| layer.elements)
         .filter_map(|el| match el {
             Element::Stroke { path, .. } => Some(path.into_inner()),
-            _ => None,
+            Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
         .collect::<Vec<_>>();
-    let [path] = paths.as_slice() else { return Err(Failure::Missing("point marker")) };
-    assert_abs_diff_eq!(path.bounding_box().x0, expected.x0, epsilon = 1e-6);
-    assert_abs_diff_eq!(path.bounding_box().x1, expected.x1, epsilon = 1e-6);
-    assert_abs_diff_eq!(path.bounding_box().y0, expected.y0, epsilon = 1e-6);
-    assert_abs_diff_eq!(path.bounding_box().y1, expected.y1, epsilon = 1e-6);
-    assert_abs_diff_eq!(path.perimeter(1e-5), length, epsilon = 1e-3);
+    let [path] = &paths else { return Err(Failure::Missing(Missing::PointMarker)) };
+    assert_abs_diff_eq!(path.bounding_box().x0, expected.x0, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(path.bounding_box().x1, expected.x1, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(path.bounding_box().y0, expected.y0, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(path.bounding_box().y1, expected.y1, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(path.perimeter(1.0e-5), length, epsilon = 1.0e-3);
     Ok(())
 }
 
@@ -148,8 +148,9 @@ fn ctb_and_stb_plot_styles_override_color_lineweight_and_screening(#[case] filen
     let handle = doc.allocate_handle();
     doc.layers.add_or_replace(Layer { handle, plot_style: "Specific".to_owned(), ..Layer::new("PENS") });
     doc.add_entity(EntityType::Line(red_line))?;
-    let Some(ObjectType::Layout(layout)) = doc.objects.values_mut().find(|object| matches!(object, ObjectType::Layout(candidate) if candidate.block_record == doc.header.model_space_block_handle)) else {
-        return Err(Failure::Missing("model layout"));
+    let Some(ObjectType::Layout(layout)) = doc.objects.values_mut().find(|object| matches!(object, ObjectType::Layout(candidate) if candidate.block_record == doc.header.model_space_block_handle))
+    else {
+        return Err(Failure::Missing(Missing::ModelLayout));
     };
     layout.plot_style_sheet = filename.to_owned();
     let mut table = PlotStyleTable::identity(filename);
@@ -163,17 +164,17 @@ fn ctb_and_stb_plot_styles_override_color_lineweight_and_screening(#[case] filen
     } else {
         table.aci_entries[1] = entry;
     }
-    let (_, out) = layers(&mut doc, &Projection { tolerance: tol(1e-3)?, plot_styles: vec![table], .. })?;
+    let (_, out) = layers(&mut doc, &Projection { tolerance: tol(1.0e-3)?, plot_styles: vec![table], .. })?;
     let pen = out
         .into_iter()
         .flat_map(|layer| layer.elements)
         .find_map(|el| match el {
             Element::Stroke { pen, .. } => Some(pen),
-            _ => None,
+            Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
-        .ok_or(Failure::Missing("plotted stroke"))?;
-    assert_abs_diff_eq!(pen.width.into_inner(), expected_width, epsilon = 1e-6);
-    let DrawingColor::Srgb(rgb) = pen.color else { return Err(Failure::Missing("srgb color")) };
+        .ok_or(Failure::Missing(Missing::PlottedStroke))?;
+    assert_abs_diff_eq!(pen.width.into_inner(), expected_width, epsilon = 1.0e-6);
+    let DrawingColor::Srgb(rgb) = pen.color else { return Err(Failure::Missing(Missing::SrgbColor)) };
     let rgba = rgb.to_rgba8();
     assert_eq!((rgba.r, rgba.g, rgba.b), (128, 128, 128));
     Ok(())
@@ -185,7 +186,13 @@ fn ctb_and_stb_plot_styles_override_color_lineweight_and_screening(#[case] filen
 fn projected_entities_refuse_unrepresentable_geometry(#[case] entity: EntityType, #[case] expected: Refusal) -> Result<(), Failure> {
     let mut doc = mm_doc();
     let handle = doc.add_entity(entity)?;
-    assert_matches!(layers(&mut doc, &projection()?), Err(errors) if matches!(errors.first(), CadError::Refused { subject: rasm_dwg::Subject::Record { handle: refused, .. }, reason } if *reason == expected && *refused == handle));
+    assert_matches!(
+        layers(&mut doc, &projection()?),
+        Err(errors) if matches!(
+            errors.first(),
+            CadError::Refused { subject: rasm_dwg::Subject::Record { handle: refused, .. }, reason } if *reason == expected && *refused == handle
+        )
+    );
     Ok(())
 }
 
@@ -227,7 +234,7 @@ fn authoring_refuses_device_color() -> Result<(), Failure> {
 fn authoring_refuses_skewed_hatch_pattern() -> Result<(), Failure> {
     let skewed_hatch = Element::Hatch {
         region: rect_region(0.0, 0.0, 10.0, 10.0)?,
-        pattern: Pattern { families: nev![Family::try_new(Descriptor { angle: 0.0, origin: Point::ORIGIN, delta: kurbo::Vec2::new(0.0, 1.0), dashes: None }).map_err(|_| Failure::Missing("family"))?], target: Target::Model },
+        pattern: Pattern { families: nev![Family::try_new(Descriptor { angle: 0.0, origin: Point::ORIGIN, delta: kurbo::Vec2::new(0.0, 1.0), dashes: None })?], target: Target::Model },
         placement: placement(Affine::scale_non_uniform(2.0, 1.0))?,
         pen: srgb_pen(0, 0, 0, 0.25)?,
     };
@@ -303,7 +310,10 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
     let original_hatch = Element::Hatch {
         region: rect_region(0.0, 0.0, x, y).map_err(|error| TestCaseError::fail(error.to_string()))?,
         pattern: Pattern {
-            families: nev![Family::try_new(Descriptor { angle: 0.0, origin: Point::new(1.0, 2.0), delta: kurbo::Vec2::new(0.0, 2.5), dashes: None }).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?],
+            families: nev![
+                Family::try_new(Descriptor { angle: 0.0, origin: Point::new(1.0, 2.0), delta: kurbo::Vec2::new(0.0, 2.5), dashes: None })
+                    .map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?
+            ],
             target: Target::Model,
         },
         placement: placement(Affine::IDENTITY).map_err(|error| TestCaseError::fail(error.to_string()))?,
@@ -320,32 +330,36 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
         color: DrawingColor::Srgb(color::OpaqueColor::from_rgb8(80, 90, 100)),
         opacity: NormalizedF64::ONE,
     };
-    let doc = drawing(vec![visible_layer("A", vec![stroke, original_fill, original_hatch, original_text])], mm_unit().map_err(|error| TestCaseError::fail(error.to_string()))?, &authoring(Unit::Millimeters).map_err(|error| TestCaseError::fail(error.to_string()))?)
-        .map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
+    let doc = drawing(
+        vec![visible_layer("A", vec![stroke, original_fill, original_hatch, original_text])],
+        mm_unit().map_err(|error| TestCaseError::fail(error.to_string()))?,
+        &authoring(Unit::Millimeters).map_err(|error| TestCaseError::fail(error.to_string()))?,
+    )
+    .map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let mut bytes = Cursor::new(Vec::new());
     write(&doc, format, |_| false, &mut bytes).map_err(|error| TestCaseError::fail(error.to_string()))?;
     let mut reloaded = read(Cursor::new(bytes.into_inner()), Reading { options: DwgReadOptions::default(), .. }).map_err(|error| TestCaseError::fail(error.to_string()))?.document;
     let (_, out) = layers(&mut reloaded, &projection().map_err(|error| TestCaseError::fail(error.to_string()))?).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let elems: Vec<_> = out.into_iter().flat_map(|layer| layer.elements).collect();
-    let [Element::Stroke { path, linetype, pen }, Element::Fill { region: fill, .. }, Element::Hatch { region: hatch, pattern, .. }, Element::Text { text, .. }] = elems.as_slice() else {
+    let [Element::Stroke { path, linetype, pen }, Element::Fill { region: fill, .. }, Element::Hatch { region: hatch, pattern, .. }, Element::Text { text, .. }] = &elems else {
         return Err(TestCaseError::fail(format!("{format} lost or reordered the stroke, fill, hatch or text")));
     };
     let bb = path.bounding_box();
-    prop_assert!((bb.x1 - x).abs() <= 1e-3 && (bb.y1 - y).abs() <= 1e-3);
-    prop_assert!(bb.x0.abs() <= 1e-3 && bb.y0.abs() <= 1e-3);
-    prop_assert!((pen.width.into_inner() - 0.35).abs() <= 1e-6);
+    prop_assert!((bb.x1 - x).abs() <= 1.0e-3 && (bb.y1 - y).abs() <= 1.0e-3);
+    prop_assert!(bb.x0.abs() <= 1.0e-3 && bb.y0.abs() <= 1.0e-3);
+    prop_assert!((pen.width.into_inner() - 0.35).abs() <= 1.0e-6);
     prop_assert_eq!(&pen.color, &DrawingColor::Srgb(color::OpaqueColor::from_rgb8(10, 20, 30)));
     let lt = linetype.as_ref().ok_or_else(|| TestCaseError::fail("missing linetype"))?;
     let period: f64 = lt.dashes.iter().sum();
-    prop_assert!((period - (dash + gap)).abs() <= 1e-6, "period={} want={}", period, dash + gap);
+    prop_assert!((period - (dash + gap)).abs() <= 1.0e-6, "period={} want={}", period, dash + gap);
     let expected_area = x * y;
-    prop_assert!((fill.area() - expected_area).abs() <= 1e-2);
-    prop_assert!((hatch.area() - expected_area).abs() <= 1e-2);
+    prop_assert!((fill.area() - expected_area).abs() <= 1.0e-2);
+    prop_assert!((hatch.area() - expected_area).abs() <= 1.0e-2);
     prop_assert_eq!(pattern.families.len().get(), 1);
     let family = pattern.families.first();
-    prop_assert!((family.delta.y - 2.5).abs() <= 1e-6);
+    prop_assert!((family.delta.y - 2.5).abs() <= 1.0e-6);
     prop_assert_eq!(family.origin, Point::new(1.0, 2.0));
     prop_assert_eq!(&*text.content, "Grid A");
     prop_assert_eq!(*text.placement * Point::ORIGIN, Point::new(x, y));
-    prop_assert!((text.size.get() - 3.0).abs() <= 1e-6);
+    prop_assert!((text.size.get() - 3.0).abs() <= 1.0e-6);
 }

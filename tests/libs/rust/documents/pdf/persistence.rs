@@ -16,7 +16,7 @@ use rasm_pdf::{Document, Fields, Group, PdfError, Subject, author, fields, group
 use rstest::rstest;
 use secrecy::SecretString;
 
-use crate::{Failure, base_options, rect_fill, simple_page};
+use crate::{Failure, Missing, base_options, rect_fill, simple_page};
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -45,7 +45,7 @@ fn save_encrypts_with_selected_algorithm_and_requires_password(#[case] algorithm
     assert_matches!(Document::new(raw.to_vec(), Some(&SecretString::from("wrong"))), Err(PdfError::Load(LoadPdfError::Decryption(DecryptionError::PasswordProtected))));
 
     let owner = lopdf::Document::load_mem_with_options(raw, LoadOptions { password: Some("owner-pass".to_owned()), ..LoadOptions::default() })?;
-    let state = owner.encryption_state.as_ref().ok_or(Failure::Missing("encryption state"))?;
+    let state = owner.encryption_state.as_ref().ok_or(Failure::Missing(Missing::EncryptionState))?;
     assert_eq!(state.version(), version);
     let layer = owner.catalog()?.get_deref(b"OCProperties", &owner)?.as_dict()?.get_deref(b"OCGs", &owner)?.as_array()?;
     assert_eq!(layer.len(), 1);
@@ -63,7 +63,7 @@ fn incremental_revisions_on_encrypted_documents_preserve_password_and_editable_d
     assert_eq!(fields(&with_fields, "rasm-test")?, vec![updated_fields.clone()]);
 
     let current_groups = groups(&with_fields)?;
-    let (id, _) = current_groups.first().ok_or(Failure::Missing("optional content group"))?;
+    let (id, _) = current_groups.first().ok_or(Failure::Missing(Missing::OptionalContentGroup))?;
     let updated = Group { name: Arc::from("HiddenBase"), print: Visibility::Visible, view: Visibility::Hidden };
     let with_layers = set(&with_fields, "rasm-test", [(*id, updated.clone())])?;
     let bytes = with_layers.data().as_ref();
@@ -74,7 +74,7 @@ fn incremental_revisions_on_encrypted_documents_preserve_password_and_editable_d
     assert_eq!(fields(&reloaded, "rasm-test")?, vec![updated_fields]);
 
     let owner = lopdf::Document::load_mem_with_options(bytes, LoadOptions { password: Some("owner-pass".to_owned()), ..LoadOptions::default() })?;
-    let page = owner.page_iter().next().ok_or(Failure::Missing("page"))?;
+    let page = owner.page_iter().next().ok_or(Failure::Missing(Missing::Page))?;
     let private = owner.get_dictionary(page)?.get_deref(b"PieceInfo", &owner)?.as_dict()?.get_deref(b"rasm-test", &owner)?.as_dict()?.get_deref(b"Private", &owner)?.as_dict()?;
     assert_eq!((decode_text_string(private.get(b"sheet_id")?)?, decode_text_string(private.get(b"status")?)?), ("A-101".to_owned(), "issued".to_owned()));
     assert_eq!(decode_text_string(owner.get_dictionary(*id)?.get(b"Name")?)?, "HiddenBase");
@@ -118,7 +118,7 @@ fn set_fields_removes_only_requested_application_and_accumulates_invalid_page_in
     assert_eq!(fields(&cleared, "other")?, vec![retained]);
 
     let Err(PdfError::Refused(errors)) = set_fields(&doc, "app", [(3, Fields::new()), (5, Fields::new())], now) else {
-        return Err(Failure::Missing("invalid page refusals"));
+        return Err(Failure::Missing(Missing::InvalidPageRefusals));
     };
     assert_eq!(errors.len().get(), 2);
     assert_matches!(&errors[0], (Subject::Page(3), PdfError::Page { index: 3, count: 1 }));

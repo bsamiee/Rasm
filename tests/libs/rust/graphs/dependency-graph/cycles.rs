@@ -16,7 +16,7 @@ fn canonical_cycle(cycle: &[NodeIndex]) -> Vec<usize> {
     let Some(min_pos) = raw.iter().enumerate().min_by_key(|&(_, &val)| val).map(|(pos, _)| pos) else {
         return Vec::new();
     };
-    raw[min_pos..].iter().chain(&raw[..min_pos]).copied().collect()
+    iter::chain(&raw[min_pos..], &raw[..min_pos]).copied().collect()
 }
 
 fn brute_force_simple_cycles(graph: &StableDiGraph<(), ()>) -> BTreeSet<Vec<usize>> {

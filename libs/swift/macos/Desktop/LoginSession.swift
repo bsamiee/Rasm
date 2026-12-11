@@ -1,30 +1,30 @@
-import AppKit
-import AsyncAlgorithms
-import CoreGraphics
-import Foundation
-import Host
-import KeyLayout
+internal import AppKit
+internal import AsyncAlgorithms
+internal import CoreGraphics
+internal import Foundation
+internal import Host
+internal import KeyLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct LoginSession: Codable, Equatable, Sendable {
-    package enum Availability: Equatable, Sendable {
+public struct LoginSession: Codable, Equatable, Sendable {
+    public enum Availability: Equatable, Sendable {
         case available
         case notOnConsole
         case screenLocked
         case displayAsleep
     }
 
-    package let onConsole: Bool
-    package let locked: Bool
-    package let asleep: Bool
-    package let secureInput: Bool
+    public let onConsole: Bool
+    public let locked: Bool
+    public let asleep: Bool
+    public let secureInput: Bool
 
-    package init(onConsole: Bool, locked: Bool, asleep: Bool, secureInput: Bool) {
+    public init(onConsole: Bool, locked: Bool, asleep: Bool, secureInput: Bool) {
         (self.onConsole, self.locked, self.asleep, self.secureInput) = (onConsole, locked, asleep, secureInput)
     }
 
-    package var availability: Availability {
+    public var availability: Availability {
         switch (onConsole, locked, asleep) {
             case (false, _, _): .notOnConsole
             case (true, true, _): .screenLocked
@@ -47,7 +47,7 @@ extension LoginSession {
 
     // --- [QUERIES]
 
-    package static func current() -> Self {
+    public static func current() -> Self {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         return Self(
             onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true,
@@ -57,11 +57,11 @@ extension LoginSession {
         )
     }
 
-    package static func changes() -> some AsyncSequence<Self, Never> & Sendable {
+    public static func changes() -> some AsyncSequence<Self, Never> & Sendable {
         changes(extraTriggers: [Void]().async)
     }
 
-    package static func changes<S: AsyncSequence<Void, Never> & Sendable>(
+    public static func changes<S: AsyncSequence<Void, Never> & Sendable>(
         extraTriggers: S,
         read: @escaping @Sendable () -> Self = { Self.current() },
     ) -> some AsyncSequence<Self, Never> & Sendable {

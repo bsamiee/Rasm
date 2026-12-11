@@ -1,11 +1,11 @@
-import AppKit
-import CoreGraphics
-import CustomDump
-import Foundation
-import Testing
-import WindowServer
+internal import AppKit
+internal import CoreGraphics
+internal import CustomDump
+internal import Foundation
+internal import Testing
+internal import WindowServer
 
-@testable import Automation
+@testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

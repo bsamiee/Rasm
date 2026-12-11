@@ -4,7 +4,7 @@ use petgraph::graph::{EdgeIndex, NodeIndex};
 use petgraph::{Directed, Undirected};
 use proptest::strategy::Just;
 use proptest::test_runner::TestCaseError;
-use proptest::{prop_assert, prop_assert_eq, property_test as proptest};
+use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_network_analysis::{Connectedness, biconnected, components, min_cut};
 use rstest::rstest;
 use typed_floats::tf64::PositiveFinite;
@@ -30,7 +30,7 @@ fn parallel_arcs_share_a_block_without_being_bridges() {
     assert_eq!(actual.blocks.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([BTreeSet::from([EdgeIndex::new(0), EdgeIndex::new(1)]), BTreeSet::from([EdgeIndex::new(2)])]));
 }
 
-#[proptest]
+#[property_test]
 fn articulation_and_bridge_sets_match_connectivity_after_deletion(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, Just(1_u16)), 0..12)] edges: Vec<(usize, usize, u16)>) {
     let network = graph::<_, Undirected>(5, &edges);
     let all = (1 << edges.len()) - 1;
@@ -49,7 +49,7 @@ fn global_cut_of_fewer_than_two_nodes_is_absent(#[case] count: usize) {
     assert_eq!(min_cut(&network, |edge| PositiveFinite::from(*edge.weight())), None);
 }
 
-#[proptest]
+#[property_test]
 fn global_cut_matches_exhaustive_bipartitions(#[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 0_u16..11), 0..12)] edges: Vec<(usize, usize, u16)>) {
     let network = graph::<_, Undirected>(5, &edges);
     let capacity = |side: usize| edges.iter().filter(|&&(left, right, _)| (side & (1 << left) != 0) != (side & (1 << right) != 0)).map(|&(_, _, weight)| u32::from(weight)).sum::<u32>();

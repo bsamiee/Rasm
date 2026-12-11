@@ -165,13 +165,6 @@ def _payload_batch(count: int, *, shuffled_keys: bool = False, unicode_escapes: 
     return TypeAdapter(tuple[dict[str, object], ...]).dump_json(items, ensure_ascii=True) if unicode_escapes else msgspec.json.encode(items)
 
 
-def _invalid_payload(count: int, seed: int = 42) -> bytes:
-    """Encodes a batch whose final record violates schema constraints (`samples=0` and empty `name`)."""
-    items = tuple(_record_dict(index, seed, shuffled_keys=False, unicode_escapes=False) for index in range(count))
-    invalid = {**items[-1], "name": "", "variant": {"kind": "rendervariant", "channel": ChannelName.ALBEDO, "samples": 0, "exposure": "0.00"}}
-    return msgspec.json.encode((*items[:-1], invalid))
-
-
 def _canonical(decoded: tuple[NorthStarModel, ...], /) -> tuple[NorthStarItem, ...]:
     return tuple(msgspec.convert(row.model_dump(mode="json"), NorthStarItem) for row in decoded)
 
@@ -224,7 +217,9 @@ def test_bench_north_star_encode(benchmark: BenchmarkFixture, count: int, *, shu
 )
 def test_bench_invalid_payload_rejection(benchmark: BenchmarkFixture, count: int, decode: Callable[[bytes], object]) -> None:
     """Measures each codec's rejection latency independently."""
-    result = benchmark(decode, _invalid_payload(count))
+    items = tuple(_record_dict(index, 42, shuffled_keys=False, unicode_escapes=False) for index in range(count))
+    invalid = {**items[-1], "name": "", "variant": {"kind": "rendervariant", "channel": ChannelName.ALBEDO, "samples": 0, "exposure": "0.00"}}
+    result = benchmark(decode, msgspec.json.encode((*items[:-1], invalid)))
     assert isinstance(result, Error)
     assert f"{count - 1}" in str(result.error)
     assert "name" in str(result.error)

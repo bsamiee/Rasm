@@ -1,11 +1,8 @@
-internal import AsyncAlgorithms
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
-package import Desktop
 public import Foundation
 internal import PrivateSPI.SkyLightQuery
 internal import PrivateSPI.SkyLightSpaces
-internal import Synchronization
 public import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -95,7 +92,7 @@ public struct WindowRecord: Equatable, Hashable, Sendable {
     public let attributes: UInt32
     public let tags: WindowTags
     public let cornerRadii: BezelRadii?
-    public let spaceIDs: [SpaceID]
+    public let spaceIDs: [UInt64]
     public let ownerName: String?
 
     // --- [INITIALIZATION]
@@ -112,7 +109,7 @@ public struct WindowRecord: Equatable, Hashable, Sendable {
         attributes: UInt32 = 0,
         tags: WindowTags = [],
         cornerRadii: BezelRadii? = nil,
-        spaceIDs: [SpaceID] = [],
+        spaceIDs: [UInt64] = [],
         ownerName: String? = nil,
     ) {
         self.id = id
@@ -157,13 +154,13 @@ extension BezelRadii {
 public struct SpaceRecord: Equatable, Hashable, Sendable {
     // --- [PROPERTIES]
 
-    public let id: SpaceID
+    public let id: UInt64
     public let rawType: UInt32
     public let attributes: SpaceAttributes
 
     // --- [INITIALIZATION]
 
-    public init(id: SpaceID, rawType: UInt32 = 0, attributes: SpaceAttributes = []) {
+    public init(id: UInt64, rawType: UInt32 = 0, attributes: SpaceAttributes = []) {
         self.id = id
         self.rawType = rawType
         self.attributes = attributes
@@ -179,19 +176,19 @@ public struct SpaceRecord: Equatable, Hashable, Sendable {
 public struct ManagedDisplayRecord: Equatable, Hashable, Sendable {
     // --- [PROPERTIES]
 
-    public let displayUUID: DisplayUUID
+    public let displayUUID: UUID
     public let spaces: [SpaceRecord]
 
     // --- [INITIALIZATION]
 
-    public init(displayUUID: DisplayUUID, spaces: [SpaceRecord]) {
+    public init(displayUUID: UUID, spaces: [SpaceRecord]) {
         self.displayUUID = displayUUID
         self.spaces = spaces
     }
 
     // --- [PROJECTIONS]
 
-    public var currentSpaceID: SpaceID? {
+    public var currentSpaceID: UInt64? {
         spaces.first(where: \.isOrderedIn)?.id ?? spaces.first?.id
     }
 }
@@ -262,124 +259,185 @@ public struct WindowFilterPolicy: Equatable, Sendable {
     // --- [PREDICATES]
 
     public func matches(_ record: WindowRecord, processName: String? = nil) -> Bool {
-        guard allowedLevels.contains(record.level) else { return false }
-        guard !excludedPIDs.contains(record.ownerPID) else { return false }
-        if !excludedProcessNames.isEmpty, let resolvedName = processName ?? record.ownerName, excludedProcessNames.contains(resolvedName) {
-            return false
-        }
-        guard record.alpha >= minimumAlpha else { return false }
-        guard record.bounds.width >= minSize.width, record.bounds.height >= minSize.height else { return false }
-        if excludeSticky, record.isSticky { return false }
-        if excludeChildren, record.parentID != nil { return false }
-        if requireDocumentOrFloating, !(record.isDocument || record.isFloating) { return false }
-        if !includeMinimized, record.isMinimized { return false }
-        return true
-    }
-}
-
-package struct TopologySnapshot: Equatable, Sendable {
-    // --- [PROPERTIES]
-
-    package let workAreas: [Display.WorkArea]
-    package let spacesByDisplay: [DisplayUUID: SpaceID]
-    package let activeDisplayID: DisplayID?
-
-    // --- [INITIALIZATION]
-
-    package init(
-        workAreas: [Display.WorkArea],
-        spacesByDisplay: [DisplayUUID: SpaceID],
-        activeDisplayID: DisplayID?,
-    ) {
-        self.workAreas = workAreas
-        self.spacesByDisplay = spacesByDisplay
-        self.activeDisplayID = activeDisplayID
+        let excludedByName =
+            !excludedProcessNames.isEmpty
+            && (processName ?? record.ownerName).map(excludedProcessNames.contains) == true
+        return allowedLevels.contains(record.level)
+            && !excludedPIDs.contains(record.ownerPID)
+            && !excludedByName
+            && record.alpha >= minimumAlpha
+            && record.bounds.width >= minSize.width
+            && record.bounds.height >= minSize.height
+            && (!excludeSticky || !record.isSticky)
+            && (!excludeChildren || record.parentID == nil)
+            && (!requireDocumentOrFloating || record.isDocument || record.isFloating)
+            && (includeMinimized || !record.isMinimized)
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package struct WindowCatalogSource: Sendable {
-    package typealias WindowHit = (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)
-
-    package var windows: @Sendable (Int32, WindowQueryOptions) -> [WindowRecord]
     package var windowsByID: @Sendable (Int32, [CGWindowID], WindowQueryOptions, WindowSnapshotFields) -> [WindowRecord]
     package var managedDisplays: @Sendable (Int32) -> [ManagedDisplayRecord]
-    package var windowUnderPoint: @Sendable (CGPoint, Int32) -> WindowHit?
-    package var geometryWindowAtPoint: @Sendable (CGPoint, Int32) -> WindowHit?
-    package var windowSpaces: @Sendable (Int32, CGWindowID, UInt32) -> [SpaceID]
+    package var windowUnderPoint: @Sendable (CGPoint, Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)?
+    package var geometryWindowAtPoint: @Sendable (CGPoint, Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)?
+    package var windowSpaces: @Sendable (Int32, CGWindowID, UInt32) -> [UInt64]
 
     package init(
-        windows: @escaping @Sendable (Int32, WindowQueryOptions) -> [WindowRecord] = { _, _ in [] },
-        windowsByID: (@Sendable (Int32, [CGWindowID], WindowQueryOptions, WindowSnapshotFields) -> [WindowRecord])? = nil,
+        windowsByID: @escaping @Sendable (Int32, [CGWindowID], WindowQueryOptions, WindowSnapshotFields) -> [WindowRecord] = { _, _, _, _ in [] },
         managedDisplays: @escaping @Sendable (Int32) -> [ManagedDisplayRecord] = { _ in [] },
-        windowUnderPoint: @escaping @Sendable (CGPoint, Int32) -> WindowHit? = { _, _ in nil },
-        geometryWindowAtPoint: @escaping @Sendable (CGPoint, Int32) -> WindowHit? = { _, _ in nil },
-        windowSpaces: @escaping @Sendable (Int32, CGWindowID, UInt32) -> [SpaceID] = { _, _, _ in [] },
+        windowUnderPoint: @escaping @Sendable (CGPoint, Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? = { _, _ in nil },
+        geometryWindowAtPoint: @escaping @Sendable (CGPoint, Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? = { _, _ in nil },
+        windowSpaces: @escaping @Sendable (Int32, CGWindowID, UInt32) -> [UInt64] = { _, _, _ in [] },
     ) {
-        self.windows = windows
-        self.windowsByID =
-            windowsByID
-            ?? { connectionID, ids, options, _ in
-                let records = windows(connectionID, options)
-                guard !ids.isEmpty else { return records }
-                let wanted = Set(ids)
-                return records.filter { record in wanted.contains(record.id) }
-            }
+        self.windowsByID = windowsByID
         self.managedDisplays = managedDisplays
         self.windowUnderPoint = windowUnderPoint
         self.geometryWindowAtPoint = geometryWindowAtPoint
         self.windowSpaces = windowSpaces
     }
+}
 
-    package static let skyLight = Self(
-        windows: { connectionID, options in
-            queryWindows(
-                connectionID: connectionID,
-                windowIDs: [],
-                options: options,
-                fields: options.isEmpty ? [] : .standard,
+public final class WindowCatalog: Sendable {
+    private let connection: ServerConnection
+    private let source: WindowCatalogSource?
+
+    public init(connection: ServerConnection) {
+        self.connection = connection
+        self.source = nil
+    }
+
+    package init(connection: ServerConnection, source: WindowCatalogSource) {
+        self.connection = connection
+        self.source = source
+    }
+
+    public func allWindows(
+        options: WindowQueryOptions = [.spaces],
+        fields: WindowSnapshotFields? = nil,
+    ) -> [WindowRecord] {
+        let resolvedFields = fields ?? (options.isEmpty ? [] : .standard)
+        return connection.withQueryConnection { queryID in
+            source?.windowsByID(queryID, [], options, resolvedFields)
+                ?? Self.queryWindows(connectionID: queryID, windowIDs: [], options: options, fields: resolvedFields)
+        }
+    }
+
+    public func windows(matching policy: WindowFilterPolicy = .standard) -> [WindowRecord] {
+        matching(allWindows(options: [.spaces]), policy: policy)
+    }
+
+    public func windows(on spaceID: UInt64, matching policy: WindowFilterPolicy = .standard) -> [WindowRecord] {
+        matching(allWindows(options: [.spaces]).filter { record in record.spaceIDs.contains(spaceID) }, policy: policy)
+    }
+
+    private func matching(_ records: [WindowRecord], policy: WindowFilterPolicy) -> [WindowRecord] {
+        guard !policy.excludedProcessNames.isEmpty else { return records.filter { policy.matches($0) } }
+        let names = Dictionary(
+            records.compactMap { record in record.ownerName.map { (record.ownerPID, $0) } },
+            uniquingKeysWith: { first, _ in first },
+        )
+        let missing = Set(records.map(\.ownerPID)).subtracting(names.keys)
+        let resolvedNames = names.merging(
+            Dictionary(uniqueKeysWithValues: missing.compactMap { pid in connection.processDisplayName(of: pid).map { (pid, $0) } }),
+            uniquingKeysWith: { first, _ in first },
+        )
+        return records.filter { record in policy.matches(record, processName: record.ownerName ?? resolvedNames[record.ownerPID]) }
+    }
+
+    public func window(
+        id: CGWindowID,
+        options: WindowQueryOptions = [.spaces],
+        fields: WindowSnapshotFields = .standard,
+    ) -> WindowRecord? {
+        guard id != kCGNullWindowID else { return nil }
+        return connection.withQueryConnection { queryID in
+            let records =
+                source?.windowsByID(queryID, [id], options, fields)
+                ?? Self.queryWindows(connectionID: queryID, windowIDs: [id], options: options, fields: fields)
+            return records.first { record in record.id == id }
+        }
+    }
+
+    public func frontmostWindow(excludingWindowID: CGWindowID? = nil, matching policy: WindowFilterPolicy = .standard) -> WindowRecord? {
+        windows(matching: policy).first { record in record.id != excludingWindowID }
+    }
+
+    public func window(at point: CGPoint, excludingWindowID: CGWindowID? = nil) -> WindowRecord? {
+        let hit: (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? = connection.withQueryConnection { queryID in
+            if let source {
+                return source.geometryWindowAtPoint(point, queryID) ?? source.windowUnderPoint(point, queryID)
+            }
+            if let geometryHit = unsafe Self.findWindow(
+                at: point,
+                connectionID: queryID,
+                finder: { conn, pt, local, wid, owner in
+                    unsafe rasm_sls_geometry_window_find(conn, pt, local, wid, owner)
+                },
+            ) {
+                return geometryHit
+            }
+            return unsafe Self.findWindow(
+                at: point,
+                connectionID: queryID,
+                finder: { conn, pt, local, wid, owner in
+                    unsafe rasm_sls_window_and_owner_find(conn, pt, local, wid, owner)
+                },
             )
-        },
-        windowsByID: { connectionID, windowIDs, options, fields in
-            queryWindows(
-                connectionID: connectionID,
-                windowIDs: windowIDs,
-                options: options,
-                fields: fields,
-            )
-        },
-        managedDisplays: { connectionID in
-            let queryOptions: SLSWindowQueryOptions = [.spaces, .managedDisplays]
-            guard
-                let query = rasm_sls_window_query_windows_create(connectionID, [] as CFArray, queryOptions),
-                let iterator = query.managedDisplays()
-            else { return [] }
-            return sequence(state: iterator) { iter in
-                rasm_sls_managed_display_iterator_advance(iter) ? iter : nil
-            }.map { iter in
-                ManagedDisplayRecord(
-                    displayUUID: makeUUID(from: rasm_sls_managed_display_iterator_uuid_bytes_get(iter)),
-                    spaces: readSpaces(rasm_sls_managed_display_iterator_spaces_copy(iter)),
-                )
+        }
+        if let hit, hit.windowID != excludingWindowID, let matched = window(id: hit.windowID) {
+            return matched
+        }
+        return allWindows(options: [.spaces]).first { record in
+            record.id != excludingWindowID && record.bounds.contains(point)
+        }
+    }
+
+    public func managedDisplays() -> [ManagedDisplayRecord] {
+        connection.withQueryConnection { queryID in
+            source?.managedDisplays(queryID) ?? Self.queryManagedDisplays(connectionID: queryID)
+        }
+    }
+
+    public func spaces(for windowID: CGWindowID, options: UInt32 = 0x7) -> [UInt64] {
+        guard windowID != kCGNullWindowID else { return [] }
+        return connection.withQueryConnection { queryID in
+            if let source {
+                return source.windowSpaces(queryID, windowID, options)
             }
-        },
-        windowUnderPoint: { point, connectionID in
-            unsafe findWindow(at: point, connectionID: connectionID) { conn, pt, local, wid, owner in
-                unsafe rasm_sls_window_and_owner_find(conn, pt, local, wid, owner)
-            }
-        },
-        geometryWindowAtPoint: { point, connectionID in
-            unsafe findWindow(at: point, connectionID: connectionID) { conn, pt, local, wid, owner in
-                unsafe rasm_sls_geometry_window_find(conn, pt, local, wid, owner)
-            }
-        },
-        windowSpaces: { connectionID, windowID, options in
             let ids: [UInt32] = [windowID]
-            guard let spaces = rasm_sls_window_spaces_copy(connectionID, ids.span, options) as? [NSNumber] else { return [] }
+            guard let spaces = rasm_sls_window_spaces_copy(queryID, ids.span, options) as? [NSNumber] else { return [] }
             return spaces.map(\.uint64Value)
-        },
-    )
+        }
+    }
+
+    public func activeSpace(for displayUUID: UUID) -> UInt64? {
+        managedDisplays().first { display in display.displayUUID == displayUUID }?.currentSpaceID
+    }
+
+    public func currentSpacesByDisplay() -> [UUID: UInt64] {
+        Dictionary(
+            managedDisplays().compactMap { display in display.currentSpaceID.map { spaceID in (display.displayUUID, spaceID) } },
+            uniquingKeysWith: { first, _ in first },
+        )
+    }
+
+    private static func queryManagedDisplays(connectionID: Int32) -> [ManagedDisplayRecord] {
+        let queryOptions: SLSWindowQueryOptions = [.spaces, .managedDisplays]
+        guard
+            let query = rasm_sls_window_query_windows_create(connectionID, [] as CFArray, queryOptions),
+            let iterator = query.managedDisplays()
+        else { return [] }
+        return sequence(state: iterator) { iter in
+            rasm_sls_managed_display_iterator_advance(iter) ? iter : nil
+        }.map { iter in
+            ManagedDisplayRecord(
+                displayUUID: makeUUID(from: rasm_sls_managed_display_iterator_uuid_bytes_get(iter)),
+                spaces: readSpaces(rasm_sls_managed_display_iterator_spaces_copy(iter)),
+            )
+        }
+    }
 
     private static func queryWindows(
         connectionID: Int32,
@@ -410,7 +468,7 @@ package struct WindowCatalogSource: Sendable {
                 )
                 : nil
             let title: String? = fetchTitle ? (iter.copyTitle() as String?) : nil
-            let spaceIDs: [SpaceID] = fetchSpaces ? readSpaces(iter.copySpaces()).map(\.id) : []
+            let spaceIDs: [UInt64] = fetchSpaces ? readSpaces(iter.copySpaces()).map(\.id) : []
             return .some(
                 WindowRecord(
                     id: snapshot.window_id,
@@ -435,7 +493,7 @@ package struct WindowCatalogSource: Sendable {
         at point: CGPoint,
         connectionID: Int32,
         finder: (Int32, CGPoint, UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<UInt32>, UnsafeMutablePointer<Int32>) -> Int32,
-    ) -> WindowHit? {
+    ) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? {
         var localPoint = CGPoint.zero
         var windowID: UInt32 = 0
         var ownerConnection: Int32 = 0
@@ -454,188 +512,6 @@ package struct WindowCatalogSource: Sendable {
                 rawType: rasm_sls_space_iterator_type_get(iter),
                 attributes: SpaceAttributes(rawValue: rasm_sls_space_iterator_attributes_get(iter)),
             )
-        }
-    }
-}
-
-public final class WindowCatalog: Sendable {
-    private let connection: ServerConnection
-    private let source: WindowCatalogSource
-
-    public convenience init(connection: ServerConnection) {
-        self.init(connection: connection, source: .skyLight)
-    }
-
-    package init(connection: ServerConnection, source: WindowCatalogSource) {
-        self.connection = connection
-        self.source = source
-    }
-
-    public func allWindows(
-        options: WindowQueryOptions = [.spaces],
-        fields: WindowSnapshotFields? = nil,
-    ) -> [WindowRecord] {
-        let resolvedFields = fields ?? (options.isEmpty ? [] : .standard)
-        return connection.withQueryConnection { queryID in
-            source.windowsByID(queryID, [], options, resolvedFields)
-        }
-    }
-
-    public func windows(matching policy: WindowFilterPolicy = .standard) -> [WindowRecord] {
-        allWindows(options: [.spaces]).filter { record in
-            matchesPolicy(record, policy: policy)
-        }
-    }
-
-    public func windows(on spaceID: SpaceID, matching policy: WindowFilterPolicy = .standard) -> [WindowRecord] {
-        allWindows(options: [.spaces]).filter { record in
-            (record.spaceIDs.isEmpty || record.spaceIDs.contains(spaceID)) && matchesPolicy(record, policy: policy)
-        }
-    }
-
-    private func matchesPolicy(_ record: WindowRecord, policy: WindowFilterPolicy) -> Bool {
-        let resolvedName = policy.excludedProcessNames.isEmpty ? nil : (record.ownerName ?? connection.processDisplayName(of: record.ownerPID))
-        return policy.matches(record, processName: resolvedName)
-    }
-
-    public func window(
-        id: CGWindowID,
-        options: WindowQueryOptions = [.spaces],
-        fields: WindowSnapshotFields = .standard,
-    ) -> WindowRecord? {
-        guard id != kCGNullWindowID else { return nil }
-        return connection.withQueryConnection { queryID in
-            source.windowsByID(queryID, [id], options, fields).first { record in record.id == id }
-        }
-    }
-
-    public func frontmostWindow(excludingWindowID: CGWindowID? = nil, matching policy: WindowFilterPolicy = .standard) -> WindowRecord? {
-        windows(matching: policy).first { record in record.id != excludingWindowID }
-    }
-
-    public func window(at point: CGPoint, excludingWindowID: CGWindowID? = nil) -> WindowRecord? {
-        let hit: WindowCatalogSource.WindowHit? = connection.withQueryConnection { queryID in
-            source.geometryWindowAtPoint(point, queryID) ?? source.windowUnderPoint(point, queryID)
-        }
-        if let hit, hit.windowID != excludingWindowID, let matched = window(id: hit.windowID) {
-            return matched
-        }
-        return allWindows(options: [.spaces]).first { record in
-            record.id != excludingWindowID && record.bounds.contains(point)
-        }
-    }
-
-    public func managedDisplays() -> [ManagedDisplayRecord] {
-        connection.withQueryConnection { queryID in
-            source.managedDisplays(queryID)
-        }
-    }
-
-    public func spaces(for windowID: CGWindowID, options: UInt32 = 0x7) -> [SpaceID] {
-        guard windowID != kCGNullWindowID else { return [] }
-        return connection.withQueryConnection { queryID in
-            source.windowSpaces(queryID, windowID, options)
-        }
-    }
-
-    public func activeSpace(for displayUUID: DisplayUUID) -> SpaceID? {
-        managedDisplays().first { display in display.displayUUID == displayUUID }?.currentSpaceID
-    }
-
-    public func currentSpacesByDisplay() -> [DisplayUUID: SpaceID] {
-        Dictionary(
-            managedDisplays().compactMap { display in display.currentSpaceID.map { spaceID in (display.displayUUID, spaceID) } },
-            uniquingKeysWith: { first, _ in first },
-        )
-    }
-}
-
-package struct DisplayTopologyMonitor: Sendable {
-    // --- [STREAMS]
-
-    private let makeDisplayStream: @Sendable () -> AsyncStream<Void>
-    private let makeSessionStream: @Sendable () -> AsyncStream<Void>
-    private let makeSpaceStream: @Sendable () -> AsyncStream<WindowServerEvent>
-    private let readSnapshot: @Sendable () async -> TopologySnapshot
-
-    // --- [INITIALIZATION]
-
-    package init(catalog: WindowCatalog, connection: ServerConnection) {
-        self.init(
-            displayChanges: {
-                do {
-                    return try Display.changes()
-                } catch {
-                    return AsyncStream { continuation in continuation.finish() }
-                }
-            },
-            sessionChanges: {
-                AsyncStream { continuation in
-                    let task = Task {
-                        for await _ in LoginSession.changes() {
-                            continuation.yield(())
-                        }
-                        continuation.finish()
-                    }
-                    continuation.onTermination = { @Sendable _ in
-                        task.cancel()
-                    }
-                }
-            },
-            spaceChanges: { connection.notifications(for: [.activeSpaceChanged]) },
-            readSnapshot: {
-                let workAreas = await MainActor.run {
-                    Display.workAreas()
-                }
-                let activeDisplays = try? Display.active()
-                let active = activeDisplays?.first(where: \.isMain)?.id ?? activeDisplays?.first?.id ?? workAreas.first?.id
-                return TopologySnapshot(
-                    workAreas: workAreas,
-                    spacesByDisplay: catalog.currentSpacesByDisplay(),
-                    activeDisplayID: active,
-                )
-            },
-        )
-    }
-
-    package init(
-        displayChanges: @escaping @Sendable () -> AsyncStream<Void>,
-        sessionChanges: @escaping @Sendable () -> AsyncStream<Void>,
-        spaceChanges: @escaping @Sendable () -> AsyncStream<WindowServerEvent>,
-        readSnapshot: @escaping @Sendable () async -> TopologySnapshot,
-    ) {
-        makeDisplayStream = displayChanges
-        makeSessionStream = sessionChanges
-        makeSpaceStream = spaceChanges
-        self.readSnapshot = readSnapshot
-    }
-
-    package func snapshots() -> AsyncStream<TopologySnapshot> {
-        let makeDisplayStream = makeDisplayStream
-        let makeSessionStream = makeSessionStream
-        let makeSpaceStream = makeSpaceStream
-        let readSnapshot = readSnapshot
-
-        return AsyncStream { continuation in
-            let task = Task {
-                let snapshots = chain(
-                    [()].async,
-                    merge(
-                        makeDisplayStream(),
-                        makeSessionStream(),
-                        makeSpaceStream().map { _ in () },
-                    ),
-                )
-                .map { _ in await readSnapshot() }
-                .removeDuplicates()
-                for await snapshot in snapshots {
-                    continuation.yield(snapshot)
-                }
-                continuation.finish()
-            }
-            continuation.onTermination = { @Sendable _ in
-                task.cancel()
-            }
         }
     }
 }

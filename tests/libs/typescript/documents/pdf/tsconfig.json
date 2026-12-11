@@ -10,9 +10,6 @@
         },
         {
             "path": "../../../../../libs/typescript/documents/pdf"
-        },
-        {
-            "path": "../../../../../libs/typescript/data/format"
         }
     ]
 }

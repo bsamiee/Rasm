@@ -78,7 +78,7 @@ Library modules compress boilerplate through macros, generics, and value witness
 | [INDEX] | [BLOAT_PATTERN]                                    | [REBUILD]                                                 |
 | :-----: | :------------------------------------------------- | :-------------------------------------------------------- |
 |  [01]   | Single-implementation `*Backend` mock protocol     | Pass closures or a value witness struct                   |
-|  [02]   | Copy-pasted `struct <X>Error: ModuleError` shells  | `public typealias <X>Error = DomainError<<X>Reason>`      |
+|  [02]   | Copy-pasted `struct <X>Error` or `typealias` shells | Use `DomainError<<X>Reason>` directly at every signature  |
 |  [03]   | Split `.macro` executables with `MacroSupport`     | One `.macro` target with `internal` syntax helpers        |
 |  [04]   | God file mixing unrelated algebraic concepts       | Split along model, solver, and store seams                |
 |  [05]   | `public import` of C or SPI module                 | `internal import` with nominal Swift value wrappers       |
@@ -88,7 +88,7 @@ Library modules compress boilerplate through macros, generics, and value witness
 
 Error subtraction follows four tiers: narrow input types (`RawRepresentable` or validated structs), `Optional` for non-actionable absence, direct host errors (`System.Errno`, `DecodingError`, `CancellationError`), and `DomainError<Reason>` for domain failures:
 - `data/Errors/` declares `DomainError<Reason: ErrorReason>`, `ErrorReason`, `AggregateError`, `ErrorCauseWalker` (`maxDepth = 2`), and `StatusCode`
-- `@ErrorReason` synthesizes `wireCase` and derives serialized `_tag` (`FileReason` -> `"FileError"`) for one-line `typealias` error declarations
+- `@ErrorReason` synthesizes `wireCase` and derives serialized `_tag` (`FileReason` -> `"FileError"`); modules expose `<X>Reason` and throw `DomainError<<X>Reason>` directly with zero `typealias` wrappers
 - `ui/` retains `ThemeError` for theme file I/O; pure layout, motion, effect, overlay, and drawing APIs return `Optional` or narrow inputs
 
 ## [07]-[ENFORCEMENT]

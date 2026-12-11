@@ -1,122 +1,78 @@
+public import Errors
 internal import CoreGraphics
+internal import Encoding
 internal import Files
 public import Foundation
-internal import Synchronization
 public import System
 public import WindowLayout
 internal import WindowServer
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public protocol LayoutStore: Sendable {
-    func loadAll() async throws(ControlError) -> [WorkspaceLayoutSnapshot]
-    func save(_ layout: WorkspaceLayoutSnapshot) async throws(ControlError)
-    func delete(id: UUID) async throws(ControlError)
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public struct FileLayoutStore: LayoutStore, Sendable {
-    public let directory: FilePath
+public struct LayoutPersistence: Sendable {
+    // --- [OPERATIONS]
 
-    public init(directory: FilePath) {
-        self.directory = directory
+    public let loadAll: @Sendable () async throws(DomainError<ControlReason>) -> [WorkspaceLayoutSnapshot]
+    public let save: @Sendable (WorkspaceLayoutSnapshot) async throws(DomainError<ControlReason>) -> Void
+    public let delete: @Sendable (UUID) async throws(DomainError<ControlReason>) -> Void
+
+    public init(
+        loadAll: @escaping @Sendable () async throws(DomainError<ControlReason>) -> [WorkspaceLayoutSnapshot],
+        save: @escaping @Sendable (WorkspaceLayoutSnapshot) async throws(DomainError<ControlReason>) -> Void,
+        delete: @escaping @Sendable (UUID) async throws(DomainError<ControlReason>) -> Void,
+    ) {
+        self.loadAll = loadAll
+        self.save = save
+        self.delete = delete
     }
 
-    public func loadAll() throws(ControlError) -> [WorkspaceLayoutSnapshot] {
-        let dirURL = directory.url
-        let entries: [URL]
-        do {
-            entries =
-                try dirURL.ifPresent {
-                    try FileManager.default.contentsOfDirectory(
-                        at: dirURL,
-                        includingPropertiesForKeys: nil,
-                        options: [.skipsHiddenFiles],
-                    )
-                } ?? []
-        } catch {
-            throw ControlError(
-                subject: directory.string,
-                reason: .statePersistenceFailed(path: directory, detail: error.localizedDescription),
-            )
-        }
-        let decoder = JSONDecoder()
-        let jsonFiles =
-            entries
-            .filter { url in url.pathExtension == "json" }
-            .sorted { lhs, rhs in lhs.lastPathComponent < rhs.lastPathComponent }
-        return try jsonFiles.map { fileURL throws(ControlError) -> WorkspaceLayoutSnapshot in
-            do {
-                let data = try Data(contentsOf: fileURL)
-                return try decoder.decode(WorkspaceLayoutSnapshot.self, from: data)
-            } catch {
-                throw ControlError(
-                    subject: fileURL.lastPathComponent,
-                    reason: .statePersistenceFailed(path: fileURL.filePath, detail: error.localizedDescription),
-                )
-            }
-        }
-    }
+    // --- [FILE]
 
-    public func save(_ layout: WorkspaceLayoutSnapshot) throws(ControlError) {
-        let targetPath = filePath(for: layout.id)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        do {
-            let data = try encoder.encode(layout)
-            try targetPath.url.writeAtomically(data)
-        } catch {
-            throw ControlError(
-                subject: layout.name,
-                reason: .statePersistenceFailed(path: targetPath, detail: error.localizedDescription),
-            )
-        }
-    }
-
-    public func delete(id: UUID) throws(ControlError) {
-        let targetPath = filePath(for: id)
-        do {
-            _ = try targetPath.url.ifPresent {
-                try FileManager.default.removeItem(at: targetPath.url)
-            }
-        } catch {
-            throw ControlError(
-                subject: id.uuidString,
-                reason: .statePersistenceFailed(path: targetPath, detail: error.localizedDescription),
-            )
-        }
-    }
-
-    private func filePath(for id: UUID) -> FilePath {
-        directory.appending("\(id.uuidString).json")
-    }
-}
-
-public final class InMemoryLayoutStore: LayoutStore, Sendable {
-    private let storage: Mutex<[UUID: WorkspaceLayoutSnapshot]>
-
-    public init(initial: [WorkspaceLayoutSnapshot] = []) {
-        let map = Dictionary(uniqueKeysWithValues: initial.map { layout in (layout.id, layout) })
-        storage = Mutex(map)
-    }
-
-    public func loadAll() throws(ControlError) -> [WorkspaceLayoutSnapshot] {
-        storage.withLock { map in
-            map.values.sorted { lhs, rhs in lhs.name < rhs.name }
-        }
-    }
-
-    public func save(_ layout: WorkspaceLayoutSnapshot) throws(ControlError) {
-        storage.withLock { map in
-            map[layout.id] = layout
-        }
-    }
-
-    public func delete(id: UUID) throws(ControlError) {
-        _ = storage.withLock { map in
-            map.removeValue(forKey: id)
-        }
+    public static func file(directory: FilePath) -> Self {
+        Self(
+            loadAll: { () throws(DomainError<ControlReason>) in
+                let entries: [URL]
+                do {
+                    entries =
+                        try directory.url.ifPresent {
+                            try FileManager.default.contentsOfDirectory(
+                                at: directory.url,
+                                includingPropertiesForKeys: nil,
+                                options: [.skipsHiddenFiles],
+                            )
+                        } ?? []
+                } catch {
+                    throw DomainError<ControlReason>(subject: directory.string, reason: .statePersistenceFailed(path: directory, cause: error as NSError))
+                }
+                return try entries.filter { file in file.pathExtension == "json" }.sorted { lhs, rhs in lhs.lastPathComponent < rhs.lastPathComponent }.map {
+                    file throws(DomainError<ControlReason>) in
+                    do {
+                        return try JSONLines.decode(WorkspaceLayoutSnapshot.self, from: Data(contentsOf: file))
+                    } catch {
+                        throw DomainError<ControlReason>(
+                            subject: file.lastPathComponent,
+                            reason: .statePersistenceFailed(path: file.filePath, cause: error as NSError),
+                        )
+                    }
+                }
+            },
+            save: { layout throws(DomainError<ControlReason>) in
+                let path = directory.appending("\(layout.id.uuidString).json")
+                do {
+                    try path.url.writeAtomically(JSONLines.encode(layout, using: JSONLines.encoder(keyOrder: .sorted)))
+                } catch {
+                    throw DomainError<ControlReason>(subject: layout.name, reason: .statePersistenceFailed(path: path, cause: error as NSError))
+                }
+            },
+            delete: { id throws(DomainError<ControlReason>) in
+                let path = directory.appending("\(id.uuidString).json")
+                do {
+                    _ = try path.url.ifPresent { try FileManager.default.removeItem(at: path.url) }
+                } catch {
+                    throw DomainError<ControlReason>(subject: id.uuidString, reason: .statePersistenceFailed(path: path, cause: error as NSError))
+                }
+            },
+        )
     }
 }
 
@@ -133,16 +89,21 @@ public enum WorkspaceTransitions: Sendable {
         }
         let snapshots: [WorkspaceAppSnapshot] = activeWindows.compactMap { window in
             guard let display = state.display(for: window) else { return nil }
-            let surface = state.surfaceKey(for: display)
-            let matchedZone = state.zones.layout(for: surface)?.selectZone(
-                at: CGPoint(x: window.frame.midX, y: window.frame.midY),
-                in: display.usableBounds,
-            )
+            let surface = ZoneSurfaceKey(displayUUID: display.uuid, spaceID: window.spaceID)
+            let matchedZones: [Int] =
+                state.zones.layout(for: surface).map { layout -> [Int] in
+                    let rects = layout.resolvedZoneRects(in: display.usableBounds)
+                    let contained: [Int] = rects.indices.filter { !rects[$0].isEmpty && window.frame.contains(rects[$0]) }
+                    let remembered: [Int] = ZoneTransitions.rememberedZones(for: window, on: surface, in: state) ?? []
+                    return [remembered, contained].first { indices in
+                        layout.combinedZonesRect(indices, in: display.usableBounds) == window.frame
+                    } ?? []
+                } ?? []
             return WorkspaceAppSnapshot(
                 bundleID: window.bundleID,
                 displayUUID: display.uuid,
                 normalizedFrame: DisplayFrame.normalizedRect(window.frame, within: display.usableBounds),
-                zoneIndex: matchedZone,
+                zoneIndices: matchedZones,
                 launchTarget: .appBundle(bundleID: window.bundleID),
             )
         }
@@ -188,14 +149,25 @@ public enum WorkspaceTransitions: Sendable {
             return []
         }
 
-        var claimed = Set<CGWindowID>()
-        let steps = layout.apps.map { appSnapshot in
-            applyAppSnapshot(appSnapshot, fallbackDisplay: fallbackDisplay, claimed: &claimed, state: &state)
+        let candidates = Dictionary(
+            grouping: state.orderedWindows.filter { window in !window.isMinimized && !window.isHidden },
+            by: \.bundleID,
+        )
+        let indicesByBundle: [String: [Int]] = Dictionary(grouping: layout.apps.indices) { index in
+            layout.apps[index].bundleID
+        }
+        let pairs: [(Int, WindowSnapshot)] = indicesByBundle.flatMap { (bundleID: String, indices: [Int]) -> [(Int, WindowSnapshot)] in
+            let bundleWindows: [WindowSnapshot] = candidates[bundleID] ?? []
+            return Array(zip(indices, bundleWindows))
+        }
+        let matches: [Int: WindowSnapshot] = Dictionary(uniqueKeysWithValues: pairs)
+        let steps = layout.apps.indices.map { index in
+            applyAppSnapshot(layout.apps[index], matchedWindow: matches[index], fallbackDisplay: fallbackDisplay, state: &state)
         }
         let requests = steps.compactMap(\.request)
         let launches = steps.compactMap(\.launch)
         let writeEffects: [DesktopEffect] = requests.isEmpty ? [] : [.writeFrames(requests)]
-        let borderEffect = state.focusBorderEffects(affecting: claimed)
+        let borderEffect = state.focusBorderEffects(affecting: Set(matches.values.map(\.id)))
         let toast: DesktopEffect = .flashToast(
             title: layout.name,
             subtitle: "Applied workspace layout",
@@ -207,23 +179,15 @@ public enum WorkspaceTransitions: Sendable {
 
     private static func applyAppSnapshot(
         _ appSnapshot: WorkspaceAppSnapshot,
+        matchedWindow: WindowSnapshot?,
         fallbackDisplay: DisplayFrame,
-        claimed: inout Set<CGWindowID>,
         state: inout DesktopState,
     ) -> (request: FrameWriteRequest?, launch: DesktopEffect?) {
         let destination = state.display(uuid: appSnapshot.displayUUID) ?? fallbackDisplay
-        guard
-            let matchedWindow = state.orderedWindows.first(where: { candidate in
-                candidate.bundleID == appSnapshot.bundleID
-                    && !claimed.contains(candidate.id)
-                    && !candidate.isMinimized
-                    && !candidate.isHidden
-            })
-        else {
+        guard let matchedWindow else {
             let launchTarget = appSnapshot.launchTarget ?? .appBundle(bundleID: appSnapshot.bundleID)
             return (nil, .launchTarget(target: launchTarget, bundleID: appSnapshot.bundleID))
         }
-        claimed.insert(matchedWindow.id)
         let resolvedFrame = targetFrame(for: appSnapshot, on: destination, in: state)
         if destination.id != matchedWindow.displayID {
             state.ledger = state.ledger.retargetingScreen(for: matchedWindow.id, to: destination)
@@ -235,11 +199,11 @@ public enum WorkspaceTransitions: Sendable {
             in: destination,
         )
         let targetSpace = state.activeSpaceByDisplay[destination.uuid]
-        state.windows[matchedWindow.id] = matchedWindow.updating(
-            frame: resolvedFrame,
-            displayID: destination.id,
-            spaceID: targetSpace,
-        )
+        state.windows[matchedWindow.id] = matchedWindow.with { next in
+            next.frame = resolvedFrame
+            next.displayID = destination.id
+            next.spaceID = targetSpace ?? next.spaceID
+        }
         let request = FrameWriteRequest(
             windowID: matchedWindow.id,
             pid: matchedWindow.pid,
@@ -254,9 +218,13 @@ public enum WorkspaceTransitions: Sendable {
         on display: DisplayFrame,
         in state: DesktopState,
     ) -> CGRect {
-        appSnapshot.zoneIndex.flatMap { zoneIndex in
-            state.zones.layout(for: state.surfaceKey(for: display))?.combinedZonesRect([zoneIndex], in: display.usableBounds)
+        let zoneFrame = state.zones.layout(for: state.surfaceKey(for: display)).flatMap { layout in
+            let rects = layout.resolvedZoneRects(in: display.usableBounds)
+            return appSnapshot.zoneIndices.allSatisfy { rects.indices.contains($0) && !rects[$0].isEmpty }
+                ? layout.combinedZonesRect(appSnapshot.zoneIndices, in: display.usableBounds)
+                : nil
         }
+        return zoneFrame
             ?? DisplayFrame.clampedRect(
                 DisplayFrame.denormalizedRect(appSnapshot.normalizedFrame, within: display.usableBounds),
                 to: display.usableBounds,

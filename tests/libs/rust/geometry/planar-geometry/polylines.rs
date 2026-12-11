@@ -3,13 +3,14 @@ use core::f64::consts::{FRAC_PI_3, PI, TAU};
 
 use approx::assert_abs_diff_eq;
 use cavalier_contours::polyline::PlineSource as _;
+use cavalier_contours::shape_algorithms::IndexedPolyline;
 use geo_types::LineString;
 use itertools::Itertools as _;
 use nalgebra::{Point2, Reflection2, Similarity2, Unit, Vector2};
 use rasm_planar_geometry::{Closure, Defect, PlanarError, Polyline};
 use rstest::rstest;
 
-use crate::fixtures::{Failure, circle, indexed, tol, total_length};
+use crate::fixtures::{Failure, circle, tol, total_length};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,7 +20,7 @@ fn two_vertex_circle_matches_exact_circumference_area_and_flattening_tolerance()
     let radius = 3.5;
     let ring = circle(Point2::new(1.0, -2.0), radius, eps)?;
     assert_abs_diff_eq!(total_length(&ring), TAU * radius, epsilon = 1.0e-11);
-    assert_abs_diff_eq!(indexed(&ring).polyline.area(), PI * radius * radius, epsilon = 1.0e-11);
+    assert_abs_diff_eq!(AsRef::<IndexedPolyline<f64>>::as_ref(&ring).polyline.area(), PI * radius * radius, epsilon = 1.0e-11);
 
     let flat_tol = tol(1.0e-3)?;
     let points = ring.points(flat_tol)?;
@@ -33,7 +34,7 @@ fn two_vertex_circle_matches_exact_circumference_area_and_flattening_tolerance()
     let line = ring.to_line_string(flat_tol)?;
     assert!(line.is_closed());
     let rebuilt = Polyline::<{ Closure::Closed }>::from_line_string(&line, eps)?;
-    assert_abs_diff_eq!(indexed(&rebuilt).polyline.area(), PI * radius * radius, epsilon = 0.05);
+    assert_abs_diff_eq!(AsRef::<IndexedPolyline<f64>>::as_ref(&rebuilt).polyline.area(), PI * radius * radius, epsilon = 0.05);
     Ok(())
 }
 
@@ -46,11 +47,11 @@ fn transformed_scales_length_and_area_and_reflection_negates_bulge() -> Result<(
 
     let scaled = ring.transformed(&similarity, None, eps)?;
     assert_abs_diff_eq!(total_length(&scaled), TAU * 2.0 * 2.5, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(indexed(&scaled).polyline.area(), PI * 4.0 * 6.25, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(AsRef::<IndexedPolyline<f64>>::as_ref(&scaled).polyline.area(), PI * 4.0 * 6.25, epsilon = 1.0e-9);
 
     let mirrored = ring.transformed(&similarity, Some(&mirror), eps)?;
-    assert_abs_diff_eq!(indexed(&mirrored).polyline.at(0).bulge, -1.0, epsilon = 1.0e-12);
-    assert_abs_diff_eq!(indexed(&mirrored).polyline.area(), -(PI * 4.0 * 6.25), epsilon = 1.0e-9);
+    assert_abs_diff_eq!(AsRef::<IndexedPolyline<f64>>::as_ref(&mirrored).polyline.at(0).bulge, -1.0, epsilon = 1.0e-12);
+    assert_abs_diff_eq!(AsRef::<IndexedPolyline<f64>>::as_ref(&mirrored).polyline.area(), -(PI * 4.0 * 6.25), epsilon = 1.0e-9);
     Ok(())
 }
 

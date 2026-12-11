@@ -6,9 +6,10 @@
 #import <Metal/MTLLibrary.h>
 #import <Metal/MTLTexture.h>
 
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
-#include <cstring>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <limits>
@@ -24,19 +25,19 @@ namespace rasm::test::metal {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Buffer_binding {
-    NSUInteger index;
+    NSUInteger index{};
     id<MTLBuffer> _Nullable buffer;
     NSUInteger offset{};
 };
 
 struct Texture_binding {
-    NSUInteger index;
+    NSUInteger index{};
     id<MTLTexture> _Nullable texture;
 };
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-enum class Compute_failure {
+enum class Compute_failure : std::uint8_t {
     device,
     queue,
     library,
@@ -82,7 +83,7 @@ public:
             buffer != nil && buffer.device == device_ && buffer.storageMode == MTLStorageModeShared && buffer.contents != nullptr && buffer.length != 0 && buffer.length % sizeof(T) == 0;
         return valid ? [&] -> std::expected<std::vector<T>, Compute_error> {
             std::vector<T> output(buffer.length / sizeof(T));
-            std::memcpy(output.data(), buffer.contents, buffer.length);
+            std::ranges::copy(buffer_bytes(static_cast<id<MTLBuffer> _Nonnull>(buffer)), std::as_writable_bytes(std::span{output}).begin());
             return output;
         }()
                      : std::unexpected{Compute_error{.kind = Compute_failure::readback, .detail = "Expected a shared buffer with complete output elements"}};
@@ -104,6 +105,8 @@ public:
     }
 
 private:
+    static auto buffer_bytes(id<MTLBuffer> _Nonnull buffer) noexcept -> std::span<const std::byte>;
+
     Compute_harness(id<MTLDevice> _Nonnull device, id<MTLCommandQueue> _Nonnull queue, id<MTLLibrary> _Nonnull library)
         : device_{device}, queue_{queue}, library_{library} {}
 

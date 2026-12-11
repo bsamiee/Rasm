@@ -14,6 +14,17 @@ use tokio::process::Command;
 use tokio::time::error::Elapsed;
 use tokio::time::timeout;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    Settings,
+    Export,
+    Stdout,
+    Ready,
+    Pid,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -26,8 +37,8 @@ enum Failure {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Utf8(#[from] core::str::Utf8Error),
-    #[error("fixture {0} missing")]
-    Missing(&'static str),
+    #[error("fixture {0:?} missing")]
+    Missing(Missing),
     #[error("fixture failed: {0:?}")]
     Exited(Output),
     #[cfg(unix)]
@@ -75,7 +86,7 @@ async fn help_and_manual_work_without_required_arguments() -> Result<(), Failure
     let manual = folder.path().join("man");
     let generated = timeout(Duration::from_secs(10), command(&folder).arg("--manual").arg(&manual).output()).await??;
     assert_eq!(generated.status.code(), Some(0), "{generated:?}");
-    let printed = fs_err::read_to_string(manual.join("cli-fixture.1"))?;
+    let printed = fs_err::tokio::read_to_string(manual.join("cli-fixture.1")).await?;
     assert!(printed.lines().any(|line| line.starts_with(".TH ") && (line.contains("cli-fixture") || line.contains("cli\\-fixture"))), "{printed}");
     assert!(printed.contains("Report effective CLI invocation"), "{printed}");
     Ok(())
@@ -106,7 +117,7 @@ async fn settings_keep_every_explicit_value() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let actual = invoked(command(&folder).args(["--required", "go", "--tag", "first", "--tag", "second"])).await?;
     assert_eq!(actual["tags"], json!(["first", "second"]));
-    let rows = actual["settings"].as_array().ok_or(Failure::Missing("settings"))?;
+    let rows = actual["settings"].as_array().ok_or(Failure::Missing(Missing::Settings))?;
     assert_eq!(rows.iter().filter(|row| row[0] == "CLI_FIXTURE_TAG").collect::<Vec<_>>(), [&json!(["CLI_FIXTURE_TAG", "first"]), &json!(["CLI_FIXTURE_TAG", "second"])]);
     Ok(())
 }
@@ -128,10 +139,10 @@ async fn propagation_headers_are_never_exported_to_child_environment(#[case] pro
             .env("BAGGAGE", "shop=book"),
     )
     .await?;
-    let rows = actual["export"].as_array().ok_or(Failure::Missing("export"))?;
+    let rows = actual["export"].as_array().ok_or(Failure::Missing(Missing::Export))?;
     let pairs = rows.iter().map(Value::to_string).collect::<std::collections::BTreeSet<_>>();
     assert_eq!(pairs, [json!(["OTEL_SERVICE_NAME", "external"]), json!(["OTEL_PROPAGATORS", propagators])].iter().map(Value::to_string).collect());
-    let settings = actual["settings"].as_array().ok_or(Failure::Missing("settings"))?;
+    let settings = actual["settings"].as_array().ok_or(Failure::Missing(Missing::Settings))?;
     assert_eq!(settings, &[json!(["CLI_FIXTURE_LOG_TARGET", "stderr"])]);
     Ok(())
 }
@@ -157,11 +168,11 @@ async fn explicit_folder_roots_are_resolved_by_artifact_kind() -> Result<(), Fai
 async fn registered_signals_reach_work(#[case] signal: nix::sys::signal::Signal) -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut child = command(&folder).args(["--required", "go", "--wait"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let mut lines = BufReader::new(child.stdout.take().ok_or(Failure::Missing("stdout"))?).lines();
-    let ready = timeout(Duration::from_secs(10), lines.next_line()).await??.ok_or(Failure::Missing("ready"))?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or(Failure::Missing(Missing::Stdout))?).lines();
+    let ready = timeout(Duration::from_secs(10), lines.next_line()).await??.ok_or(Failure::Missing(Missing::Ready))?;
     let actual: Value = serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(&ready)).map_err(serde_path_to_error::Error::into_inner)?;
     assert_eq!(actual["required"], "go");
-    let pid = child.id().and_then(|id| i32::try_from(id).ok()).ok_or(Failure::Missing("PID"))?;
+    let pid = child.id().and_then(|id| i32::try_from(id).ok()).ok_or(Failure::Missing(Missing::Pid))?;
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal)?;
     assert_eq!(timeout(Duration::from_secs(10), lines.next_line()).await??.as_deref(), Some("shutdown"));
     assert_eq!(timeout(Duration::from_secs(10), child.wait()).await??.code(), Some(0));

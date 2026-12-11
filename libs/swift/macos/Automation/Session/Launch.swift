@@ -1,25 +1,55 @@
-import AppKit
+internal import AppKit
 package import AppleEvents
 package import Applications
-import AsyncAlgorithms
-import CasePaths
-import Concurrency
-import Encoding
-import Errors
+internal import AsyncAlgorithms
+internal import CasePaths
+internal import Concurrency
+internal import CoreServices.AE
+internal import Encoding
+package import Errors
 package import Foundation
 package import Processes
-import Trust
-import WindowServer
+internal import Trust
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 @CasePathable
-@TaggedEncodable
-package enum LaunchEvent: Sendable {
+package enum LaunchEvent: Encodable, Sendable {
+    // --- [CASES]
+
     case launched(instance: ProcessInstance, identifier: String, created: Bool, replacedOnDisk: Bool)
     case state(state: InstanceState)
     case opened(reply: AppleEventValue)
-    case failed(failure: AutomationError)
+    case failed(failure: DomainError<AutomationReason>)
+
+    // --- [ENCODING]
+
+    private enum CodingKeys: String, CodingKey {
+        case tag = "_tag"
+        case instance, identifier, created, replacedOnDisk, state, reply, failure
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+            case .launched(let instance, let identifier, let created, let replacedOnDisk):
+                try fields.encode("launched", forKey: .tag)
+                try fields.encode(instance, forKey: .instance)
+                try fields.encode(identifier, forKey: .identifier)
+                try fields.encode(created, forKey: .created)
+                try fields.encode(replacedOnDisk, forKey: .replacedOnDisk)
+            case .state(let state):
+                try fields.encode("state", forKey: .tag)
+                try fields.encode(state, forKey: .state)
+            case .opened(let reply):
+                try fields.encode("opened", forKey: .tag)
+                try fields.encode(reply, forKey: .reply)
+            case .failed(let failure):
+                try fields.encode("failed", forKey: .tag)
+                try fields.encode(EncodedError(error: failure, search: .nest), forKey: .failure)
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,40 +63,34 @@ extension NSWorkspace {
         newInstance: Bool,
         sessions: SessionRegistry,
         reporting output: AsyncStream<LaunchEvent>.Continuation,
-    ) async throws(AutomationError) -> (session: ApplicationSession, settled: InstanceState?) {
-        let running: [RunningApplication] =
-            switch Result(catching: { () throws(ApplicationError) in try RunningApplication.all(matching: installation.runs) }) {
-                case .success(let apps): apps
-                case .failure(let error): throw AutomationError(error)
+    ) async throws(DomainError<AutomationReason>) -> (session: ApplicationSession, settled: InstanceState?) {
+        let running =
+            switch Result(catching: { () throws(DomainError<ApplicationReason>) in try RunningApplication.all(matching: installation.runs) }) {
+                case .success(let applications): applications
+                case .failure(let error): throw DomainError<AutomationReason>(error)
             }
         let before: Set<pid_t> = Set(running.map(\.process.pid))
         let creates: Bool = newInstance || running.isEmpty
-        let hold = try await ForegroundGrant.shared.holding(
+        let hold = try await sessions.foregroundGrant.holding(
             excluding: { application in installation.runs(application) && !(creates && before.contains(application.processIdentifier)) },
-            { () async throws(AutomationError) -> (session: ApplicationSession, settled: InstanceState?) in
-                let options = ApplicationLaunch.Options(
-                    activates: false,
-                    hides: creates,
-                    addsToRecentItems: false,
-                    promptsUserIfNeeded: false,
-                    allowsSubstitution: false,
-                    createsNewInstance: newInstance,
-                    restoresState: false,
-                    arguments: arguments,
-                    environment: environment,
-                )
-                let instance: RunningApplication =
-                    switch await Result(catching: { () async throws(ApplicationError) in
-                        try await ApplicationLaunch.open(installation, documents: documents, options: options)
+            { () async throws(DomainError<AutomationReason>) -> (session: ApplicationSession, settled: InstanceState?) in
+                let instance =
+                    switch await Result(catching: { () async throws(DomainError<ApplicationReason>) in
+                        try await ApplicationLaunch.open(installation, documents: documents) { configuration in
+                            configuration.hides = creates
+                            configuration.createsNewApplicationInstance = newInstance
+                            configuration.arguments = arguments
+                            configuration.environment = environment
+                        }
                     }) {
-                        case .success(let instance): instance
-                        case .failure(let error): throw AutomationError(error)
+                        case .success(let application): application
+                        case .failure(let error): throw DomainError<AutomationReason>(error)
                     }
                 let created: Bool = !before.contains(instance.process.pid)
-                let session = await sessions.session(for: instance)
+                let session = try await sessions.session(for: instance)
                 let replacedOnDisk: Bool =
                     !created
-                    && Result { () throws(TrustError) in try instance.runsInstalledCode() } == .success(false)
+                    && Result { () throws(DomainError<TrustReason>) in try instance.runsInstalledCode() } == .success(false)
                 output.yield(.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
                 let launches = AsyncStream<Void> { continuation in
                     let task = Task {
@@ -93,7 +117,7 @@ extension NSWorkspace {
                 if creates, let requested = await session.reveal() {
                     let unhidden: Bool = await instance.wait(for: \.isHidden, equals: false)
                     if !unhidden {
-                        output.yield(.failed(failure: AutomationError(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused)))
+                        output.yield(.failed(failure: DomainError<AutomationReason>(subject: "Unhiding \(installation.name)", reason: requested ? .readBack(.bool(true)) : .refused)))
                     }
                 }
                 return (session, settled)
@@ -117,7 +141,7 @@ extension NSWorkspace {
         let (events, output) = AsyncStream<LaunchEvent>.makeStream()
         let launching = Task {
             defer { output.finish() }
-            let launched = await Result { () async throws(AutomationError) in
+            let launched = await Result { () async throws(DomainError<AutomationReason>) in
                 try await Self.shared.launch(
                     installation,
                     opening: parameters.isEmpty ? documents : [],
@@ -136,11 +160,11 @@ extension NSWorkspace {
             let replies: [LaunchEvent] =
                 await opening
                 ? Task.race {
-                    switch await Result(catching: { () async throws(AutomationError) in try await dictionaries.dictionary(of: installation) }) {
+                    switch await Result(catching: { () async throws(DomainError<AutomationReason>) in try await dictionaries.dictionary(of: installation) }) {
                         case .failure(let failure):
                             return [.failed(failure: failure)]
                         case .success(let dictionary):
-                            let reply = await Result { () async throws(AggregateError<AppleEventError>) in
+                            let reply = await Result { () async throws(AggregateError<DomainError<AppleEventReason>>) in
                                 try await dictionary.send(
                                     .code(UInt64(kCoreEventClass) << 32 | UInt64(kAEOpenDocuments)),
                                     arguments: parameters.merging(["direct": files]) { _, documents in documents },
@@ -150,7 +174,7 @@ extension NSWorkspace {
                             }
                             return switch reply {
                                 case .success(let value): [.opened(reply: value)]
-                                case .failure(let failures): failures.errors.map { failure in .failed(failure: AutomationError(subject: installation.name, reason: .event(failure))) }
+                                case .failure(let failures): failures.errors.map { failure in .failed(failure: DomainError<AutomationReason>(subject: installation.name, reason: .event(failure))) }
                             }
                     }
                 } against: {

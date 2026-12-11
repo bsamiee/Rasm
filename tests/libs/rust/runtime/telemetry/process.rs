@@ -10,7 +10,7 @@ use serde_json::Value;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::{Failure, directory};
+use crate::{Failure, Missing, directory};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ fn decode(output: &Output) -> Result<Vec<Value>, Failure> { output.stderr.split(
 fn lenient_parser_distinguishes_absence_and_valid_value(#[case] text: &str, #[case] want: Option<&str>) -> Result<(), Failure> {
     let mut command = Command::new("fixture").arg(Arg::new("level").long("level"));
     command.build();
-    let arg = command.get_arguments().find(|arg| arg.get_id() == "level").ok_or(Failure::Missing("level argument"))?;
+    let arg = command.get_arguments().find(|arg| arg.get_id() == "level").ok_or(Failure::Missing(Missing::LevelArgument))?;
     let parser = Lenient(PossibleValuesParser::new(["debug", "trace"]));
     assert_matches!(parser.parse_ref(&command, Some(arg), OsStr::new(text))?, Ok(value) if value.as_deref() == want, "input {text:?}");
     Ok(())
@@ -58,7 +58,7 @@ async fn file_target_flushes_ndjson_and_mirrors_only_warning_text_to_stderr() ->
     let dir = directory()?;
     let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).arg("--folder").arg(dir.path()).output().await?;
     assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
-    let file = fs_err::read_to_string(dir.path().join("telemetry-fixture.log"))?;
+    let file = fs_err::tokio::read_to_string(dir.path().join("telemetry-fixture.log")).await?;
     let records = file.lines().map(|line| crate::json(line.as_bytes())).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(
         records.iter().filter_map(|record| record["body"].as_str()).collect::<Vec<_>>(),
@@ -87,19 +87,19 @@ async fn fixture_exports_trace_and_logs_over_otlp_http_json_with_remote_parent()
         .output()
         .await?;
     assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
-    let received = server.received_requests().await.ok_or(Failure::Missing("OTLP requests"))?;
-    let traces = received.iter().find(|request| request.url.path() == "/v1/traces").ok_or(Failure::Missing("OTLP trace request"))?;
+    let received = server.received_requests().await.ok_or(Failure::Missing(Missing::OtlpRequests))?;
+    let traces = received.iter().find(|request| request.url.path() == "/v1/traces").ok_or(Failure::Missing(Missing::OtlpTraceRequest))?;
     let trace: Value = crate::json(&traces.body)?;
     let span = &trace["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
     assert_eq!(
         (&span["name"], &span["traceId"], &span["parentSpanId"]),
         (&serde_json::json!("request"), &serde_json::json!("0123456789abcdef0123456789abcdef"), &serde_json::json!("fedcba9876543210"))
     );
-    let log_request = received.iter().find(|request| request.url.path() == "/v1/logs").ok_or(Failure::Missing("OTLP log request"))?;
+    let log_request = received.iter().find(|request| request.url.path() == "/v1/logs").ok_or(Failure::Missing(Missing::OtlpLogRequest))?;
     let records: Value = crate::json(&log_request.body)?;
     let request = records["resourceLogs"]
         .as_array()
-        .ok_or(Failure::Missing("resource logs"))?
+        .ok_or(Failure::Missing(Missing::ResourceLogs))?
         .iter()
         .filter_map(|resource| resource["scopeLogs"].as_array())
         .flatten()
@@ -114,7 +114,7 @@ async fn fixture_exports_trace_and_logs_over_otlp_http_json_with_remote_parent()
 #[test]
 fn lenient_parser_preserves_completion_values_of_underlying_parser() -> Result<(), Failure> {
     let parser = Lenient(PossibleValuesParser::new(["trace", "debug"]));
-    let values = parser.possible_values().ok_or(Failure::Missing("possible completion values"))?;
+    let values = parser.possible_values().ok_or(Failure::Missing(Missing::PossibleCompletionValues))?;
     assert_eq!(values.map(|value| value.get_name().to_owned()).collect::<Vec<_>>(), vec!["trace", "debug"]);
     Ok(())
 }
@@ -136,15 +136,15 @@ async fn installed_panic_hook_exports_real_panic_as_fatal_with_location_and_stac
     let output = rasm_testing::isolated(env!("CARGO_BIN_EXE_telemetry-fixture"), dir.path()).args(["--log-target", "stderr", "--panic-after-start"]).output().await?;
     assert!(!output.status.success(), "a panicking fixture exited successfully");
     let records = output.stderr.split(|&byte| byte == b'\n').filter(|line| line.starts_with(b"{")).map(crate::json).collect::<Result<Vec<_>, _>>()?;
-    let fatal = records.iter().find(|record| record["severity_number"] == 21).ok_or(Failure::Missing("fatal panic record"))?;
+    let fatal = records.iter().find(|record| record["severity_number"] == 21).ok_or(Failure::Missing(Missing::FatalPanicRecord))?;
     assert_eq!(
         (&fatal["severity_text"], &fatal["body"], &fatal["attributes"]["exception.message"]),
         (&serde_json::json!("FATAL"), &serde_json::json!("panicked"), &serde_json::json!("fixture panic"))
     );
     let attrs = &fatal["attributes"];
-    let stacktrace = attrs["exception.stacktrace"].as_str().ok_or(Failure::Missing("panic stacktrace"))?;
+    let stacktrace = attrs["exception.stacktrace"].as_str().ok_or(Failure::Missing(Missing::PanicStacktrace))?;
     assert!(stacktrace.contains("telemetry_fixture"), "panic stacktrace missing the panicking program: {stacktrace}");
-    let source = attrs["code.file.path"].as_str().ok_or(Failure::Missing("panic source file"))?;
+    let source = attrs["code.file.path"].as_str().ok_or(Failure::Missing(Missing::PanicSourceFile))?;
     assert!(source.ends_with("telemetry/fixture.rs"), "wrong panic source: {source}");
     assert!(attrs["code.line.number"].as_u64().is_some_and(|line| line > 0), "panic location missing a valid line number");
     Ok(())

@@ -220,7 +220,7 @@ const describePackage = ({
             headers: target.module_type === 'ClangTarget' ? [`-I${join(at, publicHeadersPath)}`] : [],
             cFlags: flagsFor('c'),
             cxxFlags: flagsFor('cxx'),
-            inputs: [paths.fileset(at, '**/*'), ...exclude.map((row) => paths.fileset(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`]), ...(plugins.length > 0 && (options.metalSources?.length ?? 0) > 0 ? metalInputs(options) : [])],
+            inputs: [paths.fileset(at, '**/*'), ...(plugins.length === 0 ? exclude.map((row) => paths.fileset(join(at, row))).flatMap((row) => [`!${row}`, `!${join(row, '**/*')}`]) : []), ...(plugins.length > 0 && (options.metalSources?.length ?? 0) > 0 ? metalInputs(options) : [])],
         };
     });
     const requirements = described.dependencies

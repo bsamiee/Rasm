@@ -61,7 +61,7 @@ public sealed class DataTypesAndMetaTests {
         await RhinoHost.RunAsync(DataTypes.Number<SequenceNumber, int, Fault<RhinoReason>>());
         (Seq<(bool Converted, int Value)> rounded, bool overflow) = await RhinoHost.RunAsync(IO.lift(static () => (
             Seq(0.49, 0.5, 1.5, int.MaxValue - 0.49)
-                .Map(static value => (ConversionServer.ConvertTQ<double, SequenceNumber>(value, out SequenceNumber number), number is null ? -1 : (int)number)).Strict(),
+                .Map(static value => (ConversionServer.ConvertTQ(value, out SequenceNumber number), number is null ? -1 : (int)number)).Strict(),
             ConversionServer.ConvertTQ<double, SequenceNumber>(int.MaxValue + 0.5, out _))));
         Assert.Equal(Seq((true, 0), (true, 1), (true, 2), (true, int.MaxValue)), rounded);
         Assert.False(overflow);

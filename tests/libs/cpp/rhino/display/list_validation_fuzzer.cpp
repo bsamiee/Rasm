@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -73,7 +74,7 @@ auto spans(FuzzedDataProvider& input) -> void {
     const auto absent = input.ConsumeBool();
     rasm_rhino_display_list list{};
     list.scale = 3.25;
-    list.pools[pool] = {.data = nullptr, .count = absent ? 0U : 1U};
+    std::span{list.pools}[static_cast<std::size_t>(pool)] = {.data = nullptr, .count = absent ? 0U : 1U};
     const auto actual = validate(list);
     require(absent ? (actual.has_value() && actual->scale == 3.25) : actual == std::unexpected{Refusal::invalid}, magic_enum::enum_name(pool));
 }
@@ -86,7 +87,7 @@ auto characters(FuzzedDataProvider& input) -> void {
     const auto count = bounded ? input.ConsumeIntegralInRange<std::uint32_t>(0U, 6U) : input.ConsumeIntegral<std::uint32_t>();
     rasm_rhino_display_list list{};
     list.scale = 1.0;
-    list.singular = {first, count};
+    list.singular = {.first = first, .count = count};
     list.pools[rasm_rhino_display_pool_characters] = {.data = characters.data(), .count = characters.size()};
     const auto actual = validate(list);
     const bool fits = std::uint64_t{first} + count <= expected.size();
@@ -121,11 +122,11 @@ auto programs(FuzzedDataProvider& input) -> void {
     const auto operations =
         tokens
         | std::views::transform([](Token token) {
-              const auto kind = token == Token::literal ? rasm_rhino_operation_kind_constant : token == Token::add ? rasm_rhino_operation_kind_add : static_cast<rasm_rhino_operation_kind>(99U);
+              const auto kind = token == Token::literal ? rasm_rhino_operation_kind_constant : token == Token::add ? rasm_rhino_operation_kind_add : std::bit_cast<rasm_rhino_operation_kind>(99U);
               return rasm_rhino_operation{.constant = 7.0, .component = 0U, .axis = 0U, .kind = kind, .reserved = 0U};
           })
         | std::ranges::to<std::vector>();
-    const std::array scalars{rasm_rhino_scalar{.constant = -3.5, .program = {0U, static_cast<std::uint32_t>(operations.size())}}};
+    const std::array scalars{rasm_rhino_scalar{.constant = -3.5, .program = {.first = 0U, .count = static_cast<std::uint32_t>(operations.size())}}};
     rasm_rhino_display_list list{};
     list.scale = 1.0;
     list.pools[rasm_rhino_display_pool_operations] = {.data = operations.data(), .count = operations.size()};

@@ -1,6 +1,7 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns, error_reporter)]
 
 use std::alloc::System;
+use std::error::Report;
 
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, NeverGrowInPlaceAlloc};
@@ -16,9 +17,9 @@ static ALLOCATOR: NeverGrowInPlaceAlloc<System> = NeverGrowInPlaceAlloc::new(Sys
 
 mod workloads;
 
-fn main() -> Result<(), Failure> {
+fn main() -> Result<(), Report<Failure>> {
     #[cfg(target_os = "macos")]
-    rasm_bench::request_interactive_qos()?;
+    rasm_bench::request_interactive_qos().map_err(Failure::from)?;
     let options = NativeOptions::parse();
     let reports = Scenario::all()
         .filter(|scenario| options.matches(&scenario.name()))
@@ -36,5 +37,6 @@ fn main() -> Result<(), Failure> {
             Ok(NativeReport::allocation(&scenario.name(), digest, &samples)?)
         })
         .collect::<Result<Vec<_>, Failure>>()?;
-    Ok(options.write(&reports)?)
+    options.write(&reports).map_err(Failure::from)?;
+    Ok(())
 }

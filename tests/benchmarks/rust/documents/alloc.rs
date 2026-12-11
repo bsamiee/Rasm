@@ -1,22 +1,19 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use core::hint::black_box;
 #[cfg(not(feature = "heap"))]
 use std::alloc::System;
 
 use clap::Parser as _;
+#[cfg(feature = "heap")]
+use dhat::Alloc;
 #[cfg(not(feature = "heap"))]
 use rasm_bench::NeverGrowInPlaceAlloc;
 #[cfg(feature = "heap")]
-use rasm_bench::{DhatAlloc, measure_heap};
+use rasm_bench::measure_heap;
 use rasm_bench::{NativeOptions, NativeReport, assert_digest, must};
 
-use crate::workloads::Runner;
-
 // --- [CONSTANTS] ----------------------------------------------------------------------
-
-#[cfg(not(feature = "heap"))]
-const NATIVE_SAMPLES: usize = 10;
 
 #[cfg(not(feature = "heap"))]
 #[global_allocator]
@@ -24,17 +21,19 @@ static ALLOCATOR: NeverGrowInPlaceAlloc = NeverGrowInPlaceAlloc::new(System);
 
 #[cfg(feature = "heap")]
 #[global_allocator]
-static ALLOCATOR: DhatAlloc = DhatAlloc;
+static ALLOCATOR: Alloc = Alloc;
 
 // --- [MODELS] -------------------------------------------------------------------------
 
-struct Allocations<'scope> {
+struct Runner<'scope> {
     options: &'scope NativeOptions,
     reports: &'scope mut Vec<NativeReport>,
 }
 
-impl Runner for Allocations<'_> {
+impl Runner<'_> {
     fn case<I, O>(&mut self, group: &str, regime: &str, _elements: u64, prepare: impl Fn() -> I, run: impl Fn(I) -> O, verify: impl Fn(&O) -> u64) {
+        #[cfg(not(feature = "heap"))]
+        const NATIVE_SAMPLES: usize = 10;
         let name = format!("{group}/{regime}");
         if !self.options.matches(&name) {
             return;
@@ -47,7 +46,7 @@ impl Runner for Allocations<'_> {
         let report = must(NativeReport::allocation(&name, expected, &samples));
         #[cfg(feature = "heap")]
         let report = {
-            let ((), sample) = must(measure_heap(measure));
+            let ((), sample) = measure_heap(measure);
             assert_eq!(sample.curr_bytes, 0, "DHAT retained bytes for {name}");
             must(NativeReport::heap(&name, expected, &[sample]))
         };
@@ -62,12 +61,11 @@ mod pdf;
 mod regime;
 mod typst;
 mod workbooks;
-mod workloads;
 
 fn main() {
     let options = NativeOptions::parse();
     let mut reports = Vec::new();
-    let mut profile = Allocations { options: &options, reports: &mut reports };
+    let mut profile = Runner { options: &options, reports: &mut reports };
     pdf::benchmarks(&mut profile);
     typst::benchmarks(&mut profile, false);
     workbooks::benchmarks(&mut profile);

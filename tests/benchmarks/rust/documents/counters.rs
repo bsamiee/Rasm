@@ -1,25 +1,20 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use core::hint::black_box;
 
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, RusageCounters, assert_digest, must, request_interactive_qos};
 
-use crate::workloads::Runner;
-
-// --- [CONSTANTS] ----------------------------------------------------------------------
-
-const NATIVE_SAMPLES: usize = 10;
-
 // --- [MODELS] -------------------------------------------------------------------------
 
-struct Counters<'scope> {
+struct Runner<'scope> {
     options: &'scope NativeOptions,
     reports: &'scope mut Vec<NativeReport>,
 }
 
-impl Runner for Counters<'_> {
+impl Runner<'_> {
     fn case<I, O>(&mut self, group: &str, regime: &str, _elements: u64, prepare: impl Fn() -> I, run: impl Fn(I) -> O, verify: impl Fn(&O) -> u64) {
+        const NATIVE_SAMPLES: usize = 10;
         let name = format!("{group}/{regime}");
         if !self.options.matches(&name) {
             return;
@@ -43,13 +38,12 @@ mod pdf;
 mod regime;
 mod typst;
 mod workbooks;
-mod workloads;
 
 fn main() {
     let options = NativeOptions::parse();
     must(request_interactive_qos());
     let mut reports = Vec::new();
-    let mut profile = Counters { options: &options, reports: &mut reports };
+    let mut profile = Runner { options: &options, reports: &mut reports };
     pdf::benchmarks(&mut profile);
     typst::benchmarks(&mut profile, true);
     workbooks::benchmarks(&mut profile);

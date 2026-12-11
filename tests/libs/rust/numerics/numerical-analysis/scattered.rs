@@ -6,7 +6,7 @@ use rasm_numerical_analysis::{AnalysisError, Breakdown, Input, Interpolant, Kern
 use rstest::rstest;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,21 +34,21 @@ fn triangulation_interpolants_barycentric_and_gradients_reproduce_affine_plane()
     let queries = Matrix2xX::from_column_slice(&[2.0, 2.0, 1.5, 2.25, 10.0, 10.0]);
 
     let nearest = interpolate(&mesh, queries.as_view(), Interpolant::NearestNeighbor)?;
-    assert_abs_diff_eq!(nearest[0].ok_or(Failure::Missing("nearest at site"))?, plane(2.0, 2.0), epsilon = 1.0e-12);
+    assert_abs_diff_eq!(nearest[0].ok_or(Failure::Missing(Missing::NearestAtSite))?, plane(2.0, 2.0), epsilon = 1.0e-12);
 
     let natural = interpolate(&mesh, queries.as_view(), Interpolant::NaturalNeighbor)?;
-    assert_abs_diff_eq!(natural[1].ok_or(Failure::Missing("interior natural neighbor"))?, plane(1.5, 2.25), epsilon = 1.0e-11);
+    assert_abs_diff_eq!(natural[1].ok_or(Failure::Missing(Missing::InteriorNaturalNeighbor))?, plane(1.5, 2.25), epsilon = 1.0e-11);
     assert_eq!(natural[2], None, "outside convex hull returns None");
 
     let gradient_interp = interpolate(&mesh, queries.as_view(), Interpolant::Gradient(PositiveFinite::new(1.0)?))?;
-    assert_abs_diff_eq!(gradient_interp[1].ok_or(Failure::Missing("interior gradient interp"))?, plane(1.5, 2.25), epsilon = 1.0e-10);
+    assert_abs_diff_eq!(gradient_interp[1].ok_or(Failure::Missing(Missing::InteriorGradientInterp))?, plane(1.5, 2.25), epsilon = 1.0e-10);
 
     let bary = barycentric(&cdt, queries.as_view())?;
-    assert_abs_diff_eq!(bary[1].ok_or(Failure::Missing("interior barycentric"))?, plane(1.5, 2.25), epsilon = 1.0e-11);
+    assert_abs_diff_eq!(bary[1].ok_or(Failure::Missing(Missing::InteriorBarycentric))?, plane(1.5, 2.25), epsilon = 1.0e-11);
     assert_eq!(bary[2], None, "barycentric outside hull returns None");
 
     let slopes = gradients(&mesh, queries.as_view())?;
-    let [gx, gy] = slopes[1].ok_or(Failure::Missing("interior gradient"))?;
+    let [gx, gy] = slopes[1].ok_or(Failure::Missing(Missing::InteriorGradient))?;
     assert_abs_diff_eq!(gx, 2.0, epsilon = 1.0e-10);
     assert_abs_diff_eq!(gy, -3.0, epsilon = 1.0e-10);
     assert_eq!(slopes[2], None, "gradients outside hull returns None");

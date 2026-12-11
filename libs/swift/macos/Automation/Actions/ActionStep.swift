@@ -1,11 +1,12 @@
-import AppKit
-import CasePaths
-import CasePathsCore
+internal import AppKit
+internal import CasePaths
+internal import CasePathsCore
 package import CoreGraphics
-import Encoding
-import Foundation
+internal import Encoding
+package import Errors
+internal import Foundation
 package import KeyLayout
-import Synchronization
+internal import Synchronization
 package import WindowLayout
 package import WindowServer
 
@@ -20,6 +21,27 @@ package enum WindowArrangement: Sendable {
     case peek
     case reveal
     case restore(display: DisplayFrame? = nil)
+}
+
+package struct ActionPolicy: Sendable {
+    package var stepLimit: Int = 256
+    package var rowSearchBudget: Int = 256
+    package var menuDepth: Int = 64
+    package var hostDepth: Int = 16
+    package var landingTolerance: CGFloat = 4
+    package var frameWrite = FrameWritePolicy(verifyReadBack: true, readBackTolerance: 1)
+
+    var animatedFrameWrite: FrameWritePolicy {
+        FrameWritePolicy(
+            mode: frameWrite.mode,
+            suspendEnhancedUserInterface: false,
+            verifyReadBack: false,
+            readBackTolerance: frameWrite.readBackTolerance,
+            focusStepDelay: frameWrite.focusStepDelay,
+        )
+    }
+
+    package init() {}
 }
 
 package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
@@ -180,7 +202,15 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
         struct Attempt: Encodable, Equatable, Sendable {
             let route: InputRoute.Kind
-            let failure: AutomationError
+            let failure: DomainError<AutomationReason>
+
+            private enum CodingKeys: CodingKey { case route, failure }
+
+            func encode(to encoder: any Encoder) throws {
+                var fields = encoder.container(keyedBy: CodingKeys.self)
+                try fields.encode(route, forKey: .route)
+                try fields.encode(EncodedError(error: failure, search: .nest), forKey: .failure)
+            }
         }
 
         struct PopUp: Encodable, Equatable, Sendable {
@@ -232,7 +262,22 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var resolved: Resolved?
         var evidence: Evidence?
         var openedContainer: Int?
-        var restored: AutomationError?
+        var restored: DomainError<AutomationReason>?
+
+        func encode(to encoder: any Encoder) throws {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(proof, forKey: .proof)
+            try fields.encodeIfPresent(route, forKey: .route)
+            try fields.encode(tried, forKey: .tried)
+            try fields.encodeIfPresent(activation, forKey: .activation)
+            try fields.encode(popUps, forKey: .popUps)
+            try fields.encodeIfPresent(scrolled, forKey: .scrolled)
+            try fields.encodeIfPresent(resolved, forKey: .resolved)
+            try fields.encodeIfPresent(evidence, forKey: .evidence)
+            try fields.encodeIfPresent(openedContainer, forKey: .openedContainer)
+            let encodedRestored: EncodedError? = restored.map { error in EncodedError(error: error, search: .nest) }
+            try fields.encodeIfPresent(encodedRestored, forKey: .restored)
+        }
 
         consuming func with(_ edit: (inout Self) -> Void) -> Self {
             edit(&self)
@@ -285,7 +330,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let rawValue: Double
 
         init?(rawValue: Double) {
-            let longest: Double = Duration.seconds(120) / .milliseconds(1)
+            let longest = Input.replyLimit / .milliseconds(1)
             guard (0...longest).contains(rawValue) else { return nil }
             self.rawValue = rawValue
         }
@@ -293,17 +338,13 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var duration: Duration { .milliseconds(rawValue) }
     }
 
-    private typealias Rule = (broken: Bool, key: CodingKeys, message: String)
-    typealias Plan = (window: CGWindowID?, plan: ExecutionPlan, tried: [StepOutcome.Attempt])
-    typealias Read = (element: Element, handles: [AXUIElement])
-    typealias InputEnvironment = (
-        layout: @Sendable (Character, Set<Modifier>) -> [Stroke]?,
-        frame: @Sendable (SIMD2<Double>?) throws(AutomationError) -> Duration,
-        doubleClick: Duration,
-        keyRepeat: (delay: Duration, interval: Duration)?,
-    )
-    typealias Scroll = (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?)
-    typealias HitTarget = (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)
+    struct InputEnvironment: Sendable {
+        let policy: ActionPolicy
+        let layout: @Sendable (Character, Set<Modifier>) -> [Stroke]?
+        let frame: @Sendable (SIMD2<Double>?) throws(DomainError<AutomationReason>) -> Duration
+        let doubleClick: Duration
+        let keyRepeat: (delay: Duration, interval: Duration)?
+    }
 
     // --- [PROPERTIES]
 
@@ -349,48 +390,46 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     }
 
     package init(from decoder: any Decoder) throws {
-        let longest = Int(Duration.seconds(120) / .milliseconds(1))
+        let longest = Int(Input.replyLimit / .milliseconds(1))
         func pacing(
             hold rawHold: Milliseconds?,
             count rawCount: Int?,
             every rawEvery: Milliseconds?,
             jitter rawJitter: Milliseconds?,
             edge rawEdge: Input.Edge?,
-        ) -> (hold: Duration, schedule: Input.Schedule, edges: Set<Input.Edge>, rules: [Rule]) {
+        ) -> (hold: Duration, schedule: Input.Schedule, edges: Set<Input.Edge>, rules: [(broken: Bool, key: CodingKeys, message: String)]) {
             let hold: Duration = rawHold?.duration ?? .zero
             let schedule = Input.Schedule(count: rawCount ?? 1, every: rawEvery?.duration, jitter: rawJitter?.duration ?? .zero)
             let edges: Set<Input.Edge> = rawEdge.map { edge in [edge] } ?? Self.everyEdge
             let spacing: Duration = hold + schedule.jitter
-            let run: Duration = (schedule.every ?? .zero) * min(max(schedule.count - 1, 0), longest) + hold
-            let rows: [Rule] = [
+            let run: Duration = (schedule.every ?? .zero) * min(max(schedule.count, 1) - 1, longest) + hold
+            let rows: [(broken: Bool, key: CodingKeys, message: String)] = [
                 (!(1...longest).contains(schedule.count), .count, "count \(schedule.count) must be within 1...\(longest)"),
-                (run > .seconds(120), .every, "step duration \(run) exceeds 120s reply deadline"),
+                (run > Input.replyLimit, .every, "step duration \(run) exceeds \(Input.replyLimit.components.seconds)s reply deadline"),
                 ((schedule.every ?? spacing) < spacing, .every, "every \(schedule.every ?? spacing) must be at least hold plus jitter \(spacing)"),
                 (schedule.every == nil && schedule.jitter > .zero, .jitter, "jitter \(schedule.jitter) requires every"),
             ]
             return (hold, schedule, edges, rows)
         }
-        let rules: [Rule]
+        let rules: [(broken: Bool, key: CodingKeys, message: String)]
         switch try Decoded(from: decoder) {
             case .key(let key, let text, let at, let rawModifiers, let rawHold, let rawCount, let rawEvery, let rawJitter, let rawEdge, let rawFrom):
                 let paced = pacing(hold: rawHold, count: rawCount, every: rawEvery, jitter: rawJitter, edge: rawEdge)
                 let modifiers: Set<Modifier> = rawModifiers ?? []
                 let keyLike: Bool = !modifiers.isDisjoint(with: [.command, .control]) || paced.hold > .zero || paced.edges != Self.everyEdge
                 let contact: Input.Contact =
-                    if let text {
-                        if text.count == 1, keyLike, let single = text.first {
-                            .key(Key.Special(character: single).map(Key.special) ?? .character(single))
-                        } else {
-                            .text(text)
-                        }
-                    } else if let key {
-                        .key(key)
-                    } else {
-                        throw DecodingError.keyNotFound(CodingKeys.key, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "No value associated with key key"))
+                    switch (text, key) {
+                        case (let text?, _):
+                            (text.count == 1 && keyLike ? text.first : nil).map { single in
+                                Input.Contact.key(Key.Special(character: single).map(Key.special) ?? .character(single))
+                            } ?? .text(text)
+                        case (nil, let key?): .key(key)
+                        case (nil, nil):
+                            throw DecodingError.keyNotFound(CodingKeys.key, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "No value associated with key key"))
                     }
                 action = .input(contact: contact, path: [], focus: at, hold: paced.hold, modifiers: modifiers, schedule: paced.schedule, edges: paced.edges, windows: [])
                 from = rawFrom
-                let textRules: [Rule] =
+                let textRules: [(broken: Bool, key: CodingKeys, message: String)] =
                     text.map { text in
                         let multi: Bool = text.count > 1
                         return [
@@ -425,7 +464,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                     windows: windows ?? [],
                 )
                 from = rawFrom
-                let placed: [Rule] = [
+                let placed: [(broken: Bool, key: CodingKeys, message: String)] = [
                     (path.count > 1 && (by != nil || paced.schedule.count > 1), .path, "path of \(path.count) points cannot be combined with wheel scroll or repeat"),
                     (offPlane, .pointer, "pointer coordinates exceed \(Int32.max)"),
                     (reach.map { reach in !(1..<plane).contains(reach) } == true, .by, "wheel delta \(reach ?? 0) must be in 1..<\(Int32.max)"),
@@ -463,7 +502,7 @@ package struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                 from = nil
                 rules = [(modifiers.isEmpty, .modifiers, "hold requires at least one modifier")]
         }
-        let broken: [Rule] = rules.filter(\.broken)
+        let broken: [(broken: Bool, key: CodingKeys, message: String)] = rules.filter(\.broken)
         guard let first = broken.first else { return }
         let description = broken.map(\.message).joined(separator: "; ")
         throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath + [first.key], debugDescription: description))

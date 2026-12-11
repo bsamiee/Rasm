@@ -41,7 +41,7 @@ def _finite_float(low: float, high: float) -> strategies.SearchStrategy[float]:
 
 def test_temporal_denoise_matches_analytic_subpixel_edge_and_disocclusion_references(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, blender_artifacts: Path) -> None:
     """Asymmetric XYZW motion matches closed-form subpixel bilinear warp, preserves center alpha, rejects out-of-bounds edges, and rejects disoccluded reverse motion."""
-    _configure_temporal(darkroom, camera_scene, value=1.0, max_weight=0.25, tolerance=0.125)
+    _configure_temporal(darkroom, camera_scene, value=1.0)
 
     row, column = np.mgrid[:9, :12].astype(np.float32)
     current_alpha = np.full(row.shape, 0.625, dtype=np.float32)
@@ -70,7 +70,7 @@ def test_temporal_denoise_matches_analytic_subpixel_edge_and_disocclusion_refere
 
 def test_temporal_denoise_wraps_hsv_hue_distance_across_red_seam(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> None:
     """Circular hue distance `min(|dh|, 1 - |dh|)` blends `0.98` with `0.02` (distance `0.04 < 0.1`) while rejecting opposite hue `0.50`."""
-    _configure_temporal(darkroom, camera_scene, hue=0.1, saturation=0.5, value=0.5, max_weight=0.25, tolerance=0.1)
+    _configure_temporal(darkroom, camera_scene, saturation=0.5, value=0.5, tolerance=0.1)
     motion = _zero_motion()
     center_rgb = tuple(map(float, HSV_to_RGB(np.array((0.98, 0.8, 0.6), dtype=np.float64))))
     seam_neighbor_rgb = tuple(map(float, HSV_to_RGB(np.array((0.02, 0.8, 0.6), dtype=np.float64))))
@@ -109,7 +109,7 @@ def test_temporal_denoise_zero_threshold_or_weight_disables_blending(darkroom: S
 
 def test_temporal_denoise_tolerance_zero_boundary_and_nonfinite_motion_and_zero_alpha(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> None:
     """`tolerance == 0` accepts exact velocity agreement and rejects `1e-4` error; NaN/Inf velocities and zero-alpha pixels produce finite outputs without corrupting center."""
-    _configure_temporal(darkroom, camera_scene, hue=1.0, saturation=1.0, value=1.0, max_weight=0.25, tolerance=0.0)
+    _configure_temporal(darkroom, camera_scene, hue=1.0, saturation=1.0, value=1.0, tolerance=0.0)
     center = uniform_rgba((0.2, 0.2, 0.2), alpha=1.0)
     neighbor = uniform_rgba((0.6, 0.6, 0.6), alpha=1.0)
     zero_v = _zero_motion()
@@ -122,7 +122,7 @@ def test_temporal_denoise_tolerance_zero_boundary_and_nonfinite_motion_and_zero_
     rejected = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (center, zero_v), (neighbor, drifted), None))
     assert np.array_equal(rejected, center)
 
-    _configure_temporal(darkroom, camera_scene, hue=1.0, saturation=1.0, value=1.0, max_weight=0.25, tolerance=1.0)
+    _configure_temporal(darkroom, camera_scene, hue=1.0, saturation=1.0, value=1.0, tolerance=1.0)
     bad_motion = np.full_like(zero_v, np.nan)
     bad_motion[0, 0] = np.inf
     bad_motion[0, 1] = -np.inf

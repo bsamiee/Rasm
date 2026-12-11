@@ -7,6 +7,7 @@
 #include <malloc/_malloc_type.h>
 #include <malloc/malloc.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,11 +22,11 @@ typedef enum Realloc_failure {
 #define RASM_INTERPOSE(fn) \
     static typeof(fn) bench_##fn; \
     static const struct { \
-        typeof(&fn) replacement; \
-        typeof(&fn) original; \
+        typeof(&(fn)) replacement; \
+        typeof(&(fn)) original; \
     } interpose_##fn __attribute__((used, section("__DATA,__interpose"))) = { \
         .replacement = bench_##fn, \
-        .original = fn, \
+        .original = (fn), \
     }
 
 RASM_INTERPOSE(malloc);
@@ -85,7 +86,7 @@ static inline void record_freed(const void* const pointer) {
 
 static inline void record_reallocated(void* const block, size_t prior_bytes, bool had_input, Realloc_failure failure, uint64_t epoch) {
     const bool allocated = block != nullptr;
-    const bool released = had_input && (allocated || failure == release_input);
+    const bool released = (bool)(had_input && (allocated || failure == release_input));
     if (epoch != 0U && (allocated || released)) {
         rasm_bench_record_realloc(allocated ? malloc_size(block) : 0U, released ? prior_bytes : 0U, allocated, released, epoch);
     }

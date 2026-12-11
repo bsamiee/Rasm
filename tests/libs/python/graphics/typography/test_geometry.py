@@ -31,10 +31,6 @@ def _mapped(outline: tuple[tuple[Point, ...], ...], matrix: Transform, /) -> tup
     return tuple(tuple(Point(x=x, y=y, on=point.on) for (x, y), point in zip(matrix.transformPoints(tuple((point.x, point.y) for point in contour)), contour, strict=True)) for contour in outline)
 
 
-def _signed_area(contour: tuple[Point, ...], /) -> float:
-    return math.fsum(a.x * b.y - a.y * b.x for a, b in pairwise((*contour, contour[0]))) / 2
-
-
 # --- [REGRESSIONS]
 
 
@@ -131,7 +127,7 @@ def test_area_scales_by_affine_determinant_and_union_normalizes_winding(sx: floa
     assert area(mapped) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
     normalized = union(mapped)
     assert area(normalized) == pytest.approx(abs(det) * _ELL_AREA, rel=1e-3, abs=2.0)
-    assert all(_signed_area(contour) > 0 for contour in normalized)
+    assert all(math.fsum(a.x * b.y - a.y * b.x for a, b in pairwise((*contour, contour[0]))) > 0 for contour in normalized)
 
 
 @given(a=_RECTANGLE, b=_RECTANGLE)

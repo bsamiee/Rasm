@@ -2,7 +2,10 @@ use core::hint::black_box;
 
 use coordinates::{FrameBatch, Projection};
 use exposure::{AnnualDome, AnnualExposure};
+use itertools::Itertools as _;
+use nonempty_collections::NEVec;
 use observations::{Comfort, EpwYear, Grid};
+use rasm_proximity::ProximityError;
 
 // --- [TYPES] ----------------------------------------------------------------------------
 
@@ -125,6 +128,68 @@ enum Prepared {
 
 // --- [ERRORS] ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+pub(crate) enum Oracle {
+    #[error("UTM control points")]
+    UtmControlPoints,
+    #[error("UTM false easting, equatorial differential scale and axes")]
+    UtmEquatorialScale,
+    #[error("WGS84–UTM–WGS84 round-trip error and east/north axes")]
+    UtmRoundTrip,
+    #[error("local ENU transform output count")]
+    EnuCount,
+    #[error("local ENU known central-meridian ground scale and invertible frame")]
+    EnuGroundScale,
+    #[error("annual diffuse fixture")]
+    AnnualDiffuse,
+    #[error("annual direct fixture")]
+    AnnualDirect,
+    #[error("refined dome subdivision")]
+    DomeSubdivision,
+    #[error("annual Perez dome bins, hours and direct positions")]
+    PerezDomeBins,
+    #[error("Perez group time, diffuse horizontal energy and reflected ground radiance")]
+    PerezEnergy,
+    #[error("annual direct-beam directions, group membership and normal irradiance")]
+    PerezBeam,
+    #[error("nonnegative finite Perez radiance")]
+    PerezRadiance,
+    #[error("solar irradiance spectrum")]
+    IrradianceSpectrum,
+    #[error("annual irradiance sensor count")]
+    IrradianceCount,
+    #[error("annual open and fully screened irradiance integral (kWh/m²)")]
+    IrradianceIntegral,
+    #[error("EPW annual location and row count")]
+    EpwLocation,
+    #[error("EPW exact annual hourly timestamps")]
+    EpwTimestamps,
+    #[error("EPW text, weather codes and ceiling")]
+    EpwMetadata,
+    #[error("EPW numeric field decoding and missing-value semantics")]
+    EpwNumeric,
+    #[error("UTCI applicable input")]
+    UtciInput,
+    #[error("ISO 7730 PMV applicable input")]
+    PmvInput,
+    #[error("thermal comfort control observations")]
+    ComfortControls,
+    #[error("published UTCI and ISO 7730 Annex D reference vectors")]
+    ComfortReference,
+    #[error("bounded UTCI and ISO 7730 dissatisfied percentage")]
+    ComfortBounds,
+    #[error("GRIB site count")]
+    GribSiteCount,
+    #[error("deterministic GRIB member")]
+    GribMember,
+    #[error("GRIB site identity and deterministic forecast lead count")]
+    GribIdentity,
+    #[error("interpolated GRIB temperature")]
+    GribTemperature,
+    #[error("GRIB affine temperature field and forecast timestamps")]
+    GribAffineField,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Failure {
     #[error(transparent)]
@@ -145,10 +210,10 @@ pub(crate) enum Failure {
     Float(#[from] typed_floats::InvalidNumber),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("benchmark assembly refused: {0}")]
-    Assembly(String),
-    #[error("benchmark oracle failed: {0}")]
-    Oracle(&'static str),
+    #[error("benchmark assembly refused: {}", .0.iter().format(", "))]
+    Assembly(NEVec<ProximityError>),
+    #[error("benchmark oracle failed")]
+    Oracle(#[from] Oracle),
 }
 
 // --- [COMPOSITION] ----------------------------------------------------------------------

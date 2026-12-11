@@ -1,4 +1,4 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use core::f64::consts::TAU;
 
@@ -10,6 +10,20 @@ use rasm_drawing::{DeflectionError, LineworkError, WidthError};
 use rasm_drawing_views::ViewsError;
 use rasm_mesh::{Extrusion, MeshError, Solid};
 use typed_floats::InvalidNumber;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    CancelledError,
+    ClippedCap,
+    CoincidentStroke,
+    ExtrudedBox,
+    ExtrudedCylinder,
+    ProjectedPoint,
+    TransformedSolid,
+    VolumeError,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -29,8 +43,8 @@ enum Failure {
     Deflection(#[from] DeflectionError),
     #[error(transparent)]
     Width(#[from] WidthError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<ViewsError>> for Failure {
@@ -41,20 +55,18 @@ impl From<NEVec<ViewsError>> for Failure {
 
 fn box_solid(origin: [f64; 3], size: [f64; 3]) -> Result<Solid, Failure> {
     let profile = [Point2::new(0.0, 0.0), Point2::new(size[0], 0.0), Point2::new(size[0], size[1]), Point2::new(0.0, size[1])];
-    let solid = Solid::extrude([profile], size[2], Extrusion { .. }, None)?.ok_or(Failure::Missing("extruded box"))?;
+    let solid = Solid::extrude([profile], size[2], Extrusion { .. }, None)?.ok_or(Failure::Missing(Missing::ExtrudedBox))?;
     let moved = rasm_mesh::transform(&solid, &Affine3::from_matrix_unchecked(Isometry3::from_parts(Translation3::from(origin), nalgebra::UnitQuaternion::identity()).to_homogeneous()), None)?
-        .ok_or(Failure::Missing("translated box"))?;
+        .ok_or(Failure::Missing(Missing::TransformedSolid))?;
     Ok(moved)
 }
 
 fn cylinder_solid(radius: f64, height: f64, segments: usize) -> Result<Solid, Failure> {
-    let ring = (0..segments)
-        .map(|idx| {
-            let angle = TAU * nalgebra::convert::<usize, f64>(idx) / nalgebra::convert::<usize, f64>(segments);
-            Point2::new(radius * angle.cos(), radius * angle.sin())
-        })
-        .collect::<Vec<_>>();
-    Solid::extrude([ring], height, Extrusion { .. }, None)?.ok_or(Failure::Missing("extruded cylinder"))
+    let ring = Vec::from_fn(segments, |idx| {
+        let angle = TAU * nalgebra::convert::<usize, f64>(idx) / nalgebra::convert::<usize, f64>(segments);
+        Point2::new(radius * angle.cos(), radius * angle.sin())
+    });
+    Solid::extrude([ring], height, Extrusion { .. }, None)?.ok_or(Failure::Missing(Missing::ExtrudedCylinder))
 }
 
 fn quad_surface(corners: [[f64; 3]; 4]) -> Result<TriMesh, Failure> {

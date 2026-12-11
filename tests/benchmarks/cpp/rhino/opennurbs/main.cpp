@@ -24,6 +24,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
@@ -72,6 +73,11 @@ struct Search_context {
     std::uint64_t id_xor{0U};
 };
 
+struct Search_result {
+    Search_context found{};
+    std::size_t completed{0U};
+};
+
 struct Curve_lookup {
     std::uint32_t curve_index{0U};
     std::uint32_t reserved{0U};
@@ -80,9 +86,9 @@ struct Curve_lookup {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <Distribution distribution>
+template <Distribution Mode>
 auto make_boxes(std::size_t count) -> std::vector<Box_record> {
-    Deterministic_lcg lcg{opennurbs_seed ^ (distribution == Distribution::clustered ? 0xC105'7E2DU : 0x00F0'1234U) ^ static_cast<std::uint32_t>(count)};
+    Deterministic_lcg lcg{opennurbs_seed ^ (Mode == Distribution::clustered ? 0xC105'7E2DU : 0x00F0'1234U) ^ static_cast<std::uint32_t>(count)};
     constexpr std::array<std::array<double, 3>, 8> centers{
         {
             {-60.0, -60.0, -20.0},
@@ -98,10 +104,10 @@ auto make_boxes(std::size_t count) -> std::vector<Box_record> {
     return std::views::indices(count)
            | std::views::transform([&](std::size_t index) noexcept {
                  const auto& anchor = centers[index % centers.size()];
-                 const double spread = distribution == Distribution::clustered ? 6.0 : 120.0;
-                 const double cx = (distribution == Distribution::clustered ? anchor[0] : 0.0) + (lcg.next_signed_unit() * spread);
-                 const double cy = (distribution == Distribution::clustered ? anchor[1] : 0.0) + (lcg.next_signed_unit() * spread);
-                 const double cz = (distribution == Distribution::clustered ? anchor[2] : 0.0) + (lcg.next_signed_unit() * spread);
+                 const double spread = Mode == Distribution::clustered ? 6.0 : 120.0;
+                 const double cx = (Mode == Distribution::clustered ? anchor[0] : 0.0) + (lcg.next_signed_unit() * spread);
+                 const double cy = (Mode == Distribution::clustered ? anchor[1] : 0.0) + (lcg.next_signed_unit() * spread);
+                 const double cz = (Mode == Distribution::clustered ? anchor[2] : 0.0) + (lcg.next_signed_unit() * spread);
                  const double hx = 0.25 + (lcg.next_unit() * 2.5);
                  const double hy = 0.25 + (lcg.next_unit() * 2.5);
                  const double hz = 0.25 + (lcg.next_unit() * 2.5);
@@ -113,16 +119,16 @@ auto make_boxes(std::size_t count) -> std::vector<Box_record> {
            | std::ranges::to<std::vector>();
 }
 
-template <Distribution distribution>
+template <Distribution Mode>
 auto make_rtree_queries(std::size_t count) -> std::vector<Box_record> {
-    Deterministic_lcg lcg{opennurbs_seed ^ (distribution == Distribution::clustered ? 0x9988'7766U : 0x5544'3322U)};
+    Deterministic_lcg lcg{opennurbs_seed ^ (Mode == Distribution::clustered ? 0x9988'7766U : 0x5544'3322U)};
     return std::views::indices(count)
            | std::views::transform([&](std::size_t) noexcept {
-                 const double spread = distribution == Distribution::clustered ? 65.0 : 115.0;
+                 const double spread = Mode == Distribution::clustered ? 65.0 : 115.0;
                  const double cx = lcg.next_signed_unit() * spread;
                  const double cy = lcg.next_signed_unit() * spread;
-                 const double cz = lcg.next_signed_unit() * (distribution == Distribution::clustered ? 45.0 : 115.0);
-                 const double radius = distribution == Distribution::clustered ? 8.0 : 12.0;
+                 const double cz = lcg.next_signed_unit() * (Mode == Distribution::clustered ? 45.0 : 115.0);
+                 const double radius = Mode == Distribution::clustered ? 8.0 : 12.0;
                  return Box_record{
                      .min_pt = {cx - radius, cy - radius, cz - radius},
                      .max_pt = {cx + radius, cy + radius, cz + radius},
@@ -148,18 +154,18 @@ auto insert_boxes(ON_RTree& tree, std::span<const Box_record> boxes) -> std::siz
     });
 }
 
-auto search_boxes(ON_RTree& tree, std::span<const Box_record> queries) -> std::pair<Search_context, std::size_t> {
+auto search_boxes(ON_RTree& tree, std::span<const Box_record> queries) -> Search_result {
     Search_context found{};
     const auto completed = std::ranges::fold_left(queries, std::size_t{}, [&tree, &found](std::size_t count, const Box_record& query) {
         return count + static_cast<std::size_t>(tree.Search(query.min_pt.data(), query.max_pt.data(), rtree_visit_callback, &found));
     });
-    return {found, completed};
+    return Search_result{.found = found, .completed = completed};
 }
 
-template <Distribution distribution>
+template <Distribution Mode>
 auto rtree_build(benchmark::State& state) -> void {
     const auto box_count = static_cast<std::size_t>(state.range(0));
-    const auto boxes = make_boxes<distribution>(box_count);
+    const auto boxes = make_boxes<Mode>(box_count);
     std::optional<ON_RTree> tree{std::in_place};
     std::size_t inserted{};
     {
@@ -179,15 +185,15 @@ auto rtree_build(benchmark::State& state) -> void {
     state.SetComplexityN(state.range(0));
 }
 
-template <Distribution distribution>
+template <Distribution Mode>
 auto rtree_query(benchmark::State& state) -> void {
     const auto box_count = static_cast<std::size_t>(state.range(0));
-    const auto boxes = make_boxes<distribution>(box_count);
-    const auto queries = make_rtree_queries<distribution>(rtree_query_count);
+    const auto boxes = make_boxes<Mode>(box_count);
+    const auto queries = make_rtree_queries<Mode>(rtree_query_count);
     ON_RTree tree;
     verify_oracle(state, insert_boxes(tree, boxes) == box_count, "ON_RTree query fixture insert failed");
     const auto [expected, completed] = search_boxes(tree, queries);
-    std::pair<Search_context, std::size_t> last{};
+    Search_result last{};
     {
         const Pmu_scope pmu{state};
         while (state.KeepRunning()) {
@@ -197,7 +203,7 @@ auto rtree_query(benchmark::State& state) -> void {
         }
     }
     verify_oracle(state,
-                  completed == rtree_query_count && last.second == completed && expected.hits > 0U && last.first.hits == expected.hits && last.first.id_xor == expected.id_xor,
+                  completed == rtree_query_count && last.completed == completed && expected.hits > 0U && last.found.hits == expected.hits && last.found.id_xor == expected.id_xor,
                   "ON_RTree query oracle mismatch");
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(rtree_query_count));
     state.SetComplexityN(state.range(0));
@@ -349,7 +355,7 @@ auto nurbs_cage_mdspan(benchmark::State& state) -> void {
     state.SetComplexityN(complexity_side * complexity_side * complexity_side);
 }
 
-template <Grid grid>
+template <Grid Layout>
 auto make_grid_mesh(std::size_t side, Deterministic_lcg& lcg) -> ON_Mesh {
     const std::size_t vert_count = side * side;
     const std::size_t quad_count = (side - 1U) * (side - 1U);
@@ -360,15 +366,8 @@ auto make_grid_mesh(std::size_t side, Deterministic_lcg& lcg) -> ON_Mesh {
             const auto dx = static_cast<double>(col);
             const auto dy = static_cast<double>(row);
             const auto dz = static_cast<double>((row + col) % 5U);
-            const auto point = [&] {
-                if constexpr (grid == Grid::jittered) {
-                    const auto jitter = lcg.next_perturbation(0.25);
-                    return ON_3dPoint{dx + jitter.dx, dy + jitter.dy, dz + jitter.dz};
-                } else {
-                    return ON_3dPoint{dx, dy, dz};
-                }
-            }();
-            bool ok = mesh.SetVertex(vert_index, point);
+            const auto jitter = Layout == Grid::jittered ? lcg.next_perturbation(0.25) : rasm::bench::Perturbation_3d{};
+            bool ok = mesh.SetVertex(vert_index, ON_3dPoint{dx + jitter.dx, dy + jitter.dy, dz + jitter.dz});
             benchmark::DoNotOptimize(ok);
         }
     }
@@ -417,14 +416,14 @@ auto mesh_topology_build(benchmark::State& state) -> void {
     state.SetComplexityN(complexity_side * complexity_side);
 }
 
-template <Grid grid>
+template <Grid Layout>
 auto archive_3dm_write(benchmark::State& state) -> void {
     const auto mesh_count = static_cast<std::size_t>(state.range(0));
     constexpr std::size_t mesh_side = 100U;
     Deterministic_lcg lcg{opennurbs_seed ^ 0x3D3A'1111U ^ static_cast<std::uint32_t>(mesh_count)};
     ONX_Model model;
     for (std::size_t idx = 0U; idx < mesh_count; ++idx) {
-        auto mesh = std::make_unique<ON_Mesh>(make_grid_mesh<grid>(mesh_side, lcg));
+        auto mesh = std::make_unique<ON_Mesh>(make_grid_mesh<Layout>(mesh_side, lcg));
         const ON_ModelComponentReference ref = model.AddManagedModelGeometryComponent(mesh.release(), nullptr);
         verify_oracle(state, !ref.IsEmpty(), "Failed to add mesh to ONX_Model");
     }

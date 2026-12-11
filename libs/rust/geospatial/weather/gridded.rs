@@ -64,7 +64,6 @@ enum Field {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RESOLUTION: f64 = 1.0e-6;
-const GRID_RELATIVE: u8 = 0b0000_1000;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -216,6 +215,19 @@ where
             return Ok(Vec::new());
         };
         let grid = cache.get_or_try_init(|| -> Result<_, Malformed> {
+            const GRID_RELATIVE: u8 = 0b0000_1000;
+            let rotated = |grid: &GeographicGrid, rotation: &Rotation| -> Result<(Rotation3<f64>, bool), Malformed> {
+                let unit = match (grid.initial_production_domain_basic_angle, grid.basic_angle_subdivisions) {
+                    (0, _) => RESOLUTION,
+                    (_, 0 | u32::MAX) => return Err(Malformed::Grid),
+                    (basic, subdivisions) => f64::from(basic) / f64::from(subdivisions),
+                };
+                let latitude = f64::from(rotation.south_pole_lat).mul_add(unit, 90.0).to_radians();
+                let longitude = (f64::from(rotation.south_pole_lon) * unit).to_radians();
+                let around_pole = |angle| Rotation3::from_axis_angle(&Vector3::z_axis(), angle);
+                let basis = around_pole(longitude) * Rotation3::from_axis_angle(&Vector3::y_axis(), -latitude) * around_pole(-f64::from(rotation.rot_angle).to_radians());
+                Ok((basis, grid.resolution_and_component_flags.0 & GRID_RELATIVE != 0))
+            };
             let section = message.section3()?;
             let sites = match &section.payload.template {
                 GridDefinitionTemplate::_3_0(Template3_0 { lat_lon, .. }) => geographic(lat_lon, None, locations),
@@ -390,19 +402,6 @@ where
             Ok(Sampled { surface: orography.get(&site).copied().flatten().map(Length::new::<meter>), members })
         })
         .collect()
-}
-
-fn rotated(grid: &GeographicGrid, rotation: &Rotation) -> Result<(Rotation3<f64>, bool), Malformed> {
-    let unit = match (grid.initial_production_domain_basic_angle, grid.basic_angle_subdivisions) {
-        (0, _) => RESOLUTION,
-        (_, 0 | u32::MAX) => return Err(Malformed::Grid),
-        (basic, subdivisions) => f64::from(basic) / f64::from(subdivisions),
-    };
-    let latitude = f64::from(rotation.south_pole_lat).mul_add(unit, 90.0).to_radians();
-    let longitude = (f64::from(rotation.south_pole_lon) * unit).to_radians();
-    let around_pole = |angle| Rotation3::from_axis_angle(&Vector3::z_axis(), angle);
-    let basis = around_pole(longitude) * Rotation3::from_axis_angle(&Vector3::y_axis(), -latitude) * around_pole(-f64::from(rotation.rot_angle).to_radians());
-    Ok((basis, grid.resolution_and_component_flags.0 & GRID_RELATIVE != 0))
 }
 
 fn geographic<G>(grid: &G, basis: Option<(Rotation3<f64>, bool)>, locations: &[(f64, f64)]) -> Result<Vec<Option<Cell>>, Malformed>

@@ -308,13 +308,13 @@ pub fn set(document: &CadDocument, name: &str, drawing: &str, pages: &[(Arc<str>
     let mut database = SheetSetDatabase::new(name, "");
     let parent = database.sheet_set().id().to_owned();
     for (key, page) in pages {
-        let [number, title, description] = [SheetField::Number, SheetField::Title, SheetField::Description].map(|field| page.fields.get(<&str>::from(field)).map_or_default(|value| &**value));
+        let [number, title, description] = [SheetField::Number, SheetField::Title, SheetField::Description].map(|field| page.fields.get(<&str>::from(field)).map(AsRef::as_ref));
         let handle = document.objects.values().find_map(|object| match object {
             ObjectType::Layout(layout) if *layout.name == **key => Some(format!("{:X}", layout.handle)),
             _ => None,
         });
         let reference = LayoutReference { file_name: drawing.to_owned(), name: key.to_string(), handle: handle.unwrap_or_default() };
-        if let Some(sheet) = database.add_sheet(&parent, number, title, description)
+        if let Some(sheet) = database.add_sheet(&parent, number.unwrap_or_default(), title.unwrap_or_default(), description.unwrap_or_default())
             && database.set_layout_reference(&sheet, REFERENCE, &reference)
             && let Some(element) = database.find_mut(&sheet)
         {

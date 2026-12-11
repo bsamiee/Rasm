@@ -77,14 +77,14 @@ public struct RasterSnapshot: Equatable, Sendable {
         tiles[coordinate]
     }
 
-    public mutating func writeTile(_ data: Data, at coordinate: TileCoordinate) throws(ImagingError) {
+    public mutating func writeTile(_ data: Data, at coordinate: TileCoordinate) throws(DomainError<ImagingReason>) {
         let (tileArea, areaOverflow) = Self.tileDimension.multipliedReportingOverflow(by: Self.tileDimension)
         let (maxBytes, bytesOverflow) = tileArea.multipliedReportingOverflow(by: bytesPerPixel)
         guard !areaOverflow, !bytesOverflow else {
-            throw ImagingError(subject: "RasterSnapshot", reason: .invalidInput("tile capacity exceeds representable byte count"))
+            throw DomainError<ImagingReason>(subject: "RasterSnapshot", reason: .invalidInput("tile capacity exceeds representable byte count"))
         }
         guard data.count <= maxBytes else {
-            throw ImagingError(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(data.count) bytes exceeds \(maxBytes) bytes"))
+            throw DomainError<ImagingReason>(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(data.count) bytes exceeds \(maxBytes) bytes"))
         }
         tiles[coordinate] = data
     }
@@ -149,12 +149,12 @@ public final class RasterCache: Sendable {
     private struct InFlightPrepare: Sendable {
         let token: UUID
         var pinned: Bool
-        let task: Task<Result<any MTLTexture, ImagingError>, Never>
+        let task: Task<Result<any MTLTexture, DomainError<ImagingReason>>, Never>
     }
 
     private enum Preparation: Sendable {
         case cached(any MTLTexture)
-        case pending(Task<Result<any MTLTexture, ImagingError>, Never>)
+        case pending(Task<Result<any MTLTexture, DomainError<ImagingReason>>, Never>)
     }
 
     private struct CacheState {
@@ -222,8 +222,8 @@ public final class RasterCache: Sendable {
     public func prepare(
         _ key: RasterCacheKey,
         pinned: Bool = false,
-        commit: @escaping @Sendable () async throws(ImagingError) -> any MTLTexture,
-    ) async throws(ImagingError) -> any MTLTexture {
+        commit: @escaping @Sendable () async throws(DomainError<ImagingReason>) -> any MTLTexture,
+    ) async throws(DomainError<ImagingReason>) -> any MTLTexture {
         try checkImagingCancellation(subject: key.identifier)
         let now = elapsed()
         let preparation: Preparation = state.withLock { held in
@@ -236,9 +236,9 @@ public final class RasterCache: Sendable {
                 return .pending(existing.task)
             }
             let token = UUID()
-            let task = Task { () -> Result<any MTLTexture, ImagingError> in
-                let outcome: Result<any MTLTexture, ImagingError>
-                do throws(ImagingError) {
+            let task = Task { () -> Result<any MTLTexture, DomainError<ImagingReason>> in
+                let outcome: Result<any MTLTexture, DomainError<ImagingReason>>
+                do throws(DomainError<ImagingReason>) {
                     outcome = .success(try await commit())
                 } catch {
                     outcome = .failure(error)
@@ -259,10 +259,10 @@ public final class RasterCache: Sendable {
     }
 
     private func finishPrepare(
-        _ outcome: Result<any MTLTexture, ImagingError>,
+        _ outcome: Result<any MTLTexture, DomainError<ImagingReason>>,
         key: RasterCacheKey,
         token: UUID,
-    ) -> Result<any MTLTexture, ImagingError> {
+    ) -> Result<any MTLTexture, DomainError<ImagingReason>> {
         let now = elapsed()
         let resolved: (any MTLTexture)? = state.withLock { held in
             guard let pending = held.inFlightPrepares[key], pending.token == token else { return nil }
@@ -283,9 +283,9 @@ public final class RasterCache: Sendable {
         generation: UInt64,
         levels: Int,
         using queue: ImagingQueue,
-    ) async throws(ImagingError) -> [any MTLTexture] {
+    ) async throws(DomainError<ImagingReason>) -> [any MTLTexture] {
         guard levels > 0 else {
-            throw ImagingError(subject: "LanczosPyramid", reason: .invalidInput("level count \(levels) must be positive"))
+            throw DomainError<ImagingReason>(subject: "LanczosPyramid", reason: .invalidInput("level count \(levels) must be positive"))
         }
         let (_, baseWidth, baseHeight) = try source.extent.finitePixelExtent(subject: "LanczosPyramid")
         let levelCap = min(levels, Int.bitWidth - 1)
@@ -300,7 +300,7 @@ public final class RasterCache: Sendable {
         results.reserveCapacity(descriptors.count)
         for descriptor in descriptors {
             let key = RasterCacheKey(tier: .lanczosPyramid, identifier: identifier, generation: generation, level: descriptor.level)
-            let texture = try await prepare(key) { () async throws(ImagingError) in
+            let texture = try await prepare(key) { () async throws(DomainError<ImagingReason>) in
                 let lanczos = descriptor.level == 0 ? nil : CIFilter.lanczosScaleTransform()
                 lanczos?.inputImage = source
                 lanczos?.scale = Float(descriptor.scale)
@@ -321,10 +321,10 @@ public final class RasterCache: Sendable {
         identifier: String,
         generation: UInt64,
         using queue: ImagingQueue,
-    ) async throws(ImagingError) -> any MTLTexture {
+    ) async throws(DomainError<ImagingReason>) -> any MTLTexture {
         let (_, width, height) = try image.extent.finitePixelExtent(subject: "EditBake")
         let key = RasterCacheKey(tier: .editBake, identifier: identifier, generation: generation)
-        return try await prepare(key) { () async throws(ImagingError) in
+        return try await prepare(key) { () async throws(DomainError<ImagingReason>) in
             let longest = max(width, height)
             let scale: CGFloat = longest > Self.maxEditBakeDimension ? CGFloat(Self.maxEditBakeDimension) / CGFloat(longest) : 1
             let targetWidth = max(1, Int((CGFloat(width) * scale).rounded()))

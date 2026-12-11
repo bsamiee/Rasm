@@ -2,14 +2,14 @@ use std::assert_matches;
 
 use approx::assert_abs_diff_eq;
 use indexmap::IndexMap;
-use rasm_ifc::schemas::{self, GlobalWarmingPotential, IsExternal, Name as PropName, NumberOfStoreys};
+use rasm_ifc::schemas::{self, GlobalWarmingPotential, IsExternal, Name, NumberOfStoreys};
 use rasm_ifc::{ArrayRestrictions, DataType, EnumRestrictions, Fault, IfcError, Node, Quantity, QuantityKind, Schema, Value, ValueDescription, read};
 use rstest::rstest;
 use serde_json::json;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
-use crate::{Failure, composed, layer, obj_schema, path, schema, vd, vd_opt};
+use crate::{Failure, Missing, composed, layer, obj_schema, path, schema, vd};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,8 +62,8 @@ fn all_14_si_quantity_kinds_and_aliases_decode_to_typed_quantities(#[case] kind_
         "data": [{ "path": "n", "attributes": { "test::q": numeric } }]
     });
     let model = composed(read(&serde_json::to_vec(&raw)?, None)?)?;
-    let val = model.get(&path("n")?)?.attributes.get("test::q").ok_or(Failure::Missing("quantity"))?;
-    let Value::Quantity(quantity) = **val else { return Err(Failure::Missing("Value::Quantity")) };
+    let val = model.get(&path("n")?)?.attributes.get("test::q").ok_or(Failure::Missing(Missing::Quantity))?;
+    let Value::Quantity(quantity) = **val else { return Err(Failure::Missing(Missing::ValueQuantity)) };
     assert_eq!(QuantityKind::from(quantity), expected);
     assert_abs_diff_eq!(f64::from(quantity), numeric, epsilon = 1.0e-12);
     if let Quantity::PlaneAngle(angle) = quantity {
@@ -75,13 +75,13 @@ fn all_14_si_quantity_kinds_and_aliases_decode_to_typed_quantities(#[case] kind_
 #[test]
 fn schema_diamond_inheritance_and_constraints_validate_and_refuse_conflicts() -> Result<(), Failure> {
     let mut definitions = IndexMap::new();
-    definitions.insert("base".into(), obj_schema(vec![("a", vd(DataType::Integer))]));
+    definitions.insert("base".into(), obj_schema(vec![("a", vd(false, DataType::Integer))]));
     definitions.insert(
         "left".into(),
         Schema {
             uri: None,
             value: ValueDescription {
-                data_type: DataType::Object { restrictions: Some(rasm_ifc::ObjectRestrictions { values: IndexMap::from([("b".into(), vd_opt(DataType::Boolean))]) }) },
+                data_type: DataType::Object { restrictions: Some(rasm_ifc::ObjectRestrictions { values: IndexMap::from([("b".into(), vd(true, DataType::Boolean))]) }) },
                 optional: false,
                 inherits: vec!["base".into()],
             },
@@ -92,7 +92,7 @@ fn schema_diamond_inheritance_and_constraints_validate_and_refuse_conflicts() ->
         Schema {
             uri: None,
             value: ValueDescription {
-                data_type: DataType::Object { restrictions: Some(rasm_ifc::ObjectRestrictions { values: IndexMap::from([("c".into(), vd(DataType::String))]) }) },
+                data_type: DataType::Object { restrictions: Some(rasm_ifc::ObjectRestrictions { values: IndexMap::from([("c".into(), vd(false, DataType::String))]) }) },
                 optional: false,
                 inherits: vec!["base".into()],
             },
@@ -103,7 +103,7 @@ fn schema_diamond_inheritance_and_constraints_validate_and_refuse_conflicts() ->
     definitions.insert("enum_t".into(), schema(DataType::Enum { restrictions: EnumRestrictions { options: vec!["A".into(), "B".into()] } }));
     definitions.insert(
         "arr_t".into(),
-        schema(DataType::Array { restrictions: Box::new(ArrayRestrictions { min: Some(2), max: Some(3), value: vd(DataType::Real { quantity_kind: Some(QuantityKind::Length) }) }) }),
+        schema(DataType::Array { restrictions: Box::new(ArrayRestrictions { min: Some(2), max: Some(3), value: vd(false, DataType::Real { quantity_kind: Some(QuantityKind::Length) }) }) }),
     );
     let mut node = Node::new(path("item")?);
     node.attributes.insert("diamond".into(), Some(json!({ "a": 1, "c": "ok" })));
@@ -157,13 +157,13 @@ fn typed_properties_roundtrip_via_encoded_and_attribute() -> Result<(), Failure>
     node.attributes.insert("bsi::ifc-mat::prop::GWP".into(), Some(json!({ "A1-A3": 120.5 })));
     let model = composed(layer("props", definitions, vec![node]))?;
     let wall = model.get(&path("wall")?)?;
-    assert_eq!(schemas::attribute::<PropName>(wall)?, Some(PropName("Exterior Wall".into())));
+    assert_eq!(schemas::attribute::<Name>(wall)?, Some(Name("Exterior Wall".into())));
     assert_eq!(schemas::attribute::<IsExternal>(wall)?, Some(IsExternal(true)));
     assert_eq!(schemas::attribute::<NumberOfStoreys>(wall)?, Some(NumberOfStoreys(4)));
     assert_eq!(schemas::attribute::<schemas::Length>(wall)?, Some(schemas::Length(Length::new::<meter>(6.25))));
-    let gwp = schemas::attribute::<GlobalWarmingPotential>(wall)?.ok_or(Failure::Missing("GWP"))?;
+    let gwp = schemas::attribute::<GlobalWarmingPotential>(wall)?.ok_or(Failure::Missing(Missing::Gwp))?;
     assert_abs_diff_eq!(gwp.0["A1-A3"], 120.5, epsilon = 1.0e-12);
-    let (id, encoded_val) = schemas::encoded(&path("wall")?, &PropName("Encoded".into()))?;
+    let (id, encoded_val) = schemas::encoded(&path("wall")?, &Name("Encoded".into()))?;
     assert_eq!(&*id, "bsi::ifc::prop::Name");
     assert_eq!(encoded_val, Some(Value::String("Encoded".into())));
     Ok(())

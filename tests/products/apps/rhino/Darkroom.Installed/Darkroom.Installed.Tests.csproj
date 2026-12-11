@@ -48,7 +48,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Desktop">
-        <Compile Include="$(RepositoryRoot)tests/support/dotnet/Rhino/RhinoLease.cs" Link="Host/RhinoLease.cs" />
+        <Compile Include="$(RepositoryRoot)tests/support/dotnet/RhinoHost/RhinoLease.cs" Link="Host/RhinoLease.cs" />
         <None Update="rendered_frames.py" CopyToOutputDirectory="PreserveNewest" />
         <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(RhinoApplication)" />
         <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />

@@ -13,13 +13,14 @@
 
 #include <array>
 #include <cstddef>
+#include <exception>
 #include <expected>
 #include <latch>
 #include <memory>
 #include <mutex>
 #include <new>
-#include <numeric>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -41,7 +42,7 @@ using rasm::rhino::contain;
 using rasm::rhino::Protected_region;
 using rasm::rhino::Refusal;
 using rasm::rhino::Registration;
-using rasm::test::ExpectedRefusal;
+using rasm::test::expected_refusal;
 
 // --- [TYPES] ----------------------------------------------------------------------------
 
@@ -111,19 +112,19 @@ auto callbacks(Callback_state& state) -> Callbacks {
 
 auto prepare() -> void { REQUIRE(Protected_region::prepare().has_value()); }
 
-auto drain_one() -> SInt32 { return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true); }
+auto drain_one() -> SInt32 { return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, Boolean{1U}); }
 
-[[noreturn]] auto allocation_failure() -> void { throw std::bad_alloc{}; }
+[[noreturn]] auto allocation_failure() -> void { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }
 
-[[noreturn]] auto standard_failure() -> void { throw std::runtime_error{"foreign failure"}; }
+[[noreturn]] auto standard_failure() -> void { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"foreign failure"})); }
 
-[[noreturn]] auto unknown_failure() -> void { throw 79; }
+[[noreturn]] auto unknown_failure() -> void { std::rethrow_exception(std::make_exception_ptr(79)); }
 
-[[noreturn]] auto objc_failure() -> void { @throw [NSException exceptionWithName:@"TestFailure" reason:@"foreign failure" userInfo:nil]; }
+auto objc_failure() -> void { [[NSException exceptionWithName:@"TestFailure" reason:@"foreign failure" userInfo:nil] raise]; }
 
 auto isolated_case(NSString* name) -> void {
     @autoreleasepool {
-        NSTask* task = [[NSTask alloc] init];
+        NSTask* const task = [[NSTask alloc] init];
         task.executableURL = NSBundle.mainBundle.executableURL;
         task.arguments = @[ name, @"--warn", @"NoAssertions", @"--warn", @"UnmatchedTestSpec" ];
         NSError* error = nil;
@@ -270,7 +271,7 @@ TEST_CASE("callback unregistration keeps the adopted context alive through ask a
     state.unregister = [](void* context) { static_cast<std::unique_ptr<Entry>*>(context)->reset(); };
     owner->adopt();
 
-    const auto invoke = GENERATE(+[](Entry& entry) { CHECK_THAT(entry.ask(137), ExpectedRefusal(Refusal::declined)); }, +[](Entry& entry) { entry.notify(137); });
+    const auto invoke = GENERATE(+[](Entry& entry) { CHECK_THAT(entry.ask(137), expected_refusal(Refusal::declined)); }, +[](Entry& entry) { entry.notify(137); });
     invoke(*owner);
 
     CHECK(owner == nullptr);
@@ -287,7 +288,7 @@ TEST_CASE("retirement before prepare in fresh process", "[.]") {
     worker.join();
     CHECK(observed->ids.empty());
     prepare();
-    const auto _ = drain_one();
+    CHECK(drain_one() == kCFRunLoopRunHandledSource);
     CHECK(observed->ids == std::vector{137});
     CHECK(observed->on_main_thread);
 }
@@ -305,7 +306,7 @@ TEST_CASE("concurrent preparation in fresh process", "[.]") {
     prepare();
     worker.join();
     CHECK(observed->ids.empty());
-    const auto _ = drain_one();
+    CHECK(drain_one() == kCFRunLoopRunHandledSource);
     CHECK(observed->ids == std::vector{137});
     CHECK(observed->on_main_thread);
 }
@@ -323,7 +324,7 @@ TEST_CASE("nested protected regions defer queued retirements until the outer reg
         Protected_region::end(std::make_shared<Retired>(observed, 53));
         CHECK(observed->ids.empty());
     }
-    const auto _ = drain_one();
+    CHECK(drain_one() == kCFRunLoopRunHandledSource);
     CHECK_THAT(observed->ids, UnorderedRangeEquals(std::array{137, 29, 53}));
     CHECK(observed->on_main_thread);
 }
@@ -342,7 +343,7 @@ TEST_CASE("worker publications during a protected main frame drain after that fr
         CHECK(drain_one() == kCFRunLoopRunHandledSource);
         CHECK(observed->ids.empty());
     }
-    const auto _ = drain_one();
+    CHECK(drain_one() == kCFRunLoopRunHandledSource);
     CHECK(observed->ids == std::vector{43});
     CHECK(observed->on_main_thread);
 }
@@ -359,7 +360,7 @@ TEST_CASE("concurrent worker publications conserve every distinct retirement exa
             const Protected_region region;
             start.arrive_and_wait();
             for (int item = 0; item < items; ++item) {
-                Protected_region::end(std::make_shared<Retired>(observed, static_cast<int>(producer) * items + item));
+                Protected_region::end(std::make_shared<Retired>(observed, (static_cast<int>(producer) * items) + item));
             }
         }};
     }
@@ -369,8 +370,7 @@ TEST_CASE("concurrent worker publications conserve every distinct retirement exa
 
     CHECK(observed->ids.empty());
     CHECK(drain_one() == kCFRunLoopRunHandledSource);
-    std::vector<int> expected(producers * static_cast<std::size_t>(items));
-    std::iota(expected.begin(), expected.end(), 0);
+    const auto expected = std::views::iota(0, static_cast<int>(producers) * items) | std::ranges::to<std::vector>();
     CHECK_THAT(observed->ids, UnorderedRangeEquals(expected));
     CHECK(observed->on_main_thread);
 }
@@ -400,7 +400,7 @@ TEST_CASE("posted work runs on the main loop in order even when an earlier task 
     }};
     worker.join();
     CHECK(observed->ids.empty());
-    const auto _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, false);
+    CHECK(CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, Boolean{0U}) == kCFRunLoopRunStopped);
     CHECK(observed->ids == std::vector{29, 137});
     CHECK(observed->on_main_thread);
 }
@@ -416,7 +416,7 @@ TEST_CASE("retiring two owners of the same queued object releases it once and do
         Protected_region::end(std::move(shared));
         CHECK(observed->ids.empty());
     }
-    const auto _ = drain_one();
+    CHECK(drain_one() == kCFRunLoopRunHandledSource);
     CHECK_THAT(observed->ids, UnorderedRangeEquals(std::array{137, 29}));
     CHECK(observed->on_main_thread);
 }
@@ -426,10 +426,7 @@ TEST_CASE("concurrent retirements of shared owners still release each object onc
     constexpr std::size_t producers = 4;
     constexpr int items = 32;
     const auto observed = std::make_shared<Retirement>();
-    std::vector<std::shared_ptr<Retired>> owners;
-    for (int item = 0; item < items; ++item) {
-        owners.push_back(std::make_shared<Retired>(observed, item));
-    }
+    auto owners = std::views::iota(0, items) | std::views::transform([&observed](int item) { return std::make_shared<Retired>(observed, item); }) | std::ranges::to<std::vector>();
 
     std::latch start{static_cast<std::ptrdiff_t>(producers + 1U)};
     std::array<std::jthread, producers> workers;
@@ -444,16 +441,13 @@ TEST_CASE("concurrent retirements of shared owners still release each object onc
     }
     owners.clear();
     start.arrive_and_wait();
-    {
-        const auto _ = drain_one();
-    }
+    CHECK(drain_one() != kCFRunLoopRunFinished);
     for (auto& worker : workers) {
         worker.join();
     }
-    const auto _ = drain_one();
+    CHECK(drain_one() != kCFRunLoopRunFinished);
 
-    std::vector<int> expected(static_cast<std::size_t>(items));
-    std::iota(expected.begin(), expected.end(), 0);
+    const auto expected = std::views::iota(0, items) | std::ranges::to<std::vector>();
     CHECK_THAT(observed->ids, UnorderedRangeEquals(expected));
     CHECK(observed->on_main_thread);
 }
@@ -467,9 +461,7 @@ TEST_CASE("a still-live owner can retire its object again after an earlier retir
         const Protected_region region;
         Protected_region::end(shared);
     }
-    {
-        const auto _ = drain_one();
-    }
+    CHECK(drain_one() == kCFRunLoopRunHandledSource);
     CHECK(observed->ids.empty());
     CHECK_FALSE(weak.expired());
 
@@ -477,7 +469,7 @@ TEST_CASE("a still-live owner can retire its object again after an earlier retir
     worker.join();
     CHECK(observed->ids.empty());
     CHECK_FALSE(weak.expired());
-    const auto _ = drain_one();
+    CHECK(drain_one() == kCFRunLoopRunHandledSource);
     CHECK(observed->ids == std::vector{137});
     CHECK(observed->on_main_thread);
     CHECK(weak.expired());

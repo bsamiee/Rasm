@@ -26,7 +26,7 @@ from rasm_imaging import Codec, Compression, Deflate, Depth, Document, emitted, 
         pytest.param(256, 256, Depth.HALF, Deflate(), False, id="easy-256x256-half-zip"),
         pytest.param(1080, 1920, Depth.HALF, Deflate(), False, id="1080p-half-zip"),
         pytest.param(1080, 1920, Depth.FLOAT, Deflate(), False, id="1080p-float-zip"),
-        pytest.param(1080, 1920, Depth.HALF, images.Dwa(level=45), False, id="1080p-half-dwa45"),
+        pytest.param(1080, 1920, Depth.HALF, images.Dwa(), False, id="1080p-half-dwa45"),
         pytest.param(1080, 1920, Depth.HALF, Plain(codec=Codec.PIZ), False, id="1080p-half-piz"),
         pytest.param(2160, 3840, Depth.FLOAT, Plain(codec=Codec.PIZ), True, id="4k-float-piz-tiled"),
     ],
@@ -73,7 +73,7 @@ def test_bench_multilayer_exr_write_and_read(benchmark: BenchmarkFixture, tmp_pa
     color = synthetic_hdr_grid(height, width, channels=3, seed=42)
     depth_plane = np.linspace(1.0, 100.0, height * width, dtype=np.float32).reshape(height, width, 1)
     planes = {beauty: color, albedo: color * np.float32(0.5), depth: depth_plane}
-    storage = Storage(depth=Depth.HALF, compression=Some(images.Dwa(level=45)))
+    storage = Storage(depth=Depth.HALF, compression=Some(images.Dwa()))
     path = tmp_path / "multi.exr"
 
     def run() -> tuple[Multilayer, tuple[npt.NDArray[np.float32], ...]]:

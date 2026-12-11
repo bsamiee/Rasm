@@ -1,5 +1,5 @@
-use core::assert_matches;
 use core::f64::consts::{E, SQRT_2};
+use core::{assert_matches, iter};
 
 use approx::assert_abs_diff_eq;
 use clarabel::algebra::CscMatrix;
@@ -162,7 +162,7 @@ fn sequential_updates_match_cold_programs() -> Result<(), Failure> {
         solved(Some(&quadratic), &[-2.0], &[block(2.0, 2.0)?])?,
     ];
     assert_eq!(warm.len(), cold.len());
-    for ((updated, baseline), expected) in warm.iter().zip(cold).zip([2.0, 1.0, 0.5, 0.5]) {
+    for ((updated, baseline), expected) in iter::zip(&warm, cold).zip([2.0, 1.0, 0.5, 0.5]) {
         assert_abs_diff_eq!(updated.x[0], expected, epsilon = 1.0e-7);
         assert_abs_diff_eq!(updated.x[0], baseline.x[0], epsilon = 1.0e-7);
         assert_abs_diff_eq!(updated.obj_val, baseline.obj_val, epsilon = 1.0e-7);

@@ -21,8 +21,9 @@ public struct TimestampSample: Equatable, Sendable {
         guard timestampFrequency > 0, endTicks >= startTicks else { return nil }
         let delta = endTicks - startTicks
         let (seconds, remainder) = delta.quotientAndRemainder(dividingBy: timestampFrequency)
+        guard let seconds = Int64(exactly: seconds) else { return nil }
         let attoseconds = timestampFrequency.dividingFullWidth(remainder.multipliedFullWidth(by: 1_000_000_000_000_000_000)).quotient
-        return Duration(secondsComponent: Int64(seconds), attosecondsComponent: Int64(attoseconds))
+        return Duration(secondsComponent: seconds, attosecondsComponent: Int64(attoseconds))
     }
 }
 
@@ -54,7 +55,7 @@ public struct TimestampPrimer: Sendable {
         let count = resolvedData.count / entryStride
         let raw = resolvedData.bytes
         return (0..<count).reduce(into: []) { result, index in
-            let value = raw.load(fromByteOffset: index * entryStride, as: UInt64.self)
+            let value = unsafe raw.unsafeLoadUnaligned(fromByteOffset: index * entryStride, as: MTL4TimestampHeapEntry.self).timestamp
             guard value > 0, result.last != value else { return }
             result.append(value)
         }
@@ -71,6 +72,7 @@ public final class CounterHeapPool: Sendable {
 
     private struct State: ~Copyable {
         var available: [any MTL4CounterHeap] = []
+        var checkedOut: Set<ObjectIdentifier> = []
         var liveHeapCount = 0
     }
 
@@ -92,6 +94,7 @@ public final class CounterHeapPool: Sendable {
     public func acquire() throws(MetalPipelineError) -> any MTL4CounterHeap {
         let recycled: (any MTL4CounterHeap)? = try state.withLock { held throws(MetalPipelineError) in
             if let existing = held.available.popLast() {
+                held.checkedOut.insert(ObjectIdentifier(existing))
                 return existing
             }
             guard held.liveHeapCount < Self.maxLiveHeaps else {
@@ -101,23 +104,28 @@ public final class CounterHeapPool: Sendable {
             return nil
         }
         if let recycled {
-            recycled.invalidateCounterRange(0..<recycled.count)
             return recycled
         }
         let descriptor = MTL4CounterHeapDescriptor()
         descriptor.type = .timestamp
         descriptor.count = slotsPerHeap
-        return try Result(catching: { try device.makeCounterHeap(descriptor: descriptor) })
-            .mapError { error in
-                state.withLock { held in held.liveHeapCount = max(held.liveHeapCount - 1, 0) }
-                return MetalPipelineError(subject: "CounterHeapPool", reason: .resourceCreationFailed("MTL4CounterHeap: \(error.localizedDescription)"))
-            }
-            .get()
+        let heap = try mapMetalError(
+            subject: "CounterHeapPool",
+            { error in
+                state.withLock { held in held.liveHeapCount -= 1 }
+                return .resourceCreationFailed("MTL4CounterHeap: \(error.localizedDescription)")
+            },
+        ) {
+            try device.makeCounterHeap(descriptor: descriptor)
+        }
+        state.withLock { held in _ = held.checkedOut.insert(ObjectIdentifier(heap)) }
+        return heap
     }
 
     public func release(_ heap: any MTL4CounterHeap) {
-        heap.invalidateCounterRange(0..<heap.count)
         state.withLock { held in
+            guard held.checkedOut.remove(ObjectIdentifier(heap)) != nil else { return }
+            heap.invalidateCounterRange(0..<heap.count)
             held.available.append(heap)
         }
     }

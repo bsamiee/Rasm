@@ -1,4 +1,4 @@
-internal import Errors
+package import Errors
 internal import Files
 package import Foundation
 package import Processes
@@ -16,7 +16,7 @@ package enum ProcessSampler: Sendable {
         of process: ProcessInstance,
         since earliest: Date = .distantPast,
         in directory: URL? = nil,
-    ) throws(DiagnosticError) -> [URL] {
+    ) throws(DomainError<DiagnosticReason>) -> [URL] {
         let reports = directory ?? self.directory(for: process)
         let subject = reports.path(percentEncoded: false)
         let written: [(report: URL, at: Date)]
@@ -28,7 +28,7 @@ package enum ProcessSampler: Sendable {
                     }
                 } ?? []
         } catch {
-            throw DiagnosticError(subject: subject, error)
+            throw DomainError<DiagnosticReason>(subject: subject, error)
         }
         return written.filter { sample in sample.at >= earliest }.sorted(using: KeyPathComparator(\.at, order: .reverse)).map(\.report)
     }
@@ -37,25 +37,25 @@ package enum ProcessSampler: Sendable {
         _ process: ProcessInstance,
         for duration: Duration,
         in directory: URL? = nil,
-    ) async throws(DiagnosticError) -> URL {
-        guard !process.hasExited else { throw DiagnosticError(subject: process.rawValue, reason: .system(.noSuchProcess)) }
+    ) async throws(DomainError<DiagnosticReason>) -> URL {
+        guard !process.hasExited else { throw DomainError<DiagnosticReason>(subject: process.rawValue, reason: .system(.noSuchProcess)) }
         let reports = directory ?? self.directory(for: process)
         let report = reports.appending(component: "\(Date.now.formatted(.iso8601)).sample.txt")
         do {
             try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true)
         } catch {
-            throw DiagnosticError(subject: reports.path(percentEncoded: false), error)
+            throw DomainError<DiagnosticReason>(subject: reports.path(percentEncoded: false), error)
         }
-        do throws(ProcessError) {
+        do throws(DomainError<ProcessReason>) {
             try await Configuration(
                 executable: .name("sample"),
                 arguments: [String(process.pid), String(Int((duration / .seconds(1)).rounded(.up))), "-mayDie", "-file", report.path(percentEncoded: false)],
             )
             .run(input: .none, output: .discarded, error: .string(limit: 1 << 20)) { _ in }
         } catch  where process.hasExited {
-            throw DiagnosticError(subject: process.rawValue, reason: .system(.noSuchProcess))
+            throw DomainError<DiagnosticReason>(subject: process.rawValue, reason: .system(.noSuchProcess))
         } catch {
-            throw DiagnosticError(subject: process.rawValue, reason: .process(error))
+            throw DomainError<DiagnosticReason>(subject: process.rawValue, reason: .process(error))
         }
         do throws(Errno) {
             guard try ProcessInstance(of: process.pid) != process else { return report }
@@ -65,8 +65,8 @@ package enum ProcessSampler: Sendable {
         do {
             try FileManager.default.removeItem(at: report)
         } catch {
-            throw DiagnosticError(subject: report.path(percentEncoded: false), error)
+            throw DomainError<DiagnosticReason>(subject: report.path(percentEncoded: false), error)
         }
-        throw DiagnosticError(subject: process.rawValue, reason: .system(.noSuchProcess))
+        throw DomainError<DiagnosticReason>(subject: process.rawValue, reason: .system(.noSuchProcess))
     }
 }

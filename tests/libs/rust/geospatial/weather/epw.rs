@@ -29,12 +29,7 @@ use uom::si::velocity::meter_per_second;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LOCATION: &str = "LOCATION,Test City,Region,USA,Test Station,012345,40,-105,-7,1600";
-const PERIODS: &str = "TYPICAL/EXTREME PERIODS,2,Summer,Extreme,7/1,7/7,Winter,Typical,Jan 1,7 January";
-const GROUND: &str = "GROUND TEMPERATURES,2,0.5,1.25,1800,900,0,1,2,3,4,5,6,7,8,9,10,11,2,,,,11,10,9,8,7,6,5,4,3,2,1,0";
-const HOLIDAYS: &str = "HOLIDAYS/DAYLIGHT SAVINGS,No,2nd Sunday in March,Last Sunday in October,2,New Year,1/1,Thanksgiving,4th Thursday in November";
 const PRESENT: &str = "2019,1,1,1,60,A7,24.5,13.2,51,84900,101,902,311,482,610,127,32000,41000,23000,4567,270,3.7,8,5,12.5,1450,0,012345678,21,0.125,7,3,0.23,4.5,2";
-const MISSING: &str = "2019,1,1,1,60,,99.9,99.9,999,999999,9999,9999,9999,9999,9999,9999,999900,999900,999900,9999,999,999,99,99,9999,99999,9,999999999,999,0.999,999,99,999,999,99";
 const CHICAGO_ASHRAE_2009: &str = concat!(
     "1,Climate Design Data 2009 ASHRAE Handbook,,Heating,1,-20,-16.6,-25.7,0.4,-19.2,-22.1,0.5,-15.7,12.4,-3.5,11.4,-3.2,4.9,270,",
     "Cooling,7,10.5,33.3,23.7,31.6,23,30.1,22.1,25.5,31.2,24.5,29.6,23.5,28.1,5.2,230,23.8,19.2,28.9,22.9,18,27.7,21.9,17,26.5,79.2,31.4,75.1,29.6,70.9,28.2,617,",
@@ -62,6 +57,10 @@ const GULKANA_ASHRAE_2025: &str = concat!(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn document(design: &str, per_hour: u8, rows: &[&str]) -> String {
+    const LOCATION: &str = "LOCATION,Test City,Region,USA,Test Station,012345,40,-105,-7,1600";
+    const PERIODS: &str = "TYPICAL/EXTREME PERIODS,2,Summer,Extreme,7/1,7/7,Winter,Typical,Jan 1,7 January";
+    const GROUND: &str = "GROUND TEMPERATURES,2,0.5,1.25,1800,900,0,1,2,3,4,5,6,7,8,9,10,11,2,,,,11,10,9,8,7,6,5,4,3,2,1,0";
+    const HOLIDAYS: &str = "HOLIDAYS/DAYLIGHT SAVINGS,No,2nd Sunday in March,Last Sunday in October,2,New Year,1/1,Thanksgiving,4th Thursday in November";
     [
         LOCATION.to_owned(),
         format!("DESIGN CONDITIONS,{design}"),
@@ -75,8 +74,6 @@ fn document(design: &str, per_hour: u8, rows: &[&str]) -> String {
     ]
     .join("\n")
 }
-
-fn temperature(value: f64) -> ThermodynamicTemperature { ThermodynamicTemperature::new::<degree_celsius>(value) }
 
 fn encoded(epw: &Epw) -> Result<Vec<u8>, WeatherError> {
     let mut bytes = Vec::new();
@@ -160,14 +157,14 @@ fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), 
                 conductivity: Some(ThermalConductivity::new::<watt_per_meter_kelvin>(1.25)),
                 density: Some(MassDensity::new::<kilogram_per_cubic_meter>(1800.0)),
                 specific_heat: Some(SpecificHeatCapacity::new::<joule_per_kilogram_kelvin>(900.0)),
-                monthly: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0].map(temperature),
+                monthly: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0].map(ThermodynamicTemperature::new::<degree_celsius>),
             },
             epw::Ground {
                 depth: Length::new::<meter>(2.0),
                 conductivity: None,
                 density: None,
                 specific_heat: None,
-                monthly: [11.0, 10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0].map(temperature),
+                monthly: [11.0, 10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0].map(ThermodynamicTemperature::new::<degree_celsius>),
             },
         ]
     );
@@ -184,8 +181,8 @@ fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), 
         [Hour {
             interval: Range { start: "2019-01-01T07:00:00Z".parse()?, end: "2019-01-01T08:00:00Z".parse()? },
             flags: Some("A7".to_owned()),
-            dry_bulb: Some(temperature(24.5)),
-            dew_point: Some(temperature(13.2)),
+            dry_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(24.5)),
+            dew_point: Some(ThermodynamicTemperature::new::<degree_celsius>(13.2)),
             relative_humidity: Some(Ratio::new::<percent>(51.0)),
             pressure: Some(Pressure::new::<pascal>(84_900.0)),
             extraterrestrial_horizontal: Some(HeatFluxDensity::new::<watt_per_square_meter>(101.0)),
@@ -219,6 +216,7 @@ fn all_headers_and_populated_columns_follow_epw_data_dictionary() -> Result<(), 
 
 #[test]
 fn missing_codes_clear_every_optional_observation() -> Result<(), WeatherError> {
+    const MISSING: &str = "2019,1,1,1,60,,99.9,99.9,999,999999,9999,9999,9999,9999,9999,9999,999900,999900,999900,9999,999,999,99,99,9999,99999,9,999999999,999,0.999,999,99,999,999,99";
     let parsed = epw::read(document("0", 1, &[MISSING]).as_bytes())?;
     let hours: &[Hour] = parsed.hours.as_ref();
     assert_eq!(hours, [Hour { interval: Range { start: "2019-01-01T07:00:00Z".parse()?, end: "2019-01-01T08:00:00Z".parse()? }, .. }]);
@@ -300,14 +298,14 @@ fn quoted_commas_round_trip_in_station_comments_and_flags() -> Result<(), Weathe
 
 #[rstest]
 #[case::ashrae_2009(CHICAGO_ASHRAE_2009, Edition::Ashrae2009 { hours: Some(Time::new::<hour>(617.0)) }, -20.0, 33.3, 28.5, -35.5)]
-#[case::ashrae_2017(MANNHEIM_ASHRAE_2017, Edition::Ashrae2017 { minimum_wet_bulb: Some(temperature(-12.4)) }, -8.8, 31.4, 23.5, -19.8)]
+#[case::ashrae_2017(MANNHEIM_ASHRAE_2017, Edition::Ashrae2017 { minimum_wet_bulb: Some(ThermodynamicTemperature::new::<degree_celsius>(-12.4)) }, -8.8, 31.4, 23.5, -19.8)]
 #[case::ashrae_2021(LONG_BEACH_ASHRAE_2021, Edition::Ashrae2021 { shielding: Some(Frequency::new::<cycle_per_hour>(0.356)) }, 5.4, 33.2, 26.4, -0.1)]
 #[case::ashrae_2025(GULKANA_ASHRAE_2025, Edition::Ashrae2025 {
     shielding: Some(Frequency::new::<cycle_per_hour>(0.760)),
     wet_bulb: Annual {
-        mean: [-36.3, 16.8].map(|value| Some(temperature(value))),
+        mean: [-36.3, 16.8].map(|value| Some(ThermodynamicTemperature::new::<degree_celsius>(value))),
         deviation: [1.6, 1.3].map(|value| Some(TemperatureInterval::new::<temperature_interval::degree_celsius>(value))),
-        returns: [[-37.4,17.7],[-38.3,18.4],[-39.2,19.1],[-40.3,20.1]].map(|pair| pair.map(|value| Some(temperature(value)))),
+        returns: [[-37.4,17.7],[-38.3,18.4],[-39.2,19.1],[-40.3,20.1]].map(|pair| pair.map(|value| Some(ThermodynamicTemperature::new::<degree_celsius>(value)))),
     }
 }, -38.7, 25.6, 19.5, -46.4)]
 fn published_ashrae_design_headers_select_edition_and_conditions(
@@ -321,10 +319,10 @@ fn published_ashrae_design_headers_select_edition_and_conditions(
     let parsed = epw::read(document(header, 1, &[PRESENT]).as_bytes())?;
     assert_matches!(&parsed.design, Some(design)
         if design.edition == edition
-        && design.heating.dry_bulb[0] == Some(temperature(heating))
-        && design.cooling.dry_bulb[0].0 == Some(temperature(cooling))
-        && design.extremes.wet_bulb == Some(temperature(wet_bulb))
-        && design.extremes.dry_bulb.returns[3][0] == Some(temperature(extreme))
+        && design.heating.dry_bulb[0] == Some(ThermodynamicTemperature::new::<degree_celsius>(heating))
+        && design.cooling.dry_bulb[0].0 == Some(ThermodynamicTemperature::new::<degree_celsius>(cooling))
+        && design.extremes.wet_bulb == Some(ThermodynamicTemperature::new::<degree_celsius>(wet_bulb))
+        && design.extremes.dry_bulb.returns[3][0] == Some(ThermodynamicTemperature::new::<degree_celsius>(extreme))
     );
     assert_eq!(epw::read(encoded(&parsed)?.as_slice())?, parsed);
     Ok(())

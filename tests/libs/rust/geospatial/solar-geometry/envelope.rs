@@ -9,7 +9,7 @@ use rstest::rstest;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ fn rights_envelope_computes_exact_ray_slope_height_and_cap(#[case] cap_meters: O
     let sun_45_south = Unit::new_normalize(Vector3::new(0.0, -1.0, 1.0));
     let cap = cap_meters.map(Length::new::<meter>);
     let found = envelope(Envelope::Rights { cap }, &cells, &edges, &[sun_45_south])?;
-    let height = found[0].ok_or(Failure::Missing("rights envelope height"))?;
+    let height = found[0].ok_or(Failure::Missing(Missing::RightsEnvelopeHeight))?;
     assert_abs_diff_eq!(height, expected, epsilon = 1.0e-12);
     Ok(())
 }
@@ -37,7 +37,7 @@ fn rights_envelope_takes_minimum_across_suns_and_ignores_parallel_or_low_suns() 
     let below_horizon = Unit::new_normalize(Vector3::new(0.0, -1.0, -1.0));
     let zenith = Unit::new_normalize(Vector3::z());
     let found = envelope(Envelope::Rights { cap: None }, &cells, &edges, &[steep, shallow, below_horizon, zenith])?;
-    let height = found[0].ok_or(Failure::Missing("rights height from shallowest active sun"))?;
+    let height = found[0].ok_or(Failure::Missing(Missing::RightsEnvelopeHeight))?;
     assert_abs_diff_eq!(height, 7.0, epsilon = 1.0e-12);
     Ok(())
 }
@@ -50,7 +50,7 @@ fn collection_envelope_computes_exact_shadow_floor(#[case] edge_z: f64, #[case] 
     let edges = [[Point3::new(-5.0, -10.0, edge_z), Point3::new(5.0, -10.0, edge_z)]];
     let sun_45_south = Unit::new_normalize(Vector3::new(0.0, -1.0, 1.0));
     let found = envelope(Envelope::Collection, &cells, &edges, &[sun_45_south])?;
-    let height = found[0].ok_or(Failure::Missing("collection envelope floor"))?;
+    let height = found[0].ok_or(Failure::Missing(Missing::CollectionEnvelopeFloor))?;
     assert_abs_diff_eq!(height, expected, epsilon = 1.0e-12);
     Ok(())
 }

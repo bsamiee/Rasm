@@ -28,7 +28,7 @@ find_library(rhino_open_image_io NAMES OpenImageIORH PATHS "${rhino_frameworks}"
 add_executable(rasm-rhino-events-tests watcher_lifecycle_test.mm)
 target_link_libraries(
     rasm-rhino-events-tests
-    PRIVATE rasm-rhino-events rasm-rhino-core rasm-test-catch2 magic_enum::magic_enum rhino_sdk_cpp::RhMaterialEditor
+    PRIVATE rasm-rhino-events rasm-rhino-core rasm-test-catch2-main magic_enum::magic_enum rhino_sdk_cpp::RhMaterialEditor
 )
 target_link_options(rasm-rhino-events-tests PRIVATE "SHELL:-framework Foundation" "SHELL:-framework CoreFoundation" "LINKER:-needed_library,${rhino_open_image_io}")
 set_target_properties(rasm-rhino-events-tests PROPERTIES LINKER_LANGUAGE OBJCXX BUILD_RPATH "${rhino_frameworks};${rhino_contents}/MacOS")

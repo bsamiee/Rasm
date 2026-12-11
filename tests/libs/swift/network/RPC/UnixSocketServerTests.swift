@@ -49,18 +49,6 @@ private func connectUnixSocket(at path: FilePath) throws -> FileDescriptor {
     return FileDescriptor(rawValue: fd)
 }
 
-private func connectWhenReady(at path: FilePath) async throws -> FileDescriptor {
-    let deadline = ContinuousClock.now + .seconds(5)
-    while ContinuousClock.now < deadline {
-        do {
-            return try connectUnixSocket(at: path)
-        } catch Errno.noSuchFileOrDirectory, Errno.connectionRefused {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
-    throw Errno.timedOut
-}
-
 private func readLine(from fd: FileDescriptor) throws -> Data {
     var collected = Data()
     var byte: UInt8 = 0
@@ -100,7 +88,7 @@ struct UnixSocketServerTests {
     func acceptsSameUIDClientWithMode0600AndUnlinksOnCancel() async throws {
         try await withTemporaryDirectory { directory in
             let socketPath = FilePath(directory.appending(component: "rpc.sock").path(percentEncoded: false))
-            let server = Task {
+            let server = Task.immediate {
                 try await UnixSocketServer.serve(at: socketPath) { (request: SocketRequest) in
                     switch request {
                         case .ping(let value): .value(value)
@@ -109,7 +97,7 @@ struct UnixSocketServerTests {
                 }
             }
             defer { server.cancel() }
-            let client = try await connectWhenReady(at: socketPath)
+            let client = try connectUnixSocket(at: socketPath)
             defer { _ = Darwin.close(client.rawValue) }
 
             var info = stat()
@@ -134,8 +122,8 @@ struct UnixSocketServerTests {
     func refusesPeersOutsideTheConfiguredUID() async throws {
         try await withTemporaryDirectory { directory in
             let socketPath = FilePath(directory.appending(component: "restricted.sock").path(percentEncoded: false))
-            let (dropped, drop) = AsyncStream<RPCError>.makeStream()
-            let server = Task {
+            let (dropped, drop) = AsyncStream<DomainError<RPCReason>>.makeStream()
+            let server = Task.immediate {
                 try await UnixSocketServer.serve(at: socketPath, allowedUID: Darwin.geteuid() &+ 1, onDrop: { error in drop.yield(error) }) { (_: SocketRequest) in
                     Issue.record("Unauthorized peer reached the request handler")
                     return .value(nil)
@@ -145,11 +133,12 @@ struct UnixSocketServerTests {
                 server.cancel()
                 drop.finish()
             }
-            let client = try await connectWhenReady(at: socketPath)
+            let client = try connectUnixSocket(at: socketPath)
             defer { _ = Darwin.close(client.rawValue) }
             var timeout = timeval(tv_sec: 2, tv_usec: 0)
             let configured = unsafe Darwin.setsockopt(client.rawValue, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            try #require(configured == 0)
+            let isConfigured = configured == 0
+            try #require(isConfigured)
             var drops = dropped.makeAsyncIterator()
             let failure = try #require(await drops.next(isolation: nil))
             let error = try #require(failure.reason[case: \.transport])
@@ -165,8 +154,8 @@ struct UnixSocketServerTests {
     func dropsLineOverflowErrorAndClosesConnectionWhenLineExceedsMaxBytes() async throws {
         try await withTemporaryDirectory { directory in
             let socketPath = FilePath(directory.appending(component: "overflow.sock").path(percentEncoded: false))
-            let (dropped, drop) = AsyncStream<RPCError>.makeStream()
-            let server = Task {
+            let (dropped, drop) = AsyncStream<DomainError<RPCReason>>.makeStream()
+            let server = Task.immediate {
                 try await UnixSocketServer.serve(at: socketPath, maxLineBytes: 32, onDrop: { error in drop.yield(error) }) { (request: SocketRequest) in
                     switch request {
                         case .ping(let value): .value(value)
@@ -178,7 +167,7 @@ struct UnixSocketServerTests {
                 server.cancel()
                 drop.finish()
             }
-            let client = try await connectWhenReady(at: socketPath)
+            let client = try connectUnixSocket(at: socketPath)
             defer { _ = Darwin.close(client.rawValue) }
             let oversized = String(repeating: "x", count: 64) + "\n"
             try writeAll(Data(oversized.utf8), to: client)
@@ -200,7 +189,7 @@ struct UnixSocketServerTests {
             try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: targetURL)
             let socketPath = FilePath(linkURL.path(percentEncoded: false))
 
-            let error = try await #require(throws: RPCError.self) {
+            let error = try await #require(throws: DomainError<RPCReason>.self) {
                 try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value(nil) }
             }
             #expect(error.reason.is(\.transport))
@@ -226,14 +215,14 @@ struct UnixSocketServerTests {
             expectNoDifference(bound, 0)
             _ = Darwin.close(staleFD)
 
-            let active = Task {
+            let active = Task.immediate {
                 try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value("ok") }
             }
             defer { active.cancel() }
-            let client = try await connectWhenReady(at: socketPath)
+            let client = try connectUnixSocket(at: socketPath)
             defer { _ = Darwin.close(client.rawValue) }
 
-            let conflict = try await #require(throws: RPCError.self) {
+            let conflict = try await #require(throws: DomainError<RPCReason>.self) {
                 try await UnixSocketServer.serve(at: socketPath) { (_: SocketRequest) in .value("conflict") }
             }
             #expect(conflict.reason.is(\.transport))

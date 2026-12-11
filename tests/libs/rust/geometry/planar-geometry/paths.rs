@@ -9,7 +9,7 @@ use rasm_planar_geometry::{Closure, Polyline, Region, clearance, closest, inters
 use rstest::rstest;
 use typed_floats::tf64::NonNaNFinite;
 
-use crate::fixtures::{Failure, circle, rect, tol, total_length};
+use crate::fixtures::{Failure, Missing, circle, rect, tol, total_length};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ fn intersections_reports_crossings_and_overlaps_sorted_along_left() -> Result<()
 fn closed_slice_wraps_past_the_seam() -> Result<(), Failure> {
     let eps = tol(1.0e-7)?;
     let square = rect(0.0, 0.0, 2.0, 2.0, eps)?;
-    let wrapped = slice(&square, [NonNaNFinite::try_from(7.0)?, NonNaNFinite::try_from(1.0)?], eps)?.ok_or(Failure::Missing("wrapped slice"))?;
+    let wrapped = slice(&square, [NonNaNFinite::try_from(7.0)?, NonNaNFinite::try_from(1.0)?], eps)?.ok_or(Failure::Missing(Missing::WrappedSlice))?;
     assert_abs_diff_eq!(total_length(&wrapped), 2.0, epsilon = 1.0e-8);
     assert_eq!(wrapped.points(eps)?, vec![Point2::new(0.0, 1.0), Point2::origin(), Point2::new(1.0, 0.0)]);
     Ok(())
@@ -62,7 +62,7 @@ fn clearance_preserves_signed_nearest_boundary_inside_tolerance(#[case] x: f64, 
     let outer = rect(0.0, 0.0, 10.0, 10.0, eps)?;
     let hole = rect(4.0, 4.0, 6.0, 6.0, eps)?;
     let plate = Region::new([(outer, vec![hole])], eps)?;
-    let found = clearance(&plate, Point2::new(x, 5.0), tol(0.2)?).ok_or(Failure::Missing("clearance to wall"))?;
+    let found = clearance(&plate, Point2::new(x, 5.0), tol(0.2)?).ok_or(Failure::Missing(Missing::ClearanceToWall))?;
     assert_abs_diff_eq!(found.distance, distance, epsilon = 1.0e-9);
     assert_abs_diff_eq!((found.point - Point2::new(wall, 5.0)).norm(), 0.0, epsilon = 1.0e-9);
     assert_abs_diff_eq!((found.tangent.into_inner() - tangent).norm(), 0.0, epsilon = 1.0e-9);
@@ -96,7 +96,7 @@ fn reversed_open_slice_matches_interval_endpoints_and_length(#[strategy = 0.1_f6
     let eps = tol(1.0e-7)?;
     let line = Polyline::<{ Closure::Open }>::new([(Point2::origin(), 0.0), (Point2::new(10.0, 0.0), 0.0)], eps)?;
     let lengths = [NonNaNFinite::try_from(high)?, NonNaNFinite::try_from(low)?];
-    let reversed = slice(&line, lengths, eps)?.ok_or(Failure::Missing("reversed interval"))?;
+    let reversed = slice(&line, lengths, eps)?.ok_or(Failure::Missing(Missing::ReversedInterval))?;
     let points = reversed.points(eps)?;
     prop_assert!((points[0] - Point2::new(high, 0.0)).norm() < 1.0e-9 && (points[points.len() - 1] - Point2::new(low, 0.0)).norm() < 1.0e-9, "{low}..{high}: {points:?}");
     prop_assert!((total_length(&reversed) - (high - low)).abs() < 1.0e-9, "incorrect length for reversed {low}..{high}");

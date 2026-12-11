@@ -1,15 +1,13 @@
-import CasePaths
-import CasePathsCore
-import CoreGraphics
-import CustomDump
-import DesktopInput
-import Foundation
-import KeyLayout
-import Testing
-import WindowControl
-import WindowHUD
-import WindowLayout
-import WindowServer
+internal import CasePaths
+internal import CasePathsCore
+internal import CoreGraphics
+internal import CustomDump
+internal import Foundation
+internal import KeyLayout
+internal import Testing
+internal import WindowControl
+internal import WindowLayout
+internal import WindowServer
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -44,8 +42,8 @@ private enum ReducerFixtures {
         appName: String = "Editor",
         title: String = "Document",
         frame: CGRect = CGRect(x: 100, y: 100, width: 800, height: 600),
-        displayID: DisplayID = 1,
-        spaceID: SpaceID = 10,
+        displayID: UInt32 = 1,
+        spaceID: UInt64 = 10,
         opacity: Float = 1,
         mruRank: Int = 1,
     ) -> WindowSnapshot {
@@ -206,6 +204,36 @@ struct WindowControlReducerTests {
         expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_200, height: 1_040))
         expectNoDifference(state.windows[2]?.frame, CGRect(x: 1_200, y: 40, width: 720, height: 1_040))
         #expect(!effects.isEmpty)
+
+        let upperLeft = ReducerFixtures.makeWindow(id: 1, frame: CGRect(x: 0, y: 40, width: 960, height: 520))
+        let upperRight = ReducerFixtures.makeWindow(id: 2, frame: CGRect(x: 960, y: 40, width: 960, height: 520))
+        let lowerLeft = ReducerFixtures.makeWindow(id: 3, frame: CGRect(x: 0, y: 560, width: 960, height: 520))
+        let lowerRight = ReducerFixtures.makeWindow(id: 4, frame: CGRect(x: 960, y: 560, width: 960, height: 520))
+        state = ReducerFixtures.makeState(windows: [upperLeft, upperRight, lowerLeft, lowerRight])
+        let edges: DragKind = .resize(edges: [.maxX, .maxY])
+        _ = WindowControlReducer.reduce(
+            state: &state,
+            event: .input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 960, y: 560), phase: .began, dragKind: edges))),
+        )
+        _ = WindowControlReducer.reduce(
+            state: &state,
+            event: .input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 1_100, y: 650), phase: .changed, dragKind: edges))),
+        )
+        expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_100, height: 610))
+        expectNoDifference(state.windows[4]?.frame, CGRect(x: 1_100, y: 650, width: 820, height: 430))
+        #expect(state.ledger.entries.isEmpty)
+
+        _ = WindowControlReducer.reduce(
+            state: &state,
+            event: .input(.dragHover(DragHoverEvent(windowID: 1, cursor: CGPoint(x: 1_020, y: 620), phase: .ended, dragKind: edges))),
+        )
+        expectNoDifference(state.windows[1]?.frame, CGRect(x: 0, y: 40, width: 1_020, height: 580))
+        expectNoDifference(state.windows[2]?.frame, CGRect(x: 1_020, y: 40, width: 900, height: 520))
+        expectNoDifference(state.windows[3]?.frame, CGRect(x: 0, y: 620, width: 960, height: 460))
+        expectNoDifference(state.windows[4]?.frame, CGRect(x: 1_020, y: 620, width: 900, height: 460))
+        expectNoDifference(state.ledger.entries[1]?.undoStack, [upperLeft.frame])
+        expectNoDifference(state.ledger.entries[4]?.undoStack, [lowerRight.frame])
+        expectNoDifference(state.interactionMode, .idle)
     }
 
     // --- [INTERACTION_MODES]
@@ -275,9 +303,10 @@ struct WindowControlReducerTests {
 
         let beginEffects = WindowControlReducer.reduce(
             state: &state,
-            event: .dragUpdated(
-                event: DragHoverEvent(windowID: 15, cursor: CGPoint(x: 200, y: 300), phase: .began),
-                modifiers: [.shift],
+            event: .input(
+                .dragHover(
+                    DragHoverEvent(windowID: 15, cursor: CGPoint(x: 200, y: 300), phase: .began, modifiers: [.shift])
+                )
             ),
         )
         #expect(state.interactionMode.is(\.dragging))
@@ -286,18 +315,20 @@ struct WindowControlReducerTests {
 
         let spanEffects = WindowControlReducer.reduce(
             state: &state,
-            event: .dragUpdated(
-                event: DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .changed),
-                modifiers: [.shift],
+            event: .input(
+                .dragHover(
+                    DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .changed, modifiers: [.shift])
+                )
             ),
         )
         #expect(spanEffects.contains { effect in effect.is(\.presentZonePreview) })
 
         let endEffects = WindowControlReducer.reduce(
             state: &state,
-            event: .dragUpdated(
-                event: DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .ended),
-                modifiers: [.shift],
+            event: .input(
+                .dragHover(
+                    DragHoverEvent(windowID: 15, cursor: CGPoint(x: 960, y: 300), phase: .ended, modifiers: [.shift])
+                )
             ),
         )
         expectNoDifference(state.interactionMode, .idle)
@@ -331,6 +362,14 @@ struct WindowControlReducerTests {
             inlineEffects,
             [.performSystemCommand(windowID: 2, pid: 102, bundleID: "com.example.Beta", command: .minimize)],
         )
+
+        let observedEffects = WindowControlReducer.reduce(
+            state: &state,
+            event: .windowObserved(second.with { window in window.isMinimized = true }),
+        )
+        let refreshed = try #require(state.interactionMode[case: \.switcher])
+        expectNoDifference(refreshed.selectedCandidate?.isMinimized, true)
+        #expect(observedEffects.contains(.presentSwitcher(refreshed)))
 
         let commitEffects = WindowControlReducer.reduce(state: &state, event: .switcherCommit)
         expectNoDifference(state.interactionMode, .idle)

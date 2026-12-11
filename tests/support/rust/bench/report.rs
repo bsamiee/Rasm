@@ -5,7 +5,7 @@ use clap::Parser;
 use dhat::HeapStats;
 use serde::Serialize;
 
-use crate::{AllocationStats, BenchError, CounterSample};
+use crate::{AllocationDrift, AllocationStats, BenchError, CounterSample};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ impl NativeReport {
     }
 
     pub fn heap(name: &str, digest: u64, samples: &[HeapStats]) -> Result<Self, BenchError> {
-        samples.iter().try_for_each(|sample| (sample.curr_bytes == 0).then_some(()).ok_or(BenchError::RetainedAllocation { bytes: sample.curr_bytes }))?;
+        samples.iter().try_for_each(|sample| (sample.curr_bytes == 0).then_some(()).ok_or(BenchError::AllocationDrift { kind: AllocationDrift::Retained, bytes: sample.curr_bytes }))?;
         (!name.is_empty() && !samples.is_empty())
             .then(|| Self {
                 name: name.to_owned(),

@@ -85,7 +85,7 @@ def test_fault_of_formats_subject_and_member_while_keeping_raw_cause() -> None:
     assert faults[0].filled(_CustomReason.TRANSLATED) == "/var/data/scene.blend rejected _Outer.Inner because ValueError('bad')"
 
     without_member = Fault.of(Reason.INVALID, _sample_function)
-    assert without_member == (Fault(reason=Reason.INVALID, subject="_sample_function", member=None, cause=None),)
+    assert without_member == (Fault(reason=Reason.INVALID, subject="_sample_function"),)
 
 
 @pytest.mark.parametrize(

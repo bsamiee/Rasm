@@ -1,5 +1,7 @@
 internal import Carbon.HIToolbox
+public import Errors
 internal import Foundation
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,10 +33,15 @@ public final class GlobalHotKey {
     private final class Dispatcher {
         static let shared = Dispatcher()
 
-        var isSuspended = false
+        private var suspensionDepth = 0
         private var nextID: UInt32 = 1
         private var handlers: [UInt32: @MainActor @Sendable (GlobalHotKeyEventKind) -> Void] = [:]
         private var eventHandler: EventHandlerRef?
+
+        var isSuspended: Bool {
+            get { suspensionDepth > 0 }
+            set { suspensionDepth = newValue ? max(suspensionDepth, 1) : 0 }
+        }
 
         private static let callback: EventHandlerUPP = { _, event, _ in
             guard let event = unsafe event else { return OSStatus(eventNotHandledErr) }
@@ -63,7 +70,7 @@ public final class GlobalHotKey {
             return noErr
         }
 
-        func ensureInstalled() throws(KeyLayoutError) {
+        func ensureInstalled() throws(DomainError<KeyLayoutReason>) {
             guard unsafe eventHandler == nil else { return }
             let specs = [
                 EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
@@ -79,15 +86,21 @@ public final class GlobalHotKey {
                 &installed,
             )
             guard status == noErr, let installed = unsafe installed else {
-                throw KeyLayoutError(subject: "global hot key event handler", osStatus: status)
+                throw DomainError<KeyLayoutReason>(subject: "global hot key event handler", osStatus: status)
             }
             unsafe eventHandler = installed
         }
 
-        func allocateID() -> UInt32 {
-            let assigned = nextID
-            nextID = nextID == UInt32.max ? 1 : nextID + 1
-            return assigned
+        func acquireID() throws(DomainError<KeyLayoutReason>) -> UInt32 {
+            try ensureInstalled()
+            let start = nextID
+            repeat {
+                let candidate = nextID
+                nextID = nextID == UInt32.max ? 1 : nextID + 1
+                if handlers[candidate] == nil { return candidate }
+            } while nextID != start
+            removeHandlerIfEmpty()
+            throw DomainError<KeyLayoutReason>(subject: "global hot key identifier", osStatus: OSStatus(eventInternalErr))
         }
 
         func register(id: UInt32, handler: @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void) {
@@ -96,6 +109,25 @@ public final class GlobalHotKey {
 
         func unregister(id: UInt32) {
             handlers[id] = nil
+            removeHandlerIfEmpty()
+        }
+
+        func removeHandlerIfEmpty() {
+            guard handlers.isEmpty, let installed = unsafe eventHandler else { return }
+            _ = unsafe RemoveEventHandler(installed)
+            unsafe eventHandler = nil
+        }
+
+        func withSuspended<Value, E: Error>(_ body: () throws(E) -> Value) throws(E) -> Value {
+            suspensionDepth += 1
+            defer { suspensionDepth = max(0, suspensionDepth - 1) }
+            return try body()
+        }
+
+        func withSuspended<Value, E: Error>(_ body: () async throws(E) -> Value) async throws(E) -> Value {
+            suspensionDepth += 1
+            defer { suspensionDepth = max(0, suspensionDepth - 1) }
+            return try await body()
         }
 
         private func dispatch(id: UInt32, kind: GlobalHotKeyEventKind) {
@@ -115,9 +147,16 @@ public final class GlobalHotKey {
         set { Dispatcher.shared.isSuspended = newValue }
     }
 
-    public init(shortcut: SystemShortcut, handler: @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void) throws(KeyLayoutError) {
-        try Dispatcher.shared.ensureInstalled()
-        let id = Dispatcher.shared.allocateID()
+    public static func withSuspended<Value, E: Error>(_ body: () throws(E) -> Value) throws(E) -> Value {
+        try Dispatcher.shared.withSuspended(body)
+    }
+
+    public static func withSuspended<Value, E: Error>(_ body: () async throws(E) -> Value) async throws(E) -> Value {
+        try await Dispatcher.shared.withSuspended(body)
+    }
+
+    public init(shortcut: SystemShortcut, handler: @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void) throws(DomainError<KeyLayoutReason>) {
+        let id = try Dispatcher.shared.acquireID()
         let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
         var registered: EventHotKeyRef?
         let status: OSStatus = unsafe RegisterEventHotKey(
@@ -129,7 +168,8 @@ public final class GlobalHotKey {
             &registered,
         )
         guard status == noErr, let registered = unsafe registered else {
-            throw KeyLayoutError(subject: "global hot key \(shortcut.keyCode)", osStatus: status)
+            Dispatcher.shared.removeHandlerIfEmpty()
+            throw DomainError<KeyLayoutReason>(subject: "global hot key \(shortcut.keyCode)", osStatus: status)
         }
         self.shortcut = shortcut
         self.id = id
@@ -144,11 +184,15 @@ public final class GlobalHotKey {
 
     // --- [STREAMS]
 
-    public static func events(for shortcut: SystemShortcut) throws(KeyLayoutError) -> (registration: GlobalHotKey, stream: AsyncStream<GlobalHotKeyEventKind>) {
+    public static func events(for shortcut: SystemShortcut) throws(DomainError<KeyLayoutReason>) -> AsyncStream<GlobalHotKeyEventKind> {
         let (stream, continuation) = AsyncStream<GlobalHotKeyEventKind>.makeStream()
         let registration = try GlobalHotKey(shortcut: shortcut) { kind in
             continuation.yield(kind)
         }
-        return (registration, stream)
+        let owner = Mutex<GlobalHotKey?>(registration)
+        continuation.onTermination = { _ in
+            _ = owner.withLock { slot in slot.take() }
+        }
+        return stream
     }
 }

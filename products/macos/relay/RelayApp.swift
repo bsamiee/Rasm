@@ -3,6 +3,7 @@ internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Diagnostics
+internal import Errors
 internal import Foundation
 internal import Logging
 internal import Observation
@@ -32,7 +33,7 @@ public enum RelayApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // --- [LIFECYCLE]
 
-    private(set) var store: Result<AccountStore, ProcessError>?
+    private(set) var store: Result<AccountStore, DomainError<ProcessReason>>?
     private let updater: SoftwareUpdate
     private let overlays = OverlayController()
     private let logger: Logger
@@ -51,13 +52,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 serviceName: identity.identifier,
                 logsDirectory: identity.logs,
                 serviceVersion: identity.version,
-                preferences: identity.preferences,
                 settings: identity.settings,
-                registerAccepted: { key, values in identity.unrecognized.key(key, accepting: values) },
-                reportUnrecognized: { variable, value, accepted in identity.unrecognized.add(variable: variable, value: value, accepted: accepted) },
-                logUnrecognized: { logger in identity.unrecognized.log(to: logger) },
-                preferencesFile: URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist"),
-                syncPreferences: { previous in identity.syncPreferences(previous: previous) },
+                diagnostics: Telemetry.SettingsDiagnostics(
+                    registerAccepted: { key, values in identity.unrecognized.key(key, accepting: values) },
+                    reportUnrecognized: { variable, value, accepted in identity.unrecognized.add(variable: variable, value: value, accepted: accepted) },
+                    logUnrecognized: { logger in identity.unrecognized.log(to: logger) },
+                ),
+                preferences: Telemetry.PreferenceSync(
+                    initial: identity.preferences,
+                    file: URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist"),
+                    sync: { previous in identity.syncPreferences(previous: previous) },
+                ),
                 defaultLogRetention: .seconds(45 * 86_400),
             ),
         )
@@ -83,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do { try await services.run() } catch { logger.error("telemetry services failed", error: error) }
         }
         launch = Task(name: "Launch Relay") { [self] in
-            switch await Result(catching: { () async throws(ProcessError) in try await Subprocess.Environment.loginShell(within: .seconds(5)) }).map(AccountStore.init(environment:)) {
+            switch await Result(catching: { () async throws(DomainError<ProcessReason>) in try await Subprocess.Environment.loginShell(within: .seconds(5)) }).map(AccountStore.init(environment:)) {
                 case .failure(let failure) where failure.reason.is(\.cancelled): logger.info("quit canceled launch during login shell read")
                 case .failure(let failure):
                     store = .failure(failure)
@@ -218,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 private struct RelayPanelRoot: View {
-    let store: @MainActor () -> Result<AccountStore, ProcessError>?
+    let store: @MainActor () -> Result<AccountStore, DomainError<ProcessReason>>?
     let overlays: OverlayController
     let onResize: (CGSize) -> Void
 

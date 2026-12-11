@@ -180,7 +180,7 @@ def test_extended_handles_all_four_border_modes(
 ) -> None:
     """`extended` produces exact black, clamp, periodic, and mirror samples past the right image edge."""
     ramp = np.array([[[0.2, 0.0, 0.0, 1.0], [0.4, 0.0, 0.0, 1.0], [0.6, 0.0, 0.0, 1.0], [0.8, 0.0, 0.0, 1.0]]] * 4, dtype=np.float32)
-    out = eval_effect(_ExtendedRecord(border=border, shift=0.5), ramp, render.Mix.REPLACE)
+    out = eval_effect(_ExtendedRecord(border=border), ramp, render.Mix.REPLACE)
     assert_pixels_close(out[2, 2], np.array(expected_col, dtype=np.float32), atol=2e-2, label=f"border-{border.name}")
 
 

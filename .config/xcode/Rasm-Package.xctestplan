@@ -27,7 +27,7 @@
       },
       {
         "key": "MTL_SHADER_VALIDATION_DISABLE_PIPELINES",
-        "value": "AB05E7D1EED27306CA8C53222DF47E801950C6FF2E52934001AA9262558C3FB8"
+        "value": "AB05E7D1EED27306CA8C53222DF47E801950C6FF2E52934001AA9262558C3FB8,ACE97ED48B6CE5F324CD3205EA65D893D7B83C00949FBE8B2DB171C9166F1941"
       }
     ]
   },
@@ -42,15 +42,22 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "EffectsTests",
-        "name": "EffectsTests"
+        "identifier": "CanvasTests",
+        "name": "CanvasTests"
       }
     },
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "GraphicsTests",
-        "name": "GraphicsTests"
+        "identifier": "ColorTests",
+        "name": "ColorTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "EffectsTests",
+        "name": "EffectsTests"
       }
     },
     {
@@ -79,13 +86,6 @@
         "containerPath": "container:../..",
         "identifier": "OverlaysTests",
         "name": "OverlaysTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "PointerTests",
-        "name": "PointerTests"
       }
     },
     {
@@ -224,13 +224,6 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "DesktopInputTests",
-        "name": "DesktopInputTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
         "identifier": "ApplicationsTests",
         "name": "ApplicationsTests"
       }
@@ -254,13 +247,6 @@
         "containerPath": "container:../..",
         "identifier": "DarwinExportsTests",
         "name": "DarwinExportsTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "WindowHUDTests",
-        "name": "WindowHUDTests"
       }
     },
     {

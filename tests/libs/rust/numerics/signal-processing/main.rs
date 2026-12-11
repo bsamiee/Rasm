@@ -1,5 +1,6 @@
 #![feature(default_field_values)]
 
+use core::iter;
 use core::range::RangeInclusive;
 
 use approx::assert_abs_diff_eq;
@@ -21,7 +22,7 @@ fn band(low: f64, high: f64) -> Result<Band, SpectraError> { Band::try_new(Range
 fn close(actual: impl IntoIterator<Item = f64>, expected: impl IntoIterator<Item = f64>, epsilon: f64) {
     let (actual, expected): (Vec<_>, Vec<_>) = (actual.into_iter().collect(), expected.into_iter().collect());
     assert_eq!(actual.len(), expected.len(), "sample count");
-    for (got, want) in actual.into_iter().zip(expected) {
+    for (got, want) in iter::zip(actual, expected) {
         assert_abs_diff_eq!(got, want, epsilon = epsilon);
     }
 }
@@ -30,7 +31,7 @@ fn close(actual: impl IntoIterator<Item = f64>, expected: impl IntoIterator<Item
 fn complex_close(actual: impl IntoIterator<Item = Complex<f64>>, expected: impl IntoIterator<Item = Complex<f64>>, epsilon: f64) {
     let (actual, expected): (Vec<_>, Vec<_>) = (actual.into_iter().collect(), expected.into_iter().collect());
     assert_eq!(actual.len(), expected.len(), "bin count");
-    for (got, want) in actual.into_iter().zip(expected) {
+    for (got, want) in iter::zip(actual, expected) {
         assert_abs_diff_eq!(got.re, want.re, epsilon = epsilon);
         assert_abs_diff_eq!(got.im, want.im, epsilon = epsilon);
     }

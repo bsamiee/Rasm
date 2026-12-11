@@ -1,17 +1,15 @@
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { Face } from '@rasm/typography/font/face';
 import { Effect, Layer, Record } from 'effect';
 import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REQUIRE = createRequire(import.meta.url);
 const SOURCES = {
-    inter: '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2',
-    serif: '@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2',
-    naskh: '@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2',
-    nastaliq: '@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2',
+    inter: new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')),
+    serif: new URL(import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2')),
+    naskh: new URL(import.meta.resolve('@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2')),
+    nastaliq: new URL(import.meta.resolve('@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2')),
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -22,7 +20,7 @@ const TypographyCorpus = {
     mixed: 'Project Rasm 2026: مَعماریِ شَهری و تَناسُبِ نور، فَصلِ ۱۲۳۴. The revised drawings show the east elevation. نَشریاتِ فَرهَنگی، خَطِ فارسی و طراحیِ نُسخه‌ها. V2: office floor plan. ',
     text: (unit: string, length: number) => unit.repeat(Math.ceil(length / unit.length)).slice(0, length),
     read: Effect.fnUntraced(function* () {
-        return yield* Effect.all(Record.map(SOURCES, (path) => Effect.promise(() => readFile(REQUIRE.resolve(path)))));
+        return yield* Effect.all(Record.map(SOURCES, (url) => Effect.promise(() => readFile(url))));
     }),
     open: (data: Record.ReadonlyRecord<keyof typeof SOURCES, Uint8Array>) => Effect.all(Record.map(data, (bytes) => Face.open(Face.Source.make({ data: bytes })))).pipe(Effect.provide(Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto))),
 };

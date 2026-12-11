@@ -1,7 +1,9 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
@@ -29,8 +31,8 @@ namespace {
 
 using Catch::Generators::table;
 using rasm::rhino::Refusal;
-using rasm::test::ExpectedRefusal;
-using rasm::test::ExpectedValue;
+using rasm::test::expected_refusal;
+using rasm::test::expected_value;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +41,7 @@ using Number = std::expected<int, Refusal>;
 using Borrowed_types = std::tuple<int, const int>;
 using Builder_returns = std::tuple<void, int, Number>;
 
-enum class Mark : int {
+enum class Mark : std::int8_t {
     lower = -3,
     middle = 1,
     upper = 7,
@@ -60,9 +62,9 @@ struct Owned {
 };
 
 constexpr rasm::rhino::Correspondence mapping{
-    rasm::rhino::Row{19, std::string_view{"east"}},
-    rasm::rhino::Row{-6, std::string_view{"west"}},
-    rasm::rhino::Row{42, std::string_view{"north"}},
+    rasm::rhino::Row{.encoded = 19, .decoded = std::string_view{"east"}},
+    rasm::rhino::Row{.encoded = -6, .decoded = std::string_view{"west"}},
+    rasm::rhino::Row{.encoded = 42, .decoded = std::string_view{"north"}},
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -167,8 +169,7 @@ TEST_CASE("a sparse correspondence decodes and encodes every supplied pair", "[r
     REQUIRE(result.has_value());
     CHECK(*result == decoded);
     const auto code = mapping.encode(decoded);
-    REQUIRE(code.has_value());
-    CHECK(*code == encoded);
+    CHECK(code == std::optional{encoded});
 }
 
 TEST_CASE("a correspondence refuses unlisted codes and omits unmapped values", "[rhino][decoding]") {
@@ -189,15 +190,14 @@ TEMPLATE_LIST_TEST_CASE("present and borrowed retain the identity of a nonnull o
     const auto borrowed = rasm::rhino::borrowed(&held);
 
     REQUIRE(present.has_value());
-    REQUIRE(borrowed.has_value());
     CHECK(&present->get() == &held);
-    CHECK(std::addressof(*borrowed) == &held);
+    CHECK(borrowed.transform([](TestType& value [[clang::lifetimebound]]) static noexcept { return std::addressof(value); }) == std::optional{&held});
 }
 
 TEMPLATE_LIST_TEST_CASE("a null object keeps the supplied refusal or is simply absent", "[rhino][decoding]", Borrowed_types) {
     const auto refusal = GENERATE(Catch::Generators::from_range(magic_enum::enum_values<Refusal>()));
     CAPTURE(refusal);
-    TestType* missing = nullptr;
+    TestType* const missing = nullptr;
     const auto result = rasm::rhino::present(missing, refusal);
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error() == refusal);
@@ -221,12 +221,11 @@ TEST_CASE("present optional input keeps its decoded value", "[rhino][decoding]")
     int calls = 0;
     const auto result = rasm::rhino::decode_optional(std::optional<int&>{input}, [&calls](int& value) -> Number {
         ++calls;
-        return value * 3 - 2;
+        return (value * 3) - 2;
     });
 
     REQUIRE(result.has_value());
-    REQUIRE(result->has_value());
-    CHECK(**result == 37);
+    CHECK(*result == std::optional{37});
     CHECK(calls == 1);
 }
 
@@ -280,7 +279,7 @@ TEST_CASE("sequence decoding preserves order and invokes the decoder once per ac
     std::vector<int> visited;
     const auto result = rasm::rhino::decode_each(input, [&visited](int value) -> Number {
         visited.push_back(value);
-        return 3 * value - 2;
+        return (3 * value) - 2;
     });
 
     REQUIRE(result.has_value());
@@ -298,7 +297,7 @@ TEST_CASE("sequence decoding stops at the first refusal, including first and las
     std::vector<int> visited;
     const auto result = rasm::rhino::decode_each(input, [&visited](int value) -> Number {
         visited.push_back(value);
-        return value >= 0 ? Number{value * 3 - 2} : Number{std::unexpect, value == -7 ? Refusal::invalid : Refusal::missing};
+        return value >= 0 ? Number{(value * 3) - 2} : Number{std::unexpect, value == -7 ? Refusal::invalid : Refusal::missing};
     });
 
     REQUIRE_FALSE(result.has_value());
@@ -320,7 +319,7 @@ TEST_CASE("all preserves a refusal at any position in a heterogeneous outcome se
     using Toggle = std::expected<bool, Refusal>;
     const auto third = position == 2UZ ? Toggle{std::unexpect, refusal} : Toggle{false};
     CAPTURE(position, refusal);
-    CHECK_THAT(rasm::rhino::all(first, second, third), ExpectedRefusal(refusal));
+    CHECK_THAT(rasm::rhino::all(first, second, third), expected_refusal(refusal));
 }
 
 TEMPLATE_LIST_TEST_CASE("a refused argument prevents a void, value or fallible builder from running", "[rhino][decoding]", Builder_returns) {
@@ -333,7 +332,7 @@ TEMPLATE_LIST_TEST_CASE("a refused argument prevents a void, value or fallible b
         [&calls](int first, int second) -> TestType {
             ++calls;
             if constexpr (!std::is_void_v<TestType>) {
-                return TestType{first - 2 * second};
+                return TestType{first - (2 * second)};
             }
         },
         left,
@@ -353,7 +352,7 @@ TEST_CASE("a void builder runs once with successful arguments in their original 
 }
 
 TEST_CASE("a total builder lifts its constructed value into a successful outcome", "[rhino][decoding]") {
-    const auto result = rasm::rhino::build_from([](int first, int second) { return first - 2 * second; }, Number{17}, Number{-8});
+    const auto result = rasm::rhino::build_from([](int first, int second) { return first - (2 * second); }, Number{17}, Number{-8});
     REQUIRE(result.has_value());
     CHECK(*result == 33);
 }
@@ -366,7 +365,7 @@ TEST_CASE("a fallible builder preserves either its constructed value or its refu
     const auto result = rasm::rhino::build_from(
         [&calls](int left, int right) -> Number {
             ++calls;
-            return left > 0 ? Number{left - 2 * right} : Number{std::unexpect, Refusal::declined};
+            return left > 0 ? Number{left - (2 * right)} : Number{std::unexpect, Refusal::declined};
         },
         Number{first},
         Number{-8});
@@ -387,7 +386,7 @@ TEST_CASE("enumeration decoding accepts sparse named cases without changing thei
 }
 
 TEST_CASE("enumeration decoding refuses holes between cases and values outside them", "[rhino][decoding]") {
-    const auto raw = GENERATE(-4, 0, 2, 8, std::numeric_limits<int>::max());
+    const auto raw = GENERATE(std::int8_t{-4}, std::int8_t{0}, std::int8_t{2}, std::int8_t{8}, std::numeric_limits<std::int8_t>::max());
     CAPTURE(raw);
     const auto result = rasm::rhino::enumerator_of(static_cast<Mark>(raw));
     REQUIRE_FALSE(result.has_value());
@@ -399,7 +398,7 @@ TEST_CASE("headless flag decoding accepts the empty set and every union of the t
     constexpr auto application = rasm_rhino_headless_flags_application;
     const auto flags = GENERATE_COPY(rasm_rhino_headless_flags_none, documents, application, static_cast<rasm_rhino_headless_flags>(std::to_underlying(documents) | std::to_underlying(application)));
     CAPTURE(std::to_underlying(flags));
-    CHECK_THAT(rasm::rhino::flag_set_of(flags), ExpectedValue(flags));
+    CHECK_THAT(rasm::rhino::flag_set_of(flags), expected_value(flags));
 }
 
 TEST_CASE("headless flag decoding refuses unknown bits even beside valid bits", "[rhino][decoding]") {

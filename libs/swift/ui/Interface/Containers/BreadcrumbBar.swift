@@ -133,7 +133,9 @@ private struct BreadcrumbCompressionLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache: inout [CGSize]) -> CGSize {
         let (widths, gap) = allocation(availableWidth: proposal.width, idealWidths: cache.map(\.width))
-        return CGSize(width: widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * gap, height: cache.map(\.height).max() ?? 0)
+        let totalWidth: CGFloat = widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * gap
+        let maxHeight: CGFloat = cache.map(\.height).max() ?? 0
+        return CGSize(width: totalWidth, height: maxHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {

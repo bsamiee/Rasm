@@ -8,7 +8,7 @@ use rust_xlsxwriter::Workbook;
 use secrecy::SecretString;
 use serde::Deserialize;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ fn open_decrypts_ooxml_with_matching_password_and_refuses_wrong_or_missing_passw
     let encrypted = encrypt(&plain, "s3cr3t-pass")?;
 
     let mut opened = open(encrypted.clone(), Some(&secret))?;
-    let sheet_name = opened.sheet_names().first().cloned().ok_or(Failure::Missing("sheet"))?;
+    let sheet_name = opened.sheet_names().first().cloned().ok_or(Failure::Missing(Missing::Sheet))?;
     let range = opened.worksheet_range(&sheet_name)?;
     assert_eq!(range.get((0, 0)), Some(&Data::String("hello".to_owned())));
     assert_eq!(range.get((0, 1)), Some(&Data::Float(123.5)));
@@ -53,7 +53,7 @@ fn open_decrypts_ooxml_with_matching_password_and_refuses_wrong_or_missing_passw
 #[test]
 fn open_reads_unencrypted_xlsx_and_refuses_corrupt_bytes() -> Result<(), Failure> {
     let mut opened = open(sample_xlsx()?, None)?;
-    let sheet_name = opened.sheet_names().first().cloned().ok_or(Failure::Missing("sheet"))?;
+    let sheet_name = opened.sheet_names().first().cloned().ok_or(Failure::Missing(Missing::Sheet))?;
     assert_eq!(opened.worksheet_range(&sheet_name)?.get((0, 0)), Some(&Data::String("hello".to_owned())));
 
     assert_matches!(open(b"not-a-workbook".to_vec(), None).err(), Some(WorkbooksError::Read(_)));
@@ -66,10 +66,10 @@ fn open_reads_unencrypted_xlsx_and_refuses_corrupt_bytes() -> Result<(), Failure
 #[case::ods(include_bytes!("fixtures/date.ods"), Data::DateTimeIso("2021-01-01".to_owned()), 36_610.0)]
 fn open_reads_real_binary_and_open_document_spreadsheets(#[case] bytes: &[u8], #[case] date: Data, #[case] seconds: f64) -> Result<(), Failure> {
     let mut workbook = open(bytes.to_vec(), None)?;
-    let sheet_name = workbook.sheet_names().first().cloned().ok_or(Failure::Missing("sheet"))?;
+    let sheet_name = workbook.sheet_names().first().cloned().ok_or(Failure::Missing(Missing::Sheet))?;
     let range = workbook.worksheet_range(&sheet_name)?;
     assert_eq!(range.get_value((0, 0)), Some(&date));
-    let duration = range.get_value((2, 0)).ok_or(Failure::Missing("A3"))?;
+    let duration = range.get_value((2, 0)).ok_or(Failure::Missing(Missing::A3Cell))?;
     assert_matches!(value((2, 0), duration)?, Value::Duration(observed) if (observed.as_secs_f64() - seconds).abs() < 0.000_001);
     Ok(())
 }
@@ -79,7 +79,7 @@ fn open_reads_real_binary_and_open_document_spreadsheets(#[case] bytes: &[u8], #
 #[case::xor(include_bytes!("fixtures/excel97_xor.xls"), "msoffice-crypto unencrypted fixture")]
 fn open_decrypts_legacy_excel_to_independently_known_text(#[case] bytes: &[u8], #[case] expected: &str) -> Result<(), Failure> {
     let mut workbook = open(bytes.to_vec(), Some(&SecretString::from("testpass")))?;
-    let range = workbook.worksheet_range_at(0).ok_or(Failure::Missing("sheet"))??;
+    let range = workbook.worksheet_range_at(0).ok_or(Failure::Missing(Missing::Sheet))??;
     let text: Vec<_> = range
         .used_cells()
         .filter_map(|(_, _, data)| match data {

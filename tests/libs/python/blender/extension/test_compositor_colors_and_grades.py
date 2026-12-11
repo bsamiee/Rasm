@@ -106,7 +106,7 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
     np.testing.assert_allclose(out_nn[1], neg_rgb[1], atol=1e-5)
     np.testing.assert_allclose(out_nn[2], np.zeros(3), atol=1e-5)
 
-    def hue_share(values: np.ndarray) -> np.ndarray:
+    def hue_share(values: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
         ordered = np.sort(values, axis=-1)
         span = ordered[..., 2] - ordered[..., 0]
         return np.where(span > 1e-6, (ordered[..., 1] - ordered[..., 0]) / np.where(span > 1e-6, span, 1.0), 0.0)

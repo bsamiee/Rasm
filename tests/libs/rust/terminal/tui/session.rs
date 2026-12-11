@@ -15,7 +15,6 @@ use vt100::{Parser, Screen};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROWS: u16 = 48;
 const LIMIT: Duration = Duration::from_secs(8);
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -31,12 +30,12 @@ struct Pty {
 
 impl Pty {
     fn started(columns: u16, args: &[&str]) -> io::Result<Self> {
-        let terminal = openpty(&Winsize { ws_row: ROWS, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 }, None)?;
+        let terminal = openpty(&Winsize { ws_row: 48, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0 }, None)?;
         let mut cooked = tcgetattr(&terminal.slave)?;
         cooked.local_flags.insert(LocalFlags::ECHO | LocalFlags::ICANON);
         tcsetattr(&terminal.slave, SetArg::TCSANOW, &cooked)?;
         let child = fixture().args(args).stdin(Stdio::from(terminal.slave.try_clone()?)).stdout(Stdio::from(terminal.slave.try_clone()?)).stderr(Stdio::piped()).spawn()?;
-        Ok(Self { child, master: File::from(terminal.master), slave: terminal.slave, cooked, parser: Parser::new(ROWS, columns, 0), transcript: Vec::new() })
+        Ok(Self { child, master: File::from(terminal.master), slave: terminal.slave, cooked, parser: Parser::new(48, columns, 0), transcript: Vec::new() })
     }
 
     fn screen(&self) -> String { self.parser.screen().contents() }
@@ -99,19 +98,17 @@ fn fixture() -> Command {
     command
 }
 
-fn history_bounds(screen: &Screen) -> Option<(u16, u16)> {
-    let records = screen.contents();
-    let indices = records.split_whitespace().filter_map(|word| word.strip_prefix("history-")?.parse::<u16>().ok());
-    Some((indices.clone().min()?, indices.max()?))
-}
-
 fn bodies(output: &Output) -> io::Result<Vec<String>> {
     String::from_utf8_lossy(&output.stderr)
         .lines()
         .filter(|line| line.starts_with('{'))
         .map(|line| {
             let value: Value = serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(line)).map_err(io::Error::other)?;
-            Ok(value["body"].as_str().unwrap_or_default().to_owned())
+            let body = value["body"].as_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing log body"))?;
+            Ok(match value["attributes"]["history"].as_u64() {
+                Some(index) => format!("{body}-{index:03}"),
+                None => body.to_owned(),
+            })
         })
         .collect()
 }
@@ -226,12 +223,21 @@ async fn update_panic_restores_terminal_and_flushes_held_telemetry_once() -> io:
 
 #[tokio::test]
 async fn log_paging_moves_into_history_then_returns_to_newest() -> io::Result<()> {
+    let history_bounds = |screen: &Screen| -> Option<(u16, u16)> {
+        let records = screen.contents();
+        let words = records.split_whitespace().collect::<Vec<_>>();
+        let indices = words.array_windows::<2>().filter_map(|&[label, digits]| {
+            (label == "history:" && !digits.is_empty())
+                .then(|| digits.bytes().try_fold(0_u16, |acc, byte| byte.is_ascii_digit().then(|| acc.checked_mul(10)?.checked_add(u16::from(byte - b'0')))?))?
+        });
+        Some((indices.clone().min()?, indices.max()?))
+    };
     let mut pty = Pty::started(160, &["--history-count", "40"])?;
     pty.ready()?;
     pty.send(b"\x1bOQ")?;
     pty.awaited("latest records initially visible", |screen| {
         let contents = screen.contents();
-        contents.contains("history-039") && contents.contains("held-session-record")
+        contents.contains("history: 39") && contents.contains("held-session-record")
     })?;
     let newest = history_bounds(pty.parser.screen()).ok_or_else(|| io::Error::other("expected seeded history on screen"))?;
     let is_older = |screen: &Screen| history_bounds(screen).is_some_and(|(first, last)| first < newest.0 && last < newest.1) && !screen.contents().contains("held-session-record");

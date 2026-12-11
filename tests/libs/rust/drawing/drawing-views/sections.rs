@@ -5,7 +5,7 @@ use rasm_drawing::{Class, Deflection, EdgeKind, Visibility};
 use rasm_drawing_views::{Body, Projection, View, edges, sections};
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::{Failure, box_solid, quad_surface};
+use crate::{Failure, Missing, box_solid, quad_surface};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,8 +54,8 @@ fn section_cap_is_intersected_by_the_view_window() -> Result<(), Failure> {
     let proj = Projection::Parallel { volume: Orthographic3::new(-0.5, 0.5, -0.25, 0.25, 1.5, 10.0), .. };
     let view = View::new(eye, proj, vec![Body::Solid(cube)], Deflection::try_new(0.35)?, StrictlyPositiveFinite::new(1.0e-3)?, None)?;
     let caps = sections(&view)?;
-    let [(body, cap)] = caps.as_slice() else {
-        return Err(Failure::Missing("one clipped cap"));
+    let [(body, cap)] = &caps else {
+        return Err(Failure::Missing(Missing::ClippedCap));
     };
     assert_eq!(*body, 0);
     assert_abs_diff_eq!(cap.area().abs(), 0.5, epsilon = 1.0e-3);
@@ -72,7 +72,7 @@ fn section_area_is_invariant_under_joint_rigid_scene_and_camera_motion(
     let eye = Isometry3::look_at_rh(&Point3::new(0.5, 0.5, 2.0), &Point3::new(0.5, 0.5, 0.0), &Vector3::y());
     let projection = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 1.5, 10.0), .. };
     let movement = Isometry3::from_parts(nalgebra::Translation3::from(shift), nalgebra::UnitQuaternion::from_scaled_axis(Vector3::from(axis)));
-    let moved = rasm_mesh::transform(&cube, &nalgebra::Affine3::from_matrix_unchecked(movement.to_homogeneous()), None)?.ok_or(Failure::Missing("transformed section cube"))?;
+    let moved = rasm_mesh::transform(&cube, &nalgebra::Affine3::from_matrix_unchecked(movement.to_homogeneous()), None)?.ok_or(Failure::Missing(Missing::TransformedSolid))?;
     let view = View::new(eye * movement.inverse(), projection, vec![Body::Solid(moved)], Deflection::try_new(0.35)?, StrictlyPositiveFinite::new(1.0e-3)?, None).map_err(Failure::from)?;
     let caps = sections(&view).map_err(Failure::from)?;
     let area: f64 = caps.iter().map(|(_, cap)| cap.area().abs()).sum();

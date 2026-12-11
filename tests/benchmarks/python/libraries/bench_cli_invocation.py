@@ -33,11 +33,12 @@ class Payload(msgspec.Struct, frozen=True, kw_only=True):
     folder: str
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def _app_built() -> App:
-    """Returns a fresh CLI with result and refusal commands and injected cache folders."""
+@pytest.mark.parametrize("batch_size", [pytest.param(16, id="easy-16"), pytest.param(400, id="hard-400")])
+def test_bench_cli_parse_dispatch_and_exited(benchmark: BenchmarkFixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, batch_size: int) -> None:
+    """Measures Invocation.run, including Cyclopts binding, folder injection, and exited."""
     app = App(name="bench-tool")
 
     @app.command
@@ -48,56 +49,12 @@ def _app_built() -> App:
     def refuse(label: str) -> Outcome[object]:
         return Error(Fault.of(Reason.INVALID, label, "bad"))
 
-    return app
+    async def dispatch(invocation: Invocation, /) -> object:
+        try:
+            await invocation.run()
+        except SystemExit as exited:
+            return exited.code
 
-
-async def _dispatch(invocation: Invocation, /) -> object:
-    try:
-        await invocation.run()
-    except SystemExit as exited:
-        return exited.code
-
-
-_COLD_SCRIPT = """from pathlib import Path
-import sys
-from typing import Annotated
-
-import anyio
-from cyclopts import App, Parameter
-from expression import Ok
-import msgspec
-
-from rasm_cli import invoked, Settings
-from rasm_records import Outcome
-
-
-class Payload(msgspec.Struct, frozen=True, kw_only=True):
-    label: str
-    count: int
-    folder: str
-
-
-app = App(name="bench-tool")
-
-
-@app.command
-def emit(label: str, count: int = 1, *, cache: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[Payload, ...]]:
-    return Ok(tuple(Payload(label=label, count=idx, folder=str(cache)) for idx in range(count)))
-
-
-cache = Path(sys.argv[1])
-with invoked(app, tuple(sys.argv[2:]), Settings(cache_dir=cache, output_dir=cache)) as invocation:
-    anyio.run(invocation.run)
-"""
-
-
-# --- [BENCHMARKS] -----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("batch_size", [pytest.param(16, id="easy-16"), pytest.param(400, id="hard-400")])
-def test_bench_cli_parse_dispatch_and_exited(benchmark: BenchmarkFixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, batch_size: int) -> None:
-    """Measures Invocation.run, including Cyclopts binding, folder injection, and exited."""
-    app = _app_built()
     raw_out = io.BytesIO()
     stdout = io.TextIOWrapper(raw_out, encoding="utf-8")
     stderr = io.StringIO()
@@ -128,7 +85,7 @@ def test_bench_cli_parse_dispatch_and_exited(benchmark: BenchmarkFixture, tmp_pa
         stderr.truncate()
 
     async def run() -> tuple[object, ...]:
-        return tuple([await _dispatch(invocation) for invocation in invocations])
+        return tuple([await dispatch(invocation) for invocation in invocations])
 
     try:
         statuses = benchmark.pedantic(lambda: anyio.run(run), setup=setup, rounds=5, warmup_rounds=1)
@@ -144,8 +101,39 @@ def test_bench_cli_parse_dispatch_and_exited(benchmark: BenchmarkFixture, tmp_pa
 
 def test_bench_cli_cold_startup(benchmark: BenchmarkFixture, tmp_path: Path, pytestconfig: pytest.Config) -> None:
     """Measures independent processes executing the real invocation scope, supplementing latency with Hyperfine counters."""
+    cold_script = """from pathlib import Path
+import sys
+from typing import Annotated
+
+import anyio
+from cyclopts import App, Parameter
+from expression import Ok
+import msgspec
+
+from rasm_cli import invoked, Settings
+from rasm_records import Outcome
+
+
+class Payload(msgspec.Struct, frozen=True, kw_only=True):
+    label: str
+    count: int
+    folder: str
+
+
+app = App(name="bench-tool")
+
+
+@app.command
+def emit(label: str, count: int = 1, *, cache: Annotated[Path, Parameter(parse=False)]) -> Outcome[tuple[Payload, ...]]:
+    return Ok(tuple(Payload(label=label, count=idx, folder=str(cache)) for idx in range(count)))
+
+
+cache = Path(sys.argv[1])
+with invoked(app, tuple(sys.argv[2:]), Settings(cache_dir=cache, output_dir=cache)) as invocation:
+    anyio.run(invocation.run)
+"""
     entry = tmp_path / "entry.py"
-    entry.write_text(_COLD_SCRIPT, encoding="utf-8")
+    entry.write_text(cold_script, encoding="utf-8")
     command = (sys.executable, str(entry), str(tmp_path), "emit", "cold", "--count", "4")
     cwd = tmp_path
     environment = {**os.environ, **QUIET_OTEL_ENV, "OTEL_SDK_DISABLED": "true"}

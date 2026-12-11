@@ -102,7 +102,10 @@ where
                 let width = *width.get_or_insert(columns.names.len());
                 let stray = columns.names.values().zip(&fields).skip(width).find_map(|(name, field)| field.as_ref().map(|_| name.to_string()));
                 stray.map_or(Ok(()), |name| Err(OutputError::Column { row, name })).inspect_err(|_| columns.names.truncate(width))?;
-                let record = (0..width).map(|index| fields.get(index).and_then(Option::as_ref).map_or_default(|field| field.text.as_str()));
+                let record = (0..width).map(|index| match fields.get(index) {
+                    Some(Some(field)) => field.text.as_str(),
+                    Some(None) | None => "",
+                });
                 Ok(labels.and_then(|()| writer.write_record(record)).map_err(io::Error::from))
             }
             Sink::Grid { table, named, columns } => {

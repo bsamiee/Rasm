@@ -1,10 +1,9 @@
 public import AppKit
 internal import Desktop
+internal import Errors
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public typealias MenuBarClearanceProvider = @MainActor @Sendable (NSScreen) -> MenuBarClearance?
 
 public enum NotchCompanionSlot: Hashable, Sendable {
     case leading
@@ -218,7 +217,7 @@ public final class NotchBehavior {
     public var onGeometryChanged: (@MainActor (NotchGeometry) -> Void)?
     public var onExpansionChanged: (@MainActor (Bool, UInt64) -> Void)?
 
-    private let clearanceProvider: MenuBarClearanceProvider
+    private let clearanceProvider: @MainActor @Sendable (NSScreen) -> MenuBarClearance?
     private var expandedSize: CGSize
     private var displayTask: Task<Void, Never>?
     private var screenParamToken: NotificationCenter.ObservationToken?
@@ -227,7 +226,7 @@ public final class NotchBehavior {
 
     public init(
         expandedSize: CGSize = NotchGeometry.defaultExpandedSize,
-        clearanceProvider: @escaping MenuBarClearanceProvider = NotchBehavior.defaultMenuBarClearance,
+        clearanceProvider: @escaping @MainActor @Sendable (NSScreen) -> MenuBarClearance? = NotchBehavior.defaultMenuBarClearance,
     ) {
         self.expandedSize = expandedSize
         self.clearanceProvider = clearanceProvider
@@ -283,7 +282,7 @@ public final class NotchBehavior {
             }
         }
         if displayTask == nil {
-            do throws(DesktopError) {
+            do throws(DomainError<DesktopReason>) {
                 let stream = try Desktop.Display.changes()
                 lastDisplayMonitorDiagnostic = nil
                 displayTask = Task { @MainActor [weak self] in

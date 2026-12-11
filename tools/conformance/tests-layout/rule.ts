@@ -18,6 +18,7 @@ const CMAKE_NON_COMMAND = /#?\[(?<equals>=*)\[[\s\S]*?\]\k<equals>\]|"(?:\\[\s\S
 const CMAKE_LIBRARY = /^\s*add_library\s*\(/imu;
 const BENCHMARK_FILE = /(?:\.bench\..+$|^bench_.*\.py$)/u;
 const BENCHMARK_PACKAGE = /(?:^|;)\s*BenchmarkDotNet(?:\.[^;\s]+)?\s*(?:;|$)/iu;
+const TRIVIAL_CONDITIONS = new Set(['', 'true']);
 const NAMESPACE_INIT = /^tests\/support\/python\/[^/]+\/rasm\/__init__\.py$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -27,7 +28,8 @@ const hasModuleRoot = Schema.is(Schema.Struct({ tool: Schema.Struct({ uv: Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const containsElement = (element: Xml.Element, matches: Predicate.Predicate<Xml.Element>): boolean => matches(element) || element.children.some((child) => !Predicate.isString(child) && containsElement(child, matches));
+const containsElement = (element: Xml.Element, matches: (element: Xml.Element, ancestors: readonly Xml.Element[]) => boolean, ancestors: readonly Xml.Element[] = []): boolean =>
+    matches(element, ancestors) || element.children.some((child) => !Predicate.isString(child) && containsElement(child, matches, [...ancestors, element]));
 
 const tomlViolations = (file: string, text: string, checks: readonly { readonly valid: Predicate.Predicate<Record<string, unknown>>; readonly message: string }[]): ConformanceViolation[] =>
     Toml.parse(text).pipe(
@@ -62,7 +64,12 @@ const rule = createConformanceRule<{ readonly supportLanguages: readonly string[
             const [pythonDirectories, pythonFiles] = Array.partition(walk('tests/support/python'), Filter.fromPredicate(Struct.get('directory')));
             const xml = yield* Effect.forEach(
                 [
-                    { entries: benchmarkFiles, matches: (element: Xml.Element) => element.localName === 'OutputType' && element.children.filter(Predicate.isString).join('').trim().toLowerCase() === 'library', message: 'benchmark manifests must not declare OutputType Library' },
+                    {
+                        entries: benchmarkFiles,
+                        matches: (element: Xml.Element, ancestors: readonly Xml.Element[]) =>
+                            element.localName === 'OutputType' && element.children.filter(Predicate.isString).join('').trim().toLowerCase() === 'library' && [...ancestors, element].every((node) => TRIVIAL_CONDITIONS.has((node.attributes['Condition'] ?? '').trim().toLowerCase())),
+                        message: 'benchmark manifests must not declare OutputType Library',
+                    },
                     {
                         entries: tests,
                         matches: (element: Xml.Element) => element.localName === 'PackageReference' && [element.attributes['Include'], element.attributes['Update']].some((name) => name !== undefined && BENCHMARK_PACKAGE.test(name)),

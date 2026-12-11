@@ -1,13 +1,14 @@
+package import Errors
 package import AppKit
-@unsafe @preconcurrency import ApplicationServices.HIServices
-import CasePathsCore
-import Encoding
-import Foundation
-import Processes
-import Synchronization
-import System
-import UniformTypeIdentifiers
-import WindowServer
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import CasePathsCore
+internal import Encoding
+internal import Foundation
+internal import Processes
+internal import Synchronization
+internal import System
+internal import UniformTypeIdentifiers
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -105,14 +106,14 @@ package struct Pasteboard: Encodable, Sendable {
 extension Pasteboard {
     // --- [INITIALIZATION]
 
-    init?(_ name: NSPasteboard.Name, since changeCount: Int, writer process: pid_t, selectionBefore: String? = nil) async throws(AutomationError) {
+    init?(_ name: NSPasteboard.Name, since changeCount: Int, writer process: pid_t, selectionBefore: String? = nil) async throws(DomainError<AutomationReason>) {
         let board = NSPasteboard(name: name)
         guard board.changeCount != changeCount else { return nil }
         let read = try await Self(name, reading: true)
         let written: (server: ProcessInstance, changeCount: Int)? = Self.writes.withLock { writes in writes[name] }
         let own: Bool = written.map { write in !write.server.hasExited && write.changeCount == read.changeCount } ?? false
         guard !own else { return nil }
-        let selected: () throws(AutomationError) -> String? = { () throws(AutomationError) in
+        let selected: () throws(DomainError<AutomationReason>) -> String? = { () throws(DomainError<AutomationReason>) in
             let current = AXUIElement.application(for: process)
             guard let focused: AXUIElement = try current.elements(.focusedUIElement).first else { return nil }
             return try focused.value(.selectedText)?.text
@@ -130,7 +131,7 @@ extension Pasteboard {
         self = read
     }
 
-    package init(_ name: NSPasteboard.Name, reading: Bool) async throws(AutomationError) {
+    package init(_ name: NSPasteboard.Name, reading: Bool) async throws(DomainError<AutomationReason>) {
         let board = NSPasteboard(name: name)
         if let hit = Self.cached(name: name, reading: reading, changeCount: board.changeCount, behavior: board.accessBehavior) {
             self = hit
@@ -146,28 +147,31 @@ extension Pasteboard {
         )
         self = resolved
     }
+
+    // --- [LOCATION]
+
     static func locator(of name: NSPasteboard.Name) -> Locator {
         Locator(steps: [Locator.Step(role: .pasteboard, key: .identifier(value: name.rawValue))])
     }
 
-    static func write(_ text: String, to name: NSPasteboard.Name) throws(AutomationError) {
+    static func write(_ text: String, to name: NSPasteboard.Name) throws(DomainError<AutomationReason>) {
         let server: ProcessInstance? = try Self.server(of: name)
         let board = NSPasteboard(name: name)
         let changeCount: Int = board.prepareForNewContents(with: .currentHostOnly)
         guard board.setString(text, forType: .string) else {
-            throw AutomationError(subject: name.rawValue, reason: .refused)
+            throw DomainError<AutomationReason>(subject: name.rawValue, reason: .refused)
         }
         Self.writes.withLock { writes in writes[name] = server.map { server in (server, changeCount) } }
     }
 
-    private static func server(of name: NSPasteboard.Name) throws(AutomationError) -> ProcessInstance? {
+    private static func server(of name: NSPasteboard.Name) throws(DomainError<AutomationReason>) -> ProcessInstance? {
         if let held = cachedServer.withLock({ server in server }), !held.hasExited { return held }
         let resolved: ProcessInstance? =
             switch Result(catching: { () throws(Errno) -> ProcessInstance? in
                 try ProcessInstance.all { executable in executable == FilePath("/usr/libexec/pboard") }.first
             }) {
                 case .success(let instance): instance
-                case .failure(let error): throw AutomationError(subject: "pasteboard \(name.rawValue)", reason: .system(error))
+                case .failure(let error): throw DomainError<AutomationReason>(subject: "pasteboard \(name.rawValue)", reason: .system(error))
             }
         cachedServer.withLock { server in server = resolved }
         return resolved
@@ -194,7 +198,7 @@ extension Pasteboard {
         board: NSPasteboard,
         reading: Bool,
         server: ProcessInstance?,
-    ) async throws(AutomationError) -> Self {
+    ) async throws(DomainError<AutomationReason>) -> Self {
         let changeCount = board.changeCount
         let accessBehavior = board.accessBehavior
         let types: [NSPasteboard.PasteboardType] = board.types ?? []
@@ -225,7 +229,7 @@ extension Pasteboard {
         name: NSPasteboard.Name,
         types: [NSPasteboard.PasteboardType],
         concealed: Bool,
-    ) async throws(AutomationError) -> (patterns: [String], contentType: UTType?) {
+    ) async throws(DomainError<AutomationReason>) -> (patterns: [String], contentType: UTType?) {
         guard !concealed else { return ([], nil) }
         do {
             let byKeyPath = Dictionary(uniqueKeysWithValues: DetectedPattern.allCases.map { pattern in (pattern.keyPath, pattern.rawValue) })
@@ -234,9 +238,9 @@ extension Pasteboard {
             let file: UTType? = try await types.contains(.fileURL) ? NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType : nil
             return (patterns, file)
         } catch is CancellationError {
-            throw AutomationError(subject: name.rawValue, reason: .cancelled)
+            throw DomainError<AutomationReason>(subject: name.rawValue, reason: .cancelled)
         } catch {
-            throw AutomationError(subject: name.rawValue, cause: error)
+            throw DomainError<AutomationReason>(subject: name.rawValue, cause: error)
         }
     }
 

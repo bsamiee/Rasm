@@ -31,6 +31,4 @@ public struct GraphicsStatus: Error, Equatable, Hashable, Sendable, StatusCode, 
             @unknown default: String(code.rawValue)
         }
     }
-
-    public var errorDescription: String? { name }
 }

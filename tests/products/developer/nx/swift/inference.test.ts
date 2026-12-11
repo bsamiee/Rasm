@@ -9,6 +9,7 @@ import { upgrade } from '@rasm/nx-swift/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Array, Effect, Formatter, Option, Predicate, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
+import { filterUsingGlobPatterns } from 'nx/src/hasher/task-hasher';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
@@ -374,19 +375,24 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
     it('gates shaderAnalyses on workspace containers owning plugins or metal resources and propagates metal inputs to plugin-using targets', async ({ workspace }) => {
         workspace.install(...Fixture.INSTALLED).write({
             '.config/xcode/metal.cfg': '-std=metal4.1\n',
-            'libs/cpp/metal/shaders/demo.metal': '#include <metal_stdlib>\n',
-            'libs/swift/ShaderABI/include/abi.h': 'struct abi_t { int x; };\n',
-            'libs/swift/ShaderABI/src/anchor.c': 'typedef int abi_anchor;\n',
-            'libs/swift/MetalPlugin/plugin.swift': 'import PackagePlugin\n@main struct MetalPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
-            'libs/swift/Effects/Effects.swift': 'public let effects = 1\n',
+            'libs/cpp/graphics/shading/primitives.h': 'struct primitive { int x; };\n',
+            'libs/cpp/graphics/vector/winding.metal': '#include <metal_stdlib>\n',
+            'libs/cpp/rhino/interactive/ignored.metal': '#include <metal_stdlib>\n',
+            'libs/swift/graphics/ShaderLayout/include/layout.h': 'struct layout { int x; };\n',
+            'libs/swift/graphics/ShaderLayout/layout.c': '#include "layout.h"\n',
+            'libs/swift/developer/MetalShaderPlugin/plugin.swift': 'import PackagePlugin\n@main struct MetalShaderPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
+            'libs/swift/ui/Effects/Effects.swift': 'public let effects = 1\n',
+            'libs/swift/ui/Effects/Metal/demo.metal': '#include <metal_stdlib>\n',
+            'libs/swift/ui/Effects/Metal/surface.h': 'struct surface { int x; };\n',
+            'libs/swift/ui/Effects/shaders.json': '{}\n',
             'Package.swift': `${Fixture.TOOLS}let package = Package(
     name: "MetalSuite",
     platforms: [.macOS(.v27)],
     products: [.library(name: "Effects", targets: ["Effects"])],
     targets: [
-        .target(name: "ShaderABI", path: "libs/swift/ShaderABI"),
-        .plugin(name: "MetalPlugin", capability: .buildTool(), path: "libs/swift/MetalPlugin"),
-        .target(name: "Effects", path: "libs/swift/Effects", plugins: [.plugin(name: "MetalPlugin")]),
+        .target(name: "ShaderLayout", path: "libs/swift/graphics/ShaderLayout"),
+        .plugin(name: "MetalShaderPlugin", capability: .buildTool(), path: "libs/swift/developer/MetalShaderPlugin"),
+        .target(name: "Effects", dependencies: ["ShaderLayout"], path: "libs/swift/ui/Effects", exclude: ["shaders.json", "Metal"], plugins: [.plugin(name: "MetalShaderPlugin")]),
     ]
 )\n`,
             'apps/Viewer/Viewer.xcodeproj/project.xcproj': `{ "default-configuration": "Release", "configurations": [ "Debug", "Release" ], "localizations": { "development": "en", "supported": [ "Base" ] }, "files": [ { "kind": "group", "name": "Products", "children": [ { "path": "<PRODUCTS>/Viewer.app", "id": "A10000000000000000000001", "type": "wrapper.application", "index": false } ] } ], "targets": [ { "name": "Viewer", "id": "A10000000000000000000002", "product": "Products/Viewer.app", "product-type": "application", "build-phases": [ "compile-sources" ] } ], "build-settings": { "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "macosx" } }\n`,
@@ -397,26 +403,57 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
 
         const graph = await workspace.graph(swiftPlugin, {
             metalConfig: '.config/xcode/metal.cfg',
-            metalIncludes: ['libs/cpp', 'libs/swift/ShaderABI/include'],
-            metalHeaders: ['libs/swift/ShaderABI/include/**/*.h'],
-            metalSources: ['libs/cpp/metal/shaders/**/*.metal'],
+            metalIncludes: ['libs/cpp', 'libs/swift/graphics/ShaderLayout/include', 'libs/swift/ui/Effects/Metal'],
+            metalHeaders: ['libs/cpp/graphics/shading/**/*.h', 'libs/swift/graphics/ShaderLayout/include/**/*.h', 'libs/swift/ui/Effects/Metal/**/*.h'],
+            metalSources: ['libs/cpp/graphics/vector/**/*.metal', 'libs/swift/ui/Effects/Metal/**/*.metal'],
         });
         const [suiteCheck, viewerCheck] = await Promise.all([Workspace.targetOptions(run.options, { graph, project: 'MetalSuite-Package', target: 'check' }), Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' })]);
         const suiteCheckInputs = graph.nodes['MetalSuite-Package']?.data.targets?.['check']?.inputs ?? [];
         const suiteBuildInputs = graph.nodes['MetalSuite-Package']?.data.targets?.['build']?.inputs ?? [];
+        const shaderFiles = [
+            'libs/cpp/graphics/shading/primitives.h',
+            'libs/cpp/graphics/vector/winding.metal',
+            'libs/cpp/rhino/interactive/ignored.metal',
+            'libs/swift/graphics/ShaderLayout/include/layout.h',
+            'libs/swift/ui/Effects/Metal/demo.metal',
+            'libs/swift/ui/Effects/Metal/surface.h',
+            'libs/swift/ui/Effects/shaders.json',
+        ].map((file) => ({ file, hash: file }));
+        const hashed = (inputs: readonly unknown[]) =>
+            filterUsingGlobPatterns(
+                'Suite.xcworkspace',
+                shaderFiles,
+                inputs.filter(Predicate.isString).map((input) => input.replace(/^(?<negation>!?)\{workspaceRoot\}\//u, '$<negation>')),
+            ).map(({ file }) => file);
 
         expect({
             suiteRuns: suiteCheck.runs.filter(([cmd]) => cmd === 'xcrun'),
             viewerHasXcrunMetal: viewerCheck.runs.some(([cmd]) => cmd === 'xcrun'),
-            hasMetalSourceInSuiteCheck: suiteCheckInputs.includes('{workspaceRoot}/libs/cpp/metal/shaders/**/*.metal'),
-            hasMetalHeaderInSuiteCheck: suiteCheckInputs.includes('{workspaceRoot}/libs/swift/ShaderABI/include/**/*.h'),
-            hasMetalSourceInSuiteBuild: suiteBuildInputs.includes('{workspaceRoot}/libs/cpp/metal/shaders/**/*.metal'),
+            suiteCheckFiles: hashed(suiteCheckInputs),
+            suiteBuildFiles: hashed(suiteBuildInputs),
         }).toStrictEqual({
-            suiteRuns: [['xcrun', '-sdk', 'macosx', 'metal', '--config', '.config/xcode/metal.cfg', '-mmacosx-version-min=27.0', '-Ilibs/cpp', '-Ilibs/swift/ShaderABI/include', '-x', 'metal', '--analyze', 'libs/cpp/metal/shaders/demo.metal']],
+            suiteRuns: [
+                [
+                    'xcrun',
+                    '-sdk',
+                    'macosx',
+                    'metal',
+                    '--config',
+                    '.config/xcode/metal.cfg',
+                    '-mmacosx-version-min=27.0',
+                    '-Ilibs/cpp',
+                    '-Ilibs/swift/graphics/ShaderLayout/include',
+                    '-Ilibs/swift/ui/Effects/Metal',
+                    '-x',
+                    'metal',
+                    '--analyze',
+                    'libs/cpp/graphics/vector/winding.metal',
+                    'libs/swift/ui/Effects/Metal/demo.metal',
+                ],
+            ],
             viewerHasXcrunMetal: false,
-            hasMetalSourceInSuiteCheck: true,
-            hasMetalHeaderInSuiteCheck: true,
-            hasMetalSourceInSuiteBuild: true,
+            suiteCheckFiles: shaderFiles.map(({ file }) => file).filter((file) => file !== 'libs/cpp/rhino/interactive/ignored.metal'),
+            suiteBuildFiles: shaderFiles.map(({ file }) => file).filter((file) => file !== 'libs/cpp/rhino/interactive/ignored.metal'),
         });
     });
 });

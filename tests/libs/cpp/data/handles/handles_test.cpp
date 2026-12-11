@@ -1,6 +1,8 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <magic_enum/magic_enum.hpp>
 
@@ -8,10 +10,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -20,6 +22,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -31,7 +34,8 @@ namespace {
 
 using Catch::Matchers::UnorderedRangeEquals;
 using rasm::data::Handle;
-using rasm::test::ExpectedRefusal;
+using rasm::test::expected_refusal;
+using rasm::test::expected_value;
 using rasm::test::Test_error;
 using rasm::test::Test_pool;
 
@@ -39,6 +43,16 @@ using rasm::test::Test_pool;
 
 using Found = std::expected<std::string, Test_error>;
 using Ended = std::optional<std::expected<void, Test_error>>;
+using Unique_file = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Entry_snapshot {
+    Handle handle{};
+    std::string value{};
+
+    auto operator==(const Entry_snapshot&) const -> bool = default;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -48,8 +62,17 @@ auto issued(Test_pool<std::string>& pool, std::string value) -> Handle {
     return *added;
 }
 
-auto listed(const Test_pool<std::string>& pool) {
-    return pool.entries() | std::views::transform([](const auto& entry) { return std::pair{entry.handle, entry.value.get()}; }) | std::ranges::to<std::vector>();
+auto issue_nested(Test_pool<std::string>& pool, int count) -> std::vector<Entry_snapshot> {
+    return std::views::iota(0, count)
+           | std::views::transform([&pool](int index) {
+                 auto value = std::format("nested {}", index);
+                 return Entry_snapshot{.handle = issued(pool, value), .value = std::move(value)};
+             })
+           | std::ranges::to<std::vector>();
+}
+
+auto listed(const Test_pool<std::string>& pool) -> std::vector<Entry_snapshot> {
+    return pool.entries() | std::views::transform([](const auto& entry) static { return Entry_snapshot{.handle = entry.handle, .value = entry.value.get()}; }) | std::ranges::to<std::vector>();
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -62,10 +85,10 @@ TEST_CASE("the default pool issues a generational handle and reports typed looku
     const auto found = pool.find(*added);
     REQUIRE(found.has_value());
     CHECK(found->get() == 17);
-    CHECK_THAT(pool.find(Handle{.index = added->index, .generation = added->generation, .pool = 8U}), ExpectedRefusal(Lookup_error::mismatched));
-    CHECK_THAT(pool.take(*added), rasm::test::ExpectedValue(17));
-    CHECK_THAT(pool.find(*added), ExpectedRefusal(Lookup_error::missing));
-    CHECK_THAT(pool.add([](Handle) { return std::expected<int, Lookup_error>{std::unexpect, Lookup_error::out_of_range}; }), ExpectedRefusal(Lookup_error::out_of_range));
+    CHECK_THAT(pool.find(Handle{.index = added->index, .generation = added->generation, .pool = 8U}), expected_refusal(Lookup_error::mismatched));
+    CHECK_THAT(pool.take(*added), expected_value(17));
+    CHECK_THAT(pool.find(*added), expected_refusal(Lookup_error::missing));
+    CHECK_THAT(pool.add([](Handle) { return std::expected<int, Lookup_error>{std::unexpect, Lookup_error::out_of_range}; }), expected_refusal(Lookup_error::out_of_range));
 }
 
 TEST_CASE("a foreign pool handle is mismatched before its other fields are considered") {
@@ -78,10 +101,10 @@ TEST_CASE("a foreign pool handle is mismatched before its other fields are consi
                                       Handle{.index = std::numeric_limits<std::uint32_t>::max(), .generation = live.generation, .pool = other.pool},
                                       Handle{});
     CAPTURE(handle);
-    CHECK_THAT(pool.find(handle), ExpectedRefusal(Test_error::mismatched));
-    CHECK_THAT(pool.take(handle), ExpectedRefusal(Test_error::mismatched));
-    CHECK_THAT(pool.remove(handle), ExpectedRefusal(Test_error::mismatched));
-    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{std::pair{live, std::string{"live"}}}));
+    CHECK_THAT(pool.find(handle), expected_refusal(Test_error::mismatched));
+    CHECK_THAT(pool.take(handle), expected_refusal(Test_error::mismatched));
+    CHECK_THAT(pool.remove(handle), expected_refusal(Test_error::mismatched));
+    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{Entry_snapshot{.handle = live, .value = "live"}}));
     CHECK("other" == Found{foreign.find(other)}.value_or(""));
 }
 
@@ -96,19 +119,19 @@ TEST_CASE("a same-pool handle outside live index or generation bounds is missing
                                       Handle{.index = live.index, .generation = maximum - 1U, .pool = live.pool},
                                       Handle{.index = live.index, .generation = maximum, .pool = live.pool});
     CAPTURE(handle);
-    CHECK_THAT(pool.find(handle), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(pool.take(handle), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(pool.remove(handle), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{std::pair{live, std::string{"live"}}}));
+    CHECK_THAT(pool.find(handle), expected_refusal(Test_error::missing));
+    CHECK_THAT(pool.take(handle), expected_refusal(Test_error::missing));
+    CHECK_THAT(pool.remove(handle), expected_refusal(Test_error::missing));
+    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{Entry_snapshot{.handle = live, .value = "live"}}));
 }
 
 TEST_CASE("an empty pool never resolves same-pool handles") {
     Test_pool<std::string> pool{7U};
     const auto handle = GENERATE(Handle{.index = 0U, .generation = 1U, .pool = 7U}, Handle{.index = std::numeric_limits<std::uint32_t>::max(), .generation = 1U, .pool = 7U});
     CAPTURE(handle);
-    CHECK_THAT(pool.find(handle), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(pool.take(handle), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(pool.remove(handle), ExpectedRefusal(Test_error::missing));
+    CHECK_THAT(pool.find(handle), expected_refusal(Test_error::missing));
+    CHECK_THAT(pool.take(handle), expected_refusal(Test_error::missing));
+    CHECK_THAT(pool.remove(handle), expected_refusal(Test_error::missing));
     CHECK(std::ranges::empty(pool.entries()));
 }
 
@@ -127,12 +150,13 @@ TEST_CASE("a refusing factory preserves its failure and leaves no live handle") 
     REQUIRE_FALSE(refused.has_value());
     CHECK(refusal == refused.error());
     REQUIRE(given.has_value());
-    CHECK_THAT(pool.find(*given), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{std::pair{kept, std::string{"kept"}}}));
+    const Handle given_handle = given.value_or(Handle{});
+    CHECK_THAT(pool.find(given_handle), expected_refusal(Test_error::missing));
+    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{Entry_snapshot{.handle = kept, .value = "kept"}}));
 
     const auto later = issued(pool, "later");
-    CHECK_THAT(pool.find(*given), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{std::pair{kept, std::string{"kept"}}, std::pair{later, std::string{"later"}}}));
+    CHECK_THAT(pool.find(given_handle), expected_refusal(Test_error::missing));
+    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{Entry_snapshot{.handle = kept, .value = "kept"}, Entry_snapshot{.handle = later, .value = "later"}}));
 }
 
 TEST_CASE("a throwing factory propagates the exception without publishing its value") {
@@ -142,24 +166,24 @@ TEST_CASE("a throwing factory propagates the exception without publishing its va
     std::ranges::for_each(std::views::iota(0UZ, recycled), [&](std::size_t) { REQUIRE(pool.remove(issued(pool, "unused")).has_value()); });
     const auto nested = GENERATE(0, 64);
     CAPTURE(recycled, nested);
-    std::vector<std::pair<Handle, std::string>> expected{std::pair{kept, std::string{"kept"}}};
+    std::vector<Entry_snapshot> expected{Entry_snapshot{.handle = kept, .value = "kept"}};
     std::optional<Handle> given;
-    REQUIRE_THROWS_AS(pool.add([&](Handle handle) -> Found {
+    const auto throwing_factory = [&](Handle handle) -> Found {
         given = handle;
-        expected.append_range(std::views::iota(0, nested) | std::views::transform([&pool](int index) {
-                                  auto value = std::format("nested {}", index);
-                                  return std::pair{issued(pool, value), std::move(value)};
-                              }));
-        throw std::runtime_error{"factory fault"};
-    }),
-                      std::runtime_error);
+        expected.append_range(issue_nested(pool, nested));
+        return Found{std::string{std::string_view{}.substr(1UZ)}};
+    };
+    std::expected<Handle, Test_error> outcome{std::unexpect, Test_error::declined};
+    REQUIRE_THROWS_AS(outcome = pool.add(throwing_factory), std::out_of_range);
+    CHECK_THAT(outcome, expected_refusal(Test_error::declined));
     REQUIRE(given.has_value());
-    CHECK_THAT(pool.find(*given), ExpectedRefusal(Test_error::missing));
+    const Handle given_handle = given.value_or(Handle{});
+    CHECK_THAT(pool.find(given_handle), expected_refusal(Test_error::missing));
     CHECK_THAT(listed(pool), UnorderedRangeEquals(expected));
 
     const auto later = issued(pool, "later");
-    CHECK_THAT(pool.find(*given), ExpectedRefusal(Test_error::missing));
-    expected.push_back(std::pair{later, std::string{"later"}});
+    CHECK_THAT(pool.find(given_handle), expected_refusal(Test_error::missing));
+    expected.emplace_back(later, "later");
     CHECK_THAT(listed(pool), UnorderedRangeEquals(expected));
 }
 
@@ -188,9 +212,9 @@ TEST_CASE("take transfers a move-only value exactly once") {
     REQUIRE(*taken != nullptr);
     CHECK(taken->get() == address);
     CHECK(**taken == 42);
-    CHECK_THAT(pool.take(*added), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(pool.find(*added), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(pool.remove(*added), ExpectedRefusal(Test_error::missing));
+    CHECK_THAT(pool.take(*added), expected_refusal(Test_error::missing));
+    CHECK_THAT(pool.find(*added), expected_refusal(Test_error::missing));
+    CHECK_THAT(pool.remove(*added), expected_refusal(Test_error::missing));
     CHECK(std::ranges::empty(pool.entries()));
 }
 
@@ -198,21 +222,19 @@ TEST_CASE("an outer factory can commit after nested additions grow the pool") {
     Test_pool<std::string> pool{7U};
     const auto count = GENERATE(1, 64);
     CAPTURE(count);
-    std::vector<std::pair<Handle, std::string>> expected;
+    std::vector<Entry_snapshot> expected;
     std::optional<Handle> given;
     const auto outer = pool.add([&](Handle handle) {
         given = handle;
-        CHECK_THAT(pool.find(handle), ExpectedRefusal(Test_error::missing));
-        expected.append_range(std::views::iota(0, count) | std::views::transform([&pool](int index) {
-                                  auto value = std::format("nested {}", index);
-                                  return std::pair{issued(pool, value), std::move(value)};
-                              }));
+        CHECK_THAT(pool.find(handle), expected_refusal(Test_error::missing));
+        expected.append_range(issue_nested(pool, count));
         return Found{"outer"};
     });
     REQUIRE(outer.has_value());
     REQUIRE(given.has_value());
-    CHECK(*outer == *given);
-    expected.push_back(std::pair{*given, std::string{"outer"}});
+    const Handle given_handle = given.value_or(Handle{});
+    CHECK(*outer == given_handle);
+    expected.emplace_back(given_handle, "outer");
     CHECK_THAT(listed(pool), UnorderedRangeEquals(expected));
     for (const auto& [handle, value] : expected) {
         CAPTURE(handle);
@@ -228,15 +250,17 @@ TEST_CASE("a removed value can reenter the pool during destruction without resol
     Test_pool<std::shared_ptr<void>> pool{7U};
     const auto peer = pool.add([](Handle) { return std::shared_ptr<void>{std::make_shared<int>(17)}; });
     REQUIRE(peer.has_value());
-    const auto added = pool.add([&](Handle handle) {
+    constexpr auto discard = [](const auto&) static noexcept {};
+    const auto make_reentrant = [&](Handle handle) {
         return std::shared_ptr<void>{nullptr, [&, handle](std::nullptr_t) noexcept {
                                          if (armed) {
-                                             found = pool.find(handle).transform([](const auto&) {});
+                                             found = pool.find(handle).transform(discard);
                                              removed_self = pool.remove(handle);
                                              removed_peer = pool.remove(*peer);
                                          }
                                      }};
-    });
+    };
+    const auto added = pool.add(make_reentrant);
     REQUIRE(added.has_value());
     armed = true;
     const auto removed = pool.remove(*added);
@@ -245,9 +269,9 @@ TEST_CASE("a removed value can reenter the pool during destruction without resol
     REQUIRE(found.has_value());
     REQUIRE(removed_self.has_value());
     REQUIRE(removed_peer.has_value());
-    CHECK_THAT(*found, ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(*removed_self, ExpectedRefusal(Test_error::missing));
-    CHECK(removed_peer->has_value());
+    CHECK_THAT(found.value_or(std::expected<void, Test_error>{}), expected_refusal(Test_error::missing));
+    CHECK_THAT(removed_self.value_or(std::expected<void, Test_error>{}), expected_refusal(Test_error::missing));
+    CHECK_THAT(removed_peer.value_or(std::expected<void, Test_error>{std::unexpect, Test_error::declined}), expected_value());
     CHECK(std::ranges::empty(pool.entries()));
 }
 
@@ -257,16 +281,16 @@ TEST_CASE("entries list each live value under exactly its issued handle across d
     const auto second = issued(pool, "second");
     const auto last = issued(pool, "last");
     REQUIRE(pool.remove(first).has_value());
-    CHECK_THAT(pool.find(first), ExpectedRefusal(Test_error::missing));
+    CHECK_THAT(pool.find(first), expected_refusal(Test_error::missing));
     const auto third = issued(pool, "third");
     REQUIRE(pool.remove(last).has_value());
-    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{std::pair{second, std::string{"second"}}, std::pair{third, std::string{"third"}}}));
+    CHECK_THAT(listed(pool), UnorderedRangeEquals(std::array{Entry_snapshot{.handle = second, .value = "second"}, Entry_snapshot{.handle = third, .value = "third"}}));
     CHECK("second" == Found{pool.find(second)}.value_or(""));
     CHECK("third" == Found{pool.find(third)}.value_or(""));
-    CHECK_THAT(pool.find(first), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(pool.take(first), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(pool.remove(first), ExpectedRefusal(Test_error::missing));
-    CHECK_THAT(pool.find(last), ExpectedRefusal(Test_error::missing));
+    CHECK_THAT(pool.find(first), expected_refusal(Test_error::missing));
+    CHECK_THAT(pool.take(first), expected_refusal(Test_error::missing));
+    CHECK_THAT(pool.remove(first), expected_refusal(Test_error::missing));
+    CHECK_THAT(pool.find(last), expected_refusal(Test_error::missing));
 }
 
 }
@@ -281,15 +305,20 @@ TEST_CASE("the handle model replays each checked-in command sequence", "[replay]
     const auto path = GENERATE_COPY(Catch::Generators::from_range(files));
     CAPTURE(path.string());
     REQUIRE(std::filesystem::is_regular_file(path));
-    std::ifstream stream{path, std::ios::binary};
-    REQUIRE(stream.is_open());
+    Unique_file file{std::fopen(path.c_str(), "rb"), &std::fclose};
+    REQUIRE(file != nullptr);
     const auto size = std::filesystem::file_size(path);
     REQUIRE(size > 0U);
-    REQUIRE(std::in_range<std::streamsize>(size));
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-    stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-    REQUIRE(stream.good());
-    REQUIRE(stream.gcount() == static_cast<std::streamsize>(size));
-    REQUIRE(stream.peek() == std::char_traits<char>::eof());
+    const auto bytes = std::views::indices(static_cast<std::size_t>(size))
+                       | std::views::transform([&file](std::size_t) {
+                             const int byte = std::fgetc(file.get());
+                             REQUIRE(byte != EOF);
+                             return static_cast<std::uint8_t>(byte);
+                         })
+                       | std::ranges::to<std::vector>();
+    REQUIRE(std::fgetc(file.get()) == EOF);
+    REQUIRE(std::ferror(file.get()) == 0);
+    REQUIRE(std::feof(file.get()) != 0);
+    REQUIRE(std::fclose(file.release()) == 0);
     CHECK(LLVMFuzzerTestOneInput(bytes.data(), bytes.size()) == 0);
 }

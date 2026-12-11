@@ -19,7 +19,7 @@ from rasm_records import content_hash
 
 def test_precision_estimate_integrated_and_footprint_match_analytic_integrals() -> None:
     """Sobol integration is exact on constants and accurate on linear fields; footprint matches bilinear cell means."""
-    precision = Precision(power=7, replicates=4, seed=11)
+    precision = Precision(power=7, seed=11)
     p0 = precision.points(2, 0)
     assert p0.shape == (128, 2)
     assert np.all((p0 >= 0.0) & (p0 < 1.0))
@@ -32,7 +32,7 @@ def test_precision_estimate_integrated_and_footprint_match_analytic_integrals() 
     est_linear = settled(integrated(precision, lambda pts: Ok((2.0 * pts[:, 0] + 3.0 * pts[:, 1])[:, None]), ((0.0, 0.0), (2.0, 3.0)), precision=precision))
     assert float(est_linear.value[0]) == pytest.approx(39.0, rel=1e-2)
 
-    raster = Raster(bounds=Region(left=0.0, bottom=0.0, right=4.0, top=2.0), shape=(2, 4))
+    raster = Raster(bounds=Region(right=4.0, top=2.0), shape=(2, 4))
     estimate = settled(footprint(lambda pts: Ok(np.column_stack((np.full(len(pts), -5.0), 1.5 * pts[:, 0] - 0.5 * pts[:, 1] + 4.0))), raster, precision))
     np.testing.assert_allclose(estimate.value[..., 0], -5.0, atol=1e-12)
     centers = raster.centers
@@ -41,7 +41,7 @@ def test_precision_estimate_integrated_and_footprint_match_analytic_integrals() 
 
 def test_population_integrated_conserves_disc_mass_and_transmitted_multiplies_occlusion() -> None:
     """Splatting hard discs strictly inside a raster conserves total analytic disc area; transmitted multiplies (1 - g*c)."""
-    pop = Population(spacing=0.5, density=1.0, size=0.2, variation=0.0, spread=0.0, softness=0.0)
+    pop = Population(spacing=0.5, density=1.0, variation=0.0, spread=0.0, softness=0.0)
     padded = Raster(bounds=Region(left=-1.0, bottom=-1.0, right=2.0, top=2.0), shape=(12, 12))
     all_discs = pop.discs(padded.bounds, stream=3)
     assert sum(0 <= disc.cell[0] < 2 and 0 <= disc.cell[1] < 2 for disc in all_discs) == 4

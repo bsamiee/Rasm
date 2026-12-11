@@ -1,6 +1,7 @@
 {
     "output": "Metal4Effects.metallib",
     "config": ".config/xcode/metal.cfg",
-    "includes": ["libs/cpp", "libs/swift/graphics/ShaderABI/include"],
-    "sources": ["libs/cpp/metal/shaders/compute/effects/*.metal", "libs/cpp/metal/shaders/compute/vector/*.metal", "libs/cpp/metal/shaders/compute/timestamp_primer.metal", "libs/cpp/metal/shaders/render/overlays/*.metal"]
+    "includes": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/MetalPipeline/Metal"],
+    "headers": ["libs/cpp/graphics/shading", "libs/cpp/graphics/vector", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/MetalPipeline/Metal"],
+    "sources": ["libs/cpp/graphics/vector/*.metal", "libs/swift/graphics/MetalPipeline/Metal/**/*.metal"]
 }

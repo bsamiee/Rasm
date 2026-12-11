@@ -4,10 +4,6 @@ use rasm_bench::{BenchError, NativeOptions, NativeReport, assert_digest};
 
 use crate::workloads::{Failure, Fixture, GROUP, cases};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NATIVE_SAMPLES: usize = 10;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn measure_native<S>(
@@ -15,6 +11,7 @@ pub(crate) fn measure_native<S>(
     report: impl Fn(&str, u64, &[S]) -> Result<NativeReport, BenchError>,
     options: &NativeOptions,
 ) -> Result<(), Failure> {
+    const NATIVE_SAMPLES: usize = 10;
     #[cfg(target_os = "macos")]
     rasm_bench::request_interactive_qos()?;
     let reports = cases()

@@ -1,17 +1,17 @@
 # --- [COMPILE_FLAGS] --------------------------------------------------------------------
 
 If:
+    PathMatch: [libs/cpp/(data|graphics|rhino)/.*, tests/libs/cpp/(data|graphics|rhino)/.*, tests/support/cpp/.*]
+CompileFlags:
+    CompilationDatabase: .artifacts/cmake/xcode-lint
+---
+If:
     PathMatch: [libs/cpp/data/.*, tests/libs/cpp/data/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/lint
 ---
 If:
-    PathMatch: [libs/cpp/(metal|graphics|rhino)/.*, tests/libs/cpp/(metal|graphics|rhino)/.*, tests/support/cpp/.*]
-CompileFlags:
-    CompilationDatabase: .artifacts/cmake/xcode-lint
----
-If:
-    PathMatch: [tests/benchmarks/cpp/(rhino|metal)/.*]
+    PathMatch: [tests/benchmarks/cpp/(rhino|graphics)/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/xcode-lint
 ---

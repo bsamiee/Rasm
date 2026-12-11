@@ -1,5 +1,4 @@
 use std::io;
-use std::sync::LazyLock;
 
 use camino::Utf8PathBuf;
 use nonempty_collections::NEVec;
@@ -8,12 +7,8 @@ use rasm_cli::{CommandError, Phase, decoded};
 use rstest::rstest;
 use serde_path_to_error::Segment;
 use tempfile::TempDir;
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::Builder;
 use toml::Value;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-static RUNTIME: LazyLock<io::Result<Runtime>> = LazyLock::new(|| Builder::new_current_thread().enable_all().build());
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -151,7 +146,7 @@ fn independent_leaves_survive_while_last_writer_wins(
         })
         .collect::<Vec<_>>();
     let paths = layers(&folder, &displayed.iter().map(String::as_str).collect::<Vec<_>>())?;
-    let runtime = RUNTIME.as_ref().map_err(|error| proptest::test_runner::TestCaseError::fail(error.to_string()))?;
+    let runtime = Builder::new_current_thread().enable_all().build()?;
     let (actual, provenance) = runtime.block_on(decoded::<Value>(paths.clone())).map_err(Failure::Refused)?;
     let surviving = changes.iter().enumerate().rev().take_while(|(_, (reset, ..))| !reset).collect::<Vec<_>>();
     let leaves = [
@@ -161,7 +156,7 @@ fn independent_leaves_survive_while_last_writer_wins(
     .into_iter()
     .filter_map(|(name, leaf)| leaf.map(|(index, number)| (name, index, number)))
     .collect::<Vec<_>>();
-    let database = match surviving.as_slice() {
+    let database = match &surviving {
         [] => Value::String("reset".into()),
         _ => Value::Table(leaves.iter().map(|&(name, _, number)| (name.to_owned(), Value::Integer(number))).collect()),
     };

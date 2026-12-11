@@ -195,5 +195,9 @@ internal readonly struct RoundedRoute : IWireRoute {
 
 internal readonly struct InvisibleRoute : IWireRoute {
     public static Polyline Route(PointF source, PointF target) => StraightRoute.Route(source, target);
-    public static float Opacity(Func<Option<(IParameter Source, IParameter Target)>> ends, float length) => 0f;
+    public static float Opacity(Func<Option<(IParameter Source, IParameter Target)>> ends, float length) =>
+        (ends().IsNone, length) switch {
+            (true, > 0f) => 0f,
+            _ => 1f,
+        };
 }

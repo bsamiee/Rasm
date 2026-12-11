@@ -191,14 +191,15 @@ extern "C" bool rasm_ca_context_available_check() noexcept {
 }
 
 extern "C" rasm_ca_context* _Nullable rasm_ca_context_create(const std::int32_t connection, const CFDictionaryRef _Nullable options) noexcept {
-    return rasm::private_spi::contain(
-        nullptr, [&]->rasm_ca_context* _Nullable {
-            const Class cls = [CAContext class];
-            CAContext* const context = (cls != Nil && [cls respondsToSelector:@selector(contextWithCGSConnection:options:)])
-                                           ? [cls contextWithCGSConnection:static_cast<std::uint32_t>(connection) options:(__bridge NSDictionary*)options]
-                                           : nil;
-            return context != nil ? std::make_unique<rasm_ca_context>(context).release() : nullptr;
-        });
+    return rasm::private_spi::contain(std::unique_ptr<rasm_ca_context>{},
+                                      [&] {
+                                          const Class cls = [CAContext class];
+                                          CAContext* const context = (cls != Nil && [cls respondsToSelector:@selector(contextWithCGSConnection:options:)])
+                                                                         ? [cls contextWithCGSConnection:static_cast<std::uint32_t>(connection) options:(__bridge NSDictionary*)options]
+                                                                         : nil;
+                                          return context != nil ? std::make_unique<rasm_ca_context>(context) : std::unique_ptr<rasm_ca_context>{};
+                                      })
+        .release();
 }
 
 extern "C" void rasm_ca_context_retain(rasm_ca_context* const context) noexcept { context->retain(); }

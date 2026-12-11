@@ -13,7 +13,7 @@ pub(crate) fn run(domain: Domain) {
     let mut criterion = Criterion::default().configure_from_args();
     let mut group = criterion.benchmark_group(domain.name());
     group.sample_size(10);
-    must(visit(
+    let Ok(()) = visit::<!>(
         |candidate| candidate == domain,
         |_, name, elements, _, mut case| {
             group.throughput(Throughput::Elements(elements));
@@ -27,7 +27,7 @@ pub(crate) fn run(domain: Domain) {
             });
             Ok(())
         },
-    ));
+    );
     group.finish();
     criterion.final_summary();
 }

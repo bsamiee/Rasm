@@ -85,7 +85,7 @@ public sealed class SortingAndReductionsTests {
         PixelExtent strip = PixelExtent.Validated(5, 1).ThrowIfFail();
         using MPSGraph graph = MPSGraph.Create();
         MPSGraphTensor total = graph.Int(10);
-        MPSGraphTensor ranks = graph.Values<float>([0f, 0.25f, 0.5f, 0.999999f, 1f], MPSDataType.Float32);
+        MPSGraphTensor ranks = graph.Values([0f, 0.25f, 0.5f, 0.999999f, 1f], MPSDataType.Float32);
         MPSGraphTensor nonNearest = graph.Shape(graph.As(graph.RankIndex(total, ranks, nearestRank: false), MPSDataType.Float32), [1, 1, 5, 1]);
         MPSGraphTensor nearest = graph.Shape(graph.As(graph.RankIndex(total, ranks, nearestRank: true), MPSDataType.Float32), [1, 1, 5, 1]);
         MPSGraphTensor zero = graph.Constant(0d, [1, 1, 5, 1], MPSDataType.Float32);

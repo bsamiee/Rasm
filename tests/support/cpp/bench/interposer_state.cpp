@@ -5,9 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <optional>
-#include <ranges>
 #include <thread>
 
 #include "bench/interposer.h"
@@ -16,11 +14,14 @@
 #include <pthread.h>
 #include <sys/_pthread/_pthread_key_t.h>
 #include <sys/_pthread/_pthread_once_t.h>
-#elif !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+#else
+#include <memory>
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
 #include <malloc.h>
 
 #include <cstdlib>
 #include <new>
+#endif
 #endif
 
 namespace {
@@ -64,7 +65,6 @@ struct alignas(slot_alignment) Thread_slot {
 static_assert(sizeof(Thread_slot) == slot_alignment);
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 static_assert(std::atomic<std::int64_t>::is_always_lock_free);
-static_assert(std::atomic_ref<std::uint64_t>::is_always_lock_free);
 
 struct Tracker_state {
     std::array<Thread_slot, max_tracked_threads> slots{};
@@ -81,113 +81,155 @@ struct Tracker_state {
 #endif
 };
 
-// --- [STATE] ---------------------------------------------------------------------------
+#ifdef __APPLE__
+extern "C" {
 
-constinit Tracker_state tracker{};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto release_slot(Thread_slot* slot) noexcept -> void { slot->in_use.store(false, std::memory_order_release); }
-
-auto claim_slot() noexcept -> Thread_slot* {
-    const auto claimed = std::ranges::find_if(tracker.slots, [](Thread_slot& slot) static noexcept {
-        bool expected = false;
-        return slot.in_use.compare_exchange_strong(expected, true, std::memory_order_acq_rel, std::memory_order_relaxed);
-    });
-    return claimed != tracker.slots.end() ? &*claimed : nullptr;
+static void rasm_bench_slot_exit(void* raw_slot) noexcept;
+static void rasm_bench_init_key() noexcept;
 }
+#endif
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Tracker final {
+public:
+    static auto tracking_epoch() noexcept -> std::uint64_t { return active_epoch.load(std::memory_order_seq_cst); }
+
+    static auto release_slot(Thread_slot& slot) noexcept -> void { slot.in_use.store(false, std::memory_order_release); }
+
+    static auto record(std::uint64_t epoch, const std::invocable<Totals&> auto& update) noexcept -> void {
+        if (epoch == 0U) {
+            return;
+        }
+        if (const auto slot = current_thread_slot()) {
+            slot->get().recording.store(true, std::memory_order_seq_cst);
+            if (epoch == tracking_epoch()) {
+                std::invoke(update, slot->get().totals);
+            }
+            slot->get().recording.store(false, std::memory_order_seq_cst);
+        } else {
+            state.overflow_writers.fetch_add(1U, std::memory_order_seq_cst);
+            if (epoch == tracking_epoch()) {
+                std::invoke(update, state.overflow);
+            }
+            state.overflow_writers.fetch_sub(1U, std::memory_order_seq_cst);
+        }
+    }
+
+    static auto record_live_delta(std::int64_t bytes) noexcept -> void {
+        const std::int64_t live = state.live_bytes.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+        std::int64_t peak = state.peak_live_bytes.load(std::memory_order_relaxed);
+        while (live > peak && !state.peak_live_bytes.compare_exchange_weak(peak, live, std::memory_order_relaxed)) {
+        }
+    }
+
+    static auto begin() noexcept -> void {
+        stop_recording();
+#ifdef __APPLE__
+        pthread_once(&state.key_once, rasm_bench_init_key);
+#endif
+        state.live_bytes.store(0, std::memory_order_relaxed);
+        state.peak_live_bytes.store(0, std::memory_order_relaxed);
+        state.baseline = sum_totals();
+        active_epoch.store(++state.next_epoch, std::memory_order_seq_cst);
+    }
+
+    static auto end() noexcept -> rasm_bench_allocation_counts {
+        stop_recording();
+        const auto totals = sum_totals();
+        return rasm_bench_allocation_counts{
+            .alloc_count = totals.alloc_count - state.baseline.alloc_count,
+            .free_count = totals.free_count - state.baseline.free_count,
+            .alloc_bytes = totals.alloc_bytes - state.baseline.alloc_bytes,
+            .free_bytes = totals.free_bytes - state.baseline.free_bytes,
+            .live_bytes = static_cast<std::uint64_t>(std::ranges::max(std::int64_t{0}, state.live_bytes.load(std::memory_order_relaxed))),
+            .peak_live_bytes = static_cast<std::uint64_t>(state.peak_live_bytes.load(std::memory_order_relaxed)),
+        };
+    }
+
+#ifdef __APPLE__
+    static auto init_cleanup_key() noexcept -> void { state.key_ready.store(pthread_key_create(&state.cleanup_key, rasm_bench_slot_exit) == 0, std::memory_order_release); }
+#endif
+
+private:
+    static auto claim_slot() noexcept -> std::optional<std::reference_wrapper<Thread_slot>> {
+        const auto claimed = std::ranges::find_if(state.slots, [](Thread_slot& slot) static noexcept {
+            bool expected = false;
+            return slot.in_use.compare_exchange_strong(expected, true, std::memory_order_acq_rel, std::memory_order_relaxed);
+        });
+        return claimed != state.slots.end() ? std::optional{std::ref(*claimed)} : std::nullopt;
+    }
+
+    static auto current_thread_slot() noexcept -> std::optional<std::reference_wrapper<Thread_slot>> {
+#ifdef __APPLE__
+        if (!state.key_ready.load(std::memory_order_acquire)) {
+            return std::nullopt;
+        }
+        if (auto* const slot = static_cast<Thread_slot*>(pthread_getspecific(state.cleanup_key)); slot != nullptr) {
+            return *slot;
+        }
+        const auto claimed = claim_slot();
+        if (!claimed) {
+            return std::nullopt;
+        }
+        if (pthread_setspecific(state.cleanup_key, &claimed->get()) != 0) {
+            release_slot(claimed->get());
+            return std::nullopt;
+        }
+        return claimed->get();
+#else
+        thread_local std::unique_ptr<Thread_slot, decltype([](Thread_slot* slot) static noexcept { release_slot(*slot); })> guard{};
+        if (!guard) {
+            if (const auto claimed = claim_slot()) {
+                guard.reset(&claimed->get());
+            }
+        }
+        return guard ? std::optional{std::ref(*guard)} : std::nullopt;
+#endif
+    }
+
+    static auto stop_recording() noexcept -> void {
+        active_epoch.store(0U, std::memory_order_seq_cst);
+        std::ranges::for_each(state.slots, [](const Thread_slot& slot) static noexcept {
+            while (slot.recording.load(std::memory_order_seq_cst)) {
+                std::this_thread::yield();
+            }
+        });
+        while (state.overflow_writers.load(std::memory_order_seq_cst) != 0U) {
+            std::this_thread::yield();
+        }
+    }
+
+    static auto sum_totals() noexcept -> rasm_bench_allocation_counts {
+        return std::ranges::fold_left(state.slots, state.overflow.read(), [](rasm_bench_allocation_counts acc, const Thread_slot& slot) static noexcept {
+            const auto totals = slot.totals.read();
+            return rasm_bench_allocation_counts{
+                .alloc_count = acc.alloc_count + totals.alloc_count,
+                .free_count = acc.free_count + totals.free_count,
+                .alloc_bytes = acc.alloc_bytes + totals.alloc_bytes,
+                .free_bytes = acc.free_bytes + totals.free_bytes,
+                .live_bytes = 0U,
+                .peak_live_bytes = 0U,
+            };
+        });
+    }
+
+    static inline constinit std::atomic<std::uint64_t> active_epoch{0U};
+    static inline constinit Tracker_state state{};
+};
 
 #ifdef __APPLE__
 extern "C" {
 
 static void rasm_bench_slot_exit(void* const raw_slot) noexcept {
     if (raw_slot != nullptr) {
-        release_slot(static_cast<Thread_slot*>(raw_slot));
+        Tracker::release_slot(*static_cast<Thread_slot*>(raw_slot));
     }
 }
 
-static void rasm_bench_init_key() noexcept { tracker.key_ready.store(pthread_key_create(&tracker.cleanup_key, rasm_bench_slot_exit) == 0, std::memory_order_release); }
+static void rasm_bench_init_key() noexcept { Tracker::init_cleanup_key(); }
 }
 #endif
-
-auto current_thread_slot() noexcept -> std::optional<std::reference_wrapper<Thread_slot>> {
-#ifdef __APPLE__
-    if (!tracker.key_ready.load(std::memory_order_acquire)) {
-        return std::nullopt;
-    }
-    if (auto* const slot = static_cast<Thread_slot*>(pthread_getspecific(tracker.cleanup_key)); slot != nullptr) {
-        return *slot;
-    }
-    Thread_slot* const slot = claim_slot();
-    if (slot == nullptr) {
-        return std::nullopt;
-    }
-    const int status = pthread_setspecific(tracker.cleanup_key, slot);
-    if (status != 0) {
-        release_slot(slot);
-        return std::nullopt;
-    }
-    return *slot;
-#else
-    thread_local std::unique_ptr<Thread_slot, decltype([](Thread_slot* slot) static noexcept { release_slot(slot); })> guard{};
-    if (!guard) {
-        guard.reset(claim_slot());
-    }
-    return guard ? std::optional<std::reference_wrapper<Thread_slot>>{*guard} : std::nullopt;
-#endif
-}
-
-auto record(std::uint64_t epoch, const std::invocable<Totals&> auto& update) noexcept -> void {
-    if (epoch == 0U) {
-        return;
-    }
-    if (const auto slot = current_thread_slot()) {
-        slot->get().recording.store(true);
-        if (epoch == rasm_bench_tracking_epoch()) {
-            std::invoke(update, slot->get().totals);
-        }
-        slot->get().recording.store(false);
-    } else {
-        tracker.overflow_writers.fetch_add(1U);
-        if (epoch == rasm_bench_tracking_epoch()) {
-            std::invoke(update, tracker.overflow);
-        }
-        tracker.overflow_writers.fetch_sub(1U);
-    }
-}
-
-auto stop_recording() noexcept -> void {
-    std::atomic_ref{rasm_bench_active_epoch}.store(0U);
-    std::ranges::for_each(tracker.slots, [](const Thread_slot& slot) static noexcept {
-        while (slot.recording.load()) {
-            std::this_thread::yield();
-        }
-    });
-    while (tracker.overflow_writers.load() != 0U) {
-        std::this_thread::yield();
-    }
-}
-
-auto sum_totals() noexcept -> rasm_bench_allocation_counts {
-    return std::ranges::fold_left(tracker.slots, tracker.overflow.read(), [](rasm_bench_allocation_counts acc, const Thread_slot& slot) static noexcept {
-        const auto totals = slot.totals.read();
-        return rasm_bench_allocation_counts{
-            .alloc_count = acc.alloc_count + totals.alloc_count,
-            .free_count = acc.free_count + totals.free_count,
-            .alloc_bytes = acc.alloc_bytes + totals.alloc_bytes,
-            .free_bytes = acc.free_bytes + totals.free_bytes,
-            .live_bytes = 0U,
-            .peak_live_bytes = 0U,
-        };
-    });
-}
-
-auto record_live_delta(std::int64_t bytes) noexcept -> void {
-    const std::int64_t live = tracker.live_bytes.fetch_add(bytes, std::memory_order_relaxed) + bytes;
-    std::int64_t peak = tracker.peak_live_bytes.load(std::memory_order_relaxed);
-    while (live > peak && !tracker.peak_live_bytes.compare_exchange_weak(peak, live, std::memory_order_relaxed)) {
-    }
-}
 
 }
 
@@ -295,28 +337,26 @@ auto operator delete[](void* pointer, std::size_t, std::align_val_t alignment) n
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" {
-alignas(std::atomic_ref<std::uint64_t>::required_alignment) constinit std::uint64_t rasm_bench_active_epoch{0U};
-}
+extern "C" std::uint64_t rasm_bench_tracking_epoch() noexcept { return Tracker::tracking_epoch(); }
 
 extern "C" void rasm_bench_record_alloc(std::size_t bytes, std::uint64_t epoch) noexcept {
-    record(epoch, [bytes](Totals& totals) noexcept {
+    Tracker::record(epoch, [bytes](Totals& totals) noexcept {
         totals.alloc_count.fetch_add(1U, std::memory_order_relaxed);
         totals.alloc_bytes.fetch_add(bytes, std::memory_order_relaxed);
-        record_live_delta(static_cast<std::int64_t>(bytes));
+        Tracker::record_live_delta(static_cast<std::int64_t>(bytes));
     });
 }
 
 extern "C" void rasm_bench_record_free(std::size_t bytes, std::uint64_t epoch) noexcept {
-    record(epoch, [bytes](Totals& totals) noexcept {
+    Tracker::record(epoch, [bytes](Totals& totals) noexcept {
         totals.free_count.fetch_add(1U, std::memory_order_relaxed);
         totals.free_bytes.fetch_add(bytes, std::memory_order_relaxed);
-        record_live_delta(-static_cast<std::int64_t>(bytes));
+        Tracker::record_live_delta(-static_cast<std::int64_t>(bytes));
     });
 }
 
 extern "C" void rasm_bench_record_realloc(std::size_t allocated_bytes, std::size_t released_bytes, bool allocated, bool released, std::uint64_t epoch) noexcept {
-    record(epoch, [=](Totals& totals) noexcept {
+    Tracker::record(epoch, [allocated_bytes, released_bytes, allocated, released](Totals& totals) noexcept {
         if (allocated) {
             totals.alloc_count.fetch_add(1U, std::memory_order_relaxed);
             totals.alloc_bytes.fetch_add(allocated_bytes, std::memory_order_relaxed);
@@ -325,30 +365,10 @@ extern "C" void rasm_bench_record_realloc(std::size_t allocated_bytes, std::size
             totals.free_count.fetch_add(1U, std::memory_order_relaxed);
             totals.free_bytes.fetch_add(released_bytes, std::memory_order_relaxed);
         }
-        record_live_delta(static_cast<std::int64_t>(allocated_bytes) - static_cast<std::int64_t>(released_bytes));
+        Tracker::record_live_delta(static_cast<std::int64_t>(allocated_bytes) - static_cast<std::int64_t>(released_bytes));
     });
 }
 
-extern "C" void rasm_bench_alloc_begin() noexcept {
-    stop_recording();
-#ifdef __APPLE__
-    pthread_once(&tracker.key_once, rasm_bench_init_key);
-#endif
-    tracker.live_bytes.store(0, std::memory_order_relaxed);
-    tracker.peak_live_bytes.store(0, std::memory_order_relaxed);
-    tracker.baseline = sum_totals();
-    std::atomic_ref{rasm_bench_active_epoch}.store(++tracker.next_epoch);
-}
+extern "C" void rasm_bench_alloc_begin() noexcept { Tracker::begin(); }
 
-extern "C" rasm_bench_allocation_counts rasm_bench_alloc_end() noexcept {
-    stop_recording();
-    const auto totals = sum_totals();
-    return rasm_bench_allocation_counts{
-        .alloc_count = totals.alloc_count - tracker.baseline.alloc_count,
-        .free_count = totals.free_count - tracker.baseline.free_count,
-        .alloc_bytes = totals.alloc_bytes - tracker.baseline.alloc_bytes,
-        .free_bytes = totals.free_bytes - tracker.baseline.free_bytes,
-        .live_bytes = static_cast<std::uint64_t>(std::ranges::max(std::int64_t{0}, tracker.live_bytes.load(std::memory_order_relaxed))),
-        .peak_live_bytes = static_cast<std::uint64_t>(tracker.peak_live_bytes.load(std::memory_order_relaxed)),
-    };
-}
+extern "C" rasm_bench_allocation_counts rasm_bench_alloc_end() noexcept { return Tracker::end(); }

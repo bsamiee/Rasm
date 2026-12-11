@@ -1,15 +1,27 @@
-use core::error::Error;
 use core::hint::black_box;
-use std::io;
 use std::path::Path;
 
 use rasm_bench::{BenchError, NativeOptions, NativeReport, assert_digest};
 
-use crate::workloads::{Case, Outcome};
+use crate::workloads::{AiBenchError, Case, Outcome};
 
-// --- [CONSTANTS] ------------------------------------------------------------------------
+// --- [ERRORS] ---------------------------------------------------------------------------
 
-const NATIVE_SAMPLES: usize = 10;
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum NativeError {
+    #[error(transparent)]
+    Bench(#[from] BenchError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Workload(#[from] AiBenchError),
+    #[error("benchmark {name} failed")]
+    Case {
+        name: String,
+        #[source]
+        source: Box<AiBenchError>,
+    },
+}
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -19,7 +31,8 @@ pub(crate) fn run<S>(
     options: &NativeOptions,
     echo_executable: &str,
     scratch: &Path,
-) -> Outcome<()> {
+) -> Result<(), NativeError> {
+    const NATIVE_SAMPLES: usize = 10;
     #[cfg(target_os = "macos")]
     rasm_bench::request_interactive_qos()?;
     let prepared = Case::all()
@@ -27,22 +40,22 @@ pub(crate) fn run<S>(
         .map(|case| {
             let expected = case.expected();
             assert_digest(expected, case.run(echo_executable, scratch)?)?;
-            Ok::<_, Box<dyn Error + Send + Sync>>((case, expected))
+            Ok((case, expected))
         })
-        .collect::<Outcome<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, NativeError>>()?;
     let reports = prepared
         .into_iter()
         .map(|(case, expected)| {
             assert_digest(expected, case.run(echo_executable, scratch)?)?;
             let samples = core::iter::repeat_with(|| {
-                let (actual, sample) = measure(case, echo_executable, scratch).map_err(|error| io::Error::other(format!("{}: {error}", case.name())))?;
+                let (actual, sample) = measure(case, echo_executable, scratch).map_err(|source| NativeError::Case { name: case.name(), source: Box::new(source) })?;
                 assert_digest(expected, black_box(actual))?;
-                Ok::<_, Box<dyn Error + Send + Sync>>(sample)
+                Ok(sample)
             })
             .take(NATIVE_SAMPLES)
-            .collect::<Outcome<Vec<_>>>()?;
-            Ok::<_, Box<dyn Error + Send + Sync>>(report(&case.name(), expected, &samples)?)
+            .collect::<Result<Vec<_>, NativeError>>()?;
+            Ok(report(&case.name(), expected, &samples)?)
         })
-        .collect::<Outcome<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, NativeError>>()?;
     Ok(options.write(&reports)?)
 }

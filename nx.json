@@ -41,9 +41,9 @@
                 "outputPath": ".artifacts/swift/{projectName}",
                 "metalConfig": ".config/xcode/metal.cfg",
                 "swiftlintConfig": ".config/swiftlint.yml",
-                "metalIncludes": ["libs/cpp", "libs/swift/graphics/ShaderABI/include"],
-                "metalHeaders": ["libs/cpp/metal/shaders/**/*.h", "libs/swift/graphics/ShaderABI/include/**/*.h"],
-                "metalSources": ["libs/cpp/metal/shaders/**/*.metal", "libs/swift/**/*.metal"]
+                "metalIncludes": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/MetalPipeline/Metal", "libs/swift/ui/Effects/Metal"],
+                "metalHeaders": ["libs/cpp/graphics/shading/**/*.h", "libs/cpp/graphics/vector/**/*.h", "libs/cpp/graphics/imaging/color/**/*.h", "libs/swift/graphics/ShaderLayout/include/**/*.h", "libs/swift/graphics/MetalPipeline/Metal/**/*.h", "libs/swift/ui/Effects/Metal/**/*.h"],
+                "metalSources": ["libs/cpp/graphics/vector/**/*.metal", "libs/swift/graphics/MetalPipeline/Metal/**/*.metal", "libs/swift/ui/Effects/Metal/**/*.metal"]
             }
         },
         "@rasm/nx-rust",
@@ -205,6 +205,13 @@
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },
             {
+                "rule": "./tools/conformance/tests-layout/rule.ts",
+                "options": {
+                    "supportLanguages": ["cpp", "dotnet", "python", "rust", "swift", "typescript"],
+                    "benchmarkRoots": ["baselines", "cpp", "dotnet", "ledger", "python", "rust", "swift", "typescript"]
+                }
+            },
+            {
                 "rule": "./tools/conformance/boundaries/rule.ts",
                 "options": {
                     "layers": {
@@ -212,7 +219,13 @@
                         "tools": { "dependsOn": ["libs"] },
                         "products": { "dependsOn": ["libs"], "scoped": true },
                         "plugins": { "dependsOn": ["libs"], "scoped": true },
-                        "infra": { "dependsOn": ["libs"] }
+                        "infra": { "dependsOn": ["libs"] },
+                        "tests/support": { "dependsOn": ["libs", "tests/support"] },
+                        "tests/benchmarks": { "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "products", "tools", "tests/support"], "allowApps": true },
+                        "tests/libs": { "dependsOn": [".config/cmake/ports", "libs", "tests/support"], "allowApps": true },
+                        "tests/products": { "dependsOn": ["libs", "products", "tests/support"], "scoped": true, "allowApps": true },
+                        "tests/tools": { "dependsOn": ["libs", "tools", "tests/support"], "scoped": true, "allowApps": true },
+                        "tests/e2e": { "dependsOn": ["libs", "products", "tests/support"], "allowApps": true }
                     }
                 }
             }

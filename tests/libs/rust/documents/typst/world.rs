@@ -20,7 +20,7 @@ use validated::Validated;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::fixture::{Failure, file_id, fonts_store};
+use crate::fixture::{Failure, Missing, file_id, fonts_store};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ fn fonts_load_both_faces_in_a_ttc_collection() -> Result<(), Failure> {
 
 #[test]
 fn corrupt_font_buffers_accumulate_indexed_failures() -> Result<(), Failure> {
-    let (font, _) = typst_kit::fonts::embedded().next().ok_or(Failure::Missing("embedded font"))?;
+    let (font, _) = typst_kit::fonts::embedded().next().ok_or(Failure::Missing(Missing::EmbeddedFont))?;
     let mixed = vec![font.data().clone(), Bytes::new(b"not-a-font".to_vec()), Bytes::new(b"also-bad".to_vec())];
     assert_matches!(
         fonts(mixed),
@@ -142,8 +142,7 @@ async fn http_downloader_streams_body_and_maps_http_status_to_io_error_kind() ->
         assert_matches!(server_error, Some(error) if error.kind() == io::ErrorKind::Other);
         Ok(())
     })
-    .await
-    .map_err(|error| io::Error::other(error.to_string()))??;
+    .await??;
 
     Ok(())
 }

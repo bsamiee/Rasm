@@ -48,7 +48,7 @@ rasm-drafting              = { workspace = true }
 rasm-drawing               = { workspace = true }
 rasm-drawing-views         = { workspace = true }
 rust_decimal               = { workspace = true }
-tango-bench                = { version = "=0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }
+tango-bench                = { workspace = true }
 typed_floats               = { workspace = true }
 typst-assets               = { version = "0.15.1", features = ["fonts"] }
 uom                        = { workspace = true }

@@ -18,7 +18,7 @@ use tokio_test::{assert_pending, assert_ready};
 
 #[cfg(unix)]
 use crate::GRACE;
-use crate::{BOUND, Failure, peer};
+use crate::{BOUND, Failure, Missing, peer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,15 +26,15 @@ use crate::{BOUND, Failure, peer};
 async fn watching_live_process_waits_for_actual_exit() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut child = peer(folder.path(), "wait-input").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
-    let pid = child.id().and_then(NonZero::new).ok_or(Failure::Missing("pid"))?;
-    let mut reader = BufReader::new(child.stdout.take().ok_or(Failure::Missing("stdout"))?);
+    let pid = child.id().and_then(NonZero::new).ok_or(Failure::Missing(Missing::Pid))?;
+    let mut reader = BufReader::new(child.stdout.take().ok_or(Failure::Missing(Missing::Stdout))?);
     let mut started = String::new();
     timeout(BOUND, reader.read_line(&mut started)).await??;
     assert_eq!(started, "ready\n");
     let mut watching = pin!(exited(pid));
     let before_exit = poll_fn(|context| Poll::Ready(watching.as_mut().poll(context))).await;
     assert_pending!(before_exit);
-    child.stdin.take().ok_or(Failure::Missing("stdin"))?.write_all(&[37]).await?;
+    child.stdin.take().ok_or(Failure::Missing(Missing::Stdin))?.write_all(&[37]).await?;
     timeout(BOUND, watching).await??;
     assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(37));
     drop(child);
@@ -67,7 +67,7 @@ async fn terminal_detach_releases_the_peers_own_controlling_terminal() -> Result
 #[tokio::test]
 async fn login_rejects_missing_working_directory_as_shell_error() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let account = nix::unistd::User::from_uid(nix::unistd::Uid::effective()).map_err(io::Error::from)?.ok_or(Failure::Missing("user"))?;
+    let account = nix::unistd::User::from_uid(nix::unistd::Uid::effective()).map_err(io::Error::from)?.ok_or(Failure::Missing(Missing::User))?;
     let result = timeout(BOUND, login(&folder.path().join("missing"), GRACE, GRACE)).await?;
     assert_eq!(result.err().map(|error| (error.program, error.source.kind())), Some((account.shell.into(), io::ErrorKind::NotFound)));
     Ok(())
@@ -77,7 +77,7 @@ async fn login_rejects_missing_working_directory_as_shell_error() -> Result<(), 
 #[tokio::test]
 async fn login_returns_current_account_identity() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let account = nix::unistd::User::from_uid(nix::unistd::Uid::effective()).map_err(io::Error::from)?.ok_or(Failure::Missing("user"))?;
+    let account = nix::unistd::User::from_uid(nix::unistd::Uid::effective()).map_err(io::Error::from)?.ok_or(Failure::Missing(Missing::User))?;
     let got = timeout(BOUND, login(folder.path(), BOUND, GRACE)).await??.into_iter().collect::<std::collections::BTreeMap<_, _>>();
     assert_eq!(got.get(std::ffi::OsStr::new("USER")), Some(&account.name.into()));
     assert_eq!(got.get(std::ffi::OsStr::new("HOME")), Some(&account.dir.into()));

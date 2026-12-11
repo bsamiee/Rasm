@@ -20,8 +20,8 @@ struct LockfileTests {
         try await withTemporaryDirectory { folder in
             let clock = TestClock()
             let (kept, lost) = (folder.appending(component: "kept.lock"), folder.appending(component: "lost.lock"))
-            let task = Task { () async -> Result<(outcome: Result<Void, WorkError>, released: AggregateError<FileError>?), AggregateError<FileError>> in
-                await Result { () async throws(AggregateError<FileError>) in
+            let task = Task { () async -> Result<(outcome: Result<Void, WorkError>, released: AggregateError<DomainError<FileReason>>?), AggregateError<DomainError<FileReason>>> in
+                await Result { () async throws(AggregateError<DomainError<FileReason>>) in
                     try await Lockfile.withLocks(
                         [Lockfile(kept, stale: .seconds(2)), Lockfile(lost, stale: .seconds(2))],
                         clock: clock,
@@ -52,7 +52,7 @@ struct LockfileTests {
             try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
             try Data().write(to: inside)
             try FileManager.default.setAttributes([.modificationDate: Date.testEpoch.addingTimeInterval(-60)], ofItemAtPath: lock.path(percentEncoded: false))
-            let outcome = await Result { () async throws(AggregateError<FileError>) in
+            let outcome = await Result { () async throws(AggregateError<DomainError<FileReason>>) in
                 try await Lockfile.withLocks([Lockfile(lock)], clock: ImmediateClock(), wallClock: { .testEpoch }) { () async throws(WorkError) in }
             }
             guard case .failure(let aggregate) = outcome, case .system(.directoryNotEmpty) = aggregate.first.reason else {

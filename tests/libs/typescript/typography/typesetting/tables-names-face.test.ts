@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { gzipSync } from 'node:zlib';
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
@@ -21,10 +20,9 @@ import { SyntheticFont } from '#/synthetic-font';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REQUIRE = createRequire(import.meta.url);
 const ENCODER = new TextEncoder();
-const INTER_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'));
-const GOOGLE_SANS_WOFF2 = readFileSync(REQUIRE.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2'));
+const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
+const GOOGLE_SANS_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')));
 const FACE_LAYER = Layer.provideMerge(Face.layer(64), Digest.layerWebCrypto);
 const BASE_GLYPHS = [
     { name: 'A', unicode: 0x41, advance: 600, right: 500, top: 700 },

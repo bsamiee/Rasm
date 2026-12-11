@@ -12,20 +12,20 @@ dependencies    = []
 # --- [TOOLING]
 
 dev     = [
-    { include-group = "imaging" }, # Third-party types of the standalone imaging probes
+    { include-group = "imaging" },            # Third-party types of the standalone imaging probes
 
     # --- [CHECKERS]
 
-    "mypy",                        # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
-    "pydantic",                    # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
-    "rasm-refurb",                 # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
-    "refurb",                      # FURB checks Ruff lacks, over a mypy build
-    "ty",                          # Type checker of every project
-    "vulture",                     # Private functions, classes, methods, and attributes nothing reads
+    "mypy",                                   # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
+    "pydantic",                               # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
+    "rasm-refurb",                            # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
+    "refurb",                                 # FURB checks Ruff lacks, over a mypy build
+    "ty",                                     # Type checker of every project
+    "vulture",                                # Private functions, classes, methods, and attributes nothing reads
 
     # --- [DEBUGGING]
 
-    "debugpy",                     # Debug server `debugpy.listen` starts in a running program
+    "debugpy",                                # Debug server `debugpy.listen` starts in a running program
 
     # --- [STUBS]
 
@@ -37,12 +37,12 @@ dev     = [
     "types-shapely",
 ]
 test    = [
-    "hypothesis",                  # Property-based tests
-    "pytest",                      # Test collection, assertions, and fixtures
-    "pytest-randomly",             # Random test order and seeds
-    "pytest-socket",               # Block unrequested network connections
-    "pytest-timeout",              # Per-test deadline
-    "rasm-testing",                # Shared pytest fixtures and profiles
+    "hypothesis",                             # Property-based tests
+    "pytest",                                 # Test collection, assertions, and fixtures
+    "pytest-randomly",                        # Random test order and seeds
+    "pytest-socket",                          # Block unrequested network connections
+    "pytest-timeout",                         # Per-test deadline
+    "rasm-testing",                           # Shared pytest fixtures and profiles
 ]
 bench   = [
     { include-group = "test" },
@@ -478,7 +478,7 @@ enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool"]      
 
 # --- [MODULES]
 
-overrides             = [{ module = ["flip_evaluator.*", "fontTools.*", "ots.*", "pathops.*", "pvlib.*", "rubicon.*", "sqlite_vec", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "vendorize.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
+overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "rubicon.*", "sqlite_vec", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "vendorize.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
 untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.exporter.otlp.proto.http.trace_exporter", "opentelemetry.instrumentation.structlog", "opentelemetry.sdk._configuration", "opentelemetry.sdk._logs._internal.export.in_memory_log_exporter", "opentelemetry.test.mock_test_classes", "ots", "pvlib", "rubicon", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft", "vendorize"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [tool.pydantic-mypy]
@@ -684,13 +684,13 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 [tool.ruff.lint.per-file-ignores]
 # --- [TESTS]
 
-"**/tests/**"                                         = ["assert", "implicit-namespace-package"]  # pytest imports each test file by rootdir path, a test root holds no package
-"tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                            # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/products/cli/foundry/test_checks.py"           = ["import-private-name"]                   # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
-"tests/tools/refurb/test_defaults.py"                 = ["exec-builtin", "suspicious-eval-usage"] # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
-"tests/tools/refurb/test_python_versions.py"          = ["suspicious-eval-usage"]                 # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
-"tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                            # Cases log through third-party stdlib loggers and read the logger class the scope restores
-"tests/support/python/testing/rasm/testing/telemetry.py" = ["banned-api"] # The fixture restores third-party process logging and structlog configuration
+"**/tests/**"                                            = ["assert", "implicit-namespace-package"]  # pytest imports each test file by rootdir path, a test root holds no package
+"tests/libs/python/runtime/telemetry/test_records.py"    = ["banned-api"]                            # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
+"tests/products/cli/foundry/test_checks.py"              = ["import-private-name"]                   # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
+"tests/tools/refurb/test_defaults.py"                    = ["exec-builtin", "suspicious-eval-usage"] # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
+"tests/tools/refurb/test_python_versions.py"             = ["suspicious-eval-usage"]                 # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
+"tests/libs/python/runtime/telemetry/test_process.py"    = ["banned-api"]                            # Cases log through third-party stdlib loggers and read the logger class the scope restores
+"tests/support/python/testing/rasm/testing/telemetry.py" = ["banned-api"]                            # The fixture restores third-party process logging and structlog configuration
 
 # --- [LIBRARIES]
 
@@ -846,10 +846,10 @@ require-lazy         = [
 # --- [TY] -------------------------------------------------------------------------------
 
 [tool.ty]
-analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"] }                                                                                         # pyicu and uharfbuzz re-export compiled extensions (`_icu_`, `_harfbuzz`) shipping no stubs
+analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"] }                                                                                                                                                                                                                                # pyicu and uharfbuzz re-export compiled extensions (`_icu_`, `_harfbuzz`) shipping no stubs
 environment     = { python-platform = "all" }
-project-manager = { project = "uv", script = "uv" }                                                                                                                   # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
-rules           = { all = "error", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }                                                                 # mypy `no-any-return` owns `Any` returned through a typed boundary, `unused-ignore` unused `type: ignore` comments
+project-manager = { project = "uv", script = "uv" }                                                                                                                                                                                                                                                          # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
+rules           = { all = "error", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }                                                                                                                                                                                                        # mypy `no-any-return` owns `Any` returned through a typed boundary, `unused-ignore` unused `type: ignore` comments
 src             = { exclude = ["libs/python/blender", "products/apps/blender", "tests/benchmarks/python/blender", "tests/benchmarks/python/imaging", "tests/libs/python/blender", "tests/products/apps/blender", "tests/support/python/blender-host", "tests/support/python/testing/rasm/testing/ocio.py"] } # Blender suites, support, and 3.13-only OCIO plugin use the Blender Python workspace
 
 # --- [VULTURE] --------------------------------------------------------------------------

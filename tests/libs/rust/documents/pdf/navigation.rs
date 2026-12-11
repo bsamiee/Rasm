@@ -8,14 +8,9 @@ use rasm_drawing::pages::Layer;
 use rasm_pdf::{Navigation, Options, PdfError, Refusal, Subject, author, label, read};
 use rstest::rstest;
 
-use crate::{Failure, base_options, rect_fill, simple_page};
+use crate::{Failure, Missing, base_options, rect_fill, simple_page};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn three_page_doc(navigation: Navigation) -> Result<rasm_pdf::Document, Failure> {
-    let p0 = simple_page(Size::new(100.0, 100.0), Vec::new())?;
-    Ok(author(&[p0.clone(), p0.clone(), p0], &Options { navigation, ..base_options()? })?)
-}
 
 #[rstest]
 #[case::alpha_upper_first(PageLabelStyle::AlphaUpper, 1, None, 0, Some("A"))]
@@ -74,7 +69,7 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
     match &read_back.outline[0].children[0].dest {
         Some(Destination::Named(name)) => assert_eq!(name, "S-1"),
         Some(Destination::PageIndex(index)) => assert_eq!(*index, 1),
-        None => return Err(Failure::Missing("Sheet One destination")),
+        None => return Err(Failure::Missing(Missing::SheetOneDestination)),
     }
     assert_matches!(read_back.outline[0].children[1].dest.as_ref(), Some(Destination::PageIndex(2)));
 
@@ -93,6 +88,11 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
     assert_eq!(remainder, []);
     let named = pairs.iter().map(|pair| Ok::<_, lopdf::Error>((pair[0].as_str()?.to_vec(), pair[1].as_array()?[0].as_reference()?))).collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
     assert_eq!(named, std::collections::BTreeMap::from([(b"i".to_vec(), page_ids[0]), (b"S-1".to_vec(), page_ids[1]), (b"S-2".to_vec(), page_ids[2])]));
+
+    let three_page_doc = |navigation: Navigation| -> Result<rasm_pdf::Document, Failure> {
+        let p0 = simple_page(Size::new(100.0, 100.0), Vec::new())?;
+        Ok(author(&[p0.clone(), p0.clone(), p0], &Options { navigation, ..base_options()? })?)
+    };
 
     let zero_start = Navigation { labels: vec![PageLabelRange::new(0).with_style(PageLabelStyle::Decimal).with_start_value(0)], outline: Vec::new() };
     assert_matches!(

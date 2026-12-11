@@ -92,8 +92,10 @@ struct EditorsTests {
         )
         expectNoDifference(adjacent.renderingSpans, [CodeSyntaxSpan(range: NSRange(location: 0, length: 6), role: .keyword)])
         let copy = adjacent
-        #expect(copy == adjacent)
-        #expect(CodeSyntaxSnapshot(source: adjacent.source, spans: adjacent.renderingSpans) != adjacent)
+        expectNoDifference(copy, adjacent)
+        let rebuilt = CodeSyntaxSnapshot(source: adjacent.source, spans: adjacent.renderingSpans)
+        let differs = rebuilt != adjacent
+        #expect(differs)
     }
 
     @Test

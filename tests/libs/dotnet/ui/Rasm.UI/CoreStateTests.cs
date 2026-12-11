@@ -178,7 +178,7 @@ public sealed class CoreStateTests {
         Assert.True(keptOnDrag.Holds(ordered[3]));
         Assert.Equal(Some(ordered[2]), keptOnDrag.Lead);
 
-        Selection renamed = spanned.Renamed(HashMap<Key, Option<Key>>((ordered[1], Some<Key>(new Key.Named("a1"))), (ordered[2], None)));
+        Selection renamed = spanned.Renamed(HashMap((ordered[1], Some<Key>(new Key.Named("a1"))), (ordered[2], None)));
         Assert.True(renamed.Holds(new Key.Named("a1")));
         Assert.False(renamed.Holds(ordered[2]));
         Assert.True(renamed.Holds(ordered[3]));

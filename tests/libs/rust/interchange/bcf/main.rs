@@ -8,8 +8,7 @@ use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion};
 use newtype_uuid::GenericUuid as _;
 use nonempty_collections::NEVec;
 use rasm_bcf::{
-    AspectRatio, BcfError, Camera, Components, DateTime, Document, DocumentUuid, Extension, FieldOfView, Image, Issues, Project, Text, Topic, TopicUuid, Uuid, Viewpoint, ViewpointUuid,
-    Visualization,
+    AspectRatio, BcfError, Camera, Components, DateTime, Document, DocumentUuid, Extension, FieldOfView, Image, Issues, Project, Text, Topic, TopicUuid, Uuid, Viewpoint, ViewpointUuid, Visualization,
 };
 use rasm_drawing::{PositiveLength, PositiveLengthError};
 use uom::si::angle::degree;
@@ -17,6 +16,21 @@ use uom::si::f64::{Angle, Length};
 use uom::si::length::meter;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    Topic,
+    NamespacedCamera,
+    DanglingReferenceErrors,
+    Visualization,
+    ColorRefusal,
+    ColorContentError,
+    ColorConstraintOrEncodingError,
+    UpgradedDocument,
+    Visibility,
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -51,8 +65,8 @@ enum Failure {
     Utf8(#[from] std::string::FromUtf8Error),
     #[error("invalid image bytes")]
     Image,
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<BcfError>> for Failure {
@@ -133,9 +147,12 @@ fn sample_issues(topic_id: TopicUuid, topic: Topic) -> Result<Issues, Failure> {
     Ok(Issues::new(Some(Project { id: text("PRJ-01")?, name: Some(text("Tower")?) }), EnumMap::default(), IndexMap::new(), IndexMap::from([(topic_id, topic)]))?)
 }
 
-fn sample_visualization(camera: Camera) -> Visualization { Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() } }
-
-fn sample_viewpoint(camera: Camera) -> Result<Viewpoint, Failure> { Ok(Viewpoint { visualization: Some(sample_visualization(camera)), snapshot: Some(png_image()?) }) }
+fn sample_viewpoint(camera: Camera) -> Result<Viewpoint, Failure> {
+    Ok(Viewpoint {
+        visualization: Some(Visualization { components: Components::default(), camera, lines: Vec::new(), clipping_planes: Vec::new(), bitmaps: Vec::new() }),
+        snapshot: Some(png_image()?),
+    })
+}
 
 fn doc_uuid(raw: u128) -> DocumentUuid { DocumentUuid::from_untyped_uuid(Uuid::from_u128(raw)) }
 

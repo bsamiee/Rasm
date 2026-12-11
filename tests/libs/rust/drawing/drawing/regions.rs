@@ -15,14 +15,6 @@ use crate::Failure;
 
 fn tol(value: f64) -> Result<StrictlyPositiveFinite, Failure> { Ok(StrictlyPositiveFinite::new(value)?) }
 
-fn polygon(points: &[(f64, f64)]) -> BezPath {
-    match points {
-        [] => BezPath::new(),
-        [first, rest @ ..] =>
-            core::iter::once(PathEl::MoveTo(Point::from(*first))).chain(rest.iter().copied().map(Point::from).map(PathEl::LineTo)).chain(core::iter::once(PathEl::ClosePath)).collect(),
-    }
-}
-
 #[test]
 fn region_distinguishes_nonzero_and_evenodd_on_nested_squares() -> Result<(), Failure> {
     let tolerance = tol(1.0e-4)?;
@@ -39,6 +31,13 @@ fn region_distinguishes_nonzero_and_evenodd_on_nested_squares() -> Result<(), Fa
 
 #[test]
 fn region_as_rect_accepts_rectangles_and_refuses_non_rectangles() -> Result<(), Failure> {
+    let polygon = |points: &[(f64, f64)]| -> BezPath {
+        match points {
+            [] => BezPath::new(),
+            [first, rest @ ..] =>
+                core::iter::once(PathEl::MoveTo(Point::from(*first))).chain(rest.iter().copied().map(Point::from).map(PathEl::LineTo)).chain(core::iter::once(PathEl::ClosePath)).collect(),
+        }
+    };
     let tolerance = tol(1.0e-4)?;
     let rect = Region::new(Rect::new(2.0, 3.0, 12.0, 8.0), FillRule::NonZero, tolerance)?;
     assert_eq!(rect.as_rect(), Some(Rect::new(2.0, 3.0, 12.0, 8.0)));

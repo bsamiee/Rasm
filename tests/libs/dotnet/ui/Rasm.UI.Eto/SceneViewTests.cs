@@ -12,7 +12,7 @@ namespace Rasm.UI.Eto.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[TraitAttribute("Platform", "macOS")]
+[Trait("Platform", "macOS")]
 public sealed class SceneViewTests {
 
     // --- [DRAWING]

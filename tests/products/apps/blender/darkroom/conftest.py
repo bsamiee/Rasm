@@ -162,6 +162,7 @@ def darkroom(addon: ModuleType, identity: object, ocio_config: PyOpenColorIO.Con
     def place(scene: bpy.types.Scene, effect: CompositorEffect, record: CompositorRecord | None = None, *, values: Mapping[object, object] | None = None) -> bpy.types.SceneCompositorEffect:
         chosen = settled(effect.seeded(scene)) if record is None else record
         entry = settled(catalog.chain.placed(identity, scene, effect, render.Entry(record=chosen)))
+        assert isinstance(entry, bpy.types.SceneCompositorEffect)
         if values is not None:
             settled(render.entered(identity, entry, values))
         return entry

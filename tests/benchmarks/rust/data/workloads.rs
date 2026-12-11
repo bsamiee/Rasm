@@ -1,5 +1,5 @@
-use core::error::Error;
 use core::hint::black_box;
+use core::num::TryFromIntError;
 use core::ops::Range;
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -20,13 +20,14 @@ use parquet::file::metadata::PageIndexPolicy;
 use parquet::file::properties::{EnabledStatistics, WriterProperties};
 use parquet::schema::types::ColumnPath;
 use rasm_arrow::{Column as _, Key, Record, Scan, TablesError, decode, lookup, read, write};
-use rasm_bench::{Xxh3, assert_digest};
+use rasm_bench::{BenchError, assert_digest};
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
+use xxhash_rust::xxh3::Xxh3;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub(crate) type BenchResult<T> = Result<T, Box<dyn Error>>;
+pub(crate) type BenchResult<T> = Result<T, DataError>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SensorKind {}
@@ -91,7 +92,6 @@ impl Workload {
 
 const CHUNK: u32 = 16_384;
 pub(crate) const LOOKUP_KEYS: u32 = 256;
-const SCALES: [u32; 3] = [100_000, 1_000_000, 5_000_000];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -104,6 +104,7 @@ pub(crate) struct Scenario {
 
 impl Scenario {
     pub(crate) fn all() -> impl Iterator<Item = Self> {
+        const SCALES: [u32; 3] = [100_000, 1_000_000, 5_000_000];
         SCALES.into_iter().flat_map(|rows| {
             [Regime::Easy, Regime::Hard]
                 .into_iter()
@@ -145,7 +146,24 @@ impl Scenario {
 
     pub(crate) fn prepare(self) -> BenchResult<Prepared> {
         let fixture = match self.workload {
-            Workload::ParquetScan | Workload::ParquetLookup => parquet(self)?,
+            Workload::ParquetScan | Workload::ParquetLookup => {
+                let mut buffer = Vec::new();
+                let settings = WriterProperties::builder()
+                    .set_max_row_group_row_count(Some(usize::try_from(CHUNK)?))
+                    .set_data_page_row_count_limit(1024)
+                    .set_statistics_enabled(EnabledStatistics::Page)
+                    .set_column_bloom_filter_enabled(ColumnPath::from("id"), true)
+                    .set_column_bloom_filter_max_ndv(ColumnPath::from("id"), u64::from(CHUNK))
+                    .build();
+                let chunks = stream::iter(
+                    (0..self.rows)
+                        .step_by(usize::try_from(CHUNK)?)
+                        .map(|start| Ok(self.chunk(start).map(|index| SensorRow { id: sensor_id(index), reading: self.reading(index) }).collect::<Vec<_>>())),
+                );
+                let metadata = block_on(write::<SensorRow, _, _, TablesError>(&mut buffer, chunks, Some(&settings)))?;
+                assert_eq!(u32::try_from(metadata.file_metadata().num_rows())?, self.rows, "Parquet fixture row count");
+                Bytes::from(buffer)
+            }
             Workload::IpcGroupBy => ipc(self)?,
         };
         let prepared = Prepared { workload: self.workload, fixture, lookup_keys: (0..LOOKUP_KEYS).map(sensor_id).collect(), expected: self.expected()? };
@@ -233,11 +251,42 @@ pub(crate) struct Prepared {
 impl Prepared {
     pub(crate) fn run(&self) -> BenchResult<u64> {
         match self.workload {
-            Workload::ParquetScan => block_on(scan(black_box(&self.fixture))),
-            Workload::ParquetLookup => block_on(search(black_box(&self.fixture), black_box(&self.lookup_keys))),
+            Workload::ParquetScan => block_on(async {
+                let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(black_box(&self.fixture).clone())).await?;
+                let digest = read::<Reading, _>(builder)?.try_fold(ReadingDigest::default(), async |held, rows| Ok(rows.iter().fold(held, ReadingDigest::record))).await?;
+                Ok(digest.finish())
+            }),
+            Workload::ParquetLookup => block_on(async {
+                let builder =
+                    ParquetRecordBatchStreamBuilder::new_with_options(Cursor::new(black_box(&self.fixture).clone()), ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Required))
+                        .await?;
+                let digest = lookup::<SensorRow, _, _, _>(builder, Scan::default(), "id", black_box(&self.lookup_keys))
+                    .await?
+                    .try_fold(ReadingDigest::default(), async |held, rows| Ok(rows.iter().fold(held, ReadingDigest::identified)))
+                    .await?;
+                Ok(digest.finish())
+            }),
             Workload::IpcGroupBy => group_by(black_box(&self.fixture)),
         }
     }
+}
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DataError {
+    #[error(transparent)]
+    Bench(#[from] BenchError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Arrow(#[from] arrow::error::ArrowError),
+    #[error(transparent)]
+    Parquet(#[from] parquet::errors::ParquetError),
+    #[error(transparent)]
+    Tables(#[from] TablesError),
+    #[error(transparent)]
+    Int(#[from] TryFromIntError),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -247,38 +296,6 @@ fn label(group: u32) -> String { format!("zone-{group:07}") }
 fn energy_wh(index: u32) -> i64 { i64::from(index % 1000) + 500 }
 
 fn sensor_id(index: u32) -> SensorUuid { TypedUuid::from_bytes(u128::from(index).to_be_bytes()) }
-
-fn parquet(scenario: Scenario) -> BenchResult<Bytes> {
-    let mut buffer = Vec::new();
-    let settings = WriterProperties::builder()
-        .set_max_row_group_row_count(Some(usize::try_from(CHUNK)?))
-        .set_data_page_row_count_limit(1024)
-        .set_statistics_enabled(EnabledStatistics::Page)
-        .set_column_bloom_filter_enabled(ColumnPath::from("id"), true)
-        .set_column_bloom_filter_max_ndv(ColumnPath::from("id"), u64::from(CHUNK))
-        .build();
-    let chunks = stream::iter(
-        (0..scenario.rows)
-            .step_by(usize::try_from(CHUNK)?)
-            .map(|start| Ok(scenario.chunk(start).map(|index| SensorRow { id: sensor_id(index), reading: scenario.reading(index) }).collect::<Vec<_>>())),
-    );
-    let metadata = block_on(write::<SensorRow, _, _, TablesError>(&mut buffer, chunks, Some(&settings)))?;
-    assert_eq!(u32::try_from(metadata.file_metadata().num_rows())?, scenario.rows, "Parquet fixture row count");
-    Ok(Bytes::from(buffer))
-}
-
-async fn scan(bytes: &Bytes) -> BenchResult<u64> {
-    let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes.clone())).await?;
-    let digest = read::<Reading, _>(builder)?.try_fold(ReadingDigest::default(), async |held, rows| Ok(rows.iter().fold(held, ReadingDigest::record))).await?;
-    Ok(digest.finish())
-}
-
-async fn search(bytes: &Bytes, keys: &[SensorUuid]) -> BenchResult<u64> {
-    let builder = ParquetRecordBatchStreamBuilder::new_with_options(Cursor::new(bytes.clone()), ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Required)).await?;
-    let digest =
-        lookup::<SensorRow, _, _, _>(builder, Scan::default(), "id", keys).await?.try_fold(ReadingDigest::default(), async |held, rows| Ok(rows.iter().fold(held, ReadingDigest::identified))).await?;
-    Ok(digest.finish())
-}
 
 fn ipc(scenario: Scenario) -> BenchResult<Bytes> {
     let schema = Arc::new(Schema::new(vec![Field::new("energy_wh", DataType::Int64, false), Field::new("label", DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)), true)]));

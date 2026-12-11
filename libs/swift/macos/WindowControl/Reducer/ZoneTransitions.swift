@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import DesktopInput
+public import Foundation
 public import WindowLayout
 internal import WindowServer
 
@@ -89,7 +89,7 @@ public enum ZoneTransitions: Sendable {
 
     public static func quickSwitchLayout(
         hotkey: Int,
-        displayID: DisplayID?,
+        displayID: UInt32?,
         state: inout DesktopState,
     ) -> [DesktopEffect] {
         guard
@@ -139,7 +139,7 @@ public enum ZoneTransitions: Sendable {
         if state.policy.openWindowOnActiveMonitor, window.displayID != display.id,
             let centered = WindowPlacement.resolve(
                 .center(mode: .geometric),
-                in: display.paddedBounds(using: state.policy.padding),
+                in: display.usableBounds,
                 currentFrame: window.frame,
                 padding: state.placementPadding,
                 minimumSize: state.policy.minimumWindowSize,
@@ -159,8 +159,8 @@ public enum ZoneTransitions: Sendable {
 
     public static func handleDisplaysChanged(
         displays: [DisplayFrame],
-        activeDisplayID: DisplayID?,
-        spacesByDisplay: [DisplayUUID: SpaceID],
+        activeDisplayID: UInt32?,
+        spacesByDisplay: [UUID: UInt64],
         state: inout DesktopState,
     ) -> [DesktopEffect] {
         let previousByID = Dictionary(uniqueKeysWithValues: state.displays.map { display in (display.id, display) })
@@ -266,9 +266,9 @@ public enum ZoneTransitions: Sendable {
         return [.hideZoneEditor]
     }
 
-    // --- [PRIVATE_HELPERS]
+    // --- [ZONE_REPOSITIONING]
 
-    private static func rememberedZones(
+    static func rememberedZones(
         for window: WindowSnapshot,
         on surface: ZoneSurfaceKey,
         in state: DesktopState,
@@ -280,8 +280,8 @@ public enum ZoneTransitions: Sendable {
 
     private static func repositionWindowOnDisplayChange(
         _ windowID: CGWindowID,
-        previousByID: [DisplayID: DisplayFrame],
-        previousByUUID: [DisplayUUID: DisplayFrame],
+        previousByID: [UInt32: DisplayFrame],
+        previousByUUID: [UUID: DisplayFrame],
         fallbackDisplay: DisplayFrame,
         state: inout DesktopState,
     ) -> FrameWriteRequest? {
@@ -307,27 +307,33 @@ public enum ZoneTransitions: Sendable {
             state.zones.layout(for: surface)?.combinedZonesRect(indices, in: targetDisplay.usableBounds)
         }
         let resolvedFrame: CGRect? =
-            if let zoneFrame {
-                zoneFrame
-            } else if let previousDisplay,
-                previousDisplay.bounds != targetDisplay.bounds || previousDisplay.usableBounds != targetDisplay.usableBounds
-            {
-                WindowPlacement.resolve(
-                    .proportional(from: previousDisplay.usableBounds, to: targetDisplay.usableBounds),
-                    in: targetDisplay.usableBounds,
-                    currentFrame: window.frame,
-                    padding: .zero,
-                    minimumSize: state.policy.minimumWindowSize,
-                )?.frame
-            } else if previousByUUID[targetDisplay.uuid] == nil || !targetDisplay.bounds.intersects(window.frame) {
-                DisplayFrame.clampedRect(window.frame, to: targetDisplay.usableBounds, minSize: state.policy.minimumWindowSize)
-            } else {
-                nil
+            switch (zoneFrame, previousDisplay) {
+                case (let frame?, _):
+                    frame
+                case (nil, let previous?)
+                where previous.bounds != targetDisplay.bounds || previous.usableBounds != targetDisplay.usableBounds:
+                    WindowPlacement.resolve(
+                        .proportional(from: previous.usableBounds, to: targetDisplay.usableBounds),
+                        in: targetDisplay.usableBounds,
+                        currentFrame: window.frame,
+                        padding: .zero,
+                        minimumSize: state.policy.minimumWindowSize,
+                    )?.frame
+                case (nil, _) where previousByUUID[targetDisplay.uuid] == nil || !targetDisplay.bounds.intersects(window.frame):
+                    DisplayFrame.clampedRect(window.frame, to: targetDisplay.usableBounds, minSize: state.policy.minimumWindowSize)
+                case (nil, _):
+                    nil
             }
-        guard let resolvedFrame, resolvedFrame != window.frame else { return nil }
+        let frame = resolvedFrame ?? window.frame
+        guard frame != window.frame || window.displayID != targetDisplay.id else { return nil }
+        let targetSpaceID = previousDisplay?.uuid != targetDisplay.uuid ? state.activeSpaceByDisplay[targetDisplay.uuid] : nil
         state.ledger = state.ledger.retargetingScreen(for: windowID, to: targetDisplay)
-        state.windows[windowID] = window.updating(frame: resolvedFrame, displayID: targetDisplay.id)
-        return FrameWriteRequest(windowID: windowID, pid: window.pid, targetFrame: resolvedFrame, lane: .ordinary)
+        state.windows[windowID] = window.with { next in
+            next.frame = frame
+            next.displayID = targetDisplay.id
+            next.spaceID = targetSpaceID ?? next.spaceID
+        }
+        return frame == window.frame ? nil : FrameWriteRequest(windowID: windowID, pid: window.pid, targetFrame: frame, lane: .ordinary)
     }
 
     private static func commitZoneSnap(
@@ -342,10 +348,9 @@ public enum ZoneTransitions: Sendable {
         state.zones = state.zones.remembering(zoneIndices, for: appKey)
         if let primaryZone = zoneIndices.first {
             let slotKey = ZoneSlotKey(surface: surface, zoneIndex: primaryZone)
-            let existingTarget = state.zoneTabs[slotKey]
-            var updatedTabs = state.zoneTabs.compactMapValues { group in group.removing(window.id) }
-            updatedTabs[slotKey] = (existingTarget ?? InZoneTabGroup(windowIDs: [])).adding(window.id)
-            state.zoneTabs = updatedTabs
+            let existingTarget = state.zoneTabs[slotKey] ?? InZoneTabGroup(windowIDs: [])
+            state.zoneTabs = state.zoneTabs.compactMapValues { group in group.removing(window.id) }
+            state.zoneTabs[slotKey] = existingTarget.adding(window.id)
         }
         let targetSpace = surface.spaceID != 0 ? surface.spaceID : nil
         return PlacementTransitions.commitWindowFrame(
@@ -361,39 +366,32 @@ public enum ZoneTransitions: Sendable {
     private static func reanchorStashedWindow(
         _ window: WindowSnapshot,
         entry: StashEntry<CGWindowID>,
-        previousByID: [DisplayID: DisplayFrame],
+        previousByID: [UInt32: DisplayFrame],
         fallbackDisplay: DisplayFrame,
         state: inout DesktopState,
     ) -> FrameWriteRequest? {
-        let targetDisplay =
-            DisplayFrame.outerEdgeDisplay(for: entry.edge.rectEdge, in: state.displays)
-            ?? previousByID[entry.displayID].flatMap { prior in state.display(uuid: prior.uuid) }
+        let source =
+            previousByID[entry.displayID].flatMap { prior in state.display(uuid: prior.uuid) }
             ?? state.display(id: entry.displayID)
             ?? fallbackDisplay
+        let targetDisplay = DisplayFrame.outerEdgeDisplay(for: entry.edge.rectEdge, from: source.id, in: state.displays) ?? source
         let remappedRestored = DisplayFrame.clampedRect(
             entry.restoredFrame,
             to: targetDisplay.usableBounds,
             minSize: state.policy.minimumWindowSize,
         )
-        var nextEntries = state.stash.entries
-        nextEntries[window.id] = StashEntry(
-            windowID: entry.windowID,
-            edge: entry.edge,
-            restoredFrame: remappedRestored,
-            displayID: targetDisplay.id,
-            peekSize: entry.peekSize,
-            isRevealed: entry.isRevealed,
-        )
-        state.stash = StashLedger(entries: nextEntries, persistedCommands: state.stash.persistedCommands)
+        state.stash = state.stash.reanchoring(window.id, to: targetDisplay, frame: remappedRestored)
         guard
             let stashedFrame = state.stash.stashedFrame(
                 for: window.id,
                 in: targetDisplay.usableBounds,
                 policy: state.policy.stash.geometry,
-            ),
-            stashedFrame != window.frame
+            )
         else { return nil }
-        state.windows[window.id] = window.updating(frame: stashedFrame, displayID: targetDisplay.id)
-        return FrameWriteRequest(windowID: window.id, pid: window.pid, targetFrame: stashedFrame, lane: .park)
+        state.windows[window.id] = window.with { next in
+            next.frame = stashedFrame
+            next.displayID = targetDisplay.id
+        }
+        return stashedFrame == window.frame ? nil : FrameWriteRequest(windowID: window.id, pid: window.pid, targetFrame: stashedFrame, lane: .park)
     }
 }

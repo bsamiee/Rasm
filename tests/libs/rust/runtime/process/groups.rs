@@ -7,7 +7,7 @@ use tempfile::TempDir;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use crate::{BOUND, Failure, GRACE, peer, pids};
+use crate::{BOUND, Failure, GRACE, Missing, peer, pids};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,8 +27,8 @@ async fn dropping_group_ends_child_and_grandchild() -> Result<(), Failure> {
     let mut command = peer(folder.path(), "tree");
     command.stdout(Stdio::piped()).stdin(Stdio::null());
     let mut child = grouped(command, GRACE)?;
-    let leader = child.id().and_then(NonZero::new).ok_or(Failure::Missing("leader pid"))?;
-    let [reported, grandchild] = pids(child.stdout().take().ok_or(Failure::Missing("stdout"))?).await?;
+    let leader = child.id().and_then(NonZero::new).ok_or(Failure::Missing(Missing::LeaderPid))?;
+    let [reported, grandchild] = pids(child.stdout().take().ok_or(Failure::Missing(Missing::Stdout))?).await?;
     assert_eq!(reported, leader);
     assert_ne!(grandchild, leader);
     drop(child);
@@ -42,8 +42,8 @@ async fn dropping_group_ends_child_and_grandchild() -> Result<(), Failure> {
 async fn killing_owner_process_ends_orphaned_tree() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut owner = peer(folder.path(), "owner").stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?;
-    let owner_pid = owner.id().and_then(NonZero::new).ok_or(Failure::Missing("owner PID"))?;
-    let [leader, grandchild] = pids(owner.stdout.take().ok_or(Failure::Missing("stdout"))?).await?;
+    let owner_pid = owner.id().and_then(NonZero::new).ok_or(Failure::Missing(Missing::OwnerPid))?;
+    let [leader, grandchild] = pids(owner.stdout.take().ok_or(Failure::Missing(Missing::Stdout))?).await?;
     assert_ne!(leader, owner_pid);
     assert_ne!(grandchild, leader);
     owner.start_kill()?;

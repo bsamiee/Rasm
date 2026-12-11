@@ -5,15 +5,15 @@ use dugong::{NoopWorkControl, RankDir};
 use kurbo::Size;
 use petgraph::stable_graph::NodeIndex;
 use proptest::prelude::*;
-use proptest::property_test as proptest;
+use proptest::property_test;
 use rasm_graph_layout::{Drawing, Interpolation, Node, layered};
 use rstest::rstest;
 
-use crate::{Failure, canvas_encloses, encloses, endpoints, extent, graph, node};
+use crate::{Failure, Missing, canvas_encloses, encloses, endpoints, extent, graph, node};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[proptest(config = ProptestConfig::with_cases(32))]
+#[property_test(config = ProptestConfig::with_cases(32))]
 fn dag_ranks_follow_every_arc_in_each_direction(
     #[strategy = (2_usize..7).prop_flat_map(|count| (Just(count), proptest::collection::vec(any::<bool>(), count * count)))] input: (usize, Vec<bool>),
     #[strategy = proptest::sample::select(vec![RankDir::TB, RankDir::BT, RankDir::LR, RankDir::RL])] direction: RankDir,
@@ -31,7 +31,7 @@ fn dag_ranks_follow_every_arc_in_each_direction(
     prop_assert_eq!(drawing.graph.node_indices().collect::<Vec<_>>(), graph.node_indices().collect::<Vec<_>>());
     prop_assert_eq!(drawing.graph.edge_indices().collect::<Vec<_>>(), graph.edge_indices().collect::<Vec<_>>());
     for index in graph.edge_indices() {
-        let (source, target) = graph.edge_endpoints(index).ok_or(Failure::Missing("DAG arc"))?;
+        let (source, target) = graph.edge_endpoints(index).ok_or(Failure::Missing(Missing::DagArc))?;
         let (left, right) = (drawing.graph[source].frame, drawing.graph[target].frame);
         prop_assert!(
             match direction {
@@ -47,7 +47,7 @@ fn dag_ranks_follow_every_arc_in_each_direction(
     Ok(())
 }
 
-#[proptest(config = ProptestConfig::with_cases(24))]
+#[property_test(config = ProptestConfig::with_cases(24))]
 fn nested_clusters_enclose_children_titles_and_canvas(
     #[strategy = 1_usize..5] count: usize,
     #[strategy = 15_u32..60] title_width: u32,
@@ -67,13 +67,13 @@ fn nested_clusters_enclose_children_titles_and_canvas(
     for (child, parent) in iter::once((inner, outer)).chain((2..count + 2).map(|index| (NodeIndex::new(index), inner))) {
         let child = &drawing.graph[child];
         let parent = &drawing.graph[parent];
-        let title = parent.label.ok_or(Failure::Missing("cluster title"))?;
+        let title = parent.label.ok_or(Failure::Missing(Missing::ClusterTitle))?;
         encloses(parent.frame, child.frame);
         encloses(parent.frame, title);
         prop_assert!(title.y1 <= child.frame.y0 + 1.0e-7, "title {title:?} is above child {:?}", child.frame);
     }
     for routed in drawing.graph.edge_weights() {
-        let label = routed.label.ok_or(Failure::Missing("requested layered edge label"))?;
+        let label = routed.label.ok_or(Failure::Missing(Missing::RequestedLayeredEdgeLabel))?;
         assert_abs_diff_eq!(label.width(), 11.0, epsilon = 1.0e-7);
         assert_abs_diff_eq!(label.height(), 7.0, epsilon = 1.0e-7);
     }
@@ -90,7 +90,7 @@ fn one_dimensional_title_still_reserves_its_extent(#[case] width: f64, #[case] h
     graph[cluster] = node(width, height)?;
     graph[child].parent = Some(cluster);
     let drawing = layered::layout(&layered::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| layered::Edge { .. }, graph)?;
-    let title = drawing.graph[cluster].label.ok_or(Failure::Missing("one-dimensional title"))?;
+    let title = drawing.graph[cluster].label.ok_or(Failure::Missing(Missing::OneDimensionalTitle))?;
     assert_eq!(title.size(), Size::new(width, height), "title reserves every supplied dimension");
     encloses(drawing.graph[cluster].frame, title);
     assert!(title.y1 <= drawing.graph[child].frame.y0, "title is above child");

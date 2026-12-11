@@ -2,11 +2,12 @@ use core::hash::{Hash as _, Hasher as _};
 use core::hint::black_box;
 use std::io::Write as _;
 
-use rasm_bench::{BenchError, Xxh3, digest};
+use rasm_bench::BenchError;
 use ratatui::backend::{Backend as _, CrosstermBackend};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,13 +16,6 @@ pub(crate) enum Dirty {
     Sparse,
     Full,
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TILE_WIDTH: u16 = 4;
-const SPARSE_STEP: usize = 31;
-const BEFORE: &str = "柱אB";
-const AFTER: &str = "梁مA";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,6 +28,10 @@ pub(crate) struct Diff {
 
 impl Diff {
     pub(crate) fn prepared(area: Rect, dirty: Dirty) -> Result<(Self, u64, u64), BenchError> {
+        const TILE_WIDTH: u16 = 4;
+        const SPARSE_STEP: usize = 31;
+        const BEFORE: &str = "柱אB";
+        const AFTER: &str = "梁مA";
         let locations = || (0..area.height).flat_map(|y| (0..area.width).step_by(usize::from(TILE_WIDTH)).map(move |x| (x, y)));
         let changed = || {
             locations().enumerate().filter_map(move |(index, location)| match dirty {
@@ -72,7 +70,7 @@ impl Diff {
             prior = Some((x + TILE_WIDTH, y));
         }
         expected.extend_from_slice(b"\x1b[39m\x1b[49m\x1b[59m\x1b[0m");
-        Ok((Self { before, after, bytes: Vec::with_capacity(expected.len()) }, digest(&expected), cells))
+        Ok((Self { before, after, bytes: Vec::with_capacity(expected.len()) }, xxh3_64(&expected), cells))
     }
 
     pub(crate) fn ansi(&mut self) -> Result<(), BenchError> {
@@ -82,7 +80,7 @@ impl Diff {
         Ok(())
     }
 
-    pub(crate) fn ansi_digest(&self) -> u64 { digest(&self.bytes) }
+    pub(crate) fn ansi_digest(&self) -> u64 { xxh3_64(&self.bytes) }
 
     pub(crate) fn cells(&self) {
         for cell in self.before.diff_iter(&self.after) {

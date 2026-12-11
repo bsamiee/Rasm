@@ -24,6 +24,7 @@ pytestmark = pytest.mark.usefixtures("release_benchmark_data")
 
 def _place_stack(darkroom: SimpleNamespace, scene: bpy.types.Scene, profile: Literal["grade", "optics", "film"]) -> tuple[bpy.types.SceneCompositorEffect, ...]:
     catalog = darkroom.catalog
+    stops: float | None
     match profile:
         case "grade":
             stops, effects = 0.5, (catalog.primary, catalog.white_balance, catalog.curves)

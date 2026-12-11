@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/string_makers.hpp"
+#include "catch2/string_makers.hpp" // IWYU pragma: export
 
 namespace rasm::test {
 
@@ -39,6 +39,7 @@ public:
         return outcome.has_value();
     }
 
+private:
     auto describe() const -> std::string override {
         if constexpr (std::same_as<Target, std::in_place_t>) {
             return "expected success";
@@ -47,7 +48,6 @@ public:
         }
     }
 
-private:
     Target target_;
 };
 
@@ -59,9 +59,9 @@ public:
 
     auto match(const std::ranges::input_range auto& actual) const -> bool { return std::ranges::equal(actual, expected_, compare_); }
 
+private:
     auto describe() const -> std::string override { return std::format("elements match {} ({})", Catch::Detail::stringify(expected_), tolerance_); }
 
-private:
     Range expected_;
     Compare compare_;
     std::string tolerance_;
@@ -72,13 +72,13 @@ Approx_vector_matcher(Range, Compare, std::string) -> Approx_vector_matcher<Rang
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline constexpr auto ExpectedValue = []<typename Value = std::in_place_t>(Value value = Value{}) static { return Expected_matcher<Value>{std::move(value)}; };
+inline constexpr auto expected_value = []<typename Value = std::in_place_t>(Value value = Value{}) static { return Expected_matcher<Value>{std::move(value)}; };
 
-inline constexpr auto ExpectedRefusal = [](auto error) static { return Expected_matcher<std::unexpected<decltype(error)>>{std::unexpected{std::move(error)}}; };
+inline constexpr auto expected_refusal = [](auto error) static { return Expected_matcher<std::unexpected<decltype(error)>>{std::unexpected{std::move(error)}}; };
 
 template <std::ranges::input_range Range>
     requires(std::same_as<std::ranges::range_value_t<Range>, float> || std::same_as<std::ranges::range_value_t<Range>, double>)
-auto ApproxVec(Range&& expected, double absolute, double relative) {
+auto approx_vec(Range&& expected, double absolute, double relative) {
     using Scalar = std::ranges::range_value_t<Range>;
     return Approx_vector_matcher{
         std::ranges::to<std::vector<Scalar>>(std::forward<Range>(expected)),
@@ -88,18 +88,21 @@ auto ApproxVec(Range&& expected, double absolute, double relative) {
             return std::isfinite(actual) && std::isfinite(wanted)
                    && (Catch::Matchers::WithinAbs(static_cast<double>(wanted), absolute) || Catch::Matchers::WithinRel(static_cast<double>(wanted), relative)).match(static_cast<double>(actual));
         },
-        std::format("absolute <= {} or relative <= {}", absolute, relative)};
+        std::format("absolute <= {} or relative <= {}", absolute, relative),
+        };
 }
 
 template <std::ranges::input_range Range>
     requires(std::same_as<std::ranges::range_value_t<Range>, float> || std::same_as<std::ranges::range_value_t<Range>, double>)
-auto ApproxVec(Range&& expected, std::uint64_t ulps) {
+auto approx_vec(Range&& expected, std::uint64_t ulps) {
     using Scalar = std::ranges::range_value_t<Range>;
-    return Approx_vector_matcher{std::ranges::to<std::vector<Scalar>>(std::forward<Range>(expected)),
-                                 [ulps](std::same_as<Scalar> auto actual, Scalar wanted) {
-                                     return std::isfinite(actual) && std::isfinite(wanted) && Catch::Matchers::WithinULP(wanted, ulps).match(static_cast<double>(actual));
-                                 },
-                                 std::format("ULP distance <= {}", ulps)};
+    return Approx_vector_matcher{
+        std::ranges::to<std::vector<Scalar>>(std::forward<Range>(expected)),
+        [ulps](std::same_as<Scalar> auto actual, Scalar wanted) {
+            return std::isfinite(actual) && std::isfinite(wanted) && Catch::Matchers::WithinULP(wanted, ulps).match(static_cast<double>(actual));
+        },
+        std::format("ULP distance <= {}", ulps),
+    };
 }
 
 }

@@ -8,7 +8,7 @@ use rstest::rstest;
 use serde_json::{Value, json};
 use sysexits::ExitCode;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,7 +32,7 @@ fn router_error_maps_remedy_and_tool_error_result(#[case] error: RouterError, #[
     assert_eq!(error.code(), code, "router error code");
     assert_eq!(error.next().map(|next| next.to_string()), expected_next.map(str::to_owned), "router next remedy");
     let CallToolResponse::Complete(result) = ToolError(error).into_call_tool_result()? else {
-        return Err(Failure::Missing("complete tool error result"));
+        return Err(Failure::Missing(Missing::CompleteToolErrorResult));
     };
     assert_eq!(result.is_error, Some(true), "ToolError sets is_error = true");
     let text: String = result.content.iter().filter_map(|block| block.as_text()).map(|block| block.text.as_str()).collect();

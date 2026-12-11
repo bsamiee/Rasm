@@ -6,7 +6,6 @@
 #include <iterator>
 #include <limits>
 #include <ranges>
-#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>

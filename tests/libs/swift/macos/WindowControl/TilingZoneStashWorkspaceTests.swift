@@ -1,14 +1,13 @@
-import CasePaths
-import CasePathsCore
-import CoreGraphics
-import CustomDump
-import DesktopInput
-import Foundation
-import System
-import Testing
-import WindowControl
-import WindowLayout
-import WindowServer
+internal import CasePaths
+internal import CasePathsCore
+internal import CoreGraphics
+internal import CustomDump
+internal import Foundation
+internal import System
+internal import Testing
+internal import WindowControl
+internal import WindowLayout
+internal import WindowServer
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -43,8 +42,8 @@ private enum DomainFixtures {
         appName: String = "App",
         title: String = "Window",
         frame: CGRect = CGRect(x: 100, y: 100, width: 600, height: 500),
-        displayID: DisplayID = 1,
-        spaceID: SpaceID = 10,
+        displayID: UInt32 = 1,
+        spaceID: UInt64 = 10,
         isSticky: Bool = false,
     ) -> WindowSnapshot {
         WindowSnapshot(
@@ -444,12 +443,16 @@ struct TilingZoneStashWorkspaceTests {
         )
         var state = DomainFixtures.makeState(windows: [runningEditor])
         let layoutID = UUID()
+        let surface = ZoneSurfaceKey(displayUUID: DomainFixtures.primaryUUID, spaceID: 10)
+        let layout = ZoneLayout(name: "Four Columns", kind: .columns(count: 4, spacing: 0))
+        _ = WindowControlReducer.reduce(state: &state, event: .zoneAssignLayout(layout: layout, surface: surface))
 
         let captureEffects = WindowControlReducer.reduce(
             state: &state,
             event: .workspaceLayoutCapture(name: "Coding", id: layoutID),
         )
         expectNoDifference(state.workspaceLayouts[layoutID]?.apps.count, 1)
+        expectNoDifference(state.workspaceLayouts[layoutID]?.apps.first?.zoneIndices, [0, 1])
         #expect(captureEffects.contains { effect in effect.is(\.persistWorkspaceLayout) })
 
         let expanded = WorkspaceLayoutSnapshot(
@@ -458,7 +461,8 @@ struct TilingZoneStashWorkspaceTests {
                 WorkspaceAppSnapshot(
                     bundleID: "com.example.Editor",
                     displayUUID: DomainFixtures.primaryUUID,
-                    normalizedFrame: CGRect(x: 0.5, y: 0, width: 0.5, height: 1),
+                    normalizedFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1),
+                    zoneIndices: [2, 3],
                     launchTarget: .appBundle(bundleID: "com.example.Editor"),
                 ),
                 WorkspaceAppSnapshot(
@@ -478,7 +482,7 @@ struct TilingZoneStashWorkspaceTests {
         #expect(applyEffects.contains(.launchTarget(target: .url(urlString: "https://example.com/docs"), bundleID: "com.example.Docs")))
     }
 
-    @Test func fileLayoutStorePersistsLoadsAndDeletesAtomically() throws {
+    @Test func fileLayoutPersistencePersistsLoadsAndDeletesAtomically() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(component: "wc-layouts-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer {
@@ -488,7 +492,7 @@ struct TilingZoneStashWorkspaceTests {
                 Issue.record(error)
             }
         }
-        let store = FileLayoutStore(directory: FilePath(tempDir.path(percentEncoded: false)))
+        let store = LayoutPersistence.file(directory: FilePath(tempDir.path(percentEncoded: false)))
         let layout = WorkspaceLayoutSnapshot(
             name: "Studio",
             apps: [
@@ -500,12 +504,12 @@ struct TilingZoneStashWorkspaceTests {
             ],
         )
 
-        try store.save(layout)
-        let loaded = try store.loadAll()
+        try await store.save(layout)
+        let loaded = try await store.loadAll()
         expectNoDifference(loaded, [layout])
 
-        try store.delete(id: layout.id)
-        let afterDelete = try store.loadAll()
+        try await store.delete(layout.id)
+        let afterDelete = try await store.loadAll()
         expectNoDifference(afterDelete, [])
     }
 }

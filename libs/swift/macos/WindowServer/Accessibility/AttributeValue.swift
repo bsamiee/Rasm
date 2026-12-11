@@ -33,6 +33,7 @@ public enum AttributeValue: Hashable, Sendable {
                 try value.decodeIfMatching(Bool.self).map(Self.bool)
                 ?? value.decodeIfMatching(Double.self).map(Self.number)
                 ?? value.decodeIfMatching(CGRect.self).map(Self.rect)
+                ?? (try? value.decode(Date.self)).map(Self.date)
                 ?? .text(value.decode(String.self))
         }
 
@@ -80,7 +81,8 @@ public enum AttributeValue: Hashable, Sendable {
             case .text(let text): .text(text)
             case .url(let url): .text(url.absoluteString)
             case .date(let date): .date(date)
-            case .point, .size, .rect, .color, .range, .element, .list, .record, .refused: nil
+            case .rect(let frame): .rect(frame)
+            case .point, .size, .color, .range, .element, .list, .record, .refused: nil
         }
     }
 

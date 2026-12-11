@@ -6,10 +6,10 @@ use tango_bench::{Benchmark, benchmark_fn, tango_benchmarks};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Paired(Vec<Benchmark>);
+struct Runner(Vec<Benchmark>);
 
-impl workloads::Runner for Paired {
-    fn case<P, W, V, T>(&mut self, name: String, _gate: workloads::AllocationGate, prepare: P)
+impl Runner {
+    fn case<P, W, V, T>(&mut self, name: &str, _gate: workloads::AllocationGate, prepare: P)
     where
         P: Fn() -> (W, V) + 'static,
         W: Fn() -> T + 'static,
@@ -31,7 +31,7 @@ mod workloads;
 fn benchmarks() -> Vec<Benchmark> {
     #[cfg(target_os = "macos")]
     rasm_bench::must(rasm_bench::request_interactive_qos());
-    let mut runner = Paired(Vec::new());
+    let mut runner = Runner(Vec::new());
     workloads::register(&mut runner);
     runner.0
 }

@@ -30,18 +30,14 @@ pub enum Method {
 
 fn t_eval(instants: &[Time]) -> Vec<f64> { instants.iter().map(Time::get::<second>).collect() }
 
-fn reached(instants: &[Time], reason: OdeSolverStopReason<f64>) -> (&[Time], Option<(Time, usize)>) {
-    match reason {
+fn recorded(instants: &[Time], reason: OdeSolverStopReason<f64>) -> (Vec<usize>, Vec<Time>, Option<Stop>) {
+    let (written, root) = match reason {
         OdeSolverStopReason::RootFound(t_root, function) => {
             let instant = Time::new::<second>(t_root);
             (instants.split_once(|later| *later > instant).map_or(instants, |(written, _)| written), Some((instant, function)))
         }
         OdeSolverStopReason::InternalTimestep | OdeSolverStopReason::TstopReached => (instants, None),
-    }
-}
-
-fn recorded(instants: &[Time], reason: OdeSolverStopReason<f64>) -> (Vec<usize>, Vec<Time>, Option<Stop>) {
-    let (written, root) = reached(instants, reason);
+    };
     let appended = root.filter(|(instant, _)| written.last().is_none_or(|earlier| earlier < instant)).map(|(instant, _)| (written.len(), instant));
     let (columns, times) = written.iter().copied().enumerate().chain(appended).unzip();
     (columns, times, root.map(|(_, function)| Stop::Root { function }))

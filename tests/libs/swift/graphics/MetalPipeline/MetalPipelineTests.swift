@@ -4,6 +4,7 @@ import Metal
 import MetalFX
 @testable import MetalPipeline
 import QuartzCore
+internal import ShaderLayout
 import TestSupport
 import Testing
 import simd
@@ -17,22 +18,15 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
 @Suite
 struct MetalPipelineUnitTests {
     @Test
-    func clampsArgumentTableSizesToMetal4HardwareBounds() {
-        let clampedHigh = ArgumentTableSizes(buffers: 99, textures: 500, samplers: 64)
-        expectNoDifference(clampedHigh, ArgumentTableSizes(buffers: 31, textures: 128, samplers: 16))
-
-        let clampedLow = ArgumentTableSizes(buffers: -4, textures: -1, samplers: -2)
-        expectNoDifference(clampedLow, ArgumentTableSizes(buffers: 0, textures: 0, samplers: 0))
-    }
-
-    @Test
     func packsAndClampsPoint16QuantizedCoordinatesAndCurveFlag() {
         let exact = Point16(x: 12_345, y: 23_456, isCurve: true)
+        expectNoDifference(exact.packed, 0x5BA0_B039)
         expectNoDifference(exact.x, 12_345)
         expectNoDifference(exact.y, 23_456)
         expectNoDifference(exact.isCurve, true)
 
         let clamped = Point16(x: 50_000, y: 40_000, isCurve: false)
+        expectNoDifference(clamped.packed, 0x7FFF_7FFF)
         expectNoDifference(clamped.x, 0x7FFF)
         expectNoDifference(clamped.y, 0x7FFF)
         expectNoDifference(clamped.isCurve, false)
@@ -117,7 +111,7 @@ struct MetalPipelineUnitTests {
             viewportHeight: 128,
         )
         expectNoDifference(degenerateScene.primitives.count, 1)
-        #expect(degenerateScene.primitives[0].pointCount >= 5)
+        #expect(degenerateScene.primitives[0].quadCount >= 2)
     }
 
     @Test
@@ -131,7 +125,11 @@ struct MetalPipelineUnitTests {
             fillColor: SIMD4<Float>(1, 0, 0, 1),
         )
         let shiftedTint = VectorPath(
-            segments: triangle.segments,
+            segments: [
+                .line(SIMD2<Float>(18, 18), SIMD2<Float>(66, 18)),
+                .line(SIMD2<Float>(66, 18), SIMD2<Float>(42, 66)),
+                .line(SIMD2<Float>(42, 66), SIMD2<Float>(18, 18)),
+            ],
             fillColor: SIMD4<Float>(0, 1, 0, 1),
         )
         let scene = VectorGeometry.buildScene(
@@ -141,8 +139,8 @@ struct MetalPipelineUnitTests {
         )
         expectNoDifference(scene.primitives.count, 2)
         expectNoDifference(scene.deduplicatedGeometryCount, 1)
-        expectNoDifference(scene.primitives[0].pointOffset, scene.primitives[1].pointOffset)
-        expectNoDifference(scene.primitives[0].pointCount, 7)
+        expectNoDifference(scene.primitives[0].moleculeOffset, scene.primitives[1].moleculeOffset)
+        expectNoDifference(scene.primitives[0].quadCount, 3)
 
         let a = [Point16(x: 10, y: 20, isCurve: false), Point16(x: 30, y: 40, isCurve: false)]
         let b = [Point16(x: 10, y: 20, isCurve: true), Point16(x: 30, y: 40, isCurve: false)]
@@ -151,6 +149,26 @@ struct MetalPipelineUnitTests {
             VectorGeometry.xxh64(a, bounds: SIMD4<Float>(-0.0, 0.0, 64, 64)),
             VectorGeometry.xxh64(a, bounds: SIMD4<Float>(0.0, -0.0, 64, 64)),
         )
+
+        let parallelPaths: [VectorPath] = (0..<24).map { index in
+            let dx = Float((index % 6) * 10)
+            let dy = Float((index / 6) * 10)
+            let shift = SIMD2<Float>(dx, dy)
+            let scale: Float = index.isMultiple(of: 2) ? 1 : 1.5
+            return VectorPath(
+                segments: [
+                    .line(shift + SIMD2<Float>(0, 0), shift + SIMD2<Float>(12 * scale, 0)),
+                    .line(shift + SIMD2<Float>(12 * scale, 0), shift + SIMD2<Float>(6 * scale, 12 * scale)),
+                    .line(shift + SIMD2<Float>(6 * scale, 12 * scale), shift + SIMD2<Float>(0, 0)),
+                ],
+                fillColor: SIMD4<Float>(1, Float(index) / 24, 0, 1),
+            )
+        }
+        let parallelScene = VectorGeometry.buildScene(paths: parallelPaths, viewportWidth: 256, viewportHeight: 256)
+        expectNoDifference(parallelScene.primitives.count, 24)
+        expectNoDifference(parallelScene.deduplicatedGeometryCount, 2)
+        expectNoDifference(parallelScene.primitives[0].moleculeOffset, parallelScene.primitives[2].moleculeOffset)
+        expectNoDifference(parallelScene.primitives[1].moleculeOffset, parallelScene.primitives[3].moleculeOffset)
     }
 
     @Test
@@ -173,65 +191,40 @@ struct MetalPipelineUnitTests {
 @Suite(.enabled(if: hasMetal4Device), .serialized)
 struct MetalPipelineHardwareTests {
     @Test
-    func loadsBundledMetal4EffectsLibraryAndVerifiesAllKernelAndHUDEntryPoints() throws {
+    func reflectsShaderLayoutsAcrossComputeKernels() async throws {
         let oracle = try MetalOracleHarness()
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
-        let expectedNames: [String] = [
-            "blur_karis_downsample",
-            "blur_kawase_downsample",
-            "blur_kawase_upsample",
-            "blur_separable",
-            "clear_glass_effect",
-            "field_procedural_plasma",
-            "field_reaction_diffusion",
-            "focus_border_fragment",
-            "focus_border_vertex",
-            "layer_effects_sdf",
-            "liquid_lens_effect",
-            "particle_render",
-            "particle_step",
-            "radial_menu_fragment",
-            "radial_menu_vertex",
-            "tiling_guide_fragment",
-            "tiling_guide_vertex",
-            "timestamp_primer",
-            "vector_quad_vertex",
-            "vector_resolve_compute",
-            "vector_resolve_fragment",
-            "vector_tile_bin",
-            "vector_winding_fragment",
-            "window_proxy_fragment",
-            "window_proxy_vertex",
-            "zone_field_fragment",
-            "zone_field_vertex",
-            "zone_overlay_fragment",
-            "zone_quad_vertex",
-        ]
-        for name in expectedNames {
-            #expect(library.functionNames.contains(name), "Missing kernel \(name) in Metal4Effects.metallib")
+        let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)
+
+        func bufferBinding(in bindings: [any MTLBinding], index: Int) throws -> (size: Int, offsets: [String: Int]) {
+            let binding = try #require(bindings.first { entry in entry.type == .buffer && entry.index == index } as? any MTLBufferBinding)
+            let structType = binding.bufferStructType ?? binding.bufferPointerType?.elementStructType()
+            let offsets = structType.map { reflected in Dictionary(uniqueKeysWithValues: reflected.members.map { member in (member.name, member.offset) }) } ?? [:]
+            return (binding.bufferPointerType?.dataSize ?? binding.bufferDataSize, offsets)
         }
-    }
 
-    @Test
-    func reflectsShaderABILayoutsAcrossComputeKernels() throws {
-        let oracle = try MetalOracleHarness()
-        let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
+        let clearGlass = try await pipelineLibrary.reflectComputeBindings(functionName: "clear_glass_effect")
+        let clearUniforms = try bufferBinding(in: clearGlass, index: 0)
+        expectNoDifference(clearUniforms.size, 96)
+        expectNoDifference(clearUniforms.offsets["feather"], 64)
 
-        let clearGlass = try oracle.reflectComputeBindings(in: library, functionName: "clear_glass_effect")
-        let clearUniforms = try #require(clearGlass.first { binding in binding.index == 0 })
-        expectNoDifference(clearUniforms.dataSize, 96)
-        expectNoDifference(clearUniforms.memberOffsets["feather"], 64)
+        let liquidLens = try await pipelineLibrary.reflectComputeBindings(functionName: "liquid_lens_effect")
+        let lensUniforms = try bufferBinding(in: liquidLens, index: 0)
+        expectNoDifference(lensUniforms.size, 96)
+        expectNoDifference(lensUniforms.offsets["corner_radius"], 64)
 
-        let liquidLens = try oracle.reflectComputeBindings(in: library, functionName: "liquid_lens_effect")
-        let lensUniforms = try #require(liquidLens.first { binding in binding.index == 0 })
-        expectNoDifference(lensUniforms.dataSize, 96)
-        expectNoDifference(lensUniforms.memberOffsets["corner_radius"], 64)
-
-        let vectorResolve = try oracle.reflectComputeBindings(in: library, functionName: "vector_resolve_compute")
-        let tileUniforms = try #require(vectorResolve.first { binding in binding.index == 0 })
-        let primitiveStruct = try #require(vectorResolve.first { binding in binding.index == 1 })
-        expectNoDifference(tileUniforms.dataSize, 32)
-        expectNoDifference(primitiveStruct.dataSize, 64)
+        let vectorResolve = try await pipelineLibrary.reflectComputeBindings(functionName: "vector_resolve_compute")
+        let tileUniforms = try bufferBinding(in: vectorResolve, index: 0)
+        let primitiveStruct = try bufferBinding(in: vectorResolve, index: 1)
+        expectNoDifference(tileUniforms.size, 32)
+        expectNoDifference(primitiveStruct.size, 64)
+        let clipSpan = try bufferBinding(in: vectorResolve, index: 5)
+        let clipGeometry = try bufferBinding(in: vectorResolve, index: 6)
+        expectNoDifference(clipSpan.size, 8)
+        expectNoDifference(clipSpan.offsets, ["offset": 0, "count": 4])
+        expectNoDifference(clipGeometry.size, 32)
+        expectNoDifference(clipGeometry.offsets["molecule_offset"], 16)
+        expectNoDifference(clipGeometry.offsets["opacity"], 28)
     }
 
     @Test
@@ -257,6 +250,15 @@ struct MetalPipelineHardwareTests {
         let reused = try arena.allocate(SIMD4<Float>(5, 6, 7, 8))
         expectNoDifference(reused.gpuAddress, first.gpuAddress)
         expectNoDifference(arena.buffers.count, slabCountAfterGrowth)
+
+        let unregistered = arena.consumeUnregisteredBuffers()
+        expectNoDifference(unregistered.count, slabCountAfterGrowth)
+        expectNoDifference(arena.consumeUnregisteredBuffers().isEmpty, true)
+        arena.reset()
+        let evicted = arena.trimUnusedSlabs(afterIdleFrames: 1)
+        let remainingSlabs = arena.buffers.count
+        #expect(!evicted.isEmpty)
+        #expect(remainingSlabs < slabCountAfterGrowth)
     }
 
     @Test
@@ -362,38 +364,42 @@ struct MetalPipelineHardwareTests {
         #expect(try ring.tryAcquireSlot() == nil)
 
         let executor = ManualTaskExecutor()
-        let cancelledWaiter = Task<Result<Int, MetalPipelineError>, Never>(executorPreference: executor) {
-            await Result(catching: { () async throws(MetalPipelineError) -> Int in
-                let slot = try await ring.acquireSlot()
-                let index = slot.index
-                ring.releaseUnusedSlot(slot)
-                return index
-            })
+        let (grants, grantContinuation) = AsyncStream<Int>.makeStream()
+        let waiters = (0..<3).map { marker in
+            let waiter = Task<Result<Int, MetalPipelineError>, Never>(executorPreference: executor) {
+                do throws(MetalPipelineError) {
+                    let slot = try await ring.acquireSlot()
+                    let index = slot.index
+                    grantContinuation.yield(marker)
+                    ring.releaseUnusedSlot(slot)
+                    return .success(index)
+                } catch {
+                    return .failure(error)
+                }
+            }
+            executor.drain()
+            return waiter
         }
-        let grantedWaiter = Task<Result<Int, MetalPipelineError>, Never>(executorPreference: executor) {
-            await Result(catching: { () async throws(MetalPipelineError) -> Int in
-                let slot = try await ring.acquireSlot()
-                let index = slot.index
-                ring.releaseUnusedSlot(slot)
-                return index
-            })
-        }
-
-        executor.drain()
-        cancelledWaiter.cancel()
-        executor.drain()
-        let cancelledOutcome = await cancelledWaiter.value
-        guard case .failure(let cancelError) = cancelledOutcome else {
-            Issue.record("Expected cancelled waiter to fail")
-            return
-        }
-        expectNoDifference(cancelError.reason, .cancelled)
 
         ring.releaseUnusedSlot(slot0)
+        #expect(try ring.tryAcquireSlot() == nil, "A slot reserved for the oldest waiter cannot be stolen")
+        waiters[0].cancel()
         executor.drain()
-        let acquiredOutcome = await grantedWaiter.value
-        let acquiredIndex = try acquiredOutcome.get()
-        expectNoDifference(acquiredIndex, 0)
+        let cancelledOutcome = await waiters[0].value
+        #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .cancelled)) {
+            _ = try cancelledOutcome.get()
+        }
+        let firstGrant = try await waiters[1].value.get()
+        let secondGrant = try await waiters[2].value.get()
+        expectNoDifference([firstGrant, secondGrant], [0, 0])
+        grantContinuation.finish()
+        var grantOrder = grants.makeAsyncIterator()
+        let grantedFirst = await grantOrder.next()
+        let grantedSecond = await grantOrder.next()
+        let grantedThird = await grantOrder.next()
+        expectNoDifference(grantedFirst, 1)
+        expectNoDifference(grantedSecond, 2)
+        expectNoDifference(grantedThird, nil)
         ring.releaseUnusedSlot(slot1)
         ring.releaseUnusedSlot(slot2)
 
@@ -423,6 +429,61 @@ struct MetalPipelineHardwareTests {
         let recoveredTicket = try ring.submit(recoveredSlot, label: "PostRecovery") { _ in }
         let recoveredMetrics = try await ring.awaitCompletion(recoveredTicket)
         expectNoDifference(recoveredMetrics.error, nil)
+
+        let unknownID = recoveredTicket.rawValue + 99
+        await #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .invalidPassUsage("Unknown submission \(unknownID)"))) {
+            _ = try await ring.awaitCompletion(FrameSubmissionID(unknownID))
+        }
+    }
+
+    @Test
+    func queueHandoffWaitsBeforeReadingAndSignalsOnlyAfterGPUWrites() async throws {
+        let oracle = try MetalOracleHarness()
+        let ring = try FrameRing(device: oracle.device)
+        let event = try #require(oracle.device.makeSharedEvent())
+        let producerQueue = try #require(oracle.device.makeCommandQueue())
+        let source = try oracle.makeBuffer(copying: UInt32(0x1122_3344))
+        let destination = try oracle.makeBuffer(copying: UInt32(0))
+        let readback = try oracle.makeBuffer(copying: UInt32(0))
+        let handoff = CoreImageHandoff(event: event, signalValue: 2, waitValue: 1)
+
+        let waitingSlot = try await ring.acquireSlot()
+        let ticket = try ring.submit(
+            waitingSlot,
+            waitingFor: handoff.queueWait.map { [$0] } ?? [],
+            signaling: handoff.queueSignal.map { [$0] } ?? [],
+        ) { graph throws(MetalPipelineError) in
+            try graph.computePass { pass in
+                pass.copy(from: source, sourceOffset: 0, to: destination, destinationOffset: 0, size: 4)
+            }
+        }
+
+        let producer = try #require(producerQueue.makeCommandBuffer())
+        let writer = try #require(producer.makeBlitCommandEncoder())
+        writer.fill(buffer: source, range: 0..<4, value: 0xA7)
+        writer.endEncoding()
+        producer.encodeSignalEvent(event, value: 1)
+        producer.commit()
+
+        let consumer = try #require(producerQueue.makeCommandBuffer())
+        consumer.encodeWaitForEvent(event, value: 2)
+        let reader = try #require(consumer.makeBlitCommandEncoder())
+        reader.copy(from: destination, sourceOffset: 0, to: readback, destinationOffset: 0, size: 4)
+        reader.endEncoding()
+        let (completion, completed) = AsyncStream<Void>.makeStream()
+        consumer.addCompletedHandler { _ in
+            completed.yield(())
+            completed.finish()
+        }
+        consumer.commit()
+        _ = try await ring.awaitCompletion(ticket)
+        let signaled = event.signaledValue
+        expectNoDifference(signaled, 2)
+        if signaled < 2 { event.signaledValue = 2 }
+        var completionIterator = completion.makeAsyncIterator()
+        _ = await completionIterator.next()
+        expectNoDifference(consumer.status, .completed)
+        expectNoDifference(unsafe readback.contents().load(as: UInt32.self), 0xA7A7_A7A7)
     }
 
     @Test
@@ -441,47 +502,23 @@ struct MetalPipelineHardwareTests {
         let targetTexture = try oracle.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
         let rectPath = VectorPath(
             segments: [
-                .line(SIMD2<Float>(16, 16), SIMD2<Float>(48, 16)),
-                .line(SIMD2<Float>(48, 16), SIMD2<Float>(48, 48)),
-                .line(SIMD2<Float>(48, 48), SIMD2<Float>(16, 48)),
-                .line(SIMD2<Float>(16, 48), SIMD2<Float>(16, 16)),
+                .line(SIMD2<Float>(8, 16), SIMD2<Float>(24, 16)),
+                .line(SIMD2<Float>(24, 16), SIMD2<Float>(24, 48)),
+                .line(SIMD2<Float>(24, 48), SIMD2<Float>(8, 48)),
+                .line(SIMD2<Float>(8, 48), SIMD2<Float>(8, 16)),
+                .line(SIMD2<Float>(40, 8), SIMD2<Float>(56, 8)),
+                .line(SIMD2<Float>(56, 8), SIMD2<Float>(56, 40)),
+                .line(SIMD2<Float>(56, 40), SIMD2<Float>(40, 40)),
+                .line(SIMD2<Float>(40, 40), SIMD2<Float>(40, 8)),
             ],
             fillColor: SIMD4<Float>(1, 0, 0, 1),
         )
         let scene = VectorGeometry.buildScene(paths: [rectPath], viewportWidth: 64, viewportHeight: 64)
-        let sceneBuffers = try scene.makeBuffers(device: oracle.device)
-
-        struct VectorBindingLayout: ShaderBindingLayout {
-            struct Parameters: BitwiseCopyable {
-                let outputID: MTLResourceID
-                let uniformAddress: MTLGPUAddress
-                let primitiveAddress: MTLGPUAddress
-                let pointAddress: MTLGPUAddress
-            }
-
-            static let tableSizes = ArgumentTableSizes(buffers: 3, textures: 1)
-
-            static func bind(_ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch _: inout ScratchArena) throws(MetalPipelineError) {
-                table.setTexture(parameters.outputID, at: 0)
-                table.setAddress(parameters.uniformAddress, at: 0)
-                table.setAddress(parameters.primitiveAddress, at: 1)
-                table.setAddress(parameters.pointAddress, at: 2)
-            }
-        }
+        let sceneBuffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
 
         let slot = try await ring.acquireSlot()
         let submissionID = try ring.submit(slot, label: "VectorComputeTest") { graph throws(MetalPipelineError) in
-            graph.residency.retain([targetTexture, sceneBuffers.uniformBuffer, sceneBuffers.primitiveBuffer, sceneBuffers.pointBuffer])
-            graph.residency.retain(computePipeline: vectorPipeline)
-            let table = try graph.bindLayout(
-                VectorBindingLayout.self,
-                parameters: VectorBindingLayout.Parameters(
-                    outputID: targetTexture.gpuResourceID,
-                    uniformAddress: sceneBuffers.uniformBuffer.gpuAddress,
-                    primitiveAddress: sceneBuffers.primitiveBuffer.gpuAddress,
-                    pointAddress: sceneBuffers.pointBuffer.gpuAddress,
-                ),
-            )
+            let table = try sceneBuffers.bindResolve(output: targetTexture, into: &graph)
             try graph.computePass(label: "WarmReadPass", usages: [PassResourceUsage(resource: ResourceID(1), access: .read(stages: .dispatch))]) { pass in
                 primer.prime(pass.encoder)
                 pass.writeTimestamp(counterHeap: counterHeap, index: 0)
@@ -497,18 +534,23 @@ struct MetalPipelineHardwareTests {
         expectNoDifference(metrics.error, nil)
         #expect(metrics.gpuEndTime >= metrics.gpuStartTime)
 
-        if let resolved = try counterHeap.resolveCounterRange(0..<2) {
-            let ticks = TimestampPrimer.deduplicatedTicks(from: resolved)
-            #expect(!ticks.isEmpty)
-        }
+        let resolvedData = try counterHeap.resolveCounterRange(0..<2)
+        let resolved = try #require(resolvedData)
+        let ticks = TimestampPrimer.deduplicatedTicks(from: resolved)
+        #expect(!ticks.isEmpty)
 
         let texels = MetalOracleHarness.readRGBA8Texels(from: targetTexture)
-        let centerIndex = (32 * 64 + 32) * 4
+        let centerIndex = (32 * 64 + 16) * 4
+        let gapIndex = (10 * 64 + 32) * 4
+        let secondIndex = (32 * 64 + 48) * 4
         let cornerIndex = (4 * 64 + 4) * 4
         #expect(texels[centerIndex] >= 250)
         #expect(texels[centerIndex + 1] <= 5)
         #expect(texels[centerIndex + 3] >= 250)
         expectNoDifference(texels[cornerIndex + 3], 0)
+        expectNoDifference(texels[gapIndex + 3], 0)
+        #expect(texels[secondIndex] >= 250)
+        #expect(texels[secondIndex + 3] >= 250)
 
         let renderTargetTexture = try oracle.makeTexture(width: 16, height: 16, pixelFormat: .rgba8Unorm, usage: [.renderTarget])
         let descriptor = MTL4RenderPassDescriptor()
@@ -524,6 +566,60 @@ struct MetalPipelineHardwareTests {
             }
         }
         expectNoDifference(ring.inFlightCount, 0)
+    }
+
+    @Test
+    func vectorResolveMatchesEvenOddHoleAndNestedClipWithMultiplyAcrossPartialTiles() async throws {
+        let oracle = try MetalOracleHarness()
+        let library = try PipelineLibrary(device: oracle.device)
+        let ring = try FrameRing(device: oracle.device)
+        let pipeline = try await library.computePipeline(functionName: "vector_resolve_compute")
+        let width = 43
+        let height = 29
+        let scene = VectorGeometry.buildScene(
+            paths: [
+                VectorPath(
+                    segments: rectangleSegments(x: 2, y: 2, width: 33, height: 23),
+                    fillColor: SIMD4(0.8, 0.5, 0.25, 1),
+                ),
+                VectorPath(
+                    segments: rectangleSegments(x: 4, y: 3, width: 29, height: 21) + rectangleSegments(x: 12, y: 8, width: 9, height: 8),
+                    fillColor: SIMD4(0.25, 0.8, 0.5, 1),
+                    fillRule: .evenOdd,
+                    blendMode: .multiply,
+                    clips: [
+                        VectorClip(segments: rectangleSegments(x: 6, y: 4, width: 23, height: 18), opacity: 0.5),
+                        VectorClip(segments: rectangleSegments(x: 9, y: 6, width: 18, height: 14), opacity: 0.5),
+                    ],
+                ),
+            ],
+            viewportWidth: UInt32(width),
+            viewportHeight: UInt32(height),
+            tileSize: 8,
+        )
+        let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
+        let texture = try oracle.makeTexture(width: width, height: height, usage: [.shaderRead, .shaderWrite])
+        let slot = try await ring.acquireSlot()
+        let ticket = try ring.submit(slot) { graph throws(MetalPipelineError) in
+            let table = try buffers.bindResolve(output: texture, into: &graph)
+            try graph.computePass { pass in
+                pass.setComputePipelineState(pipeline)
+                pass.setArgumentTable(table)
+                pass.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+            }
+        }
+        _ = try await ring.awaitCompletion(ticket)
+        let actual = MetalOracleHarness.readRGBA8Texels(from: texture)
+        let expected: [UInt8] = (0..<(width * height)).flatMap { index -> [UInt8] in
+            let x = index % width
+            let y = index / width
+            let backdrop = (2..<35).contains(x) && (2..<25).contains(y)
+            let clipIntersection = (9..<27).contains(x) && (6..<20).contains(y)
+            let hole = (12..<21).contains(x) && (8..<16).contains(y)
+            return if !backdrop { [0, 0, 0, 0] } else if clipIntersection, !hole { [166, 121, 56, 255] } else { [204, 128, 64, 255] }
+        }
+        let maxError = zip(actual, expected).map { actualChannel, expectedChannel in abs(Int(actualChannel) - Int(expectedChannel)) }.max() ?? Int.max
+        #expect(maxError <= 2, "Nested 50% clips multiply to 25% coverage; source-over multiply changes only the clipped non-hole pixels")
     }
 
     @Test
@@ -561,7 +657,7 @@ struct MetalPipelineHardwareTests {
                         vertexFunction: "radial_menu_vertex",
                         fragmentFunction: "radial_menu_fragment",
                         colorPixelFormats: [.bgra8Unorm],
-                        blendingEnabled: [true],
+                        blendModes: [.premultipliedAlpha],
                         unspecialized: true,
                     )
                 }
@@ -586,10 +682,37 @@ struct MetalPipelineHardwareTests {
         attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
         attachment.rgbBlendOperation = .add
         let specialized = try await pipelineLibrary.specializeRenderPipeline(unspecialized, descriptor: specializedDescriptor)
+        let repeatedDescriptor = MTL4RenderPipelineDescriptor()
+        let repeatedAttachment = try #require(repeatedDescriptor.colorAttachments[0])
+        repeatedAttachment.pixelFormat = .bgra8Unorm
+        repeatedAttachment.blendingState = .enabled
+        repeatedAttachment.sourceRGBBlendFactor = .one
+        repeatedAttachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        repeatedAttachment.rgbBlendOperation = .add
+        let specializedCached = try await pipelineLibrary.specializeRenderPipeline(unspecialized, descriptor: repeatedDescriptor)
         #expect(specialized.device === oracle.device)
+        #expect(specialized === specializedCached)
+
+        let additiveRender = try await pipelineLibrary.renderPipeline(
+            vertexFunction: "radial_menu_vertex",
+            fragmentFunction: "radial_menu_fragment",
+            colorPixelFormats: [.bgra8Unorm],
+            blendModes: [.additive],
+            writeMasks: [.red, .all],
+        )
+        let maxBlendRender = try await pipelineLibrary.renderPipeline(
+            vertexFunction: "radial_menu_vertex",
+            fragmentFunction: "radial_menu_fragment",
+            colorPixelFormats: [.bgra8Unorm],
+            blendModes: [.max],
+        )
+        #expect(additiveRender !== maxBlendRender)
 
         await #expect(throws: MetalPipelineError(subject: "missing_kernel", reason: .functionNotFound("missing_kernel"))) {
             _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel")
+        }
+        await #expect(throws: MetalPipelineError(subject: "missing_ml", reason: .functionNotFound("missing_ml"))) {
+            _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml")
         }
 
         try await withTemporaryDirectory { directory in
@@ -606,7 +729,7 @@ struct MetalPipelineHardwareTests {
     }
 
     @Test
-    func counterHeapPoolEnforcesHardwareCapAndMetalFX4ProbeSucceeds() throws {
+    func counterHeapPoolRejectsDoubleReleaseAtHardwareCap() throws {
         let oracle = try MetalOracleHarness()
         let pool = CounterHeapPool(device: oracle.device)
         var acquired: [any MTL4CounterHeap] = []
@@ -617,130 +740,76 @@ struct MetalPipelineHardwareTests {
         #expect(throws: MetalPipelineError.self) {
             _ = try pool.acquire()
         }
-        if let first = acquired.popLast() {
-            pool.release(first)
-        }
+        let popped = acquired.popLast()
+        let first = try #require(popped)
+        pool.release(first)
+        pool.release(first)
         let recycled = try pool.acquire()
+        #expect(recycled === first)
+        #expect(throws: MetalPipelineError.self) {
+            _ = try pool.acquire()
+        }
         pool.release(recycled)
         for heap in acquired {
             pool.release(heap)
         }
-
-        #expect(MTLFXSpatialScalerDescriptor.supportsMetal4FX(oracle.device))
-        _ = GPUCapture.makeWholePassScope(commandQueue: oracle.commandQueue, label: "MetalPipelineTestScope")
     }
 
-    @Test
-    func reflectsOverlayShaderABILayoutsAcrossAllNineStructs() async throws {
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice().map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) ?? false))
+    func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
         let oracle = try MetalOracleHarness()
-        let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
-        let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)
+        let ring = try FrameRing(device: oracle.device)
+        let descriptor = MTLFXSpatialScalerDescriptor()
+        descriptor.colorTextureFormat = .rgba8Unorm
+        descriptor.outputTextureFormat = .rgba8Unorm
+        descriptor.inputWidth = 32
+        descriptor.inputHeight = 32
+        descriptor.outputWidth = 64
+        descriptor.outputHeight = 64
+        descriptor.colorProcessingMode = .linear
+        let compiler = try oracle.device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+        let scaler = try #require(descriptor.makeSpatialScaler(device: oracle.device, compiler: compiler))
 
-        let radial = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "radial_menu_vertex",
-            fragmentFunction: "radial_menu_fragment",
-            colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            reflection: [.bindingInfo, .bufferTypeInfo],
-        )
-        let radialUniforms = try requireRenderBuffer(in: radial.reflection?.fragmentBindings ?? [], index: 0)
-        expectNoDifference(radialUniforms.dataSize, 176)
-        expectNoDifference(radialUniforms.memberOffsets["viewport"], 0)
-        expectNoDifference(radialUniforms.memberOffsets["primary_color"], 16)
-        expectNoDifference(radialUniforms.memberOffsets["center"], 80)
-        expectNoDifference(radialUniforms.memberOffsets["time"], 112)
-        expectNoDifference(radialUniforms.memberOffsets["entry_scale"], 156)
-        expectNoDifference(radialUniforms.memberOffsets["ring_index"], 160)
-        expectNoDifference(radialUniforms.memberOffsets["flags"], 172)
+        let source = try makeSolidTexture(device: oracle.device, width: 32, height: 32, rgba: (51, 153, 204, 255))
+        let inputDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 32, height: 32, mipmapped: false)
+        inputDescriptor.storageMode = .private
+        inputDescriptor.usage = scaler.colorTextureUsage
+        let input = try #require(oracle.device.makeTexture(descriptor: inputDescriptor))
+        let outputDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 64, height: 64, mipmapped: false)
+        outputDescriptor.storageMode = .private
+        outputDescriptor.usage = scaler.outputTextureUsage
+        let output = try #require(oracle.device.makeTexture(descriptor: outputDescriptor))
+        let readback = try oracle.makeTexture(width: 64, height: 64, usage: [.shaderRead, .shaderWrite])
 
-        let viewport = try requireSubstruct(in: radial.reflection?.fragmentBindings ?? [], index: 0, memberName: "viewport")
-        expectNoDifference(viewport.dataSize, 16)
-        expectNoDifference(viewport.memberOffsets["inv_size"], 0)
-        expectNoDifference(viewport.memberOffsets["pixel_scale"], 8)
-        expectNoDifference(viewport.memberOffsets["inv_pixel_scale"], 12)
+        scaler.colorTexture = input
+        scaler.outputTexture = output
+        scaler.inputContentWidth = 32
+        scaler.inputContentHeight = 32
+        let inputID = ResourceID(1)
+        let outputID = ResourceID(2)
 
-        let zoneOverlay = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "zone_quad_vertex",
-            fragmentFunction: "zone_overlay_fragment",
-            colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            reflection: [.bindingInfo, .bufferTypeInfo],
-        )
-        let zoneUniforms = try requireRenderBuffer(in: zoneOverlay.reflection?.fragmentBindings ?? [], index: 0)
-        expectNoDifference(zoneUniforms.dataSize, 80)
-        expectNoDifference(zoneUniforms.memberOffsets["morph_k"], 48)
-        expectNoDifference(zoneUniforms.memberOffsets["zone_offset"], 64)
-        expectNoDifference(zoneUniforms.memberOffsets["flags"], 76)
-
-        let zoneInstance = try requireRenderBuffer(in: zoneOverlay.reflection?.fragmentBindings ?? [], index: 1)
-        expectNoDifference(zoneInstance.dataSize, 112)
-        expectNoDifference(zoneInstance.memberOffsets["border_width"], 80)
-        expectNoDifference(zoneInstance.memberOffsets["halo_width"], 92)
-        expectNoDifference(zoneInstance.memberOffsets["shadow_offset"], 104)
-
-        let tilingGuide = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "tiling_guide_vertex",
-            fragmentFunction: "tiling_guide_fragment",
-            colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            reflection: [.bindingInfo, .bufferTypeInfo],
-        )
-        let guideInstance = try requireRenderBuffer(in: tilingGuide.reflection?.fragmentBindings ?? [], index: 1)
-        expectNoDifference(guideInstance.dataSize, 80)
-        expectNoDifference(guideInstance.memberOffsets["pointer"], 48)
-        expectNoDifference(guideInstance.memberOffsets["kind"], 72)
-        expectNoDifference(guideInstance.memberOffsets["active_sector"], 76)
-
-        let focusConstants = makeFocusBorderConstants(style: 0, glowEnabled: false)
-        let focusBorder = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "focus_border_vertex",
-            fragmentFunction: "focus_border_fragment",
-            colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: focusConstants,
-            reflection: [.bindingInfo, .bufferTypeInfo],
-        )
-        let focusUniforms = try requireRenderBuffer(in: focusBorder.reflection?.fragmentBindings ?? [], index: 0)
-        expectNoDifference(focusUniforms.dataSize, 40)
-        expectNoDifference(focusUniforms.memberOffsets["time"], 16)
-        expectNoDifference(focusUniforms.memberOffsets["style"], 32)
-        expectNoDifference(focusUniforms.memberOffsets["flags"], 36)
-
-        let focusInstance = try requireRenderBuffer(in: focusBorder.reflection?.fragmentBindings ?? [], index: 1)
-        expectNoDifference(focusInstance.dataSize, 112)
-        expectNoDifference(focusInstance.memberOffsets["thickness"], 80)
-        expectNoDifference(focusInstance.memberOffsets["alignment"], 104)
-        expectNoDifference(focusInstance.memberOffsets["flags"], 108)
-
-        let windowProxy = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "window_proxy_vertex",
-            fragmentFunction: "window_proxy_fragment",
-            colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            reflection: [.bindingInfo, .bufferTypeInfo],
-        )
-        let proxyUniforms = try requireRenderBuffer(in: windowProxy.reflection?.fragmentBindings ?? [], index: 0)
-        expectNoDifference(proxyUniforms.dataSize, 96)
-        expectNoDifference(proxyUniforms.memberOffsets["shadow_feather"], 64)
-        expectNoDifference(proxyUniforms.memberOffsets["burn_ember_width"], 76)
-        expectNoDifference(proxyUniforms.memberOffsets["mode"], 88)
-        expectNoDifference(proxyUniforms.memberOffsets["flags"], 92)
-
-        let proxyInstance = try requireRenderBuffer(in: windowProxy.reflection?.fragmentBindings ?? [], index: 1)
-        expectNoDifference(proxyInstance.dataSize, 96)
-        expectNoDifference(proxyInstance.memberOffsets["progress"], 64)
-        expectNoDifference(proxyInstance.memberOffsets["edge"], 88)
-        expectNoDifference(proxyInstance.memberOffsets["flags"], 92)
-
-        expectNoDifference(MemoryLayout<OverlayViewportABI>.stride, 16)
-        expectNoDifference(MemoryLayout<RadialMenuUniformsABI>.stride, 176)
-        expectNoDifference(MemoryLayout<ZonePassUniformsABI>.stride, 80)
-        expectNoDifference(MemoryLayout<ZoneInstanceABI>.stride, 112)
-        expectNoDifference(MemoryLayout<TilingGuideInstanceABI>.stride, 80)
-        expectNoDifference(MemoryLayout<FocusBorderUniformsABI>.stride, 40)
-        expectNoDifference(MemoryLayout<FocusBorderInstanceABI>.stride, 112)
-        expectNoDifference(MemoryLayout<WindowProxyUniformsABI>.stride, 96)
-        expectNoDifference(MemoryLayout<WindowProxyInstanceABI>.stride, 96)
+        let slot = try await ring.acquireSlot()
+        let ticket = try ring.submit(slot) { graph throws(MetalPipelineError) in
+            graph.residency.retain(input)
+            graph.residency.retain(output)
+            try graph.computePass(usages: [PassResourceUsage(resource: inputID, access: .write(stages: .blit))]) { pass in
+                pass.copy(from: source, to: input)
+            }
+            try graph.metalFXPass(usages: [
+                PassResourceUsage(resource: inputID, access: .read(stages: .dispatch)),
+                PassResourceUsage(resource: outputID, access: .write(stages: .dispatch)),
+            ]) { pass in
+                pass.encode(scaler)
+            }
+            try graph.computePass(usages: [PassResourceUsage(resource: outputID, access: .read(stages: .blit))]) { pass in
+                pass.copy(from: output, to: readback)
+            }
+        }
+        _ = try await ring.awaitCompletion(ticket)
+        let pixels = MetalOracleHarness.readRGBA8Texels(from: readback)
+        let expected: [UInt8] = [51, 153, 204, 255]
+        let channelError = pixels.enumerated().map { index, value in abs(Int(value) - Int(expected[index % 4])) }.max() ?? Int.max
+        #expect(channelError <= 3, "A uniform input is invariant under linear spatial upscaling")
     }
 
     @Test
@@ -753,40 +822,40 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "window_proxy_vertex",
             fragmentFunction: "window_proxy_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
+            blendModes: [.premultipliedAlpha],
         )
 
         let width = 64
         let height = 64
         let sourceTexture = try makeSolidTexture(device: oracle.device, width: width, height: height, rgba: (255, 128, 64, 255))
-        let uniforms = WindowProxyUniformsABI(
-            viewport: OverlayViewportABI(width: width, height: height),
-            rimColor: SIMD4<Float>(1, 1, 1, 1),
-            shadowColor: SIMD4<Float>(0, 0, 0, 1),
-            burnColor: SIMD4<Float>(1, 0.5, 0, 1),
-            shadowFeather: 6,
-            rimWidth: 2,
-            hdrBoost: 0,
-            burnEmberWidth: 1.5,
-            shadowOffset: SIMD2<Float>(0, 2),
-            mode: 2,
-            flags: 0,
+        let uniforms = rasm_window_proxy_uniforms(
+            viewport: makeOverlayViewport(width: width, height: height),
+            rim_color: SIMD4<Float>(1, 1, 1, 1),
+            shadow_color: SIMD4<Float>(0, 0, 0, 1),
+            burn_color: SIMD4<Float>(1, 0.5, 0, 1),
+            shadow_feather: 6,
+            rim_width: 2,
+            hdr_boost: 0,
+            burn_ember_width: 1.5,
+            shadow_offset: SIMD2<Float>(0, 2),
+            mode: .dissolve,
+            flags: [],
         )
 
         let visibleTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
-        let startInstance = WindowProxyInstanceABI(
+        let startInstance = rasm_window_proxy_instance(
             bounds: SIMD4<Float>(8, 8, 48, 48),
-            targetBounds: SIMD4<Float>(8, 8, 48, 48),
-            uvBounds: SIMD4<Float>(0, 0, 1, 1),
-            cornerRadii: SIMD4<Float>(4, 4, 4, 4),
+            target_bounds: SIMD4<Float>(8, 8, 48, 48),
+            uv_bounds: SIMD4<Float>(0, 0, 1, 1),
+            corner_radii: SIMD4<Float>(4, 4, 4, 4),
             progress: 0,
             opacity: 1,
-            pixelBlockSize: 4,
-            edgePeekExtent: 12,
+            pixel_block_size: 4,
+            edge_peek_extent: 12,
             feather: 0.2,
-            shadowPad: 8,
-            edge: 0,
-            flags: 3,
+            shadow_pad: 8,
+            edge: .bottom,
+            flags: rasm_window_proxy_flags(rawValue: 3),
         )
         try await renderOverlay(
             ring: ring,
@@ -803,7 +872,7 @@ struct MetalPipelineHardwareTests {
         #expect(visibleTexels[centerOffset] >= 245)
         #expect(visibleTexels[centerOffset + 3] >= 250)
 
-        for mode: UInt32 in [2, 3, 4, 6, 7] {
+        for mode: rasm_window_proxy_mode in [.dissolve, .burn, .wipe, .circle, .edge_peek] {
             let dissolvedTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
             var modeUniforms = uniforms
             modeUniforms.mode = mode
@@ -825,17 +894,17 @@ struct MetalPipelineHardwareTests {
         }
 
         let midBurnTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
-        let burnUniforms = WindowProxyUniformsABI(
+        let burnUniforms = rasm_window_proxy_uniforms(
             viewport: uniforms.viewport,
-            rimColor: uniforms.rimColor,
-            shadowColor: uniforms.shadowColor,
-            burnColor: SIMD4<Float>(0, 1, 0, 1),
-            shadowFeather: uniforms.shadowFeather,
-            rimWidth: uniforms.rimWidth,
-            hdrBoost: uniforms.hdrBoost,
-            burnEmberWidth: uniforms.burnEmberWidth,
-            shadowOffset: uniforms.shadowOffset,
-            mode: 3,
+            rim_color: uniforms.rim_color,
+            shadow_color: uniforms.shadow_color,
+            burn_color: SIMD4<Float>(0, 1, 0, 1),
+            shadow_feather: uniforms.shadow_feather,
+            rim_width: uniforms.rim_width,
+            hdr_boost: uniforms.hdr_boost,
+            burn_ember_width: uniforms.burn_ember_width,
+            shadow_offset: uniforms.shadow_offset,
+            mode: .burn,
             flags: uniforms.flags,
         )
         var midBurnInstance = startInstance
@@ -867,7 +936,7 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "radial_menu_vertex",
             fragmentFunction: "radial_menu_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
+            blendModes: [.premultipliedAlpha],
         )
 
         let width = 64
@@ -877,49 +946,40 @@ struct MetalPipelineHardwareTests {
         let vertexCount = Int(segmentCount + 1) * 2
         let sectorHalfCos = cos(Float.pi / 8)
 
-        let directions: [(label: String, pointer: SIMD2<Float>, expectedIndex: Int)] = [
-            ("North", SIMD2<Float>(32, 14), 0),
-            ("East", SIMD2<Float>(50, 32), 2),
-            ("South", SIMD2<Float>(32, 50), 4),
-            ("West", SIMD2<Float>(14, 32), 6),
+        let directions: [(label: String, pointer: SIMD2<Float>, axis: SIMD2<Float>)] = [
+            ("North", SIMD2<Float>(32, 14), SIMD2<Float>(0, -1)),
+            ("East", SIMD2<Float>(50, 32), SIMD2<Float>(1, 0)),
+            ("South", SIMD2<Float>(32, 50), SIMD2<Float>(0, 1)),
+            ("West", SIMD2<Float>(14, 32), SIMD2<Float>(-1, 0)),
         ]
 
         for entry in directions {
-            let dx = Double(entry.pointer.x - center.x)
-            let dy = Double(entry.pointer.y - center.y)
-            let radians = atan2(dx, -dy)
-            let degrees = radians * (180 / .pi)
-            let cwDegrees = degrees < 0 ? degrees + 360 : degrees
-            let slotIndex = Int(floor(((cwDegrees + 22.5).truncatingRemainder(dividingBy: 360)) / 45.0)) % 8
-            expectNoDifference(slotIndex, entry.expectedIndex)
-
-            let axis = SIMD2<Float>(Float(sin(radians)), Float(-cos(radians)))
-            let uniforms = RadialMenuUniformsABI(
-                viewport: OverlayViewportABI(width: width, height: height),
-                primaryColor: SIMD4<Float>(0, 1, 0, 1),
-                secondaryColor: SIMD4<Float>(0, 0, 1, 1),
-                borderColor: SIMD4<Float>(0, 0, 0, 0),
-                glowColor: SIMD4<Float>(0, 0, 0, 0),
+            let uniforms = rasm_radial_menu_uniforms(
+                viewport: makeOverlayViewport(width: width, height: height),
+                primary_color: SIMD4<Float>(0, 1, 0, 1),
+                secondary_color: SIMD4<Float>(0, 0, 1, 1),
+                border_color: SIMD4<Float>(0, 0, 0, 0),
+                glow_color: SIMD4<Float>(0, 0, 0, 0),
                 center: center,
                 pointer: entry.pointer,
-                sectorAxis: axis,
-                sectorArc: SIMD2<Float>(sectorHalfCos * 0.96, sectorHalfCos),
+                sector_axis: entry.axis,
+                sector_arc: SIMD2<Float>(sectorHalfCos * 0.96, sectorHalfCos),
                 time: 0,
                 progress: 1,
-                innerRadius: 10,
-                outerRadius: 26,
-                cornerRadius: 26,
-                borderWidth: 0,
-                deadzoneRadius: 6,
-                ringStepWidth: 0,
-                rimIntensity: 0,
-                rippleAmplitude: 0,
-                hdrBoost: 0,
-                entryScale: 0.84,
-                ringIndex: 0,
-                maxVisitedRing: 0,
-                segmentCount: segmentCount,
-                flags: 1 << 2,
+                inner_radius: 10,
+                outer_radius: 26,
+                corner_radius: 26,
+                border_width: 0,
+                deadzone_radius: 6,
+                ring_step_width: 0,
+                rim_intensity: 0,
+                ripple_amplitude: 0,
+                hdr_boost: 0,
+                entry_scale: 0.84,
+                ring_index: 0,
+                max_visited_ring: 0,
+                segment_count: segmentCount,
+                flags: rasm_radial_menu_flags(rawValue: 1 << 2),
             )
 
             let target = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
@@ -969,51 +1029,42 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeFocusBorderConstants(style: 0, glowEnabled: false),
-        )
-        let noGlowB = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "focus_border_vertex",
-            fragmentFunction: "focus_border_fragment",
-            colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeFocusBorderConstants(style: 0, glowEnabled: false),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(0), 1: .bool(false)]),
         )
         let glowPipeline = try await pipelineLibrary.renderPipeline(
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeFocusBorderConstants(style: 5, glowEnabled: true),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(5), 1: .bool(true)]),
         )
-        #expect(noGlowA === noGlowB)
-        #expect(noGlowA !== glowPipeline)
 
         let width = 64
         let height = 64
-        let uniforms = FocusBorderUniformsABI(
-            viewport: OverlayViewportABI(width: width, height: height),
+        let uniforms = rasm_focus_border_uniforms(
+            viewport: makeOverlayViewport(width: width, height: height),
             time: 0,
-            hdrBoost: 0,
-            railWidth: 0,
-            sheenWidth: 0.2,
-            style: 0,
-            flags: 0,
+            hdr_boost: 0,
+            rail_width: 0,
+            sheen_width: 0.2,
+            style: .solid,
+            flags: [],
         )
-        let instance = FocusBorderInstanceABI(
+        let instance = rasm_focus_border_instance(
             bounds: SIMD4<Float>(12, 12, 40, 40),
-            cornerRadii: SIMD4<Float>(4, 4, 4, 4),
-            primaryColor: SIMD4<Float>(1, 0, 0, 1),
-            secondaryColor: SIMD4<Float>(0, 0, 1, 1),
-            glowColor: SIMD4<Float>(0, 1, 0, 1),
+            corner_radii: SIMD4<Float>(4, 4, 4, 4),
+            primary_color: SIMD4<Float>(1, 0, 0, 1),
+            secondary_color: SIMD4<Float>(0, 0, 1, 1),
+            glow_color: SIMD4<Float>(0, 1, 0, 1),
             thickness: 2,
-            glowRadius: 3,
+            glow_radius: 3,
             progress: 1,
-            animationSpeed: 1,
-            railOffset: 0,
-            railSpan: 0,
-            alignment: 1,
-            flags: 0,
+            animation_speed: 1,
+            rail_offset: 0,
+            rail_span: 0,
+            alignment: .center,
+            flags: [],
         )
 
         let noGlowTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
@@ -1064,65 +1115,65 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "zone_quad_vertex",
             fragmentFunction: "zone_overlay_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
+            blendModes: [.premultipliedAlpha],
         )
         let zoneFieldPipeline = try await pipelineLibrary.renderPipeline(
             vertexFunction: "zone_field_vertex",
             fragmentFunction: "zone_field_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
+            blendModes: [.premultipliedAlpha],
         )
         let guidePipeline = try await pipelineLibrary.renderPipeline(
             vertexFunction: "tiling_guide_vertex",
             fragmentFunction: "tiling_guide_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
+            blendModes: [.premultipliedAlpha],
         )
 
         let width = 64
         let height = 64
-        let baseUniforms = ZonePassUniformsABI(
-            viewport: OverlayViewportABI(width: width, height: height),
-            glowColor: SIMD4<Float>(0, 0, 0, 0),
-            shadowColor: SIMD4<Float>(0, 0, 0, 0),
-            morphK: 12,
-            shadowFeather: 0,
-            hdrBoost: 0,
-            glassRimIntensity: 0.25,
-            zoneOffset: 0,
-            zoneCount: 2,
-            appearance: 0,
-            flags: 0,
+        let baseUniforms = rasm_zone_pass_uniforms(
+            viewport: makeOverlayViewport(width: width, height: height),
+            glow_color: SIMD4<Float>(0, 0, 0, 0),
+            shadow_color: SIMD4<Float>(0, 0, 0, 0),
+            morph_k: 12,
+            shadow_feather: 0,
+            hdr_boost: 0,
+            glass_rim_intensity: 0.25,
+            zone_offset: 0,
+            zone_count: 2,
+            appearance: .system,
+            flags: [],
         )
 
         let quadZones = [
-            ZoneInstanceABI(
+            rasm_zone_instance(
                 bounds: SIMD4<Float>(4, 4, 20, 20),
-                cornerRadii: SIMD4<Float>(2, 2, 2, 2),
-                fillColor: SIMD4<Float>(1, 0, 0, 1),
-                accentColor: SIMD4<Float>(1, 0, 0, 1),
-                borderColor: SIMD4<Float>(1, 0, 0, 1),
-                borderWidth: 1,
-                glowRadius: 0,
-                sensitivityHalo: 0,
-                haloWidth: 1,
+                corner_radii: SIMD4<Float>(2, 2, 2, 2),
+                fill_color: SIMD4<Float>(1, 0, 0, 1),
+                accent_color: SIMD4<Float>(1, 0, 0, 1),
+                border_color: SIMD4<Float>(1, 0, 0, 1),
+                border_width: 1,
+                glow_radius: 0,
+                sensitivity_halo: 0,
+                halo_width: 1,
                 progress: 1,
-                stateFlags: 0,
-                shadowOffset: .zero,
+                state_flags: [],
+                shadow_offset: .zero,
             ),
-            ZoneInstanceABI(
+            rasm_zone_instance(
                 bounds: SIMD4<Float>(40, 40, 20, 20),
-                cornerRadii: SIMD4<Float>(2, 2, 2, 2),
-                fillColor: SIMD4<Float>(0, 1, 0, 1),
-                accentColor: SIMD4<Float>(0, 1, 0, 1),
-                borderColor: SIMD4<Float>(0, 1, 0, 1),
-                borderWidth: 1,
-                glowRadius: 0,
-                sensitivityHalo: 0,
-                haloWidth: 1,
+                corner_radii: SIMD4<Float>(2, 2, 2, 2),
+                fill_color: SIMD4<Float>(0, 1, 0, 1),
+                accent_color: SIMD4<Float>(0, 1, 0, 1),
+                border_color: SIMD4<Float>(0, 1, 0, 1),
+                border_width: 1,
+                glow_radius: 0,
+                sensitivity_halo: 0,
+                halo_width: 1,
                 progress: 1,
-                stateFlags: 0,
-                shadowOffset: .zero,
+                state_flags: [],
+                shadow_offset: .zero,
             ),
         ]
 
@@ -1143,66 +1194,66 @@ struct MetalPipelineHardwareTests {
         expectNoDifference(quadTexels[(32 * width + 32) * 4 + 3], 0)
 
         var fieldUniforms = baseUniforms
-        fieldUniforms.zoneOffset = 1
-        fieldUniforms.zoneCount = 2
-        let spannedFlags: UInt32 = (1 << 1) | (1 << 2)
-        let z0 = ZoneInstanceABI(
+        fieldUniforms.zone_offset = 1
+        fieldUniforms.zone_count = 2
+        let spannedFlags = rasm_zone_flags(rawValue: 6)
+        let z0 = rasm_zone_instance(
             bounds: SIMD4<Float>(2, 2, 12, 12),
-            cornerRadii: SIMD4<Float>(2, 2, 2, 2),
-            fillColor: SIMD4<Float>(1, 1, 1, 1),
-            accentColor: SIMD4<Float>(1, 1, 1, 1),
-            borderColor: SIMD4<Float>(1, 1, 1, 1),
-            borderWidth: 1,
-            glowRadius: 0,
-            sensitivityHalo: 0,
-            haloWidth: 1,
+            corner_radii: SIMD4<Float>(2, 2, 2, 2),
+            fill_color: SIMD4<Float>(1, 1, 1, 1),
+            accent_color: SIMD4<Float>(1, 1, 1, 1),
+            border_color: SIMD4<Float>(1, 1, 1, 1),
+            border_width: 1,
+            glow_radius: 0,
+            sensitivity_halo: 0,
+            halo_width: 1,
             progress: 1,
-            stateFlags: spannedFlags,
-            shadowOffset: .zero,
+            state_flags: spannedFlags,
+            shadow_offset: .zero,
         )
-        let z1 = ZoneInstanceABI(
+        let z1 = rasm_zone_instance(
             bounds: SIMD4<Float>(16, 24, 14, 16),
-            cornerRadii: SIMD4<Float>(2, 2, 2, 2),
-            fillColor: SIMD4<Float>(0, 0.5, 1, 1),
-            accentColor: SIMD4<Float>(0, 0.5, 1, 1),
-            borderColor: SIMD4<Float>(0, 0.5, 1, 1),
-            borderWidth: 1,
-            glowRadius: 0,
-            sensitivityHalo: 0,
-            haloWidth: 1,
+            corner_radii: SIMD4<Float>(2, 2, 2, 2),
+            fill_color: SIMD4<Float>(0, 0.5, 1, 1),
+            accent_color: SIMD4<Float>(0, 0.5, 1, 1),
+            border_color: SIMD4<Float>(0, 0.5, 1, 1),
+            border_width: 1,
+            glow_radius: 0,
+            sensitivity_halo: 0,
+            halo_width: 1,
             progress: 1,
-            stateFlags: spannedFlags,
-            shadowOffset: .zero,
+            state_flags: spannedFlags,
+            shadow_offset: .zero,
         )
-        let z2 = ZoneInstanceABI(
+        let z2 = rasm_zone_instance(
             bounds: SIMD4<Float>(34, 24, 14, 16),
-            cornerRadii: SIMD4<Float>(2, 2, 2, 2),
-            fillColor: SIMD4<Float>(0, 0.5, 1, 1),
-            accentColor: SIMD4<Float>(0, 0.5, 1, 1),
-            borderColor: SIMD4<Float>(0, 0.5, 1, 1),
-            borderWidth: 1,
-            glowRadius: 0,
-            sensitivityHalo: 0,
-            haloWidth: 1,
+            corner_radii: SIMD4<Float>(2, 2, 2, 2),
+            fill_color: SIMD4<Float>(0, 0.5, 1, 1),
+            accent_color: SIMD4<Float>(0, 0.5, 1, 1),
+            border_color: SIMD4<Float>(0, 0.5, 1, 1),
+            border_width: 1,
+            glow_radius: 0,
+            sensitivity_halo: 0,
+            halo_width: 1,
             progress: 1,
-            stateFlags: spannedFlags,
-            shadowOffset: .zero,
+            state_flags: spannedFlags,
+            shadow_offset: .zero,
         )
-        let z3 = ZoneInstanceABI(
+        let z3 = rasm_zone_instance(
             bounds: SIMD4<Float>(50, 50, 12, 12),
-            cornerRadii: SIMD4<Float>(2, 2, 2, 2),
-            fillColor: SIMD4<Float>(1, 1, 1, 1),
-            accentColor: SIMD4<Float>(1, 1, 1, 1),
-            borderColor: SIMD4<Float>(1, 1, 1, 1),
-            borderWidth: 1,
-            glowRadius: 0,
-            sensitivityHalo: 0,
-            haloWidth: 1,
+            corner_radii: SIMD4<Float>(2, 2, 2, 2),
+            fill_color: SIMD4<Float>(1, 1, 1, 1),
+            accent_color: SIMD4<Float>(1, 1, 1, 1),
+            border_color: SIMD4<Float>(1, 1, 1, 1),
+            border_width: 1,
+            glow_radius: 0,
+            sensitivity_halo: 0,
+            halo_width: 1,
             progress: 1,
-            stateFlags: spannedFlags,
-            shadowOffset: .zero,
+            state_flags: spannedFlags,
+            shadow_offset: .zero,
         )
-        let fieldZones: [ZoneInstanceABI] = [z0, z1, z2, z3]
+        let fieldZones: [rasm_zone_instance] = [z0, z1, z2, z3]
 
         let fieldTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
         try await renderOverlay(
@@ -1222,17 +1273,17 @@ struct MetalPipelineHardwareTests {
         #expect(fieldTexels[(32 * width + 41) * 4 + 3] >= 245)
         #expect(fieldTexels[(32 * width + 32) * 4 + 3] > 0)
 
-        let guide = TilingGuideInstanceABI(
+        let guide = rasm_tiling_guide_instance(
             bounds: SIMD4<Float>(8, 8, 48, 48),
-            primaryColor: SIMD4<Float>(1, 1, 1, 1),
-            secondaryColor: SIMD4<Float>(0, 1, 0, 1),
+            primary_color: SIMD4<Float>(1, 1, 1, 1),
+            secondary_color: SIMD4<Float>(0, 1, 0, 1),
             pointer: SIMD2<Float>(48, 32),
-            lineWidth: 2,
-            centerRatio: 0.25,
-            cornerRadius: 4,
+            line_width: 2,
+            center_ratio: 0.25,
+            corner_radius: 4,
             progress: 1,
-            kind: 0,
-            activeSector: 2,
+            kind: .drop_zone,
+            active_sector: 2,
         )
         let guideTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
         try await renderOverlay(
@@ -1261,48 +1312,48 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "window_proxy_vertex",
             fragmentFunction: "window_proxy_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeUintConstant(1, index: 0),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(1)]),
         )
 
         let width = 64
         let height = 64
         let quadrantTexture = try makeQuadrantTexture(device: oracle.device, width: 64, height: 64)
-        let uniforms = WindowProxyUniformsABI(
-            viewport: OverlayViewportABI(width: width, height: height),
-            rimColor: SIMD4<Float>(0, 0, 0, 0),
-            shadowColor: SIMD4<Float>(0, 0, 0, 0),
-            burnColor: SIMD4<Float>(0, 0, 0, 0),
-            shadowFeather: 0,
-            rimWidth: 0,
-            hdrBoost: 0,
-            burnEmberWidth: 1.5,
-            shadowOffset: .zero,
-            mode: 1,
-            flags: 0,
+        let uniforms = rasm_window_proxy_uniforms(
+            viewport: makeOverlayViewport(width: width, height: height),
+            rim_color: SIMD4<Float>(0, 0, 0, 0),
+            shadow_color: SIMD4<Float>(0, 0, 0, 0),
+            burn_color: SIMD4<Float>(0, 0, 0, 0),
+            shadow_feather: 0,
+            rim_width: 0,
+            hdr_boost: 0,
+            burn_ember_width: 1.5,
+            shadow_offset: .zero,
+            mode: .genie,
+            flags: [],
         )
 
-        let edgeCases: [(edge: UInt32, targetBounds: SIMD4<Float>, funnelProbe: (x: Int, y: Int), expectedRGB: (UInt8, UInt8, UInt8))] = [
-            (0, SIMD4<Float>(28, 54, 8, 8), (30, 58), (0, 0, 255)),
-            (1, SIMD4<Float>(28, 2, 8, 8), (30, 6), (255, 0, 0)),
-            (2, SIMD4<Float>(2, 28, 8, 8), (6, 30), (255, 0, 0)),
-            (3, SIMD4<Float>(54, 28, 8, 8), (58, 30), (0, 255, 0)),
+        let edgeCases: [(edge: rasm_edge_direction, targetBounds: SIMD4<Float>, funnelProbe: (x: Int, y: Int), expectedRGB: (UInt8, UInt8, UInt8))] = [
+            (.bottom, SIMD4<Float>(28, 54, 8, 8), (30, 58), (0, 0, 255)),
+            (.top, SIMD4<Float>(28, 2, 8, 8), (30, 6), (255, 0, 0)),
+            (.left, SIMD4<Float>(2, 28, 8, 8), (6, 30), (255, 0, 0)),
+            (.right, SIMD4<Float>(54, 28, 8, 8), (58, 30), (0, 255, 0)),
         ]
 
         for edgeCase in edgeCases {
-            let midInstance = WindowProxyInstanceABI(
+            let midInstance = rasm_window_proxy_instance(
                 bounds: SIMD4<Float>(16, 16, 32, 32),
-                targetBounds: edgeCase.targetBounds,
-                uvBounds: SIMD4<Float>(0, 0, 1, 1),
-                cornerRadii: SIMD4<Float>(2, 2, 2, 2),
+                target_bounds: edgeCase.targetBounds,
+                uv_bounds: SIMD4<Float>(0, 0, 1, 1),
+                corner_radii: SIMD4<Float>(2, 2, 2, 2),
                 progress: 0.45,
                 opacity: 1,
-                pixelBlockSize: 2,
-                edgePeekExtent: 6,
+                pixel_block_size: 2,
+                edge_peek_extent: 6,
                 feather: 0.2,
-                shadowPad: 0,
+                shadow_pad: 0,
                 edge: edgeCase.edge,
-                flags: 0,
+                flags: [],
             )
             let midTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
             try await renderOverlay(
@@ -1318,9 +1369,11 @@ struct MetalPipelineHardwareTests {
             let midTexels = MetalOracleHarness.readRGBA8Texels(from: midTarget)
             let probeIdx = (edgeCase.funnelProbe.y * width + edgeCase.funnelProbe.x) * 4
             #expect(midTexels[probeIdx + 3] >= 240)
-            if edgeCase.expectedRGB.0 > 0 { #expect(midTexels[probeIdx] >= 180) }
-            if edgeCase.expectedRGB.1 > 0 { #expect(midTexels[probeIdx + 1] >= 180) }
-            if edgeCase.expectedRGB.2 > 0 { #expect(midTexels[probeIdx + 2] >= 180) }
+            let expected = [edgeCase.expectedRGB.0, edgeCase.expectedRGB.1, edgeCase.expectedRGB.2]
+            let actual = Array(midTexels[probeIdx..<(probeIdx + 3)])
+            for (channel, (got, want)) in zip(actual, expected).enumerated() {
+                #expect(abs(Int(got) - Int(want)) <= 75, "Edge \(edgeCase.edge) channel \(channel)")
+            }
 
             var endInstance = midInstance
             endInstance.progress = 1
@@ -1351,44 +1404,44 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba16Float],
-            blendingEnabled: [true],
-            functionConstants: makeFocusBorderConstants(style: 5, glowEnabled: true),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(5), 1: .bool(true)]),
         )
         let zonePipeline = try await pipelineLibrary.renderPipeline(
             vertexFunction: "zone_quad_vertex",
             fragmentFunction: "zone_overlay_fragment",
             colorPixelFormats: [.rgba16Float],
-            blendingEnabled: [true],
+            blendModes: [.premultipliedAlpha],
         )
 
         let targetWidth = 64
         let targetHeight = 64
-        let viewport = OverlayViewportABI(width: 6_016, height: 3_384, pixelScale: 2)
+        let viewport = makeOverlayViewport(width: 6_016, height: 3_384, pixelScale: 2)
 
         let focusTarget = try oracle.makeTexture(width: targetWidth, height: targetHeight, pixelFormat: .rgba16Float, usage: [.renderTarget, .shaderRead])
-        let focusUniforms = FocusBorderUniformsABI(
+        let focusUniforms = rasm_focus_border_uniforms(
             viewport: viewport,
             time: 0,
-            hdrBoost: 0.5,
-            railWidth: 0,
-            sheenWidth: 0.2,
-            style: 5,
-            flags: 0,
+            hdr_boost: 0.5,
+            rail_width: 0,
+            sheen_width: 0.2,
+            style: .glow,
+            flags: [],
         )
-        let focusInstance = FocusBorderInstanceABI(
+        let focusInstance = rasm_focus_border_instance(
             bounds: SIMD4<Float>(4_000, 2_000, 1_900, 1_300),
-            cornerRadii: SIMD4<Float>(64, 64, 64, 64),
-            primaryColor: SIMD4<Float>(0.2, 0.7, 1.0, 1.0),
-            secondaryColor: SIMD4<Float>(0.8, 0.3, 1.0, 1.0),
-            glowColor: SIMD4<Float>(0.3, 0.9, 1.0, 0.8),
+            corner_radii: SIMD4<Float>(64, 64, 64, 64),
+            primary_color: SIMD4<Float>(0.2, 0.7, 1.0, 1.0),
+            secondary_color: SIMD4<Float>(0.8, 0.3, 1.0, 1.0),
+            glow_color: SIMD4<Float>(0.3, 0.9, 1.0, 0.8),
             thickness: 120,
-            glowRadius: 0.02,
+            glow_radius: 0.02,
             progress: 1,
-            animationSpeed: 1,
-            railOffset: 0,
-            railSpan: 0,
-            alignment: 2,
-            flags: 0,
+            animation_speed: 1,
+            rail_offset: 0,
+            rail_span: 0,
+            alignment: .outside,
+            flags: [],
         )
         try await renderOverlay(
             ring: ring,
@@ -1408,32 +1461,32 @@ struct MetalPipelineHardwareTests {
         expectNoDifference(focusFar[3], 0)
 
         let zoneTarget = try oracle.makeTexture(width: targetWidth, height: targetHeight, pixelFormat: .rgba16Float, usage: [.renderTarget, .shaderRead])
-        let zoneUniforms = ZonePassUniformsABI(
+        let zoneUniforms = rasm_zone_pass_uniforms(
             viewport: viewport,
-            glowColor: SIMD4<Float>(0.2, 0.8, 1.0, 0.9),
-            shadowColor: SIMD4<Float>(0, 0, 0, 0.5),
-            morphK: 16,
-            shadowFeather: 8,
-            hdrBoost: 0.25,
-            glassRimIntensity: 0.25,
-            zoneOffset: 0,
-            zoneCount: 1,
-            appearance: 1,
-            flags: 1 << 6,
+            glow_color: SIMD4<Float>(0.2, 0.8, 1.0, 0.9),
+            shadow_color: SIMD4<Float>(0, 0, 0, 0.5),
+            morph_k: 16,
+            shadow_feather: 8,
+            hdr_boost: 0.25,
+            glass_rim_intensity: 0.25,
+            zone_offset: 0,
+            zone_count: 1,
+            appearance: .glass,
+            flags: rasm_zone_flags(rawValue: 1 << 6),
         )
-        let zoneInstance = ZoneInstanceABI(
+        let zoneInstance = rasm_zone_instance(
             bounds: SIMD4<Float>(4_000, 2_000, 1_900, 1_300),
-            cornerRadii: SIMD4<Float>(64, 64, 64, 64),
-            fillColor: SIMD4<Float>(0.1, 0.3, 0.8, 0.7),
-            accentColor: SIMD4<Float>(0.4, 0.8, 1.0, 0.8),
-            borderColor: SIMD4<Float>(1, 1, 1, 0.9),
-            borderWidth: 2,
-            glowRadius: 0.02,
-            sensitivityHalo: 6,
-            haloWidth: 1,
+            corner_radii: SIMD4<Float>(64, 64, 64, 64),
+            fill_color: SIMD4<Float>(0.1, 0.3, 0.8, 0.7),
+            accent_color: SIMD4<Float>(0.4, 0.8, 1.0, 0.8),
+            border_color: SIMD4<Float>(1, 1, 1, 0.9),
+            border_width: 2,
+            glow_radius: 0.02,
+            sensitivity_halo: 6,
+            halo_width: 1,
             progress: 1,
-            stateFlags: (1 << 1) | (1 << 6),
-            shadowOffset: SIMD2<Float>(0, 4),
+            state_flags: rasm_zone_flags(rawValue: (1 << 1) | (1 << 6)),
+            shadow_offset: SIMD2<Float>(0, 4),
         )
         try await renderOverlay(
             ring: ring,
@@ -1464,50 +1517,50 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeFocusBorderConstants(style: 1, glowEnabled: false),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(1), 1: .bool(false)]),
         )
         let cachedRotating = try await pipelineLibrary.renderPipeline(
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeFocusBorderConstants(style: 1, glowEnabled: false),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(1), 1: .bool(false)]),
         )
         let reversedOrderRotating = try await pipelineLibrary.renderPipeline(
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeFocusBorderConstantsReversed(style: 1, glowEnabled: false),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([1: .bool(false), 0: .uint32(1)]),
         )
         let defaultNilConstants = try await pipelineLibrary.renderPipeline(
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
+            blendModes: [.premultipliedAlpha],
             functionConstants: nil,
         )
         let defaultEmptyConstants = try await pipelineLibrary.renderPipeline(
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: MTLFunctionConstantValues(),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants(),
         )
         let auroraPipeline = try await pipelineLibrary.renderPipeline(
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeFocusBorderConstants(style: 2, glowEnabled: false),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(2), 1: .bool(false)]),
         )
         let rotatingGlowPipeline = try await pipelineLibrary.renderPipeline(
             vertexFunction: "focus_border_vertex",
             fragmentFunction: "focus_border_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeFocusBorderConstants(style: 1, glowEnabled: true),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(1), 1: .bool(true)]),
         )
         #expect(rotatingPipeline === cachedRotating)
         #expect(rotatingPipeline === reversedOrderRotating)
@@ -1519,15 +1572,15 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "window_proxy_vertex",
             fragmentFunction: "window_proxy_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeUintConstant(2, index: 0),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(2)]),
         )
         let burnProxy = try await pipelineLibrary.renderPipeline(
             vertexFunction: "window_proxy_vertex",
             fragmentFunction: "window_proxy_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeUintConstant(3, index: 0),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(3)]),
         )
         #expect(dissolveProxy !== burnProxy)
 
@@ -1535,15 +1588,15 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "zone_quad_vertex",
             fragmentFunction: "zone_overlay_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeUintConstant(1, index: 0),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(1)]),
         )
         let customZone = try await pipelineLibrary.renderPipeline(
             vertexFunction: "zone_quad_vertex",
             fragmentFunction: "zone_overlay_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeUintConstant(2, index: 0),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([0: .uint32(2)]),
         )
         #expect(glassZone !== customZone)
 
@@ -1551,112 +1604,201 @@ struct MetalPipelineHardwareTests {
             vertexFunction: "tiling_guide_vertex",
             fragmentFunction: "tiling_guide_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeUintConstant(0, index: 1),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([1: .uint32(0)]),
         )
         let splitGuide = try await pipelineLibrary.renderPipeline(
             vertexFunction: "tiling_guide_vertex",
             fragmentFunction: "tiling_guide_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
-            functionConstants: makeUintConstant(1, index: 1),
+            blendModes: [.premultipliedAlpha],
+            functionConstants: FunctionConstants([1: .uint32(1)]),
         )
         #expect(dropGuide !== splitGuide)
     }
 
     @Test
-    func layerEffectsSdfAndRadialStepRingsRenderAccurately() async throws {
+    func layerEffectsSignedDistanceMatchesBruteForceForConcaveMaskWithHole() async throws {
         let oracle = try MetalOracleHarness()
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
         let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)
         let ring = try FrameRing(device: oracle.device, depth: .double)
 
-        let width = 64
-        let height = 64
-        let source = try makeSolidTexture(device: oracle.device, width: width, height: height, rgba: (0, 0, 0, 255))
-        let zeroRimOutput = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
-        let zeroRimUniforms = ClearGlassUniformsABI(
-            bounds: SIMD4<Float>(32, 32, 16, 16),
-            cornerRadii: SIMD4<Float>(0, 0, 0, 0),
-            tintColor: SIMD4<Float>(0, 0, 1, 1),
-            rimColor: SIMD4<Float>(1, 0, 0, 1),
-            feather: 1,
-            bend: 0,
-            dispersion: 0,
-            frost: 0,
-            rimWidth: 0,
-            refractiveIndex: 1.5,
-            flags: 0,
-            specularStrength: 0,
+        let width = 41
+        let height = 27
+        let foreground = (0..<(width * height)).map { index in
+            let x = index % width
+            let y = index / width
+            let body = (6..<29).contains(x) && (4..<22).contains(y)
+            let notch = (21..<29).contains(x) && (14..<22).contains(y)
+            let hole = (12..<16).contains(x) && (9..<13).contains(y)
+            return body && !notch && !hole
+        }
+        let source = try makeMaskTexture(device: oracle.device, width: width, height: height, foreground: foreground)
+        let seeds = try oracle.makeTexture(width: width, height: height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
+        let horizontal = try oracle.makeTexture(width: width, height: height, pixelFormat: .rg32Float, usage: [.shaderRead, .shaderWrite])
+        let field = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
+        let output = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
+        let overflow = try #require(oracle.device.makeBuffer(length: 16, options: .storageModePrivate))
+
+        let initPipeline = try await pipelineLibrary.computePipeline(functionName: "edt_init_alpha")
+        let rowPipeline = try await pipelineLibrary.computePipeline(functionName: "edt_row_pass")
+        let colPipeline = try await pipelineLibrary.computePipeline(functionName: "edt_col_pass")
+        let compositePipeline = try await pipelineLibrary.computePipeline(functionName: "layer_effects_composite")
+        let edtUniforms = rasm_edt_uniforms(width: UInt32(width), height: UInt32(height), alpha_threshold: 0.5, invert_mask: 0)
+        let layerUniforms = rasm_layer_effect_uniforms(
+            drop_shadow_color: .zero,
+            inner_shadow_color: .zero,
+            outer_glow_color: .zero,
+            inner_glow_color: .zero,
+            stroke_color: SIMD4<Float>(1, 0, 0, 1),
+            bevel_highlight_color: .zero,
+            bevel_shadow_color: .zero,
+            drop_shadow_offset: .zero,
+            inner_shadow_offset: .zero,
+            drop_shadow_radius: 0,
+            inner_shadow_radius: 0,
+            outer_glow_radius: 0,
+            inner_glow_radius: 0,
+            stroke_width: 4,
+            bevel_depth: 0,
+            stroke_position: .outside,
+            flags: rasm_layer_effect_flags(rawValue: 1 << 4),
         )
-        let zeroRimBuffer = try oracle.makeBuffer(copying: zeroRimUniforms)
-        try await oracle.runCompute(
-            library: library,
-            functionName: "layer_effects_sdf",
-            gridSize: MTLSize(width: width, height: height, depth: 1),
-            threadgroupSize: MTLSize(width: 8, height: 8, depth: 1),
-            residentAllocations: [zeroRimOutput, source, zeroRimBuffer],
-        ) { table in
-            table.setTexture(zeroRimOutput.gpuResourceID, index: 0)
-            table.setTexture(source.gpuResourceID, index: 1)
-            table.setAddress(zeroRimBuffer.gpuAddress, index: 0)
-        }
-        let zeroRimTexels = MetalOracleHarness.readRGBA8Texels(from: zeroRimOutput)
-        let edgeIdx = (16 * width + 32) * 4
-        expectNoDifference(zeroRimTexels[edgeIdx], 0)
-        #expect(zeroRimTexels[edgeIdx + 2] >= 120)
 
-        var withRimUniforms = zeroRimUniforms
-        withRimUniforms.rimWidth = 2
-        let rimOutput = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
-        let rimBuffer = try oracle.makeBuffer(copying: withRimUniforms)
-        try await oracle.runCompute(
-            library: library,
-            functionName: "layer_effects_sdf",
-            gridSize: MTLSize(width: width, height: height, depth: 1),
-            threadgroupSize: MTLSize(width: 8, height: 8, depth: 1),
-            residentAllocations: [rimOutput, source, rimBuffer],
-        ) { table in
-            table.setTexture(rimOutput.gpuResourceID, index: 0)
-            table.setTexture(source.gpuResourceID, index: 1)
-            table.setAddress(rimBuffer.gpuAddress, index: 0)
-        }
-        let rimTexels = MetalOracleHarness.readRGBA8Texels(from: rimOutput)
-        #expect(rimTexels[edgeIdx] >= 240)
+        let slot = try await ring.acquireSlot()
+        let ticket = try ring.submit(slot, label: "LayerEffectsEDT") { graph throws(MetalPipelineError) in
+            let edtSlice = try graph.scratch.allocate(edtUniforms)
+            let layerSlice = try graph.scratch.allocate(layerUniforms)
 
+            let initTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: 2))
+            let initWriter = ArgumentTableWriter(table: initTable)
+            initWriter.setTexture(seeds, at: 0, residency: &graph.residency)
+            initWriter.setTexture(source, at: 1, residency: &graph.residency)
+            initWriter.setAddress(edtSlice.gpuAddress, at: 0)
+
+            let rowTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 2, textures: 2))
+            let rowWriter = ArgumentTableWriter(table: rowTable)
+            rowWriter.setTexture(horizontal, at: 0, residency: &graph.residency)
+            rowWriter.setTexture(seeds, at: 1, residency: &graph.residency)
+            rowWriter.setAddress(edtSlice.gpuAddress, at: 0)
+            rowWriter.setBuffer(overflow, at: 1, residency: &graph.residency)
+
+            let colTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 2, textures: 2))
+            let colWriter = ArgumentTableWriter(table: colTable)
+            colWriter.setTexture(field, at: 0, residency: &graph.residency)
+            colWriter.setTexture(horizontal, at: 1, residency: &graph.residency)
+            colWriter.setAddress(edtSlice.gpuAddress, at: 0)
+            colWriter.setBuffer(overflow, at: 1, residency: &graph.residency)
+
+            let compositeTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: 3))
+            let compositeWriter = ArgumentTableWriter(table: compositeTable)
+            compositeWriter.setTexture(output, at: 0, residency: &graph.residency)
+            compositeWriter.setTexture(source, at: 1, residency: &graph.residency)
+            compositeWriter.setTexture(field, at: 2, residency: &graph.residency)
+            compositeWriter.setAddress(layerSlice.gpuAddress, at: 0)
+
+            let tgBytes = ((2 * max(width, height) * 4 + 15) / 16) * 16
+            try graph.computePass(label: "LayerEffectsEDT") { pass in
+                pass.setComputePipelineState(initPipeline)
+                pass.setArgumentTable(initTable)
+                pass.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+
+                pass.setComputePipelineState(rowPipeline)
+                pass.setArgumentTable(rowTable)
+                pass.setThreadgroupMemoryLength(tgBytes, atIndex: 0)
+                pass.dispatchThreadgroups(MTLSize(width: height, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+                pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+
+                pass.setComputePipelineState(colPipeline)
+                pass.setArgumentTable(colTable)
+                pass.setThreadgroupMemoryLength(tgBytes, atIndex: 0)
+                pass.dispatchThreadgroups(MTLSize(width: width, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+                pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+
+                pass.setComputePipelineState(compositePipeline)
+                pass.setArgumentTable(compositeTable)
+                pass.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+            }
+        }
+        let edtMetrics = try await ring.awaitCompletion(ticket)
+        expectNoDifference(edtMetrics.error, nil)
+        let edtTexels = MetalOracleHarness.readRGBA8Texels(from: output)
+        let fieldValues = readRGBA32FloatTexels(from: field)
+        let expectedDistances = foreground.indices.map { index in
+            let x = index % width
+            let y = index / width
+            let squaredDistances = foreground.indices.lazy.filter { foreground[$0] != foreground[index] }.map { other in
+                let dx = x - other % width
+                let dy = y - other / width
+                return dx * dx + dy * dy
+            }
+            return (foreground[index] ? -1 : Float(1)) * Float(squaredDistances.min() ?? 0).squareRoot()
+        }
+        let maximumError = zip(fieldValues, expectedDistances).map { actual, expected in abs(actual.x - expected) }.max() ?? .infinity
+        let tolerance: Float = 1e-4
+        let withinDistanceTolerance = maximumError < tolerance
+        #expect(withinDistanceTolerance, "Every pixel must agree with the signed brute-force Euclidean distance")
+        #expect(fieldValues.allSatisfy { sample in abs(hypot(sample.y, sample.z) - 1) < tolerance })
+        let normalProbes: [(x: Int, y: Int, expected: SIMD2<Float>)] = [
+            (9, 2, SIMD2(0, -1)), (4, 7, SIMD2(-1, 0)), (12, 10, SIMD2(1, 0)),
+            (6, 16, SIMD2(-1, 0)), (25, 12, SIMD2(0, 1)),
+        ]
+        for probe in normalProbes {
+            let actual = fieldValues[probe.y * width + probe.x]
+            let normalWithinTolerance = simd_distance(SIMD2(actual.y, actual.z), probe.expected) < tolerance
+            #expect(normalWithinTolerance, "Normal at (\(probe.x), \(probe.y))")
+        }
+        let outsideStrokeIdx = (2 * width + 9) * 4
+        let holeStrokeIdx = (10 * width + 12) * 4
+        let farOutsideIdx = (0 * width + 40) * 4
+        let deepInteriorIdx = (7 * width + 9) * 4
+        expectNoDifference(Array(edtTexels[outsideStrokeIdx..<(outsideStrokeIdx + 4)]), [255, 0, 0, 255])
+        expectNoDifference(Array(edtTexels[holeStrokeIdx..<(holeStrokeIdx + 4)]), [255, 0, 0, 255])
+        expectNoDifference(Array(edtTexels[farOutsideIdx..<(farOutsideIdx + 4)]), [0, 0, 0, 0])
+        expectNoDifference(Array(edtTexels[deepInteriorIdx..<(deepInteriorIdx + 4)]), [0, 0, 255, 255])
+    }
+
+    @Test
+    func radialStepRingsHighlightOnlyTheActiveRing() async throws {
+        let oracle = try MetalOracleHarness()
+        let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
+        let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)
+        let ring = try FrameRing(device: oracle.device, depth: .double)
         let radialPipeline = try await pipelineLibrary.renderPipeline(
             vertexFunction: "radial_menu_vertex",
             fragmentFunction: "radial_menu_fragment",
             colorPixelFormats: [.rgba8Unorm],
-            blendingEnabled: [true],
+            blendModes: [.premultipliedAlpha],
         )
         let radialTarget = try oracle.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
-        let radialUniforms = RadialMenuUniformsABI(
-            viewport: OverlayViewportABI(width: 64, height: 64),
-            primaryColor: SIMD4<Float>(0, 0, 1, 1),
-            secondaryColor: SIMD4<Float>(0, 0, 1, 1),
-            borderColor: SIMD4<Float>(0, 0, 0, 0),
-            glowColor: SIMD4<Float>(0, 1, 0, 1),
+        let radialUniforms = rasm_radial_menu_uniforms(
+            viewport: makeOverlayViewport(width: 64, height: 64),
+            primary_color: SIMD4<Float>(0, 0, 1, 1),
+            secondary_color: SIMD4<Float>(0, 0, 1, 1),
+            border_color: SIMD4<Float>(0, 0, 0, 0),
+            glow_color: SIMD4<Float>(0, 1, 0, 1),
             center: SIMD2<Float>(32, 32),
             pointer: SIMD2<Float>(32, 12),
-            sectorAxis: SIMD2<Float>(0, -1),
-            sectorArc: SIMD2<Float>(0.9, 0.96),
+            sector_axis: SIMD2<Float>(0, -1),
+            sector_arc: SIMD2<Float>(0.9, 0.96),
             time: 0,
             progress: 1,
-            innerRadius: 10,
-            outerRadius: 28,
-            cornerRadius: 28,
-            borderWidth: 0,
-            deadzoneRadius: 5,
-            ringStepWidth: 8,
-            rimIntensity: 0,
-            rippleAmplitude: 0,
-            hdrBoost: 0,
-            entryScale: 0.84,
-            ringIndex: 1,
-            maxVisitedRing: 2,
-            segmentCount: 32,
-            flags: 1 << 2,
+            inner_radius: 10,
+            outer_radius: 28,
+            corner_radius: 28,
+            border_width: 0,
+            deadzone_radius: 5,
+            ring_step_width: 8,
+            rim_intensity: 0,
+            ripple_amplitude: 0,
+            hdr_boost: 0,
+            entry_scale: 0.84,
+            ring_index: 1,
+            max_visited_ring: 2,
+            segment_count: 32,
+            flags: rasm_radial_menu_flags(rawValue: 1 << 2),
         )
         try await renderOverlay(
             ring: ring,
@@ -1675,195 +1817,38 @@ struct MetalPipelineHardwareTests {
     }
 }
 
-// --- [ABI_MIRRORS] ---------------------------------------------------------------------
+// --- [OPERATIONS] -------------------------------------------------------------------------
 
-private struct OverlayViewportABI: BitwiseCopyable {
-    let invSize: SIMD2<Float>
-    let pixelScale: Float
-    let invPixelScale: Float
+private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) -> [VectorSegment] {
+    let corners = [SIMD2(x, y), SIMD2(x + width, y), SIMD2(x + width, y + height), SIMD2(x, y + height)]
+    return zip(corners, Array(corners.dropFirst()) + [corners[0]]).map { start, end in .line(start, end) }
+}
 
-    init(width: Int, height: Int, pixelScale: Float = 1) {
-        self.invSize = SIMD2<Float>(1 / Float(width), 1 / Float(height))
-        self.pixelScale = pixelScale
-        self.invPixelScale = 1 / pixelScale
+private func makeOverlayViewport(width: Int, height: Int, pixelScale: Float = 1) -> rasm_overlay_viewport {
+    rasm_overlay_viewport(inv_size: SIMD2<Float>(1 / Float(width), 1 / Float(height)), pixel_scale: pixelScale, inv_pixel_scale: 1 / pixelScale)
+}
+
+private func makeMaskTexture(device: any MTLDevice, width: Int, height: Int, foreground: [Bool]) throws(MetalOracleError) -> any MTLTexture {
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .rgba8Unorm,
+        width: width,
+        height: height,
+        mipmapped: false,
+    )
+    descriptor.storageMode = .shared
+    descriptor.usage = .shaderRead
+    guard let texture = device.makeTexture(descriptor: descriptor) else {
+        throw .resourceCreationFailed("MTLTexture (\(width)x\(height))")
     }
-}
-
-private struct RadialMenuUniformsABI: BitwiseCopyable {
-    let viewport: OverlayViewportABI
-    let primaryColor: SIMD4<Float>
-    let secondaryColor: SIMD4<Float>
-    let borderColor: SIMD4<Float>
-    let glowColor: SIMD4<Float>
-    let center: SIMD2<Float>
-    let pointer: SIMD2<Float>
-    let sectorAxis: SIMD2<Float>
-    let sectorArc: SIMD2<Float>
-    let time: Float
-    let progress: Float
-    let innerRadius: Float
-    let outerRadius: Float
-    let cornerRadius: Float
-    let borderWidth: Float
-    let deadzoneRadius: Float
-    let ringStepWidth: Float
-    let rimIntensity: Float
-    let rippleAmplitude: Float
-    let hdrBoost: Float
-    let entryScale: Float
-    let ringIndex: UInt32
-    let maxVisitedRing: UInt32
-    let segmentCount: UInt32
-    let flags: UInt32
-}
-
-private struct ZonePassUniformsABI: BitwiseCopyable {
-    let viewport: OverlayViewportABI
-    let glowColor: SIMD4<Float>
-    let shadowColor: SIMD4<Float>
-    let morphK: Float
-    let shadowFeather: Float
-    let hdrBoost: Float
-    let glassRimIntensity: Float
-    var zoneOffset: UInt32
-    var zoneCount: UInt32
-    let appearance: UInt32
-    let flags: UInt32
-}
-
-private struct ZoneInstanceABI: BitwiseCopyable {
-    let bounds: SIMD4<Float>
-    let cornerRadii: SIMD4<Float>
-    let fillColor: SIMD4<Float>
-    let accentColor: SIMD4<Float>
-    let borderColor: SIMD4<Float>
-    let borderWidth: Float
-    let glowRadius: Float
-    let sensitivityHalo: Float
-    let haloWidth: Float
-    let progress: Float
-    let stateFlags: UInt32
-    let shadowOffset: SIMD2<Float>
-}
-
-private struct TilingGuideInstanceABI: BitwiseCopyable {
-    let bounds: SIMD4<Float>
-    let primaryColor: SIMD4<Float>
-    let secondaryColor: SIMD4<Float>
-    let pointer: SIMD2<Float>
-    let lineWidth: Float
-    let centerRatio: Float
-    let cornerRadius: Float
-    let progress: Float
-    let kind: UInt32
-    let activeSector: UInt32
-}
-
-private struct FocusBorderUniformsABI: BitwiseCopyable {
-    let viewport: OverlayViewportABI
-    let time: Float
-    let hdrBoost: Float
-    let railWidth: Float
-    let sheenWidth: Float
-    let style: UInt32
-    let flags: UInt32
-}
-
-private struct FocusBorderInstanceABI: BitwiseCopyable {
-    let bounds: SIMD4<Float>
-    let cornerRadii: SIMD4<Float>
-    let primaryColor: SIMD4<Float>
-    let secondaryColor: SIMD4<Float>
-    let glowColor: SIMD4<Float>
-    let thickness: Float
-    let glowRadius: Float
-    let progress: Float
-    let animationSpeed: Float
-    let railOffset: Float
-    let railSpan: Float
-    let alignment: UInt32
-    let flags: UInt32
-}
-
-private struct WindowProxyUniformsABI: BitwiseCopyable {
-    let viewport: OverlayViewportABI
-    let rimColor: SIMD4<Float>
-    let shadowColor: SIMD4<Float>
-    let burnColor: SIMD4<Float>
-    let shadowFeather: Float
-    let rimWidth: Float
-    let hdrBoost: Float
-    let burnEmberWidth: Float
-    let shadowOffset: SIMD2<Float>
-    var mode: UInt32
-    let flags: UInt32
-}
-
-private struct WindowProxyInstanceABI: BitwiseCopyable {
-    let bounds: SIMD4<Float>
-    let targetBounds: SIMD4<Float>
-    let uvBounds: SIMD4<Float>
-    let cornerRadii: SIMD4<Float>
-    var progress: Float
-    let opacity: Float
-    let pixelBlockSize: Float
-    let edgePeekExtent: Float
-    let feather: Float
-    let shadowPad: Float
-    let edge: UInt32
-    let flags: UInt32
-}
-
-private struct ClearGlassUniformsABI: BitwiseCopyable {
-    let bounds: SIMD4<Float>
-    let cornerRadii: SIMD4<Float>
-    let tintColor: SIMD4<Float>
-    let rimColor: SIMD4<Float>
-    let feather: Float
-    let bend: Float
-    let dispersion: Float
-    let frost: Float
-    var rimWidth: Float
-    let refractiveIndex: Float
-    let flags: UInt32
-    let specularStrength: Float
-}
-
-// --- [HELPERS] -------------------------------------------------------------------------
-
-private func makeFocusBorderConstants(style: UInt32, glowEnabled: Bool) -> MTLFunctionConstantValues {
-    let constants = MTLFunctionConstantValues()
-    var styleValue = style
-    var glowValue = glowEnabled
-    withUnsafePointer(to: &styleValue) { ptr in
-        unsafe constants.setConstantValue(ptr, type: .uint, index: 0)
+    let bytes: [UInt8] = foreground.flatMap { inside in
+        inside ? [0, 0, 255, 255] : [0, 0, 0, 0]
     }
-    withUnsafePointer(to: &glowValue) { ptr in
-        unsafe constants.setConstantValue(ptr, type: .bool, index: 1)
+    bytes.withUnsafeBytes { raw in
+        if let base = raw.baseAddress {
+            unsafe texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: base, bytesPerRow: width * 4)
+        }
     }
-    return constants
-}
-
-private func makeFocusBorderConstantsReversed(style: UInt32, glowEnabled: Bool) -> MTLFunctionConstantValues {
-    let constants = MTLFunctionConstantValues()
-    var styleValue = style
-    var glowValue = glowEnabled
-    withUnsafePointer(to: &glowValue) { ptr in
-        unsafe constants.setConstantValue(ptr, type: .bool, index: 1)
-    }
-    withUnsafePointer(to: &styleValue) { ptr in
-        unsafe constants.setConstantValue(ptr, type: .uint, index: 0)
-    }
-    return constants
-}
-
-private func makeUintConstant(_ value: UInt32, index: Int) -> MTLFunctionConstantValues {
-    let constants = MTLFunctionConstantValues()
-    var stored = value
-    withUnsafePointer(to: &stored) { ptr in
-        unsafe constants.setConstantValue(ptr, type: .uint, index: index)
-    }
-    return constants
+    return texture
 }
 
 private func makeQuadrantTexture(device: any MTLDevice, width: Int, height: Int) throws(MetalOracleError) -> any MTLTexture {
@@ -1898,6 +1883,21 @@ private func makeQuadrantTexture(device: any MTLDevice, width: Int, height: Int)
         }
     }
     return texture
+}
+
+private func readRGBA32FloatTexels(from texture: any MTLTexture) -> [SIMD4<Float>] {
+    var result = [SIMD4<Float>](repeating: .zero, count: texture.width * texture.height)
+    result.withUnsafeMutableBytes { raw in
+        if let base = raw.baseAddress {
+            unsafe texture.getBytes(
+                base,
+                bytesPerRow: texture.width * MemoryLayout<SIMD4<Float>>.stride,
+                from: MTLRegionMake2D(0, 0, texture.width, texture.height),
+                mipmapLevel: 0,
+            )
+        }
+    }
+    return result
 }
 
 private func readRGBA16FloatTexel(from texture: any MTLTexture, x: Int, y: Int) -> [Float] {
@@ -1948,38 +1948,6 @@ private func makeSolidTexture(
     return texture
 }
 
-private func requireRenderBuffer(in bindings: [any MTLBinding], index: Int) throws(MetalOracleError) -> BufferBindingContract {
-    guard let bufferBinding = bindings.first(where: { binding in binding.type == .buffer && binding.index == index }) as? any MTLBufferBinding else {
-        throw .reflectionUnavailable("Missing buffer binding at index \(index)")
-    }
-    let structType: MTLStructType? = bufferBinding.bufferStructType ?? bufferBinding.bufferPointerType?.elementStructType()
-    let dataSize: Int = bufferBinding.bufferPointerType?.dataSize ?? bufferBinding.bufferDataSize
-    let offsets: [String: Int] = structType.map { reflected in Dictionary(uniqueKeysWithValues: reflected.members.map { member in (member.name, member.offset) }) } ?? [:]
-    return BufferBindingContract(name: bufferBinding.name, index: bufferBinding.index, dataSize: dataSize, memberOffsets: offsets)
-}
-
-private func requireSubstruct(in bindings: [any MTLBinding], index: Int, memberName: String) throws(MetalOracleError) -> BufferBindingContract {
-    guard let bufferBinding = bindings.first(where: { binding in binding.type == .buffer && binding.index == index }) as? any MTLBufferBinding else {
-        throw .reflectionUnavailable("Missing buffer binding at index \(index)")
-    }
-    let rootStruct = bufferBinding.bufferStructType ?? bufferBinding.bufferPointerType?.elementStructType()
-    guard let member = rootStruct?.members.first(where: { entry in entry.name == memberName }), let sub = member.structType() else {
-        throw .reflectionUnavailable("Missing struct member \(memberName) at buffer index \(index)")
-    }
-    let offsets: [String: Int] = Dictionary(uniqueKeysWithValues: sub.members.map { field in (field.name, field.offset) })
-    let size = sub.members.map { field in field.offset + fieldSize(field.dataType) }.max() ?? 0
-    return BufferBindingContract(name: memberName, index: index, dataSize: size, memberOffsets: offsets)
-}
-
-private func fieldSize(_ dataType: MTLDataType) -> Int {
-    switch dataType {
-        case .float, .uint, .int: 4
-        case .float2: 8
-        case .float3, .float4: 16
-        default: 0
-    }
-}
-
 private struct OverlayBindingLayout: ShaderBindingLayout {
     struct Parameters: BitwiseCopyable {
         let uniformAddress: MTLGPUAddress
@@ -1989,7 +1957,12 @@ private struct OverlayBindingLayout: ShaderBindingLayout {
 
     static let tableSizes = ArgumentTableSizes(buffers: 2, textures: 1)
 
-    static func bind(_ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch _: inout ScratchArena) throws(MetalPipelineError) {
+    static func bind(
+        _ parameters: borrowing Parameters,
+        into table: borrowing ArgumentTableWriter,
+        scratch _: inout ScratchArena,
+        residency _: inout RecordingResidency,
+    ) throws(MetalPipelineError) {
         table.setAddress(parameters.uniformAddress, at: 0)
         if parameters.instanceAddress != 0 {
             table.setAddress(parameters.instanceAddress, at: 1)
@@ -2026,7 +1999,6 @@ private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>
                 try graph.scratch.allocate(instances.span).gpuAddress
             }
         graph.residency.retain(target)
-        graph.residency.retain(renderPipeline: pipeline)
         if let texture {
             graph.residency.retain(texture)
         }

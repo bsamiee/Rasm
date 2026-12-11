@@ -10,16 +10,14 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <optional>
 
 #include "bench/interposer.h"
 
 namespace rasm::bench {
 
 namespace {
-
-// --- [STATE] ---------------------------------------------------------------------------
-
-constinit std::atomic<Allocation_tracker*> active_tracker{nullptr};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,10 +40,17 @@ auto read_zone_bytes_in_use() noexcept -> std::size_t {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+constinit std::atomic<Allocation_tracker*> Allocation_tracker::active_tracker{nullptr};
+
+auto Allocation_tracker::current() noexcept -> std::optional<std::reference_wrapper<Allocation_tracker>> {
+    auto* const tracker = active_tracker.load(std::memory_order_acquire);
+    return tracker != nullptr ? std::optional{std::ref(*tracker)} : std::nullopt;
+}
+
 Allocation_tracker::~Allocation_tracker() noexcept {
     Allocation_tracker* expected = this;
     if (active_tracker.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel, std::memory_order_relaxed)) {
-        rasm_bench_alloc_end();
+        capture_segment();
     }
 }
 
@@ -169,26 +174,26 @@ Allocation_scope::~Allocation_scope() noexcept { benchmark::RegisterMemoryManage
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto begin_allocation_window() noexcept -> void {
-    if (Allocation_tracker* const tracker = active_tracker.load(std::memory_order_acquire); tracker != nullptr) {
-        tracker->begin_timed_window();
+    if (const auto tracker = Allocation_tracker::current()) {
+        tracker->get().begin_timed_window();
     }
 }
 
 auto pause_allocation_window() noexcept -> void {
-    if (Allocation_tracker* const tracker = active_tracker.load(std::memory_order_acquire); tracker != nullptr) {
-        tracker->pause_timed_window();
+    if (const auto tracker = Allocation_tracker::current()) {
+        tracker->get().pause_timed_window();
     }
 }
 
 auto resume_allocation_window() noexcept -> void {
-    if (Allocation_tracker* const tracker = active_tracker.load(std::memory_order_acquire); tracker != nullptr) {
-        tracker->resume_timed_window();
+    if (const auto tracker = Allocation_tracker::current()) {
+        tracker->get().resume_timed_window();
     }
 }
 
 auto end_allocation_window() noexcept -> void {
-    if (Allocation_tracker* const tracker = active_tracker.load(std::memory_order_acquire); tracker != nullptr) {
-        tracker->end_timed_window();
+    if (const auto tracker = Allocation_tracker::current()) {
+        tracker->get().end_timed_window();
     }
 }
 

@@ -1,13 +1,13 @@
-import AppKit
-@unsafe @preconcurrency import ApplicationServices.HIServices
-import CasePaths
-import CoreGraphics
-import Diagnostics
-import Encoding
-import Foundation
-import OrderedCollections
-import Processes
-import WindowServer
+internal import AppKit
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import CasePaths
+internal import CoreGraphics
+internal import Diagnostics
+internal import Encoding
+internal import Foundation
+internal import OrderedCollections
+internal import Processes
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,22 +53,8 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
     }
 
     init?(_ event: WindowServerEvent) {
-        switch event {
-            case .windowCreated: self = .created
-            case .windowDestroyed: self = .destroyed
-            case .windowMoved: self = .moved
-            case .windowResized: self = .resized
-            case .windowReordered: self = .reordered
-            case .windowShown: self = .shown
-            case .windowHidden: self = .hidden
-            case .windowAddedToSpace: self = .addedToSpace
-            case .windowRemovedFromSpace: self = .removedFromSpace
-            case .activeSpaceChanged: self = .activeSpaceChanged
-            case .applicationUnresponsive: self = .appUnresponsive
-            case .applicationResponsive: self = .appResponsive
-            case .secureInputChanged(let enabled): self = enabled ? .secureInputEnabled : .secureInputDisabled
-            case .windowTitleChanged, .missionControlChanged, .frontmostApplicationChanged: return nil
-        }
+        guard let parsed = Self.parse(event) else { return nil }
+        self = parsed.notification
     }
 
     static func parse(_ event: WindowServerEvent) -> (notification: Self, window: CGWindowID?, owner: pid_t?)? {
@@ -176,7 +162,11 @@ extension InstanceEvent.Change {
         let buttons: [InstanceEvent.Answer] = OrderedSet([container.default, container.cancel].compactMap(\.self) + pressed).map { ref in
             InstanceEvent.Answer(ref: ref, label: labels[ref])
         }
-        let text: [String] = container.text + container.controls.filter { control in control.kind == .label }.compactMap { control in control.label?.text ?? control.value?.text }
+        let labelTexts: [String] = container.controls.compactMap { (control: Control) -> String? in
+            guard control.kind == .label else { return nil }
+            return control.label?.text ?? control.value?.text
+        }
+        let text: [String] = container.text + labelTexts
         self =
             container.prompting
             ? .prompting(

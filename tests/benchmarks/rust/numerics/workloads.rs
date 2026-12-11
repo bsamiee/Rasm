@@ -1,9 +1,12 @@
-use core::error::Error;
+use core::fmt::{self, Display};
 use core::hint::black_box;
+
+use nonempty_collections::NEVec;
+use rasm_bench::must;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub(crate) type Outcome<T> = Result<T, Box<dyn Error>>;
+pub(crate) type Outcome<T> = Result<T, Failure>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Domain {
@@ -88,11 +91,59 @@ impl Prepared {
     pub(crate) fn run(&mut self) -> Outcome<()> { (self.execute)(Mode::Measure).map(|_| ()) }
 }
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Failure {
+    #[error(transparent)]
+    Dynamics(#[from] rasm_dynamic_simulation::DynamicsError),
+    #[error("dynamic simulation failed ({} total): {}", .0.len(), .0.first())]
+    DynamicsMany(NEVec<rasm_dynamic_simulation::DynamicsError>),
+    #[error("numerical analysis failed ({} total): {}", .0.len(), .0.first())]
+    Analysis(NEVec<rasm_numerical_analysis::AnalysisError>),
+    #[error(transparent)]
+    Optimize(#[from] rasm_optimization::OptimizeError),
+    #[error("optimization failed ({} total): {}", .0.len(), .0.first())]
+    OptimizeMany(NEVec<rasm_optimization::OptimizeError>),
+    #[error("regression failed ({} total): {}", .0.len(), .0.first())]
+    Regression(NEVec<rasm_regression::RegressionError>),
+    #[error(transparent)]
+    Spectra(#[from] rasm_signal_processing::SpectraError),
+    #[error(transparent)]
+    Stats(#[from] rasm_stats::StatsError),
+    #[error(transparent)]
+    Sketch(#[from] datasketches::error::Error),
+    #[error("expected one interpolated response, got {0}")]
+    UnexpectedPredictions(usize),
+    #[error("missing Saltelli batch")]
+    MissingSaltelliBatch,
+    #[error("missing t-digest quantiles")]
+    MissingQuantiles,
+}
+
+#[derive(Debug)]
+struct Many<E>(NEVec<E>);
+
+impl<E: Display> Display for Many<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, error) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str("; ")?;
+            }
+            write!(f, "{error}")?;
+        }
+        Ok(())
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn require(condition: bool, detail: &'static str) -> Outcome<()> { condition.then_some(()).ok_or_else(|| detail.into()) }
+fn must_many<T, E>(result: Result<T, NEVec<E>>) -> T
+where E: Display {
+    must(result.map_err(Many))
+}
 
-pub(crate) fn visit(selected: impl Fn(Domain) -> bool, mut handle: impl FnMut(&'static str, String, u64, bool, Prepared) -> Outcome<()>) -> Outcome<()> {
+pub(crate) fn visit<E>(selected: impl Fn(Domain) -> bool, mut handle: impl FnMut(&'static str, String, u64, bool, Prepared) -> Result<(), E>) -> Result<(), E> {
     for domain in [Domain::NumericalAnalysis, Domain::Optimization, Domain::Regression, Domain::SignalProcessing, Domain::Stats, Domain::DynamicSimulation] {
         if !selected(domain) {
             continue;

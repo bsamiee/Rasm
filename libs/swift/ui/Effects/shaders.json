@@ -1,6 +1,7 @@
 {
     "output": "InterfaceEffects.metallib",
     "config": ".config/xcode/metal.cfg",
-    "includes": ["libs/cpp", "libs/swift/graphics/ShaderABI/include"],
-    "sources": ["libs/cpp/metal/shaders/swiftui/*.metal"]
+    "includes": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/ui/Effects/Metal"],
+    "headers": ["libs/cpp/graphics/shading", "libs/cpp/graphics/imaging/color", "libs/swift/graphics/ShaderLayout/include", "libs/swift/ui/Effects/Metal"],
+    "sources": ["libs/swift/ui/Effects/Metal/**/*.metal"]
 }

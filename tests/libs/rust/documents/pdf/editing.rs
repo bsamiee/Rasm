@@ -1,5 +1,4 @@
 use core::assert_matches;
-use std::io;
 use std::sync::Arc;
 
 use approx::assert_abs_diff_eq;
@@ -33,7 +32,7 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use super::extraction::raw_pdf;
-use crate::{Failure, base_options, rect_fill, simple_page};
+use crate::{Failure, Missing, base_options, rect_fill, simple_page};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -96,7 +95,7 @@ impl Tsa {
         };
         let token = ContentInfo { content_type: CONTENT_SIGNED_DATA.into(), content: Any::new(der::encode(&cms)?) };
         if verify_signer_detached(&der::encode(&token)?, &content)? != SignerVerify::Valid {
-            return Err(Failure::Missing("valid TSA CMS signature"));
+            return Err(Failure::Missing(Missing::ValidTsaCmsSignature));
         }
         Ok(token)
     }
@@ -106,53 +105,49 @@ struct MockTsa(TsaMode, Arc<Tsa>);
 
 impl Respond for MockTsa {
     fn respond(&self, request: &Request) -> ResponseTemplate {
-        let Ok(parsed) = der::decode::<TimeStampReq>(&request.body) else {
-            return ResponseTemplate::new(400);
+        let encode = |response: TimeStampResp| match der::encode(&response) {
+            Ok(body) => ResponseTemplate::new(200).set_body_bytes(body),
+            Err(_) => ResponseTemplate::new(500),
         };
-        let response = match self.0 {
-            TsaMode::Rejected => TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Rejection, status_string: None, fail_info: None }, time_stamp_token: None },
-            TsaMode::MissingToken => TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Granted, status_string: None, fail_info: None }, time_stamp_token: None },
-            TsaMode::MatchingImprint | TsaMode::TamperedImprint => {
-                let imprint = if matches!(self.0, TsaMode::TamperedImprint) {
-                    let flipped = parsed.message_imprint.hashed_message.iter().enumerate().map(|(index, &byte)| byte ^ u8::from(index == 0)).collect::<Vec<_>>();
-                    MessageImprint { hashed_message: OctetString::from(flipped), ..parsed.message_imprint }
-                } else {
-                    parsed.message_imprint
+        match der::decode::<TimeStampReq>(&request.body) {
+            Err(_) => ResponseTemplate::new(400),
+            Ok(parsed) => {
+                let stamp = |imprint: MessageImprint| match "2026-06-15T12:00:00+00:00".parse::<GeneralizedTime>() {
+                    Err(_) => ResponseTemplate::new(500),
+                    Ok(gen_time) => {
+                        let info = TstInfo {
+                            version: Integer::from(1),
+                            policy: ObjectIdentifier::new_unchecked(vec![1, 2, 3, 4].into()),
+                            message_imprint: imprint,
+                            serial_number: Integer::from(42),
+                            gen_time,
+                            accuracy: None,
+                            ordering: false,
+                            nonce: parsed.nonce,
+                            tsa: None,
+                            extensions: None,
+                        };
+                        match self.1.stamped(&info) {
+                            Ok(token) => encode(TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Granted, status_string: None, fail_info: None }, time_stamp_token: Some(token) }),
+                            Err(_) => ResponseTemplate::new(500),
+                        }
+                    }
                 };
-                let info = TstInfo {
-                    version: Integer::from(1),
-                    policy: ObjectIdentifier::new_unchecked(vec![1, 2, 3, 4].into()),
-                    message_imprint: imprint,
-                    serial_number: Integer::from(42),
-                    gen_time: match "2026-06-15T12:00:00+00:00".parse::<GeneralizedTime>() {
-                        Ok(time) => time,
-                        Err(_) => return ResponseTemplate::new(500),
-                    },
-                    accuracy: None,
-                    ordering: false,
-                    nonce: parsed.nonce,
-                    tsa: None,
-                    extensions: None,
-                };
-                let Ok(token) = self.1.stamped(&info) else {
-                    return ResponseTemplate::new(500);
-                };
-                TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Granted, status_string: None, fail_info: None }, time_stamp_token: Some(token) }
+                match self.0 {
+                    TsaMode::Rejected => encode(TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Rejection, status_string: None, fail_info: None }, time_stamp_token: None }),
+                    TsaMode::MissingToken => encode(TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Granted, status_string: None, fail_info: None }, time_stamp_token: None }),
+                    TsaMode::MatchingImprint => stamp(parsed.message_imprint),
+                    TsaMode::TamperedImprint => {
+                        let flipped = parsed.message_imprint.hashed_message.iter().enumerate().map(|(index, &byte)| byte ^ u8::from(index == 0)).collect::<Vec<_>>();
+                        stamp(MessageImprint { hashed_message: OctetString::from(flipped), ..parsed.message_imprint })
+                    }
+                }
             }
-        };
-        der::encode(&response).map_or_else(|_| ResponseTemplate::new(500), |body| ResponseTemplate::new(200).set_body_bytes(body))
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-fn assert_valid_detached_signature(contents: &[u8], data: &[u8]) -> Result<(), Failure> {
-    let (_cms, padding) = der::decode_with_remainder::<ContentInfo>(contents)?;
-    assert!(padding.iter().all(|&byte| byte == 0), "PDF /Contents padding must be zero");
-    assert_eq!(verify_signer_detached(&contents[..contents.len() - padding.len()], data)?, SignerVerify::Valid);
-    Ok(())
-}
 
 fn self_signed_credentials() -> Result<SigningCredentials, Failure> {
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256)?;
@@ -160,38 +155,8 @@ fn self_signed_credentials() -> Result<SigningCredentials, Failure> {
     Ok(SigningCredentials::new(cert.der().to_vec(), key.serialize_der()))
 }
 
-fn doc_with_text_field() -> Result<Document, Failure> {
-    let base = author(
-        &[simple_page(Size::new(120.0, 120.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 110.0, 110.0), [0.95, 0.95, 0.95])?], .. }])?],
-        &base_options()?,
-    )?;
-    let mut structure = lopdf::Document::load_mem(base.data().as_ref())?;
-    let page = structure.page_iter().next().ok_or(Failure::Missing("page"))?;
-    let font = structure.try_add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" })?;
-    let widget = structure.try_add_object(dictionary! {
-        "Type" => "Annot",
-        "Subtype" => "Widget",
-        "FT" => "Tx",
-        "T" => text_string("ProjectName"),
-        "V" => text_string("Before"),
-        "Rect" => vec![Object::from(10), Object::from(10), Object::from(100), Object::from(30)],
-        "P" => page,
-    })?;
-    structure.get_dictionary_mut(page)?.set(ANNOTS, vec![Object::Reference(widget)]);
-    let form = structure.try_add_object(dictionary! {
-        "Fields" => vec![Object::Reference(widget)],
-        "NeedAppearances" => true,
-        "DA" => text_string("/Helv 12 Tf 0 g"),
-        "DR" => dictionary! { "Font" => dictionary! { "Helv" => font } },
-    })?;
-    structure.catalog_mut()?.set(ACRO_FORM, form);
-    let mut bytes = Vec::new();
-    structure.save_to(&mut bytes)?;
-    Ok(Document::new(bytes, None)?)
-}
-
 fn raster_72() -> Result<Raster, Failure> {
-    let resolution = rasm_drawing::Resolution::try_new(LinearNumberDensity::new::<per_inch>(72.0)).map_err(|_| Failure::Missing("resolution"))?;
+    let resolution = rasm_drawing::Resolution::try_new(LinearNumberDensity::new::<per_inch>(72.0))?;
     Ok(Raster { resolution, .. })
 }
 
@@ -220,7 +185,35 @@ fn redact_paints_redacted_region_and_refuses_out_of_bounds_page() -> Result<(), 
 
 #[test]
 fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result<(), Failure> {
-    let doc = doc_with_text_field()?;
+    let doc = {
+        let base = author(
+            &[simple_page(Size::new(120.0, 120.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 110.0, 110.0), [0.95, 0.95, 0.95])?], .. }])?],
+            &base_options()?,
+        )?;
+        let mut structure = lopdf::Document::load_mem(base.data().as_ref())?;
+        let page = structure.page_iter().next().ok_or(Failure::Missing(Missing::Page))?;
+        let font = structure.try_add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" })?;
+        let widget = structure.try_add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Widget",
+            "FT" => "Tx",
+            "T" => text_string("ProjectName"),
+            "V" => text_string("Before"),
+            "Rect" => vec![Object::from(10), Object::from(10), Object::from(100), Object::from(30)],
+            "P" => page,
+        })?;
+        structure.get_dictionary_mut(page)?.set(ANNOTS, vec![Object::Reference(widget)]);
+        let form = structure.try_add_object(dictionary! {
+            "Fields" => vec![Object::Reference(widget)],
+            "NeedAppearances" => true,
+            "DA" => text_string("/Helv 12 Tf 0 g"),
+            "DR" => dictionary! { "Font" => dictionary! { "Helv" => font } },
+        })?;
+        structure.catalog_mut()?.set(ACRO_FORM, form);
+        let mut bytes = Vec::new();
+        structure.save_to(&mut bytes)?;
+        Document::new(bytes, None)?
+    };
     let initial = form_fields(&doc)?;
     assert_eq!(initial.len(), 1);
     assert_eq!((initial[0].name(), initial[0].value().as_text()), ("ProjectName", Some("Before")));
@@ -237,7 +230,7 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
     let flattened = fill(&doc, [("ProjectName", FormFieldValue::Text("Locked".to_owned()))], Finish::Flattened)?;
     assert_eq!(form_fields(&flattened)?.len(), 0, "flattened form leaves zero interactive fields");
     let structure = lopdf::Document::load_mem(flattened.data().as_ref())?;
-    let page = structure.page_iter().next().ok_or(Failure::Missing("flattened page"))?;
+    let page = structure.page_iter().next().ok_or(Failure::Missing(Missing::FlattenedPage))?;
     let page_ops = structure.get_and_decode_page_content(page)?.operations;
     let resources = structure.get_dictionary(page)?.get(b"Resources")?;
     let resources = structure.dereference(resources)?.1.as_dict()?;
@@ -267,6 +260,12 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
 
 #[test]
 fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> Result<(), Failure> {
+    let assert_valid_detached_signature = |contents: &[u8], data: &[u8]| -> Result<(), Failure> {
+        let (_cms, padding) = der::decode_with_remainder::<ContentInfo>(contents)?;
+        assert!(padding.iter().all(|&byte| byte == 0), "PDF /Contents padding must be zero");
+        assert_eq!(verify_signer_detached(&contents[..contents.len() - padding.len()], data)?, SignerVerify::Valid);
+        Ok(())
+    };
     let doc =
         author(&[simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 50.0, 50.0), [0.2, 0.4, 0.6])?], .. }])?], &base_options()?)?;
     let credentials = self_signed_credentials()?;
@@ -274,14 +273,14 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
     let signed_once = sign(&doc, &credentials, SignOptions::default(), &Level::Basic)?;
     let mut engine_1 = pdf_oxide::PdfDocument::from_bytes(signed_once.data().as_ref().to_vec())?;
     let first = enumerate_signatures(&mut engine_1)?;
-    let [signature] = first.as_slice() else {
-        return Err(Failure::Missing("one signature"));
+    let [signature] = &first else {
+        return Err(Failure::Missing(Missing::OneSignature));
     };
-    let range = <[i64; 4]>::try_from(signature.byte_range()).map_err(|_| Failure::Missing("four ByteRange values"))?;
-    let data = ByteRangeCalculator::extract_signed_bytes(signed_once.data().as_ref(), &range)?;
+    let range = signature.byte_range().as_array::<4>().ok_or(Failure::Missing(Missing::FourByteRangeValues))?;
+    let data = ByteRangeCalculator::extract_signed_bytes(signed_once.data().as_ref(), range)?;
     assert_eq!(range[0], 0);
-    assert_eq!(usize::try_from(range[2] + range[3]).map_err(|_| Failure::Missing("signed length"))?, signed_once.data().as_ref().len());
-    assert_valid_detached_signature(signature.contents().ok_or(Failure::Missing("signature contents"))?, &data)?;
+    assert_eq!(usize::try_from(range[2] + range[3])?, signed_once.data().as_ref().len());
+    assert_valid_detached_signature(signature.contents().ok_or(Failure::Missing(Missing::SignatureContents))?, &data)?;
 
     let signed_twice = sign(&signed_once, &credentials, SignOptions::default(), &Level::Basic)?;
     let mut engine_2 = pdf_oxide::PdfDocument::from_bytes(signed_twice.data().as_ref().to_vec())?;
@@ -289,9 +288,9 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
     assert_eq!(both.len(), 2);
     assert_eq!(both[0].contents(), signature.contents());
     assert_eq!(both[0].byte_range(), signature.byte_range());
-    let second_range = <[i64; 4]>::try_from(both[1].byte_range()).map_err(|_| Failure::Missing("four ByteRange values"))?;
-    let second_data = ByteRangeCalculator::extract_signed_bytes(signed_twice.data().as_ref(), &second_range)?;
-    assert_valid_detached_signature(both[1].contents().ok_or(Failure::Missing("second signature contents"))?, &second_data)?;
+    let second_range = both[1].byte_range().as_array::<4>().ok_or(Failure::Missing(Missing::FourByteRangeValues))?;
+    let second_data = ByteRangeCalculator::extract_signed_bytes(signed_twice.data().as_ref(), second_range)?;
+    assert_valid_detached_signature(both[1].contents().ok_or(Failure::Missing(Missing::SecondSignatureContents))?, &second_data)?;
     assert!(signed_twice.data().as_ref().starts_with(signed_once.data().as_ref()), "earlier signed revision must remain byte-identical");
     let structure = lopdf::Document::load_mem(signed_twice.data().as_ref())?;
     let form = structure.dereference(structure.catalog()?.get(ACRO_FORM)?)?.1.as_dict()?;
@@ -356,31 +355,31 @@ async fn sign_timestamp_checks_rfc3161_imprint_and_status() -> Result<(), Failur
         )?;
         let credentials = self_signed_credentials()?;
         let authority = |suffix: &str| -> Result<Authority, Failure> {
-            let url = Url::parse(&format!("{base}/{suffix}")).map_err(|_| Failure::Missing("url"))?;
+            let url = Url::parse(&format!("{base}/{suffix}")).map_err(Failure::ParseUrl)?;
             Ok(Authority { client: Client::new(), url })
         };
 
         let stamped = sign(&doc, &credentials, SignOptions::default(), &Level::Timestamp(authority("valid")?))?;
         let mut engine = pdf_oxide::PdfDocument::from_bytes(stamped.data().as_ref().to_vec())?;
         let signatures = enumerate_signatures(&mut engine)?;
-        let [signature] = signatures.as_slice() else {
-            return Err(Failure::Missing("timestamped signature"));
+        let [signature] = &signatures else {
+            return Err(Failure::Missing(Missing::TimestampedSignature));
         };
         assert_eq!(classify_pades_level(signature, None), PadesLevel::BT);
-        let contents = signature.contents().ok_or(Failure::Missing("timestamped CMS contents"))?;
+        let contents = signature.contents().ok_or(Failure::Missing(Missing::TimestampedCmsContents))?;
         let (cms, _padding) = der::decode_with_remainder::<ContentInfo>(contents)?;
         let signed_data = der::decode::<SignedData>(cms.content.as_bytes())?;
-        let signer = signed_data.signer_infos.iter().next().ok_or(Failure::Missing("CMS signer"))?;
+        let signer = signed_data.signer_infos.iter().next().ok_or(Failure::Missing(Missing::CmsSigner))?;
         let timestamp_oid = ObjectIdentifier::new_unchecked(vec![1, 2, 840, 113_549, 1, 9, 16, 2, 14].into());
         let token = signer
             .unsigned_attrs
             .as_ref()
             .and_then(|attributes| attributes.iter().find(|attribute| attribute.r#type == timestamp_oid))
             .and_then(|attribute| attribute.values.iter().next())
-            .ok_or(Failure::Missing("signature-time-stamp attribute"))?;
+            .ok_or(Failure::Missing(Missing::SignatureTimeStampAttribute))?;
         let timestamp = der::decode::<ContentInfo>(token.as_bytes())?;
         let stamped_data = der::decode::<SignedData>(timestamp.content.as_bytes())?;
-        let tst_info = stamped_data.encap_content_info.content.as_deref().ok_or(Failure::Missing("timestamp information"))?;
+        let tst_info = stamped_data.encap_content_info.content.as_deref().ok_or(Failure::Missing(Missing::TimestampInformation))?;
         let info = der::decode::<TstInfo>(tst_info)?;
         let expected_digest = PdfSigner::new(credentials.clone(), SignOptions::default()).compute_digest(&signer.signature);
         assert_eq!(info.message_imprint.hashed_message.as_ref(), expected_digest.as_slice());
@@ -391,8 +390,7 @@ async fn sign_timestamp_checks_rfc3161_imprint_and_status() -> Result<(), Failur
         assert_matches!(sign(&doc, &credentials, SignOptions::default(), &Level::Timestamp(authority("missing")?)), Err(PdfError::Timestamp(None)));
         Ok(())
     })
-    .await
-    .map_err(|error| io::Error::other(error.to_string()))??;
+    .await??;
     Ok(())
 }
 
@@ -432,7 +430,7 @@ fn overlay_respects_user_unit_scaling() -> Result<(), Failure> {
     let base =
         author(&[simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![rect_fill(Rect::new(10.0, 10.0, 50.0, 50.0), [0.0, 0.0, 0.0])?], .. }])?], &base_options()?)?;
     let mut structure = lopdf::Document::load_mem(base.data().as_ref())?;
-    let page = structure.page_iter().next().ok_or(Failure::Missing("page"))?;
+    let page = structure.page_iter().next().ok_or(Failure::Missing(Missing::Page))?;
     structure.get_dictionary_mut(page)?.set(USER_UNIT, Object::Real(2.0));
     let mut scaled_bytes = Vec::new();
     structure.save_to(&mut scaled_bytes)?;
@@ -449,23 +447,22 @@ fn overlay_respects_user_unit_scaling() -> Result<(), Failure> {
     Ok(())
 }
 
-fn strings(operand: &Object) -> Vec<u8> {
-    match operand {
-        Object::String(bytes, _) => bytes.clone(),
-        Object::Array(items) => items.iter().flat_map(strings).collect(),
-        _ => Vec::new(),
-    }
-}
-
 #[test]
 fn redact_removes_text_from_content_not_only_from_view() -> Result<(), Failure> {
+    fn strings(operand: &Object) -> Vec<u8> {
+        match operand {
+            Object::String(bytes, _) => bytes.clone(),
+            Object::Array(items) => items.iter().flat_map(strings).collect(),
+            _ => Vec::new(),
+        }
+    }
     let source = raw_pdf(&[b"BT /F1 12 Tf 20 70 Td (CONFIDENTIAL) Tj ET BT /F1 12 Tf 20 20 Td (RETAINED) Tj ET"])?;
     let (redacted, report) = redact(&source, [Redaction { page: 0, area: Rect::new(10.0, 15.0, 180.0, 40.0), fill: None }], RedactionOptions::default())?;
     assert_eq!(report.glyphs_removed, 12);
     let engine = pdf_oxide::PdfDocument::from_bytes(redacted.data().as_ref().to_vec())?;
     assert_eq!(engine.extract_text(0)?.trim(), "RETAINED");
     let structure = lopdf::Document::load_mem(redacted.data().as_ref())?;
-    let page = structure.page_iter().next().ok_or(Failure::Missing("redacted page"))?;
+    let page = structure.page_iter().next().ok_or(Failure::Missing(Missing::RedactedPage))?;
     let content = structure.get_and_decode_page_content(page)?;
     let text = content.operations.iter().filter(|op| ["Tj", "TJ", "'", "\""].contains(&op.operator.as_str())).flat_map(|op| op.operands.iter().flat_map(strings)).collect::<Vec<_>>();
     assert_eq!(text, b"RETAINED");

@@ -79,6 +79,28 @@ fn named<'tcx>(cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) -> Option<(Symbol, 
     Some((cx.tcx.item_name(adt.did()), count))
 }
 
+fn unnamed<'tcx>(cx: &LateContext<'tcx>, adt: AdtDef<'tcx>, mut pending: Vec<&'tcx Pat<'tcx>>) -> usize {
+    let typeck = cx.typeck_results();
+    let covered = gen move {
+        while let Some(pat) = pending.pop() {
+            match pat.kind {
+                PatKind::Or(alternatives) => pending.extend(alternatives),
+                _ => yield pat,
+            }
+        }
+    }
+    .filter_map(|alternative| {
+        let pat = peel_hir_pat_refs(alternative).0;
+        let res = match pat.kind {
+            PatKind::TupleStruct(qpath, ..) | PatKind::Struct(qpath, ..) => typeck.qpath_res(&qpath, pat.hir_id),
+            _ => pat.res(typeck),
+        };
+        pattern_fields(typeck, pat).all(|(_, field)| !is_refutable(cx, field)).then(|| res.ctor_parent(cx).or_else(|| res.opt_def_id()))?
+    })
+    .collect::<FxHashSet<_>>();
+    adt.variants().iter().filter(|variant| !covered.contains(&variant.def_id)).count()
+}
+
 fn report(cx: &LateContext<'_>, node: HirId, span: Span, message: String) {
     span_lint_hir_and_then(cx, WILDCARD_WORKSPACE_ENUM_MATCH_ARM, node, span, message, |diag| {
         diag.help("name each variant in a `match`, join variants that share a branch with an or-pattern, and keep a binding with `name @ (A | B)`");
@@ -91,29 +113,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let typeck = cx.typeck_results();
         let literal = |body: &Expr<'_>| if let ExprKind::Lit(Spanned { node: LitKind::Bool(value), .. }) = peel_blocks(body).kind { Some(value) } else { None };
-        let unnamed = |adt: AdtDef<'tcx>, patterns: Vec<&'tcx Pat<'tcx>>| {
-            let covered = patterns
-                .into_iter()
-                .flat_map(|root| gen move {
-                    let mut pending = vec![root];
-                    while let Some(pat) = pending.pop() {
-                        match pat.kind {
-                            PatKind::Or(alternatives) => pending.extend(alternatives),
-                            _ => yield pat,
-                        }
-                    }
-                })
-                .filter_map(|alternative| {
-                    let pat = peel_hir_pat_refs(alternative).0;
-                    let res = match pat.kind {
-                        PatKind::TupleStruct(qpath, ..) | PatKind::Struct(qpath, ..) => typeck.qpath_res(&qpath, pat.hir_id),
-                        _ => pat.res(typeck),
-                    };
-                    pattern_fields(typeck, pat).all(|(_, field)| !is_refutable(cx, field)).then(|| res.ctor_parent(cx).or_else(|| res.opt_def_id()))?
-                })
-                .collect::<FxHashSet<_>>();
-            adt.variants().iter().filter(|variant| !covered.contains(&variant.def_id)).count()
-        };
         let relaying = |arm: &Arm<'_>| {
             let PatKind::Binding(_, binding, _, None) = arm.pat.kind else { return false };
             let body = peel_blocks(arm.body);
@@ -129,7 +128,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 if let Some(call) = matching_root_macro_call(cx, expr.span, sym::matches_macro)
                     && !expanded_externally(cx, call.span)
                     && let Some((name, 2..)) = named(cx, arm.pat)
-                    && workspace_enum(cx, typeck.pat_ty(arm.pat)).is_none_or(|adt| unnamed(adt, vec![arm.pat]) > 0) =>
+                    && workspace_enum(cx, typeck.pat_ty(arm.pat)).is_none_or(|adt| unnamed(cx, adt, vec![arm.pat]) > 0) =>
                 report(cx, expr.hir_id, call.span, format!("`matches!` sends each `{name}` variant it leaves unnamed to `false`")),
             ExprKind::Match(_, [others @ .., last], MatchSource::Normal)
                 if is_wild(last.pat)
@@ -140,7 +139,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let raised = is_error(cx, held) || result_parts(cx, held).is_some_and(|(_, error)| is_error(cx, error));
                 let catch_all = |arm: &Arm<'_>| matches!((peel_hir_pat_refs(arm.pat).0.kind, arm.guard), (PatKind::Binding(.., None), _) | (PatKind::Wild, None));
                 let single = workspace_enum(cx, held)
-                    .filter(|&adt| !arms.iter().all(catch_all) && unnamed(adt, arms.iter().filter(|arm| arm.guard.is_none()).map(|arm| arm.pat).collect()) == 1)
+                    .filter(|&adt| !arms.iter().all(catch_all) && unnamed(cx, adt, arms.iter().filter(|arm| arm.guard.is_none()).map(|arm| arm.pat).collect()) == 1)
                     .and_then(|_| arms.iter().rfind(|arm| catch_all(arm)))
                     .map(|arm| arm.hir_id);
                 let (named, caught): (Vec<_>, Vec<_>) = arms

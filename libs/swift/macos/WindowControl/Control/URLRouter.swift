@@ -1,52 +1,49 @@
+public import Errors
 internal import CoreGraphics
 public import Foundation
 public import WindowLayout
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+extension WindowCommand {
+    static let catalog: [(id: String, title: String, command: WindowCommand)] =
+        WindowPlacement.PlacementPreset.allCases.map { preset in
+            let title =
+                switch preset {
+                    case .topLeft: "Top Left Quarter"
+                    case .topRight: "Top Right Quarter"
+                    case .bottomLeft: "Bottom Left Quarter"
+                    case .bottomRight: "Bottom Right Quarter"
+                    case .macOSCenter: "macOS Center"
+                    case .fill: "Fill Empty Space"
+                    default: preset.rawValue.replacingOccurrences(of: "-", with: " ").capitalized
+                }
+            return (id: preset.rawValue, title: title, command: preset.command)
+        } + [
+            ("stash-left", "Stash Left", .stash(edge: .minX)),
+            ("stash-right", "Stash Right", .stash(edge: .maxX)),
+            ("unstash-left", "Unstash Left", .unstash(edge: .minX)),
+            ("unstash-right", "Unstash Right", .unstash(edge: .maxX)),
+            ("tile-promote", "Promote Tiled Window", .tilePromote),
+            ("tile-toggle-float", "Toggle Float", .tileToggleFloat),
+            ("tile-balance", "Balance Tiled Windows", .tileBalance),
+            ("tile-flatten", "Flatten Tiles", .tileFlatten),
+            ("strip-center", "Center Strip Column", .stripCenter),
+            ("strip-toggle-tabbed", "Toggle Tabbed Strip", .stripToggleTabbed),
+            ("strip-expel", "Expel from Strip", .stripExpel),
+            ("undo", "Undo Window Move", .undo),
+            ("initial", "Restore Initial Frame", .initial),
+        ]
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public struct URLRouter: Equatable, Hashable, Sendable {
     // --- [CONSTANTS]
 
-    private static let fixedRegionCommands: [String: CGRect] = [
-        "left-half": WindowPlacement.leftHalf,
-        "right-half": WindowPlacement.rightHalf,
-        "top-half": WindowPlacement.topHalf,
-        "bottom-half": WindowPlacement.bottomHalf,
-        "maximize": WindowPlacement.maximize,
-        "almost-maximize": WindowPlacement.almostMaximize,
-        "left-third": WindowPlacement.leftThird,
-        "center-third": WindowPlacement.centerThird,
-        "right-third": WindowPlacement.rightThird,
-        "left-two-thirds": WindowPlacement.leftTwoThirds,
-        "right-two-thirds": WindowPlacement.rightTwoThirds,
-        "todo": WindowPlacement.todoSidebar,
-        "top-left": WindowPlacement.gridRegion(columns: 2, rows: 2, column: 0, row: 0),
-        "top-right": WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0),
-        "bottom-left": WindowPlacement.gridRegion(columns: 2, rows: 2, column: 0, row: 1),
-        "bottom-right": WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 1),
-    ]
-
-    private static let fixedDirectCommands: [String: WindowCommand] = [
-        "center": .place(action: .center(mode: .geometric)),
-        "macos-center": .place(action: .center(mode: .macOS)),
-        "reasonable-size": .place(action: .reasonableSize),
-        "fill": .place(action: .fill(avoiding: [])),
-        "maximize-width": .place(action: .maximizeAxis(axis: .horizontal)),
-        "maximize-height": .place(action: .maximizeAxis(axis: .vertical)),
-        "double-width": .place(action: .doubleAxis(axis: .horizontal)),
-        "double-height": .place(action: .doubleAxis(axis: .vertical)),
-        "halve-width": .place(action: .halveAxis(axis: .horizontal)),
-        "halve-height": .place(action: .halveAxis(axis: .vertical)),
-        "undo": .undo,
-        "initial": .initial,
-        "tile-promote": .tilePromote,
-        "tile-toggle-float": .tileToggleFloat,
-        "tile-balance": .tileBalance,
-        "tile-flatten": .tileFlatten,
-        "strip-center": .stripCenter,
-        "strip-toggle-tabbed": .stripToggleTabbed,
-        "strip-expel": .stripExpel,
-    ]
+    private static let fixedCommands = Dictionary(
+        uniqueKeysWithValues: WindowCommand.catalog.map { entry in (entry.id, entry.command) }
+    )
 
     // --- [PROPERTIES]
 
@@ -60,19 +57,19 @@ public struct URLRouter: Equatable, Hashable, Sendable {
 
     // --- [PARSING]
 
-    public func parse(_ rawURL: String) throws(ControlError) -> WindowControlRequest {
+    public func parse(_ rawURL: String) throws(DomainError<ControlReason>) -> WindowControlRequest {
         guard let url = URL(string: rawURL) else {
-            throw ControlError(subject: rawURL, reason: .invalidURL(rawURL))
+            throw DomainError<ControlReason>(subject: rawURL, reason: .invalidURL(rawURL))
         }
         return try parse(url)
     }
 
-    public func parse(_ url: URL) throws(ControlError) -> WindowControlRequest {
+    public func parse(_ url: URL) throws(DomainError<ControlReason>) -> WindowControlRequest {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            throw ControlError(subject: url.absoluteString, reason: .invalidURL(url.absoluteString))
+            throw DomainError<ControlReason>(subject: url.absoluteString, reason: .invalidURL(url.absoluteString))
         }
         guard let actualScheme = components.scheme?.lowercased(), actualScheme == scheme else {
-            throw ControlError(
+            throw DomainError<ControlReason>(
                 subject: url.absoluteString,
                 reason: .unsupportedScheme(expected: scheme, actual: components.scheme),
             )
@@ -89,7 +86,7 @@ public struct URLRouter: Equatable, Hashable, Sendable {
         if host == "query" {
             let rawKind = pathSegments.first ?? queryParams["kind"] ?? ""
             guard let kind = WindowQueryKind(rawValue: rawKind) else {
-                throw ControlError(subject: rawKind, reason: .unknownCommand(rawKind))
+                throw DomainError<ControlReason>(subject: rawKind, reason: .unknownCommand(rawKind))
             }
             return .query(kind: kind)
         }
@@ -100,12 +97,12 @@ public struct URLRouter: Equatable, Hashable, Sendable {
                         case let action? where !action.isEmpty:
                             (action, queryParams["target"] ?? pathSegments.dropFirst().first)
                         default:
-                            throw ControlError(subject: url.absoluteString, reason: .invalidURL(url.absoluteString))
+                            throw DomainError<ControlReason>(subject: url.absoluteString, reason: .invalidURL(url.absoluteString))
                     }
                 case let action where !action.isEmpty:
                     (action, queryParams["target"] ?? pathSegments.first)
                 default:
-                    throw ControlError(subject: url.absoluteString, reason: .invalidURL(url.absoluteString))
+                    throw DomainError<ControlReason>(subject: url.absoluteString, reason: .invalidURL(url.absoluteString))
             }
         return .execute(
             command: try resolveCommand(named: actionName, parameters: queryParams),
@@ -116,12 +113,9 @@ public struct URLRouter: Equatable, Hashable, Sendable {
     public func resolveCommand(
         named name: String,
         parameters: [String: String] = [:],
-    ) throws(ControlError) -> WindowCommand {
+    ) throws(DomainError<ControlReason>) -> WindowCommand {
         let normalized = name.lowercased()
-        if let region = Self.fixedRegionCommands[normalized] {
-            return .place(action: .region(rect: region))
-        }
-        if let fixed = Self.fixedDirectCommands[normalized] {
+        if let fixed = Self.fixedCommands[normalized] {
             return fixed
         }
         return switch normalized {
@@ -206,11 +200,11 @@ public struct URLRouter: Equatable, Hashable, Sendable {
                     )
                 )
             default:
-                throw ControlError(subject: name, reason: .unknownCommand(name))
+                throw DomainError<ControlReason>(subject: name, reason: .unknownCommand(name))
         }
     }
 
-    public func resolveTarget(_ rawTarget: String?) throws(ControlError) -> WindowTarget {
+    public func resolveTarget(_ rawTarget: String?) throws(DomainError<ControlReason>) -> WindowTarget {
         guard let rawTarget, !rawTarget.isEmpty else { return .focused }
         let parts = rawTarget.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         let prefix = parts[0].lowercased()
@@ -224,23 +218,23 @@ public struct URLRouter: Equatable, Hashable, Sendable {
             case ("window", let rawID?):
                 switch CGWindowID(rawID) {
                     case let id?: .window(id: id)
-                    case nil: throw ControlError(subject: rawTarget, reason: .unknownTarget(rawTarget))
+                    case nil: throw DomainError<ControlReason>(subject: rawTarget, reason: .unknownTarget(rawTarget))
                 }
             case ("app", let bundleID?) where !bundleID.isEmpty:
                 .application(bundleID: bundleID)
             case ("cursor", let rawCoords?):
                 try parseCursorTarget(rawCoords, rawTarget: rawTarget)
             default:
-                throw ControlError(subject: rawTarget, reason: .unknownTarget(rawTarget))
+                throw DomainError<ControlReason>(subject: rawTarget, reason: .unknownTarget(rawTarget))
         }
     }
 
     // --- [PARAMETER_DECODING]
 
-    private func parseCursorTarget(_ rawCoords: String, rawTarget: String) throws(ControlError) -> WindowTarget {
+    private func parseCursorTarget(_ rawCoords: String, rawTarget: String) throws(DomainError<ControlReason>) -> WindowTarget {
         let coords = rawCoords.split(separator: ",")
         guard coords.count == 2, let x = Double(coords[0]), let y = Double(coords[1]), x.isFinite, y.isFinite else {
-            throw ControlError(subject: rawTarget, reason: .unknownTarget(rawTarget))
+            throw DomainError<ControlReason>(subject: rawTarget, reason: .unknownTarget(rawTarget))
         }
         return .underCursor(point: CGPoint(x: x, y: y))
     }
@@ -249,10 +243,10 @@ public struct URLRouter: Equatable, Hashable, Sendable {
         _ params: [String: String],
         key: String,
         decode: (String) -> Value?,
-    ) throws(ControlError) -> Value? {
+    ) throws(DomainError<ControlReason>) -> Value? {
         guard let raw = params[key], !raw.isEmpty else { return nil }
         guard let decoded = decode(raw) else {
-            throw ControlError(subject: key, reason: .invalidQueryParameter(name: key, value: raw))
+            throw DomainError<ControlReason>(subject: key, reason: .invalidQueryParameter(name: key, value: raw))
         }
         return decoded
     }
@@ -261,9 +255,9 @@ public struct URLRouter: Equatable, Hashable, Sendable {
         _ params: [String: String],
         key: String,
         decode: (String) -> Value?,
-    ) throws(ControlError) -> Value {
+    ) throws(DomainError<ControlReason>) -> Value {
         guard let decoded = try parseParameter(params, key: key, decode: decode) else {
-            throw ControlError(subject: key, reason: .missingQueryParameter(key))
+            throw DomainError<ControlReason>(subject: key, reason: .missingQueryParameter(key))
         }
         return decoded
     }
@@ -273,26 +267,24 @@ public struct URLRouter: Equatable, Hashable, Sendable {
         key: String,
         lowercase: Bool = true,
         as _: Value.Type = Value.self,
-    ) throws(ControlError) -> Value where Value.RawValue == String {
+    ) throws(DomainError<ControlReason>) -> Value where Value.RawValue == String {
         try requireParameter(params, key: key) { raw in
             Value(rawValue: lowercase ? raw.lowercased() : raw)
         }
     }
 
-    private func requireProportionalSize(_ params: [String: String]) throws(ControlError) -> ProportionalSize {
-        if let ratio = try parseParameter(params, key: "ratio", decode: Self.finiteDouble) {
-            return .fraction(ratio: ratio)
+    private func requireProportionalSize(_ params: [String: String]) throws(DomainError<ControlReason>) -> ProportionalSize {
+        let ratio = try parseParameter(params, key: "ratio", decode: Self.finiteDouble)
+        let points = try parseParameter(params, key: "points", decode: Self.finiteDouble)
+        return switch (ratio, points, params["mode"]?.lowercased()) {
+            case (let ratio?, _, _): .fraction(ratio: ratio)
+            case (nil, let points?, _): .points(value: points)
+            case (nil, nil, "fill"): .fillRemaining
+            case (nil, nil, _): throw DomainError<ControlReason>(subject: "ratio", reason: .missingQueryParameter("ratio"))
         }
-        if let points = try parseParameter(params, key: "points", decode: Self.finiteDouble) {
-            return .points(value: points)
-        }
-        guard params["mode"]?.lowercased() == "fill" else {
-            throw ControlError(subject: "ratio", reason: .missingQueryParameter("ratio"))
-        }
-        return .fillRemaining
     }
 
-    private func resolveGridCommand(_ params: [String: String]) throws(ControlError) -> WindowCommand {
+    private func resolveGridCommand(_ params: [String: String]) throws(DomainError<ControlReason>) -> WindowCommand {
         let region = WindowPlacement.gridRegion(
             columns: try requireParameter(params, key: "columns", decode: Self.parseInt),
             rows: try requireParameter(params, key: "rows", decode: Self.parseInt),

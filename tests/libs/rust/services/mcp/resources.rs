@@ -10,8 +10,8 @@ use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::Failure;
 use crate::protocol::Client;
+use crate::{Failure, Missing};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -70,7 +70,7 @@ async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encodi
     assert_eq!(blob["result"]["contents"][0]["blob"], "YWJj", "Bytes base64 encoded");
 
     let item = client.asked(2, "resources/read", json!({ "uri": "app://items/42/file.json?kind=wall&limit=10" })).await?;
-    let parsed: serde_json::Value = item["result"]["contents"][0]["text"].as_str().ok_or(Failure::Missing("json text"))?.parse()?;
+    let parsed: serde_json::Value = item["result"]["contents"][0]["text"].as_str().ok_or(Failure::Missing(Missing::JsonText))?.parse()?;
     assert_eq!(parsed, json!({ "id": 42, "ext": "json", "limit": 10 }), "path, dot, and query variables decoded");
 
     let wrong_literal = client.asked(3, "resources/read", json!({ "uri": "app://items/42/file.json?kind=door&limit=10" })).await?;

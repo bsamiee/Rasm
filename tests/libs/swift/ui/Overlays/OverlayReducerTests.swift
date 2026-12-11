@@ -264,8 +264,11 @@ func synchronousPanelCallbacksDrainAfterTheCurrentPresentation() {
 
     let handle = controller.present(OverlayDescriptor(lane: .hud)) { Text("HUD") }
 
-    #expect(calls.withLock { $0 } == ["present began", "present ended", "dismiss"])
-    #expect(handle.state == .finished(.dismissed))
+    let recordedCalls = calls.withLock { $0 }
+    let callsMatch = recordedCalls == ["present began", "present ended", "dismiss"]
+    let finishedDismissed = handle.state == .finished(.dismissed)
+    #expect(callsMatch)
+    #expect(finishedDismissed)
 }
 
 @MainActor @Test
@@ -284,17 +287,23 @@ func presentationContextPassesGestureReasonToTheControllerVeto() async throws {
             },
         )
     ) { Text("Drawer") }
-    let entry = try #require(controller.entry(for: handle.id))
+    let foundEntry = controller.entry(for: handle.id)
+    let entry = try #require(foundEntry)
     controller.install(entry, mountID: mountID)
     controller.didPresent(entry, mountID: mountID)
-    let context = try #require(controller.context(for: handle.id))
+    let foundContext = controller.context(for: handle.id)
+    let context = try #require(foundContext)
 
     context.dismiss(reason: .gesture)
-    #expect(handle.state == .awaitingCloseVeto(.gesture))
+    let awaitingGestureVeto = handle.state == .awaitingCloseVeto(.gesture)
+    #expect(awaitingGestureVeto)
     await clock.advance(by: .zero)
 
-    #expect(reasons.withLock { $0 } == [.gesture])
-    #expect(handle.state == .presented)
+    let recordedReasons = reasons.withLock { $0 }
+    let reasonsMatch = recordedReasons == [.gesture]
+    let remainedPresented = handle.state == .presented
+    #expect(reasonsMatch)
+    #expect(remainedPresented)
 }
 
 @MainActor @Test

@@ -52,7 +52,7 @@ public sealed class PersistenceArchivesTests {
         Assert.True(held.Set("value", 83));
         StoredRecord<int> decoded = s_codec.FromDictionary(held).ThrowIfFail();
 
-        Assert.Equal<StoredRecord<int>>(version switch {
+        Assert.Equal(version switch {
             1 => new StoredRecord<int>.Absent(),
             2 => new StoredRecord<int>.Decoded(50),
             3 => new StoredRecord<int>.Decoded(83),

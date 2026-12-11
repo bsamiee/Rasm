@@ -6,6 +6,15 @@ use rasm_testing::isolated;
 use serde::de::DeserializeOwned;
 use tokio::process::Command;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    StdoutPipe,
+    ChildPid,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -21,8 +30,8 @@ enum Failure {
     #[error(transparent)]
     Utf8(#[from] core::str::Utf8Error),
     #[cfg(unix)]
-    #[error("missing {0}")]
-    Missing(&'static str),
+    #[error("missing {0:?}")]
+    Missing(Missing),
     #[cfg(unix)]
     #[error(transparent)]
     Signal(#[from] nix::errno::Errno),

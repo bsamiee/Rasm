@@ -1,11 +1,12 @@
-import Clocks
-import CustomDump
-import Foundation
-import Synchronization
-import Testing
-import TestSupport
+internal import Clocks
+internal import CustomDump
+internal import Darwin
+internal import Foundation
+internal import Synchronization
+internal import Testing
+internal import TestSupport
 
-@testable import WindowServer
+@testable internal import WindowServer
 
 // --- [DOUBLES] -------------------------------------------------------------------------
 
@@ -50,9 +51,11 @@ struct MainThreadWatchdogTests {
     func emitsStallSampleWhenMainThreadPingExceedsThreshold() async {
         let clock = TestClock()
         let probe = ControlledHeartbeatProbe(clock: clock, delay: .milliseconds(600))
+        let frames = [StackFrame(address: 0x1234, symbol: "main", image: "WindowServer", offset: 4)]
         let watchdog = MainThreadWatchdog(
             policy: WatchdogPolicy(checkInterval: .milliseconds(100), stallThreshold: .milliseconds(500)),
             probe: probe.pingMainThread,
+            sampler: { _ in frames },
         )
 
         let stream = watchdog.samples(clock: clock)
@@ -71,7 +74,7 @@ struct MainThreadWatchdogTests {
         let samples = received.withLock { $0 }
         expectNoDifference(
             samples,
-            [MainThreadStallSample(observedLatency: .milliseconds(600), threshold: .milliseconds(500))],
+            [MainThreadStallSample(observedLatency: .milliseconds(600), threshold: .milliseconds(500), frames: frames)],
         )
         watchdog.stop()
     }
@@ -102,5 +105,43 @@ struct MainThreadWatchdogTests {
             [MainThreadStallSample(observedLatency: .milliseconds(6), threshold: .milliseconds(5))],
         )
         watchdog.stop()
+    }
+
+    @Test
+    func sampleThreadCapturesRealFramesForBackgroundThreadAndIgnoresNullPort() {
+        expectNoDifference(MainThreadWatchdog.sampleThread(0), [])
+
+        let ready = NSCondition()
+        let state = Mutex<(port: UInt32, done: Bool)>((0, false))
+        let worker = Thread {
+            let port = unsafe pthread_mach_thread_np(pthread_self())
+            ready.lock()
+            state.withLock { current in current.port = port }
+            ready.signal()
+            while !state.withLock(\.done) {
+                ready.wait()
+            }
+            ready.unlock()
+        }
+        worker.start()
+
+        ready.lock()
+        while state.withLock({ (current: inout (port: UInt32, done: Bool)) -> Bool in current.port == 0 }) {
+            ready.wait()
+        }
+        let port = state.withLock(\.port)
+        ready.unlock()
+
+        let frames = MainThreadWatchdog.sampleThread(port, maxFrames: 16)
+
+        ready.lock()
+        state.withLock { current in current.done = true }
+        ready.signal()
+        ready.unlock()
+
+        #if arch(arm64)
+            #expect(!frames.isEmpty)
+            #expect(frames.allSatisfy { frame in frame.address != 0 })
+        #endif
     }
 }

@@ -4,7 +4,6 @@ private import CasePaths
 public import Foundation
 public import Interaction
 public import Motion
-private import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

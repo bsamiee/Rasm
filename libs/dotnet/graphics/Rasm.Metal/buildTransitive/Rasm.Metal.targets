@@ -4,7 +4,7 @@
     <PropertyGroup Label="Metal">
         <_MetalIncludeRoot Condition="'$(MetalIncludeRoot)' != ''">$(MetalIncludeRoot)</_MetalIncludeRoot>
         <_MetalIncludeRoot Condition="'$(MetalIncludeRoot)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'include'))</_MetalIncludeRoot>
-        <_MetalShared>$(_MetalIncludeRoot)metal/shaders/shared</_MetalShared>
+        <_MetalShading>$(_MetalIncludeRoot)graphics/shading</_MetalShading>
         <MetalConfigFile Condition="'$(MetalConfigFile)' == ''">$(MSBuildThisFileDirectory)metal.cfg</MetalConfigFile>
         <_MetalCompiler>xcrun -sdk macosx metal --config &quot;$(MetalConfigFile)&quot; -mmacosx-version-min=$(SupportedOSPlatformVersion) -I &quot;$(_MetalIncludeRoot)&quot;</_MetalCompiler>
         <_MetalDebugInfo Condition="'$(DebugSymbols)' == 'true'">-gline-tables-only -frecord-sources -fmetal-enable-logging</_MetalDebugInfo>
@@ -17,7 +17,7 @@
     <ItemGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
         <MetalSource Include="**/*.metal" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'$(EnableDefaultItems)' == 'true' and '$(MetalIncludeRoot)' == ''" />
         <Metal Remove="@(MetalSource)" />
-        <MetalHeader Include="$(_MetalShared)/**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(MetalSource)' != ''" />
+        <MetalHeader Include="$(_MetalShading)/**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(MetalSource)' != ''" />
         <MetalHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(MetalSource)' != '' and '$(MetalIncludeRoot)' == ''" />
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != ''" />
         <FileWrites Include="$(_MetalLibrary);$(IntermediateOutputPath)metal.inputs" Condition="'@(MetalSource)' != ''" />
@@ -32,7 +32,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(EnableDefaultItems)' == 'true' and '$(MetalIncludeRoot)' == ''">
-        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);**/shared/msl/**" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalIncludeRoot)" Using="Rasm.Metal.Interop" />
+        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalIncludeRoot)" Using="Rasm.Metal.Interop" />
     </ItemGroup>
 
     <ItemGroup Label="Packed Types">

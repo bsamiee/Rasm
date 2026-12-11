@@ -1,4 +1,4 @@
-use core::assert_matches;
+use core::{assert_matches, iter};
 use std::collections::BTreeMap;
 
 use approx::assert_abs_diff_eq;
@@ -12,7 +12,7 @@ use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state
 use rasm_proximity::{Assembly, Interference, ProximityError, clashes, containing, project, rays, separations};
 use typed_floats::tf64::PositiveFinite;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -120,10 +120,11 @@ impl StateMachineTest for AssemblyHarness {
     fn check_invariants(state: &Self::SystemUnderTest, ref_state: &ModelState) {
         let slots: Vec<_> = ref_state.keys().copied().collect();
         let fresh = Assembly::new(BvhBuildStrategy::Binned, ref_state.values().map(|&(pose, shape)| (pose, shape.to_shape()))).expect("fresh model assembly: succeeds");
-        let probes: Vec<_> = [Point3::origin(), Point3::new(1.5, -1.0, 0.5), Point3::new(-2.0, 2.5, -1.5)]
-            .into_iter()
-            .chain(ref_state.values().map(|(pose, _)| Point3::from(pose.translation.vector) + Vector3::new(0.04, 0.05, 0.06)))
-            .collect();
+        let probes: Vec<_> = iter::chain(
+            [Point3::origin(), Point3::new(1.5, -1.0, 0.5), Point3::new(-2.0, 2.5, -1.5)],
+            ref_state.values().map(|(pose, _)| Point3::from(pose.translation.vector) + Vector3::new(0.04, 0.05, 0.06)),
+        )
+        .collect();
         let tol = PositiveFinite::try_from(0.25).expect("valid radius: succeeds");
         let projected = |assembly| project(assembly, &probes, None).expect("projection succeeds");
         let live_projection = projected(state);
@@ -169,7 +170,7 @@ impl StateMachineTest for AssemblyHarness {
         let live_separations: Vec<_> = separations_for(state).into_iter().sorted_by_key(|clash| clash.left).collect();
         let fresh_separations: Vec<_> = separations_for(&fresh).into_iter().sorted_by_key(|clash| clash.left).collect();
         assert_eq!(live_separations.iter().map(|clash| clash.left).collect::<Vec<_>>(), fresh_separations.iter().map(|clash| slots[clash.left]).collect::<Vec<_>>());
-        for (got, want) in live_separations.into_iter().zip(fresh_separations) {
+        for (got, want) in iter::zip(live_separations, fresh_separations) {
             assert_abs_diff_eq!(distance(got), distance(want), epsilon = 1.0e-8);
         }
         let ray_inputs: Vec<_> = probes.iter().map(|probe| (Point3::new(-10.0, probe.y, probe.z), Unit::new_normalize(Vector3::x()), ..)).collect();
@@ -233,7 +234,7 @@ fn assembly_refuses_non_finite_and_overflowing_bounds() {
         BvhBuildStrategy::Binned,
         [(Isometry3::identity(), SharedShape::ball(1.0)), (Isometry3::translation(f64::NAN, 0.0, 0.0), SharedShape::ball(1.0)), (Isometry3::translation(1.0e200, 0.0, 0.0), SharedShape::ball(1.0))],
     );
-    assert_matches!(bad, Err(errors) if matches!(errors.as_ref().as_slice(), [ProximityError::NonFinite { indices }] if indices.as_ref() == &[1, 2]));
+    assert_matches!(bad, Err(errors) if matches!(errors.as_ref(), [ProximityError::NonFinite { indices }] if indices.as_ref() == &[1, 2]));
 }
 
 #[test]
@@ -245,10 +246,10 @@ fn placement_accumulates_refusals_and_leaves_batch_unapplied() -> Result<(), Fai
         (usize::MAX, Some((Isometry3::translation(1.0e200, 0.0, 0.0), SharedShape::ball(1.0)))),
     ]);
     let Err(errors) = rejected else {
-        return Err(Failure::Missing("placement refusal"));
+        return Err(Failure::Missing(Missing::PlacementRefusal));
     };
-    assert_matches!(errors.as_ref().as_slice(), [ProximityError::Capacity { count: usize::MAX }, ProximityError::NonFinite { indices }] if indices.as_ref() == &[1, 2]);
-    let retained = project(&live, &[Point3::new(3.0, 0.0, 0.0)], None)?[0].ok_or(Failure::Missing("retained ball"))?;
+    assert_matches!(errors.as_ref(), [ProximityError::Capacity { count: usize::MAX }, ProximityError::NonFinite { indices }] if indices.as_ref() == &[1, 2]);
+    let retained = project(&live, &[Point3::new(3.0, 0.0, 0.0)], None)?[0].ok_or(Failure::Missing(Missing::RetainedBall))?;
     assert_eq!(retained.element, 0);
     assert_abs_diff_eq!(retained.distance, 2.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(retained.point.coords.as_slice(), [1.0, 0.0, 0.0].as_slice(), epsilon = 1.0e-12);

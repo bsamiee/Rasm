@@ -1,3 +1,4 @@
+use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
 
@@ -147,7 +148,7 @@ fn ridge_profile_moves_shape_and_coefficient_to_penalized_optimum() -> Result<()
     let y = x.map(|site| 3.0 * (site + 2.0));
     let lambda = 0.01;
     let target_sum = y.iter().sum::<f64>();
-    let cross = x.into_iter().zip(y).map(|(site, target)| site * target).sum::<f64>();
+    let cross = iter::zip(x, y).map(|(site, target)| site * target).sum::<f64>();
     let site_sum = x.iter().sum::<f64>();
     let norm = x.into_iter().map(|site| site * site).sum::<f64>() + lambda;
     let optimum = target_sum.mul_add(-norm, cross * site_sum) / 6.0_f64.mul_add(-cross, target_sum * site_sum);

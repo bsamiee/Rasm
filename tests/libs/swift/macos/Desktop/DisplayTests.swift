@@ -1,5 +1,6 @@
 import CoreGraphics
 import CustomDump
+import Errors
 import Foundation
 import Testing
 import WindowLayout
@@ -34,7 +35,7 @@ struct DisplayTests {
         expectNoDifference(status.errorCode, Int(CGError.cannotComplete.rawValue))
         expectNoDifference(status.name, "kCGErrorCannotComplete")
 
-        let error = DesktopError(subject: "display", reason: .graphics(status)) as NSError
+        let error = DomainError<DesktopReason>(subject: "display", reason: .graphics(status)) as NSError
         expectNoDifference(error.userInfo[NSUnderlyingErrorKey] as? GraphicsStatus, status)
     }
 
@@ -141,8 +142,13 @@ struct DisplayTests {
             bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
             usableBounds: CGRect(x: 0, y: 25, width: 1920, height: 1055),
             frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            notchRect: CGRect(x: 860, y: 0, width: 200, height: 32),
             diagonalInches: 27,
             scale: 2,
+            refreshInterval: .milliseconds(8),
+            isMain: true,
+            isBuiltIn: true,
+            rotation: 90,
         )
         let secondArea = Display.WorkArea(
             id: 8,
@@ -154,11 +160,34 @@ struct DisplayTests {
         expectNoDifference(firstArea.displayFrame.diagonalInches, 27)
         expectNoDifference(firstArea.displayFrame.scale, 2)
         expectNoDifference(firstArea.displayFrame.usableBounds, firstArea.usableBounds)
+        #expect(firstArea.displayFrame.isMain)
+        #expect(firstArea.displayFrame.isBuiltIn)
+        expectNoDifference(firstArea.displayFrame.rotation, 90)
+        #expect(firstArea.hasNotch)
+        expectNoDifference(firstArea.refreshInterval, .milliseconds(8))
+        expectNoDifference(
+            firstArea.paddedBounds(using: PaddingPolicy(), stageManagerStripWidth: 120, stageManagerEdge: .minX),
+            CGRect(x: 120, y: 25, width: 1800, height: 1055),
+        )
         #expect(firstArea.displayFrame.uuid != secondArea.displayFrame.uuid)
 
-        let display = makeDisplay(id: 7, bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), isMain: true)
+        let display = Display(
+            id: 7,
+            bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            pixelSize: CGSize(width: 3840, height: 2160),
+            scaleFactor: 2,
+            refreshRate: 120,
+            isMain: true,
+            isBuiltIn: true,
+            isAsleep: false,
+            isOnline: true,
+            rotation: 0,
+        )
         expectNoDifference(display.displayFrame, display.displayFrame)
         #expect(display.displayFrame.isMain)
+        expectNoDifference(display.refreshInterval, .seconds(1.0 / 120.0))
+        expectNoDifference(Display.display(at: CGPoint(x: 500, y: 500), in: [display])?.id, 7)
+        expectNoDifference(Display.display(at: CGPoint(x: 3000, y: 500), in: [display]), nil)
     }
 
     @Test
@@ -170,8 +199,8 @@ struct DisplayTests {
         expectNoDifference(Display.step(.backward, from: 1, in: pair, order: .clockwise, wraps: false), nil)
         expectNoDifference(Display.step(.backward, from: 1, in: pair, order: .clockwise, wraps: true)?.id, 2)
         expectNoDifference(Display.step(.forward, from: 99, in: pair, order: .rows), nil)
-        #expect(!Display.isUsable(.zero))
-        #expect(!Display.isUsable(.infinite))
-        #expect(!Display.isUsable(CGRect(x: Double.nan, y: 0, width: 100, height: 100)))
+        expectNoDifference(Display.containing(.zero, in: pair), nil)
+        expectNoDifference(Display.containing(.infinite, in: pair), nil)
+        expectNoDifference(Display.containing(CGRect(x: Double.nan, y: 0, width: 100, height: 100), in: pair), nil)
     }
 }

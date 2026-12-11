@@ -1,3 +1,0 @@
-<Project>
-    <Import Project="../../support/dotnet/RhinoBench/RhinoBench.props" />
-</Project>

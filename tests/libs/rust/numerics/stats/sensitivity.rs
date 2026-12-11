@@ -11,7 +11,7 @@ use rand::rngs::StdRng;
 use rasm_stats::{Bounds, Levels, LevelsError, Moment, Morris, Saltelli, Sample, StatsError, Window};
 use rstest::rstest;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ fn saltelli_recovers_analytical_ishigami_sobol_indices() -> Result<(), Failure> 
         7.0_f64.mul_add(points[(1, point)].sin().powi(2), 0.1_f64.mul_add(points[(2, point)].powi(4), 1.0) * first)
     });
     let mut sensitivity = design.indices(outputs.as_view())?.into_iter();
-    let result = sensitivity.next().ok_or(Failure::Missing("sensitivity"))??;
+    let result = sensitivity.next().ok_or(Failure::Missing(Missing::Sensitivity))??;
     assert_eq!(result.non_finite, 0);
     assert_eq!(result.dimensions.len().get(), 3);
     let variance = 0.5 + 49.0 / 8.0 + PI.powi(4) / 50.0 + PI.powi(8) / 1800.0;
@@ -42,7 +42,7 @@ fn saltelli_recovers_analytical_ishigami_sobol_indices() -> Result<(), Failure> 
     let second = 49.0 / 8.0;
     let fractions = [("x1", first / variance, (first + interaction) / variance), ("x2", second / variance, second / variance), ("x3", 0.0, interaction / variance)];
     for (name, first_order, total_order) in fractions {
-        let indices = result.dimensions.get(&name).ok_or(Failure::Missing("dimension"))?;
+        let indices = result.dimensions.get(&name).ok_or(Failure::Missing(Missing::Dimension))?;
         let empirical_variance = indices.variance.population_variance();
         assert_abs_diff_eq!(empirical_variance, variance, epsilon = 0.15);
         assert_abs_diff_eq!(indices.first.population_covariance() / empirical_variance, first_order, epsilon = 0.03);
@@ -68,9 +68,9 @@ fn saltelli_rejects_wrong_shape_and_distinguishes_nonfinite_groups_from_zero_var
     let mut results = design.indices(outputs.as_view())?.into_iter();
     assert_matches!(results.next(), Some(Err(StatsError::Zero(Moment::Variance))));
     assert_matches!(results.next(), Some(Err(StatsError::Degenerate { found: 8, sample: Sample::Groups })));
-    let retained = results.next().ok_or(Failure::Missing("output"))??;
-    let active = retained.dimensions.get(&"active").ok_or(Failure::Missing("active"))?;
-    let inactive = retained.dimensions.get(&"inactive").ok_or(Failure::Missing("inactive"))?;
+    let retained = results.next().ok_or(Failure::Missing(Missing::Output))??;
+    let active = retained.dimensions.get(&"active").ok_or(Failure::Missing(Missing::Active))?;
+    let inactive = retained.dimensions.get(&"inactive").ok_or(Failure::Missing(Missing::Inactive))?;
     assert_eq!((retained.non_finite, active.total.len(), inactive.first.len(), active.variance.len()), (1, 7, 7, 14));
     assert_abs_diff_eq!(inactive.first.population_covariance(), 0.0, epsilon = 1.0e-12);
     assert_abs_diff_eq!(inactive.total.mean(), 0.0, epsilon = 1.0e-12);
@@ -87,10 +87,10 @@ fn morris_recovers_signed_and_absolute_linear_effects_on_normalized_coordinates(
     let design = Morris::new(&space, const { NonZero::new(9).unwrap() }, surplus, Levels::try_new(levels)?, &mut StdRng::seed_from_u64(12));
     let points = design.as_ref();
     let outputs = DMatrix::from_fn(1, points.ncols(), |_, point| 3.0_f64.mul_add(points[(2, point)], (-2.0_f64).mul_add(points[(1, point)], 11.0)));
-    let result = design.effects(outputs.as_view())?.into_iter().next().ok_or(Failure::Missing("output"))??;
+    let result = design.effects(outputs.as_view())?.into_iter().next().ok_or(Failure::Missing(Missing::Output))??;
     assert_eq!(result.non_finite, 0);
     for (name, expected) in [("independent", 0.0_f64), ("positive", 15.0), ("negative", -4.0)] {
-        let effect = result.dimensions.get(&name).ok_or(Failure::Missing("dimension"))?;
+        let effect = result.dimensions.get(&name).ok_or(Failure::Missing(Missing::Dimension))?;
         assert_eq!((effect.signed.len(), effect.absolute.len()), (9, 9));
         assert_abs_diff_eq!(effect.signed.mean(), expected, epsilon = 1.0e-12);
         assert_abs_diff_eq!(effect.absolute.mean(), expected.abs(), epsilon = 1.0e-12);

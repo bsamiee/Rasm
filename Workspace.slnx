@@ -49,12 +49,11 @@
     <Folder Name="/tests/" />
     <Folder Name="/tests/benchmarks/" />
     <Folder Name="/tests/benchmarks/dotnet/">
-        <Project Path="tests/benchmarks/dotnet/Rasm.Benchmarks.Harness/Rasm.Benchmarks.Harness.csproj" />
-        <Project Path="tests/benchmarks/dotnet/Rasm.Core.Benchmarks/Rasm.Core.Benchmarks.csproj" />
-        <Project Path="tests/benchmarks/dotnet/Rasm.Metal.Benchmarks/Rasm.Metal.Benchmarks.csproj" />
+        <Project Path="tests/benchmarks/dotnet/Rasm.Libraries/Rasm.Libraries.Benchmarks.csproj" />
+        <Project Path="tests/benchmarks/dotnet/Rasm.Metal/Rasm.Metal.Benchmarks.csproj" />
     </Folder>
-    <Folder Name="/tests/benchmarks/rhino/">
-        <Project Path="tests/benchmarks/rhino/Rasm.Rhino.Benchmarks/Rasm.Rhino.Benchmarks.csproj">
+    <Folder Name="/tests/benchmarks/dotnet/rhino/">
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.Benchmarks.csproj">
             <BuildType Solution="Debug|*" Project="Headless" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
@@ -68,7 +67,6 @@
         <Project Path="tests/libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/graphics/">
-        <Project Path="tests/libs/dotnet/graphics/Rasm.Imaging.Benchmarks/Rasm.Imaging.Benchmarks.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj" />
     </Folder>
@@ -123,6 +121,7 @@
     </Folder>
     <Folder Name="/tests/support/" />
     <Folder Name="/tests/support/dotnet/">
+        <Project Path="tests/support/dotnet/Rasm.Benchmarking/Rasm.Benchmarking.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing.Tests/Rasm.Testing.Tests.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </Folder>

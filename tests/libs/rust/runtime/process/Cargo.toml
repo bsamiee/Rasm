@@ -28,13 +28,13 @@ tokio        = { workspace = true, features = ["io-std"] }
 nix = { workspace = true, features = ["fs", "ioctl", "process", "term"] }
 
 [dev-dependencies]
-fs-err       = { workspace = true }
-proptest    = { workspace = true }
+fs-err       = { workspace = true, features = ["tokio"] }
+proptest     = { workspace = true }
 rasm-testing = { workspace = true }
-rstest      = { workspace = true }
-tempfile    = { workspace = true }
-tokio-test  = { workspace = true }
-thiserror   = { workspace = true }
+rstest       = { workspace = true }
+tempfile     = { workspace = true }
+tokio-test   = { workspace = true }
+thiserror    = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

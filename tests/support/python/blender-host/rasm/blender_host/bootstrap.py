@@ -33,62 +33,6 @@ def _enable_extension(package: str, /) -> None:
             raise RuntimeError(f"Failed to enable extension {package}: {result}")
 
 
-def _verify_host(expected_build: str | None, /) -> tuple[str, Path]:
-    build = bpy.app.build_hash.decode("ascii")
-    preferences = bpy.context.preferences
-    raw_resource = os.environ.get("BLENDER_USER_RESOURCES") or ""
-    pre_checks = (
-        (bool(expected_build) and build != expected_build, f"Blender build {build}, expected {expected_build}"),
-        (bpy.app.online_access, "Blender launched with online access enabled"),
-        (preferences is None, "Blender context holds no preferences"),
-        (not raw_resource, "BLENDER_USER_RESOURCES is not set"),
-    )
-    if failures := tuple(message for refused, message in pre_checks if refused):
-        raise RuntimeError("\n".join(failures))
-    assert preferences is not None
-    resource_root = Path(raw_resource).resolve()
-    config_root = Path(bpy.utils.user_resource("CONFIG")).resolve()
-    (repository,) = (repo for repo in preferences.extensions.repos if repo.module == "user_default")
-    directory = Path(repository.directory).resolve()
-    expected_dir = resource_root / "extensions" / "user_default"
-    path_checks = (
-        (config_root != resource_root / "config", f"Blender config resource {config_root} does not match isolated profile {resource_root / 'config'}"),
-        (directory != expected_dir, f"user_default repo {directory} does not match isolated profile {expected_dir}"),
-    )
-    if failures := tuple(message for refused, message in path_checks if refused):
-        raise RuntimeError("\n".join(failures))
-    return build, directory
-
-
-def _build_pytest_args(pytest_args: tuple[str, ...], *, archive: Path | None, package: str | None, artifacts: Path, mode: str, gpu_backend: str | None) -> list[str]:
-    return [
-        "-p",
-        "rasm_blender_host",
-        *(("-p", "benchmark", "-p", "rasm_bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "memray") if sys.platform != "win32" else ())) if mode in {"bench", "viewport"} else ()),
-        *((f"--blender-archive={archive}",) if archive is not None else ()),
-        *((f"--blender-extension={package}",) if package is not None else ()),
-        f"--blender-artifacts={artifacts}",
-        f"--blender-mode={mode}",
-        *((f"--blender-gpu-backend={gpu_backend}",) if gpu_backend is not None else ()),
-        *pytest_args,
-    ]
-
-
-def _parse_argv(raw: list[str], /) -> tuple[argparse.Namespace, tuple[str, ...]]:
-    after_blender = raw[raw.index("--") + 1 :] if "--" in raw else []
-    split = after_blender.index("--") if "--" in after_blender else len(after_blender)
-    own_args, pytest_args = after_blender[:split], tuple(after_blender[split + 1 :])
-    parser = argparse.ArgumentParser(prog="rasm-blender-bootstrap")
-    parser.add_argument("--site-path", action="append", default=[])
-    parser.add_argument("--expected-build", default=None)
-    parser.add_argument("--archive", type=Path, default=None)
-    parser.add_argument("--artifacts", type=Path, required=True)
-    parser.add_argument("--verdict", type=Path, required=True)
-    parser.add_argument("--mode", required=True)
-    parser.add_argument("--gpu-backend", default=None)
-    return parser.parse_args(own_args), pytest_args
-
-
 def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None], /) -> None:
     from _pytest.config import get_config
     import pytest
@@ -129,6 +73,8 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
 
     def _reported(item: pytest.Item, call: pytest.CallInfo[object]) -> pytest.TestReport:
         report = item.ihook.pytest_runtest_makereport(item=item, call=call)
+        if not isinstance(report, pytest.TestReport):
+            raise TypeError(f"Expected pytest.TestReport, got {type(report).__name__}")
         item.ihook.pytest_runtest_logreport(report=report)
         return report
 
@@ -169,7 +115,7 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
         step_call = pytest.CallInfo.from_call(lambda: next(active.active), when="call")
         if step_call.excinfo is None:
             delay = step_call.result
-            return active, float(delay) if isinstance(delay, int | float) and delay >= 0 else 0.0
+            return active, delay if isinstance(delay, int | float) and delay >= 0 else 0.0
         excinfo = None if step_call.excinfo.errisinstance(StopIteration) else step_call.excinfo
         _finish_generator(active, excinfo)
         return UiReady(index=active.index + 1), 0.0
@@ -197,7 +143,7 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
                         phase = _start_item(index)
                     return 0.0
         except BaseException:
-            _finalize(int(pytest.ExitCode.INTERNAL_ERROR))
+            _finalize(pytest.ExitCode.INTERNAL_ERROR)
             raise
         _finalize(int(code))
         return None
@@ -211,7 +157,18 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
 def main() -> None:
     """Bootstraps pytest inside Blender using the arguments passed by `runner.py`."""
     started = time.perf_counter()
-    parsed, pytest_args = _parse_argv(sys.argv)
+    after_blender = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    split = after_blender.index("--") if "--" in after_blender else len(after_blender)
+    own_args, pytest_args = after_blender[:split], tuple(after_blender[split + 1 :])
+    parser = argparse.ArgumentParser(prog="rasm-blender-bootstrap")
+    parser.add_argument("--site-path", action="append", default=[])
+    parser.add_argument("--expected-build", default=None)
+    parser.add_argument("--archive", type=Path, default=None)
+    parser.add_argument("--artifacts", type=Path, required=True)
+    parser.add_argument("--verdict", type=Path, required=True)
+    parser.add_argument("--mode", required=True)
+    parser.add_argument("--gpu-backend", default=None)
+    parsed = parser.parse_args(own_args)
     site_paths = tuple(str(entry) for entry in parsed.site_path)
     expected_build: str | None = parsed.expected_build
     archive: Path | None = parsed.archive
@@ -220,7 +177,30 @@ def main() -> None:
     mode: str = parsed.mode
     gpu_backend: str | None = parsed.gpu_backend
 
-    build, repo_dir = _verify_host(expected_build)
+    build = bpy.app.build_hash.decode("ascii")
+    preferences = bpy.context.preferences
+    raw_resource = os.environ.get("BLENDER_USER_RESOURCES") or ""
+    pre_checks = (
+        (bool(expected_build) and build != expected_build, f"Blender build {build}, expected {expected_build}"),
+        (bpy.app.online_access, "Blender launched with online access enabled"),
+        (preferences is None, "Blender context holds no preferences"),
+        (not raw_resource, "BLENDER_USER_RESOURCES is not set"),
+    )
+    if failures := tuple(message for refused, message in pre_checks if refused):
+        raise RuntimeError("\n".join(failures))
+    assert preferences is not None
+    resource_root = Path(raw_resource).resolve()
+    config_root = Path(bpy.utils.user_resource("CONFIG")).resolve()
+    (repository,) = (repo for repo in preferences.extensions.repos if repo.module == "user_default")
+    repo_dir = Path(repository.directory).resolve()
+    expected_dir = resource_root / "extensions" / "user_default"
+    path_checks = (
+        (config_root != resource_root / "config", f"Blender config resource {config_root} does not match isolated profile {resource_root / 'config'}"),
+        (repo_dir != expected_dir, f"user_default repo {repo_dir} does not match isolated profile {expected_dir}"),
+    )
+    if failures := tuple(message for refused, message in path_checks if refused):
+        raise RuntimeError("\n".join(failures))
+
     package: str | None = None
     origins_dict: dict[str, object] | None = None
 
@@ -253,7 +233,17 @@ def main() -> None:
     if mode in {"bench", "viewport"} and sys.flags.ignore_environment and sys.flags.hash_randomization:
         sys.stderr.write("Blender embedded Python ignores PYTHONHASHSEED; benchmarks must not depend on hash ordering.\n")
 
-    full_args = _build_pytest_args(pytest_args, archive=archive, package=package, artifacts=artifacts, mode=mode, gpu_backend=gpu_backend)
+    full_args = [
+        "-p",
+        "rasm_blender_host",
+        *(("-p", "benchmark", "-p", "rasm_bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "memray") if sys.platform != "win32" else ())) if mode in {"bench", "viewport"} else ()),
+        *((f"--blender-archive={archive}",) if archive is not None else ()),
+        *((f"--blender-extension={package}",) if package is not None else ()),
+        f"--blender-artifacts={artifacts}",
+        f"--blender-mode={mode}",
+        *((f"--blender-gpu-backend={gpu_backend}",) if gpu_backend is not None else ()),
+        *pytest_args,
+    ]
 
     def _record_verdict(exit_code: int) -> None:
         from rasm.blender_host.plugin import record_pre_teardown_peak

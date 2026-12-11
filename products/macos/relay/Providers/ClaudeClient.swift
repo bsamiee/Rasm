@@ -1,9 +1,11 @@
 internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
+internal import Errors
 internal import Files
 internal import Foundation
 internal import Logging
+internal import OrderedCollections
 internal import Processes
 internal import Subprocess
 internal import System
@@ -145,12 +147,12 @@ actor ClaudeClient {
 
     nonisolated var driver: ProviderDriver {
         ProviderDriver(
-            activeIdentity: { account in try await self.activeIdentity(active: account) },
-            activate: { account, outgoing, _ in try await self.activate(account, outgoing: outgoing) },
-            signIn: { target in .identity(try await self.signIn(target)) },
-            signOut: { account, isActive in try await self.signOut(account, isActive: isActive) },
-            deletePrivateStore: { id in try await self.deletePrivateStore(id: id) },
-            usage: .polling { account, isActive in try await self.prepareUsage(for: account, isActive: isActive) },
+            activeIdentity: { account async throws(AccountError) in try await self.activeIdentity(active: account) },
+            activate: { account, outgoing, _ async throws(AccountError) in try await self.activate(account, outgoing: outgoing) },
+            signIn: { target async throws(AccountError) in .identity(try await self.signIn(target)) },
+            signOut: { account, isActive async throws(AccountError) in try await self.signOut(account, isActive: isActive) },
+            deletePrivateStore: { id async throws(AccountError) in try await self.deletePrivateStore(id: id) },
+            usage: .polling { account, isActive async throws(AccountError) in try await self.prepareUsage(for: account, isActive: isActive) },
         )
     }
 
@@ -368,7 +370,7 @@ actor ClaudeClient {
             environment: .custom(environment.filter { key, _ in !["ANTHROPIC_", "CLAUDE_", "CCR_"].contains(where: key.rawValue.hasPrefix) }).updating(store.variables),
             platformOptions: .session(shutDownWithin: .seconds(2)),
         )
-        do throws(ProcessError) {
+        do throws(DomainError<ProcessReason>) {
             return try await invocation.run(input: .none, output: output, error: .string(limit: 1 << 20), within: timeout) { _ in }.standardOutput
         } catch {
             throw AccountError(.claude, child: error)

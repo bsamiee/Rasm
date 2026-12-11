@@ -2,22 +2,24 @@ use core::iter::repeat_with;
 use core::net::Ipv4Addr;
 use core::time::Duration;
 use std::borrow::Cow;
+use std::io;
 use std::sync::Arc;
 
 use futures::{StreamExt as _, TryStreamExt as _, stream};
-use rasm_bench::digest;
 use reqwest::{Client, StatusCode, Version};
 use rmcp::model::ProtocolVersion;
 use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::transport::common::http_header::{HEADER_MCP_METHOD, HEADER_MCP_NAME, HEADER_MCP_PROTOCOL_VERSION};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::task::{JoinSet, yield_now};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
+use xxhash_rust::xxh3::xxh3_64;
 
-use super::{Contention, Outcome, WORKERS, decode, ordered_digest, require};
+use super::{Contention, Outcome, RpcMessage, WORKERS, decode, ordered_digest, require};
 use crate::server::{ASSET_URI, hub};
 
 // --- [TYPES] ----------------------------------------------------------------------------
@@ -26,6 +28,29 @@ use crate::server::{ASSET_URI, hub};
 pub(crate) enum Method {
     Echo,
     Resource,
+}
+
+// --- [MODELS] ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct TextItem {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ResourceItem {
+    uri: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct MethodResult {
+    #[serde(rename = "isError", default)]
+    is_error: bool,
+    #[serde(default)]
+    content: Vec<TextItem>,
+    #[serde(default)]
+    contents: Vec<ResourceItem>,
 }
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
@@ -60,15 +85,16 @@ impl Method {
         }
     }
 
-    fn content(self, answer: &Value) -> Outcome<&str> {
+    fn content(self, result: &MethodResult) -> Outcome<&str> {
         match self {
             Self::Echo => {
-                require(answer["result"]["isError"] != true && answer["result"]["content"].as_array().is_some_and(|items| items.len() == 1), || "echo tool returned an error")?;
-                answer["result"]["content"][0]["text"].as_str().ok_or_else(|| std::io::Error::other("echo response had no text").into())
+                require(!result.is_error && result.content.len() == 1, || "echo tool returned an error")?;
+                result.content.first().map(|item| item.text.as_str()).ok_or_else(|| io::Error::other("echo response had no text").into())
             }
             Self::Resource => {
-                require(answer["result"]["contents"].as_array().is_some_and(|items| items.len() == 1) && answer["result"]["contents"][0]["uri"] == ASSET_URI, || "unexpected resource URI")?;
-                answer["result"]["contents"][0]["text"].as_str().ok_or_else(|| std::io::Error::other("resource response had no text").into())
+                let item = result.contents.first().filter(|_| result.contents.len() == 1).ok_or_else(|| io::Error::other("resource response had no text"))?;
+                require(item.uri == ASSET_URI, || "unexpected resource URI")?;
+                Ok(item.text.as_str())
             }
         }
     }
@@ -100,18 +126,19 @@ pub(crate) async fn call(client: &Client, url: &str, method: Method, id: usize, 
     let sse = response.headers().get("content-type").and_then(|value| value.to_str().ok()).is_some_and(|value| value.starts_with("text/event-stream"));
     let body = response.text().await?;
     let answer = if sse {
-        let messages = body.lines().filter_map(|line| line.strip_prefix("data:")).map(|line| decode(line.trim_start().as_bytes())).collect::<Result<Vec<_>, _>>()?;
-        let mut replies = messages.into_iter().filter(|value| value.get("id").is_some());
-        let reply = replies.next().ok_or_else(|| std::io::Error::other("no JSON-RPC reply in event stream"))?;
+        let messages = body.lines().filter_map(|line| line.strip_prefix("data:")).map(|line| decode::<RpcMessage<MethodResult>>(line.trim_start().as_bytes())).collect::<Outcome<Vec<_>>>()?;
+        let mut replies = messages.into_iter().filter(|message| message.id.is_some());
+        let reply = replies.next().ok_or_else(|| io::Error::other("no JSON-RPC reply in event stream"))?;
         require(replies.next().is_none(), || "event stream returned duplicate JSON-RPC replies")?;
         reply
     } else {
-        decode(body.as_bytes())?
+        decode::<RpcMessage<MethodResult>>(body.as_bytes())?
     };
-    require(answer["jsonrpc"] == "2.0" && answer["id"] == id && answer.get("error").is_none(), || format!("MCP request {id} returned an invalid response ID or error"))?;
-    let actual = method.content(&answer)?;
+    require(answer.jsonrpc == "2.0" && answer.id == Some(id) && answer.error.is_none(), || format!("MCP request {id} returned an invalid response ID or error"))?;
+    let result = answer.result.as_ref().ok_or_else(|| io::Error::other(format!("MCP request {id} returned no result")))?;
+    let actual = method.content(result)?;
     require(actual == expected, || format!("MCP request {id} returned different synthetic text"))?;
-    Ok(digest(actual.as_bytes()))
+    Ok(xxh3_64(actual.as_bytes()))
 }
 
 pub(crate) async fn loopback(method: Method, clients: usize, bytes: usize, contention: Contention) -> Outcome<u64> {
@@ -127,7 +154,16 @@ pub(crate) async fn loopback(method: Method, clients: usize, bytes: usize, conte
         Contention::Idle => 0,
         Contention::Busy => 2 * WORKERS,
     };
-    let workers = repeat_with(|| contend(cancel.clone())).take(busy_workers).collect::<JoinSet<_>>();
+    let workers = repeat_with(|| {
+        let ended = cancel.clone();
+        async move {
+            while !ended.is_cancelled() {
+                yield_now().await;
+            }
+        }
+    })
+    .take(busy_workers)
+    .collect::<JoinSet<_>>();
     let serving = AbortOnDropHandle::new(tokio::spawn(async move { axum::serve(listener, router).with_graceful_shutdown(cancel.cancelled_owned()).await }));
     let url = format!("http://{address}/mcp");
     let hashes = stream::iter(0..clients)
@@ -149,10 +185,4 @@ pub(crate) async fn loopback(method: Method, clients: usize, bytes: usize, conte
     let (served, _) = tokio::join!(serving, workers.join_all());
     served??;
     Ok(ordered_digest(hashes?))
-}
-
-async fn contend(ended: CancellationToken) {
-    while !ended.is_cancelled() {
-        yield_now().await;
-    }
 }

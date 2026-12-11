@@ -1,4 +1,4 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns)]
 
 use itertools::Itertools as _;
 use nalgebra::{Point3, Vector3};
@@ -18,6 +18,17 @@ struct GroundedNet {
     densities: Vec<f64>,
 }
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    GroupedOptimum,
+    CollapsedEdgeOptimum,
+    FloatingNodeErrors,
+    FirstStart,
+    SecondStart,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -28,8 +39,8 @@ enum Failure {
     Float(#[from] InvalidNumber),
     #[error(transparent)]
     Bounds(#[from] BoundsError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 impl From<NEVec<FormError>> for Failure {

@@ -1,4 +1,5 @@
 internal import Desktop
+internal import Errors
 public import Foundation
 internal import Host
 public import Motion
@@ -175,7 +176,7 @@ public final class SurfaceSleepGate {
         state.session = availability
     }
 
-    private func recordPowerFailure(_ error: HostError) {
+    private func recordPowerFailure(_ error: DomainError<HostReason>) {
         lastPowerAllowanceDiagnostic = SystemMonitorDiagnostic(
             domain: (error as NSError).domain,
             reason: error.reason.wireCase.label,
@@ -209,7 +210,7 @@ public final class SurfaceSleepGate {
     }
 
     private func allowPowerChange(_ change: SystemSleep.PowerChange) {
-        do throws(HostError) {
+        do throws(DomainError<HostReason>) {
             try change.allow()
         } catch {
             recordPowerFailure(error)

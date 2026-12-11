@@ -46,6 +46,7 @@ serde_json   = { workspace = true }
 url          = { workspace = true }
 reqwest      = { workspace = true }
 thiserror    = { workspace = true }
+validated    = { workspace = true }
 rmcp         = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 rasm-testing = { workspace = true }
 mcp-muxer    = { workspace = true }

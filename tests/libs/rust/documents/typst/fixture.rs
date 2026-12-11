@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use jiff::ZonedDateTime;
 use nonempty_collections::NEVec;
@@ -10,13 +10,18 @@ use typst::foundations::Bytes;
 use typst::syntax::{FileId, PathError, RootedPath, VirtualPath, VirtualRoot};
 use typst_kit::fonts::FontStore;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-static EMBEDDED_FONTS: LazyLock<Arc<FontStore>> = LazyLock::new(|| {
-    let mut store = FontStore::new();
-    store.extend(typst_kit::fonts::embedded());
-    Arc::new(store)
-});
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Missing {
+    OnePdfArtifact,
+    ValidPdf,
+    OneSelectedSvgArtifact,
+    OnePngArtifact,
+    PngOutputBuffer,
+    TwoPageDocument,
+    EmbeddedFont,
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -29,6 +34,8 @@ pub(super) enum Failure {
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
+    Join(#[from] tokio::task::JoinError),
+    #[error(transparent)]
     Jiff(#[from] jiff::Error),
     #[error(transparent)]
     Png(#[from] png::DecodingError),
@@ -36,13 +43,17 @@ pub(super) enum Failure {
     Path(#[from] PathError),
     #[error(transparent)]
     TypstFile(#[from] typst::diag::FileError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn fonts_store() -> Arc<FontStore> { Arc::clone(&EMBEDDED_FONTS) }
+pub(super) fn fonts_store() -> Arc<FontStore> {
+    let mut store = FontStore::new();
+    store.extend(typst_kit::fonts::embedded());
+    Arc::new(store)
+}
 
 pub(super) fn file_id(text: &str) -> Result<FileId, Failure> { Ok(RootedPath::new(VirtualRoot::Project, VirtualPath::new(text)?).intern()) }
 

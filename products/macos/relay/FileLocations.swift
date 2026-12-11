@@ -1,4 +1,5 @@
 internal import Applications
+internal import Errors
 internal import Files
 internal import Foundation
 internal import Subprocess
@@ -54,7 +55,7 @@ nonisolated extension Data {
     }
 
     func writeAtomically(to file: URL, permissions: FilePermissions) throws(AccountError) {
-        do throws(FileError) {
+        do throws(DomainError<FileReason>) {
             try file.writeAtomically(self, permissions: permissions)
         } catch {
             throw AccountError(subject: file.lastPathComponent, reason: .filesystem(error as NSError))

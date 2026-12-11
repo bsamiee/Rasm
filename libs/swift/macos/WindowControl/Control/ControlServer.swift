@@ -1,10 +1,9 @@
+public import Errors
 internal import Concurrency
 public import CoreGraphics
 internal import Darwin
 internal import Encoding
-internal import Errors
 public import Foundation
-internal import Processes
 internal import RPC
 public import System
 public import WindowLayout
@@ -31,13 +30,13 @@ public enum WindowControlRequest: Equatable, Hashable, Sendable {
     case query(kind: WindowQueryKind)
 
     public func encodedJSON(prettyPrinted: Bool = false) throws -> Data {
-        let encoder = JSONEncoder()
+        let encoder = JSONLines.encoder(keyOrder: .sorted)
         encoder.outputFormatting = prettyPrinted ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
         return try encoder.encode(self)
     }
 
     public static func decoded(from data: Data) throws -> Self {
-        try JSONDecoder().decode(Self.self, from: data)
+        try JSONLines.decode(Self.self, from: data)
     }
 }
 
@@ -51,7 +50,7 @@ public enum WindowQueryResponse: Equatable, Sendable {
     case zones(store: ZoneStore)
     case stashed(entries: [StashEntry<CGWindowID>])
     case workspaces(layouts: [WorkspaceLayoutSnapshot], activeVirtualWorkspace: Int)
-    case interactionMode(mode: InteractionModeKind)
+    case interactionMode(mode: String)
 }
 
 @TaggedEncodable
@@ -86,7 +85,6 @@ public struct ControlServerConfiguration: Equatable, Sendable {
 private enum SocketMethod: Decodable, Sendable {
     case execute(command: WindowCommand, target: WindowTarget?)
     case query(kind: WindowQueryKind)
-    case dispatch(request: WindowControlRequest)
 
     var request: WindowControlRequest {
         switch self {
@@ -94,8 +92,6 @@ private enum SocketMethod: Decodable, Sendable {
                 .execute(command: command, target: target ?? .focused)
             case .query(let kind):
                 .query(kind: kind)
-            case .dispatch(let request):
-                request
         }
     }
 }
@@ -103,15 +99,15 @@ private enum SocketMethod: Decodable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class ControlServer: Sendable {
-    // --- [CONSTANTS]
+    // --- [TYPES]
 
-    private static let executeTurnKey = "window-control.execute"
+    private enum ExecuteLane: Hashable, Sendable { case execute }
 
     // --- [PROPERTIES]
 
     public let configuration: ControlServerConfiguration
     private let controller: WindowController
-    private let turnQueue = TurnQueue<String>()
+    private let turnQueue = TurnQueue<ExecuteLane>()
 
     // --- [INITIALIZATION]
 
@@ -120,78 +116,55 @@ public final class ControlServer: Sendable {
         self.controller = controller
     }
 
-    // --- [AUTHORIZATION]
-
-    public static func authorizePeer(socket: FileDescriptor, allowedUID: UInt32) throws(ControlError) {
-        let uid: UInt32
-        do throws(Errno) {
-            uid = try SocketPeer(of: socket).effectiveUID
-        } catch {
-            throw ControlError(
-                subject: "socket peer",
-                reason: .rpc(wireCase: "transport", subject: error.localizedDescription),
-            )
-        }
-        guard uid == allowedUID else {
-            throw ControlError(subject: "socket peer", reason: .unauthorizedPeer(uid: uid))
-        }
-    }
-
     // --- [DISPATCH]
 
     public func handle(
         _ request: WindowControlRequest,
         clock: some Clock<Duration> & Sendable = SuspendingClock(),
-    ) async throws(ControlError) -> WindowControlResponse {
+    ) async throws(DomainError<ControlReason>) -> WindowControlResponse {
         guard configuration.requestTimeout > .zero else {
             return try await dispatch(request)
         }
         return try await Task.withTimeout(
             configuration.requestTimeout,
-            expired: ControlError(subject: "control request", reason: .requestTimedOut),
+            expired: DomainError<ControlReason>(subject: "control request", reason: .requestTimedOut),
             clock: clock,
-        ) { () async throws(ControlError) -> WindowControlResponse in
+        ) { () async throws(DomainError<ControlReason>) -> WindowControlResponse in
             try await self.dispatch(request)
         }
     }
 
     public func serve(
-        onDrop: @escaping @Sendable (ControlError) -> Void = { _ in }
-    ) async throws(ControlError) {
+        onDrop: @escaping @Sendable (DomainError<ControlReason>) -> Void = { _ in }
+    ) async throws(DomainError<ControlReason>) {
         let server = self
-        do throws(RPCError) {
+        do throws(DomainError<RPCReason>) {
             try await UnixSocketServer.serve(
                 at: configuration.socketPath,
+                allowedUID: configuration.allowedUID,
                 maxConcurrentCalls: configuration.maxConcurrentCalls,
                 maxLineBytes: configuration.maxLineBytes,
-                onDrop: { rpcError in onDrop(Self.mapRPCError(rpcError)) },
+                onDrop: { error in onDrop(DomainError<ControlReason>(error)) },
             ) { (method: SocketMethod) async throws -> RPCServer.Response in
                 let response = try await server.handle(method.request)
                 return .value(response)
             }
         } catch {
-            throw Self.mapRPCError(error)
+            throw DomainError<ControlReason>(error)
         }
     }
 
-    private func dispatch(_ request: WindowControlRequest) async throws(ControlError) -> WindowControlResponse {
+    private func dispatch(_ request: WindowControlRequest) async throws(DomainError<ControlReason>) -> WindowControlResponse {
         switch request {
             case .execute(let command, let target):
                 try await turnQueue.perform(
-                    for: Self.executeTurnKey,
-                    cancelled: ControlError(subject: "control request", reason: .requestCancelled),
-                ) { () async throws(ControlError) -> WindowControlResponse in
+                    for: .execute,
+                    cancelled: DomainError<ControlReason>(subject: "control request", reason: .requestCancelled),
+                ) { () async throws(DomainError<ControlReason>) -> WindowControlResponse in
                     .executed(summary: try await self.controller.execute(command, target: target))
                 }
             case .query(let kind):
                 .queried(response: await controller.query(kind))
         }
-    }
-
-    private static func mapRPCError(_ error: RPCError) -> ControlError {
-        ControlError(
-            subject: error.subject,
-            reason: .rpc(wireCase: error.reason.wireCase.label, subject: error.subject),
-        )
     }
 }

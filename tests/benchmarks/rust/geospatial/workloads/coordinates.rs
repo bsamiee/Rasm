@@ -1,13 +1,14 @@
 use core::hash::Hasher as _;
+use core::iter;
 
 use geo_types::{MultiPoint, Point};
 use nalgebra::Point3;
-use rasm_bench::Xxh3;
 use rasm_site::{Anchor, Context, Crs, Frame, North, Position, Scale, Toward, Transformation};
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
+use xxhash_rust::xxh3::Xxh3;
 
-use super::{Failure, Regime};
+use super::{Failure, Oracle, Regime};
 
 // --- [MODELS] ---------------------------------------------------------------------------
 
@@ -27,16 +28,16 @@ impl Projection {
             Regime::Hard => (5.9, 83.0),
         };
         let points = MultiPoint(
-            core::iter::once(Point::new(3.0, 0.0))
-                .chain(core::iter::once(Point::new(3.0 + 1.0e-6, 0.0)))
-                .chain(core::iter::once(Point::new(3.0, 1.0e-6)))
-                .chain((3..count).map(|index| {
-                    let x = f64::from(index.wrapping_mul(265_443) % count) / f64::from(count);
-                    let y = f64::from(index.wrapping_mul(79_619) % count) / f64::from(count);
-                    Point::new(longitude_span.mul_add(x - 0.5, 3.0), latitude_span * y)
+            iter::once(Ok(Point::new(3.0, 0.0)))
+                .chain(iter::once(Ok(Point::new(3.0 + 1.0e-6, 0.0))))
+                .chain(iter::once(Ok(Point::new(3.0, 1.0e-6))))
+                .chain((3..count).map(|index| -> Result<_, Failure> {
+                    let x = f64::from(u32::try_from(u64::from(index) * 265_443 % u64::from(count))?) / f64::from(count);
+                    let y = f64::from(u32::try_from(u64::from(index) * 79_619 % u64::from(count))?) / f64::from(count);
+                    Ok(Point::new(longitude_span.mul_add(x - 0.5, 3.0), latitude_span * y))
                 }))
                 .take(usize::try_from(count)?)
-                .collect(),
+                .collect::<Result<Vec<_>, _>>()?,
         );
         Ok(Self { points, forward: Transformation::new(Crs::WGS84, crs.clone(), Context::default())?, inverse: Transformation::new(crs, Crs::WGS84, Context::default())? })
     }
@@ -48,8 +49,8 @@ impl Projection {
     }
 
     pub(crate) fn verify(&self, projected: &MultiPoint<f64>, returned: &MultiPoint<f64>) -> Result<u64, Failure> {
-        let [origin, east, north, ..] = projected.0.as_slice() else {
-            return Err(Failure::Oracle("UTM control points"));
+        let [origin, east, north, ..] = &projected.0 else {
+            return Err(Failure::Oracle(Oracle::UtmControlPoints));
         };
         let equatorial_radius = 6_378_137.0;
         let flattening = 298.257_223_563_f64.recip();
@@ -64,16 +65,16 @@ impl Projection {
             && (north.x() - 500_000.0).abs() < 1.0e-6
             && meridional_radius.mul_add(-arc, north.y()).abs() < 1.0e-6)
             .then_some(())
-            .ok_or(Failure::Oracle("UTM false easting, equatorial differential scale and axes"))?;
+            .ok_or(Failure::Oracle(Oracle::UtmEquatorialScale))?;
         let mut hasher = Xxh3::new();
-        for ((input, grid), found) in self.points.0.iter().zip(&projected.0).zip(&returned.0) {
+        for ((input, grid), found) in iter::zip(&self.points.0, &projected.0).zip(&returned.0) {
             let residual = (found.x() - input.x()).to_radians().hypot((found.y() - input.y()).to_radians()) * 6_400_000.0;
             (residual < 1.0e-6
                 && (160_000.0..=840_000.0).contains(&grid.x())
                 && (0.0..=9_400_000.0).contains(&grid.y())
                 && ((input.x() - 3.0).abs() < 1.0e-10 || (input.x() < 3.0) == (grid.x() < 500_000.0)))
                 .then_some(())
-                .ok_or(Failure::Oracle("WGS84–UTM–WGS84 round-trip error and east/north axes"))?;
+                .ok_or(Failure::Oracle(Oracle::UtmRoundTrip))?;
             for value in [grid.x(), grid.y()] {
                 hasher.write(&(value * 1.0e3).round().to_le_bytes());
             }
@@ -114,14 +115,14 @@ impl FrameBatch {
     }
 
     pub(crate) fn verify(&self, found: &[(Point3<f64>, Point3<f64>)]) -> Result<u64, Failure> {
-        (found.len() == self.points.len()).then_some(()).ok_or(Failure::Oracle("local ENU transform output count"))?;
+        (found.len() == self.points.len()).then_some(()).ok_or(Failure::Oracle(Oracle::EnuCount))?;
         let mut hasher = Xxh3::new();
         let (sin, cos) = self.rotation.sin_cos();
-        for (input, (grid, returned)) in self.points.iter().zip(found) {
+        for (input, (grid, returned)) in iter::zip(&self.points, found) {
             let east = input.x.mul_add(cos, -input.y * sin);
             let north = input.x.mul_add(sin, input.y * cos);
             let expected = Point3::new(0.9996_f64.mul_add(east, 500_000.0), north * 0.9996, input.z);
-            ((grid - expected).norm() < 1.0e-6 && (returned - input).norm() < 1.0e-6).then_some(()).ok_or(Failure::Oracle("local ENU known central-meridian ground scale and invertible frame"))?;
+            ((grid - expected).norm() < 1.0e-6 && (returned - input).norm() < 1.0e-6).then_some(()).ok_or(Failure::Oracle(Oracle::EnuGroundScale))?;
             for value in grid.iter() {
                 hasher.write(&(value * 1.0e6).round().to_le_bytes());
             }

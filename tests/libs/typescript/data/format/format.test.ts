@@ -105,7 +105,9 @@ it('resolves displayName for valid codes and returns None for invalid codes', ()
 
 it('reuses cached Intl formatter instances across repeated equivalent calls', async () => {
     vi.resetModules();
-    onTestFinished(() => vi.resetModules());
+    onTestFinished(() => {
+        vi.resetModules();
+    });
     using spy = vi.spyOn(Intl, 'NumberFormat');
     const { Format: FreshFormat } = await import('@rasm/format/format');
     const first = new FreshFormat({ locales: new Intl.Locale('en-US') });

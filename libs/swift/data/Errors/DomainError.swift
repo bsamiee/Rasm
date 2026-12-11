@@ -1,3 +1,5 @@
+internal import Foundation
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 public struct DomainError<Reason: ErrorReason & Sendable>: ModuleError, Equatable, Sendable, ErrorFactFormattable {

@@ -2,8 +2,11 @@
 
 #include <benchmark/managers.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <optional>
 
 namespace rasm::bench {
 
@@ -20,6 +23,8 @@ public:
 
     auto Start() -> void override;
     auto Stop(Result& result) -> void override;
+
+    static auto current() noexcept -> std::optional<std::reference_wrapper<Allocation_tracker>>;
 
     auto begin_timed_window() noexcept -> void;
     auto pause_timed_window() noexcept -> void;
@@ -48,6 +53,8 @@ private:
     std::int64_t net_zone_delta_{0};
 #endif
     Window_state state_{Window_state::idle};
+
+    static std::atomic<Allocation_tracker*> active_tracker;
 };
 
 class Allocation_scope final {

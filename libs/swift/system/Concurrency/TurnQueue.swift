@@ -13,7 +13,7 @@ package enum CancellationPolicy: Sendable {
 package final class TurnQueue<Key: Hashable & Sendable>: Sendable {
     // --- [STATE]
 
-    private let state = Mutex<[Key: Deque<WaiterSlot<Void>>]>([:])
+    private let state = Mutex<[Key: Deque<ContinuationSlot<Void, CancellationError>>]>([:])
 
     package init() {}
 
@@ -60,7 +60,7 @@ package final class TurnQueue<Key: Hashable & Sendable>: Sendable {
 
     private func acquire(for key: Key) async throws(CancellationError) {
         guard !Task.isCancelled else { throw CancellationError() }
-        let slot = WaiterSlot<Void>()
+        let slot = ContinuationSlot<Void, CancellationError>()
         try await withTaskCancellationHandler { () async throws(CancellationError) in
             try await withContinuation(of: Void.self, throwing: CancellationError.self) { continuation in
                 var incoming: Continuation<Void, CancellationError>? = continuation

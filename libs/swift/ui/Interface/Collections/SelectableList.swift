@@ -2,7 +2,6 @@ internal import AppKit
 internal import Appearance
 public import Interaction
 internal import OrderedCollections
-internal import Pointer
 internal import Search
 public import SwiftUI
 

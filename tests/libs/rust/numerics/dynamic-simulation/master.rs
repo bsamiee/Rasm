@@ -1,3 +1,4 @@
+use core::iter;
 use core::sync::atomic::AtomicBool;
 use std::assert_matches;
 
@@ -7,7 +8,7 @@ use rasm_dynamic_simulation::{Causality, Connection, DynamicsError, Endpoint, No
 use uom::si::f64::Time;
 use uom::si::time::second;
 
-use crate::{Failure, capacity, grid, precise, temperatures, thermal_network};
+use crate::{Failure, Missing, capacity, grid, precise, temperatures, thermal_network};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,7 +59,7 @@ fn coupled_rc_networks_converge_to_monolithic_energy_balance() -> Result<(), Fai
     let exact = [0.7_f64.mul_add(delta, 321.0), 0.3_f64.mul_add(-delta, 321.0)];
     let coarse = solve(10)?;
     let fine = solve(20)?;
-    let error = |values: [f64; 2]| values.into_iter().zip(exact).map(|(actual, expected)| (actual - expected).abs()).sum::<f64>();
+    let error = |values: [f64; 2]| iter::zip(values, exact).map(|(actual, expected)| (actual - expected).abs()).sum::<f64>();
     assert!(error(fine) < 0.7 * error(coarse), "halving communication step must reduce splitting error: {} -> {}", error(coarse), error(fine));
     assert!(error(fine) < 0.6, "fine-step result deviates from exact exchange by {} K", error(fine));
     Ok(())
@@ -113,10 +114,7 @@ fn invalid_reference_batch_does_not_apply_valid_inputs() -> Result<(), Failure> 
     let network = thermal_network(&[Node::Boundary, capacity(5.0)], &[(0, 1, 2.0)])?;
     let mut subsystem: master::Subsystem = instance(network, temperatures(&[330.0, 310.0]), Method::Bdf, Options::default())?.into();
     let refused = subsystem.set([(0, 350.0), (2, 99.0), (99, 0.0)]);
-    assert_matches!(refused, Err(errors) if errors.iter().filter_map(|error| match error {
-        DynamicsError::Reference { reference } => Some(*reference),
-        _ => None,
-    }).eq([2, 99]) && errors.len().get() == 2);
+    assert_matches!(refused, Err(errors) if matches!(errors.as_ref(), [DynamicsError::Reference { reference: 2 }, DynamicsError::Reference { reference: 99 }]));
     let (result, _) = master::trajectory(vec![subsystem], &[], &grid(&[0.0, 1.0])?, &[Endpoint { subsystem: 0, reference: 0 }], &AtomicBool::new(true))?;
     let values: &nalgebra::DMatrix<f64> = result.as_ref();
     assert_abs_diff_eq!(values[(0, 0)], 330.0, epsilon = 1.0e-10);
@@ -130,9 +128,9 @@ fn stepping_failure_identifies_subsystem_and_communication_instant() -> Result<(
     let grid = grid(&[2.0, 3.0])?;
     let result = master::trajectory(vec![subsystem.into()], &[], &grid, &[], &AtomicBool::new(false));
     let Err(errors) = result else {
-        return Err(Failure::Missing("explicit method refusal through master"));
+        return Err(Failure::Missing(Missing::ExplicitMethodRefusalThroughMaster));
     };
     assert_matches!(errors.first(), DynamicsError::Subsystem { subsystem: 0, time, source } if *time == Time::new::<second>(2.0) &&
-        matches!(&**source, DynamicsError::Solver(diffsol::DiffsolError::OdeSolverError(diffsol::error::OdeSolverError::MassMatrixNotSupported))));
+        matches!(source, DynamicsError::Solver(diffsol::DiffsolError::OdeSolverError(diffsol::error::OdeSolverError::MassMatrixNotSupported))));
     Ok(())
 }

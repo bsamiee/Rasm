@@ -38,7 +38,28 @@ use crate::{Failure, mm_doc, tol};
 fn all_24_insunits_codes_convert_to_si_meters(#[case] code: i16, #[case] want_unit: Unit, #[case] meters: f64) -> Result<(), Failure> {
     let tolerance = match want_unit {
         Unit::LightYears | Unit::Parsecs => 2.0e-7,
-        _ => 1.0e-12,
+        Unit::Inches
+        | Unit::Feet
+        | Unit::Miles
+        | Unit::Millimeters
+        | Unit::Centimeters
+        | Unit::Meters
+        | Unit::Kilometers
+        | Unit::Microinches
+        | Unit::Mils
+        | Unit::Yards
+        | Unit::Angstroms
+        | Unit::Nanometers
+        | Unit::Microns
+        | Unit::Decimeters
+        | Unit::Dekameters
+        | Unit::Hectometers
+        | Unit::Gigameters
+        | Unit::AstronomicalUnits
+        | Unit::UsSurveyFeet
+        | Unit::UsSurveyInches
+        | Unit::UsSurveyYards
+        | Unit::UsSurveyMiles => 1.0e-12,
     };
     let mut doc = mm_doc();
     doc.header.insertion_units = code;

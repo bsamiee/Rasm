@@ -1,4 +1,4 @@
-use core::assert_matches;
+use core::{assert_matches, iter};
 use std::collections::BTreeSet;
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
@@ -71,12 +71,12 @@ fn orthogonal_design_has_closed_form_shrinkage(#[case] regularization: Regulariz
 
 #[property_test]
 fn weighted_normal_equations_and_hat_trace(#[strategy = proptest::collection::vec((-50_i32..51, 1_u32..10), 6..12)] readings: Vec<(i32, u32)>) {
-    let x = (0..readings.len()).map(nalgebra::convert::<usize, f64>).collect::<Vec<_>>();
+    let x = Vec::from_fn(readings.len(), nalgebra::convert::<usize, f64>);
     let y = readings.iter().map(|(value, _)| f64::from(*value)).collect::<Vec<_>>();
     let weights = readings.iter().map(|(_, weight)| f64::from(*weight)).collect::<Vec<_>>();
     let (_, estimate) = fit(&observations(&x, &y, Some(&weights))?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { .. }, (None, None)).map_err(Failure::from)?;
     let theta = estimate.parameters();
-    let residual = DVector::from_iterator(x.len(), x.iter().zip(&y).zip(&weights).map(|((&site, &target), &weight)| weight * theta[(1, 0)].mul_add(-site, target - theta[(0, 0)])));
+    let residual = DVector::from_iterator(x.len(), iter::zip(&x, &y).zip(&weights).map(|((&site, &target), &weight)| weight * theta[(1, 0)].mul_add(-site, target - theta[(0, 0)])));
     assert_abs_diff_eq!(residual.sum(), 0.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(residual.dot(&DVector::from_column_slice(&x)), 0.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(estimate.leverage().sum(), 2.0, epsilon = 1.0e-12);

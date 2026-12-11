@@ -142,7 +142,7 @@ def test_progress_resumed_preserves_unfinished_matching_queue_and_resets_otherwi
     for ending in (None, Ending.FAILED, Ending.CANCELLED):
         prior = Progress(queue=key, marks=marks, ending=ending, pending=((0, 2),))
         resumed = Progress.resumed(Some((prior, now)), key)
-        assert resumed == Progress(queue=key, marks=marks, ending=None, pending=((0, 2),))
+        assert resumed == Progress(queue=key, marks=marks, pending=((0, 2),))
     succeeded = Progress(queue=key, marks=marks, ending=Ending.SUCCEEDED, pending=())
     assert Progress.resumed(Some((succeeded, now)), key) == Progress(queue=key)
     foreign = Progress(queue=other, marks=marks, ending=Ending.FAILED)
@@ -211,7 +211,7 @@ def test_observed_reads_absent_valid_and_corrupt_progress_files(tmp_path: Path) 
     assert loaded == progress
     assert mtime.tzinfo is UTC
     path.write_text("{corrupt", encoding="utf-8")
-    (_,) = refused(observed(path), Reason.INVALID)
+    assert len(refused(observed(path), Reason.INVALID)) == 1
 
 
 # --- [SCHEDULING_AND_ARGUMENTS]
@@ -225,13 +225,13 @@ def test_local_machine_schedule_distinguishes_sampled_and_sequential_order(make_
         extension="0.1",
     )
     assert LocalMachine(sampled=False).schedule(queue) == ((0, 1), (0, 2), (0, 3), (0, 4), (1, 10), (1, 11), (1, 12), (1, 13), (2, 20), (2, 21))
-    assert LocalMachine(sampled=True).schedule(queue) == ((0, 1), (0, 2), (1, 10), (1, 11), (0, 3), (0, 4), (2, 20), (2, 21), (1, 12), (1, 13))
+    assert LocalMachine().schedule(queue) == ((0, 1), (0, 2), (1, 10), (1, 11), (0, 3), (0, 4), (2, 20), (2, 21), (1, 12), (1, 13))
 
 
 @given(
     lengths=strategies.lists(strategies.integers(min_value=1, max_value=5), min_size=1, max_size=5),
     edge_mask=strategies.integers(min_value=0, max_value=(1 << 10) - 1),
-    mode=strategies.sampled_from((LocalMachine(sampled=True), LocalMachine(sampled=False))),
+    mode=strategies.sampled_from((LocalMachine(), LocalMachine(sampled=False))),
 )
 def test_local_machine_schedule_respects_all_dag_and_frame_dependencies(make_job: partial[Job], lengths: list[int], edge_mask: int, mode: LocalMachine) -> None:
     """For every acyclic job graph, schedule is a permutation of steps honoring intra-job frame order and prerequisite completion."""
@@ -261,7 +261,7 @@ def test_argument_and_argued_roundtrip() -> None:
 @pytest.mark.parametrize("bad", ["!!!not-base64!!!", "bm90IGpzb24=", "e30="])
 def test_argued_refuses_invalid_encoding_json_and_schema(bad: str) -> None:
     """Invalid base64, JSON, or schema returns UNREADABLE for the argument."""
-    (_,) = refused(argued(msgspec.json.Decoder(RenderFrames), "render args", bad), Reason.UNREADABLE, subject="render args")
+    assert len(refused(argued(msgspec.json.Decoder(RenderFrames), "render args", bad), Reason.UNREADABLE, subject="render args")) == 1
 
 
 # --- [TARGETS]
@@ -350,7 +350,7 @@ def test_job_file_writes_into_override_folder_and_relays_command_output(make_job
     fail_script = tmp_path / "submit_fail.sh"
     fail_script.write_text("#!/bin/sh\necho rejected >&2\nexit 7\n", encoding="utf-8")
     fail_script.chmod(0o755)
-    (_,) = refused(JobFile(folder=str(export_dir), command=str(fail_script)).sent(queue, host), Reason.FAILED)
+    assert len(refused(JobFile(folder=str(export_dir), command=str(fail_script)).sent(queue, host), Reason.FAILED)) == 1
 
 
 # --- [CONTROL_PROTOCOL_AND_HOST_RUN]
@@ -362,13 +362,13 @@ def test_worked_refuses_absent_and_dead_control(make_job: partial[Job], make_hos
     host = make_host()
     queue = RenderQueue(jobs=(make_job(),), blender="5.0", extension="0.1")
     run_without_control = Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=LocalMachine())
-    (_,) = refused(supervision.worked(run_without_control, queue.key, host, lambda: Ok(None)), Reason.UNMET)
+    assert len(refused(supervision.worked(run_without_control, queue.key, host, lambda: Ok(None)), Reason.UNMET)) == 1
 
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         closed_port = unused.getsockname()[1]
     dead_run = msgspec.json.decode(msgspec.json.encode({"queue": run_without_control.queue, "target": {"kind": "LocalMachine"}, "control": {"port": closed_port, "attempt": str(uuid4())}}), type=Run)
-    (_,) = refused(supervision.worked(dead_run, queue.key, host, lambda: Ok(None)), Reason.ABSENT)
+    assert len(refused(supervision.worked(dead_run, queue.key, host, lambda: Ok(None)), Reason.ABSENT)) == 1
 
 
 def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(make_host: partial[HostCommands], tmp_path: Path) -> None:
@@ -378,13 +378,14 @@ def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(make_host:
         raise PermissionError("read-only logs")
 
     unwritable_host = make_host(logs=broken_log)
-    (_,) = refused(unwritable_host.run("k1", (sys.executable, "-c", "pass")), Reason.UNWRITABLE, cause=PermissionError)
+    assert len(refused(unwritable_host.run("k1", (sys.executable, "-c", "pass")), Reason.UNWRITABLE, cause=PermissionError)) == 1
 
     missing_host = make_host()
-    (_,) = refused(missing_host.run("k2", (str(tmp_path / "no-such-binary"),)), Reason.FAILED, cause=FileNotFoundError)
+    assert len(refused(missing_host.run("k2", (str(tmp_path / "no-such-binary"),)), Reason.FAILED, cause=FileNotFoundError)) == 1
 
     noisy = "import sys\nfor i in range(30):\n    print(f'line-{i}')\nsys.exit(3)\n"
-    (fault,) = refused(missing_host.run("k3", (sys.executable, "-c", noisy)), Reason.FAILED, cause=subprocess.CalledProcessError)
+    fault, *extra = refused(missing_host.run("k3", (sys.executable, "-c", noisy)), Reason.FAILED, cause=subprocess.CalledProcessError)
+    assert not extra
     assert isinstance(fault.cause, subprocess.CalledProcessError)
     assert fault.cause.returncode == 3
     assert fault.cause.output.splitlines() == [f"line-{i}" for i in range(10, 30)]

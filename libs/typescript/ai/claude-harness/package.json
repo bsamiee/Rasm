@@ -8,12 +8,12 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./errors": "./errors.ts",
         "./host/engine": "./host/engine.ts",
         "./host/model": "./host/model.ts",
         "./host/platform": "./host/platform.ts",
         "./host/store": "./host/store.ts",
         "./host/ui": "./host/ui.ts",
-        "./errors": "./errors.ts",
         "./mount": "./mount.ts",
         "./plugin/mod": "./plugin/mod.ts",
         "./plugin/vite.node": "./plugin/vite.node.ts",

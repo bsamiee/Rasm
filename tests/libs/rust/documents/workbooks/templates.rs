@@ -7,7 +7,7 @@ use rasm_workbooks::{Refusal, WorkbooksError, fill, open, recalculate};
 use rstest::rstest;
 use umya_spreadsheet::{DefinedName, Workbook, writer};
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ fn fill_grows_template_shifts_below_rows_clones_style_and_updates_sum_formula() 
 
     fill(&mut book, "items", &block)?;
 
-    let grown = book.defined_names().iter().find(|defined| defined.name() == "Items").ok_or(Failure::Missing("Items"))?;
+    let grown = book.defined_names().iter().find(|defined| defined.name() == "Items").ok_or(Failure::Missing(Missing::ItemsName))?;
     assert_eq!(grown.address(), format!("{sheet_name}!$A$2:$B$4"));
 
     let sheet = book.sheet(0)?;
@@ -142,8 +142,8 @@ fn fill_adjusts_datetime_serial_under_date1904_system() -> Result<(), Failure> {
     fill(&mut book, "Dates", &block)?;
     fill(&mut wb_1904, "Dates", &block)?;
 
-    let serial_1900 = book.sheet(0)?.cell((1, 1)).and_then(umya_spreadsheet::Cell::value_number).ok_or(Failure::Missing("1900 serial"))?;
-    let serial_1904 = wb_1904.sheet(0)?.cell((1, 1)).and_then(umya_spreadsheet::Cell::value_number).ok_or(Failure::Missing("1904 serial"))?;
+    let serial_1900 = book.sheet(0)?.cell((1, 1)).and_then(umya_spreadsheet::Cell::value_number).ok_or(Failure::Missing(Missing::Serial1900))?;
+    let serial_1904 = wb_1904.sheet(0)?.cell((1, 1)).and_then(umya_spreadsheet::Cell::value_number).ok_or(Failure::Missing(Missing::Serial1904))?;
     assert_eq!((serial_1900, serial_1904), (45_678.0, 44_216.0));
     Ok(())
 }
@@ -179,8 +179,7 @@ fn fill_writes_every_non_empty_cell_and_preserves_footer_row(
     prop_assert_eq!(sheet.cell((1, footer_before + extra)).map(|cell| cell.value().to_string()), Some("FOOTER".to_owned()));
     for row in 0..block_rows {
         for col in 0..cols {
-            let expected = (row * 10 + col + 1).to_string();
-            prop_assert_eq!(sheet.cell((col + 1, first_row + row)).map(|cell| cell.value().to_string()), Some(expected));
+            prop_assert_eq!(sheet.cell((col + 1, first_row + row)).and_then(umya_spreadsheet::Cell::value_number), Some(f64::from(row * 10 + col + 1)));
         }
     }
     Ok(())
@@ -196,7 +195,7 @@ fn fill_reaches_last_legal_excel_row_and_refuses_growing_a_footer_past_it() -> R
     block.set_value((1, 0), Data::Int(42));
     fill(&mut book, "Bottom", &block)?;
     assert_eq!(book.sheet(0)?.cell((2, 1_048_576)).and_then(umya_spreadsheet::Cell::value_number), Some(42.0));
-    let area = book.defined_names().first().ok_or(Failure::Missing("Bottom"))?;
+    let area = book.defined_names().first().ok_or(Failure::Missing(Missing::BottomName))?;
     assert_eq!(area.address(), format!("{sheet_name}!$B$1048575:$B$1048576"));
 
     let mut with_footer = umya_spreadsheet::new_file();
@@ -219,7 +218,7 @@ fn fill_grows_sheet_local_name_and_preserves_scope_and_hidden_state() -> Result<
     block.set_value((5, 8), Data::Int(23));
     fill(&mut book, "line", &block)?;
     let sheet = book.sheet(0)?;
-    let local = sheet.defined_names().first().ok_or(Failure::Missing("Line"))?;
+    let local = sheet.defined_names().first().ok_or(Failure::Missing(Missing::LineName))?;
     assert_eq!((local.name(), local.address(), local.local_sheet_id(), local.hidden()), ("Line", format!("{sheet_name}!$C$4:$C$5"), 0, true));
     assert_eq!(sheet.cell((3, 4)).and_then(umya_spreadsheet::Cell::value_number), Some(18.0));
     assert_eq!(sheet.cell((3, 5)).and_then(umya_spreadsheet::Cell::value_number), Some(23.0));
@@ -258,7 +257,7 @@ fn fill_with_empty_block_clears_stale_values_and_formulas_without_touching_neigh
     fill(&mut book, "Area", &Range::empty())?;
     let sheet = book.sheet(0)?;
     assert_matches!(sheet.cell((3, 4)).map(umya_spreadsheet::Cell::raw_value), Some(umya_spreadsheet::CellRawValue::Empty));
-    let former_formula = sheet.cell((4, 4)).ok_or(Failure::Missing("D4"))?;
+    let former_formula = sheet.cell((4, 4)).ok_or(Failure::Missing(Missing::D4Cell))?;
     assert_eq!(former_formula.formula(), "");
     assert_matches!(former_formula.raw_value(), umya_spreadsheet::CellRawValue::Empty);
     assert_eq!(sheet.cell((3, 5)).and_then(umya_spreadsheet::Cell::value_number), Some(19.0));

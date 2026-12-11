@@ -6,7 +6,7 @@ package final class Deferred<Value: Sendable>: Sendable {
     // --- [STATE]
 
     private enum State {
-        case pending([ObjectIdentifier: WaiterSlot<Value>])
+        case pending([ObjectIdentifier: ContinuationSlot<Value, CancellationError>])
         case resolved(Value)
     }
 
@@ -15,7 +15,7 @@ package final class Deferred<Value: Sendable>: Sendable {
     package init() {}
 
     deinit {
-        let waiters = state.withLock { held -> [ObjectIdentifier: WaiterSlot<Value>] in
+        let waiters = state.withLock { held -> [ObjectIdentifier: ContinuationSlot<Value, CancellationError>] in
             switch exchange(&held, with: .pending([:])) {
                 case .pending(let entries):
                     return entries
@@ -31,7 +31,7 @@ package final class Deferred<Value: Sendable>: Sendable {
 
     @discardableResult
     package func resolve(_ value: Value) -> Bool {
-        let waiters = state.withLock { held -> [ObjectIdentifier: WaiterSlot<Value>]? in
+        let waiters = state.withLock { held -> [ObjectIdentifier: ContinuationSlot<Value, CancellationError>]? in
             switch exchange(&held, with: .pending([:])) {
                 case .pending(let entries):
                     held = .resolved(value)
@@ -47,7 +47,7 @@ package final class Deferred<Value: Sendable>: Sendable {
 
     package func wait() async throws(CancellationError) -> Value {
         guard !Task.isCancelled else { throw CancellationError() }
-        let slot = WaiterSlot<Value>()
+        let slot = ContinuationSlot<Value, CancellationError>()
         let id = ObjectIdentifier(slot)
         return try await withTaskCancellationHandler { () async throws(CancellationError) -> Value in
             try await withContinuation(of: Value.self, throwing: CancellationError.self) { continuation in

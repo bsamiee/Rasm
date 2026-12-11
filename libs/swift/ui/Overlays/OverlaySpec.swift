@@ -3,7 +3,6 @@ public import CasePaths
 public import Foundation
 public import Interaction
 public import Motion
-public import Pointer
 public import SwiftUI
 public import Windowing
 
@@ -246,8 +245,6 @@ public enum OverlayCloseDecision: Equatable, Hashable, Sendable {
     case refuse
 }
 
-public typealias OverlayCloseVeto = @MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision
-
 public enum OverlayEndReason: Equatable, Hashable, Sendable {
     case dismissed
     case replaced
@@ -487,7 +484,7 @@ public struct OverlayDescriptor<Output: Sendable>: Sendable {
     public var transition: OverlayReplacementTransition
     public var gesture: OverlayGesture?
     public var announcement: AttributedString?
-    public var closeVeto: OverlayCloseVeto?
+    public var closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?
     public var panelProfileOverride: PanelProfile?
 
     public init(
@@ -509,7 +506,7 @@ public struct OverlayDescriptor<Output: Sendable>: Sendable {
         transition: OverlayReplacementTransition = .crossfade,
         gesture: OverlayGesture? = nil,
         announcement: AttributedString? = nil,
-        closeVeto: OverlayCloseVeto? = nil,
+        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil,
         panelProfileOverride: PanelProfile? = nil,
     ) {
         let defaults = lane.defaults
@@ -601,7 +598,7 @@ public struct OverlayConfirmConfiguration: Sendable {
     public let isDestructive: Bool
     public let lane: OverlayLane
     public let requiresTwoStageEscape: Bool
-    public let closeVeto: OverlayCloseVeto?
+    public let closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?
 
     public init(
         _ title: LocalizedStringResource,
@@ -611,7 +608,7 @@ public struct OverlayConfirmConfiguration: Sendable {
         isDestructive: Bool = false,
         lane: OverlayLane = .dialog,
         requiresTwoStageEscape: Bool = false,
-        closeVeto: OverlayCloseVeto? = nil,
+        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil,
     ) {
         self.title = title
         self.message = message
@@ -633,7 +630,7 @@ public struct OverlayPromptConfiguration: Sendable {
     public let cancelLabel: LocalizedStringResource
     public let lane: OverlayLane
     public let requiresTwoStageEscape: Bool
-    public let closeVeto: OverlayCloseVeto?
+    public let closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)?
 
     public init(
         _ title: LocalizedStringResource,
@@ -644,7 +641,7 @@ public struct OverlayPromptConfiguration: Sendable {
         cancelLabel: LocalizedStringResource? = nil,
         lane: OverlayLane = .dialog,
         requiresTwoStageEscape: Bool = false,
-        closeVeto: OverlayCloseVeto? = nil,
+        closeVeto: (@MainActor @Sendable (OverlayCloseReason) async -> OverlayCloseDecision)? = nil,
     ) {
         self.title = title
         self.message = message

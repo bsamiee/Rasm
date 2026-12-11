@@ -51,7 +51,7 @@ private struct Session {
                         case .add(let left, let right): return .value(left - right)
                         case .find(let name): throw SearchError(subject: "application", query: name, candidates: ["Finder"])
                         case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
-                        case .deep(let name): throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: RPCError(subject: name, reason: .atCapacity)))))
+                        case .deep(let name): throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: DomainError<RPCReason>(subject: name, reason: .atCapacity)))))
                         case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
                         case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
                         case .buffered(let limit):
@@ -66,7 +66,13 @@ private struct Session {
                             )
                         case .wait(let id):
                             event.yield("started \(id)")
-                            do { try await Task.sleep(for: .seconds(30)) } catch { event.yield("cancelled \(id)") }
+                            let (pending, finish) = AsyncStream<Never>.makeStream()
+                            await withTaskCancellationHandler {
+                                for await _ in pending {}
+                            } onCancel: {
+                                finish.finish()
+                            }
+                            event.yield("cancelled \(id)")
                             throw CancellationError()
                     }
                 },
@@ -337,7 +343,7 @@ struct ServerTests {
             input.yield(try JSONLines.encode(call, using: JSONEncoder()))
         }
         if closing { input.finish() }
-        let ended = try await #require(throws: RPCError.self) {
+        let ended = try await #require(throws: DomainError<RPCReason>.self) {
             try await RPCServer.serve(reading: lines, writing: { _ in throw POSIXError(.EPIPE) }, onDrop: { failure in Issue.record(failure) }, { (_: Request) in RPCServer.Response.value(nil) })
         }
         expectNoDifference(((ended.reason[case: \.transport] as (any Error)?) as? POSIXError)?.code, .EPIPE)

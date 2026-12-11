@@ -3,6 +3,15 @@
 use nonempty_collections::NEVec;
 use rasm_optimization::OptimizeError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    LpShadowPrices,
+    FeasibleAssignments,
+    ModelDualPrices,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -17,8 +26,8 @@ enum Failure {
     Coverage(#[from] rasm_optimization::CoverageError),
     #[error(transparent)]
     Float(#[from] typed_floats::InvalidNumber),
-    #[error("expected {0}")]
-    Missing(&'static str),
+    #[error("expected {0:?}")]
+    Missing(Missing),
     #[error("unexpected optimizer outcome {0:?}")]
     Nonlinear(itertools::Either<!, NEVec<OptimizeError>>),
 }

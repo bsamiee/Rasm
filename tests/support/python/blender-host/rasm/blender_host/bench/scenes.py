@@ -227,18 +227,18 @@ def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
     return hashlib.blake2b("".join((*node_rows, *interface_rows, *link_rows)).encode(), digest_size=8).hexdigest()
 
 
-def _mesh_digest(mesh: bpy.types.Mesh, /) -> tuple[str, str, str]:
-    coordinates = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
-    indices = np.empty(len(mesh.loops), dtype=np.int32)
-    loop_totals = np.empty(len(mesh.polygons), dtype=np.int32)
-    mesh.vertices.foreach_get("co", coordinates)
-    mesh.loops.foreach_get("vertex_index", indices)
-    mesh.polygons.foreach_get("loop_total", loop_totals)
-    return digest_array(coordinates), digest_array(indices), digest_array(loop_totals)
-
-
 def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
     """Hashes each mesh's coordinates and polygon topology once, and every object's transform and mesh reference."""
+
+    def _mesh_digest(mesh: bpy.types.Mesh, /) -> tuple[str, str, str]:
+        coordinates = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
+        indices = np.empty(len(mesh.loops), dtype=np.int32)
+        loop_totals = np.empty(len(mesh.polygons), dtype=np.int32)
+        mesh.vertices.foreach_get("co", coordinates)
+        mesh.loops.foreach_get("vertex_index", indices)
+        mesh.polygons.foreach_get("loop_total", loop_totals)
+        return digest_array(coordinates), digest_array(indices), digest_array(loop_totals)
+
     objects = tuple(sorted(scene.objects, key=lambda item: item.name))
     meshes = {mesh: _mesh_digest(mesh) for mesh in frozenset(obj.data for obj in objects if isinstance(obj.data, bpy.types.Mesh))}
     rows = (

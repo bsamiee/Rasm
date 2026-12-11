@@ -25,9 +25,9 @@ public enum GPUCapture: Sendable {
         descriptor.captureObject = scope
         descriptor.destination = .gpuTraceDocument
         descriptor.outputURL = outputURL
-        try Result(catching: { try manager.startCapture(with: descriptor) })
-            .mapError { error in MetalPipelineError(subject: outputURL.lastPathComponent, reason: .captureFailed(outputURL.lastPathComponent, error as NSError)) }
-            .get()
+        try mapMetalError(subject: outputURL.lastPathComponent, { error in .captureFailed(outputURL.lastPathComponent, error as NSError) }) {
+            try manager.startCapture(with: descriptor)
+        }
     }
 
     public static func stopTrace() {

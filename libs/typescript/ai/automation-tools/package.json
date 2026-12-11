@@ -21,6 +21,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./errors": "./errors.ts",
         "./handle/interface-index": "./handle/interface-index.ts",
         "./handle/notices": "./handle/notices.ts",
         "./handlers/act": "./handlers/act.ts",
@@ -28,10 +29,9 @@
         "./handlers/diagnostics": "./handlers/diagnostics.ts",
         "./handlers/inspect": "./handlers/inspect.ts",
         "./handlers/view": "./handlers/view.ts",
-        "./tools": "./tools.ts",
-        "./errors": "./errors.ts",
         "./target": "./target.ts",
         "./toolkit": "./toolkit.ts",
+        "./tools": "./tools.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -40,8 +40,16 @@
         },
         "exports": {
             "./errors": "./dist/errors.js",
+            "./handle/interface-index": "./dist/handle/interface-index.js",
+            "./handle/notices": "./dist/handle/notices.js",
+            "./handlers/act": "./dist/handlers/act.js",
+            "./handlers/applications": "./dist/handlers/applications.js",
+            "./handlers/diagnostics": "./dist/handlers/diagnostics.js",
+            "./handlers/inspect": "./dist/handlers/inspect.js",
+            "./handlers/view": "./dist/handlers/view.js",
             "./target": "./dist/target.js",
             "./toolkit": "./dist/toolkit.js",
+            "./tools": "./dist/tools.js",
             "./package.json": "./package.json"
         },
         "access": "public"

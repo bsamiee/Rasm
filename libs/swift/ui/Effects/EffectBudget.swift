@@ -10,17 +10,17 @@ public enum EffectBudget: Hashable, CaseIterable, Sendable {
     case reduced
     case minimal
 
-    private typealias Traits = (
-        hz: Int?,
-        interval: TimeInterval?,
-        isPaused: Bool,
-        permitsShaders: Bool,
-        maxBlurTaps: Int,
-        sampleScale: Double,
-        transitionDuration: TimeInterval,
-    )
-
-    private var traits: Traits {
+    private var traits:
+        (
+            hz: Int?,
+            interval: TimeInterval?,
+            isPaused: Bool,
+            permitsShaders: Bool,
+            maxBlurTaps: Int,
+            sampleScale: Double,
+            transitionDuration: TimeInterval,
+        )
+    {
         switch self {
             case .full: (120, 1.0 / 120.0, false, true, 12, 1.0, 0.28)
             case .balanced: (60, 1.0 / 60.0, false, true, 6, 0.75, 0.22)

@@ -1,4 +1,6 @@
-#![feature(default_field_values)]
+#![feature(default_field_values, deref_patterns, error_reporter)]
+
+use std::error::Report;
 
 use clap::Parser as _;
 use rasm_bench::{NativeOptions, NativeReport, RusageCounters, request_interactive_qos};
@@ -9,8 +11,8 @@ use crate::workloads::{Failure, Scenario};
 
 mod workloads;
 
-fn main() -> Result<(), Failure> {
-    request_interactive_qos()?;
+fn main() -> Result<(), Report<Failure>> {
+    request_interactive_qos().map_err(Failure::from)?;
     let options = NativeOptions::parse();
     let reports = Scenario::all()
         .filter(|scenario| options.matches(&scenario.name()))
@@ -27,5 +29,6 @@ fn main() -> Result<(), Failure> {
             Ok(NativeReport::counters(&scenario.name(), digest, &samples)?)
         })
         .collect::<Result<Vec<_>, Failure>>()?;
-    Ok(options.write(&reports)?)
+    options.write(&reports).map_err(Failure::from)?;
+    Ok(())
 }

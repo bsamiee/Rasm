@@ -3,6 +3,7 @@
 import bpy
 from expression import Ok, Some
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from rasm.testing import settled
@@ -185,7 +186,6 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
     ramp_node.color_ramp.elements[1].position = 0.72
 
     settled(made(build_group((third_item, second_item, first_item), ramp_v1), identity))
-    assert menu_node.outputs is not None
     ids_after = {item.name: socket.identifier for item, socket in zip(menu_node.enum_items, tuple(menu_node.outputs)[1:])}
     assert ids_after == ids_before
     assert tuple(item.name for item in menu_node.enum_items) == ("Third", "Second", "First")
@@ -202,7 +202,7 @@ def test_generated_image_reuses_same_datablock_across_reconciles(identity: Ident
     calls = 0
     plane = np.full((2, 2, 4), 0.5, dtype=np.float32)
 
-    def make_plane() -> Ok[Some[np.ndarray]]:
+    def make_plane() -> Ok[Some[npt.NDArray[np.float32]]]:
         nonlocal calls
         calls += 1
         return Ok(Some(plane))

@@ -417,7 +417,7 @@ public final class WorkbenchSplitViewController<PaneID: Hashable & Sendable, Con
         position(tree.root, previous: original?.root, controller: rootSplitController, size: size.width > 0 && size.height > 0 ? size : view.bounds.size)
     }
 
-    private func handleSplitDidResize(_ splitView: NSSplitView, id: UUID, axis: SplitAxis) {
+    private func handleSplitDidResize(_ splitView: NSSplitView, id: UUID, axis: LayoutAxis) {
         guard !isApplyingSplitPositions, !needsInitialSplitLayout, equalizePacer == nil,
             let firstView = splitView.subviews.first
         else { return }

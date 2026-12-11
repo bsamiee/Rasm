@@ -69,7 +69,7 @@ def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered:
     scene.frame_set(3)
 
     _CpuBoostRecord.runs.clear()
-    result = settled(staged.rendered(active, scene, render.RenderCall(animation=False, write_still=False, review=False)))
+    result = settled(staged.rendered(active, scene, render.RenderCall(review=False)))
     assert "FINISHED" in result
     assert _CpuBoostRecord.runs == [((8, 8, 4), 2.5)]
     assert entry.node_group == original_group
@@ -105,7 +105,8 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
     assert (followup_scope.raw_source, followup_scope.prerequisites) == (0, (0,))
 
     scene.render.use_motion_blur = True
-    (motion_fault,) = refused(followup.planned(active, base_plan), Reason.UNMET)
+    motion_fault, *extra = refused(followup.planned(active, base_plan), Reason.UNMET)
+    assert not extra
     assert motion_fault.member == "Motion Blur off for the temporal Vector pass"
     scene.render.use_motion_blur = False
 
@@ -117,7 +118,8 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
     assert scene.sequence_editor is not None
     scene.sequence_editor.strips.new_effect(name="ColorStrip", type="COLOR", channel=1, frame_start=1, length=4)
     scene.render.use_sequencer = True
-    (sequencer_fault,) = refused(followup.planned(active, base_plan), Reason.UNMET)
+    sequencer_fault, *extra = refused(followup.planned(active, base_plan), Reason.UNMET)
+    assert not extra
     assert sequencer_fault.member == "temporal render without active video sequencer output"
     scene.render.use_sequencer = False
 
@@ -152,7 +154,7 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
 
     with bpy.context.temp_override(scene=member_scene):
         settled(call_op(active, render_set.commands[render.render_set_lock].key, {}))
-    assert members.membership(member_scene).locked is True
+    assert members.membership(member_scene).locked
     scene.render.resolution_x = 2560
     refused(call_op(active, sync_key, {}), Reason.FAILED)
     assert member_scene.render.resolution_x == 1280

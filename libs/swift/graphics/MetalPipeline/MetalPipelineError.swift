@@ -27,3 +27,17 @@ public struct MetalPipelineError: ModuleError, Equatable {
         self.reason = reason
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal func mapMetalError<T>(
+    subject: String,
+    _ reason: (any Error) -> MetalPipelineError.Reason,
+    _ operation: () throws -> T,
+) throws(MetalPipelineError) -> T {
+    do {
+        return try operation()
+    } catch {
+        throw MetalPipelineError(subject: subject, reason: reason(error))
+    }
+}

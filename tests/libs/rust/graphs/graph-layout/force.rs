@@ -3,15 +3,15 @@ use kurbo::Axis;
 use manatee::{FcoseRandomPolicy, FcoseRandomSource, NoopWorkControl};
 use petgraph::stable_graph::NodeIndex;
 use proptest::prelude::*;
-use proptest::property_test as proptest;
+use proptest::property_test;
 use rasm_graph_layout::force;
 use rstest::rstest;
 
-use crate::{Failure, canvas_encloses, encloses, extent, graph};
+use crate::{Failure, Missing, canvas_encloses, encloses, extent, graph};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[proptest(config = ProptestConfig::with_cases(16))]
+#[property_test(config = ProptestConfig::with_cases(16))]
 fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy = 3_usize..7] count: usize, seed: u64) -> Result<(), TestCaseError> {
     let mut graph = graph(count)?;
     for index in 2..count {
@@ -31,14 +31,14 @@ fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy 
             let cluster = &first.graph[parent];
             let child = &first.graph[index];
             encloses(cluster.frame, child.frame);
-            let title = cluster.label.ok_or(Failure::Missing("cluster title"))?;
+            let title = cluster.label.ok_or(Failure::Missing(Missing::ClusterTitle))?;
             encloses(cluster.frame, title);
             prop_assert!(title.y1 <= child.frame.y0 + 1.0e-6, "title {title:?}, child {:?}", child.frame);
         }
     }
     for edge in first.graph.edge_indices() {
         prop_assert_eq!(&first.graph[edge], &second.graph[edge]);
-        let label = first.graph[edge].label.ok_or(Failure::Missing("requested force edge label"))?;
+        let label = first.graph[edge].label.ok_or(Failure::Missing(Missing::RequestedForceEdgeLabel))?;
         assert_abs_diff_eq!(label.width(), 10.0, epsilon = 1.0e-7);
         assert_abs_diff_eq!(label.height(), 5.0, epsilon = 1.0e-7);
     }
@@ -46,7 +46,7 @@ fn seeded_force_layout_is_deterministic_and_preserves_graph_geometry(#[strategy 
     Ok(())
 }
 
-#[proptest(config = ProptestConfig::with_cases(32))]
+#[property_test(config = ProptestConfig::with_cases(32))]
 fn aligned_centers_and_relative_gap_hold(
     #[strategy = proptest::sample::select(vec![Axis::Horizontal, Axis::Vertical])] alignment: Axis,
     #[strategy = 0_u32..=160] gap: u32,
@@ -88,7 +88,7 @@ fn degenerate_title_preserves_nonzero_dimension(#[case] width: f64, #[case] heig
     graph[child].parent = Some(cluster);
     graph.add_edge(child, exterior, ());
     let drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { .. }, graph)?;
-    let title = drawing.graph[cluster].label.ok_or(Failure::Missing("nonempty title extent"))?;
+    let title = drawing.graph[cluster].label.ok_or(Failure::Missing(Missing::NonemptyTitleExtent))?;
     assert_abs_diff_eq!(title.width(), width, epsilon = 1.0e-7);
     assert_abs_diff_eq!(title.height(), height, epsilon = 1.0e-7);
     encloses(drawing.graph[cluster].frame, title);

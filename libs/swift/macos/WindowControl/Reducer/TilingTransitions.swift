@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Foundation
 public import WindowLayout
 public import WindowServer
 
@@ -49,7 +50,7 @@ public enum TilingTransitions: Sendable {
 
     public static func setLayoutMode(
         _ mode: LayoutMode,
-        for spaceID: SpaceID,
+        for spaceID: UInt64,
         state: inout DesktopState,
     ) -> [DesktopEffect] {
         state.layoutModes[spaceID] = mode
@@ -82,7 +83,7 @@ public enum TilingTransitions: Sendable {
         }
     }
 
-    public static func reconcileSpace(_ spaceID: SpaceID, state: inout DesktopState) -> [DesktopEffect] {
+    public static func reconcileSpace(_ spaceID: UInt64, state: inout DesktopState) -> [DesktopEffect] {
         guard let display = displayForSpace(spaceID, in: state) else { return [] }
         let bounds = display.paddedBounds(using: state.policy.padding)
         let gap = state.policy.padding.windowGap
@@ -122,15 +123,27 @@ public enum TilingTransitions: Sendable {
     ) -> [DesktopEffect] {
         let previous = state.windows[snapshot.id]
         let isNew = previous == nil
-        let assignedRank = isNew ? state.nextCreationRank : (previous?.creationRank ?? state.nextCreationRank)
+        let assignedRank = previous?.creationRank ?? state.nextCreationRank
         if isNew { state.nextCreationRank += 1 }
-        let stored = snapshot.updating(creationRank: assignedRank)
+        let stored = snapshot.with { next in next.creationRank = assignedRank }
         state.windows[stored.id] = stored
-        guard isNew else {
-            return previous?.frame != stored.frame ? state.focusBorderEffects(affecting: [stored.id]) : []
+        if let previous {
+            let ruleEffects =
+                previous.ruleTarget != stored.ruleTarget
+                ? applyMatchingRules(to: stored, state: &state, excluding: previous.ruleTarget)
+                : []
+            let borderEffects: [DesktopEffect] =
+                previous.frame != stored.frame
+                    || previous.cornerRadii != stored.cornerRadii || previous.isHidden != stored.isHidden || previous.isMinimized != stored.isMinimized
+                ? state.focusBorderEffects(affecting: [stored.id]) : []
+            guard previous.spaceID != stored.spaceID else { return ruleEffects + borderEffects }
+            state.tilingWorkspaces[previous.spaceID] = state.tilingWorkspaces[previous.spaceID]?.removing(stored.id)
+            state.stripWorkspaces[previous.spaceID] = state.stripWorkspaces[previous.spaceID]?.removingWindow(stored.id)
+            return ruleEffects + borderEffects + reconcileSpace(previous.spaceID, state: &state)
+                + insertIntoActiveWorkspace(windowID: stored.id, state: &state)
         }
 
-        let syncEffect: [DesktopEffect] = [.syncWindowNotifications(Array(state.windows.keys).sorted())]
+        let syncEffect: [DesktopEffect] = [.syncWindowNotifications(state.windows.keys.sorted())]
         let ruleEffects = applyMatchingRules(to: stored, state: &state)
         let activeMonitorEffects = ZoneTransitions.applyNewWindowPolicies(for: stored.id, state: &state)
         let layoutEffects = insertIntoActiveWorkspace(windowID: stored.id, state: &state)
@@ -146,16 +159,18 @@ public enum TilingTransitions: Sendable {
                 return removeWindow(windowID, state: &state)
 
             case .windowHidden(let windowID):
-                state.windows[windowID] = state.windows[windowID]?.updating(isHidden: true)
-                return state.focusedWindowID == windowID ? [.hideFocusBorder] : []
+                state.windows[windowID] = state.windows[windowID]?.with { next in next.isHidden = true }
+                guard state.focusedWindowID == windowID else { return [] }
+                state.focusedWindowID = state.frontmostWindow?.id
+                return [state.focusedBorderOrHideEffect]
 
             case .windowShown(let windowID):
-                state.windows[windowID] = state.windows[windowID]?.updating(isHidden: false)
-                return state.focusBorderEffects(affecting: [windowID])
+                state.windows[windowID] = state.windows[windowID]?.with { next in next.isHidden = false }
+                return insertIntoActiveWorkspace(windowID: windowID, state: &state) + state.focusBorderEffects(affecting: [windowID])
 
             case .windowAddedToSpace(let spaceID, let windowID):
                 guard let window = state.windows[windowID] else { return [] }
-                state.windows[windowID] = window.updating(spaceID: spaceID)
+                state.windows[windowID] = window.with { next in next.spaceID = spaceID }
                 return insertIntoActiveWorkspace(windowID: windowID, state: &state)
 
             case .windowRemovedFromSpace(let spaceID, let windowID):
@@ -170,7 +185,12 @@ public enum TilingTransitions: Sendable {
                 return restored + reconciled
 
             case .frontmostApplicationChanged(let pid, _):
-                return StashTransitions.handleApplicationActivated(pid: pid, bundleID: nil, state: &state)
+                let focused = state.orderedWindows.first { window in
+                    window.pid == pid && !window.isHidden && !window.isMinimized
+                }
+                state.focusedWindowID = focused?.id
+                let stashEffects = StashTransitions.handleApplicationActivated(pid: pid, bundleID: focused?.bundleID, state: &state)
+                return stashEffects + [state.focusedBorderOrHideEffect]
 
             case .missionControlChanged(let active):
                 if active {
@@ -182,9 +202,27 @@ public enum TilingTransitions: Sendable {
             case .secureInputChanged(let enabled):
                 return enabled ? PlacementTransitions.exitCurrentMode(state: &state) : []
 
-            case .windowCreated, .windowMoved, .windowResized, .windowReordered, .windowTitleChanged,
-                .applicationUnresponsive, .applicationResponsive:
-                return []
+            case .windowCreated(let windowID):
+                return [.syncWindowNotifications(state.windows.keys.sorted())]
+                    + insertIntoActiveWorkspace(windowID: windowID, state: &state)
+
+            case .windowMoved(let windowID), .windowResized(let windowID), .windowTitleChanged(let windowID):
+                return state.focusBorderEffects(affecting: [windowID])
+
+            case .windowReordered:
+                let previous = state.focusedWindowID
+                state.focusedWindowID = state.frontmostWindow?.id
+                let hideEffects: [DesktopEffect] =
+                    previous.flatMap { id in
+                        id != state.focusedWindowID && state.stash.entries[id]?.isRevealed == true ? id : nil
+                    }.map { StashTransitions.hideWindow($0, state: &state) } ?? []
+                return hideEffects + [state.focusedBorderOrHideEffect]
+
+            case .applicationUnresponsive(let pid, _):
+                return state.focusedWindowID.flatMap { state.windows[$0]?.pid } == pid ? [.hideFocusBorder] : []
+
+            case .applicationResponsive(let pid, _):
+                return state.focusedWindowID.flatMap { state.windows[$0]?.pid } == pid ? state.focusedBorderEffects : []
         }
     }
 
@@ -197,27 +235,13 @@ public enum TilingTransitions: Sendable {
         guard
             let dragged = state.windows[draggedWindowID],
             let target = state.orderedWindows.first(where: { candidate in
-                candidate.id != draggedWindowID && candidate.spaceID == dragged.spaceID && candidate.frame.contains(cursor)
+                candidate.id != draggedWindowID && candidate.spaceID == dragged.spaceID
+                    && !candidate.isHidden && !candidate.isMinimized && candidate.frame.contains(cursor)
             })
         else { return [] }
         let spaceID = dragged.spaceID
         let workspace = state.tilingWorkspaces[spaceID] ?? TilingWorkspace()
-        let updated: TilingWorkspace<CGWindowID> =
-            switch dropZone {
-                case .centerSwap:
-                    workspace.swapping(draggedWindowID, with: target.id)
-                case .centerStack:
-                    stackingWindow(draggedWindowID, onto: target.id, in: workspace)
-                case .split(let edge):
-                    insertingSplitWindow(
-                        draggedWindowID,
-                        beside: target.id,
-                        axis: (edge == .minX || edge == .maxX) ? .horizontal : .vertical,
-                        beforeTarget: edge == .minX || edge == .minY,
-                        in: workspace,
-                    )
-            }
-        state.tilingWorkspaces[spaceID] = updated
+        state.tilingWorkspaces[spaceID] = workspace.applyingDrop(dropZone, dragged: draggedWindowID, onto: target.id)
         return reconcileSpace(spaceID, state: &state)
     }
 
@@ -254,7 +278,7 @@ public enum TilingTransitions: Sendable {
             return .unparkWindow(windowID: id, pid: window.pid, targetSpaceID: activeSpaceID)
         }
         let toast: DesktopEffect = .flashToast(
-            title: "Workspace \(clamped)",
+            title: String(localized: "Workspace \(clamped)"),
             subtitle: nil,
             displayID: state.activeDisplayID,
             duration: state.policy.flashDuration,
@@ -272,21 +296,21 @@ public enum TilingTransitions: Sendable {
         let activeSpaceID = state.activeSpaceID
         if !window.isHidden, state.focusedWindowID == windowID {
             let bounds = state.display(for: window)?.bounds ?? state.activeDisplay?.bounds ?? .zero
-            state.windows[windowID] = window.updating(isHidden: true)
+            state.windows[windowID] = window.with { next in next.isHidden = true }
             state.focusedWindowID = state.frontmostWindow?.id
             return [
                 .parkWindow(windowID: windowID, pid: window.pid, originalFrame: window.frame, displayBounds: bounds, currentSpaceID: activeSpaceID),
                 state.focusedBorderOrHideEffect,
             ]
         }
-        let revealed = window.updating(isHidden: false)
+        let revealed = window.with { next in next.isHidden = false }
         state.windows[windowID] = revealed
         return [
             .unparkWindow(windowID: windowID, pid: window.pid, targetSpaceID: activeSpaceID)
         ] + PlacementTransitions.focusWindow(revealed, state: &state)
     }
 
-    // --- [PRIVATE_TILING_OPERATIONS]
+    // --- [TILING_OPERATIONS]
 
     private static func focusNeighbor(
         direction: DisplayDirection,
@@ -310,63 +334,37 @@ public enum TilingTransitions: Sendable {
             ),
             let neighbor = state.windows[neighborID]
         else { return [] }
+        state.tilingWorkspaces[spaceID] = workspace.focusingMember(neighborID)
         return PlacementTransitions.focusWindow(neighbor, state: &state)
     }
 
     private static func focusStripNeighbor(
         direction: DisplayDirection,
         in strip: StripWorkspace<CGWindowID>,
-        spaceID: SpaceID,
+        spaceID: UInt64,
         display: DisplayFrame,
         state: inout DesktopState,
     ) -> [DesktopEffect] {
-        guard !strip.columns.isEmpty else { return [] }
-        let activeIdx = min(max(0, strip.viewport.activeColumnIndex), strip.columns.count - 1)
-        switch direction {
-            case .left, .right:
-                let delta = direction == .left ? -1 : 1
-                let nextIndex = min(max(0, activeIdx + delta), strip.columns.count - 1)
-                let bounds = display.paddedBounds(using: state.policy.padding)
-                let updated = strip.focusingColumn(nextIndex, viewportWidth: bounds.width, gap: state.policy.padding.windowGap)
-                state.stripWorkspaces[spaceID] = updated
-                let column = updated.columns[nextIndex]
-                let memberID = column.members.indices.contains(column.activeMemberIndex) ? column.members[column.activeMemberIndex] : column.members.first
-                let focusEffects =
-                    memberID.flatMap { id in state.windows[id] }.map { targetWindow in
-                        PlacementTransitions.focusWindow(targetWindow, state: &state)
-                    } ?? []
-                return reconcileSpace(spaceID, state: &state) + focusEffects
-
-            case .up, .down:
-                let column = strip.columns[activeIdx]
-                guard column.members.count > 1 else { return [] }
-                let delta = direction == .up ? -1 : 1
-                let nextMemberIndex = min(max(0, column.activeMemberIndex + delta), column.members.count - 1)
-                guard nextMemberIndex != column.activeMemberIndex else { return [] }
-                let updatedColumns = strip.columns.enumerated().map { index, existing in
-                    index == activeIdx
-                        ? StripColumn(
-                            members: existing.members,
-                            id: existing.id,
-                            style: existing.style,
-                            widthPolicy: existing.widthPolicy,
-                            heights: existing.heights,
-                            activeMemberIndex: nextMemberIndex,
-                        )
-                        : existing
-                }
-                state.stripWorkspaces[spaceID] = StripWorkspace(
-                    columns: updatedColumns,
-                    viewport: strip.viewport,
-                    axisSolveRevision: strip.axisSolveRevision + 1,
-                )
-                let memberID = column.members[nextMemberIndex]
-                let focusEffects =
-                    state.windows[memberID].map { targetWindow in
-                        PlacementTransitions.focusWindow(targetWindow, state: &state)
-                    } ?? []
-                return reconcileSpace(spaceID, state: &state) + focusEffects
-        }
+        guard strip.columns.indices.contains(strip.viewport.activeColumnIndex) else { return [] }
+        let bounds = display.paddedBounds(using: state.policy.padding)
+        let updated =
+            switch direction {
+                case .left, .right:
+                    strip.focusingColumn(
+                        min(max(0, strip.viewport.activeColumnIndex + (direction == .left ? -1 : 1)), strip.columns.count - 1),
+                        viewportWidth: bounds.width,
+                        gap: state.policy.padding.windowGap,
+                        alignment: .onOverflow,
+                    )
+                case .up, .down: strip.focusingMember(direction: direction)
+            }
+        guard direction == .left || direction == .right || updated != strip else { return [] }
+        let column = updated.columns[updated.viewport.activeColumnIndex]
+        guard column.members.indices.contains(column.activeMemberIndex), let window = state.windows[column.members[column.activeMemberIndex]]
+        else { return [] }
+        state.stripWorkspaces[spaceID] = updated
+        let layoutEffects = reconcileSpace(spaceID, state: &state)
+        return layoutEffects + PlacementTransitions.focusWindow(state.windows[window.id] ?? window, state: &state)
     }
 
     private static func swapNeighbor(
@@ -444,71 +442,63 @@ public enum TilingTransitions: Sendable {
         return reconcileSpace(spaceID, state: &state)
     }
 
-    private static func applyMatchingRules(to window: WindowSnapshot, state: inout DesktopState) -> [DesktopEffect] {
+    private static func applyMatchingRules(
+        to window: WindowSnapshot,
+        state: inout DesktopState,
+        excluding previous: RuleTarget? = nil,
+    ) -> [DesktopEffect] {
         guard !state.rules.isExcluded(window.bundleID) else { return [] }
         let matchedRules = state.rules.rules.filter { rule in
             (!rule.outcome.isOneShot || !state.consumedOneShotRuleIDs.contains(rule.id))
                 && state.rules.matches(rule, target: window.ruleTarget)
+                && !(previous.map { target in state.rules.matches(rule, target: target) } ?? false)
         }
         return matchedRules.flatMap { rule in applyRule(rule, to: window, state: &state) }
     }
 
     private static func applyRule(_ rule: WindowRule, to window: WindowSnapshot, state: inout DesktopState) -> [DesktopEffect] {
-        if rule.outcome.isOneShot {
-            state.consumedOneShotRuleIDs.insert(rule.id)
-        }
         let outcome = rule.outcome
-        let opacityEffects: [DesktopEffect] =
-            outcome.opacity.map { alpha in
-                let clamped = Float(min(max(0.05, alpha), 1.0))
-                state.windows[window.id] = state.windows[window.id]?.updating(opacity: clamped)
-                return [.setWindowAlpha(windowID: window.id, alpha: clamped)]
-            } ?? []
-        if let sticky = outcome.stickyAcrossSpaces {
-            state.windows[window.id] = state.windows[window.id]?.updating(isSticky: sticky)
+        if outcome.isOneShot { state.consumedOneShotRuleIDs.insert(rule.id) }
+        let opacity = outcome.opacity.map { Float(min(max(0.05, $0), 1.0)) }
+        state.windows[window.id] = state.windows[window.id]?.with { next in
+            next.opacity = opacity ?? next.opacity
+            next.isSticky = outcome.stickyAcrossSpaces ?? next.isSticky
         }
-        if let manageFloating = outcome.manageFloating {
+        if let floating = outcome.manageFloating {
             let current = state.tilingWorkspaces[window.spaceID] ?? TilingWorkspace()
             state.tilingWorkspaces[window.spaceID] =
-                current.floating.contains(window.id) == manageFloating ? current : current.togglingFloating(window.id)
+                current.floating.contains(window.id) == floating ? current : current.togglingFloating(window.id)
         }
-        if let scratchpadName = outcome.scratchpadName, !scratchpadName.isEmpty {
-            state.scratchpads[scratchpadName] = window.id
-        }
+        if let name = outcome.scratchpadName, !name.isEmpty { state.scratchpads[name] = window.id }
+        let slot = outcome.spaceIndex.map { max(1, $0) }
+        if let slot { state.virtualWorkspaces[slot, default: []].insert(window.id) }
+        let opacityEffects: [DesktopEffect] = opacity.map { [.setWindowAlpha(windowID: window.id, alpha: $0)] } ?? []
         let spaceEffects: [DesktopEffect] =
-            outcome.spaceIndex.map { slot -> [DesktopEffect] in
-                let clampedSlot = max(1, slot)
-                state.virtualWorkspaces[clampedSlot, default: []].insert(window.id)
-                guard clampedSlot != state.activeVirtualWorkspace, state.windows[window.id]?.isSticky != true else {
-                    return []
-                }
-                let bounds = state.display(for: window)?.bounds ?? state.activeDisplay?.bounds ?? .zero
-                return [
+            if let slot, slot != state.activeVirtualWorkspace, state.windows[window.id]?.isSticky != true {
+                [
                     .parkWindow(
                         windowID: window.id,
                         pid: window.pid,
                         originalFrame: window.frame,
-                        displayBounds: bounds,
+                        displayBounds: state.display(for: window)?.bounds ?? state.activeDisplay?.bounds ?? .zero,
                         currentSpaceID: state.activeSpaceID,
                     )
                 ]
-            } ?? []
-        let displayEffects: [DesktopEffect] =
-            outcome.displayIndex.map { slot in
-                PlacementTransitions.execute(.display(selector: .index(slot: slot)), on: .window(id: window.id), state: &state)
-            } ?? []
-        let zoneEffects: [DesktopEffect] =
-            outcome.zoneIndex.map { index in
-                ZoneTransitions.snapWindow(target: .window(id: window.id), zoneIndices: [index], state: &state)
-            } ?? []
-        let commandEffects: [DesktopEffect] =
-            outcome.command.map { command in
-                PlacementTransitions.execute(command, on: .window(id: window.id), state: &state)
-            } ?? []
-        return opacityEffects + spaceEffects + displayEffects + zoneEffects + commandEffects
+            } else {
+                []
+            }
+        let commands: [WindowCommand] = [
+            outcome.displayIndex.map { .display(selector: .index(slot: $0)) },
+            outcome.zoneIndex.map { .zone(index: $0) },
+            outcome.command,
+        ].compactMap(\.self)
+        let commandEffects = commands.flatMap { command in
+            PlacementTransitions.execute(command, on: .window(id: window.id), state: &state)
+        }
+        return opacityEffects + spaceEffects + commandEffects
     }
 
-    private static func splitAxis(for mode: LayoutMode, frame: CGRect) -> SplitAxis {
+    private static func splitAxis(for mode: LayoutMode, frame: CGRect) -> LayoutAxis {
         mode == .dwindle ? TilingWorkspace<CGWindowID>.smartSplitAxis(for: frame) : .horizontal
     }
 
@@ -554,136 +544,23 @@ public enum TilingTransitions: Sendable {
         guard let spaceID = removed?.spaceID else { return cancelPending + borderEffect }
         state.tilingWorkspaces[spaceID] = state.tilingWorkspaces[spaceID]?.removing(windowID)
         state.stripWorkspaces[spaceID] = state.stripWorkspaces[spaceID]?.removingWindow(windowID)
-        return cancelPending + borderEffect + reconcileSpace(spaceID, state: &state)
+        return cancelPending + borderEffect + [.syncWindowNotifications(state.windows.keys.sorted())]
+            + reconcileSpace(spaceID, state: &state)
     }
 
-    private static func rewritingTree(
-        removing draggedID: CGWindowID,
-        in workspace: TilingWorkspace<CGWindowID>,
-        fallbackAxis: SplitAxis = .horizontal,
-        _ rewrite: (TilingNode<CGWindowID>) -> TilingNode<CGWindowID>,
-    ) -> TilingWorkspace<CGWindowID> {
-        let pruned = workspace.removing(draggedID)
-        guard let root = pruned.root else {
-            return pruned.inserting(draggedID, axis: fallbackAxis)
-        }
-        return TilingWorkspace(
-            root: rewrite(root),
-            floating: pruned.floating,
-            fullscreen: pruned.fullscreen,
-            minimized: pruned.minimized,
-            hidden: pruned.hidden,
-            frozenFocus: pruned.frozenFocus,
-        )
-    }
-
-    private static func stackingWindow(
-        _ draggedID: CGWindowID,
-        onto targetID: CGWindowID,
-        in workspace: TilingWorkspace<CGWindowID>,
-    ) -> TilingWorkspace<CGWindowID> {
-        rewritingTree(removing: draggedID, in: workspace) { root in
-            stackInNode(root, draggedID: draggedID, onto: targetID)
-        }
-    }
-
-    private static func stackInNode(
-        _ node: TilingNode<CGWindowID>,
-        draggedID: CGWindowID,
-        onto targetID: CGWindowID,
-    ) -> TilingNode<CGWindowID> {
-        switch node {
-            case .leaf(let members, let mruOrder, _):
-                guard members.contains(targetID) else { return node }
-                let updatedMembers = Array((members + [draggedID]).prefix(maxLeafMembers))
-                let updatedMRU = [draggedID] + mruOrder.filter { id in id != draggedID }
-                return .leaf(members: updatedMembers, mruOrder: updatedMRU, activeIndex: updatedMembers.count - 1)
-            case .split(let axis, let ratio, let first, let second):
-                return .split(
-                    axis: axis,
-                    ratio: ratio,
-                    first: stackInNode(first, draggedID: draggedID, onto: targetID),
-                    second: stackInNode(second, draggedID: draggedID, onto: targetID),
-                )
-            case .container(let style, let weights, let children, let activeIndex):
-                return .container(
-                    style: style,
-                    weights: weights,
-                    children: children.map { child in stackInNode(child, draggedID: draggedID, onto: targetID) },
-                    activeIndex: activeIndex,
-                )
-        }
-    }
-
-    private static func insertingSplitWindow(
-        _ draggedID: CGWindowID,
-        beside targetID: CGWindowID,
-        axis: SplitAxis,
-        beforeTarget: Bool,
-        in workspace: TilingWorkspace<CGWindowID>,
-    ) -> TilingWorkspace<CGWindowID> {
-        rewritingTree(removing: draggedID, in: workspace, fallbackAxis: axis) { root in
-            insertSplitInNode(root, draggedID: draggedID, beside: targetID, axis: axis, beforeTarget: beforeTarget)
-        }
-    }
-
-    private static func insertSplitInNode(
-        _ node: TilingNode<CGWindowID>,
-        draggedID: CGWindowID,
-        beside targetID: CGWindowID,
-        axis: SplitAxis,
-        beforeTarget: Bool,
-    ) -> TilingNode<CGWindowID> {
-        let incoming: TilingNode<CGWindowID> = .leaf(members: [draggedID], mruOrder: [draggedID], activeIndex: 0)
-        switch node {
-            case .leaf(let members, _, _) where members.contains(targetID):
-                return beforeTarget
-                    ? .split(axis: axis, ratio: 0.5, first: incoming, second: node)
-                    : .split(axis: axis, ratio: 0.5, first: node, second: incoming)
-            case .leaf:
-                return node
-            case .split(let splitAxis, let ratio, let first, let second):
-                return second.windowIDs.contains(targetID)
-                    ? .split(
-                        axis: splitAxis,
-                        ratio: ratio,
-                        first: first,
-                        second: insertSplitInNode(second, draggedID: draggedID, beside: targetID, axis: axis, beforeTarget: beforeTarget),
-                    )
-                    : .split(
-                        axis: splitAxis,
-                        ratio: ratio,
-                        first: insertSplitInNode(first, draggedID: draggedID, beside: targetID, axis: axis, beforeTarget: beforeTarget),
-                        second: second,
-                    )
-            case .container(let style, let weights, let children, let activeIndex):
-                return .container(
-                    style: style,
-                    weights: weights,
-                    children: children.map { child in
-                        child.windowIDs.contains(targetID)
-                            ? insertSplitInNode(child, draggedID: draggedID, beside: targetID, axis: axis, beforeTarget: beforeTarget)
-                            : child
-                    },
-                    activeIndex: activeIndex,
-                )
-        }
-    }
-
-    private static func managedWindows(on spaceID: SpaceID, in state: DesktopState) -> [WindowSnapshot] {
+    private static func managedWindows(on spaceID: UInt64, in state: DesktopState) -> [WindowSnapshot] {
         state.orderedWindows.filter { window in
             window.spaceID == spaceID && !window.isMinimized && !window.isHidden
         }
     }
 
-    private static func targetSpaceID(for target: WindowTarget, in state: DesktopState) -> SpaceID? {
+    private static func targetSpaceID(for target: WindowTarget, in state: DesktopState) -> UInt64? {
         state.resolveWindow(for: target)?.spaceID ?? state.activeSpaceID
     }
 
-    private static func displayForSpace(_ spaceID: SpaceID, in state: DesktopState) -> DisplayFrame? {
+    private static func displayForSpace(_ spaceID: UInt64, in state: DesktopState) -> DisplayFrame? {
         state.activeSpaceByDisplay
             .first { _, active in active == spaceID }
             .flatMap { uuid, _ in state.display(uuid: uuid) }
-            ?? state.activeDisplay
     }
 }

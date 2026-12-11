@@ -12,7 +12,7 @@ use rasm_stats::{Bounds, Fit, Moment, Sample, Space, StatsError, Trace, calibrat
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ fn immobile_chains_have_infinite_rhat_and_zero_effective_samples(#[case] second:
     let domain = space()?;
     let traces = [2.0, second].map(|value| Trace { draws: DMatrix::from_element(1, 64, value), progress: Vec::new() });
     let diagnostic = convergence(&domain, &traces)?;
-    let found = diagnostic.get(&"x").ok_or(Failure::Missing("x diagnostic"))?;
+    let found = diagnostic.get(&"x").ok_or(Failure::Missing(Missing::DimensionDiagnostic))?;
     assert_eq!((found.rhat, found.ess_bulk, found.ess_tail), (f64::INFINITY, 0.0, 0.0), "immobile chains have no effective exploration even if they agree");
     Ok(())
 }
@@ -39,7 +39,7 @@ fn simulated_chains(shift: f64) -> Vec<Trace> {
 fn independent_draws_have_near_nominal_bulk_and_tail_effective_sample_size() -> Result<(), Failure> {
     let domain = space()?;
     let diagnostic = convergence(&domain, &simulated_chains(0.0))?;
-    let found = diagnostic.get(&"x").ok_or(Failure::Missing("x diagnostic"))?;
+    let found = diagnostic.get(&"x").ok_or(Failure::Missing(Missing::DimensionDiagnostic))?;
     assert_abs_diff_eq!(found.rhat, 1.0, epsilon = 0.02);
     assert!((2800.0..=6000.0).contains(&found.ess_bulk), "independent 4000 draws: bulk ESS {}", found.ess_bulk);
     assert!((2800.0..=6000.0).contains(&found.ess_tail), "independent 4000 draws: tail ESS {}", found.ess_tail);
@@ -50,7 +50,7 @@ fn independent_draws_have_near_nominal_bulk_and_tail_effective_sample_size() -> 
 fn chains_with_disjoint_support_fail_mixing_diagnostics() -> Result<(), Failure> {
     let domain = space()?;
     let diagnostic = convergence(&domain, &simulated_chains(8.0))?;
-    let found = diagnostic.get(&"x").ok_or(Failure::Missing("x diagnostic"))?;
+    let found = diagnostic.get(&"x").ok_or(Failure::Missing(Missing::DimensionDiagnostic))?;
     assert!(found.rhat > 1.5 && found.ess_bulk < 30.0 && found.ess_tail < 100.0, "disjoint supports do not mix: Rhat {}, bulk ESS {}, tail ESS {}", found.rhat, found.ess_bulk, found.ess_tail);
     Ok(())
 }
@@ -60,7 +60,7 @@ fn split_rank_ess_matches_direct_autocovariance_on_a_drifting_trace() -> Result<
     let domain = space()?;
     let traces = [0.0, 0.5].map(|offset| Trace { draws: DMatrix::from_fn(1, 128, |_, draw| nalgebra::convert::<usize, f64>(draw) + offset), progress: Vec::new() });
     let diagnostic = convergence(&domain, &traces)?;
-    let found = diagnostic.get(&"x").ok_or(Failure::Missing("x diagnostic"))?;
+    let found = diagnostic.get(&"x").ok_or(Failure::Missing(Missing::DimensionDiagnostic))?;
     assert_abs_diff_eq!(found.rhat, 1.823_587_321_430_647_5, epsilon = 1.0e-10);
     assert_abs_diff_eq!(found.ess_bulk, 2.910_060_569_415_549_5, epsilon = 1.0e-10);
     Ok(())
@@ -140,7 +140,7 @@ fn bounded_nuts_recovers_truncated_gaussian_moments() -> Result<(), Failure> {
         let observed = values.iter().sum::<f64>() / count;
         let variance = values.iter().map(|value| (value - observed).powi(2)).sum::<f64>() / count;
         let expected = 0.291_125_094_772_793 * sigma * sigma;
-        let estimate = diagnostics.get(&key).ok_or(Failure::Missing(key))?;
+        let estimate = diagnostics.get(&key).ok_or(Failure::Missing(Missing::DimensionDiagnostic))?;
         assert!(estimate.rhat < 1.03 && estimate.ess_bulk > 700.0, "{key}: Rhat {}, ESS {}", estimate.rhat, estimate.ess_bulk);
         assert_abs_diff_eq!(observed, mean, epsilon = 4.0 * (expected / estimate.ess_bulk).sqrt());
         assert_abs_diff_eq!(variance, expected, epsilon = expected * 0.08);

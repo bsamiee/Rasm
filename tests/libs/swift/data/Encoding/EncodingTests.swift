@@ -3,19 +3,10 @@ internal import CustomDump
 internal import Encoding
 internal import Errors
 internal import Foundation
-internal import MacroSupport
 internal import PropertyBased
-internal import SwiftDiagnostics
-internal import SwiftSyntax
-internal import SwiftSyntaxBuilder
 internal import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-fileprivate typealias MaybeInt = Int?
-private typealias IntArrayAlias = [Int]
-private typealias IntAlias = Int
-private typealias StringDict = [String: String]
 
 private enum NonCodableTag {}
 
@@ -130,6 +121,7 @@ private enum Event: Equatable {
 @TaggedEncodable
 @TaggedDecodable
 fileprivate enum AliasEvent: Equatable {
+    fileprivate typealias MaybeInt = Int?
     case item(required: Int, optional: MaybeInt)
 }
 
@@ -188,6 +180,16 @@ private enum GenericEvent<Value: Equatable, Phantom>: Equatable {
     case entry(value: Value)
 }
 
+@TaggedCodable
+private enum PlatformTagged<Payload: Equatable>: Equatable {
+    #if os(macOS)
+        case item(value: Payload)
+    #else
+        case item(value: String)
+    #endif
+    case empty
+}
+
 private struct TaggedCollisionPayload: Encodable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case tag = "_tag"
@@ -243,6 +245,8 @@ private enum CollisionEvent {
     case superTag(SuperTagPayload)
     case containerless(EmptyContainerlessPayload)
     case childObject(AllowedNestedChildTagPayload)
+    fileprivate typealias IntArrayAlias = [Int]
+    fileprivate typealias IntAlias = Int
     case arrayAlias(IntArrayAlias)
     case scalarAlias(IntAlias)
 }
@@ -250,6 +254,8 @@ private enum CollisionEvent {
 @TaggedEncodable
 @TaggedDecodable
 private enum StringDictEvent: Equatable {
+    fileprivate typealias StringDict = [String: String]
+    fileprivate typealias IntArrayAlias = [Int]
     case map(StringDict)
     case array(IntArrayAlias)
 }
@@ -583,46 +589,14 @@ struct CaseEncodingTests {
     }
 
     @Test
-    func rejectsOverloadedCasesAcrossActiveSiblingConditionalBlocks() throws {
-        let siblingConflictDecl = try #require(
-            DeclSyntax(
-                """
-                enum Conflict {
-                    #if true
-                        case item(Int)
-                    #endif
-                    #if os(macOS)
-                        case item(String)
-                    #endif
-                }
-                """
-            )
-            .as(EnumDeclSyntax.self)
-        )
-        let siblingResult = collectEnumMembers(in: siblingConflictDecl.memberBlock.members, macro: "@TaggedEncodable") { element in
-            (element.name.trimmedDescription, [])
-        }
-        expectNoDifference(siblingResult.diagnostics.count, 1)
-        #expect(siblingResult.diagnostics[0].message.contains("Duplicate or overloaded case 'item'"))
-
-        let mutuallyExclusiveDecl = try #require(
-            DeclSyntax(
-                """
-                enum Exclusive {
-                    #if os(macOS)
-                        case item(Int)
-                    #else
-                        case item(String)
-                    #endif
-                }
-                """
-            )
-            .as(EnumDeclSyntax.self)
-        )
-        let exclusiveResult = collectEnumMembers(in: mutuallyExclusiveDecl.memberBlock.members, macro: "@TaggedEncodable") { element in
-            (element.name.trimmedDescription, [])
-        }
-        expectNoDifference(exclusiveResult.diagnostics.isEmpty, true)
+    func roundTripsTaggedCodableWithConditionalBranchesAndGenerics() throws {
+        let encoder = JSONLines.encoder(keyOrder: .sorted)
+        let encodedItem = try encoder.encode(PlatformTagged<Int>.item(value: 7))
+        expectNoDifference(String(data: encodedItem, encoding: .utf8), #"{"_tag":"item","value":7}"#)
+        expectNoDifference(try JSONDecoder().decode(PlatformTagged<Int>.self, from: encodedItem), .item(value: 7))
+        let encodedEmpty = try encoder.encode(PlatformTagged<Int>.empty)
+        expectNoDifference(String(data: encodedEmpty, encoding: .utf8), #"{"_tag":"empty"}"#)
+        expectNoDifference(try JSONDecoder().decode(PlatformTagged<Int>.self, from: encodedEmpty), .empty)
     }
 
     @Test

@@ -6,6 +6,7 @@ from pathlib import Path
 import bpy
 from expression import Error, NOTHING, Ok, Some
 import numpy as np
+import numpy.typing as npt
 import OpenImageIO
 import PyOpenColorIO
 
@@ -21,7 +22,7 @@ from rasm_records import Reason
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _write_multilayer_exr(path: Path, rgb: np.ndarray) -> Multilayer:
+def _write_multilayer_exr(path: Path, rgb: npt.NDArray[np.float32]) -> Multilayer:
     height, width = rgb.shape[:2]
     spec = OpenImageIO.ImageSpec(width, height, 4, OpenImageIO.FLOAT)
     spec.channelnames = ("ViewLayer.Combined.R", "ViewLayer.Combined.G", "ViewLayer.Combined.B", "ViewLayer.Combined.A")
@@ -143,14 +144,14 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
 
     placed = PlacedChart(placement=placement, samples=synth_src, colorspace=linear)
     moved = placed.positioned(Charting.centered(chart, 2.0))
-    assert moved.samples == ()
+    assert not moved.samples
 
     src_img = bpy.data.images.new("ChartSrc", width=4, height=4)
     other_img = bpy.data.images.new("ChartOther", width=4, height=4)
     chart_att = settled(charting.charts.bound(active))
     settled(charting.placed.write(chart_att.struct(src_img), placed))
     settled(charting.placed.write(chart_att.struct(other_img), PlacedChart(placement=Charting.centered(PublishedChart.SPYDERCHECKR_24, 1.5), samples=synth_src[:24], colorspace=linear)))
-    assert charting.sampled(active, scene, src_img) is True
+    assert charting.sampled(active, scene, src_img)
 
     cal = settled(calibration.calibrations.read(active, scene))
     cal.source = src_img
@@ -166,6 +167,7 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     cal.image = other_img
     outcome = calibration.calibrated(active, cal)
     assert isinstance(outcome, Error)
-    (fault,) = outcome.error
+    fault, *extra = outcome.error
+    assert not extra
     assert fault.reason.name == "MATCHED"
     assert fault.message == "Requires target on source chart COLORCHECKER_CLASSIC, got SPYDERCHECKR_24"

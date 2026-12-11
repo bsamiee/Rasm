@@ -12,7 +12,7 @@ struct ProcessErrorTests {
     @Test
     func bridgesAMachStatusAsItsUnderlyingError() {
         let status = Processes.MachStatus(KERN_INVALID_ARGUMENT)
-        let bridged = ProcessError(subject: "host_statistics64", reason: .mach(status)) as NSError
+        let bridged = DomainError<ProcessReason>(subject: "host_statistics64", reason: .mach(status)) as NSError
         let cause = bridged.underlyingErrors.first as NSError?
         expectNoDifference(cause.map { cause in [cause.domain, String(cause.code)] }, [NSMachErrorDomain, String(KERN_INVALID_ARGUMENT)])
         expectNoDifference(cause?.localizedDescription, status.name)
@@ -23,7 +23,7 @@ struct ProcessErrorTests {
     func retainsTheProcessErrorTagAndReason() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let error = ProcessError(subject: "child", reason: .cancelled)
+        let error = DomainError<ProcessReason>(subject: "child", reason: .cancelled)
         expectNoDifference((error as NSError).domain, "ProcessError")
         expectNoDifference(
             String(decoding: try encoder.encode(error), as: UTF8.self),

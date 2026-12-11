@@ -17,6 +17,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
+#include <format>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -48,25 +50,32 @@
 
 namespace {
 
-using Catch::Generators::table;
 using Catch::Matchers::RangeEquals;
 using Catch::Matchers::WithinAbs;
-using rasm::test::ApproxVec;
-using rasm::test::ExpectedRefusal;
-using namespace rasm::rhino::scene;
+using rasm::rhino::scene::copy_of;
+using rasm::rhino::scene::Evaluation;
+using rasm::rhino::scene::List;
+using rasm::rhino::scene::pick;
+using rasm::rhino::scene::Placement;
+using rasm::rhino::scene::Primitive;
+using rasm::rhino::scene::Rows;
+using rasm::rhino::scene::Selection;
+using rasm::rhino::scene::State;
 using rasm::rhino::viewport::push;
+using rasm::test::approx_vec;
+using rasm::test::expected_refusal;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr rasm_rhino_uuid product{0x395173BEU, 0xE221U, 0x45F3U, {0x85U, 0x31U, 0x2AU, 0x0BU, 0x68U, 0xC9U, 0xD1U, 0x04U}};
+constexpr rasm_rhino_uuid product{.data1 = 0x395173BEU, .data2 = 0xE221U, .data3 = 0x45F3U, .data4 = {0x85U, 0x31U, 0x2AU, 0x0BU, 0x68U, 0xC9U, 0xD1U, 0x04U}};
 constexpr float canary = -31.0F;
 constexpr std::uint32_t limit = std::numeric_limits<std::uint32_t>::max();
 constexpr std::int32_t edge = std::numeric_limits<std::int32_t>::max();
 constexpr rasm_rhino_plane xy_plane{
     .origin = {},
-    .xaxis = {1.0, 0.0, 0.0},
-    .yaxis = {0.0, 1.0, 0.0},
-    .zaxis = {0.0, 0.0, 1.0},
+    .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
+    .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
+    .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
     .equation = {0.0, 0.0, 1.0, 0.0},
 };
 
@@ -78,17 +87,15 @@ enum class Save_result : std::uint8_t {
     failed,
 };
 
-class Frame_engine final : public CRhinoDisplayEngine_GDI {
-public:
+struct Frame_state {
     static constexpr int width = 4;
     static constexpr int height = 7;
-    using Pixels = std::array<float, width * height>;
-
-    // --- [FRAMEBUFFER]
+    static constexpr std::size_t pixel_count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    using Pixels = std::array<float, pixel_count>;
 
     Pixels depth = [] {
         Pixels values{};
-        std::ranges::transform(std::views::iota(1, width * height + 1), values.begin(), [](int value) { return static_cast<float>(value) / 32.0F; });
+        std::ranges::transform(std::views::iota(1, (width * height) + 1), values.begin(), [](int value) { return static_cast<float>(value) / 32.0F; });
         return values;
     }();
     int back = 73;
@@ -97,10 +104,21 @@ public:
     Save_result saves_depth = Save_result::accepted;
     bool saves_back = true;
     bool fail_clear = false;
-    std::optional<ON_3dPoint> camera_at_failure;
-    std::optional<ON_3dPoint> light_at_failure;
+    std::optional<ON_3dPoint> camera_at_failure{};
+    std::optional<ON_3dPoint> light_at_failure{};
     std::optional<std::array<int, 4>> region{};
     unsigned driver_calls{};
+};
+
+class Frame_engine final : public CRhinoDisplayEngine_GDI {
+public:
+    static constexpr int width = Frame_state::width;
+    static constexpr int height = Frame_state::height;
+    using Pixels = Frame_state::Pixels;
+
+    // --- [FRAMEBUFFER]
+
+    auto state() -> Frame_state& { return state_; }
 
     auto balanced() const -> bool { return saved_back_.empty() && saved_depth_.empty() && saved_color_.empty(); }
 
@@ -115,79 +133,80 @@ public:
     auto HasDepthBuffer() -> bool override { return true; }
 
     auto GetDepthBuffer(float* out, int left, int bottom, int across, int rows) -> bool override {
-        region = std::array{left, bottom, across, rows};
-        if (!reads || out == nullptr || left < 0 || bottom < 0 || across <= 0 || rows <= 0 || std::int64_t{left} + across > width || std::int64_t{bottom} + rows > height) {
+        state_.region = std::array{left, bottom, across, rows};
+        if (!state_.reads || out == nullptr || left < 0 || bottom < 0 || across <= 0 || rows <= 0 || std::int64_t{left} + across > width || std::int64_t{bottom} + rows > height) {
             return false;
         }
         std::ranges::copy(std::views::iota(bottom, bottom + rows) | std::views::transform([&](int row) {
-                              return std::span{depth}.subspan(static_cast<std::size_t>(row * width + left), static_cast<std::size_t>(across));
+                              const std::size_t offset = (static_cast<std::size_t>(row) * static_cast<std::size_t>(width)) + static_cast<std::size_t>(left);
+                              return std::span{state_.depth}.subspan(offset, static_cast<std::size_t>(across));
                           }) | std::views::join,
                           out);
         return true;
     }
 
     auto SaveBackBuffer() -> bool override {
-        ++driver_calls;
-        if (saves_back) {
-            saved_back_.push_back(back);
+        ++state_.driver_calls;
+        if (state_.saves_back) {
+            saved_back_.push_back(state_.back);
         }
-        return saves_back;
+        return state_.saves_back;
     }
 
     auto RestoreBackBuffer() -> bool override {
-        ++driver_calls;
+        ++state_.driver_calls;
         if (saved_back_.empty()) {
             return false;
         }
-        back = saved_back_.back();
+        state_.back = saved_back_.back();
         saved_back_.pop_back();
         return true;
     }
 
-    auto CanSaveDepthBuffer() -> bool override { return saves_depth != Save_result::unavailable; }
+    auto CanSaveDepthBuffer() -> bool override { return state_.saves_depth != Save_result::unavailable; }
 
     auto SaveDepthBuffer() -> bool override {
-        ++driver_calls;
-        if (saves_depth == Save_result::accepted) {
-            saved_depth_.push_back(depth);
+        ++state_.driver_calls;
+        if (state_.saves_depth == Save_result::accepted) {
+            saved_depth_.push_back(state_.depth);
         }
-        return saves_depth == Save_result::accepted;
+        return state_.saves_depth == Save_result::accepted;
     }
 
     auto RestoreDepthBuffer() -> bool override {
-        ++driver_calls;
+        ++state_.driver_calls;
         if (saved_depth_.empty()) {
             return false;
         }
-        depth = saved_depth_.back();
+        state_.depth = saved_depth_.back();
         saved_depth_.pop_back();
         return true;
     }
 
     auto ClearDepthBuffer() -> void override {
-        ++driver_calls;
-        depth.fill(1.0F);
-        if (fail_clear) {
-            camera_at_failure = VP().CameraLocation();
-            light_at_failure = lights_.size() == 1U ? std::optional{lights_.front().Location()} : std::nullopt;
-            throw std::runtime_error{"frame driver failed during depth clear"};
+        ++state_.driver_calls;
+        state_.depth.fill(1.0F);
+        if (state_.fail_clear) {
+            state_.camera_at_failure = VP().CameraLocation();
+            state_.light_at_failure = lights_.size() == 1U ? std::optional{lights_.front().Location()} : std::nullopt;
+            std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"frame driver failed during depth clear"}));
         }
     }
 
     auto PushColorWriting(bool enabled) -> void override {
-        ++driver_calls;
-        saved_color_.push_back(color);
-        color = enabled;
+        ++state_.driver_calls;
+        saved_color_.push_back(state_.color);
+        state_.color = enabled;
     }
 
     auto PopColorWriting() -> bool override {
-        ++driver_calls;
+        ++state_.driver_calls;
         if (saved_color_.empty()) {
             return false;
         }
-        color = saved_color_.back();
+        state_.color = saved_color_.back();
         saved_color_.pop_back();
-        return color;
+        return state_.color;
     }
 
     // --- [DRAWING]
@@ -214,6 +233,7 @@ public:
     auto DrawString(const wchar_t*, const ON_Color&, const ON_2dPoint&, bool, float, const ON_Font*) -> void override { std::abort(); }
 
 private:
+    Frame_state state_{};
     std::vector<ON_Light> lights_{};
     std::vector<Pixels> saved_depth_{};
     std::vector<int> saved_back_{};
@@ -233,9 +253,12 @@ public:
         const auto size = GetFrameSize();
         REQUIRE(size.cx == Frame_engine::width);
         REQUIRE(size.cy == Frame_engine::height);
-        held_->driver_calls = 0U;
-        held_->region.reset();
+        held_->state().driver_calls = 0U;
+        held_->state().region.reset();
     }
+
+    Frame_pipeline(Frame_pipeline&&) = delete;
+    auto operator=(Frame_pipeline&&) -> Frame_pipeline& = delete;
 
     ~Frame_pipeline() override { const std::unique_ptr<CRhinoDisplayEngine> detached{DetachEngine()}; }
 
@@ -349,13 +372,13 @@ TEST_CASE("Depth readback returns the cropped rows in top-origin order", "[unit]
     float low = canary;
     float high = canary;
     REQUIRE(rasm_rhino_display_depth_read(&pipeline, 5, sample.area, pixels.data(), pixels.size(), minimum ? &low : nullptr, maximum ? &high : nullptr) == rasm_rhino_status_done);
-    REQUIRE(pipeline.driver().region == sample.raw_rectangle);
+    REQUIRE(pipeline.driver().state().region == sample.raw_rectangle);
     CHECK_THAT(pixels, RangeEquals(sample.expected));
     CHECK(std::array{buffer.front(), buffer.back(), low, high} == std::array{canary, canary, minimum ? sample.minimum : canary, maximum ? sample.maximum : canary});
 }
 
 TEST_CASE("Invalid depth rectangles and undersized buffers do not touch the driver or output", "[unit][rhino][display]") {
-    const auto [frame_height, area, count] = GENERATE(table<int, rasm_rhino_viewport_rectangle, std::size_t>({
+    const auto [frame_height, area, count] = GENERATE(Catch::Generators::table<int, rasm_rhino_viewport_rectangle, std::size_t>({
         {0, {0, 0, 1, 1}, 1U},
         {8, {0, 0, 1, 1}, 1U},
         {5, {0, 0, 0, 1}, 1U},
@@ -379,7 +402,7 @@ TEST_CASE("Invalid depth rectangles and undersized buffers do not touch the driv
     float low = canary;
     float high = canary;
     CHECK(rasm_rhino_display_depth_read(&pipeline, frame_height, area, pixels.data(), count, &low, &high) == rasm_rhino_status_invalid);
-    CHECK_FALSE(pipeline.driver().region.has_value());
+    CHECK_FALSE(pipeline.driver().state().region.has_value());
     CHECK(pixels == std::array{canary, canary, canary, canary});
     CHECK(std::array{low, high} == std::array{canary, canary});
 }
@@ -389,33 +412,34 @@ TEST_CASE("Depth readback without a successful driver read reports declined", "[
     CRhinoViewport viewport;
     configure(viewport);
     Frame_pipeline pipeline{viewport};
-    pipeline.driver().reads = false;
+    pipeline.driver().state().reads = false;
     std::array pixels{canary, canary};
     float low = canary;
     float high = canary;
     CHECK(rasm_rhino_display_depth_read(&pipeline, 5, {1, 0, 2, 1}, pixels.data(), pixels.size(), &low, &high) == rasm_rhino_status_declined);
-    CHECK(pipeline.driver().region == std::array{1, 4, 2, 1});
+    CHECK(pipeline.driver().state().region == std::array{1, 4, 2, 1});
     CHECK(pixels == std::array{canary, canary});
     CHECK(std::array{low, high} == std::array{canary, canary});
 }
 
 TEST_CASE("Failure saving a frame unwinds only resources already acquired", "[unit][rhino][display]") {
-    const auto [saves_back, saves_depth] = GENERATE(table<bool, Save_result>({{false, Save_result::accepted}, {true, Save_result::unavailable}, {true, Save_result::failed}}));
+    const auto [saves_back, saves_depth] = GENERATE(Catch::Generators::table<bool, Save_result>({{false, Save_result::accepted}, {true, Save_result::unavailable}, {true, Save_result::failed}}));
     CAPTURE(saves_back, static_cast<int>(saves_depth));
     ON::Begin();
     CRhinoViewport viewport;
     configure(viewport);
     Frame_pipeline pipeline{viewport};
     Frame_engine& driver = pipeline.driver();
-    const auto initial_depth = driver.depth;
-    driver.saves_back = saves_back;
-    driver.saves_depth = saves_depth;
+    Frame_state& state = driver.state();
+    const auto initial_depth = state.depth;
+    state.saves_back = saves_back;
+    state.saves_depth = saves_depth;
     const auto result = push(pipeline, std::nullopt, std::nullopt, true, true, true);
-    CHECK_THAT(result, ExpectedRefusal(rasm::rhino::Refusal::unsupported));
+    CHECK_THAT(result, expected_refusal(rasm::rhino::Refusal::unsupported));
     CHECK(driver.balanced());
-    CHECK(driver.depth == initial_depth);
-    CHECK(driver.back == 73);
-    CHECK(driver.color);
+    CHECK(state.depth == initial_depth);
+    CHECK(state.back == 73);
+    CHECK(state.color);
 }
 
 TEST_CASE("Nested C ABI frames restore the immediately enclosing framebuffer state", "[abi][rhino][display]") {
@@ -425,35 +449,36 @@ TEST_CASE("Nested C ABI frames restore the immediately enclosing framebuffer sta
     configure(viewport);
     Frame_pipeline pipeline{viewport};
     Frame_engine& driver = pipeline.driver();
-    const auto initial_depth = driver.depth;
+    Frame_state& state = driver.state();
+    const auto initial_depth = state.depth;
     const auto flags = rasm_rhino_frame_push_flags_clears_depth | rasm_rhino_frame_push_flags_saves_back_buffer | rasm_rhino_frame_push_flags_disables_color_write;
     rasm_rhino_prior_frame* outer = nullptr;
     REQUIRE(rasm_rhino_display_frame_push(&pipeline, nullptr, nullptr, flags, &outer) == rasm_rhino_status_done);
     REQUIRE(outer != nullptr);
     auto pop_outer = boost::scope::make_scope_exit([&] noexcept { const auto _ = rasm_rhino_display_frame_pop(&pipeline, outer); });
-    CHECK(std::ranges::equal(driver.depth, std::views::repeat(1.0F, driver.depth.size())));
-    CHECK_FALSE(driver.color);
-    driver.depth.fill(0.25F);
-    driver.back = 19;
+    CHECK(std::ranges::equal(state.depth, std::views::repeat(1.0F, state.depth.size())));
+    CHECK_FALSE(state.color);
+    state.depth.fill(0.25F);
+    state.back = 19;
     rasm_rhino_prior_frame* inner = nullptr;
     REQUIRE(rasm_rhino_display_frame_push(&pipeline, nullptr, nullptr, flags, &inner) == rasm_rhino_status_done);
     REQUIRE(inner != nullptr);
     auto pop_inner = boost::scope::make_scope_exit([&] noexcept { const auto _ = rasm_rhino_display_frame_pop(&pipeline, inner); });
-    CHECK(std::ranges::equal(driver.depth, std::views::repeat(1.0F, driver.depth.size())));
-    driver.depth.fill(0.5F);
-    driver.back = 38;
+    CHECK(std::ranges::equal(state.depth, std::views::repeat(1.0F, state.depth.size())));
+    state.depth.fill(0.5F);
+    state.back = 38;
 
     pop_inner.set_active(false);
     REQUIRE(rasm_rhino_display_frame_pop(&pipeline, inner) == rasm_rhino_status_done);
-    CHECK(std::ranges::equal(driver.depth, std::views::repeat(0.25F, driver.depth.size())));
-    CHECK(driver.back == 19);
-    CHECK_FALSE(driver.color);
+    CHECK(std::ranges::equal(state.depth, std::views::repeat(0.25F, state.depth.size())));
+    CHECK(state.back == 19);
+    CHECK_FALSE(state.color);
 
     pop_outer.set_active(false);
     REQUIRE(rasm_rhino_display_frame_pop(&pipeline, outer) == rasm_rhino_status_done);
-    CHECK(driver.depth == initial_depth);
-    CHECK(driver.back == 73);
-    CHECK(driver.color);
+    CHECK(state.depth == initial_depth);
+    CHECK(state.back == 73);
+    CHECK(state.color);
     CHECK(driver.balanced());
 }
 
@@ -467,21 +492,21 @@ TEST_CASE("Invalid frame flags are refused before touching the driver", "[abi][r
     rasm_rhino_prior_frame* prior = nullptr;
     CHECK(rasm_rhino_display_frame_push(&pipeline, nullptr, nullptr, static_cast<rasm_rhino_frame_push_flags>(raw), &prior) == rasm_rhino_status_invalid);
     CHECK(prior == nullptr);
-    CHECK(pipeline.driver().driver_calls == 0U);
+    CHECK(pipeline.driver().state().driver_calls == 0U);
 }
 
 TEST_CASE("Hit selection prefers the nearest pointer distance and then the nearer camera depth", "[unit][rhino][display]") {
-    const auto [a, b, winner] = GENERATE(table<ON_3dPoint, ON_3dPoint, std::uint32_t>({
+    const auto [first, second, winner] = GENERATE(Catch::Generators::table<ON_3dPoint, ON_3dPoint, std::uint32_t>({
         {ON_3dPoint{0.5, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 1U},
         {ON_3dPoint{0.0, 0.0, 2.0}, ON_3dPoint{0.5, 0.0, 8.0}, 0U},
         {ON_3dPoint{0.0, 0.0, 2.0}, ON_3dPoint{0.0, 0.0, 8.0}, 1U},
         {ON_3dPoint{0.0, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}, 0U},
     }));
-    CAPTURE(a.x, a.z, b.x, b.z, winner);
+    CAPTURE(first.x, first.z, second.x, second.z, winner);
     ON::Begin();
     CRhinoViewport viewport;
     configure(viewport);
-    const std::array origins{a, b};
+    const std::array origins{first, second};
     const auto owner = picking_list(viewport, origins);
     List& list = *owner;
     const auto center = ON_2dPoint{100.0, 100.0};
@@ -521,7 +546,7 @@ TEST_CASE("Hidden and disabled parts cannot out-rank a visible selectable part",
 }
 
 TEST_CASE("Repeated placements rotate then translate every copy and pick the transformed primitive", "[unit][rhino][display]") {
-    const auto [copy, point] = GENERATE(table<std::uint32_t, ON_3dPoint>({
+    const auto [copy, point] = GENERATE(Catch::Generators::table<std::uint32_t, ON_3dPoint>({
         {0U, ON_3dPoint{1.0, 2.0, 0.0}},
         {1U, ON_3dPoint{0.0, 4.0, 2.0}},
         {2U, ON_3dPoint{3.0, 4.0, 4.0}},
@@ -539,7 +564,7 @@ TEST_CASE("Repeated placements rotate then translate every copy and pick the tra
     repeated.offset = ON_3dVector{2.0, 3.0, 2.0};
     repeated.rotation = std::numbers::pi / 2.0;
     const auto transformed = copy_of(repeated, copy) * ON_3dPoint{1.0, 2.0, 0.0};
-    CHECK_THAT(xyz_of(transformed), ApproxVec(xyz_of(point), 1.0e-10, 0.0));
+    CHECK_THAT(xyz_of(transformed), approx_vec(xyz_of(point), 1.0e-10, 0.0));
     ON_Xform screen;
     REQUIRE(viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen));
     const ON_3dPoint at = screen * (origin + ON_3dVector{point});
@@ -617,9 +642,9 @@ TEST_CASE("Release refuses foreign pool and unseen handles without consuming a d
 
 TEST_CASE("Grip tokens do not authorize a previous owner after a registration is replaced", "[unit][rhino][grips][host]") {
     ON::Begin();
-    const ON_UUID id = std::bit_cast<ON_UUID>(product);
+    const auto id = std::bit_cast<ON_UUID>(product);
     rasm::rhino::grips::State state{id};
-    CRhinoObjectGrips grips{CRhinoGripObject::custom_grip};
+    const CRhinoObjectGrips grips{CRhinoGripObject::custom_grip};
     const auto first = state.allocate_token();
     const auto second = state.allocate_token();
     const auto third = state.allocate_token();
@@ -636,11 +661,12 @@ TEST_CASE("Grip tokens do not authorize a previous owner after a registration is
 
 TEST_CASE("A registered grip enabler remains usable after the owning state is destroyed", "[unit][rhino][grips][host]") {
     ON::Begin();
-    const ON_UUID id = std::bit_cast<ON_UUID>(product);
-    const auto registered = [&] {
+    const auto id = std::bit_cast<ON_UUID>(product);
+    CRhinoGripsEnabler* registered = nullptr;
+    {
         const rasm::rhino::grips::State state{id};
-        return RhinoApp().FindGripsEnabler(id);
-    }();
+        registered = RhinoApp().FindGripsEnabler(id);
+    }
     REQUIRE(registered != nullptr);
     REQUIRE(RhinoApp().FindGripsEnabler(id) != nullptr);
     const Headless_document document;
@@ -666,18 +692,18 @@ TEST_CASE("Interned widget names keep identity and contents through substantial 
     rasm::rhino::widgets::State state{std::bit_cast<ON_UUID>(product)};
     const ON_wString first{L"North pier"};
     const ON_wString second{L"South façade"};
-    const ON_wString* const a = &state.intern(first);
-    const ON_wString* const b = &state.intern(second);
-    REQUIRE(a != b);
-    for (int index : std::views::iota(0, 1024)) {
-        ON_wString name;
-        name.Format(L"Member %d", index);
+    const ON_wString* const first_interned = &state.intern(first);
+    const ON_wString* const second_interned = &state.intern(second);
+    REQUIRE(first_interned != second_interned);
+    for (const int index : std::views::iota(0, 1024)) {
+        const auto formatted = std::format("Member {}", index);
+        const ON_wString name{formatted.c_str()};
         const auto& _ = state.intern(name);
     }
-    REQUIRE(&state.intern(first) == a);
-    REQUIRE(&state.intern(second) == b);
-    CHECK(*a == first);
-    CHECK(*b == second);
+    REQUIRE(&state.intern(first) == first_interned);
+    REQUIRE(&state.intern(second) == second_interned);
+    CHECK(*first_interned == first);
+    CHECK(*second_interned == second);
 }
 
 TEST_CASE("Missing document and object refusals clear value outputs without changing caller arrays", "[abi][rhino][document]") {
@@ -706,7 +732,7 @@ TEST_CASE("Gumball document refusal clears the frame output without starting a d
     const auto document = GENERATE(0U, limit);
     CAPTURE(document);
     rasm_rhino_gumball_frame frame{};
-    frame.scale_grip_distance = {1.0, 2.0, 3.0};
+    frame.scale_grip_distance = {.x = 1.0, .y = 2.0, .z = 3.0};
     frame.scale_mode = 2;
     CHECK(rasm_rhino_gumball_frame_read(document, nullptr, 0U, nullptr, &frame) == rasm_rhino_status_missing);
     CHECK_THAT(frame.scale_grip_distance.x, WithinAbs(0.0, 0.0));
@@ -716,7 +742,7 @@ TEST_CASE("Gumball document refusal clears the frame output without starting a d
     rasm_rhino_gumball_appearance appearance{};
     appearance.controls = rasm_rhino_gumball_control_flags_translate_x;
     rasm_rhino_gumball_drag drag{};
-    drag.frame.scale_grip_distance = {4.0, 6.0, 8.0};
+    drag.frame.scale_grip_distance = {.x = 4.0, .y = 6.0, .z = 8.0};
     drag.frame.scale_mode = 1;
     drag.mode = 3;
     CHECK(rasm_rhino_gumball_drag_run(document, &appearance, nullptr, 0U, nullptr, 0U, &drag) == rasm_rhino_status_missing);
@@ -733,7 +759,8 @@ TEST_CASE("Failure after the depth buffer was cleared restores the complete prev
     configure(viewport);
     Frame_pipeline pipeline{viewport};
     auto& driver = pipeline.driver();
-    const auto depth = driver.depth;
+    Frame_state& state = driver.state();
+    const auto depth = state.depth;
     const auto projection = pipeline.VP().ViewProjectionContentHash();
     ON_Viewport changed{pipeline.VP()};
     REQUIRE(changed.SetCameraLocation(ON_3dPoint{0.0, 0.0, 30.0}));
@@ -744,19 +771,19 @@ TEST_CASE("Failure after the depth buffer was cleared restores the complete prev
     replacement.SetLocation(ON_3dPoint{7.0, 11.0, 13.0});
     ON_SimpleArray<ON_Geometry*> lights;
     lights.Append(&replacement);
-    driver.fail_clear = true;
+    state.fail_clear = true;
     const auto flags = rasm_rhino_frame_push_flags_clears_depth | rasm_rhino_frame_push_flags_saves_back_buffer | rasm_rhino_frame_push_flags_disables_color_write;
     rasm_rhino_prior_frame* prior = nullptr;
     CHECK(rasm_rhino_display_frame_push(&pipeline, &changed, &lights, flags, &prior) == rasm_rhino_status_failed);
     CHECK(prior == nullptr);
-    REQUIRE(driver.camera_at_failure.has_value());
-    REQUIRE(driver.light_at_failure.has_value());
-    CHECK_THAT(xyz_of(*driver.camera_at_failure), RangeEquals(std::array{0.0, 0.0, 30.0}));
-    CHECK_THAT(xyz_of(*driver.light_at_failure), RangeEquals(std::array{7.0, 11.0, 13.0}));
+    REQUIRE(state.camera_at_failure.has_value());
+    REQUIRE(state.light_at_failure.has_value());
+    CHECK_THAT(xyz_of(*state.camera_at_failure), RangeEquals(std::array{0.0, 0.0, 30.0}));
+    CHECK_THAT(xyz_of(*state.light_at_failure), RangeEquals(std::array{7.0, 11.0, 13.0}));
     CHECK(driver.balanced());
-    CHECK(driver.depth == depth);
-    CHECK(driver.back == 73);
-    CHECK(driver.color);
+    CHECK(state.depth == depth);
+    CHECK(state.back == 73);
+    CHECK(state.color);
     CHECK(pipeline.VP().ViewProjectionContentHash() == projection);
     REQUIRE(driver.LightCount() == 1);
     REQUIRE(driver.GetLight(0) != nullptr);
@@ -775,7 +802,7 @@ TEST_CASE("Worker threads cannot acquire a session", "[abi][rhino]") {
 
 TEST_CASE("Gumball decoding refuses malformed appearance and span inputs before headless drag execution", "[abi][rhino][gumball][host]") {
     const auto [controls, cuts, extensions, object_count, direction_count, expected] =
-        GENERATE(table<rasm_rhino_gumball_control_flags, std::uint32_t, std::uint32_t, std::size_t, std::size_t, rasm_rhino_status>({
+        GENERATE(Catch::Generators::table<rasm_rhino_gumball_control_flags, std::uint32_t, std::uint32_t, std::size_t, std::size_t, rasm_rhino_status>({
             {rasm_rhino_gumball_control_flags_translate_x, 0U, 0U, 0U, 0U, rasm_rhino_status_unsupported},
             {static_cast<rasm_rhino_gumball_control_flags>(1U << 17U), 0U, 0U, 0U, 0U, rasm_rhino_status_invalid},
             {rasm_rhino_gumball_control_flags_translate_x, 8U, 0U, 0U, 0U, rasm_rhino_status_invalid},
@@ -792,7 +819,7 @@ TEST_CASE("Gumball decoding refuses malformed appearance and span inputs before 
     appearance.extend_axes = extensions;
     rasm_rhino_gumball_drag drag{};
     drag.frame.plane = xy_plane;
-    drag.frame.scale_grip_distance = {1.0, 2.0, 3.0};
+    drag.frame.scale_grip_distance = {.x = 1.0, .y = 2.0, .z = 3.0};
     drag.mode = 11;
     CHECK(rasm_rhino_gumball_drag_run(document.serial(), &appearance, nullptr, object_count, nullptr, direction_count, &drag) == expected);
     CHECK_THAT(drag.frame.scale_grip_distance.x, WithinAbs(0.0, 0.0));
@@ -803,10 +830,10 @@ TEST_CASE("Gumball frame reading accepts a stated plane without objects and refu
     ON::Begin();
     const Headless_document document;
     const rasm_rhino_plane plane{
-        .origin = {3.0, -2.0, 7.0},
-        .xaxis = {1.0, 0.0, 0.0},
-        .yaxis = {0.0, 1.0, 0.0},
-        .zaxis = {0.0, 0.0, 1.0},
+        .origin = {.x = 3.0, .y = -2.0, .z = 7.0},
+        .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
+        .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
+        .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
         .equation = {0.0, 0.0, 1.0, -7.0},
     };
     rasm_rhino_gumball_frame frame{};

@@ -7,7 +7,7 @@ use rasm_workbooks::{Uncached, open, recalculate};
 use rstest::rstest;
 use umya_spreadsheet::{reader, writer};
 
-use crate::Failure;
+use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ fn recalculate_patches_fresh_umya_styles_evaluates_formulas_and_caches_classic_e
     let mut bytes = Vec::new();
     writer::xlsx::write_writer(&book, &mut bytes)?;
     let mut reopened = open(bytes, None)?;
-    let name = reopened.sheet_names().first().cloned().ok_or(Failure::Missing("sheet"))?;
+    let name = reopened.sheet_names().first().cloned().ok_or(Failure::Missing(Missing::Sheet))?;
     let range = reopened.worksheet_range(&name)?;
 
     assert_eq!(range.get_value((2, 0)), Some(&Data::Float(35.5)), "SUM(A1:A2)");
@@ -77,7 +77,7 @@ fn recalculate_reports_exact_uncached_error_and_keeps_formula(#[case] formula: &
     }
     let mut book = reader::xlsx::read_reader(Cursor::new(source.save_to_buffer()?), true)?;
     assert_eq!(recalculate(&mut book, "en", "UTC")?, vec![Uncached { sheet: 0, cell: (1, 1), kind }]);
-    let cell = book.sheet(0)?.cell((1, 1)).ok_or(Failure::Missing("formula anchor"))?;
+    let cell = book.sheet(0)?.cell((1, 1)).ok_or(Failure::Missing(Missing::FormulaAnchor))?;
     assert_matches!(cell.cell_value().raw_value(), umya_spreadsheet::CellRawValue::Empty);
     assert!(cell.is_formula(), "uncached result must leave the formula available");
     Ok(())
@@ -95,7 +95,7 @@ fn recalculate_serializes_every_spill_cell_and_dependent_sum() -> Result<(), Fai
     let mut bytes = Vec::new();
     writer::xlsx::write_writer(&book, &mut bytes)?;
     let mut reopened = open(bytes, None)?;
-    let range = reopened.worksheet_range_at(0).ok_or(Failure::Missing("sheet"))??;
+    let range = reopened.worksheet_range_at(0).ok_or(Failure::Missing(Missing::Sheet))??;
     let grid: Vec<_> = (1..3).flat_map(|row| (2..5).map(move |column| (row, column))).map(|at| range.get_value(at).cloned()).collect();
     assert_eq!(grid, [10.0, 12.0, 14.0, 16.0, 18.0, 20.0].map(|number| Some(Data::Float(number))));
     assert_eq!(range.get_value((4, 2)), Some(&Data::Float(90.0)));

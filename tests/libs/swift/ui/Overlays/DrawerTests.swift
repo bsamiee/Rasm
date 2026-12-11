@@ -81,7 +81,8 @@ func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
         canDismiss: true,
         canResize: true,
     )
-    #expect(snap == .snap(detent: .points(150), velocity: 3))
+    let snappedToMinimum = snap == .snap(detent: .points(150), velocity: 3)
+    #expect(snappedToMinimum)
 
     let dismissByVelocity = stops.resolveDragEnd(
         outwardOffset: 140,
@@ -90,8 +91,10 @@ func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
         canResize: true,
     )
     if case .dismiss(let departure, let velocity) = dismissByVelocity {
-        #expect(departure == 184)
-        #expect(velocity == 500.0 / 184.0)
+        let matchesDeparture = departure == 184
+        let matchesVelocity = velocity == 500.0 / 184.0
+        #expect(matchesDeparture)
+        #expect(matchesVelocity)
     } else {
         Issue.record("Expected dismiss resolution under high outward velocity")
     }
@@ -103,8 +106,10 @@ func drawerDragResolutionSnapsOrDismissesByVelocityAndThreshold() {
         canResize: true,
     )
     if case .snap(let detent, let velocity) = refusedDismiss {
-        #expect(detent == .points(150))
-        #expect(velocity < 0)
+        let matchesMinimumDetent = detent == .points(150)
+        let movingBack = velocity < 0
+        #expect(matchesMinimumDetent)
+        #expect(movingBack)
     } else {
         Issue.record("Expected snap when dismissal is unavailable")
     }

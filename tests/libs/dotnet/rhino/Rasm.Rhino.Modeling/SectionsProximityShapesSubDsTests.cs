@@ -280,7 +280,7 @@ public sealed class SectionsProximityShapesSubDsTests {
         Point3d center = new(3, -7, 11);
         using NurbsSurface source = new Sphere(center, 6d).ToNurbsSurface();
         SurfaceShape.Analytic shape = Assert.IsType<SurfaceShape.Analytic>(Assert.Single((await RhinoHost.RunAsync(SurfaceShape.Recognize(ModelGrid.Model, source))).ToSeq()));
-        Sphere sphere = shape.Value.Switch<Sphere>(cone: static _ => throw new InvalidOperationException("Expected a sphere, found a cone."),
+        Sphere sphere = shape.Value.Switch(cone: static _ => throw new InvalidOperationException("Expected a sphere, found a cone."),
             cylinder: static _ => throw new InvalidOperationException("Expected a sphere, found a cylinder."),
             sphere: static value => value,
             torus: static _ => throw new InvalidOperationException("Expected a sphere, found a torus."));
@@ -334,7 +334,7 @@ public sealed class SectionsProximityShapesSubDsTests {
 
     private static void AssertPrimitive(Surface surface, Type kind, double first, double second) {
         AnalyticShape recognized = Assert.Single(AnalyticShape.Recognize(ModelGrid.Model, surface).ToSeq());
-        (Type actualKind, double actualFirst, double actualSecond) = recognized.Switch<(Type, double, double)>(
+        (Type actualKind, double actualFirst, double actualSecond) = recognized.Switch(
             cone: static cone => (typeof(Cone), cone.Radius, Math.Abs(cone.Height)),
             cylinder: static cylinder => (typeof(Cylinder), cylinder.Radius, cylinder.TotalHeight),
             sphere: static sphere => (typeof(Sphere), sphere.Radius, 0d),

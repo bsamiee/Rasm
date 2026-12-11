@@ -126,7 +126,7 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
                 .collect()
         });
         let points = clipped.into_iter().map(|point| picture(frame, point).ok_or(linesweeper::Error::Infinity)).collect::<Result<Vec<_>, _>>()?;
-        Ok(match points.as_slice() {
+        Ok(match &points {
             [first, rest @ ..] if rest.len() >= 2 => iter::once(PathEl::MoveTo(*first)).chain(rest.iter().copied().map(PathEl::LineTo)).chain(iter::once(PathEl::ClosePath)).collect(),
             _ => BezPath::new(),
         })

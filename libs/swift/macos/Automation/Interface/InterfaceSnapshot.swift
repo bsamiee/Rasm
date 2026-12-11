@@ -1,9 +1,10 @@
-import AppKit
-import CoreGraphics
-import Encoding
-import Foundation
-import OrderedCollections
-import WindowServer
+internal import AppKit
+internal import CoreGraphics
+internal import Encoding
+internal import Errors
+internal import Foundation
+internal import OrderedCollections
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -90,10 +91,10 @@ struct InterfaceSnapshot: Encodable, Sendable {
         after last: Self?,
         at: Date,
         locator: (Int) -> Locator,
-    ) throws(AutomationError) {
+    ) throws(DomainError<AutomationReason>) {
         let remembered: [Control] = container.controls.filter { control in control.kind != .row && control.kind != .label }
         let keyed: [String: Control] = try Dictionary(
-            remembered.map { control throws(AutomationError) -> (String, Control) in (try control.locator.text(), control) }
+            remembered.map { control throws(DomainError<AutomationReason>) -> (String, Control) in (try control.locator.text(), control) }
         ) { first, _ in first }
         self.build = build
         self.container = container.locator
@@ -121,7 +122,15 @@ struct InterfaceSnapshot: Encodable, Sendable {
             }
         conditions = chosen + [.documents(held: !held.isEmpty), .modal(at: open.values.last { shown in shown.modal && shown.prompting }?.locator)]
         controls = keyed.mapValues { control in ControlDescriptor(control, locator: locator) }
-        layout = (container.frame?.origin).map { origin in keyed.compactMapValues { control in control.frame?.offsetBy(dx: -origin.x, dy: -origin.y) } } ?? [:]
+        let origin: CGPoint? = container.frame?.origin
+        layout =
+            if let origin {
+                keyed.compactMapValues { control -> CGRect? in
+                    control.frame?.offsetBy(dx: -origin.x, dy: -origin.y)
+                }
+            } else {
+                [:]
+            }
         values = keyed.compactMapValues { control in control.kind.valued ? control.value?.scalar : nil }
     }
 }

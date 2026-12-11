@@ -18,13 +18,14 @@ use crossterm::event::{Event, KeyCode, KeyModifiers};
 #[cfg(unix)]
 use futures::stream;
 #[cfg(unix)]
-use rasm_bench::{Xxh3Default, must};
+use rasm_bench::must;
 #[cfg(unix)]
 use rasm_tui::{Action, Binding, Effects, Input, Program, ScreenError};
 #[cfg(unix)]
 use ratatui::{Frame, layout::Rect, widgets::Paragraph};
 #[cfg(unix)]
 use tokio::runtime::Builder;
+use xxhash_rust::xxh3::Xxh3Default;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

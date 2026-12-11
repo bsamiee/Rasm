@@ -1,3 +1,5 @@
+use core::iter;
+
 use approx::assert_abs_diff_eq;
 use kurbo::{BezPath, ParamCurve as _, PathEl, Point, Rect, Shape as _, Vec2};
 use manatee::{Anchor, NoopWorkControl};
@@ -6,7 +8,7 @@ use rasm_graph_layout::{CurveStyle, Interpolation, Shape, force};
 use rstest::rstest;
 use strict_num::NormalizedF64;
 
-use crate::{Failure, canvas_encloses, endpoints, extent, graph};
+use crate::{Failure, Missing, canvas_encloses, endpoints, extent, graph};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -90,14 +92,14 @@ fn parallel_and_reversed_edges_fan_symmetrically(#[case] count: usize, #[case] e
             match elements {
                 [PathEl::MoveTo(_), PathEl::LineTo(bend), PathEl::LineTo(_)] => Ok((*bend - midpoint).dot(normal)),
                 [PathEl::MoveTo(_), PathEl::LineTo(_)] => Ok(0.0),
-                _ => Err(Failure::Missing("segmented parallel edge")),
+                _ => Err(Failure::Missing(Missing::SegmentedParallelEdge)),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut offsets = offsets;
     offsets.sort_by(f64::total_cmp);
     assert_eq!(offsets.len(), expected.len(), "one fan offset per parallel edge");
-    for (&actual, &offset) in offsets.iter().zip(expected) {
+    for (&actual, &offset) in iter::zip(&offsets, expected) {
         assert_abs_diff_eq!(actual, offset, epsilon = 1.0e-6);
     }
     Ok(())
@@ -116,7 +118,7 @@ fn linear_points() -> Result<Vec<Point>, Failure> {
         .iter()
         .map(|element| match element {
             PathEl::MoveTo(point) | PathEl::LineTo(point) => Ok(*point),
-            _ => Err(Failure::Missing("linear route point")),
+            _ => Err(Failure::Missing(Missing::LinearRoutePoint)),
         })
         .collect()
 }
@@ -132,20 +134,20 @@ fn d3_basis_controls_match_uniform_cubic_bspline() -> Result<(), Failure> {
     let points = linear_points()?;
     let basis = looping(Interpolation::Basis)?;
     let segments = basis.segments().collect::<Vec<_>>();
-    let [first, second, ..] = points.as_slice() else {
-        return Err(Failure::Missing("loop points"));
+    let [first, second, ..] = &points else {
+        return Err(Failure::Missing(Missing::LoopPoints));
     };
     assert_eq!(segments.len(), points.len() + 1, "D3 basis adds initial and terminal line");
     near(segments[0].start(), *first);
     near(segments[0].end(), Point::ORIGIN + (first.to_vec2() * 5.0 + second.to_vec2()) / 6.0);
-    for (segment, [before, middle, after]) in segments[1..segments.len() - 1].iter().zip(points.iter().copied().chain(points.last().copied()).collect::<Vec<_>>().array_windows::<3>()) {
+    for (segment, [before, middle, after]) in iter::zip(&segments[1..segments.len() - 1], points.iter().copied().chain(points.last().copied()).collect::<Vec<_>>().array_windows::<3>()) {
         let cubic = segment.to_cubic();
         let (before, middle, after) = (before.to_vec2(), middle.to_vec2(), after.to_vec2());
         near(cubic.p1, Point::ORIGIN + (2.0 * before + middle) / 3.0);
         near(cubic.p2, Point::ORIGIN + (before + 2.0 * middle) / 3.0);
         near(cubic.p3, Point::ORIGIN + (before + 4.0 * middle + after) / 6.0);
     }
-    near(segments.last().ok_or(Failure::Missing("terminal line"))?.end(), *points.last().ok_or(Failure::Missing("last point"))?);
+    near(segments.last().ok_or(Failure::Missing(Missing::TerminalLine))?.end(), *points.last().ok_or(Failure::Missing(Missing::LastPoint))?);
     Ok(())
 }
 
@@ -155,7 +157,7 @@ fn d3_basis_controls_match_uniform_cubic_bspline() -> Result<(), Failure> {
 #[case::linear_limit(1.0)]
 fn cardinal_matches_catmull_rom_tangent_control_points(#[case] tension: f64) -> Result<(), Failure> {
     let points = linear_points()?;
-    let curve = looping(Interpolation::Cardinal(NormalizedF64::new(tension).ok_or(Failure::Missing("normalized tension"))?))?;
+    let curve = looping(Interpolation::Cardinal(NormalizedF64::new(tension).ok_or(Failure::Missing(Missing::NormalizedTension))?))?;
     let tangents = |index: usize| match index {
         0 => Vec2::ZERO,
         last if last == points.len() - 1 => Vec2::ZERO,

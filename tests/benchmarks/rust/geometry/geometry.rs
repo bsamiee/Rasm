@@ -8,10 +8,10 @@ use rasm_bench::must;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Timing(Criterion);
+struct Runner(Criterion);
 
-impl workloads::Runner for Timing {
-    fn case<P, W, V, T>(&mut self, name: String, _gate: workloads::AllocationGate, prepare: P)
+impl Runner {
+    fn case<P, W, V, T>(&mut self, name: &str, _gate: workloads::AllocationGate, prepare: P)
     where
         P: Fn() -> (W, V) + 'static,
         W: Fn() -> T + 'static,
@@ -19,7 +19,7 @@ impl workloads::Runner for Timing {
         T: 'static,
     {
         let prepared = OnceCell::new();
-        self.0.bench_function(&name, |bencher| {
+        self.0.bench_function(name, |bencher| {
             let (work, _, _) = prepared.get_or_init(|| {
                 let (work, verify) = prepare();
                 let expected = verify(&work());
@@ -40,7 +40,7 @@ mod workloads;
 fn main() {
     #[cfg(target_os = "macos")]
     must(rasm_bench::request_interactive_qos());
-    let mut runner = Timing(Criterion::default().configure_from_args());
+    let mut runner = Runner(Criterion::default().configure_from_args());
     workloads::register(&mut runner);
     runner.0.final_summary();
 }

@@ -32,7 +32,7 @@ struct JSONLogHandlerTests {
             unifiedLog: { _, _ in .init(isEnabled: { _ in false }, write: { _, _, _, _ in Issue.record("Filtered log was written") }) },
         )
         handler.log(event: .init(level: .error, message: "discarded", error: CancellationError(), metadata: nil, source: nil, file: #fileID, function: #function, line: #line))
-        #expect(metadataReads.withLock { $0 } == 0)
+        expectNoDifference(metadataReads.withLock { $0 }, 0)
         #expect(export.entries.isEmpty)
     }
 

@@ -1,5 +1,6 @@
 use core::f64::consts::PI;
 use core::hint::black_box;
+use core::iter;
 use core::num::NonZero;
 
 use nalgebra::{Point3, Vector3};
@@ -8,22 +9,19 @@ use rasm_form_finding::relaxation::{Member, Response, equilibrium};
 use rasm_form_finding::{Form, Network, Node};
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use super::{AllocationGate, Runner, close, describe_errors};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const STIFFNESS: f64 = 10.0;
-const REST: f64 = 0.75;
+use super::{AllocationGate, Errors, close};
+use crate::Runner;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn cable_force(from: Point3<f64>, to: Point3<f64>) -> Vector3<f64> {
-    let span = to - from;
-    STIFFNESS * (span.norm() - REST).max(0.0) * span.normalize()
-}
-
-fn relaxation_case(runner: &mut impl Runner, width: u32, height: u32) {
-    runner.case(format!("form-finding/relaxation/{}-nodes", width * height), AllocationGate::Balanced, move || {
+fn relaxation_case(runner: &mut Runner, width: u32, height: u32) {
+    const STIFFNESS: f64 = 10.0;
+    const REST: f64 = 0.75;
+    runner.case(&format!("form-finding/relaxation/{}-nodes", width * height), AllocationGate::Balanced, move || {
+        let cable_force = |from: Point3<f64>, to: Point3<f64>| {
+            let span = to - from;
+            STIFFNESS * (span.norm() - REST).max(0.0) * span.normalize()
+        };
         let points = (0..width * height)
             .map(|index| {
                 let (x, y) = (index % width, index / width);
@@ -48,23 +46,19 @@ fn relaxation_case(runner: &mut impl Runner, width: u32, height: u32) {
                     .sum::<Vector3<f64>>()
             })
             .collect::<Vec<_>>();
-        let nodes = points
-            .iter()
-            .zip(&loads)
+        let nodes = iter::zip(&points, &loads)
             .map(|(&(position, anchored), &load)| if anchored { Node::Support(position) } else { Node::Free { position: Point3::new(position.x, position.y, 0.0), load } })
             .collect::<Vec<_>>();
-        let resultant = points.iter().zip(&loads).filter(|((_, anchored), _)| !anchored).map(|(_, load)| load).sum::<Vector3<f64>>();
-        let network = must(Network::new(nodes, edges.clone()).map_err(describe_errors));
+        let resultant = iter::zip(&points, &loads).filter(|((_, anchored), _)| !anchored).map(|(_, load)| load).sum::<Vector3<f64>>();
+        let network = must(Network::new(nodes, edges.clone()).map_err(Errors));
         let members = vec![Member { stiffness: STIFFNESS, rest: REST, response: Response::Cable }; edges.len()];
         let tolerance = must(StrictlyPositiveFinite::new(1.0e-6));
         let steps = must(NonZero::new(2_000).ok_or("zero relaxation steps"));
-        let node_checks = points
-            .iter()
-            .zip(&loads)
+        let node_checks = iter::zip(&points, &loads)
             .map(|(&(position, anchored), &load)| if anchored { (position, 0.0, load, 1.0e-4) } else { (position, 2.0e-5, Vector3::zeros(), tolerance.get()) })
             .collect::<Vec<_>>();
         (
-            move || must(equilibrium(black_box(&network), black_box(&members), tolerance, steps).map_err(describe_errors)),
+            move || must(equilibrium(black_box(&network), black_box(&members), tolerance, steps).map_err(Errors)),
             move |result: &Form| {
                 assert_eq!(result.positions.len(), points.len(), "all cable net nodes returned");
                 assert_eq!(result.reactions.len(), points.len(), "all cable net node reactions returned");
@@ -88,7 +82,7 @@ fn relaxation_case(runner: &mut impl Runner, width: u32, height: u32) {
     });
 }
 
-pub(super) fn register(runner: &mut impl Runner) {
+pub(super) fn register(runner: &mut Runner) {
     for (width, height) in [(20_u32, 25_u32), (100, 100)] {
         relaxation_case(runner, width, height);
     }

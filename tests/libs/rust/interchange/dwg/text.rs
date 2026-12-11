@@ -1,5 +1,6 @@
-use std::assert_matches;
 use core::f64::consts::FRAC_PI_4;
+use core::iter;
+use std::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -14,13 +15,13 @@ use rasm_dwg::{CadError, Format, Reading, Refusal, Unit, read, write};
 use rstest::rstest;
 use strict_num::NormalizedF64;
 
-use crate::{Failure, authoring, mm_doc, mm_unit, placement, projection, tol, visible_layer};
+use crate::{Failure, Missing, authoring, mm_doc, mm_unit, placement, projection, tol, visible_layer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[track_caller]
 fn assert_affine_close(got: Affine, want: Affine, eps: f64) {
-    for (g, w) in got.as_coeffs().into_iter().zip(want.as_coeffs()) {
+    for (g, w) in iter::zip(got.as_coeffs(), want.as_coeffs()) {
         assert_abs_diff_eq!(g, w, epsilon = eps);
     }
 }
@@ -38,9 +39,9 @@ fn single_line_text_decodes_autocad_control_escapes(#[case] raw: &str, #[case] w
         .flat_map(|layer| layer.elements)
         .find_map(|el| match el {
             Element::Text { text, .. } => Some(text.content),
-            _ => None,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
-        .ok_or(Failure::Missing("text element"))?;
+        .ok_or(Failure::Missing(Missing::TextElement))?;
     assert_eq!(&*content, want, "`{raw}`");
     Ok(())
 }
@@ -57,18 +58,16 @@ fn single_line_text_decodes_autocad_control_escapes(#[case] raw: &str, #[case] w
 #[case::bottom_right(AttachmentPoint::BottomRight, Anchor::End, Baseline::Bottom, 7.0)]
 fn mtext_attachments_and_control_escapes(#[case] attachment_point: AttachmentPoint, #[case] anchor: Anchor, #[case] baseline: Baseline, #[case] y: f64) -> Result<(), Failure> {
     let mut doc = mm_doc();
-    doc.add_entity(EntityType::MText(Box::new(MText {
-        value: "%%c20 %%p1 %%d".to_owned(),
-        height: 2.0,
-        insertion_point: Vector3::new(3.0, 7.0, 0.0),
-        attachment_point,
-        ..MText::new()
-    })))?;
+    doc.add_entity(EntityType::MText(Box::new(MText { value: "%%c20 %%p1 %%d".to_owned(), height: 2.0, insertion_point: Vector3::new(3.0, 7.0, 0.0), attachment_point, ..MText::new() })))?;
     let (_, out) = layers(&mut doc, &projection()?)?;
-    let text = out.into_iter().flat_map(|layer| layer.elements).find_map(|element| match element {
-        Element::Text { text, .. } => Some(text),
-        _ => None,
-    }).ok_or(Failure::Missing("attached mtext"))?;
+    let text = out
+        .into_iter()
+        .flat_map(|layer| layer.elements)
+        .find_map(|element| match element {
+            Element::Text { text, .. } => Some(text),
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+        })
+        .ok_or(Failure::Missing(Missing::AttachedMtext))?;
     assert_eq!((text.anchor, text.baseline), (anchor, baseline));
     assert_eq!(*text.placement * Point::ORIGIN, Point::new(3.0, y));
     assert_eq!(text.content.as_ref(), "Ø20 ±1 °");
@@ -105,19 +104,19 @@ fn mtext_extracts_paragraphs_spans_and_background_mask() -> Result<(), Failure> 
     let (_, out) = layers(&mut doc, &projection()?)?;
     let elements: Vec<_> = out.into_iter().flat_map(|layer| layer.elements).collect();
     assert_eq!(elements.len(), 2, "background mask fill + text");
-    let Element::Fill { region, color, opacity } = &elements[0] else { return Err(Failure::Missing("background mask")) };
+    let Element::Fill { region, color, opacity } = &elements[0] else { return Err(Failure::Missing(Missing::BackgroundMask)) };
     assert_eq!(*color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(255, 255, 0)));
     assert_eq!(*opacity, NormalizedF64::ONE);
     let bounds = region.bounding_box();
     assert_eq!(bounds, Rect::new(-21.5, -6.5, 21.5, 6.5));
-    assert_abs_diff_eq!(region.area(), 43.0 * 13.0, epsilon = 1e-7);
-    let Element::Text { text, .. } = &elements[1] else { return Err(Failure::Missing("mtext")) };
+    assert_abs_diff_eq!(region.area(), 43.0 * 13.0, epsilon = 1.0e-7);
+    let Element::Text { text, .. } = &elements[1] else { return Err(Failure::Missing(Missing::Mtext)) };
     assert_eq!(&*text.content, "Normal \nBoldItalic");
     assert_eq!(text.anchor, Anchor::Middle);
     assert_eq!(text.baseline, Baseline::Middle);
     assert_eq!(text.spans.len(), 1);
     assert_eq!(text.spans[0].style, Some(FontStyle::Italic));
-    assert_eq!(text.spans[0].weight, Some(FontWeight::try_new(700.0).map_err(|_| Failure::Missing("bold weight"))?));
+    assert_eq!(text.spans[0].weight, Some(FontWeight::try_new(700.0)?));
     assert_eq!((text.spans[0].range.start, text.spans[0].range.end), (8, 18));
     Ok(())
 }
@@ -129,20 +128,17 @@ fn mtext_extracts_paragraphs_spans_and_background_mask() -> Result<(), Failure> 
 #[case::both(6, Affine::new([-1.0, 0.0, 1.0, 1.0, 3.0, 7.0]))]
 fn text_generation_flags_reflect_the_slanted_glyph_plane(#[case] flags: i16, #[case] expected: Affine) -> Result<(), Failure> {
     let mut doc = mm_doc();
-    doc.add_entity(EntityType::Text(Text {
-        value: "Slant".to_owned(),
-        insertion_point: Vector3::new(3.0, 7.0, 0.0),
-        height: 3.0,
-        oblique_angle: FRAC_PI_4,
-        generation_flags: flags,
-        ..Text::new()
-    }))?;
+    doc.add_entity(EntityType::Text(Text { value: "Slant".to_owned(), insertion_point: Vector3::new(3.0, 7.0, 0.0), height: 3.0, oblique_angle: FRAC_PI_4, generation_flags: flags, ..Text::new() }))?;
     let (_, out) = layers(&mut doc, &projection()?)?;
-    let text = out.into_iter().flat_map(|layer| layer.elements).find_map(|el| match el {
-        Element::Text { text, .. } => Some(text),
-        _ => None,
-    }).ok_or(Failure::Missing("reflected text"))?;
-    assert_affine_close(*text.placement, expected, 1e-12);
+    let text = out
+        .into_iter()
+        .flat_map(|layer| layer.elements)
+        .find_map(|el| match el {
+            Element::Text { text, .. } => Some(text),
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+        })
+        .ok_or(Failure::Missing(Missing::ReflectedText))?;
+    assert_affine_close(*text.placement, expected, 1.0e-12);
     Ok(())
 }
 
@@ -173,10 +169,10 @@ fn mirrored_single_line_text_roundtrips_placement_and_slant(#[case] target_affin
         .flat_map(|layer| layer.elements)
         .find_map(|el| match el {
             Element::Text { text, .. } => Some(text),
-            _ => None,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
-        .ok_or(Failure::Missing("reloaded text"))?;
-    assert_affine_close(*got_text.placement, target_affine, 1e-6);
+        .ok_or(Failure::Missing(Missing::ReloadedText))?;
+    assert_affine_close(*got_text.placement, target_affine, 1.0e-6);
     Ok(())
 }
 
@@ -194,7 +190,7 @@ fn mirrored_mtext_preserves_orientation_across_dxf_roundtrip(#[case] angle: f64)
             placement: placement(target_affine)?,
             anchor: Anchor::Start,
             baseline: Baseline::Top,
-            spans: vec![Span { range: (0..6).into(), weight: Some(FontWeight::try_new(700.0).map_err(|_| Failure::Missing("weight"))?), style: None, .. }],
+            spans: vec![Span { range: (0..6).into(), weight: Some(FontWeight::try_new(700.0)?), style: None, .. }],
             ..
         },
         color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK),
@@ -210,11 +206,11 @@ fn mirrored_mtext_preserves_orientation_across_dxf_roundtrip(#[case] angle: f64)
         .flat_map(|layer| layer.elements)
         .find_map(|el| match el {
             Element::Text { text, .. } => Some(text),
-            _ => None,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
-        .ok_or(Failure::Missing("reloaded mtext"))?;
+        .ok_or(Failure::Missing(Missing::ReloadedMtext))?;
     let expected = target_affine * Affine::translate((0.0, 5.0));
-    assert_affine_close(*got_text.placement, expected, 1e-6);
+    assert_affine_close(*got_text.placement, expected, 1.0e-6);
     for entity in reloaded.entities_mut() {
         if let EntityType::MText(mtext) = entity {
             mtext.dwg_x_direction = None;
@@ -226,10 +222,10 @@ fn mirrored_mtext_preserves_orientation_across_dxf_roundtrip(#[case] angle: f64)
         .flat_map(|layer| layer.elements)
         .find_map(|el| match el {
             Element::Text { text, .. } => Some(text),
-            _ => None,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
-        .ok_or(Failure::Missing("rotation-only mtext"))?;
-    assert_affine_close(*got_rot_only.placement, expected, 1e-6);
+        .ok_or(Failure::Missing(Missing::RotationOnlyMtext))?;
+    assert_affine_close(*got_rot_only.placement, expected, 1.0e-6);
     Ok(())
 }
 
@@ -241,7 +237,13 @@ fn mirrored_mtext_preserves_orientation_across_dxf_roundtrip(#[case] angle: f64)
 #[case::right_middle(TextHorizontalAlignment::Right, TextVerticalAlignment::Middle, Anchor::End, Baseline::Middle, Point::new(10.0, 0.0))]
 #[case::right_top(TextHorizontalAlignment::Right, TextVerticalAlignment::Top, Anchor::End, Baseline::Alphabetic, Point::new(10.0, -2.0))]
 #[case::middle(TextHorizontalAlignment::Middle, TextVerticalAlignment::Baseline, Anchor::Middle, Baseline::Middle, Point::new(10.0, 0.0))]
-fn text_alignment_modes_map_to_expected_anchor(#[case] horizontal: TextHorizontalAlignment, #[case] vertical: TextVerticalAlignment, #[case] want_anchor: Anchor, #[case] want_baseline: Baseline, #[case] origin: Point) -> Result<(), Failure> {
+fn text_alignment_modes_map_to_expected_anchor(
+    #[case] horizontal: TextHorizontalAlignment,
+    #[case] vertical: TextVerticalAlignment,
+    #[case] want_anchor: Anchor,
+    #[case] want_baseline: Baseline,
+    #[case] origin: Point,
+) -> Result<(), Failure> {
     let mut doc = mm_doc();
     doc.add_entity(EntityType::Text(Text {
         value: "Aligned".to_owned(),
@@ -258,9 +260,9 @@ fn text_alignment_modes_map_to_expected_anchor(#[case] horizontal: TextHorizonta
         .flat_map(|layer| layer.elements)
         .find_map(|el| match el {
             Element::Text { text, .. } => Some(text),
-            _ => None,
+            Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
         })
-        .ok_or(Failure::Missing("aligned text"))?;
+        .ok_or(Failure::Missing(Missing::AlignedText))?;
     assert_eq!(got.anchor, want_anchor);
     assert_eq!(got.baseline, want_baseline);
     assert_eq!(*got.placement * Point::ORIGIN, origin);

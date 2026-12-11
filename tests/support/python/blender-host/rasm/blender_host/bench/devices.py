@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Sequence
 from enum import StrEnum
-from typing import get_protocol_members, Literal, Protocol, TypeIs
+from typing import Literal, Protocol, runtime_checkable
 
 import bpy
 
@@ -49,6 +49,7 @@ class _DeviceSetting(Protocol):
     use: bool
 
 
+@runtime_checkable
 class _CyclesPreferences(Protocol):
     """Members of the runtime-registered Cycles preferences not declared by the static bpy stubs."""
 
@@ -62,6 +63,7 @@ class _CyclesPreferences(Protocol):
     def get_devices_for_type(self, compute_device_type: str, device_list: Sequence[_DeviceInfo], /) -> Iterable[_DeviceSetting]: ...
 
 
+@runtime_checkable
 class _CyclesScene(Protocol):
     device: Literal["CPU", "GPU"]
 
@@ -69,15 +71,11 @@ class _CyclesScene(Protocol):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _has_protocol[P](value: object, shape: type[P], /) -> TypeIs[P]:
-    return all(hasattr(value, member) for member in get_protocol_members(shape))
-
-
 def _cycles_preferences() -> _CyclesPreferences | None:
     preferences = bpy.context.preferences
     addon = None if preferences is None else preferences.addons.get("cycles")
     cprefs = None if addon is None else addon.preferences
-    return cprefs if _has_protocol(cprefs, _CyclesPreferences) else None
+    return cprefs if isinstance(cprefs, _CyclesPreferences) else None
 
 
 def _hardware_support(devices: Iterable[_DeviceInfo], device_type: str, /) -> tuple[bool, ...]:
@@ -130,8 +128,8 @@ def configure_cycles_device(scene: bpy.types.Scene, backend: ComputeBackend, /, 
     scene.render.threads_mode = "FIXED"
     scene.render.threads = threads
     cycles = getattr(scene, "cycles", None)
-    if not _has_protocol(cycles, _CyclesScene):
-        raise RuntimeError("Cycles has not registered its scene settings")
+    if not isinstance(cycles, _CyclesScene):
+        raise TypeError("Cycles has not registered its scene settings")
     match backend:
         case ComputeBackend.CPU:
             cycles.device = "CPU"

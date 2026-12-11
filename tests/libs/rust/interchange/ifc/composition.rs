@@ -7,7 +7,7 @@ use rasm_ifc::composition::{Subject, compose, compose_partial, conflicts, federa
 use rasm_ifc::{DataType, IfcError, Node, Value};
 use serde_json::json;
 
-use crate::{Failure, composed, layer, name, path, schema};
+use crate::{Failure, Missing, composed, layer, name, path, schema};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,12 +23,20 @@ fn federate_opinions_conflicts_and_tombstones_follow_layer_strength() -> Result<
     let layers = nev![layer("strong", schemas.clone(), vec![strong_node]), layer("weak", schemas, vec![weak_node])];
     let op = opinions(&layers);
     let root_path = path("root")?;
-    let opinions = op.get(&(&root_path, Subject::Attribute("k"))).ok_or(Failure::Missing("attribute opinions"))?;
+    let opinions = op.get(&(&root_path, Subject::Attribute("k"))).ok_or(Failure::Missing(Missing::AttributeOpinions))?;
     let actual = opinions.iter().map(|(header, value)| (&*header.id, value.and_then(itertools::Either::right))).collect::<Vec<_>>();
     let strong = json!("strong");
     let weak = json!("weak");
     assert_eq!(actual, vec![("strong", Some(&strong)), ("weak", Some(&weak))]);
-    assert_eq!(conflicts(&layers).map(|((_, subject), _)| match subject { Subject::Attribute(id) => id, _ => "unexpected relation" }).collect::<BTreeSet<_>>(), BTreeSet::from(["drop", "k"]));
+    assert_eq!(
+        conflicts(&layers)
+            .map(|((_, subject), _)| match subject {
+                Subject::Attribute(id) => id,
+                Subject::Child(_) | Subject::Inherit(_) => "unexpected relation",
+            })
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["drop", "k"]),
+    );
     let fed = federate(layers);
     let model = composed(fed)?;
     let root = model.get(&path("root")?)?;
@@ -44,8 +52,30 @@ fn genuine_cross_head_and_self_cycles_return_cycle_error() -> Result<(), Failure
     let mut right = Node::new(path("B")?);
     right.inherits.insert(name("a")?, Some(path("A")?));
     let got = compose(nev![layer("cyc", IndexMap::new(), vec![left, right])]);
-    let Err(cross_errors) = got else { return Err(Failure::Missing("cross-head cycle refusal")) };
-    assert_eq!(cross_errors.iter().filter_map(|error| match error { IfcError::Cycle { head } => Some(&***head), _ => None }).collect::<BTreeSet<_>>(), BTreeSet::from(["A", "B"]));
+    let Err(cross_errors) = got else { return Err(Failure::Missing(Missing::CrossHeadCycleRefusal)) };
+    assert_eq!(
+        cross_errors
+            .iter()
+            .filter_map(|error| match error {
+                IfcError::Cycle { head } => Some(&***head),
+                IfcError::Decode { .. }
+                | IfcError::Request { .. }
+                | IfcError::Read { .. }
+                | IfcError::Url { .. }
+                | IfcError::Refused { .. }
+                | IfcError::Missing { .. }
+                | IfcError::Attribute { .. }
+                | IfcError::Invalid { .. }
+                | IfcError::Name { .. }
+                | IfcError::Epsg { .. }
+                | IfcError::Vertices { .. }
+                | IfcError::Conflict { .. }
+                | IfcError::Mesh { .. }
+                | IfcError::Cloud { .. } => None,
+            })
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["A", "B"]),
+    );
 
     let mut self_loop = Node::new(path("S")?);
     self_loop.children.insert(name("self")?, Some(path("S")?));
@@ -115,8 +145,8 @@ fn compose_partial_collects_missing_targets_and_deep_chain_eq_and_drop_are_itera
         .collect::<Result<Vec<_>, Failure>>()?;
     let m1 = composed(layer("deep1", IndexMap::new(), nodes.clone()))?;
     let m2 = composed(layer("deep2", IndexMap::new(), nodes))?;
-    let root = m1.head("N0").ok_or(Failure::Missing("chain root"))?;
-    let other = m2.head("N0").ok_or(Failure::Missing("independently composed chain root"))?;
+    let root = m1.head("N0").ok_or(Failure::Missing(Missing::ChainRoot))?;
+    let other = m2.head("N0").ok_or(Failure::Missing(Missing::IndependentlyComposedChainRoot))?;
     // Avoid recursive Debug formatting on a failed assertion of a deep graph.
     assert!(root == other, "independent composed chains differ");
     let tail = path(&format!("N{}", depth - 1))?;

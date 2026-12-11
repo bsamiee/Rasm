@@ -7,7 +7,7 @@ use rasm_drawing::{Color, Element};
 use rasm_pdf::{Document, PdfError, Subject, extract, paths};
 use rstest::rstest;
 
-use crate::{Failure, tolerance};
+use crate::{Failure, Missing, tolerance};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ fn extract_accumulates_page_refusals_without_calling_reader_on_invalid_indices()
     assert_matches!(
         refused,
         Err(PdfError::Refused(errors)) if matches!(
-            errors.as_ref().as_slice(),
+            errors.as_ref(),
             [(Subject::Page(5), PdfError::Page { index: 5, count: 2 }), (Subject::Page(9), PdfError::Page { index: 9, count: 2 })]
         )
     );
@@ -68,13 +68,13 @@ fn extract_accumulates_page_refusals_without_calling_reader_on_invalid_indices()
 fn paths_decodes_geometry_color_width_cap_and_join_from_pdf_operators() -> Result<(), Failure> {
     let doc = raw_pdf(&[b"1 0 0 rg 10 60 30 30 re f 0 0 1 RG 3 w 1 J 2 j 120 80 m 180 20 l S"])?;
     let extracted = paths(&doc, [0], None, tolerance()?)?;
-    let [page] = extracted.as_slice() else {
-        return Err(Failure::Missing("one extracted page"));
+    let [page] = &extracted else {
+        return Err(Failure::Missing(Missing::OneExtractedPage));
     };
     assert_eq!(page.size, Size::new(200.0, 100.0));
     assert_eq!(page.layers, Vec::new());
-    let [Element::Fill { region, color: Color::Srgb(fill), .. }, Element::Stroke { path, pen, .. }] = page.elements.as_slice() else {
-        return Err(Failure::Missing("red rectangle followed by blue stroke"));
+    let [Element::Fill { region, color: Color::Srgb(fill), .. }, Element::Stroke { path, pen, .. }] = &page.elements else {
+        return Err(Failure::Missing(Missing::RedRectangleFollowedByBlueStroke));
     };
     assert_eq!(region.bounding_box(), Rect::new(10.0, 10.0, 40.0, 40.0));
     assert_abs_diff_eq!(region.area().abs(), 900.0, epsilon = 1.0e-6);
@@ -82,7 +82,7 @@ fn paths_decodes_geometry_color_width_cap_and_join_from_pdf_operators() -> Resul
     assert_eq!(path.elements(), [kurbo::PathEl::MoveTo(Point::new(120.0, 20.0)), kurbo::PathEl::LineTo(Point::new(180.0, 80.0))]);
     assert_eq!((pen.width.into_inner(), pen.cap, pen.join), (3.0, Cap::Round, Join::Bevel));
     let Color::Srgb(stroke) = &pen.color else {
-        return Err(Failure::Missing("sRGB stroke"));
+        return Err(Failure::Missing(Missing::SrgbStroke));
     };
     assert_eq!(stroke.components, [0.0, 0.0, 1.0]);
     Ok(())
@@ -95,8 +95,8 @@ fn paths_decodes_geometry_color_width_cap_and_join_from_pdf_operators() -> Resul
 fn paths_filters_by_area_in_display_coordinates(#[case] area: Rect, #[case] expected: &[Rect]) -> Result<(), Failure> {
     let doc = raw_pdf(&[b"1 0 0 rg 10 60 30 30 re f 0 0 1 RG 120 80 m 180 20 l S"])?;
     let extracted = paths(&doc, [0], Some(area), tolerance()?)?;
-    let [page] = extracted.as_slice() else {
-        return Err(Failure::Missing("one extracted page"));
+    let [page] = &extracted else {
+        return Err(Failure::Missing(Missing::OneExtractedPage));
     };
     let bounds = page
         .elements
@@ -104,7 +104,7 @@ fn paths_filters_by_area_in_display_coordinates(#[case] area: Rect, #[case] expe
         .map(|element| match element {
             Element::Fill { region, .. } => Ok(region.bounding_box()),
             Element::Stroke { path, .. } => Ok(path.bounding_box()),
-            _ => Err(Failure::Missing("path element")),
+            Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PathElement)),
         })
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(bounds, expected);
@@ -119,7 +119,7 @@ fn paths_resolves_layer_names_and_visibility_from_pdf_optional_content() -> Resu
     let mut structure = lopdf::Document::load_mem(source.data().as_ref())?;
     let red = structure.try_add_object(dictionary! { "Type" => "OCG", "Name" => lopdf::text_string("Red Geometry") })?;
     let blue = structure.try_add_object(dictionary! { "Type" => "OCG", "Name" => lopdf::text_string("Blue Geometry") })?;
-    let page_id = structure.page_iter().next().ok_or(Failure::Missing("page"))?;
+    let page_id = structure.page_iter().next().ok_or(Failure::Missing(Missing::Page))?;
     structure.get_dictionary_mut(page_id)?.get_mut(b"Resources")?.as_dict_mut()?.set("Properties", dictionary! { "A" => red, "B" => blue });
     structure.catalog_mut()?.set(
         "OCProperties",
@@ -132,16 +132,16 @@ fn paths_resolves_layer_names_and_visibility_from_pdf_optional_content() -> Resu
     structure.save_to(&mut bytes)?;
     let document = Document::new(bytes, None)?;
     let extracted = paths(&document, [0], None, tolerance()?)?;
-    let [page] = extracted.as_slice() else {
-        return Err(Failure::Missing("one extracted page"));
+    let [page] = &extracted else {
+        return Err(Failure::Missing(Missing::OneExtractedPage));
     };
     assert_eq!(page.elements, []);
     let layers = page
         .layers
         .iter()
         .map(|layer| {
-            let [Element::Fill { region, color: Color::Srgb(color), .. }] = layer.elements.as_slice() else {
-                return Err(Failure::Missing("one filled path per layer"));
+            let [Element::Fill { region, color: Color::Srgb(color), .. }] = &layer.elements else {
+                return Err(Failure::Missing(Missing::OneFilledPathPerLayer));
             };
             Ok((layer.name.as_ref(), layer.view, layer.print, region.bounding_box(), color.components))
         })
@@ -162,7 +162,7 @@ fn extract_attributes_reader_errors_to_original_page_indices() -> Result<(), Fai
     let refused = extract(&doc, [1, 0, 1], |_, index| Err::<(), _>(PdfError::Numbering(index)));
     assert_matches!(
         refused,
-        Err(PdfError::Refused(errors)) if matches!(errors.as_ref().as_slice(), [
+        Err(PdfError::Refused(errors)) if matches!(errors.as_ref(), [
             (Subject::Page(1), PdfError::Numbering(1)),
             (Subject::Page(0), PdfError::Numbering(0)),
             (Subject::Page(1), PdfError::Numbering(1))

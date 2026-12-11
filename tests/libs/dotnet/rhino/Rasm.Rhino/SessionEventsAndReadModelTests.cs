@@ -17,7 +17,7 @@ public sealed class SessionEventsAndReadModelTests {
     public async Task SecondBindingIsRefusedWithoutReplacingTheExistingSession() {
         (Fin<Unit> refused, ActivitySource before, ActivitySource after) = await RhinoHost.RunAsync(RhinoHost.Bound(
             from held in IO.lift(static () => Session.Activities)
-            from second in IO.liftVAsync<Fin<Unit>>(static environment => Session.Bind(new ProbeSkin(), typeof(SessionEventsAndReadModelTests)).RunSafeAsync(environment))
+            from second in IO.liftVAsync(static environment => Session.Bind(new ProbeSkin(), typeof(SessionEventsAndReadModelTests)).RunSafeAsync(environment))
             select (second, held, Session.Activities)));
 
         Expect.FailedReason(refused, RhinoReason.Taken);
@@ -78,7 +78,7 @@ public sealed class SessionEventsAndReadModelTests {
             from attached in source.Attach(row => atomicIO(() => delivered.Swap(held => held.Add(row.Value))).Map(unit))
             from sent in events.TraverseM(input.Emit).As()
             select sent).Bracket()));
-        Assert.Equal<Seq<(string Key, int Mark)>>([("a", 1), ("b", 1), ("a", 2), ("a", 1), ("b", 2)], delivered.Value);
+        Assert.Equal([("a", 1), ("b", 1), ("a", 2), ("a", 1), ("b", 2)], delivered.Value);
         await RhinoHost.RunAsync(input.Emit(("a", 77)));
         Assert.Equal(5, delivered.Value.Count);
     }

@@ -60,16 +60,16 @@ def test_descriptor_leading_order_gated_governors_and_no_ghost_idprops(registere
     active = registered((attachment,))
     prop_name = active.identifier(attachment.key)
     assert not any(desc.prop.identifier == prop_name for desc in Descriptor.saved(scene, owned=active.owns))
-    assert stored(scene, prop_name) is False
-    assert scene.is_property_set(prop_name, ghost=False) is False
+    assert not stored(scene, prop_name)
+    assert not scene.is_property_set(prop_name, ghost=False)
 
 
 def test_descriptor_float32_equality_and_string_nul_and_utf8_byte_bounds(scene: bpy.types.Scene) -> None:
     """Float comparison uses float32 bit patterns, out-of-range floats refuse `OUTSIDE`, and strings reject NUL and UTF-8 overflow."""
     gamma = Descriptor.of(bpy.types.ColorManagedViewSettings, ("gamma",), bpy.types.FloatProperty)
     val = float(np.float32(1.2345679))
-    assert gamma.equal(val, 1.2345679012345678) is True
-    assert gamma.equal(val, 1.2345) is False
+    assert gamma.equal(val, 1.2345679012345678)
+    assert not gamma.equal(val, 1.2345)
     refused(Descriptor.quantized(gamma.prop, -10.0), Reason.OUTSIDE)
 
     name_prop = Descriptor.of(bpy.types.ID, ("name",), bpy.types.StringProperty).prop
@@ -173,7 +173,7 @@ def test_recovery_three_way_revert_preserves_user_edits_and_recovers_crash(ident
     settled(recovery.recorded(scene, ((scene, target),), lambda ends: ends))
     stored_pair = settled(recovery.stored.read(scene))
     assert stored_pair.is_some()
-    crash_only = BeforeAfter(before=stored_pair.value.before, after=None)
+    crash_only = BeforeAfter(before=stored_pair.value.before)
     settled(recovery.stored.write(scene, crash_only))
     scene.frame_start, scene.frame_end = 44, 444
     assert settled(recovery.reverted(scene)) is True

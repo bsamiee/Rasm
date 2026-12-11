@@ -1,7 +1,8 @@
-use core::fmt::Display;
+use core::fmt::{self, Display};
 use core::hint::black_box;
 
-use kurbo::{Point, Rect};
+use itertools::Itertools as _;
+use kurbo::Point;
 use nonempty_collections::NEVec;
 use rasm_bench::{assert_digest, digest_chunks, must};
 use typed_floats::tf64::StrictlyPositiveFinite;
@@ -39,6 +40,14 @@ impl Prepared {
     }
 }
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+struct Failure<E>(NEVec<E>);
+
+impl<E: Display> Display for Failure<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}", self.0.iter().format("\n")) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn cases(measurement: Measurement) -> impl Iterator<Item = Case> {
@@ -47,7 +56,7 @@ pub(crate) fn cases(measurement: Measurement) -> impl Iterator<Item = Case> {
 
 fn value<T, E>(result: Result<T, NEVec<E>>) -> T
 where E: Display {
-    must(result.map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")))
+    must(result.map_err(Failure))
 }
 
 fn tolerance() -> StrictlyPositiveFinite { must(StrictlyPositiveFinite::new(0.001)) }
@@ -64,8 +73,6 @@ fn segment_key([start, end]: [Point; 2]) -> [u64; 4] {
     let [[x0, y0], [x1, y1]] = ends;
     [x0, y0, x1, y1]
 }
-
-fn rectangle_key(rect: Rect) -> [u64; 4] { segment_key([rect.origin(), Point::new(rect.x1, rect.y1)]) }
 
 fn checked_keys<const WIDTH: usize>(expected: impl IntoIterator<Item = [u64; WIDTH]>, actual: impl IntoIterator<Item = [u64; WIDTH]>) -> u64 {
     let digest = |keys: Vec<[u64; WIDTH]>| {

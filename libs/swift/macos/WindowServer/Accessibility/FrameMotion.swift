@@ -1,4 +1,4 @@
-public import AppKit
+internal import AppKit
 public import CoreGraphics
 internal import Synchronization
 public import WindowLayout
@@ -67,17 +67,14 @@ public struct FrameTiming: Equatable, Sendable {
         guard !policy.reducedMotion, policy.duration > .zero, policy.stepInterval > .zero else {
             return [(.zero, Self(progress: 1, curve: policy.curve))]
         }
-        let totalNanos = policy.duration.nanosecondsTotal
-        let stepNanos = max(1, policy.stepInterval.nanosecondsTotal)
-        let stepCount = max(1, Int((totalNanos + stepNanos - 1) / stepNanos))
-        return (1...stepCount).map { index in
-            let progress = Double(index) / Double(stepCount)
-            let delay =
-                index == stepCount
-                ? Duration.nanoseconds(max(0, totalNanos - stepNanos * Int64(stepCount - 1)))
-                : policy.stepInterval
-            return (delay, Self(progress: progress, curve: policy.curve))
-        }
+        return Array(
+            sequence(state: Duration.zero) { elapsed -> (stepDelay: Duration, timing: Self)? in
+                guard elapsed < policy.duration else { return nil }
+                let delay = min(policy.stepInterval, policy.duration - elapsed)
+                elapsed += delay
+                return (delay, Self(progress: elapsed / policy.duration, curve: policy.curve))
+            }
+        )
     }
 }
 
@@ -99,26 +96,34 @@ public struct FrameMotion: Equatable, Sendable {
     // --- [INTERPOLATION]
 
     public func frame(atProgress progress: Double) -> CGRect {
-        guard !policy.reducedMotion, policy.duration > .zero else { return to }
+        guard !policy.reducedMotion, policy.duration > .zero, policy.stepInterval > .zero else { return to }
         let timing = FrameTiming(progress: progress, curve: policy.curve)
         return timing.isFinal ? to : interpolate(from: from, to: to, factor: timing.easedProgress)
     }
 
     public func frames<ClockType: Clock>(clock: ClockType = ContinuousClock()) -> AsyncStream<CGRect> where ClockType.Duration == Duration {
-        let steps = FrameTiming.schedule(policy: policy)
-        let from = from
-        let to = to
-        return AsyncStream { continuation in
+        let started = clock.now
+        return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task {
-                for (delay, timing) in steps {
-                    guard !Task.isCancelled else { break }
-                    if delay > .zero, (try? await clock.sleep(for: delay)) == nil {
-                        break
-                    }
-                    let frame = timing.isFinal ? to : interpolate(from: from, to: to, factor: timing.easedProgress)
-                    continuation.yield(frame)
+                defer { continuation.finish() }
+                guard !Task.isCancelled else { return }
+                guard !policy.reducedMotion, policy.duration > .zero, policy.stepInterval > .zero else {
+                    continuation.yield(to)
+                    return
                 }
-                continuation.finish()
+                let deadline = started.advanced(by: policy.duration)
+                var wake = min(started.advanced(by: policy.stepInterval), deadline)
+                while !Task.isCancelled {
+                    do {
+                        try await clock.sleep(until: wake, tolerance: nil)
+                    } catch { return }
+                    guard !Task.isCancelled else { return }
+                    let now = clock.now
+                    let elapsed = started.duration(to: now)
+                    continuation.yield(frame(atProgress: elapsed / policy.duration))
+                    guard now < deadline else { return }
+                    wake = min(now.advanced(by: policy.stepInterval), deadline)
+                }
             }
             continuation.onTermination = { @Sendable _ in
                 task.cancel()
@@ -130,6 +135,8 @@ public struct FrameMotion: Equatable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class FrameMotionCoordinator: Sendable {
+    // --- [STATE]
+
     private struct ActiveEntry: Sendable {
         let token: UInt64
         let task: Task<Void, Never>
@@ -142,11 +149,15 @@ public final class FrameMotionCoordinator: Sendable {
 
     private let state = Mutex(CoordinatorState())
 
+    // --- [LIFECYCLE]
+
     public init() {}
 
     deinit {
         cancelAll()
     }
+
+    // --- [MOTION]
 
     @discardableResult
     public func start<ClockType: Clock>(
@@ -155,40 +166,35 @@ public final class FrameMotionCoordinator: Sendable {
         clock: ClockType = ContinuousClock(),
         applyFrame: @escaping @Sendable (CGRect) async -> Void,
     ) -> Task<Void, Never> where ClockType.Duration == Duration {
-        let token = state.withLock { current in
-            let assigned = current.nextToken
+        let (task, prior) = state.withLock { current -> (Task<Void, Never>, Task<Void, Never>?) in
+            let token = current.nextToken
             current.nextToken &+= 1
-            return assigned
-        }
-        let task = Task { [weak self] in
-            for await frame in motion.frames(clock: clock) {
-                guard !Task.isCancelled else { break }
-                await applyFrame(frame)
+            let prior = current.entries[windowID]?.task
+            let task = Task { [weak self] in
+                if let prior { await prior.value }
+                defer { self?.clearIfMatching(windowID: windowID, expectedToken: token) }
+                guard !Task.isCancelled else { return }
+                for await frame in motion.frames(clock: clock) {
+                    guard !Task.isCancelled else { break }
+                    await applyFrame(frame)
+                }
             }
-            self?.clearIfMatching(windowID: windowID, expectedToken: token)
-        }
-        let prior = state.withLock { current -> Task<Void, Never>? in
-            let existing = current.entries[windowID]?.task
             current.entries[windowID] = ActiveEntry(token: token, task: task)
-            return existing
+            return (task, prior)
         }
         prior?.cancel()
         return task
     }
 
     public func cancel(windowID: CGWindowID) {
-        let entry = state.withLock { current in current.entries.removeValue(forKey: windowID) }
-        entry?.task.cancel()
+        let task = state.withLock { current in current.entries[windowID]?.task }
+        task?.cancel()
     }
 
     public func cancelAll() {
-        let drained = state.withLock { current -> [ActiveEntry] in
-            let values = Array(current.entries.values)
-            current.entries.removeAll()
-            return values
-        }
-        for entry in drained {
-            entry.task.cancel()
+        let tasks = state.withLock { current in current.entries.values.map(\.task) }
+        for task in tasks {
+            task.cancel()
         }
     }
 
@@ -203,18 +209,10 @@ public final class FrameMotionCoordinator: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func interpolate(from: CGRect, to: CGRect, factor: Double) -> CGRect {
-    let f = min(max(0, factor), 1)
-    return CGRect(
-        x: from.origin.x + (to.origin.x - from.origin.x) * f,
-        y: from.origin.y + (to.origin.y - from.origin.y) * f,
-        width: from.width + (to.width - from.width) * f,
-        height: from.height + (to.height - from.height) * f,
+    CGRect(
+        x: from.origin.x + (to.origin.x - from.origin.x) * factor,
+        y: from.origin.y + (to.origin.y - from.origin.y) * factor,
+        width: from.width + (to.width - from.width) * factor,
+        height: from.height + (to.height - from.height) * factor,
     )
-}
-
-extension Duration {
-    fileprivate var nanosecondsTotal: Int64 {
-        let components = self.components
-        return components.seconds * 1_000_000_000 + components.attoseconds / 1_000_000_000
-    }
 }

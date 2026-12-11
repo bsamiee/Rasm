@@ -72,7 +72,7 @@ struct SystemSleepTests {
         expectNoDifference(calls.load(ordering: .relaxed), 2)
 
         let failing = SystemSleep.PowerChange(message: .canSleep) { kIOReturnNotPrivileged }
-        let thrown = #expect(throws: HostError.self) { try failing.allow() }
+        let thrown = #expect(throws: DomainError<HostReason>.self) { try failing.allow() }
         expectNoDifference(thrown?.reason, .mach(MachStatus(kIOReturnNotPrivileged)))
     }
 }

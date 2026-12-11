@@ -17,7 +17,11 @@
 
 namespace {
 
-using namespace rasm::test::metal;
+using rasm::test::metal::Buffer_binding;
+using rasm::test::metal::Compute_error;
+using rasm::test::metal::Compute_failure;
+using rasm::test::metal::Compute_harness;
+using rasm::test::metal::Texture_binding;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -67,7 +71,15 @@ TEST_CASE("Compute harness creates, binds, and reads back shared 2D textures", "
         const auto harness = require_ok(Compute_harness::open(RASM_TEST_METALLIB));
         const MTLSize extent = MTLSizeMake(3, 2, 1);
         const std::array<Pixel, 6> source{
-            {{1.0F, 0.5F, 0.25F, 0.0F}, {0.0F, 2.0F, -1.0F, 0.25F}, {0.5F, 0.5F, 0.5F, 0.5F}, {-2.0F, 1.0F, 0.0F, 0.75F}, {3.0F, -0.5F, 4.0F, 0.125F}, {0.25F, 0.75F, 1.25F, 0.5F}}};
+            {
+                {1.0F, 0.5F, 0.25F, 0.0F},
+                {0.0F, 2.0F, -1.0F, 0.25F},
+                {0.5F, 0.5F, 0.5F, 0.5F},
+                {-2.0F, 1.0F, 0.0F, 0.75F},
+                {3.0F, -0.5F, 4.0F, 0.125F},
+                {0.25F, 0.75F, 1.25F, 0.5F},
+            },
+        };
         const std::array<float, 1> scale{2.0F};
         const auto input = require_ok(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{source})));
         const auto output = require_ok(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
@@ -75,7 +87,7 @@ TEST_CASE("Compute harness creates, binds, and reads back shared 2D textures", "
         const std::array buffers{Buffer_binding{.index = 0, .buffer = uniform}};
         const std::array textures{Texture_binding{.index = 0, .texture = output}, Texture_binding{.index = 1, .texture = input}};
         require_done(harness.dispatch("texture_probe", extent, buffers, std::nullopt, textures));
-        const auto expected = source | std::views::transform([](Pixel p) { return Pixel{p[0] * 2.0F, p[1] * 2.0F, p[2] * 2.0F, p[3] + 0.25F}; }) | std::ranges::to<std::vector>();
+        const auto expected = source | std::views::transform([](Pixel pixel) { return Pixel{pixel[0] * 2.0F, pixel[1] * 2.0F, pixel[2] * 2.0F, pixel[3] + 0.25F}; }) | std::ranges::to<std::vector>();
         REQUIRE_THAT(require_ok(harness.read_texture<Pixel>(output)), Catch::Matchers::RangeEquals(expected));
     }
 }

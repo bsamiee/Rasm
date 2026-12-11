@@ -1,3 +1,4 @@
+public import Errors
 public import AppKit
 @unsafe @preconcurrency public import ApplicationServices.HIServices
 internal import CasePathsCore
@@ -109,6 +110,7 @@ extension NSAccessibility.Attribute {
     public static let language = Self(rawValue: kAXLanguageAttribute)
     public static let editableAncestor = Self(rawValue: kAXEditableAncestorAttribute)
     public static let hasPopup = Self(rawValue: kAXHasPopupAttribute)
+    public static let popupValue = Self(rawValue: kAXPopupValueAttribute)
 }
 
 extension NSAccessibility.Role {
@@ -164,39 +166,6 @@ public enum AccessibilitySectionKey: Sendable {
 
 private func accessibilitySymbol(_ symbol: AXSymbol) -> String {
     (rasm_ax_symbol_get(symbol) as String?) ?? ""
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-package struct AXWindowAccess: Sendable {
-    package var frame: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> CGRect?
-    package var role: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> NSAccessibility.Role?
-    package var isSettable: @Sendable (NSAccessibility.Attribute, CGWindowID, pid_t) throws(WindowServerError) -> Bool
-    package var writeFrameAttribute: @Sendable (NSAccessibility.Attribute, AttributeValue.Scalar, CGWindowID, pid_t) throws(WindowServerError) -> Void
-    package var enhancedUserInterface: @Sendable (pid_t) throws(WindowServerError) -> Bool
-    package var setEnhancedUserInterface: @Sendable (Bool, pid_t) throws(WindowServerError) -> Void
-    package var performRaise: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> Void
-    package var performSystemMenuAction: @Sendable (String, CGWindowID, pid_t) throws(WindowServerError) -> Void
-
-    package init(
-        frame: @escaping @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> CGRect? = { _, _ in nil },
-        role: @escaping @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> NSAccessibility.Role? = { _, _ in nil },
-        isSettable: @escaping @Sendable (NSAccessibility.Attribute, CGWindowID, pid_t) throws(WindowServerError) -> Bool = { _, _, _ in false },
-        writeFrameAttribute: @escaping @Sendable (NSAccessibility.Attribute, AttributeValue.Scalar, CGWindowID, pid_t) throws(WindowServerError) -> Void = { _, _, _, _ in },
-        enhancedUserInterface: @escaping @Sendable (pid_t) throws(WindowServerError) -> Bool = { _ in false },
-        setEnhancedUserInterface: @escaping @Sendable (Bool, pid_t) throws(WindowServerError) -> Void = { _, _ in },
-        performRaise: @escaping @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> Void = { _, _ in },
-        performSystemMenuAction: @escaping @Sendable (String, CGWindowID, pid_t) throws(WindowServerError) -> Void = { _, _, _ in },
-    ) {
-        self.frame = frame
-        self.role = role
-        self.isSettable = isSettable
-        self.writeFrameAttribute = writeFrameAttribute
-        self.enhancedUserInterface = enhancedUserInterface
-        self.setEnhancedUserInterface = setEnhancedUserInterface
-        self.performRaise = performRaise
-        self.performSystemMenuAction = performSystemMenuAction
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -320,16 +289,36 @@ extension AXUIElement {
         rawAttribute(.parent).value.flatMap(Self.decode)
     }
 
-    public var ancestors: UnfoldSequence<AXUIElement, (next: AXUIElement?, seen: Set<AXUIElement>, depth: Int)> {
-        sequence(state: (next: Optional(self), seen: Set([self]), depth: 0)) { state in
-            guard let current = state.next else { return nil }
-            if state.depth < Self.maxAncestorDepth, let nextParent = current.parent, state.seen.insert(nextParent).inserted {
-                state.depth += 1
-                state.next = nextParent
-            } else {
-                state.next = nil
+    public var ancestors: some Sequence<AXUIElement> {
+        parentChain.lazy.compactMap { result in
+            switch result {
+                case .success(let element): element
+                case .failure: nil
             }
-            return current
+        }
+    }
+
+    public var parentChain: some Sequence<Result<AXUIElement, DomainError<WindowServerReason>>> {
+        sequence(state: (next: Optional(Result<AXUIElement, DomainError<WindowServerReason>>.success(self)), seen: Set([self]), depth: 0)) { state in
+            guard let step = state.next else { return nil }
+            guard case .success(let element) = step, state.depth < Self.maxAncestorDepth else {
+                state.next = nil
+                return step
+            }
+            let read = element.rawAttribute(.parent)
+            state.next =
+                switch read.answer {
+                    case .success:
+                        read.value.flatMap(Self.decode).flatMap { parent in
+                            state.seen.insert(parent).inserted ? .success(parent) : nil
+                        }
+                    case .attributeUnsupported, .noValue:
+                        nil
+                    default:
+                        .failure(DomainError<WindowServerReason>(read.answer, subject: NSAccessibility.Attribute.parent.rawValue))
+                }
+            state.depth += 1
+            return step
         }
     }
 
@@ -443,15 +432,15 @@ extension AXUIElement {
         processName: String? = nil,
         processExited: Bool = false,
         isAction: Bool = false,
-        missingAccessibility: PrivacyError? = nil,
-    ) -> WindowServerError {
+        missingAccessibility: DomainError<PrivacyReason>? = nil,
+    ) -> DomainError<WindowServerReason> {
         let subject = processName.map { appName in "\(attribute) of \(appName)" } ?? "\(attribute) of \(diagnosticName)"
-        return WindowServerError(
+        return DomainError<WindowServerReason>(
             error,
             subject: subject,
             processExited: processExited,
             isAction: isAction,
-            missingAccessibility: missingAccessibility.map { missing in missing as NSError },
+            missingAccessibility: missingAccessibility,
         )
     }
 }

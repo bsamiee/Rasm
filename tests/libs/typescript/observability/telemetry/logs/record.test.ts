@@ -137,12 +137,12 @@ describe('structured log records', () => {
                 }),
                 ({ enabled, ...options }) => Effect.sync(() => setSourceMapsSupport(enabled, options)),
             );
-            const require = createRequire(pathToFileURL(generated));
+            const load = createRequire(pathToFileURL(generated));
             const loaded = yield* Effect.acquireRelease(
-                Effect.sync((): unknown => require('./generated.cjs')),
+                Effect.sync((): unknown => load(generated)),
                 () =>
                     Effect.sync(() => {
-                        Reflect.deleteProperty(require.cache, generated);
+                        Reflect.deleteProperty(load.cache, generated);
                     }),
             );
 

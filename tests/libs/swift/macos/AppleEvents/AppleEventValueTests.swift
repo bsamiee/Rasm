@@ -63,6 +63,17 @@ private func json(_ value: AppleEventValue) throws -> String? {
     String(bytes: try JSONLines.encoder(sortedKeys: true).encode(value), encoding: .utf8)
 }
 
+private func withTemporaryFile(_ body: (URL) throws -> Void) throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appending(component: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { do { try FileManager.default.removeItem(at: directory) } catch { Issue.record(error) } }
+    let created = directory.appending(component: "proof.pdf")
+    try Data("A4".utf8).write(to: created)
+    let canonical = try #require(created.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+    try body(URL(filePath: canonical))
+}
+
 @Suite
 struct AppleEventValueTests {
     @Test
@@ -130,10 +141,11 @@ struct AppleEventValueTests {
 
     @Test
     func sendsAFileToAnAliasParameterAsAnAliasReadBackAsThatFile() throws {
-        let file = URL(filePath: #filePath)
-        let sent = try AppleEventValue.file(file).descriptor(as: ["alias"], in: dictionary.get())
-        expectNoDifference(sent.descriptorType, DescType(typeAlias))
-        expectNoDifference(try json(AppleEventValue(sent, in: dictionary.get())), try json(.file(file)))
+        try withTemporaryFile { file in
+            let sent = try AppleEventValue.file(file).descriptor(as: ["alias"], in: dictionary.get())
+            expectNoDifference(sent.descriptorType, DescType(typeAlias))
+            expectNoDifference(try json(AppleEventValue(sent, in: dictionary.get())), try json(.file(file)))
+        }
     }
 
     @Test
@@ -151,10 +163,11 @@ struct AppleEventValueTests {
 
     @Test
     func readsKeywordAndBookmarkDescriptorsAsTheTypeAndFileTheyHold() throws {
-        let file = URL(filePath: #filePath)
-        let keyword = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeKeyword), data: NSAppleEventDescriptor(typeCode: AEKeyword(pName)).data))
-        let bookmark = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: file.bookmarkData()))
-        expectNoDifference(try json(AppleEventValue(keyword, in: dictionary.get())), try json(.type("pnam")))
-        expectNoDifference(try json(AppleEventValue(bookmark, in: dictionary.get())), try json(.file(file)))
+        try withTemporaryFile { file in
+            let keyword = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeKeyword), data: NSAppleEventDescriptor(typeCode: AEKeyword(pName)).data))
+            let bookmark = try #require(NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: file.bookmarkData()))
+            expectNoDifference(try json(AppleEventValue(keyword, in: dictionary.get())), try json(.type("pnam")))
+            expectNoDifference(try json(AppleEventValue(bookmark, in: dictionary.get())), try json(.file(file)))
+        }
     }
 }

@@ -140,7 +140,7 @@ where
         failures.extend(
             kosaraju_scc(&graph)
                 .into_iter()
-                .filter(|members| !matches!(members.as_slice(), &[only] if !graph.contains_edge(only, only)))
+                .filter(|members| !matches!(members, [only] if !graph.contains_edge(*only, *only)))
                 .flatten()
                 .map(|url| IfcError::Refused { url: url.clone(), reason: Refusal::Cycle }),
         );

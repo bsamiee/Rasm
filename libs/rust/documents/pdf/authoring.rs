@@ -104,7 +104,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
                     let (group, outcome) = match (layering, layer.view) {
                         (Ordering::Less, Visibility::Visible) => (None, draw(&mut surface)),
                         (Ordering::Less, Visibility::Hidden) => (None, Validated::Good(())),
-                        (Ordering::Equal | Ordering::Greater, view) => {
+                        (Ordering::Equal | Ordering::Greater, view @ (Visibility::Visible | Visibility::Hidden)) => {
                             surface.push_isolated();
                             let outcome = draw(&mut surface);
                             surface.pop();

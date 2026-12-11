@@ -184,7 +184,7 @@ enum Incoming<Request: Decodable & Sendable>: Decodable, Sendable {
                 }
             let keys: [any CodingKey] = Array(path.dropFirst()) + [key].compactMap(\.self)
             let subject: String = ([method] + keys.map(\.stringValue)).joined(separator: ".")
-            return .failure(AggregateError(first: .fail(RPCError(subject: subject, cause: error, classifiedBy: RPCReason.malformed))))
+            return .failure(AggregateError(first: .fail(DomainError<RPCReason>(subject: subject, cause: error, classifiedBy: RPCReason.malformed))))
         } catch {
             return .failure(AggregateError(first: .die(error)))
         }
@@ -211,9 +211,8 @@ private struct MethodDecoder: Decoder {
 }
 
 private struct MethodContainer<Key: CodingKey>: KeyedDecodingProxy {
-    typealias BaseKey = EnvelopeCodingKeys
     let method: String
-    let base: KeyedDecodingContainer<BaseKey>
+    let base: KeyedDecodingContainer<EnvelopeCodingKeys>
     let codingPath: [any CodingKey]
     let userInfo: [CodingUserInfoKey: Any]
 
@@ -221,7 +220,7 @@ private struct MethodContainer<Key: CodingKey>: KeyedDecodingProxy {
 
     func contains(_ key: Key) -> Bool { key.stringValue == method }
 
-    func prepareKey(_ key: Key) throws -> BaseKey {
+    func prepareKey(_ key: Key) throws -> EnvelopeCodingKeys {
         guard contains(key) else {
             throw DecodingError.keyNotFound(key, DecodingError.Context(codingPath: codingPath, debugDescription: "Key \(key.stringValue) does not match method \(method)"))
         }

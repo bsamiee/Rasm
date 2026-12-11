@@ -1,12 +1,13 @@
-import Darwin
+internal import Darwin
+package import Errors
 package import Foundation
-import IOKit
-import IOKit.pwr_mgt
-import System
+internal import IOKit
+internal import IOKit.pwr_mgt
+internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct HostInfo: Sendable {
+public struct HostInfo: Sendable {
     package struct PerformanceLevel: Sendable {
         package let name: String
         package let physicalCPU: Int
@@ -21,21 +22,21 @@ package struct HostInfo: Sendable {
         package let cpusPerL3: Int?
     }
 
-    package let platformUUID: Result<UUID, HostError>
-    package let product: Result<String, HostError>
-    package let machine: Result<String, HostError>
-    package let productVersion: Result<String, HostError>
-    package let buildVersion: Result<String, HostError>
-    package let bootSessionUUID: Result<UUID, HostError>
-    package let hvVMMPresent: Result<Bool, HostError>
-    package let performanceLevels: Result<[PerformanceLevel], HostError>
+    package let platformUUID: Result<UUID, DomainError<HostReason>>
+    package let product: Result<String, DomainError<HostReason>>
+    package let machine: Result<String, DomainError<HostReason>>
+    package let productVersion: Result<String, DomainError<HostReason>>
+    package let buildVersion: Result<String, DomainError<HostReason>>
+    package let bootSessionUUID: Result<UUID, DomainError<HostReason>>
+    package let hvVMMPresent: Result<Bool, DomainError<HostReason>>
+    package let performanceLevels: Result<[PerformanceLevel], DomainError<HostReason>>
 }
 
 extension HostInfo.PerformanceLevel {
-    init(level: Int32) throws(HostError) {
-        func count(_ field: String) throws(HostError) -> Int { try Int(Sysctl.value("hw.perflevel\(level).\(field)", Int32())) }
-        func cache(_ field: String) throws(HostError) -> Int? {
-            do throws(HostError) {
+    init(level: Int32) throws(DomainError<HostReason>) {
+        func count(_ field: String) throws(DomainError<HostReason>) -> Int { try Int(Sysctl.value("hw.perflevel\(level).\(field)", as: Int32.self)) }
+        func cache(_ field: String) throws(DomainError<HostReason>) -> Int? {
+            do throws(DomainError<HostReason>) {
                 return try count(field)
             } catch  where error.reason == .system(.invalidArgument) || error.reason == .system(.noSuchFileOrDirectory) {
                 return nil
@@ -57,36 +58,67 @@ extension HostInfo.PerformanceLevel {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension HostInfo {
     package init() {
         self.init(
-            platformUUID: Result { () throws(HostError) -> UUID in
-                var host: [UInt8] = Array(repeating: 0, count: MemoryLayout<uuid_t>.size)
-                var wait = timespec()
-                guard unsafe gethostuuid(&host, &wait) == 0 else { throw HostError(subject: "gethostuuid", reason: .system(Errno(rawValue: errno))) }
-                return host.withUnsafeBytes { bytes in unsafe UUID(uuid: bytes.loadUnaligned(as: uuid_t.self)) }
-            },
-            product: Result { () throws(HostError) -> String in try Sysctl.string([CTL_HW, HW_PRODUCT]) },
-            machine: Result { () throws(HostError) -> String in
-                var system = utsname()
-                guard unsafe uname(&system) == 0 else { throw HostError(subject: "uname", reason: .system(Errno(rawValue: errno))) }
-                return withUnsafeBytes(of: system.machine) { bytes in unsafe String(decoding: bytes.prefix { unit in unit != 0 }, as: UTF8.self) }
-            },
-            productVersion: Result { () throws(HostError) -> String in try Sysctl.string("kern.osproductversion") },
-            buildVersion: Result { () throws(HostError) -> String in try Sysctl.string([CTL_KERN, KERN_OSVERSION]) },
-            bootSessionUUID: Result { () throws(HostError) -> UUID in
-                let text: String = try Sysctl.string("kern.bootsessionuuid")
-                guard let session = UUID(uuidString: text) else { throw HostError(subject: "kern.bootsessionuuid", reason: .malformed(text)) }
-                return session
-            },
-            hvVMMPresent: Result { () throws(HostError) -> Bool in try Sysctl.value("kern.hv_vmm_present", Int32()) != 0 },
-            performanceLevels: Result { () throws(HostError) -> [PerformanceLevel] in
-                try (0..<Sysctl.value("hw.nperflevels", Int32())).map { (level: Int32) throws(HostError) -> PerformanceLevel in try PerformanceLevel(level: level) }
-            },
+            platformUUID: Result { () throws(DomainError<HostReason>) in try Self.platformUUID() },
+            product: Result { () throws(DomainError<HostReason>) in try Self.product() },
+            machine: Result { () throws(DomainError<HostReason>) in try Self.machine() },
+            productVersion: Result { () throws(DomainError<HostReason>) in try Self.productVersion() },
+            buildVersion: Result { () throws(DomainError<HostReason>) in try Self.buildVersion() },
+            bootSessionUUID: Result { () throws(DomainError<HostReason>) in try Self.bootSessionUUID() },
+            hvVMMPresent: Result { () throws(DomainError<HostReason>) in try Self.isVMMPresent() },
+            performanceLevels: Result { () throws(DomainError<HostReason>) in try Self.performanceLevels() },
         )
     }
 
-    package static var isClamshellClosed: Bool {
+    package static func platformUUID() throws(DomainError<HostReason>) -> UUID {
+        var host: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        var wait = timespec()
+        let status: Int32 = withUnsafeMutableBytes(of: &host) { buffer in
+            unsafe gethostuuid(buffer.baseAddress?.assumingMemoryBound(to: UInt8.self), &wait)
+        }
+        guard status == 0 else { throw DomainError<HostReason>(subject: "gethostuuid", reason: .system(Errno(rawValue: errno))) }
+        return UUID(uuid: host)
+    }
+
+    package static func product() throws(DomainError<HostReason>) -> String {
+        try Sysctl.string([CTL_HW, HW_PRODUCT])
+    }
+
+    package static func machine() throws(DomainError<HostReason>) -> String {
+        var system = utsname()
+        guard unsafe uname(&system) == 0 else { throw DomainError<HostReason>(subject: "uname", reason: .system(Errno(rawValue: errno))) }
+        return withUnsafeBytes(of: system.machine) { bytes in unsafe String(decoding: bytes.prefix { unit in unit != 0 }, as: UTF8.self) }
+    }
+
+    package static func productVersion() throws(DomainError<HostReason>) -> String {
+        try Sysctl.string("kern.osproductversion")
+    }
+
+    package static func buildVersion() throws(DomainError<HostReason>) -> String {
+        try Sysctl.string([CTL_KERN, KERN_OSVERSION])
+    }
+
+    package static func bootSessionUUID() throws(DomainError<HostReason>) -> UUID {
+        let text: String = try Sysctl.string("kern.bootsessionuuid")
+        guard let session = UUID(uuidString: text) else { throw DomainError<HostReason>(subject: "kern.bootsessionuuid", reason: .malformed(text)) }
+        return session
+    }
+
+    package static func isVMMPresent() throws(DomainError<HostReason>) -> Bool {
+        try Sysctl.value("kern.hv_vmm_present", as: Int32.self) != 0
+    }
+
+    package static func performanceLevels() throws(DomainError<HostReason>) -> [PerformanceLevel] {
+        try (0..<Sysctl.value("hw.nperflevels", as: Int32.self)).map { (level: Int32) throws(DomainError<HostReason>) -> PerformanceLevel in
+            try PerformanceLevel(level: level)
+        }
+    }
+
+    public static var isClamshellClosed: Bool {
         let root = unsafe IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard root != IO_OBJECT_NULL else { return false }
         defer { _ = IOObjectRelease(root) }

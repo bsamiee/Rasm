@@ -1,13 +1,20 @@
 use rasm_dependency_graph::DependencyError;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Missing {
+    DiamondEdge,
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
     #[error(transparent)]
     Dependency(#[from] DependencyError),
-    #[error("missing expected {0}")]
-    Missing(&'static str),
+    #[error("missing expected {0:?}")]
+    Missing(Missing),
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
