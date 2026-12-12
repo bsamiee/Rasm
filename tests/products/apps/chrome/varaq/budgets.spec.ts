@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { Budgets } from '@rasm/testing/playwright/budgets';
 import { it } from '#/fixtures';
 
@@ -6,6 +6,15 @@ import { it } from '#/fixtures';
 
 const COLD_BUDGET_MS = 5000;
 const WARM_BUDGET_MS = 2000;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const dismissOverlay = async (page: Page, waitClosed: (target: Page) => Promise<void>) => {
+    const esc = page.keyboard.down('Escape').catch(() => undefined);
+    await waitClosed(page);
+    await Promise.race([esc, Promise.resolve()]);
+    await page.keyboard.up('Escape').catch(() => undefined);
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,8 +26,7 @@ it('incurs zero cumulative layout shift on the host page during open, step, and 
     await Budgets.assertZeroCls(page, async () => {
         await openOverlay(page);
         await page.keyboard.press('ArrowRight');
-        await page.keyboard.press('Escape');
-        await waitClosed(page);
+        await dismissOverlay(page, waitClosed);
     });
 });
 
@@ -68,14 +76,12 @@ it('opens within cold and warm latency ceilings', async ({ page, fixtures, exten
     const coldStart = performance.now();
     await openOverlay(page, 'action');
     const coldMs = performance.now() - coldStart;
-    await page.keyboard.press('Escape');
-    await waitClosed(page);
+    await dismissOverlay(page, waitClosed);
 
     const warmStart = performance.now();
     await openOverlay(page, 'action');
     const warmMs = performance.now() - warmStart;
-    await page.keyboard.press('Escape');
-    await waitClosed(page);
+    await dismissOverlay(page, waitClosed);
 
     expect(coldMs, `cold open took ${Math.round(coldMs)}ms`).toBeLessThan(COLD_BUDGET_MS);
     expect(warmMs, `warm open took ${Math.round(warmMs)}ms`).toBeLessThan(WARM_BUDGET_MS);
