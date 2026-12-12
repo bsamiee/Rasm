@@ -84,15 +84,19 @@ const assertGlassBarContrast = async (frame: Frame, monolithBackgroundImage: str
         const { backgroundImage } = await monolith(page);
         await auditOverlayAndFrame(page, panel);
         await assertGlassBarContrast(panel, backgroundImage);
-        await page.keyboard.down('Escape');
-        await page.keyboard.up('Escape').catch(() => undefined);
+        const esc = page.keyboard.down('Escape').catch(() => undefined);
         await waitClosed(page);
+        await Promise.race([esc, Promise.resolve()]);
+        await page.keyboard.up('Escape').catch(() => undefined);
 
         await page.goto('chrome://version/');
         const popup = await extension.popup(page);
         await popup.emulateMedia({ colorScheme });
         await expect(popup.locator('.monolith')).toHaveAttribute('data-ready', 'true');
-        const { violations } = await new AxeBuilder({ page: popup }).withTags([...Accessibility.tags]).analyze();
+        const { violations } = await new AxeBuilder({ page: popup })
+            .setLegacyMode(true)
+            .withTags([...Accessibility.tags])
+            .analyze();
         expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
         await popup.close();
     }),

@@ -6,8 +6,10 @@ import { it } from '#/fixtures';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const pressEscape = async (target: Page) => {
-    await target.keyboard.down('Escape');
+const pressEscape = async (target: Page, waitClosed: (page: Page) => Promise<void>) => {
+    const esc = target.keyboard.down('Escape').catch(() => undefined);
+    await waitClosed(target);
+    await Promise.race([esc, Promise.resolve()]);
     await target.keyboard.up('Escape').catch(() => undefined);
 };
 
@@ -53,31 +55,33 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
     await popup.close();
 
     const worker = await extension.liveWorker();
-    const syncPopup = context.waitForEvent('page', (candidate) => candidate.url().endsWith('/popup.html'));
+    const syncPopup = context.waitForEvent('page');
     const tickZero = await worker.evaluate(async () => {
         const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
         const original = browser.action.openPopup.bind(browser.action);
-        const state = { inTick: false, calledSync: false };
+        const tracked = { inTick: false, calledSync: false };
         Reflect.set(browser.action, 'openPopup', (options?: chrome.action.OpenPopupOptions) => {
-            if (state.inTick) {
-                state.calledSync = true;
+            if (tracked.inTick) {
+                tracked.calledSync = true;
             }
             return original(options);
         });
         try {
             const dispatch: unknown = Reflect.get(browser.commands.onCommand, 'dispatch');
-            state.inTick = true;
+            tracked.inTick = true;
             if (typeof dispatch === 'function') {
                 Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab]);
             }
-            state.inTick = false;
-            return state.calledSync;
+            tracked.inTick = false;
+            return tracked.calledSync;
         } finally {
             Reflect.set(browser.action, 'openPopup', original);
         }
     });
     expect(tickZero, 'browser.action.openPopup must be invoked synchronously on tick 0 inside commands.onCommand').toBe(true);
     const tickPopup = await syncPopup;
+    await tickPopup.waitForLoadState('load');
+    expect(tickPopup.url()).toMatch(/\/popup\.html$/u);
     await tickPopup.close();
 
     const file = info.outputPath('restricted.html');
@@ -111,8 +115,7 @@ it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-s
     await page.bringToFront();
     const cspPanel = await openOverlay(page, 'action');
     await expect(cspPanel.locator('.card-title', { hasText: 'Safe Landing' })).toBeVisible();
-    await pressEscape(page);
-    await waitClosed(page);
+    await pressEscape(page, waitClosed);
 
     await page.goto(fixtures.url('/hostile-css'));
     await page.bringToFront();
@@ -120,16 +123,14 @@ it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-s
     const cssBox = await cssPanel.locator('.monolith').boundingBox();
     expect(cssBox?.width ?? 0).toBeGreaterThan(300);
     expect(cssBox?.height ?? 0).toBeGreaterThan(150);
-    await pressEscape(page);
-    await waitClosed(page);
+    await pressEscape(page, waitClosed);
 
     await page.goto(fixtures.url('/hostile-keys'));
     await page.bringToFront();
     const keysPanel = await openOverlay(page);
     await page.keyboard.type('safe');
     await expect(keysPanel.locator('.query-input')).toHaveValue('safe');
-    await pressEscape(page);
-    await waitClosed(page);
+    await pressEscape(page, waitClosed);
 
     await page.goto(fixtures.url('/permissions-no-kb'));
     await page.bringToFront();
@@ -137,30 +138,35 @@ it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-s
     await page.keyboard.type('s');
     await expect(noKbPanel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
     await expect(noKbPanel.locator('.query-input')).toHaveValue('s');
-    await pressEscape(page);
-    await waitClosed(page);
+    await pressEscape(page, waitClosed);
 });
 
-it('sets data-incognito and tolerates unavailable sessions in split Incognito', async ({ context, fixtures, extension, openOverlay, waitClosed }) => {
+it('sets data-incognito and tolerates unavailable sessions in split Incognito', async ({ context, fixtures, extension, waitClosed }) => {
     const worker = await extension.reload({ enableInIncognito: true });
     const incogWorkerPromise = context.waitForEvent('serviceworker', (candidate) => new URL(candidate.url()).host === extension.id && candidate !== worker);
     const opened = context.waitForEvent('page');
-    const winId = await worker.evaluate((url) => browser.windows.create({ incognito: true, url }).then((win) => win?.id ?? -1), fixtures.url('/'));
+    await worker.evaluate((url) => browser.windows.create({ incognito: true, url }), fixtures.url('/'));
     const [incognito, incognitoWorker] = await Promise.all([opened, incogWorkerPromise]);
     await incognito.waitForLoadState('load');
-    await worker.evaluate((id) => (id === -1 ? undefined : browser.windows.update(id, { focused: true })), winId);
-    const cdp = await context.newCDPSession(incognito);
-    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    const winId = await incognitoWorker.evaluate(() => browser.windows.getLastFocused().then((win) => win.id ?? -1));
+    await incognitoWorker.evaluate((id) => (id === -1 ? undefined : browser.windows.update(id, { focused: true })), winId);
     await incognito.bringToFront();
     await expect.poll(() => incognitoWorker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? 'missing' : browser.action.getPopup({ tabId: tab.id }))))).toBe('');
 
-    const panel = await openOverlay(incognito, 'action');
-    await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
-    expect(await extension.evaluate(incognito, "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); return root?.querySelector('[popover]')?.hasAttribute('data-incognito') ?? false; })()")).toBe(true);
-    await incognito.keyboard.type('/c');
-    await expect(panel.locator('.empty')).toBeVisible();
-    await pressEscape(incognito);
-    await waitClosed(incognito);
-    await cdp.detach();
-    await worker.evaluate((id) => (id === -1 ? undefined : browser.windows.remove(id)), winId);
+    await extension.act(incognito);
+    const switcherUrl = `chrome-extension://${extension.id}/switcher/page.html`;
+    await expect.poll(() => incognito.frames().some((frame) => frame.url().startsWith(switcherUrl))).toBe(true);
+    const panel = incognito.frames().find((frame) => frame.url().startsWith(switcherUrl));
+    expect(panel).toBeDefined();
+    if (panel !== undefined) {
+        await expect(panel.locator('.monolith')).toHaveAttribute('data-ready', 'true');
+        await panel.locator('.query-input').click();
+        expect(await panel.evaluate(() => document.hasFocus())).toBe(true);
+        await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
+        expect(await extension.evaluate(incognito, "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); return root?.querySelector('[popover]')?.hasAttribute('data-incognito') ?? false; })()")).toBe(true);
+        await incognito.keyboard.type('/c');
+        await expect(panel.locator('.empty')).toBeVisible();
+    }
+    await pressEscape(incognito, waitClosed);
+    await incognito.close();
 });
