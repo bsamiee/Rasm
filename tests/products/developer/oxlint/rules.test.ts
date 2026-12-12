@@ -1,11 +1,19 @@
 import plugin from '@rasm/oxlint';
+import recommended from '@rasm/oxlint/configs/recommended.config';
+import strict from '@rasm/oxlint/configs/strict.config';
 import { Record } from 'effect';
 import { RuleTester } from 'oxlint/plugins-dev';
-import { describe, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; readonly invalid: readonly { readonly code: string; readonly errors: readonly (readonly [messageId: string, line: number])[]; readonly output?: string }[] }> = {
+const CASES: Record.ReadonlyRecord<
+    string,
+    {
+        readonly valid: readonly (string | { readonly code: string; readonly options?: readonly Record.ReadonlyRecord<string, boolean>[] })[];
+        readonly invalid: readonly { readonly code: string; readonly errors: readonly (readonly [messageId: string, line: number])[]; readonly options?: readonly Record.ReadonlyRecord<string, boolean>[]; readonly output?: string }[];
+    }
+> = {
     'no-aliased-binding': {
         valid: [
             `import { delete as remove } from 'x'; const { 'data-id': id } = node; export { remove, id };`,
@@ -44,6 +52,19 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
             `interface OfValue extends Lambda { readonly Out: this['In'] } export const a = f<OfValue>();`,
             `function get(key: string): string; function get(key: unknown) { return key; } export const a = get('x');`,
             `const LIMIT = 3; export const a = (n: number) => n > LIMIT;`,
+            `type Box<A> = { readonly value: A }; export const a = (b: Box<number>) => b;`,
+            `import { Schema } from 'effect'; const KEYS = ['a', 'b'] as const; export const S = Schema.Literals(KEYS);`,
+            { code: `type Box<A> = { readonly value: A }; export const a = (x: Box<number>, y: Box<string>) => [x, y];`, options: [{ strict: true }] },
+            { code: `type Tree<A> = { readonly value: A; readonly next: readonly Tree<A>[] }; export const a = (t: Tree<number>) => t;`, options: [{ strict: true }] },
+            { code: `export type Box<A> = { readonly value: A }; export const a = (b: Box<number>) => b;`, options: [{ strict: true }] },
+            { code: `const KEYS = ['a', 'b'] as const; export const has = (k: string) => KEYS.includes(k);`, options: [{ strict: true }] },
+            { code: `const TAGS = new Set(['a', 'b']); export const has = (k: string) => TAGS.has(k);`, options: [{ strict: true }] },
+            { code: `import { Schema } from 'effect'; const Mode = Schema.Literals(['a', 'b']); export const make = <A>(x: A) => Schema.Struct({ mode: Mode, x });`, options: [{ strict: true }] },
+            { code: `import { Schema } from 'effect'; const Leaf = Schema.Struct({ x: Schema.Number }); export const Root = Schema.Struct({ leaf: Leaf });`, options: [{ strict: true }] },
+            { code: `import { Schema } from 'effect'; const HUES = ['a', 'b'] as const satisfies readonly string[]; export const Hue = Schema.Literals(HUES);`, options: [{ strict: true }] },
+            { code: `const KEYS = ['a', 'b'] as const; export type Key = (typeof KEYS)[number];`, options: [{ strict: true }] },
+            { code: `const TABLE = [['a', 1], ['b', 2]] as const; it.each(TABLE)('%s', (k, v) => expect(k).toBeTruthy());`, options: [{ strict: true }] },
+            { code: `const ROWS = [{ input: 'a' }] as const; test.for(ROWS)('case', ({ input }) => expect(input).toBe('a'));`, options: [{ strict: true }] },
         ],
         invalid: [
             {
@@ -52,6 +73,21 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
                     ['singleUse', 1],
                     ['singleUse', 2],
                     ['singleUse', 3],
+                ],
+            },
+            {
+                code: `type Box<A> = { readonly value: A };\nexport const a = (b: Box<number>) => b;`,
+                options: [{ strict: true }],
+                errors: [['singleUse', 1]],
+            },
+            {
+                code: `import { Schema } from 'effect';\nconst KEYS = ['a', 'b'] as const;\nconst FIELDS = { a: Schema.String };\nconst TAGS = new Set(['x', 'y']);\nconst Mode = Schema.Literals(['on', 'off']);\nexport const Config = { keys: Schema.Literals(KEYS), schema: Schema.Struct(FIELDS), size: TAGS.size, isMode: Schema.is(Mode) };`,
+                options: [{ strict: true }],
+                errors: [
+                    ['singleUse', 2],
+                    ['singleUse', 3],
+                    ['singleUse', 4],
+                    ['singleUse', 5],
                 ],
             },
         ],
@@ -86,9 +122,43 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
             },
         ],
     },
+    'no-map-then-get-somes': {
+        valid: [`import { Array, pipe } from 'effect'; const a = Array.getSomes(xs); const b = pipe(xs, Array.filter(keep), Array.getSomes); const c = Array.filterMap(xs, read);`, `import { Record } from 'effect'; const a = Record.getSomes(record);`],
+        invalid: [
+            {
+                code: `import { Array, flow, pipe } from 'effect';\nArray.getSomes(xs.map(read));\nArray.getSomes(Array.map(xs, read));\npipe(xs, Array.map(read), Array.getSomes);\nxs.pipe(Array.map(read), Array.getSomes);\nflow(Array.map(read), Array.getSomes);`,
+                errors: [
+                    ['twoPass', 2],
+                    ['twoPass', 3],
+                    ['twoPass', 4],
+                    ['twoPass', 5],
+                    ['twoPass', 6],
+                ],
+            },
+        ],
+    },
     'no-range-by-last-index': {
         valid: [`import { Array } from 'effect'; Array.range(1, n); Array.range(0, n);`],
         invalid: [{ code: `import { Array } from 'effect'; Array.range(0, n - 1);`, errors: [['range', 1]] }],
+    },
+    'no-if-return-ladder': {
+        valid: [
+            `const f = (x: number) => { if (x === 0) { return 'zero'; } if (x === 1) { return 'one'; } return 'many'; };`,
+            `const guard = (a: boolean, b: boolean, c: boolean) => { if (a) { return; } if (b) { return; } if (c) { return; } run(); };`,
+            `function* gen(a: boolean, b: boolean, c: boolean) { if (a) { return yield* err1; } if (b) { return yield* err2; } if (c) { return yield* err3; } return ok; }`,
+            `const mixed = (a: boolean, b: boolean, c: boolean, d: boolean) => { if (a) { return 1; } if (b) { return 2; } if (c) { return; } if (d) { return 3; } return 4; };`,
+            `const sideEffect = (a: boolean, b: boolean, c: boolean) => { if (a) { log(); return 1; } if (b) { log(); return 2; } if (c) { log(); return 3; } return 4; };`,
+        ],
+        invalid: [
+            {
+                code: `const label = (x: number) => {\nif (x === 1) { return 'a'; }\nif (x === 2) { return 'b'; }\nif (x === 3) { return 'c'; }\nreturn 'd';\n};`,
+                errors: [['ladder', 2]],
+            },
+            {
+                code: `const classify = (x: number) => {\nif (x < 0) return 'neg';\nif (x === 0) return 'zero';\nif (x < 10) return 'small';\nif (x < 100) return 'mid';\nreturn 'large';\n};`,
+                errors: [['ladder', 2]],
+            },
+        ],
     },
     'no-immediately-invoked-function': {
         valid: [`const a = (function* () { yield 1; })();`, `run(() => 1);`],
@@ -104,6 +174,28 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
                     ['loop', 2],
                     ['loop', 3],
                     ['branch', 4],
+                ],
+            },
+        ],
+    },
+    'no-local-array-mutation': {
+        valid: [
+            `const register = (deps: string[]) => { deps.push('a'); }; config.configFileDependencies.push('b');`,
+            `const seq = makeHostSeq(); seq.push(1); const stack = new Stack(); stack.pop();`,
+            `import { Array } from 'effect'; const xs = [3, 1, 2]; const a = Array.sort(xs, order); const b = xs.toSorted(); const c = xs.toReversed();`,
+        ],
+        invalid: [
+            {
+                code: `const xs: number[] = [];\nxs.push(1);\nxs.pop();\nxs.shift();\nxs.unshift(0);\nxs.splice(0, 1);\nxs.sort();\nxs.reverse();\nconst ys = new Array<number>();\nys.push(2);`,
+                errors: [
+                    ['mutation', 2],
+                    ['mutation', 3],
+                    ['mutation', 4],
+                    ['mutation', 5],
+                    ['mutation', 6],
+                    ['mutation', 7],
+                    ['mutation', 8],
+                    ['mutation', 10],
                 ],
             },
         ],
@@ -315,6 +407,28 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
         valid: [`new Worker(new URL('./worker.ts', import.meta.url), { name: 'x' });`],
         invalid: [{ code: `new Worker(source, { eval: true });`, errors: [['evaluated', 1]] }],
     },
+    'no-render-intl-allocation': {
+        valid: [
+            `import { Html } from 'effect/ui/html'; const fmt = new Intl.NumberFormat('en'); Html.component('a').make({ update: (m) => m, view: (h, m) => h.span(fmt.format(m)) });`,
+            `import { Html } from 'effect/ui/html'; const cache = new Map(); Html.component('a').make({ update: (m) => m, view: (h) => cache.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag)) });`,
+            `import { Html } from 'effect/ui/html'; Html.component('a').make({ init: () => new Intl.NumberFormat('en'), update: (m) => m, view: (h) => h.div() });`,
+        ],
+        invalid: [
+            {
+                code: `import { Component } from 'effect/ui';\nimport { Html } from 'effect/ui/html';\nHtml.component('a').make({\nupdate: ($, m) => new Intl.PluralRules('en').select(m),\nview: (h, m) => h.span(new Intl.NumberFormat('en').format(m)),\nparts: (p) => ({ label: new Intl.ListFormat('en').format(p.props.items) }) });\nComponent.define('b').logic({\nupdate: ($) => new globalThis.Intl.DateTimeFormat('en').format($.model) });`,
+                errors: [
+                    ['allocated', 4],
+                    ['allocated', 5],
+                    ['allocated', 6],
+                    ['allocated', 8],
+                ],
+            },
+            {
+                code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => {\nconst local = new Map();\nreturn local.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag));\n} });`,
+                errors: [['allocated', 5]],
+            },
+        ],
+    },
     'no-undetached-listener': {
         valid: [`const a = () => { process.on('exit', stop); return () => process.off('exit', stop); }; const b = (signal) => { window.addEventListener('x', run, { signal }); }; process.on('exit', stop);`],
         invalid: [
@@ -328,14 +442,35 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
         ],
     },
     'pure-ui-callback': {
-        valid: [`import { Html } from 'effect/ui'; Html.component('a').make({ update: (model) => model, view: (model) => h.div(model) }); document.title;`],
+        valid: [
+            `import { Html } from 'effect/ui'; Html.component('a').make({ update: (model) => model, view: (model) => h.div(model) }); document.title;`,
+            `import { Html } from 'effect/ui/html'; const Widget = { of: <A>(schema: A) => Html.component('a').make({ update: (m) => m, view: (h) => h.div() }) }; export { Widget };`,
+            `import { Html, HtmlKeyboard } from 'effect/ui/html'; const KEYS = HtmlKeyboard.shortcuts([{ key: 'Escape', message: Msg.Close() }]); Html.component('a').make({ view: (h) => h.div.on('keydown', KEYS) });`,
+            `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ view: (h, model) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Select({ id: model.id }) }])) });`,
+            `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ parts: (p, model) => { const active = model.id; return { root: p.part((b) => b.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Select({ id: active }) }]))) }; } });`,
+        ],
         invalid: [
             {
-                code: `import { Effect } from 'effect';\nimport { Html, Mount } from 'effect/ui';\nHtml.component('a').make({\nupdate: () => Effect.runSync(run),\nview: () => document.title,\nhead: () => Mount.make(f) });`,
+                code: `import { Effect } from 'effect';\nimport { Html, Mount } from 'effect/ui';\nHtml.component('a').make({\nupdate: () => Effect.runSync(run),\nview: () => document.title,\nhead: () => Mount.make(f),\nparts: () => window.innerWidth });`,
                 errors: [
                     ['run', 4],
                     ['global', 5],
                     ['definition', 6],
+                    ['global', 7],
+                ],
+            },
+            {
+                code: `import { Component } from 'effect/ui';\nimport { Html } from 'effect/ui/html';\nconst makeWidget = (sink: unknown) => Html.component('a').make({ view: () => sink });\nfunction makePanel() { return Component.define('b').make({ view: () => null }); }`,
+                errors: [
+                    ['factory', 3],
+                    ['factory', 4],
+                ],
+            },
+            {
+                code: `import { Html, HtmlKeyboard } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Escape', message: Msg.Close() }])),\nparts: (p) => ({ root: p.part((b) => b.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Submit() }]))) }) });`,
+                errors: [
+                    ['shortcuts', 3],
+                    ['shortcuts', 4],
                 ],
             },
         ],
@@ -346,6 +481,29 @@ const CASES: Record.ReadonlyRecord<string, { readonly valid: readonly string[]; 
 
 Object.assign(RuleTester, { describe, it });
 const tester = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } });
-Record.toEntries(Record.intersection(plugin.rules, CASES, (rule, { valid, invalid }) => ({ rule, valid: [...valid], invalid: invalid.map(({ code, errors, output = null }) => ({ code, output, errors: errors.map(([messageId, line]) => ({ messageId, line })) })) }))).forEach(([name, { rule, ...cases }]) =>
-    tester.run(name, rule, cases),
-);
+Record.toEntries(
+    Record.intersection(plugin.rules, CASES, (rule, { valid, invalid }) => ({
+        rule,
+        valid: valid.map((entry) => (typeof entry === 'string' ? entry : { code: entry.code, ...(entry.options === undefined ? {} : { options: [...entry.options] }) })),
+        invalid: invalid.map(({ code, errors, options, output = null }) => ({ code, output, ...(options === undefined ? {} : { options: [...options] }), errors: errors.map(([messageId, line]) => ({ messageId, line })) })),
+    })),
+).forEach(([name, { rule, ...cases }]) => tester.run(name, rule, cases));
+
+describe('configs', () => {
+    it('keeps strict-only rules out of recommended', () => {
+        expect(recommended.rules['rasm/no-render-intl-allocation']).toBe('error');
+        expect(recommended.rules['rasm/pure-ui-callback']).toBe('error');
+        expect(recommended.rules['rasm/no-single-use-declaration']).toBe('error');
+        expect(['rasm/no-if-return-ladder', 'rasm/no-local-array-mutation', 'rasm/no-map-then-get-somes'].map((name) => recommended.rules[name])).toStrictEqual([undefined, undefined, undefined]);
+    });
+
+    it('enables strict-only rules and strict single-use mode in strict', () => {
+        expect(strict.extends).toContain(recommended);
+        expect(strict.rules).toStrictEqual({
+            'rasm/no-if-return-ladder': 'error',
+            'rasm/no-local-array-mutation': 'error',
+            'rasm/no-map-then-get-somes': 'error',
+            'rasm/no-single-use-declaration': ['error', { strict: true }],
+        });
+    });
+});

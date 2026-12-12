@@ -20,6 +20,7 @@
     "exports": {
         ".": "./plugin.ts",
         "./configs/recommended.config": "./configs/recommended.config.ts",
+        "./configs/strict.config": "./configs/strict.config.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -29,6 +30,7 @@
         "exports": {
             ".": "./dist/plugin.js",
             "./configs/recommended.config": "./dist/configs/recommended.config.js",
+            "./configs/strict.config": "./dist/configs/strict.config.js",
             "./package.json": "./package.json"
         },
         "access": "public"

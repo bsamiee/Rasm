@@ -26,10 +26,8 @@ const members = (node: ESTree.Node | null | undefined, nested: boolean): readonl
     if (holder?.type === 'ClassDeclaration' || holder?.type === 'ClassExpression') {
         return holder.body.body.flatMap((element) => (element.type === 'PropertyDefinition' && element.static && element.value !== null ? held(element, element.value, nested) : []));
     }
-    if (holder?.type === 'CallExpression' && holder.callee.type === 'MemberExpression' && Nodes.key(holder.callee) === 'assign') {
-        return holder.arguments.flatMap((argument) => members(argument, nested));
-    }
-    return holder?.type === 'VariableDeclarator' ? members(holder.init, nested) : [];
+    const children = holder?.type === 'CallExpression' && holder.callee.type === 'MemberExpression' && Nodes.key(holder.callee) === 'assign' ? holder.arguments : [];
+    return holder?.type === 'VariableDeclarator' ? members(holder.init, nested) : children.flatMap((argument) => members(argument, nested));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

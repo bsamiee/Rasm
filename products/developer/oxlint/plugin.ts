@@ -5,10 +5,13 @@ import { noSingleUseDeclaration } from '#/rules/bindings/no-single-use-declarati
 import { noDedupeByIndexOf } from '#/rules/collections/no-dedupe-by-index-of';
 import { noExtremumBySort } from '#/rules/collections/no-extremum-by-sort';
 import { noJoinedKey } from '#/rules/collections/no-joined-key';
+import { noMapThenGetSomes } from '#/rules/collections/no-map-then-get-somes';
 import { noRangeByLastIndex } from '#/rules/collections/no-range-by-last-index';
+import { noIfReturnLadder } from '#/rules/control-flow/no-if-return-ladder';
 import { noImmediatelyInvokedFunction } from '#/rules/control-flow/no-immediately-invoked-function';
 import { noImperative } from '#/rules/control-flow/no-imperative';
 import { noLiftedCondition } from '#/rules/control-flow/no-lifted-condition';
+import { noLocalArrayMutation } from '#/rules/control-flow/no-local-array-mutation';
 import { preferIfStatement } from '#/rules/control-flow/prefer-if-statement';
 import { preferUndefinedOr } from '#/rules/control-flow/prefer-undefined-or';
 import { noDroppedTracerLogger } from '#/rules/effects/no-dropped-tracer-logger';
@@ -34,6 +37,7 @@ import { noAssertedRowType } from '#/rules/types/no-asserted-row-type';
 import { noReadonlyWrapper } from '#/rules/types/no-readonly-wrapper';
 import { noUncheckedTypePredicate } from '#/rules/types/no-unchecked-type-predicate';
 import { noEvalWorker } from '#/rules/web/no-eval-worker';
+import { noRenderIntlAllocation } from '#/rules/web/no-render-intl-allocation';
 import { noUndetachedListener } from '#/rules/web/no-undetached-listener';
 import { pureUiCallback } from '#/rules/web/pure-ui-callback';
 
@@ -56,12 +60,15 @@ export default definePlugin({
         'no-fold-over-run-collect': noFoldOverRunCollect,
         'no-forwarded-member': noForwardedMember,
         'no-function-scoped-schema': noFunctionScopedSchema,
+        'no-if-return-ladder': noIfReturnLadder,
         'no-ignored-exit-code': noIgnoredExitCode,
         'no-immediately-invoked-function': noImmediatelyInvokedFunction,
         'no-imperative': noImperative,
         'no-joined-key': noJoinedKey,
         'no-joined-path': noJoinedPath,
         'no-lifted-condition': noLiftedCondition,
+        'no-local-array-mutation': noLocalArrayMutation,
+        'no-map-then-get-somes': noMapThenGetSomes,
         'no-nested-run': noNestedRun,
         'no-packed-binding': noPackedBinding,
         'no-piped-uninterruptible-fork': noPipedUninterruptibleFork,
@@ -69,6 +76,7 @@ export default definePlugin({
         'no-range-by-last-index': noRangeByLastIndex,
         'no-readonly-wrapper': noReadonlyWrapper,
         'no-reexport': noReexport,
+        'no-render-intl-allocation': noRenderIntlAllocation,
         'no-run-outside-program': noRunOutsideProgram,
         'no-single-use-declaration': noSingleUseDeclaration,
         'no-unchecked-type-predicate': noUncheckedTypePredicate,

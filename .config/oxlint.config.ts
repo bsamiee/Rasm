@@ -1,4 +1,5 @@
 import recommended from '@rasm/oxlint/configs/recommended.config';
+import strict from '@rasm/oxlint/configs/strict.config';
 import { defineConfig } from 'oxlint';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -381,6 +382,17 @@ export default defineConfig({
         {
             files: ['**/tools/ast-grep/grammars/*.js'],
             rules: { 'no-underscore-dangle': 'off' },
+        },
+        {
+            files: [
+                '**/libs/typescript/{web,graphics/color,data/search,typography/metrics}/**/*.ts',
+                '**/products/{apps/chrome,web,developer/stylelint,developer/oxlint}/**/*.ts',
+                '**/tests/support/typescript/playwright/**/*.ts',
+                '**/tests/libs/typescript/web/**/*.ts',
+                '**/tests/products/{apps/chrome,developer/{oxlint,stylelint}}/**/*.ts',
+            ],
+            excludeFiles: ['**/products/apps/chrome/varaq/**'],
+            rules: strict.rules,
         },
     ],
 });
