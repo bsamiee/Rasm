@@ -102,6 +102,8 @@ const isConditionalSubpath = (subpath: string, target: unknown): target is Recor
     return isPlainRecord(target) && Record.keys(target).length > 0 && Record.values(target).every((entry) => Predicate.isString(entry) && entry.startsWith(prefix) && Option.isSome(toDistPath(entry)) && !entry.slice(prefix.length).includes('/'));
 };
 
+const isTypesSubpath = (subpath: string, target: unknown): target is { readonly types: string } => isPlainRecord(target) && Record.keys(target).length === 1 && target['types'] === `${subpath}.d.ts`;
+
 const check = {
     tsconfig: (
         treeRoot: string,
@@ -225,7 +227,7 @@ const check = {
                                 Match.when('.', () => target === './plugin.ts' || (nonManifestExportCount === 1 && Predicate.isString(target) && /^\.\/(?!index\.ts$)[^/*]+\.(?:[cm]?ts|tsx)$/u.test(target))),
                                 Match.when('./executors/*/executor', () => manifest.executors !== undefined && target === './executors/*/executor.ts'),
                                 Match.when('./generators/*/generator', () => manifest.generators !== undefined && target === './generators/*/generator.ts'),
-                                Match.orElse(() => /^\.\/[^*]+$/u.test(key) && (Predicate.isString(target) ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2) : isConditionalSubpath(key, target))),
+                                Match.orElse(() => /^\.\/[^*]+$/u.test(key) && (Predicate.isString(target) ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2) : isConditionalSubpath(key, target) || isTypesSubpath(key, target))),
                             );
                       return valid ? [] : [{ sourceProject: name, file, message: `export ${Formatter.formatJson(key)} violates closed 1:1 exports` }];
                   })),
@@ -251,6 +253,10 @@ const check = {
                         ? published === target
                         : Match.value(target).pipe(
                               Match.when(Predicate.isString, (value) => Option.exists(toDistPath(value), (distPath) => published === distPath)),
+                              Match.when(
+                                  (held: unknown): held is { readonly types: string } => isTypesSubpath(key, held),
+                                  (record) => Equal.equals(published, record),
+                              ),
                               Match.when(
                                   (held: unknown): held is Record.ReadonlyRecord<string, string> => isConditionalSubpath(key, held),
                                   (record) => Option.exists(Option.all(Record.map(record, toDistPath)), (distTarget) => Equal.equals(published, distTarget)),

@@ -289,4 +289,65 @@ describe('typescript', () => {
         expect(violations).toStrictEqual(expect.arrayContaining(expected));
         expect(violations).toHaveLength(expected.length);
     });
+
+    it('allows closed types-only subpath exports for ambient declarations and rejects wrong paths or extra keys', async () => {
+        const expected = [
+            { sourceProject: 'bad-types-path', file: 'libs/bad-types-path/package.json', message: 'export "./client" violates closed 1:1 exports' },
+            { sourceProject: 'bad-types-path', file: 'libs/bad-types-path/package.json', message: 'publishConfig.exports["./client"] does not match exports' },
+            { sourceProject: 'bad-types-extra', file: 'libs/bad-types-extra/package.json', message: 'export "./client" violates closed 1:1 exports' },
+            { sourceProject: 'bad-types-extra', file: 'libs/bad-types-extra/package.json', message: 'publishConfig.exports["./client"] does not match exports' },
+            { sourceProject: 'bad-pub-types', file: 'libs/bad-pub-types/package.json', message: 'publishConfig.exports["./client"] does not match exports' },
+        ];
+
+        const violations = await checked({
+            projects: {
+                'good-types': { projectFiles: [] },
+                'bad-types-path': { projectFiles: [] },
+                'bad-types-extra': { projectFiles: [] },
+                'bad-pub-types': { projectFiles: [] },
+            },
+            files: {
+                'libs/good-types/package.json': {
+                    name: '@test/good-types',
+                    description: 'Ambient client declaration export',
+                    type: 'module',
+                    exports: { './client': { types: './client.d.ts' }, './package.json': './package.json' },
+                    publishConfig: { exports: { './client': { types: './client.d.ts' }, './package.json': './package.json' } },
+                },
+                'libs/good-types/client.d.ts': '',
+                'libs/good-types/tsconfig.json': {},
+                'libs/bad-types-path/package.json': {
+                    name: '@test/bad-types-path',
+                    description: 'Wrong types path for subpath',
+                    type: 'module',
+                    exports: { './client': { types: './other.d.ts' }, './package.json': './package.json' },
+                    publishConfig: { exports: { './client': { types: './other.d.ts' }, './package.json': './package.json' } },
+                },
+                'libs/bad-types-path/other.d.ts': '',
+                'libs/bad-types-path/tsconfig.json': {},
+                'libs/bad-types-extra/package.json': {
+                    name: '@test/bad-types-extra',
+                    description: 'Extra condition beside ambient types',
+                    type: 'module',
+                    exports: { './client': { types: './client.d.ts', default: './client.ts' }, './package.json': './package.json' },
+                    publishConfig: { exports: { './client': { types: './client.d.ts', default: './dist/client.js' }, './package.json': './package.json' } },
+                },
+                'libs/bad-types-extra/client.d.ts': '',
+                'libs/bad-types-extra/client.ts': '',
+                'libs/bad-types-extra/tsconfig.json': {},
+                'libs/bad-pub-types/package.json': {
+                    name: '@test/bad-pub-types',
+                    description: 'Mismatched publishConfig types subpath',
+                    type: 'module',
+                    exports: { './client': { types: './client.d.ts' }, './package.json': './package.json' },
+                    publishConfig: { exports: { './client': { types: './dist/client.d.ts' }, './package.json': './package.json' } },
+                },
+                'libs/bad-pub-types/client.d.ts': '',
+                'libs/bad-pub-types/tsconfig.json': {},
+            },
+        });
+
+        expect(violations).toStrictEqual(expect.arrayContaining(expected));
+        expect(violations).toHaveLength(expected.length);
+    });
 });
