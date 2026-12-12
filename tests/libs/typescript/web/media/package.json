@@ -7,16 +7,16 @@
         "@6over3/zeroperl-ts": "catalog:",
         "@effect/vitest": "catalog:",
         "@napi-rs/canvas": "catalog:",
+        "@rasm/testing": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@types/node": "catalog:",
         "@uswriting/exiftool": "catalog:",
+        "@vitest/browser-playwright": "catalog:",
+        "axe-core": "catalog:",
         "effect": "catalog:",
+        "html-validate": "catalog:",
         "thumbhash": "catalog:",
+        "vite": "catalog:",
         "vitest": "catalog:"
-    },
-    "nx": {
-        "metadata": {
-            "vitestIsolate": true
-        }
     }
 }

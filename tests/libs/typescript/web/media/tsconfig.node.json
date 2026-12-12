@@ -1,0 +1,18 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "lib": ["esnext", "dom"],
+        "types": ["node"]
+    },
+    "include": ["*.test.ts", "vitest.config.ts"],
+    "exclude": ["*.browser.test.ts"],
+    "references": [
+        {
+            "path": "../../../../../libs/typescript/web/media"
+        },
+        {
+            "path": "../../../../support/typescript"
+        }
+    ]
+}

@@ -1,13 +1,18 @@
 {
     "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"],
-        "lib": ["esnext", "dom"]
-    },
+    "files": [],
     "references": [
         {
             "path": "../../../../../libs/typescript/web/media"
+        },
+        {
+            "path": "../../../../support/typescript"
+        },
+        {
+            "path": "./tsconfig.node.json"
+        },
+        {
+            "path": "./tsconfig.browser.json"
         }
     ]
 }
