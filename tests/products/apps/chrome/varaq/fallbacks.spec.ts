@@ -84,9 +84,10 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
     expect(tickPopup.url()).toMatch(/\/popup\.html$/u);
     await tickPopup.close();
 
+    const expectedPopup = `chrome-extension://${extension.id}/popup.html`;
     await page.goto('chrome://settings/');
     await page.bringToFront();
-    await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? '' : browser.action.getPopup({ tabId: tab.id }))))).toBe('popup.html');
+    await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? '' : browser.action.getPopup({ tabId: tab.id }))))).toBe(expectedPopup);
     const settingsPopup = await extension.popup(page);
     await expect(settingsPopup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
     await expect(settingsPopup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
@@ -97,7 +98,7 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
     const fileAllowed = await worker.evaluate(() => browser.extension.isAllowedFileSchemeAccess());
     await page.goto(pathToFileURL(file).href);
     await page.bringToFront();
-    await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? 'missing' : browser.action.getPopup({ tabId: tab.id }))))).toBe(fileAllowed ? '' : 'popup.html');
+    await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? 'missing' : browser.action.getPopup({ tabId: tab.id }))))).toBe(fileAllowed ? '' : expectedPopup);
     if (fileAllowed) {
         const panel = await openOverlay(page, 'action');
         await expect(panel.locator('.card-title', { hasText: 'Open Peer' })).toBeVisible();
