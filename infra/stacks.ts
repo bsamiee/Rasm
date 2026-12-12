@@ -21,7 +21,7 @@ import { Repository } from '#/repository';
 
 const Rows = <const K extends string>(keys: readonly K[]) => Schema.fromJsonString(Schema.StructWithRest(Schema.Struct(Struct.Record(keys, Schema.NonEmptyString)), [Schema.Record(Schema.String, Schema.String)]));
 const Installed = Rows(Machine.secrets.installed);
-const Deployed = Rows([...Machine.secrets.installed, ...Machine.secrets.provisioned, ...Repository.secrets, 'DOPPLER_IAC_TOKEN']);
+const Deployed = Rows([...Repository.secrets, 'DOPPLER_IAC_TOKEN']);
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -53,7 +53,7 @@ const stacks = Command.make(
         const root = relative(workspaceRoot, process.cwd()) || '.';
         const programs = Option.match(deploy, {
             onNone: () => Effect.flatMap(read('dev'), Schema.decodeEffect(Installed)).pipe(Effect.map((rows) => [[{ stackName: Machine.local.host, program: Machine.install(rows) }]])),
-            onSome: ({ rows }) => Effect.map(Repository.read, (repository) => [[{ stackName: repository.project, program: repository.stack(rows) }], Record.collect(Machine.hosts, (host) => ({ stackName: host, program: Machine.provision(host, repository, rows) }))]),
+            onSome: ({ rows }) => Effect.map(Repository.read, (repository) => [[{ stackName: repository.project, program: repository.stack(rows) }]]),
         });
         const hosted = Effect.try({ try: () => Record.findFirst(readCachedProjectGraph().nodes, ({ data }) => data.root === root), catch: InfraError.from({ _tag: 'Unloadable' }, `${root} project graph`) }).pipe(
             Effect.flatMap((found) => Effect.fromOption(found, () => InfraError.of({ _tag: 'Missing' }, root))),

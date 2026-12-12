@@ -507,7 +507,6 @@ catalog:
     '@pulumi/awsx': '3.16.0-alpha.1796451428'
     '@pulumi/cloudflare': '6.26.0-alpha.1796884685'
     '@pulumi/cloudinit': '1.7.0-alpha.1796449069'
-    '@pulumi/command': '1.4.0-alpha.1796876219'
     '@pulumi/docker': '5.4.0-alpha.1796859395'
     '@pulumi/docker-build': '0.1.0-alpha.1796341602'
     '@pulumi/eks': '4.7.0-alpha.1796453120'
@@ -708,7 +707,6 @@ catalogs:
         '@opentui/keymap': ^0.9.17
         '@playwright/test': ^1.66.0-0
         '@pulumi/cloudflare': ^6.0.0-0
-        '@pulumi/command': ^1.0.0-0
         '@pulumi/pulumi': ^3.274.0-0
         '@types/web-app-manifest': ^1.0.9
         '@uswriting/exiftool': ^1.0.9
@@ -769,7 +767,6 @@ peerDependencyRules:
 # --- [BUILDS] ---------------------------------------------------------------------------
 
 allowBuilds:
-    '@pulumi/command': false
     '@pulumi/docker': false
     '@pulumi/docker-build': false
     core-js: true

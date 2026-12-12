@@ -321,9 +321,6 @@ catalogs:
     '@pulumi/cloudflare':
       specifier: 6.26.0-alpha.1796884685
       version: 6.26.0-alpha.1796884685
-    '@pulumi/command':
-      specifier: 1.4.0-alpha.1796876219
-      version: 1.4.0-alpha.1796876219
     '@pulumi/docker':
       specifier: 5.4.0-alpha.1796859395
       version: 5.4.0-alpha.1796859395
@@ -1081,9 +1078,6 @@ importers:
       '@pulumi/cloudflare':
         specifier: 'catalog:'
         version: 6.26.0-alpha.1796884685(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      '@pulumi/command':
-        specifier: 'catalog:'
-        version: 1.4.0-alpha.1796876219(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/docker':
         specifier: 'catalog:'
         version: 5.4.0-alpha.1796859395(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
@@ -1096,9 +1090,6 @@ importers:
       '@pulumi/github':
         specifier: 'catalog:'
         version: 6.16.0-alpha.1796882972(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      '@pulumi/hostinger':
-        specifier: link:sdks/hostinger/nodejs
-        version: link:sdks/hostinger/nodejs
       '@pulumi/minio':
         specifier: link:sdks/minio/nodejs
         version: link:sdks/minio/nodejs
@@ -9528,9 +9519,6 @@ packages:
 
   '@pulumi/cloudflare@6.26.0-alpha.1796884685':
     resolution: {integrity: sha512-32IBrOkx1AhUoB3d58i3mZIfz09cpnj+hISnPNMXWXtkzepYvny7qt9h1gM3YfhEwMw3lS+4aMyxPC4eSIRqSA==}
-
-  '@pulumi/command@1.4.0-alpha.1796876219':
-    resolution: {integrity: sha512-nS1pO8bTaAdJa4xUuNKSj0Ls4jwT33zJJrCQdY9uzvVA6EjF8pas/JCPQMESklKHZpSZXFIX6lrcP4THM6oPLw==}
 
   '@pulumi/docker-build@0.1.0-alpha.1796341602':
     resolution: {integrity: sha512-6xWE9Z+kl6kye3B3v5n3VGHuWoVUgCs0dUi0Mj7Z69wCS7FRlO8A5Uxigx28/Szkpbyz3F6ilPfwbYPqYYmlYg==}
@@ -18207,14 +18195,6 @@ snapshots:
       - typescript
 
   '@pulumi/cloudflare@6.26.0-alpha.1796884685(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
-    dependencies:
-      '@pulumi/pulumi': 3.281.0-alpha.x8623edb(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-    transitivePeerDependencies:
-      - supports-color
-      - ts-node
-      - typescript
-
-  '@pulumi/command@1.4.0-alpha.1796876219(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.281.0-alpha.x8623edb(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
     transitivePeerDependencies:

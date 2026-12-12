@@ -1,44 +1,21 @@
-import { hash } from 'node:crypto';
-import { isIPv4 } from 'node:net';
 import aws from '@pulumi/aws';
-import { DnsRecord, getZoneOutput, R2Bucket, R2BucketLifecycle } from '@pulumi/cloudflare';
-import { remote } from '@pulumi/command';
-import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Tag, type types, Volume } from '@pulumi/docker';
+import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
-import { ActionsVariable } from '@pulumi/github';
 import minio from '@pulumi/minio';
 import { all, type CustomResourceOptions, getProject, type Input, interpolate, jsonStringify, type Output, output, secret } from '@pulumi/pulumi';
-import { getDeviceOutput } from '@pulumi/tailscale';
-import { Secret } from '@pulumiverse/doppler';
 import { Session } from '@rasm/web-hosting/auth/session';
 import type { planContainer } from '@rasm/web-hosting/deploy/container.node';
-import { R2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
 import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
-import type { Repository } from '#/repository';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Role = Data.TaggedEnum<{
-    Cache: { readonly name: string; readonly kept: Duration.Duration; readonly abort: Duration.Duration };
-    Bucket: { readonly name: string; readonly kept: Duration.Duration; readonly abort: Duration.Duration };
-    Runner: { readonly label: string };
-    Apps: { readonly owner: string };
-    History: { readonly name: string };
-    NixCache: { readonly name: string; readonly kept: Duration.Duration; readonly repositories: readonly `${string}/${string}`[] };
-}>;
-interface Row {
-    readonly address: string;
-    readonly tags: readonly `tag:${string}`[];
-    readonly roles: readonly Role[];
-}
 type Secrets<K extends keyof typeof Machine.secrets> = Readonly<Record<(typeof Machine.secrets)[K][number], string>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ENTRYPOINTS = { web: 80, websecure: 443 } as const;
 const { images } = manifest.nx.metadata.docker;
-const { assets } = manifest.nx.metadata.pulumi;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,51 +26,23 @@ class Storage extends Schema.Opaque<Storage>()(Schema.Struct(Struct.Record(['ser
 class Machine extends Data.Class<{
     readonly name: string;
     readonly zone: string;
-    readonly roles: readonly Role[];
     readonly provider: Provider;
     readonly builder: dockerBuild.Provider;
     readonly network: Input<string>;
-    readonly remote: Option.Option<{ readonly zoneId: Input<string>; readonly target: Input<string> }>;
 }> {
     // --- [FLEET]
 
-    static readonly Role = Data.taggedEnum<Role>();
-    static readonly hosts = {
-        'lucky.parametric-arsenal.cloud': {
-            address: '31.97.131.41',
-            tags: ['tag:server'],
-            roles: [
-                { _tag: 'History', name: 'atuin' },
-                { _tag: 'NixCache', name: 'nix-cache', kept: Duration.days(30), repositories: ['bsamiee/Parametric_Forge'] },
-            ],
-        },
-        'derby.parametric-arsenal.cloud': {
-            address: '45.90.223.193',
-            tags: ['tag:server'],
-            roles: [
-                { _tag: 'Cache', name: 'nx-cache', kept: Duration.days(30), abort: Duration.days(1) },
-                { _tag: 'Bucket', name: 'cargo', kept: Duration.days(14), abort: Duration.days(1) },
-                { _tag: 'Runner', label: 'unreal' },
-            ],
-        },
-    } as const satisfies Record.ReadonlyRecord<string, Row>;
     static readonly local = { host: 'local.rasm.localhost', owner: 'owner@rasm.localhost' } as const;
     static readonly Storage = Storage;
 
     // --- [CONSTRUCTION]
 
-    static readonly on = (host: string, { network, hub, running = [] }: { readonly network?: Input<string>; readonly hub?: Readonly<Record<'DOCKERHUB_USERNAME' | 'DOCKERHUB_TOKEN', string>> | undefined; readonly running?: readonly types.input.ProviderRegistryAuth[] } = {}) => {
+    static readonly on = (host: string, { network, hub }: { readonly network?: Input<string>; readonly hub?: Readonly<Record<'DOCKERHUB_USERNAME' | 'DOCKERHUB_TOKEN', string>> | undefined } = {}) => {
         const [name, ...labels] = String.split(host, '.');
         const zone = labels.join('.');
-        const row = Record.get<string, Row>(Machine.hosts, host);
-        const roles = Option.match(row, { onNone: () => [Machine.Role.Apps({ owner: Machine.local.owner })], onSome: Struct.get('roles') });
-        const dialed = Option.isSome(row) ? { host: `ssh://root@${name}` } : undefined;
-        const pulling = UndefinedOr.map(hub, (rows) => [{ address: 'registry-1.docker.io', username: rows.DOCKERHUB_USERNAME, password: rows.DOCKERHUB_TOKEN }, ...(roles.some(Machine.Role.$is('Runner')) ? running : [])]);
-        const provider = new Provider(host, { ...dialed, registryAuth: pulling });
-        const located = Option.map(row, ({ address }) => [address, getZoneOutput({ filter: { name: zone } }).zoneId] as const).pipe(
-            Option.map(([address, zoneId]) => ({ zoneId, target: network === undefined ? new DnsRecord(host, { zoneId, name: host, type: 'A', content: address, ttl: 1, proxied: false }).name : host })),
-        );
-        return new Machine({ name, zone, roles, provider, builder: new dockerBuild.Provider(host, { ...dialed }), network: network ?? new Network(host, { name: getProject() }, { provider }).name, remote: located });
+        const pulling = UndefinedOr.map(hub, (rows) => [{ address: 'registry-1.docker.io', username: rows.DOCKERHUB_USERNAME, password: rows.DOCKERHUB_TOKEN }]);
+        const provider = new Provider(host, { registryAuth: pulling });
+        return new Machine({ name, zone, provider, builder: new dockerBuild.Provider(host), network: network ?? new Network(host, { name: getProject() }, { provider }).name });
     };
 
     // --- [ROUTING]
@@ -106,8 +55,7 @@ class Machine extends Data.Class<{
     route(service: string, port: number, extra: Readonly<Record<string, string>> = {}) {
         const address = `${service}.${this.zone}`;
         const stated = { 'traefik.enable': 'true', [`traefik.http.routers.${service}.rule`]: `Host(\`${address}\`)`, [`traefik.http.routers.${service}.entrypoints`]: Machine.entrypoint, [`traefik.http.services.${service}.loadbalancer.server.port`]: `${port}`, ...extra };
-        const named = Option.toArray(this.remote).map(({ zoneId, target }) => new DnsRecord(address, { zoneId, name: address, type: 'CNAME', content: target, ttl: 1, proxied: false }));
-        return { address, named, labels: Record.collect(stated, (label, value) => ({ label, value })) };
+        return { address, labels: Record.collect(stated, (label, value) => ({ label, value })) };
     }
 
     // --- [CONTAINERS]
@@ -118,10 +66,6 @@ class Machine extends Data.Class<{
 
     pull(image: string, { digest, ...options }: CustomResourceOptions & { readonly digest?: Input<string> } = {}) {
         return new RemoteImage(`${this.name}-${image}`, { name: digest === undefined ? this.digest(image) : interpolate`${image}@${digest}` }, { provider: this.provider, ...options }).repoDigest;
-    }
-
-    tag(image: string, options: CustomResourceOptions & { readonly digest?: Input<string> } = {}) {
-        return new Tag(`${this.name}-${image}`, { sourceImage: this.pull(image, options), targetImage: image }, { provider: this.provider }).targetImage;
     }
 
     buildImage(image: string, inline: Input<string>, { cache, ...args }: Pick<dockerBuild.ImageArgs, 'context' | 'labels' | 'registries'> & { readonly cache?: string } = {}) {
@@ -170,7 +114,6 @@ class Machine extends Data.Class<{
 
     // --- [PROVISIONING]
 
-    static readonly #device = Function.memoize((machine: Machine) => getDeviceOutput({ hostname: machine.name }));
     static readonly #proxy = Function.memoize((machine: Machine) => {
         const secure = Machine.entrypoint.toUpperCase();
         return machine.runContainer('traefik', {
@@ -185,18 +128,8 @@ class Machine extends Data.Class<{
                 'TRAEFIK_PING=true',
                 'TRAEFIK_PROVIDERS_DOCKER=true',
                 'TRAEFIK_PROVIDERS_DOCKER_EXPOSEDBYDEFAULT=false',
-                ...Option.match(machine.remote, {
-                    onNone: () => [],
-                    onSome: () => ['TRAEFIK_CERTIFICATESRESOLVERS_ACME_ACME_STORAGE=/var/lib/traefik/acme.json', 'TRAEFIK_CERTIFICATESRESOLVERS_ACME_ACME_TLSCHALLENGE=true', `TRAEFIK_ENTRYPOINTS_${secure}_HTTP_TLS_CERTRESOLVER=acme`, `TRAEFIK_ENTRYPOINTS_${secure}_HTTP3=true`],
-                }),
             ],
-            ports: [
-                ...Record.values(ENTRYPOINTS).map((port) => ({ internal: port, external: port })),
-                ...Option.match(machine.remote, {
-                    onNone: () => [],
-                    onSome: () => [{ internal: ENTRYPOINTS[Machine.entrypoint], external: ENTRYPOINTS[Machine.entrypoint], protocol: 'udp' }],
-                }),
-            ],
+            ports: Record.values(ENTRYPOINTS).map((port) => ({ internal: port, external: port })),
             mounts: [
                 { type: 'bind', source: '/var/run', target: '/var/run', readOnly: true },
                 { type: 'volume', source: machine.createVolume('traefik'), target: '/var/lib/traefik' },
@@ -209,38 +142,35 @@ class Machine extends Data.Class<{
             const user = secret(rows.RUSTFS_ACCESS_KEY);
             const key = secret(rows.RUSTFS_SECRET_KEY);
             const ports = { internal: 9000, external: 7412, health: '/health/ready' } as const;
-            const published = Option.match(machine.remote, {
-                onNone: () => ({ ips: output(['127.0.0.1']), address: '127.0.0.1' }),
-                onSome: () => ({ ips: Machine.#device(machine).addresses.apply(Array.filter(isIPv4)), address: machine.name }),
-            });
-            const { address, named, labels } = machine.route('storage', ports.internal);
+            const hostIp = '127.0.0.1';
+            const { address, labels } = machine.route('storage', ports.internal);
             const serving = machine.runContainer(
                 'storage',
                 {
                     tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${ports.internal}${ports.health}`],
                     image: machine.pull(images.rustfs),
                     envs: [interpolate`RUSTFS_ACCESS_KEY=${user}`, interpolate`RUSTFS_SECRET_KEY=${key}`, 'RUSTFS_CONSOLE_ENABLE=false', 'RUSTFS_OBS_LOG_DIRECTORY='],
-                    ports: published.ips.apply(Array.map((ip) => ({ internal: ports.internal, external: ports.external, ip }))),
+                    ports: [{ internal: ports.internal, external: ports.external, ip: hostIp }],
                     ulimits: [{ name: 'nofile', soft: 1_048_576, hard: 1_048_576 }],
                     mounts: [{ type: 'volume', source: machine.createVolume('storage'), target: '/data' }],
                     labels,
                 },
-                { dependsOn: [Machine.#proxy(machine), ...named] },
+                { dependsOn: [Machine.#proxy(machine)] },
             );
-            return output({ server: serving.urn.apply(() => `${published.address}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key } satisfies Record<keyof typeof Storage.fields, Input<string>>);
+            return output({ server: serving.urn.apply(() => `${hostIp}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key } satisfies Record<keyof typeof Storage.fields, Input<string>>);
         });
     static readonly #office = (machine: Machine) => {
         const name = 'office';
         const port = 3000;
-        const { address, named, labels } = machine.route(name, port);
-        const serving = machine.runContainer(name, { tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${port}/health`], image: machine.pull(images.gotenberg), labels }, { dependsOn: [Machine.#proxy(machine), ...named] });
+        const { address, labels } = machine.route(name, port);
+        const serving = machine.runContainer(name, { tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${port}/health`], image: machine.pull(images.gotenberg), labels }, { dependsOn: [Machine.#proxy(machine)] });
         return serving.urn.apply(() => `https://${address}`);
     };
-    static readonly #hostApps = (machine: Machine, { owner }: Data.TaggedEnum.Args<Role, 'Apps'>, rows: Secrets<'installed'>) => {
+    static readonly #hostApps = (machine: Machine, owner: string, rows: Secrets<'installed'>) => {
         const storage = Machine.#createStorage(machine, rows);
         const { guard, forwarded } = Machine;
         const port = 9091;
-        const { address, named, labels } = machine.route(guard, port, {
+        const { address, labels } = machine.route(guard, port, {
             [`traefik.http.middlewares.${guard}-check.forwardauth.address`]: `http://${guard}:${port}/api/authz/forward-auth`,
             [`traefik.http.middlewares.${guard}-check.forwardauth.authResponseHeaders`]: Record.values(forwarded).join(','),
             ...Record.mapEntries(forwarded, (header) => [`traefik.http.middlewares.${guard}-strip.headers.customrequestheaders.${header}`, '']),
@@ -266,7 +196,7 @@ class Machine extends Data.Class<{
                 mounts: [{ type: 'volume', source: machine.createVolume(guard), target: '/var/lib/authelia' }],
                 labels,
             },
-            { dependsOn: [Machine.#proxy(machine), ...named] },
+            { dependsOn: [Machine.#proxy(machine)] },
         );
         return { network: output(machine.network), storage, office: Machine.#office(machine) };
     };
@@ -304,264 +234,8 @@ class Machine extends Data.Class<{
 
     static readonly secrets = {
         installed: ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME', 'RUSTFS_ACCESS_KEY', 'RUSTFS_SECRET_KEY'],
-        provisioned: ['ATUIN_PASSWORD', 'CLOUDFLARE_ACCOUNT_ID', 'EPIC_GHCR_TOKEN', 'GITHUB_TOKEN', 'NIX_CACHE_API_TOKEN', 'NIX_CACHE_DB_PASSWORD', 'NIX_CACHE_SIGNING_KEY', 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN', 'NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN'],
     } as const;
-    static readonly install = (rows: Secrets<'installed'>) => Effect.sync(() => Machine.#hostApps(Machine.on(Machine.local.host, { hub: rows }), Machine.local, rows));
-
-    static readonly provision = (host: keyof typeof Machine.hosts, repository: Repository, rows: Secrets<keyof typeof Machine.secrets>) =>
-        Effect.sync(() => {
-            const machine = Machine.on(host, { hub: rows, running: [{ address: 'ghcr.io', username: repository.owner, password: rows.EPIC_GHCR_TOKEN }] });
-            const served = machine.roles.map(
-                Machine.Role.$match({
-                    Cache: ({ name, kept, abort }): Readonly<Record<string, unknown>> => {
-                        const { port, health } = { port: 3000, health: '/health' };
-                        const scoped = Machine.createBuckets(name, Machine.#createStorage(machine, rows), { [name]: { protect: false, abortMultipartUpload: abort, expire: { '': kept }, cors: [] } });
-                        const { address, named, labels } = machine.route(name, port, { [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: health });
-                        const image = machine.buildImage(
-                            name,
-                            `# syntax=docker/dockerfile:1
-FROM scratch AS amd64
-ADD --checksum=${assets['nx-cache-aws-amd64'].digest} --chmod=755 ${assets['nx-cache-aws-amd64'].url} /nx-cache-aws
-FROM scratch AS arm64
-ADD --checksum=${assets['nx-cache-aws-arm64'].digest} --chmod=755 ${assets['nx-cache-aws-arm64'].url} /nx-cache-aws
-FROM \${TARGETARCH}
-FROM gcr.io/distroless/cc-debian13:debug-nonroot
-COPY --from=2 /nx-cache-aws /
-ENTRYPOINT ["/nx-cache-aws"]
-`,
-                        );
-                        const envs = Record.collect(
-                            { S3_BUCKET_NAME: name, S3_ENDPOINT_URL: scoped.AWS_ENDPOINT_URL_S3, ...scoped, SERVICE_ACCESS_TOKEN: secret(rows.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN), READ_ONLY_ACCESS_TOKEN: secret(rows.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) },
-                            (variable, value) => interpolate`${variable}=${value}`,
-                        );
-                        const serving = machine.runContainer(name, { tests: ['CMD', '/busybox/wget', '--quiet', '--spider', `http://127.0.0.1:${port}${health}`], image, init: true, envs, labels }, { dependsOn: [Machine.#proxy(machine), ...named] });
-                        return { [name]: serving.urn.apply(() => `https://${address}`) };
-                    },
-                    Bucket: ({ name, kept, abort }) => {
-                        const storage = Machine.#createStorage(machine, rows);
-                        const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY } = Machine.createBuckets(name, storage, { [name]: { protect: false, abortMultipartUpload: abort, expire: { '': kept }, cors: [] } });
-                        const variables = Record.map(
-                            { RUNS_ON_S3_BUCKET_CACHE: name, RUNS_ON_S3_BUCKET_ENDPOINT: storage.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: storage.region },
-                            (value, row) => new ActionsVariable(`${name}-${row}`, { repository: repository.name, variableName: row, value }).variableName,
-                        );
-                        const secrets = Record.map({ AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY }, (value, row) => new Secret(`${name}-${row}`, { project: repository.project, config: 'ci' satisfies (typeof Repository.configs)[number], name: row, value }).name);
-                        return { [name]: { ...variables, ...secrets } };
-                    },
-                    Apps: (settings) => Machine.#hostApps(machine, settings, rows),
-                    History: ({ name }) => {
-                        const { owner } = repository;
-                        const port = 8888;
-                        const file = '/run/password';
-                        const { address, named, labels } = machine.route(name, port);
-                        const serving = machine.runContainer(
-                            name,
-                            {
-                                image: machine.pull(images.atuin),
-                                entrypoints: ['/bin/sh', '-c'],
-                                command: [`(atuin-server admin user create --email "${owner}@users.noreply.github.com" "${owner}" < ${file} || atuin-server admin user set-password "${owner}" < ${file}) && exec atuin-server start`],
-                                envs: ['ATUIN_HOST=0.0.0.0', `ATUIN_PORT=${port}`, 'ATUIN_DB_URI=sqlite:///config/atuin.db', 'RUST_LOG=warn,atuin_server=info'],
-                                uploads: [{ file, content: interpolate`${secret(rows.ATUIN_PASSWORD)}\n` }],
-                                mounts: [{ type: 'volume', source: machine.createVolume('atuin', { protect: true }), target: '/config' }],
-                                labels,
-                            },
-                            { dependsOn: [Machine.#proxy(machine), ...named] },
-                        );
-                        return { [name]: serving.urn.apply(() => `https://${address}`) };
-                    },
-                    NixCache: ({ name, kept, repositories }) => {
-                        const accountId = rows.CLOUDFLARE_ACCOUNT_ID;
-                        const secrets = Record.map(Struct.pick(rows, ['NIX_CACHE_API_TOKEN', 'NIX_CACHE_DB_PASSWORD', 'NIX_CACHE_SIGNING_KEY']), (value) => secret(value));
-                        const port = 5751;
-                        const dbName = `${name}-db`;
-                        const dbUser = 'niks3';
-                        const bucket = new R2Bucket(name, { accountId, name }, { protect: true });
-                        const lifecycle = new R2BucketLifecycle(`${name}-lifecycle`, {
-                            accountId,
-                            bucketName: bucket.name,
-                            rules: [
-                                {
-                                    id: 'abort-incomplete-multipart-uploads',
-                                    enabled: true,
-                                    conditions: { prefix: '' },
-                                    abortMultipartUploadsTransition: { condition: { type: 'Age', maxAge: Duration.toSeconds(Duration.days(2)) } },
-                                },
-                            ],
-                        });
-                        const credentials = R2Credentials(`${name}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${name} R2` });
-                        const database = machine.runContainer(dbName, {
-                            tests: ['CMD-SHELL', `pg_isready -U ${dbUser} -d ${dbUser}`],
-                            image: machine.pull(images.postgres),
-                            command: [
-                                'postgres',
-                                ...Record.collect(
-                                    {
-                                        shared_buffers: '256MB',
-                                        work_mem: '16MB',
-                                        maintenance_work_mem: '128MB',
-                                        wal_buffers: '16MB',
-                                        wal_compression: 'on',
-                                        random_page_cost: '1.1',
-                                        effective_io_concurrency: '200',
-                                        io_max_workers: '4',
-                                        autovacuum_vacuum_scale_factor: '0.05',
-                                        autovacuum_analyze_scale_factor: '0.02',
-                                        shared_preload_libraries: 'pg_stat_statements',
-                                        log_min_duration_statement: '500',
-                                    },
-                                    (key, value) => ['-c', `${key}=${value}`],
-                                ).flat(),
-                            ],
-                            envs: [`POSTGRES_USER=${dbUser}`, `POSTGRES_DB=${dbUser}`, interpolate`POSTGRES_PASSWORD=${secrets.NIX_CACHE_DB_PASSWORD}`],
-                            mounts: [{ type: 'volume', source: machine.createVolume(dbName, { protect: true }), target: '/var/lib/postgresql' }],
-                        });
-                        const { address, named, labels } = machine.route(name, port, {
-                            [`traefik.http.routers.${name}.service`]: name,
-                            [`traefik.http.routers.${name}-internal.rule`]: `Host(\`${name}.${machine.zone}\`) && (PathPrefix(\`/metrics\`) || PathPrefix(\`/api/cache-stats\`))`,
-                            [`traefik.http.routers.${name}-internal.entrypoints`]: Machine.entrypoint,
-                            [`traefik.http.routers.${name}-internal.middlewares`]: `${name}-tailnet`,
-                            [`traefik.http.routers.${name}-internal.service`]: name,
-                            [`traefik.http.middlewares.${name}-tailnet.ipallowlist.sourcerange`]: '100.64.0.0/10,fd7a:115c:a1e0::/48',
-                        });
-                        const oidc = {
-                            providers: {
-                                github: {
-                                    issuer: 'https://token.actions.githubusercontent.com',
-                                    audience: `https://${address}`,
-                                    rules: [
-                                        { bound_claims: { repository: [...repositories], ref: ['refs/heads/main', 'refs/heads/update/*'] }, scopes: ['read', 'write'] },
-                                        { bound_claims: { repository: [...repositories], event_name: ['pull_request'] }, scopes: ['read'] },
-                                    ],
-                                },
-                            },
-                        };
-                        const serving = machine.runContainer(
-                            name,
-                            {
-                                tests: ['CMD', 'wget', '--quiet', '--spider', `http://127.0.0.1:${port}/readyz`],
-                                image: machine.pull(images.niks3),
-                                envs: [
-                                    'NIKS3_DB_FILE=/run/db-url',
-                                    `NIKS3_HTTP_ADDR=:${port}`,
-                                    interpolate`NIKS3_S3_ENDPOINT=${credentials.endpoint.host}`,
-                                    interpolate`NIKS3_S3_BUCKET=${bucket.name}`,
-                                    'NIKS3_S3_REGION=auto',
-                                    'NIKS3_S3_USE_SSL=true',
-                                    'NIKS3_S3_ACCESS_KEY_PATH=/run/s3-access-key',
-                                    'NIKS3_S3_SECRET_KEY_PATH=/run/s3-secret-key',
-                                    'NIKS3_API_TOKEN_PATH=/run/api-token',
-                                    'NIKS3_SIGN_KEY_PATHS=/run/signing-key',
-                                    'NIKS3_OIDC_CONFIG=/run/oidc.json',
-                                    `NIKS3_CACHE_URL=https://${address}`,
-                                    'NIKS3_CACHE_PRIORITY=50',
-                                    'NIKS3_ENABLE_READ_PROXY=true',
-                                    'NIKS3_READ_REDIRECT_TTL=15m',
-                                    'NIKS3_ABORT_INCOMPLETE_UPLOADS_DAYS=0',
-                                ],
-                                uploads: [
-                                    { file: '/run/db-url', content: interpolate`postgres://${dbUser}:${secrets.NIX_CACHE_DB_PASSWORD}@${dbName}:5432/${dbUser}?sslmode=disable&pool_max_conns=20&pool_min_conns=2&pool_max_conn_idle_time=5m\n`, permissions: '0600' },
-                                    { file: '/run/s3-access-key', content: interpolate`${credentials.accessKeyId}\n`, permissions: '0600' },
-                                    { file: '/run/s3-secret-key', content: interpolate`${credentials.secretAccessKey}\n`, permissions: '0600' },
-                                    { file: '/run/api-token', content: interpolate`${secrets.NIX_CACHE_API_TOKEN}\n`, permissions: '0600' },
-                                    { file: '/run/signing-key', content: interpolate`${secrets.NIX_CACHE_SIGNING_KEY}\n`, permissions: '0600' },
-                                    { file: '/run/oidc.json', content: jsonStringify(oidc), permissions: '0644' },
-                                ],
-                                labels,
-                            },
-                            { dependsOn: [Machine.#proxy(machine), database, lifecycle, ...named] },
-                        );
-                        const hours = Math.ceil(Duration.toHours(kept));
-                        const unit = `niks3-gc-${name}`;
-                        const gcRemoved = `systemctl disable --now ${unit}.timer 2>/dev/null || true; rm -f "/etc/systemd/system/${unit}.service" "/etc/systemd/system/${unit}.timer"; systemctl daemon-reload`;
-                        const gcInstalled = [
-                            'set -eu',
-                            `install -m 644 /dev/stdin "/etc/systemd/system/${unit}.service" <<'EOF'`,
-                            '[Unit]',
-                            `Description=Garbage-collect ${name} binary cache closures older than ${hours}h`,
-                            'Requires=docker.service',
-                            'After=docker.service',
-                            '[Service]',
-                            'Type=oneshot',
-                            `ExecStart=/usr/bin/docker exec ${name} /bin/niks3 gc --server-url http://127.0.0.1:${port} --auth-token-path /run/api-token --older-than=${hours}h`,
-                            'EOF',
-                            `install -m 644 /dev/stdin "/etc/systemd/system/${unit}.timer" <<'EOF'`,
-                            '[Unit]',
-                            `Description=Daily garbage collection for ${name} binary cache`,
-                            '[Timer]',
-                            'OnCalendar=*-*-* 03:00 UTC',
-                            'RandomizedDelaySec=1800',
-                            'Persistent=true',
-                            '[Install]',
-                            'WantedBy=timers.target',
-                            'EOF',
-                            'systemctl daemon-reload',
-                            `systemctl enable ${unit}.timer`,
-                            `systemctl restart ${unit}.timer`,
-                        ].join('\n');
-                        const gc = new remote.Command(
-                            `${machine.name}-${unit}`,
-                            { connection: { host: machine.name }, addPreviousOutputInEnv: false, logging: 'stderr', create: gcInstalled, update: gcInstalled, delete: gcRemoved, triggers: [hash('sha256', gcInstalled)] },
-                            { dependsOn: [serving], deleteBeforeReplace: true },
-                        );
-                        return { [name]: all([serving.urn, gc.id]).apply(() => `https://${address}`) };
-                    },
-                    Runner: ({ label }) => {
-                        const { runner } = repository;
-                        const { url, digest } = assets['actions-runner'];
-                        const drained = Duration.hours(2);
-                        const folder = `/home/${runner}/actions-runner-${label}`;
-                        const tools = `/home/${runner}/actions-tools-${label}`;
-                        const unit = `actions.runner.${label}.service`;
-                        const archive = `/tmp/actions-runner-${label}.tar.gz`;
-                        const removed = `systemctl disable --now ${unit}; rm -rf "/etc/systemd/system/${unit}" "${folder}"; systemctl daemon-reload`;
-                        const register = `#!/bin/bash
-set -euo pipefail
-rm -rf "${folder}/_work"
-curl -fsS -H "Authorization: Bearer $(cat "${folder}/.token")" -d '{"name":"${machine.name}-${label}-'"$(date +%s)"'","runner_group_id":1,"labels":["self-hosted","${label}"]}' https://api.github.com/repos/${repository.owner}/${repository.name}/actions/runners/generate-jitconfig | jq -r .encoded_jit_config | install -m 600 -o ${runner} -g ${runner} /dev/stdin "${folder}/.jit"`;
-                        const installation = [
-                            'token=$(cat)',
-                            removed,
-                            'set -eu',
-                            `install -d -o ${runner} -g ${runner} "${folder}" "${tools}" && cd "${folder}"`,
-                            `curl -fsSL -o "${archive}" ${url}`,
-                            `test "sha256:$(sha256sum "${archive}" | cut -d " " -f 1)" = "${digest}"`,
-                            `sudo -u ${runner} tar xzf "${archive}" && rm "${archive}"`,
-                            './bin/installdependencies.sh',
-                            `(umask 077 && printf '%s' "$token" > .token)`,
-                            `install -m 700 /dev/stdin register <<'EOF'\n${register}\nEOF`,
-                            `install -m 644 /dev/stdin "/etc/systemd/system/${unit}" <<'EOF'`,
-                            '[Unit]',
-                            `Description=GitHub Actions runner ${label}, registered for one job at a time`,
-                            'After=docker.service network-online.target',
-                            'Wants=network-online.target',
-                            '[Service]',
-                            `User=${runner}`,
-                            `WorkingDirectory=${folder}`,
-                            `Environment=RUNNER_TOOL_CACHE=${tools}`,
-                            `ExecStartPre=+${folder}/register`,
-                            `ExecStart=/bin/bash -c 'exec ./run.sh --jitconfig "$$(cat .jit)"'`,
-                            `ExecStop=/bin/bash -c 'while pgrep -f "^${folder}/bin/Runner.Worker" >/dev/null; do sleep 10; done'`,
-                            'Restart=always',
-                            'RestartSec=5s',
-                            `TimeoutStopSec=${Duration.toSeconds(drained)}s`,
-                            '[Install]',
-                            'WantedBy=multi-user.target',
-                            'EOF',
-                            'systemctl daemon-reload',
-                            `systemctl enable --now ${unit}`,
-                        ].join('\n');
-                        const connection = { host: machine.name };
-                        const kept = new remote.Command(`${machine.name}-tools-${label}`, { connection, delete: `rm -rf "${tools}"` });
-                        const instance = new remote.Command(
-                            `${machine.name}-runner-${label}`,
-                            { connection, addPreviousOutputInEnv: false, logging: 'stderr', create: installation, delete: removed, stdin: secret(rows.GITHUB_TOKEN), triggers: [Machine.#device(machine).nodeId] },
-                            { dependsOn: [kept], deleteBeforeReplace: true, customTimeouts: Struct.Record(['create', 'update', 'delete'], `${drained.pipe(Duration.sum(Duration.minutes(15)), Duration.toMinutes)}m`) },
-                        );
-                        return { [label]: instance.id, engines: Array.map(repository.engines, (version) => machine.tag(`ghcr.io/epicgames/unreal-engine:dev-slim-${version}`, { customTimeouts: { create: '2h', update: '2h' } })) };
-                    },
-                }),
-            );
-            return Record.fromEntries(served.flatMap(Record.toEntries));
-        });
+    static readonly install = (rows: Secrets<'installed'>) => Effect.sync(() => Machine.#hostApps(Machine.on(Machine.local.host, { hub: rows }), Machine.local.owner, rows));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

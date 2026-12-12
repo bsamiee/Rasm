@@ -15,7 +15,7 @@ import manifest from '#/package.json' with { type: 'json' };
 
 type Target = Data.TaggedEnum<{
     Cloudflare: object;
-    Container: { readonly host: { [K in keyof typeof Machine.hosts]: 'Apps' extends (typeof Machine.hosts)[K]['roles'][number]['_tag'] ? K : never }[keyof typeof Machine.hosts] };
+    Container: { readonly host: string };
 }>;
 interface Deployment {
     readonly targets: readonly Target[];
@@ -91,28 +91,24 @@ const containerStack = ({ app, limits, node, environment, host, owner }: { reado
                 return { ...Machine.createBuckets(name, storage, buckets), S3_PUBLIC_ENDPOINT_URL: storage.origin };
             },
         });
-        const { address, named, labels } = machine.route(name, port, {
+        const { address, labels } = machine.route(name, port, {
             [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: projected.readiness.path,
             ...(hasAccess ? { [`traefik.http.routers.${name}.middlewares`]: Machine.guard } : {}),
         });
-        const serving = machine.runContainer(
-            name,
-            {
-                tests: projected.readiness.command,
-                image: machine.buildImage(name, projected.image.dockerfile, { context: projected.image.context }),
-                init: true,
-                envs: all({
-                    ...Record.map(projected.env, (value) => (Redacted.isRedacted(value) ? value.pipe(Redacted.value, (raw) => secret(raw)) : value)),
-                    ...bucketEnv,
-                    ...identityEnv,
-                }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
-                cpus: `${limits.cpus}`,
-                memory: Math.ceil(ByteSize.toUnit(limits.memory, 'MiB')),
-                mounts: projected.volumes.map(({ name: volume, target, protect }) => ({ type: 'volume', source: machine.createVolume(volume, { protect }), target })),
-                labels,
-            },
-            { dependsOn: named },
-        );
+        const serving = machine.runContainer(name, {
+            tests: projected.readiness.command,
+            image: machine.buildImage(name, projected.image.dockerfile, { context: projected.image.context }),
+            init: true,
+            envs: all({
+                ...Record.map(projected.env, (value) => (Redacted.isRedacted(value) ? value.pipe(Redacted.value, (raw) => secret(raw)) : value)),
+                ...bucketEnv,
+                ...identityEnv,
+            }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
+            cpus: `${limits.cpus}`,
+            memory: Math.ceil(ByteSize.toUnit(limits.memory, 'MiB')),
+            mounts: projected.volumes.map(({ name: volume, target, protect }) => ({ type: 'volume', source: machine.createVolume(volume, { protect }), target })),
+            labels,
+        });
         return { url: serving.id.apply(() => `https://${address}`) };
     }),
 });
