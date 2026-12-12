@@ -183,9 +183,8 @@ const signatures: readonly Row[] = [
     { name: 'uvx', flags: flag({ one: '--from -w|--with -p|--python' }), ...wrapper },
     { name: 'uv', commands: [...launch('run'), { name: 'tool', commands: launch('run') }] },
     { name: 'pnpm', commands: launch('exec', 'dlx') },
-    { name: 'npm', aliases: ['mise'], commands: [{ name: 'exec', aliases: ['x'], ...wrapper }] },
+    { name: 'npm', commands: [{ name: 'exec', aliases: ['x'], ...wrapper }] },
     { name: 'poetry', aliases: ['hatch', 'doppler', 'op'], commands: launch('run') },
-    { name: 'pixi', commands: launch('run', 'exec') },
     { name: 'brew', commands: [{ name: 'exec', aliases: ['x'], flags: flag({ one: '--formulae --sandbox', none: '--deny-network' }), ...wrapper }] },
     {
         name: 'git',

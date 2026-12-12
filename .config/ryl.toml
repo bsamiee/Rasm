@@ -1,7 +1,7 @@
 # --- [RYL] ------------------------------------------------------------------------------
 
 cache-dir   = ".cache/ryl"
-exclude     = [".config/mise/locks/", "pnpm-lock.yaml"] # Package managers generate the excluded lock files
+exclude     = ["pnpm-lock.yaml"]
 lint.strict = true                                      # Warnings fail checks
 
 # --- [FILES] ----------------------------------------------------------------------------

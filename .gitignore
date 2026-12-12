@@ -95,10 +95,7 @@ gha-creds-*.json
 # --- [LOCAL_CONFIG]
 
 *.user
-.miserc.local.toml
 CMakeUserPresets.json
-mise.local.lock
-mise.local.toml
 
 # --- [OS]
 
