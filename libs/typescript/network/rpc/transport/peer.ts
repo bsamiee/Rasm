@@ -48,15 +48,6 @@ const SUPERSEDED = new Socket.CloseEvent(4000, 'superseded by newer peer of its 
 const GOING_AWAY = new Socket.CloseEvent(1001, 'server shutting down');
 const CLOSED = new Socket.CloseEvent();
 const REQUESTS = 'requests';
-const rpcStatuses = {
-    Unauthorized: 'Unauthorized',
-    Forbidden: 'Forbidden',
-    NotFound: 'NotFound',
-    InvalidArgument: 'BadRequest',
-    DeadlineExceeded: 'GatewayTimeout',
-    RateLimited: 'TooManyRequests',
-    Unavailable: 'ServiceUnavailable',
-} as const satisfies Record<RpcError['reason']['_tag'], HttpStatus.Literal>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -241,7 +232,7 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
                     Match.value<unknown>(failure).pipe(
                         Match.when(Schema.is(HttpSecurityError), (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
                         Match.when(Schema.is(RpcError), (error) => {
-                            const response = Problem.blank(rpcStatuses[error.reason._tag], {
+                            const response = Problem.blank(error.status, {
                                 ...Option.fromUndefinedOr(RpcError.fields.reason.matchOrElse(error.reason, { Unauthorized: Struct.get('detail'), Forbidden: Struct.get('detail'), InvalidArgument: Struct.get('detail'), Unavailable: Struct.get('detail') }, Function.constUndefined)).pipe(
                                     Option.map((detail) => ({ detail })),
                                     Option.getOrUndefined,

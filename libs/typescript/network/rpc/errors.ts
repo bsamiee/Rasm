@@ -42,11 +42,11 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
     // --- [REPORTING]
 
     override get [ErrorReporter.ignore](): boolean {
-        return this.status < 500;
+        return HttpStatus.fromLiteral(this.status) < 500;
     }
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
-        return this.status >= 500 ? 'Error' : 'Warn';
+        return this[ErrorReporter.ignore] ? 'Warn' : 'Error';
     }
 
     override get [ErrorReporter.attributes]() {
@@ -55,8 +55,8 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
 
     // --- [HTTP]
 
-    get status(): number {
-        return HttpStatus.fromLiteral(RpcError.#byReason[this.reason._tag].status);
+    get status(): HttpStatus.Literal {
+        return RpcError.#byReason[this.reason._tag].status;
     }
 }
 
