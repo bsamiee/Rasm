@@ -384,28 +384,17 @@ const Panel = Html.component({
         LocatedField: ($, { path, snapshot }) => {
             const [first, second, third, fourth] = path;
             const composition = third === 'compositions' && Predicate.isNumber(fourth);
+            const fallback = third === 'title' ? focusControl(TitleRef) : focusControl(HeadingRef);
             return UndefinedOr.match(first === 'entries' && Predicate.isNumber(second) ? snapshot.entries[second] : undefined, {
-                onDefined: (found) => {
-                    const evolved = $.evolve({
+                onDefined: (found) =>
+                    $.evolve({
                         tab: 'entries' as const,
                         workspace: EditorState.Workspace.cases.Entry.make({ entry: found.id, composition: composition ? (found.compositions[fourth]?.id ?? null) : null }),
                         entryDetailsOpen: (open) => open || third === 'title',
                         uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: found.id }),
-                    });
-                    if (composition) {
-                        return evolved.run(focusControl(ComposingRef));
-                    }
-                    return evolved.run(third === 'title' ? focusControl(TitleRef) : focusControl(HeadingRef));
-                },
-                onUndefined: () => {
-                    if (first === 'entries') {
-                        return $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef));
-                    }
-                    if (first === 'hero') {
-                        return $.evolve({ tab: 'profile' as const }).run(focusControl(HeroHeadingRef));
-                    }
-                    return $.evolve({ tab: 'profile' as const }).run(Field.Focus.make({ ref: FormRef, path }));
-                },
+                    }).run(composition ? focusControl(ComposingRef) : fallback),
+                onUndefined: () =>
+                    first === 'entries' ? $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef)) : $.evolve({ tab: 'profile' as const }).run(first === 'hero' ? focusControl(HeroHeadingRef) : Field.Focus.make({ ref: FormRef, path })),
             });
         },
         CompletedFocus: ($) => $.model,
@@ -415,7 +404,7 @@ const Panel = Html.component({
         const working = model.busy !== null;
         const pendingCount = model.uploads.filter(EditorState.isPendingUpload).length;
         const entriesList = (draft: typeof EditorState.Draft.Type, last: (typeof Portfolio.Entry)['Type']['id'] | null) => [
-            h.div.class('actions').children(
+            h.div.attr('data-row', '').children(
                 Button(h, { element: h.button.ref(CreateRef), onPress: EditorMessage.CreatedEntry({ kind: 'project' }) })
                     .class('button', 'button-outline')
                     .children('New project'),
@@ -440,6 +429,7 @@ const Panel = Html.component({
                 id: popupId,
                 title: 'Portfolio editor',
                 presentation: 'sheet',
+                surface: 'glass',
                 ...(model.busy === null ? {} : { refusal: ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<EditorModel['busy']>, string>)[model.busy] }),
                 ...EditorState.DraftLoad.match(model.document, {
                     Loading: () => ({ description: 'Loading draft…' }),
@@ -451,83 +441,91 @@ const Panel = Html.component({
             slots: {
                 body: h.div
                     .class('editor')
+                    .attr('data-scroll', '')
                     .onMount(MountUnsavedGuard({ dirty: pendingCount > 0 || (EditorState.DraftLoad.guards.Loaded(model.document) && model.document.draft.portfolio !== model.document.draft.saved) }))
                     .children(
                         Overlay.Host(h, { key: 'overlay' }),
                         EditorState.DraftLoad.match(model.document, {
                             Loading: () => undefined,
-                            Failed: ({ error }) => h.div.class('editor-failure').children(RequestAlert(h, { error }), Button(h, { onPress: EditorMessage.RetriedLoad() }).class('button').children('Retry')),
+                            Failed: ({ error }) =>
+                                h.div
+                                    .class('editor-failure')
+                                    .attr('data-stack', '')
+                                    .children(RequestAlert(h, { error }), Button(h, { onPress: EditorMessage.RetriedLoad() }).class('button').children('Retry')),
                             Loaded: ({ draft }) => [
-                                h.div.class('draft-bar').children(
-                                    Toolbar(h, {
-                                        key: 'draft-toolbar',
-                                        props: {
-                                            items: [
-                                                { value: 'save', disabled: working },
-                                                { value: 'preview', disabled: working },
-                                                { value: 'publish', disabled: working || pendingCount > 0 },
-                                            ],
-                                        },
-                                        view: (toolbar) =>
-                                            toolbar.root(h.div.class('draft-toolbar').attr('aria-label', 'Draft')).children(
-                                                toolbar
-                                                    .button({ element: h.button.ref(SaveRef).class('button', 'button-ghost'), value: 'save' })
-                                                    .attrs({ form: FORM_ID, type: 'submit', disabled: working ? '' : undefined })
-                                                    .on('click', EditorMessage.ArmedSubmit({ publish: false }))
-                                                    .children('Save draft'),
-                                                toolbar
-                                                    .button({ element: h.button.class('button', 'button-ghost'), value: 'preview' })
-                                                    .attrs({ type: 'button', disabled: working ? '' : undefined })
-                                                    .on('click', EditorMessage.ClickedPreview())
-                                                    .children('Preview draft'),
-                                                toolbar
-                                                    .button({ element: h.button.class('button'), value: 'publish' })
-                                                    .attrs({
-                                                        'aria-describedby': pendingCount > 0 ? UPLOADS_HINT_ID : undefined,
-                                                        form: FORM_ID,
-                                                        type: 'submit',
-                                                        disabled: working || pendingCount > 0 ? '' : undefined,
-                                                    })
-                                                    .on('click', EditorMessage.ArmedSubmit({ publish: true }))
-                                                    .children('Publish'),
-                                            ),
-                                    }),
-                                    h.output(draftStatus({ busy: model.busy, dirty: draft.portfolio !== draft.saved, saved: model.saveResult })),
-                                    Option.match(Option.fromNullOr(model.saveError), {
-                                        onNone: () => undefined,
-                                        onSome: ({ error, portfolio }) =>
-                                            h.div(
-                                                RequestAlert(h, { error, onField: (path) => EditorMessage.LocatedField({ path, snapshot: portfolio }) }),
-                                                EditorState.RequestError.matchOrElse(
-                                                    error,
-                                                    {
-                                                        PreconditionFailedError: ({ revision }) => {
-                                                            const replacement = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
-                                                            return h.div.class('actions').children(
-                                                                Button(h, { props: { disabled: working || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: Confirmed.ConfirmedReloadDraft() }) })
-                                                                    .class('button', 'button-ghost')
-                                                                    .children(reload.title),
-                                                                Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: replacement, action: Confirmed.ConfirmedReplaceDraft({ revision }) }) })
-                                                                    .class('button', 'button-ghost')
-                                                                    .children(replacement.title),
-                                                            );
-                                                        },
-                                                    },
-                                                    () => undefined,
+                                h.div
+                                    .class('draft-bar')
+                                    .attr('data-row', '')
+                                    .children(
+                                        Toolbar(h, {
+                                            key: 'draft-toolbar',
+                                            props: {
+                                                items: [
+                                                    { value: 'save', disabled: working },
+                                                    { value: 'preview', disabled: working },
+                                                    { value: 'publish', disabled: working || pendingCount > 0 },
+                                                ],
+                                            },
+                                            view: (toolbar) =>
+                                                toolbar.root(h.div.attrs({ 'aria-label': 'Draft', 'data-row': '' })).children(
+                                                    toolbar
+                                                        .button({ element: h.button.ref(SaveRef).class('button', 'button-ghost'), value: 'save' })
+                                                        .attrs({ form: FORM_ID, type: 'submit', disabled: working ? '' : undefined })
+                                                        .on('click', EditorMessage.ArmedSubmit({ publish: false }))
+                                                        .children('Save draft'),
+                                                    toolbar
+                                                        .button({ element: h.button.class('button', 'button-ghost'), value: 'preview' })
+                                                        .attrs({ type: 'button', disabled: working ? '' : undefined })
+                                                        .on('click', EditorMessage.ClickedPreview())
+                                                        .children('Preview draft'),
+                                                    toolbar
+                                                        .button({ element: h.button.class('button'), value: 'publish' })
+                                                        .attrs({
+                                                            'aria-describedby': pendingCount > 0 ? UPLOADS_HINT_ID : undefined,
+                                                            form: FORM_ID,
+                                                            type: 'submit',
+                                                            disabled: working || pendingCount > 0 ? '' : undefined,
+                                                        })
+                                                        .on('click', EditorMessage.ArmedSubmit({ publish: true }))
+                                                        .children('Publish'),
                                                 ),
-                                            ),
-                                    }),
-                                    model.reloadError === null ? undefined : RequestAlert(h, { error: model.reloadError }),
-                                    model.deleteError === null ? undefined : RequestAlert(h, { error: model.deleteError, conflict: 'Saved or published work uses file. Remove its placements and publish before deleting' }),
-                                    pendingCount > 0
-                                        ? h.p.attr('id', UPLOADS_HINT_ID).children(
-                                              `${Labels.format.count(pendingCount, { one: 'file not uploaded', other: 'files not uploaded' })}. Upload or remove before publishing or reloading `,
-                                              Button(h, { onPress: EditorMessage.SelectedTab({ tab: 'files' }) })
-                                                  .class('quiet-link')
-                                                  .children('View uploads'),
-                                          )
-                                        : undefined,
-                                ),
+                                        }),
+                                        h.output(draftStatus({ busy: model.busy, dirty: draft.portfolio !== draft.saved, saved: model.saveResult })),
+                                        Option.match(Option.fromNullOr(model.saveError), {
+                                            onNone: () => undefined,
+                                            onSome: ({ error, portfolio }) =>
+                                                h.div(
+                                                    RequestAlert(h, { error, onField: (path) => EditorMessage.LocatedField({ path, snapshot: portfolio }) }),
+                                                    EditorState.RequestError.matchOrElse(
+                                                        error,
+                                                        {
+                                                            PreconditionFailedError: ({ revision }) => {
+                                                                const replacement = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
+                                                                return h.div.attr('data-row', '').children(
+                                                                    Button(h, { props: { disabled: working || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: Confirmed.ConfirmedReloadDraft() }) })
+                                                                        .class('button', 'button-ghost')
+                                                                        .children(reload.title),
+                                                                    Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: replacement, action: Confirmed.ConfirmedReplaceDraft({ revision }) }) })
+                                                                        .class('button', 'button-ghost')
+                                                                        .children(replacement.title),
+                                                                );
+                                                            },
+                                                        },
+                                                        () => undefined,
+                                                    ),
+                                                ),
+                                        }),
+                                        model.reloadError === null ? undefined : RequestAlert(h, { error: model.reloadError }),
+                                        model.deleteError === null ? undefined : RequestAlert(h, { error: model.deleteError, conflict: 'Saved or published work uses file. Remove its placements and publish before deleting' }),
+                                        pendingCount > 0
+                                            ? h.p.attr('id', UPLOADS_HINT_ID).children(
+                                                  `${Labels.format.count(pendingCount, { one: 'file not uploaded', other: 'files not uploaded' })}. Upload or remove before publishing or reloading `,
+                                                  Button(h, { onPress: EditorMessage.SelectedTab({ tab: 'files' }) })
+                                                      .class('quiet-link')
+                                                      .children('View uploads'),
+                                              )
+                                            : undefined,
+                                    ),
                                 h.fieldset.attr('disabled', working ? '' : undefined).children(
                                     Tabs(h, {
                                         key: 'editor-tabs',
@@ -541,15 +539,15 @@ const Panel = Html.component({
                                         },
                                         onEmit: { Selected: ({ value }) => (isTab(value) ? EditorMessage.SelectedTab({ tab: value }) : undefined) },
                                         view: (tabs) =>
-                                            tabs.root(h.div.class('editor-tabs')).children(
+                                            tabs.root(h.div).children(
                                                 tabs
-                                                    .list(h.div.class('editor-tablist').attr('aria-label', 'Portfolio editing'))
+                                                    .list(h.div.class('editor-tablist').attrs({ 'aria-label': 'Portfolio editing', 'data-row': '' }))
                                                     .children(
                                                         tabs.tab({ element: h.button.class('editor-tab'), value: 'entries' }).children('Projects and studies'),
                                                         tabs.tab({ element: h.button.class('editor-tab'), value: 'files' }).children(pendingCount > 0 ? `Files (${pendingCount})` : 'Files'),
                                                         tabs.tab({ element: h.button.class('editor-tab'), value: 'profile' }).children('Profile and hero'),
                                                     ),
-                                                tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'entries' })?.children(
+                                                tabs.panel({ element: h.div.attr('data-stack', ''), value: 'entries' })?.children(
                                                     EditorState.Workspace.match(model.workspace, {
                                                         Entries: ({ last }) => entriesList(draft, last),
                                                         Place: (place) =>
@@ -558,15 +556,19 @@ const Panel = Html.component({
                                                                 {
                                                                     onNone: () => entriesList(draft, null),
                                                                     onSome: (entry) => [
-                                                                        h.div.class('panel-heading').children(
-                                                                            h.h3
-                                                                                .ref(HeadingRef)
-                                                                                .attr('tabindex', '-1')
-                                                                                .children(`Add to ${Labels.entryTitle(entry)}`),
-                                                                            Button(h, { onPress: EditorMessage.OpenedEntry({ entry: entry.id, composition: null }) })
-                                                                                .class('button', 'button-ghost')
-                                                                                .children(Icon(h, { key: 'back', props: { icon: ArrowLeft } }), 'Back to entry'),
-                                                                        ),
+                                                                        h.div
+                                                                            .class('panel-heading')
+                                                                            .attr('data-row', 'between')
+                                                                            .children(
+                                                                                h.h3
+                                                                                    .ref(HeadingRef)
+                                                                                    .class('heading')
+                                                                                    .attr('tabindex', '-1')
+                                                                                    .children(`Add to ${Labels.entryTitle(entry)}`),
+                                                                                Button(h, { onPress: EditorMessage.OpenedEntry({ entry: entry.id, composition: null }) })
+                                                                                    .class('button', 'button-ghost')
+                                                                                    .children(Icon(h, { key: 'back', props: { icon: ArrowLeft } }), 'Back to entry'),
+                                                                            ),
                                                                         PlaceFile(h, {
                                                                             key: `place-${entry.id}-${place.asset ?? 'none'}`,
                                                                             props: { assets: draft.assets, assetId: place.asset },
@@ -587,13 +589,17 @@ const Panel = Html.component({
                                                                         h.div
                                                                             .key(entry.id)
                                                                             .class('entry-editor')
+                                                                            .attr('data-stack', '')
                                                                             .children(
-                                                                                h.div.class('panel-heading').children(
-                                                                                    h.h3.ref(HeadingRef).attr('tabindex', '-1').children(Labels.entryTitle(entry)),
-                                                                                    Button(h, { onPress: EditorMessage.ReturnedToEntries({ last: entry.id }) })
-                                                                                        .class('button', 'button-ghost')
-                                                                                        .children('Back to entries'),
-                                                                                ),
+                                                                                h.div
+                                                                                    .class('panel-heading')
+                                                                                    .attr('data-row', 'between')
+                                                                                    .children(
+                                                                                        h.h3.ref(HeadingRef).class('heading').attr('tabindex', '-1').children(Labels.entryTitle(entry)),
+                                                                                        Button(h, { onPress: EditorMessage.ReturnedToEntries({ last: entry.id }) })
+                                                                                            .class('button', 'button-ghost')
+                                                                                            .children('Back to entries'),
+                                                                                    ),
                                                                                 Entries.Fields(h, {
                                                                                     entry,
                                                                                     detailsOpen: model.entryDetailsOpen,
@@ -623,7 +629,7 @@ const Panel = Html.component({
                                                             ),
                                                     }),
                                                 ),
-                                                tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'files' })?.children(
+                                                tabs.panel({ element: h.div.attr('data-stack', ''), value: 'files' })?.children(
                                                     Uploads(h, {
                                                         assets: draft.assets,
                                                         entries: draft.portfolio.entries,
@@ -663,12 +669,12 @@ const Panel = Html.component({
                                                         onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDeleteAsset({ id }) }),
                                                     }),
                                                 ),
-                                                tabs.panel({ element: h.div.class('editor-tabpanel'), value: 'profile' })?.children(
+                                                tabs.panel({ element: h.div.attr('data-stack', ''), value: 'profile' })?.children(
                                                     Form(h, {
                                                         key: 'draft-form',
                                                         onEmit: { Submitted: () => EditorMessage.SubmittedForm() },
                                                         view: (form) =>
-                                                            form.root(h.form.ref(FormRef).attr('id', FORM_ID)).children(
+                                                            form.root(h.form.ref(FormRef).attrs({ 'data-stack': '', id: FORM_ID })).children(
                                                                 ...Profile(h, {
                                                                     portfolio: draft.portfolio,
                                                                     assets: draft.assets,

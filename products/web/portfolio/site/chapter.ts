@@ -78,13 +78,17 @@ const Chapter = Html.component({
         const overviewId = `overview-${entry.id}`;
         const title = Labels.entryTitle(entry);
         const details = Record.getSomes({ Role: Option.fromUndefinedOr(entry.role), Credits: Option.fromUndefinedOr(entry.credits) });
+        const meta = [entry.year, entry.location].filter(Predicate.isNotUndefined).join(' / ');
         return h.section
             .class('chapter')
             .attrs({ id: Schema.encodeSync(SiteNavigation.Anchor)(entry.id), 'aria-labelledby': headingId })
             .onMount(HtmlMount.OnScreen({ rootMargin: '700px 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
             .children(
                 h.div.class('chapter-heading').children(
-                    h.div.class('chapter-meta', 'eyebrow').children(h.span.class('ordinal').children(String.capitalize(entry.kind)), h.span([entry.year, entry.location].filter(Predicate.isNotUndefined).join(' / '))),
+                    h.div
+                        .class('chapter-meta', 'eyebrow', 'meta')
+                        .attr('data-stack', '2xs')
+                        .children(h.span.class('ordinal').children(String.capitalize(entry.kind)), String.isNonEmpty(meta) ? h.span(meta) : undefined),
                     h.h3.class('chapter-title').attrs({ id: headingId, tabindex: '-1' }).children(title),
                     entry.cover === undefined
                         ? undefined
@@ -94,7 +98,7 @@ const Chapter = Html.component({
                                   props: { active: false, placement: entry.cover, presentation: 'thumbnail', priority: false, renderMedia: true },
                               }),
                           ),
-                    h.p.class('chapter-lead', 'lead').children(entry.description ?? ''),
+                    entry.description === undefined ? undefined : h.p.class('chapter-lead', 'lead').children(entry.description),
                 ),
                 Array.match(entry.compositions, {
                     onEmpty: () => h.h4.class('chapter-empty').children('No compositions yet'),
@@ -163,7 +167,12 @@ const Chapter = Html.component({
                                     ),
                         }),
                 }),
-                Record.isEmptyReadonlyRecord(details) ? undefined : h.dl.class('chapter-details').children(Record.collect(details, (label, value) => h.div.key(label).children(h.dt(label), h.dd(value)))),
+                Record.isEmptyReadonlyRecord(details)
+                    ? undefined
+                    : h.dl
+                          .class('chapter-details', 'caption')
+                          .attr('data-row', '')
+                          .children(Record.collect(details, (label, value) => h.div.key(label).children(h.dt.class('eyebrow', 'meta').children(label), h.dd(value)))),
             );
     },
 });

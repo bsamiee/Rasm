@@ -200,9 +200,10 @@ const FindScope = Mount.makeStream('PdfReaderFind', {}, (node: HTMLElement) =>
             (opener) =>
                 Effect.sync(() => {
                     const focused = node.ownerDocument.activeElement;
-                    if (Option.isSome(opener) && opener.value instanceof HTMLElement && opener.value.isConnected && (focused === null || focused === node.ownerDocument.body || node.contains(focused))) {
-                        opener.value.focus();
-                    }
+                    return opener.pipe(
+                        Option.filter((element): element is HTMLElement => element instanceof HTMLElement && element.isConnected && (focused === null || focused === node.ownerDocument.body || node.contains(focused))),
+                        Option.map((element) => element.focus()),
+                    );
                 }),
         ).pipe(Effect.as(Dismissal.trackDismissal(node, { reasons: ['escape-key'] }))),
     ),
@@ -294,7 +295,7 @@ const Reader = Object.assign(
             const text = messages(locale);
             const full = Mode.guards.Full(mode);
             const locked = State.matchOrElse(model.state, { Locked: ({ failure, draft }) => Option.some({ rejected: PdfError.fields.reason.guards.PasswordRejected(failure.reason), draft: Redacted.value(draft) }), Unlocking: () => Option.some({ rejected: false, draft: '' }) }, () => Option.none());
-            return h.div.attrs({ 'data-pdf-reader': '', 'data-mode': mode._tag, inert: full ? undefined : '' }).children(
+            return h.div.attrs({ 'data-pdf-reader': '', 'data-mode': Mode.match(mode, { Preview: () => 'preview', Full: () => 'full' }), inert: full ? undefined : '' }).children(
                 full
                     ? [
                           h.div.attr('data-pdf-reader-header', '').children(
@@ -370,6 +371,7 @@ const Reader = Object.assign(
                                                               Input(h, {
                                                                   element: toolbar.input({
                                                                       element: h.input.key('page').attrs({
+                                                                          'data-field-control': '',
                                                                           role: 'spinbutton',
                                                                           'aria-valuenow': `${current}`,
                                                                           'aria-valuemin': '1',

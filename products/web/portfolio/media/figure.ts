@@ -77,7 +77,7 @@ const MediaFigure = Html.component({
         const framing = placement.kind === 'image' && placement.role === 'photograph' && placement.framing.mode === 'cover' ? 'cover' : undefined;
         const popupId = `d${h.id('viewer')}`;
         const expanded = (key: string, shown: typeof MediaElement.Presentation.Type) => MediaElement(h, { key, props: { active: true, placement, presentation: shown, priority: false } });
-        const description = placement.description === undefined ? undefined : h.details.class('media-description', 'hint').children(h.summary(Labels.descriptionLabel(placement)), h.p(placement.description));
+        const description = placement.description === undefined ? undefined : h.details.class('media-description', 'hint').children(h.summary(Labels.descriptionLabel(placement)), h.p.attr('data-scroll', '').children(placement.description));
         return h.figure
             .class('media-figure')
             .attr('data-framing', framing)
@@ -86,6 +86,7 @@ const MediaFigure = Html.component({
             .children(
                 h.div
                     .class('media-frame')
+                    .attr('data-center', '')
                     .style(transition(thumbnailOwnsTransition))
                     .onMount(HtmlMount.OnScreen({}).pipe(Mount.map((visible) => MediaFigureMessage.ChangedVisible({ visible }))))
                     .children(
@@ -99,65 +100,81 @@ const MediaFigure = Html.component({
                 decorative
                     ? undefined
                     : [
-                          h.figcaption(
-                              placement.caption === undefined ? undefined : h.span(placement.caption),
-                              placement.kind === 'pdf'
-                                  ? h.span
-                                        .class('sheet-number')
-                                        .children(
-                                            h.span(placement.asset.name),
-                                            h.span(
-                                                h.span.attr('data-visually-hidden', '').children('Sheet '),
-                                                h.span(Labels.format.numeral(placement.page.number, placement.asset.pages.length)),
-                                                h.span.attr('aria-hidden', 'true').children('/'),
-                                                h.span.attr('data-visually-hidden', '').children(' of '),
-                                                h.span(Labels.format.numeral(placement.asset.pages.length)),
-                                            ),
-                                            placement.page.label === undefined ? undefined : h.span(placement.page.label),
-                                        )
-                                  : undefined,
-                              viewer === undefined
-                                  ? undefined
-                                  : h.div.class('viewer-trigger-host').children(
-                                        DialogTrigger(h, {
-                                            element: h.button.class('icon-button').attr('aria-label', `Expand ${Labels.placementTitle(viewer)}`),
-                                            props: { open: isOpen, popupId },
-                                            onPress: MediaFigureMessage.RequestedOpen(),
-                                        }).children(Icon(h, { key: 'expand', props: { icon: Expand } })),
-                                        Dialog(h, {
-                                            key: 'viewer-dialog',
-                                            props: { open: isOpen, id: popupId, title: viewer.kind === 'pdf' ? viewer.asset.name : Labels.placementTitle(viewer), ...(viewer.kind === 'image' ? { description: 'Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move' } : {}) },
-                                            onEmit: { RequestedClose: () => MediaFigureMessage.RequestedClose(), Settled: () => undefined },
-                                            slots: {
-                                                body: h.div.class('viewer').children(
-                                                    viewer.kind === 'pdf'
-                                                        ? h.div
-                                                              .class('viewer-media-host')
-                                                              .style(transition(isOpen))
-                                                              .children(expanded(`expanded-${viewer.asset.id}-${viewer.page.number}`, 'expanded'))
-                                                        : LazyPanzoom(h, {
-                                                              key: `panzoom-${viewer.asset.id}`,
-                                                              props: { href: viewer.asset.href },
-                                                              slots: {
-                                                                  content: h.div
-                                                                      .class('viewer-media-frame')
-                                                                      .style(transition(isOpen))
-                                                                      .children(expanded(`expanded-${viewer.asset.id}`, 'expanded')),
-                                                              },
-                                                              fallback: (result) =>
-                                                                  result._tag === 'Failure'
-                                                                      ? MediaStatus.failure(h, { asset: viewer.asset, message: 'Viewer failed to load' })
-                                                                      : h.div
-                                                                            .class('viewer-stage', 'viewer-stage-fallback')
-                                                                            .style(transition(isOpen))
-                                                                            .children(expanded(`fallback-${viewer.asset.id}`, 'preview')),
-                                                          }),
-                                                    viewer.kind === 'image' ? description : undefined,
-                                                ),
-                                            },
-                                        }),
-                                    ),
-                          ),
+                          placement.caption !== undefined || placement.kind === 'pdf' || viewer !== undefined
+                              ? h.figcaption.class('hint').children(
+                                    placement.caption === undefined ? undefined : h.span(placement.caption),
+                                    placement.kind === 'pdf'
+                                        ? h.span
+                                              .class('sheet-number')
+                                              .attr('data-row', '')
+                                              .children(
+                                                  h.span(placement.asset.name),
+                                                  h.span
+                                                      .class('eyebrow')
+                                                      .children(
+                                                          h.span.attr('data-visually-hidden', '').children('Sheet '),
+                                                          h.span.class('accent').children(Labels.format.numeral(placement.page.number, placement.asset.pages.length)),
+                                                          h.span.attr('aria-hidden', 'true').children('/'),
+                                                          h.span.attr('data-visually-hidden', '').children(' of '),
+                                                          h.span(Labels.format.numeral(placement.asset.pages.length)),
+                                                      ),
+                                                  placement.page.label === undefined ? undefined : h.span(placement.page.label),
+                                              )
+                                        : undefined,
+                                    viewer === undefined
+                                        ? undefined
+                                        : h.div.class('viewer-trigger-host').children(
+                                              DialogTrigger(h, {
+                                                  element: h.button.class('icon-button').attrs({ 'aria-label': `Expand ${Labels.placementTitle(viewer)}`, 'data-center': '' }),
+                                                  props: { open: isOpen, popupId },
+                                                  onPress: MediaFigureMessage.RequestedOpen(),
+                                              }).children(Icon(h, { key: 'expand', props: { icon: Expand } })),
+                                              Dialog(h, {
+                                                  key: 'viewer-dialog',
+                                                  props: {
+                                                      open: isOpen,
+                                                      id: popupId,
+                                                      presentation: 'fullscreen',
+                                                      title: viewer.kind === 'pdf' ? viewer.asset.name : Labels.placementTitle(viewer),
+                                                      ...(viewer.kind === 'image' ? { description: 'Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move' } : {}),
+                                                  },
+                                                  onEmit: { RequestedClose: () => MediaFigureMessage.RequestedClose(), Settled: () => undefined },
+                                                  slots: {
+                                                      body: h.div
+                                                          .class('viewer')
+                                                          .attr('data-stack', '2xs')
+                                                          .children(
+                                                              viewer.kind === 'pdf'
+                                                                  ? h.div
+                                                                        .class('viewer')
+                                                                        .attr('data-stack', '2xs')
+                                                                        .style(transition(isOpen))
+                                                                        .children(expanded(`expanded-${viewer.asset.id}-${viewer.page.number}`, 'expanded'))
+                                                                  : LazyPanzoom(h, {
+                                                                        key: `panzoom-${viewer.asset.id}`,
+                                                                        props: { href: viewer.asset.href },
+                                                                        slots: {
+                                                                            content: h.div
+                                                                                .attr('data-center', '')
+                                                                                .style(transition(isOpen))
+                                                                                .children(expanded(`expanded-${viewer.asset.id}`, 'expanded')),
+                                                                        },
+                                                                        fallback: (result) =>
+                                                                            result._tag === 'Failure'
+                                                                                ? MediaStatus.failure(h, { asset: viewer.asset, message: 'Viewer failed to load' })
+                                                                                : h.div
+                                                                                      .class('viewer-stage')
+                                                                                      .attr('data-center', '')
+                                                                                      .style(transition(isOpen))
+                                                                                      .children(expanded(`fallback-${viewer.asset.id}`, 'preview')),
+                                                                    }),
+                                                              viewer.kind === 'image' ? description : undefined,
+                                                          ),
+                                                  },
+                                              }),
+                                          ),
+                                )
+                              : undefined,
                           viewer?.kind === 'image' ? undefined : description,
                       ],
             );

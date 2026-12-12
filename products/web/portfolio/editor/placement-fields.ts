@@ -99,7 +99,7 @@ const PlacementFields = <Msg, R = never>(
                                                   slider
                                                       .root(h.div.class('slider'))
                                                       .children(
-                                                          h.span.class('field-label').children(`${direction} focal point`),
+                                                          h.span.attr('data-field-label', '').children(`${direction} focal point`),
                                                           slider.value(h.output).children(`${framing[axis]}`),
                                                           slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
                                                       ),
@@ -114,65 +114,71 @@ const PlacementFields = <Msg, R = never>(
             ],
             video: (video) => {
                 const images = Record.values(assets).filter(Asset.guards.image);
-                return h.div.class('placement-poster').children(
-                    Array.isReadonlyArrayNonEmpty(images) &&
-                        PosterMenu(h, {
-                            key: `${prefix}-poster`,
-                            props: {
-                                label: video.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', video.poster.name]),
-                                ariaLabel: 'Video poster',
-                                items: Array.map(images, (asset) => ({ value: asset, label: asset.name })),
-                            },
-                            onEmit: { Picked: ({ value: poster }) => onChange({ ...video, poster }) },
-                        }),
-                    video.poster === undefined
-                        ? undefined
-                        : Button(h, { onPress: onChange(Struct.omit(video, ['poster'])) })
-                              .class('button', 'button-ghost')
-                              .children('Clear poster'),
-                    h.p.class('hint').children('Poster shows before playback. Videos with speech or meaningful audio need burned-in captions. Transcripts do not replace captions'),
-                );
+                return h.div
+                    .class('placement-poster')
+                    .attr('data-stack', 'xs')
+                    .children(
+                        Array.isReadonlyArrayNonEmpty(images) &&
+                            PosterMenu(h, {
+                                key: `${prefix}-poster`,
+                                props: {
+                                    label: video.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', video.poster.name]),
+                                    ariaLabel: 'Video poster',
+                                    items: Array.map(images, (asset) => ({ value: asset, label: asset.name })),
+                                },
+                                onEmit: { Picked: ({ value: poster }) => onChange({ ...video, poster }) },
+                            }),
+                        video.poster === undefined
+                            ? undefined
+                            : Button(h, { onPress: onChange(Struct.omit(video, ['poster'])) })
+                                  .class('button', 'button-ghost')
+                                  .children('Clear poster'),
+                        h.p.class('hint').children('Poster shows before playback. Videos with speech or meaningful audio need burned-in captions. Transcripts do not replace captions'),
+                    );
             },
         }),
     );
-    return h.div.class('placement-fields').children(
-        h.span(value.asset.name),
-        Field(h, {
-            key: `${prefix}-caption`,
-            props: { label: 'Caption', value: value.caption ?? '' },
-            onEmit: {
-                Edited: ({ value: caption }) => {
-                    const { caption: _, ...rest } = value;
-                    return onChange({ ...rest, ...present('caption', caption) });
+    return h.div
+        .class('placement-fields')
+        .attr('data-stack', 'xs')
+        .children(
+            h.span.class('caption').children(value.asset.name),
+            Field(h, {
+                key: `${prefix}-caption`,
+                props: { label: 'Caption', value: value.caption ?? '' },
+                onEmit: {
+                    Edited: ({ value: caption }) => {
+                        const { caption: _, ...rest } = value;
+                        return onChange({ ...rest, ...present('caption', caption) });
+                    },
+                    Left: () => undefined,
                 },
-                Left: () => undefined,
-            },
-        }),
-        specific,
-        Field(h, {
-            key: `${prefix}-alt`,
-            props: { label: 'Accessible description', placeholder: 'What image or sheet conveys', value: value.alt ?? '' },
-            onEmit: {
-                Edited: ({ value: alt }) => {
-                    const { alt: _, ...rest } = value;
-                    return onChange({ ...rest, ...present('alt', alt) });
+            }),
+            specific,
+            Field(h, {
+                key: `${prefix}-alt`,
+                props: { label: 'Accessible description', placeholder: 'What image or sheet conveys', value: value.alt ?? '' },
+                onEmit: {
+                    Edited: ({ value: alt }) => {
+                        const { alt: _, ...rest } = value;
+                        return onChange({ ...rest, ...present('alt', alt) });
+                    },
+                    Left: () => undefined,
                 },
-                Left: () => undefined,
-            },
-        }),
-        Field(h, {
-            key: `${prefix}-description`,
-            props: { label: Labels.descriptionLabel(value), type: 'textarea', value: value.description ?? '' },
-            onEmit: {
-                Edited: ({ value: description }) => {
-                    const { description: _, ...rest } = value;
-                    return onChange({ ...rest, ...present('description', description) });
+            }),
+            Field(h, {
+                key: `${prefix}-description`,
+                props: { label: Labels.descriptionLabel(value), type: 'textarea', value: value.description ?? '' },
+                onEmit: {
+                    Edited: ({ value: description }) => {
+                        const { description: _, ...rest } = value;
+                        return onChange({ ...rest, ...present('description', description) });
+                    },
+                    Left: () => undefined,
                 },
-                Left: () => undefined,
-            },
-        }),
-        children,
-    );
+            }),
+            children,
+        );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

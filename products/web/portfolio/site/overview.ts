@@ -54,7 +54,7 @@ const Overview = Html.component({
                     onEmit: { Moved: () => undefined, Activated: ({ index }) => OverviewMessage.PickedSlide({ slide: index }) },
                     view: (navigation) =>
                         navigation
-                            .grid(h.div.class('overview-list'))
+                            .grid(h.div.class('overview-list').attr('data-scroll', ''))
                             .attrs({ role: 'listbox', 'aria-label': `Compositions in ${props.title}` })
                             .children(
                                 props.compositions.map((composition, slide) => {
@@ -72,13 +72,16 @@ const Overview = Html.component({
                                         .on('click', OverviewMessage.PickedSlide({ slide }))
                                         .children(
                                             CompositionGrid(h, { active: false, composition, presentation: 'thumbnail', renderMedia: true }),
-                                            h.div.class('overview-label').children(
-                                                h.span.class('eyebrow').children(ordinal),
-                                                Option.match(caption, {
-                                                    onNone: () => undefined,
-                                                    onSome: (text) => h.span(text),
-                                                }),
-                                            ),
+                                            h.div
+                                                .class('overview-label', 'caption')
+                                                .attr('data-stack', '2xs')
+                                                .children(
+                                                    h.span.class('eyebrow', 'meta').children(ordinal),
+                                                    Option.match(caption, {
+                                                        onNone: () => undefined,
+                                                        onSome: (text) => h.span(text),
+                                                    }),
+                                                ),
                                         );
                                 }),
                             ),

@@ -46,14 +46,17 @@ const Profile = <Msg>(
         }),
         h.h3.ref(heroHeadingRef).attr('tabindex', '-1').children('Hero'),
         portfolio.hero === undefined
-            ? h.div.class('actions').children(h.p.class('hint').children('Choose library file or upload new one'), Button(h, { onPress: onChooseHero }).class('button', 'button-outline').children('Choose hero file'))
+            ? h.div.attr('data-row', '').children(h.p.class('hint').children('Choose library file or upload new one'), Button(h, { onPress: onChooseHero }).class('button', 'button-outline').children('Choose hero file'))
             : [
-                  h.div.class('profile-hero').children(
-                      MediaFigure(h, {
-                          key: `profile-hero-${portfolio.hero.asset.id}`,
-                          props: { active: true, placement: portfolio.hero, presentation: 'full', priority: false, renderMedia: true },
-                      }),
-                  ),
+                  h.div
+                      .class('profile-hero')
+                      .attr('data-center', '')
+                      .children(
+                          MediaFigure(h, {
+                              key: `profile-hero-${portfolio.hero.asset.id}`,
+                              props: { active: true, placement: portfolio.hero, presentation: 'full', priority: false, renderMedia: true },
+                          }),
+                      ),
                   PlacementFields(h, {
                       prefix: 'hero',
                       assets,
@@ -64,7 +67,7 @@ const Profile = <Msg>(
                           .children('Clear hero'),
                   }),
               ],
-        h.a.class('profile-signout').attrs({ href: Session.paths.signOut, target: '_top' }).children('Sign out'),
+        h.a.class('quiet-link').attrs({ href: Session.paths.signOut, target: '_top' }).children('Sign out'),
     ];
 };
 

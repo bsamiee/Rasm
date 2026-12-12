@@ -11,7 +11,7 @@ const CompositionGrid = <Msg>(h: Html.H<Msg>, { composition, active, presentatio
     const ratios = Array.map(composition.items, Placement.ratio);
     return h.div
         .class('composition')
-        .attrs({ 'data-align': composition.align, 'data-presentation': presentation, 'data-scale': composition.scale })
+        .attrs({ 'data-align': composition.align, 'data-presentation': presentation, 'data-scale': composition.scale, 'data-surface': presentation === 'preview' ? 'panel' : undefined })
         .children(
             h.div
                 .class('composition-items')

@@ -80,44 +80,28 @@ const stylelintConfig: Config = {
     languageOptions: {
         directionality: { block: 'top-to-bottom', inline: 'left-to-right' },
     },
-    overrides: [
-        ...sheets.map(({ at, manifest, owner }) => ({
-            files: [at],
-            referenceFiles: [
-                ...(sheetsByOwner[owner] ?? []).filter((other) => other.at !== at).map((other) => other.at),
-                ...manifest.pipe(
-                    Option.flatMap((manifestPath) => {
-                        const config = join(dirname(manifestPath), 'theme.config.ts');
-                        return Option.liftPredicate(config, existsSync).pipe(
-                            Option.map((themePath) =>
-                                themeRefCache.getOrInsertComputed(themePath, (path) => themeReference(path, (target) => import(pathToFileURL(target).href).then(({ default: theme }: { readonly default: { readonly toCss: () => Result.Result<string, unknown> } }) => Result.getOrThrow(theme.toCss())))),
-                            ),
-                            Option.orElse(() =>
-                                Option.liftPredicate(manifestPath, (path) =>
-                                    uiDepCache.getOrInsertComputed(path, (target) =>
-                                        Option.exists(decodeManifest(readFileSync(target, 'utf-8')), (parsed) => parsed.name === UI_PACKAGE || UI_PACKAGE in (parsed.dependencies ?? {}) || UI_PACKAGE in (parsed.devDependencies ?? {}) || UI_PACKAGE in (parsed.peerDependencies ?? {})),
-                                    ),
-                                ).pipe(Option.map(() => defaultThemeReference)),
-                            ),
-                        );
-                    }),
-                    Option.toArray,
-                ),
-            ],
-        })),
-        {
-            files: [join(TOP, 'products/apps/chrome/{mezrab,varaq}/**/*.css'), join(TOP, 'products/web/portfolio/**/*.css')],
-            rules: {
-                'a11y/no-text-align-justify': null,
-                'no-descending-specificity': null,
-                'rasm/blink-compositor-traps': null,
-                'rasm/no-raw-token-literals': null,
-                'rasm/no-unknown-custom-properties': null,
-                'rasm/require-layer': null,
-                'rasm/require-typed-property': null,
-            },
-        },
-    ],
+    overrides: sheets.map(({ at, manifest, owner }) => ({
+        files: [at],
+        referenceFiles: [
+            ...(sheetsByOwner[owner] ?? []).filter((other) => other.at !== at).map((other) => other.at),
+            ...manifest.pipe(
+                Option.flatMap((manifestPath) => {
+                    const config = join(dirname(manifestPath), 'theme.config.ts');
+                    return Option.liftPredicate(config, existsSync).pipe(
+                        Option.map((themePath) => themeRefCache.getOrInsertComputed(themePath, (path) => themeReference(path, (target) => import(pathToFileURL(target).href).then(({ default: theme }: { readonly default: { readonly toCss: () => Result.Result<string, unknown> } }) => Result.getOrThrow(theme.toCss()))))),
+                        Option.orElse(() =>
+                            Option.liftPredicate(manifestPath, (path) =>
+                                uiDepCache.getOrInsertComputed(path, (target) =>
+                                    Option.exists(decodeManifest(readFileSync(target, 'utf-8')), (parsed) => parsed.name === UI_PACKAGE || UI_PACKAGE in (parsed.dependencies ?? {}) || UI_PACKAGE in (parsed.devDependencies ?? {}) || UI_PACKAGE in (parsed.peerDependencies ?? {})),
+                                ),
+                            ).pipe(Option.map(() => defaultThemeReference)),
+                        ),
+                    );
+                }),
+                Option.toArray,
+            ),
+        ],
+    })),
     rules: {
         'a11y/no-obsolete-attribute': true,
         'a11y/no-obsolete-element': true,

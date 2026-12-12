@@ -97,71 +97,78 @@ const Uploads = <Msg>(
                         })
                       : h.p.class('hint').children(Labels.joinDetails(['Destination', labelOf(selectedFile.destination), EditorState.UploadStatus.guards.Done(selectedFile.status) ? 'Uploaded' : 'Locked after processing starts'])),
               ),
-        h.div.class('uploads').children(
-            h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Asset.mediaTypes.map(Mime.getExtension)).map(String.toUpperCase), 'disjunction'), `Up to ${Labels.format.bytes(Asset.limit)} per file`])),
-            FileDrop(h, {
-                key: 'portfolio-file-drop',
-                props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.limit },
-                onEmit: {
-                    Picked: ({ files: picked }) => onPicked(picked),
-                    Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected),
-                },
-                view: (drop) =>
-                    drop.root(h.div.class('file-drop').attr('data-filled', `${files.length > 0}`)).children(h.p.class('hint').children(drop.dragOver ? 'Drop files to add to queue' : 'Drop files here or choose files from device'), drop.trigger(h.button.class('button', 'button-outline')).children('Choose files')),
-            }),
-            files.length > 0
-                ? h.div.class('upload-queue').children(
-                      h.div.class('actions').children(
-                          queuedCount > 0
-                              ? Button(h, { onPress: onStartAll })
-                                    .class('button')
-                                    .children(`Upload ${Labels.format.count(queuedCount, { one: 'file', other: 'files' })}`)
-                              : undefined,
-                          files.some(({ status }) => EditorState.UploadStatus.guards.Done(status)) ? Button(h, { onPress: onClearDone }).class('button', 'button-ghost').children('Done') : undefined,
-                      ),
-                      h.ul.class('upload-list').children(
-                          files.map((item) =>
-                              h.li
-                                  .key(item.id)
-                                  .class('upload-row')
-                                  .attr('data-status', item.status._tag)
-                                  .children(
-                                      h.div.class('upload-meta').children(h.span.class('asset-name').children(item.file.name), h.span.class('meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.file.size)), labelOf(item.destination)]))),
-                                      Progress(h, {
-                                          key: `progress-${item.id}`,
-                                          props: uploadProgress(item.status),
-                                          view: (progress) =>
-                                              progress.root(h.div.class('upload-progress').attr('aria-label', `${item.file.name} upload progress`)).children(progress.value(h.span.class('meta-line')), progress.track(h.div.class('upload-progress-track')).children(progress.indicator(h.div.class('upload-progress-fill')))),
-                                      }),
-                                      h.div.class('actions').children(
-                                          EditorState.UploadStatus.guards.Failed(item.status)
-                                              ? Button(h, { onPress: onRetry(item.id) })
-                                                    .class('button', 'button-outline')
-                                                    .children('Retry')
-                                              : undefined,
-                                          EditorState.UploadStatus.isAnyOf(['Queued', 'Failed', 'Done'])(item.status)
-                                              ? Button(h, { onPress: onRemove(item.id) })
-                                                    .class('button', 'button-ghost')
-                                                    .children('Remove')
-                                              : undefined,
-                                      ),
-                                  ),
-                          ),
-                      ),
-                  )
-                : undefined,
-            notices.map((text) => h.p.key(text).class('hint').attr('role', 'alert').children(text)),
-            Array.isReadonlyArrayNonEmpty(documents) &&
-                SheetsMenu(h, {
-                    key: 'choose-uploaded-sheets',
-                    props: { label: 'Choose uploaded sheets', items: documents },
-                    onEmit: { Picked: ({ value }) => onPlace(value.entry, value.asset) },
+        h.div
+            .class('uploads')
+            .attr('data-stack', 'xs')
+            .children(
+                h.p.class('hint').children(Labels.joinDetails([Labels.format.list(Array.getSomes(Asset.mediaTypes.map(Mime.getExtension)).map(String.toUpperCase), 'disjunction'), `Up to ${Labels.format.bytes(Asset.limit)} per file`])),
+                FileDrop(h, {
+                    key: 'portfolio-file-drop',
+                    props: { accept: [...Asset.mediaTypes], multiple: true, maxSize: Asset.limit },
+                    onEmit: {
+                        Picked: ({ files: picked }) => onPicked(picked),
+                        Rejected: ({ reason, files: rejected }) => onRejected(reason, rejected),
+                    },
+                    view: (drop) =>
+                        drop
+                            .root(h.div.class('file-drop').attrs({ 'data-stack': 'xs', 'data-surface': 'panel' }))
+                            .children(h.p.class('hint').children(drop.dragOver ? 'Drop files to add to queue' : 'Drop files here or choose files from device'), drop.trigger(h.button.class('button', 'button-outline')).children('Choose files')),
                 }),
-            h.p.class('hint').children('Images and videos place directly. Choose PDF sheets after upload'),
-            files.some(EditorState.isPendingUpload) ? h.p.class('hint').children('Keep tab open until uploads finish. Closing editor is safe') : undefined,
-            h.p.class('hint').children('Publishing any sheet makes whole PDF public'),
-            h.details.class('hint').children(h.summary('Upload guidance'), h.p('File destinations retargets queued files until processing starts'), h.p('Done clears queue. Uploaded files stay in library'), h.p('Export CAD and BIM files as PDF or images')),
-        ),
+                files.length > 0
+                    ? h.div.attr('data-stack', 'xs').children(
+                          h.div.attr('data-row', '').children(
+                              queuedCount > 0
+                                  ? Button(h, { onPress: onStartAll })
+                                        .class('button')
+                                        .children(`Upload ${Labels.format.count(queuedCount, { one: 'file', other: 'files' })}`)
+                                  : undefined,
+                              files.some(({ status }) => EditorState.UploadStatus.guards.Done(status)) ? Button(h, { onPress: onClearDone }).class('button', 'button-ghost').children('Done') : undefined,
+                          ),
+                          h.ul.class('upload-list').children(
+                              files.map((item) =>
+                                  h.li
+                                      .key(item.id)
+                                      .class('upload-row')
+                                      .attr('data-row', 'between')
+                                      .children(
+                                          h.div.class('upload-meta').children(h.span.class('asset-name', 'caption').children(item.file.name), h.span.class('meta', 'meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.file.size)), labelOf(item.destination)]))),
+                                          Progress(h, {
+                                              key: `progress-${item.id}`,
+                                              props: uploadProgress(item.status),
+                                              view: (progress) =>
+                                                  progress
+                                                      .root(h.div.class('upload-progress').attr('aria-label', `${item.file.name} upload progress`))
+                                                      .children(progress.value(h.span.class('meta', 'meta-line').attr('data-progress-value', '')), progress.track(h.div.attr('data-progress-track', '')).children(progress.indicator(h.div.attr('data-progress-indicator', '')))),
+                                          }),
+                                          h.div.attr('data-row', '').children(
+                                              EditorState.UploadStatus.guards.Failed(item.status)
+                                                  ? Button(h, { onPress: onRetry(item.id) })
+                                                        .class('button', 'button-outline')
+                                                        .children('Retry')
+                                                  : undefined,
+                                              EditorState.UploadStatus.isAnyOf(['Queued', 'Failed', 'Done'])(item.status)
+                                                  ? Button(h, { onPress: onRemove(item.id) })
+                                                        .class('button', 'button-ghost')
+                                                        .children('Remove')
+                                                  : undefined,
+                                          ),
+                                      ),
+                              ),
+                          ),
+                      )
+                    : undefined,
+                notices.map((text) => h.p.key(text).class('hint').attr('role', 'alert').children(text)),
+                Array.isReadonlyArrayNonEmpty(documents) &&
+                    SheetsMenu(h, {
+                        key: 'choose-uploaded-sheets',
+                        props: { label: 'Choose uploaded sheets', items: documents },
+                        onEmit: { Picked: ({ value }) => onPlace(value.entry, value.asset) },
+                    }),
+                h.p.class('hint').children('Images and videos place directly. Choose PDF sheets after upload'),
+                files.some(EditorState.isPendingUpload) ? h.p.class('hint').children('Keep tab open until uploads finish. Closing editor is safe') : undefined,
+                h.p.class('hint').children('Publishing any sheet makes whole PDF public'),
+                h.details.class('hint').children(h.summary('Upload guidance'), h.p('File destinations retargets queued files until processing starts'), h.p('Done clears queue. Uploaded files stay in library'), h.p('Export CAD and BIM files as PDF or images')),
+            ),
     ];
 };
 

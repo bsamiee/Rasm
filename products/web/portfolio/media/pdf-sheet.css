@@ -8,7 +8,7 @@
         display: flex;
         flex: 1;
         flex-direction: column;
-        gap: 0.375rem;
+        gap: var(--space-2xs);
         min-block-size: 0;
 
         .page {
@@ -25,14 +25,5 @@
             position: absolute;
             inset: 0;
         }
-    }
-
-    .sheet-original {
-        display: flex;
-        gap: 0.25rem;
-        align-items: center;
-        font-size: 0.8125rem;
-        text-decoration: underline;
-        text-underline-offset: 4px;
     }
 }

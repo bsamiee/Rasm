@@ -53,8 +53,8 @@ const Compositions = <Msg>(
     const replaceItem = (targetId: (typeof Portfolio.Composition)['Type']['id'], ...values: readonly (typeof Portfolio.Composition)['Type'][]) => onUpdateCompositions(Array.flatMap(entry.compositions, (candidate) => (candidate.id === targetId ? values : [candidate])));
     const remaining = (removed: ReadonlySet<(typeof Portfolio.Composition)['Type']['id']>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
     return [
-        h.div.class('actions').children(
-            h.h3.class('sequence-heading').children('Sequence ', h.span(Labels.format.count(entry.compositions.length, { one: 'composition', other: 'compositions' }))),
+        h.div.attr('data-row', '').children(
+            h.h3.class('sequence-heading', 'heading').children('Sequence ', h.span.class('hint').children(Labels.format.count(entry.compositions.length, { one: 'composition', other: 'compositions' }))),
             Button(h, { onPress: onUpload }).class('button', 'button-outline').children('Add files'),
             Button(h, { onPress: onPlace }).class('button', 'button-ghost').children('Add from library'),
             Button(h, { onPress: onToggleChoosing })
@@ -72,10 +72,10 @@ const Compositions = <Msg>(
                     const removal = Labels.confirm(`Remove ${Labels.format.count(chosen.size, { one: 'selected composition', other: 'selected compositions' })}`);
                     return h.div.attr('data-open', choosing ? '' : undefined).children(
                         chosen.size > 0
-                            ? list.actions(h.div.class('actions')).children(
-                                  list.move(h.button.class('icon-button'), 'earlier').children(Icon(h, { key: 'compositions-earlier', props: { icon: ArrowUp } })),
-                                  list.move(h.button.class('icon-button'), 'later').children(Icon(h, { key: 'compositions-later', props: { icon: ArrowDown } })),
-                                  list.moveTo(h.select.class('field-input', 'sequence-position')).children(list.positions.map((at) => list.position(h.option.key(`${at}`), at))),
+                            ? list.actions(h.div.attr('data-row', '')).children(
+                                  list.move(h.button.class('icon-button').attr('data-center', ''), 'earlier').children(Icon(h, { key: 'compositions-earlier', props: { icon: ArrowUp } })),
+                                  list.move(h.button.class('icon-button').attr('data-center', ''), 'later').children(Icon(h, { key: 'compositions-later', props: { icon: ArrowDown } })),
+                                  list.moveTo(h.select.class('sequence-position').attr('data-field-control', '')).children(list.positions.map((at) => list.position(h.option.key(`${at}`), at))),
                                   Button(h, { onPress: onRemove(removal, remaining(chosen)) })
                                       .class('button', 'button-ghost')
                                       .children(removal.title),
@@ -85,10 +85,15 @@ const Compositions = <Msg>(
                             entry.compositions.map((candidate) =>
                                 list.row({ element: h.div.class('sequence-row'), item: candidate }).children(
                                     list.cell(h.div.class('sequence-cell'), candidate, 0).children(
-                                        list.select(h.button.class('editor-checkbox', 'sequence-checkbox'), candidate).children(h.span.class('checkbox-box').children(Icon(h, { key: `composition-select-${candidate.id}`, props: { icon: Check } }))),
-                                        list.handle({ element: h.button.class('sequence-handle'), item: candidate }).children(Icon(h, { key: `composition-handle-${candidate.id}`, props: { icon: GripVertical } })),
+                                        list.select(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', ''), candidate).children(
+                                            h.span
+                                                .class('checkbox-box')
+                                                .attr('data-center', '')
+                                                .children(Icon(h, { key: `composition-select-${candidate.id}`, props: { icon: Check } })),
+                                        ),
+                                        list.handle({ element: h.button.class('sequence-handle').attr('data-center', ''), item: candidate }).children(Icon(h, { key: `composition-handle-${candidate.id}`, props: { icon: GripVertical } })),
                                         Button(h, { onPress: onSelect(candidate.id) })
-                                            .class('sequence-item')
+                                            .class('sequence-item', 'caption')
                                             .attr('aria-pressed', `${Option.exists(item, ({ id }) => id === candidate.id)}`)
                                             .children(candidate.items.every((placement) => placement.kind === 'image') ? h.div.attr('inert', '').children(CompositionGrid(h, { active: false, composition: candidate, presentation: 'thumbnail', renderMedia: true })) : undefined, Labels.compositionLabel(candidate)),
                                     ),
@@ -109,7 +114,7 @@ const Compositions = <Msg>(
                             assets,
                             value: placement,
                             onChange: (next) => replaceItem(current.id, { ...current, items: nextItems(next) }),
-                            children: h.div.class('actions').children(
+                            children: h.div.attr('data-row', '').children(
                                 Button(h, { onPress: onUseHero(placement) })
                                     .class('button', 'button-outline')
                                     .children('Use as hero'),
@@ -123,7 +128,7 @@ const Compositions = <Msg>(
                         .key(current.id)
                         .ref(editorRef)
                         .class('composition-editor')
-                        .attr('tabindex', '-1')
+                        .attrs({ 'data-stack': '', tabindex: '-1' })
                         .children(
                             CompositionGrid(h, { active: true, composition: current, presentation: 'preview', renderMedia: true }),
                             h.div.class('field-pair').children(
@@ -140,7 +145,7 @@ const Compositions = <Msg>(
                             ),
                             fields('first', first, (next) => (second === undefined ? [next] : [next, second])),
                             second === undefined ? undefined : fields('second', second, (next) => [first, next]),
-                            h.div.class('actions').children(
+                            h.div.attr('data-row', '').children(
                                 second === undefined
                                     ? Array.match(pairCandidates, {
                                           onEmpty: () => undefined,

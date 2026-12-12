@@ -67,7 +67,7 @@ const PdfSheet = Html.component({
             slots: {
                 actions: expanded
                     ? h.a
-                          .class('sheet-original')
+                          .class('quiet-link')
                           .attrs({ href: `${asset.href}#page=${model.page}`, rel: 'noreferrer', target: '_blank' })
                           .children('Original', Icon(h, { key: 'original', props: { icon: ArrowUpRight } }))
                     : undefined,

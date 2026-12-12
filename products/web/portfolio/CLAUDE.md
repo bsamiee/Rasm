@@ -68,12 +68,12 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `site/chapter.ts` draws compositions in `@rasm/web-ui/interaction/carousel` `Carousel` (`scrollend` snap) with `Toolbar` and `Button` controls
 - `site/overview.ts` lays the contact sheet out as a `listbox` grid, arrow keys moving by tile geometry through `SpatialNavigation`
 
-[STYLE]: `site/main.ts` imports `virtual:@rasm/web-ui/theme.css` (served from `theme.config.ts`), `site/theme.css` imports `@rasm/web-ui/styles/{reset,base,form,collection,interaction,display,navigation,overlay}.css` and declares layer order `tokens, base, vendor, components, editor`; lazy chunks import `editor/panel.css` and `media/pdf-sheet.css`:
+[STYLE]: `site/main.ts` imports `virtual:@rasm/web-ui/theme.css` (served from `theme.config.ts`), `site/theme.css` imports `@rasm/web-ui/styles/{reset,base,surface,motion,form,collection,interaction,display,navigation,overlay}.css` using the `@rasm/web-ui` layer order `reset, tokens, base, vendor, components, motion, app`; lazy chunks import `editor/panel.css` and `media/pdf-sheet.css`:
 - Kebab-case classes and `effect/ui/kit` `data-*` state attributes style controls; third-party CSS enters via `@import ... layer(vendor)`
 - `virtual:@rasm/web-ui/theme.css` sets `color-scheme: light dark` and `oklch()` `light-dark()` tokens; `siteAssets` reads `ColorScheme` for icons
 - Styles use features Chrome, Safari, and Firefox support; partial features sit in `@supports` where pages read cleanly without them
 - Figures pass continuous values (ratio, focus) as registered `style` properties and closed sets (alignment, scale, framing) as `data-*`
-- Editor control rules sit inside `@scope (.editor) to (.media-figure)`, keeping site controls and hosted figures isolated
+- Editor styling uses `.editor-*` prefixes and `@rasm/web-ui` `data-*` attributes, keeping site controls and hosted figures isolated
 - `effect/ui/kit` owns controls, focus, selection, and popovers; `$.viewTransition()` owns media expansion transitions with reduced-motion fallbacks
 - ALWAYS give each interaction a keyboard path, accessible name or live announcement, focus target, and reduced-motion form
 

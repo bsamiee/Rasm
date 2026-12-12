@@ -18,8 +18,8 @@ const RequestAlert = <Msg>(
     return EditorState.RequestError.guards.SchemaError(error)
         ? ErrorSummary(h, { props: { issue: Option.some(error.issue) }, onEmit: { Selected: ({ path }) => onField?.(path) } })
         : h.div
-              .class('request-alert')
-              .attr('role', 'alert')
+              .class('request-alert', 'caption')
+              .attrs({ 'data-surface': 'panel', role: 'alert' })
               .children(
                   Match.valueTags(error, {
                       PlacementConflictError: ({ placements }) => [

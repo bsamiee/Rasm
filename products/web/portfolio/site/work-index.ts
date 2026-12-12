@@ -23,9 +23,9 @@ const WorkIndex = <Msg>(
 ) =>
     h.nav.attr('aria-label', 'Work index').children(
         h.div.class('work-index').children(
-            h.a.class('eyebrow').attr('href', SiteNavigation.workAnchor.href).children('Index'),
+            h.a.class('eyebrow', 'hint').attr('href', SiteNavigation.workAnchor.href).children('Index'),
             Array.match(options.entries, {
-                onEmpty: () => h.div.class('index-list').children(h.a.class('index-link').attr('href', SiteNavigation.workAnchor.href).children(h.span('Selected work'))),
+                onEmpty: () => h.a.class('quiet-link').attr('href', SiteNavigation.workAnchor.href).children('Selected work'),
                 onNonEmpty: (listed) =>
                     SectionNav(h, {
                         key: 'sections',
@@ -35,10 +35,10 @@ const WorkIndex = <Msg>(
             }),
         ),
         Array.isReadonlyArrayNonEmpty(options.entries)
-            ? h.label(
+            ? h.label.attrs({ 'data-row': 'between', 'data-surface': 'glass' }).children(
                   h.span.class('eyebrow').children('Index'),
                   h.select
-                      .class('control')
+                      .attr('data-field-control', '')
                       .value(options.active ?? '')
                       .on('change', ({ value }) => Array.findFirst(options.entries, ({ id }) => id === value).pipe(Option.map(options.onJump), Option.getOrUndefined))
                       .children(

@@ -65,7 +65,7 @@ const PlaceFile = Html.component({
         const { file, pages, chosen } = selection(h.props, model.order);
         const allValues = pages.map(({ page }) => `${page.number}`);
         const files = Record.values(assets);
-        return h.div.class('place-file').children(
+        return h.div.attr('data-stack', '').children(
             pages.length > 0 ? h.p.class('hint').children('Select sheets in presentation order. Publishing any sheet makes whole PDF public') : undefined,
             Array.isReadonlyArrayNonEmpty(files) &&
                 AssetMenu(h, {
@@ -77,7 +77,7 @@ const PlaceFile = Html.component({
                     },
                     onEmit: { Picked: ({ value }) => PlaceFileMessage.SelectedAsset({ assetId: value.id }) },
                 }),
-            h.div.class('place-summary').children(
+            h.div.attr('data-row', 'between').children(
                 h.p.class('hint').children(Labels.joinDetails([Labels.format.count(chosen.length, { other: 'selected' }), pages.length > 0 ? Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' }) : undefined])),
                 Button(h, { props: { disabled: chosen.length === 0 }, onPress: PlaceFileMessage.ClickedAdd() })
                     .class('button', 'button-outline')
@@ -90,7 +90,7 @@ const PlaceFile = Html.component({
                       onEmit: { Updated: ({ value }) => PlaceFileMessage.UpdatedOrder({ order: value }) },
                       view: (group) =>
                           group.root(h.div.class('sheet-grid').attr('aria-label', 'Sheets in presentation order')).children(
-                              h.div.class('actions').children(
+                              h.div.attr('data-row', '').children(
                                   Button(h, { onPress: PlaceFileMessage.UpdatedOrder({ order: allValues }) })
                                       .class('button', 'button-ghost')
                                       .children('All sheets'),
@@ -111,10 +111,10 @@ const PlaceFile = Html.component({
                                           props: { value: number },
                                           view: (checkbox) =>
                                               checkbox
-                                                  .root(h.button.class('editor-checkbox'))
+                                                  .root(h.button.class('editor-checkbox').attr('data-row', ''))
                                                   .children(
-                                                      checkbox.indicator(h.span.class('checkbox-box')).children(Icon(h, { key: `page-${number}`, props: { icon: Check } })),
-                                                      h.span.class('sheet-choice-label').children(Labels.sheetLabel(placement.page, pages.length), position === -1 ? undefined : h.span(`Order ${position + 1}`)),
+                                                      checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `page-${number}`, props: { icon: Check } })),
+                                                      h.span.class('caption').children(Labels.sheetLabel(placement.page, pages.length), position === -1 ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position + 1}`)),
                                                   ),
                                       }),
                                   );
