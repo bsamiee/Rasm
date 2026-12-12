@@ -1,5 +1,5 @@
 internal import AppKit
-package import Applications
+internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePaths
 internal import CasePathsCore
@@ -9,12 +9,12 @@ internal import CoreGraphics
 internal import Diagnostics
 internal import Dispatch
 internal import Encoding
-package import Errors
+internal import Errors
 internal import Files
-package import Foundation
+internal import Foundation
 internal import Logging
 internal import OrderedCollections
-package import Processes
+internal import Processes
 internal import Synchronization
 internal import System
 internal import Tagged
@@ -49,9 +49,9 @@ let movingNotifications: Set<NSAccessibility.Notification> = [.windowMoved, .win
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct SessionPolicy: Sendable {
-    package var handleLimit: Int = 16_384
-    package var walkBudget: Int = 4000
-    package var lineageLimit: Int = 256
+    package var handleLimit = 16_384
+    package var walkBudget = 4000
+    package var lineageLimit = 256
     package var geometryDebounce: Duration = .milliseconds(50)
     package var messagingTimeout: Duration = .seconds(1)
 
@@ -63,7 +63,7 @@ package struct SessionPolicy: Sendable {
 package actor ApplicationSession {
     // --- [TYPES]
 
-    package enum ObservationMode: String, Decodable, Sendable {
+    enum ObservationMode: String, Decodable, Sendable {
         case passive
         case active
     }
@@ -81,20 +81,22 @@ package actor ApplicationSession {
         case failure(DomainError<AutomationReason>)
     }
 
-    enum Processed: Equatable, Sendable {
+    @CasePathable @dynamicMemberLookup enum Processed: Equatable, Sendable {
         case event(userData: Int64, stateID: Int64)
         case idle
 
-        static func decoded(_ name: NSAccessibility.Notification, fields: [NSAccessibility.NotificationUserInfoKey: Any], from process: pid_t) -> Self? {
-            switch (name, fields[.eventSourceProcessID] as? pid_t, fields[.eventSourceUserData] as? Int64, fields[.eventSourceStateID] as? Int64) {
-            case (.mainThreadIdle, _, _, _): .idle
-            case (.eventProcessed, .some(process), .some(let userData), .some(let stateID)): .event(userData: userData, stateID: stateID)
-            case (_, _, _, _): nil
+        static let decoders: [NSAccessibility.Notification: @Sendable ([NSAccessibility.NotificationUserInfoKey: Any], pid_t) -> Self?] = [
+            .mainThreadIdle: { _, _ in .idle },
+            .eventProcessed: { fields, process in
+                switch (fields[.eventSourceProcessID] as? pid_t, fields[.eventSourceUserData] as? Int64, fields[.eventSourceStateID] as? Int64) {
+                case (.some(process), let userData?, let stateID?): .event(userData: userData, stateID: stateID)
+                case (.some, _, _), (nil, _, _): nil
+                }
             }
-        }
+        ]
     }
 
-    package struct SessionSnapshot: Encodable, Sendable {
+    struct SessionSnapshot: Encodable, Sendable {
         let instance: ProcessInstance
         let identifier: String?
         let language: String
@@ -127,7 +129,7 @@ package actor ApplicationSession {
 
     struct ArrangementState {
         var windowLedger = WindowLedger<CGWindowID>()
-        var cycleStore = CycleProgressStore<CGWindowID, String, Int>()
+        var cycleStore = CycleProgressStore<CGWindowID, String, Int, Never>()
         var stashLedger = StashLedger<CGWindowID>()
         var arrangementWindows: [CGWindowID: AXUIElement] = [:]
     }
@@ -138,13 +140,13 @@ package actor ApplicationSession {
 
     // --- [PROPERTIES]
 
-    package nonisolated let instance: RunningApplication
+    nonisolated let instance: RunningApplication
     let connection: ServerConnection
     nonisolated let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
     nonisolated let dictionaries: ScriptingDictionaries
     let build: String?
-    package var language: Locale.Language
+    var language: Locale.Language
     let applicationElement: AXUIElement
     let serial: ProcessSerial?
 
@@ -157,6 +159,7 @@ package actor ApplicationSession {
     let notified = Dictionary(uniqueKeysWithValues: sessionNotifications.map { name in (name, Broadcast<Void>()) })
     let live = Broadcast<Message>()
     let processing = Broadcast<Processed>()
+    let stepped = Broadcast<Void>()
     let processingFollowed = Mutex(false)
     var closed = false
     var revealing = false
@@ -169,7 +172,7 @@ package actor ApplicationSession {
     var observations: [NSKeyValueObservation] = []
     var answered: Set<NSAccessibility.Notification> = []
     var supported: Set<NSAccessibility.Notification>?
-    var steps: (running: Int, waiting: [CheckedContinuation<Void, Never>]) = (0, [])
+    var steps = 0
     var open: OrderedDictionary<Int, Container> = [:]
     var secured: [Int: InstanceEvent.Answer] = [:]
     var sent: [Int: InterfaceSnapshot] = [:]
@@ -185,15 +188,10 @@ package actor ApplicationSession {
 
     package nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
-    package var current: InstanceState { state }
-
     // --- [INITIALIZATION]
 
     init(_ instance: RunningApplication, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries) {
-        (self.foregroundGrant, self.dictionaries) = (foregroundGrant, dictionaries)
-        self.instance = instance
-        self.connection = connection
-        self.policy = policy
+        (self.instance, self.connection, self.policy, self.foregroundGrant, self.dictionaries) = (instance, connection, policy, foregroundGrant, dictionaries)
         let bundle: Bundle? = instance.bundleURL.flatMap(Bundle.init(url:))
         let preferred: [String]? = bundle?.bundleIdentifier.flatMap { identifier in CFPreferencesCopyAppValue("AppleLanguages" as CFString, identifier as CFString) as? [String] }
         let localization: String? = bundle.flatMap { bundle in Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferred).first ?? bundle.developmentLocalization }
@@ -202,7 +200,7 @@ package actor ApplicationSession {
         applicationElement = AXUIElementCreateApplication(instance.process.pid)
         activation = (instance.isActive, instance.isHidden)
         state = .running(InstanceState.Activity(status: .launching, active: instance.isActive, windows: [], usage: nil, statusItems: nil))
-        serial = ProcessSerial(process: instance.process.pid)
+        serial = ProcessSerial.of(instance.process.pid)
         queue = DispatchSerialQueue(label: "\(String(reflecting: Self.self)) \(instance.process)")
         handleStore = HandleStore(instance.process, tables: tables)
     }
@@ -274,35 +272,36 @@ extension ApplicationSession {
         }
 
         deinit {
-            _ = tableFile.handle.map { descriptor in
-                do throws(Errno) { try descriptor.closeTyped() } catch { Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error) }
+            _ = tableFile.handle[case: \.success].flatMap { descriptor in Result(catching: descriptor.closeTyped).error }.map { error in
+                Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error)
             }
         }
 
         // --- [INTERNING]
 
         mutating func intern(_ element: AXUIElement) -> AccessibilityElement.ID {
-            table[element]
-                ?? {
-                    let id = AccessibilityElement.ID(rawValue: next)
-                    (table[element], handles[id], next) = (id, element, next + 1)
-                    return id
-                }()
+            let id = table[element] ?? AccessibilityElement.ID(rawValue: next)
+            (table[element], handles[id], next) = (id, element, max(next, id.rawValue + 1))
+            return id
         }
 
         mutating func intern(_ locator: Locator) -> (ref: Int, refused: DomainError<AutomationReason>?) {
-            locators.firstIndex(of: locator).map { ref in (ref, nil) } ?? (
-                locators.append(locator).index,
-                Result { () throws(DomainError<AutomationReason>) -> Int in
-                    try DomainError<AutomationReason>.catching(subject: tableFile.url.path(percentEncoded: false)) { try tableFile.handle.get().writeAll(JSONLines.encode(locator.steps)) }
-                }[case: \.failure]
+            let (inserted, ref) = locators.append(locator)
+            return (
+                ref,
+                inserted
+                    ? Result { () throws(DomainError<AutomationReason>) -> Int in
+                        try DomainError<AutomationReason>.catching(subject: tableFile.url.path(percentEncoded: false)) { try tableFile.handle.get().writeAll(JSONLines.encode(locator.steps)) }
+                    }.error : nil
             )
         }
+
+        mutating func forget(_ element: AXUIElement) { table.removeValue(forKey: element).map { id in (handles[id], owners[id]) = (nil, nil) } }
+
+        // --- [LOOKUP]
 
         func element(_ ref: Int) -> AXUIElement? { located[ref].flatMap { id in handles[id] } }
 
         func locator(_ ref: Int) -> Locator? { locators.indices.contains(ref) ? locators[ref] : nil }
-
-        mutating func forget(_ element: AXUIElement) { table.removeValue(forKey: element).map { id in (handles[id], owners[id]) = (nil, nil) } }
     }
 }

@@ -1,7 +1,7 @@
 internal import CoreGraphics
 internal import Foundation
 internal import Tagged
-internal import WindowControl
+@testable internal import WindowControl
 internal import WindowLayout
 internal import WindowServer
 

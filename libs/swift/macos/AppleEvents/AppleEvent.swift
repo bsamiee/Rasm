@@ -1,9 +1,9 @@
 internal import Carbon.OpenScripting
-public import CoreServices.AE
+package import CoreServices.AE
 internal import Dispatch
 internal import Encoding
-public import Errors
-public import Foundation
+package import Errors
+package import Foundation
 internal import Processes
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -13,21 +13,23 @@ let appleEventQueue = DispatchSerialQueue(label: "AppleEvents")
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FixedWidthInteger where Self: UnsignedInteger {
-    public init?(codeString text: String) {
+    init?(codeString text: String) {
         let width = Self.bitWidth / 8
         let hex = text.hasPrefix("0x") && text.utf8.count == 2 + 2 * width && text.dropFirst(2).allSatisfy(\.isHexDigit) ? text.dropFirst(2) : nil
         let characters = text.unicodeScalars.count == width ? text.data(using: .macOSRoman).map { data in Substring(Hex.encode(data)) } : nil
         self.init(hex ?? characters ?? "", radix: 16)
     }
 
-    public var codeString: String {
+    var codeString: String {
         let bytes = stride(from: Self.bitWidth - 8, through: 0, by: -8).map { shift in UInt8(truncatingIfNeeded: self >> shift) }
         return (bytes.contains { byte in byte < 0x20 || byte == 0x7F } ? nil : String(bytes: bytes, encoding: .macOSRoman)) ?? "0x" + Hex.encode(bytes, letterCase: .upper)
     }
 }
 
+extension UInt64 { init(eventClass: AEEventClass, eventID: AEEventID) { self = UInt64(eventClass) << 32 | UInt64(eventID) } }
+
 extension NSAppleEventDescriptor {
-    public static func event(
+    package static func event(
         class eventClass: AEEventClass, id eventID: AEEventID, target: NSAppleEventDescriptor?, parameters: some Sequence<(AEKeyword, NSAppleEventDescriptor)> = [],
         attributes: some Sequence<(AEKeyword, NSAppleEventDescriptor)> = []
     ) -> NSAppleEventDescriptor {
@@ -53,15 +55,13 @@ extension NSAppleEventDescriptor {
         return self
     }
 
-    public static func send<Value: Sendable>(
+    package static func send<Value: Sendable>(
         _ event: sending NSAppleEventDescriptor, within deadline: Duration? = nil, options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))],
         formatOffending: @escaping @Sendable (NSAppleEventDescriptor) -> String? = \.stringValue, reading: @escaping @Sendable (NSAppleEventDescriptor) -> Value
     ) async throws(DomainError<AppleEventReason>) -> Value {
-        let code = (UInt64(event.eventClass) << 32 | UInt64(event.eventID)).codeString
+        let code = UInt64(eventClass: event.eventClass, eventID: event.eventID).codeString
         let address = event.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
-        let process: pid_t? = address.flatMap { address in
-            address.descriptorType == DescType(typeKernelProcessID) && address.data.count == MemoryLayout<pid_t>.size ? address.data.bytes.load(fromByteOffset: 0, as: pid_t.self) : nil
-        }
+        let process = address.flatMap { address in address.data.bytes.loadUnaligned(fromByteOffset: address.descriptorType == DescType(typeKernelProcessID) ? 0 : nil, as: pid_t.self) }
         let subject = process.flatMap(ProcessInstance.name(of:)).map { name in "\(code) (\(name))" } ?? code
         let timeout = deadline.map { duration in max(duration / .seconds(1), 0) } ?? NSAppleEventTimeOutDefault
         try DomainError<AppleEventReason>.catching(subject: subject) { try Task.checkCancellation() }
@@ -84,7 +84,7 @@ extension NSAppleEventDescriptor {
                             reason: .notPermitted(
                                 AppleEventStatus(
                                     address.map { address in unsafe AEDeterminePermissionToAutomateTarget(address.aeDesc, event.eventClass, event.eventID, false) } == undetermined
-                                        ? undetermined : status)))
+                                        ? undetermined : status), settings: AppleEventReason.automationSettings))
                     case (OSStatus(procNotFound), _), (OSStatus(errAETargetAddressNotPermitted), _): throw .init(subject: subject, reason: .undelivered(AppleEventStatus(status)))
                     case (OSStatus(errAEWaitCanceled), nil), (OSStatus(errAETimeout), nil), (OSStatus(connectionInvalid), nil):
                         throw .init(subject: subject, reason: .unanswered(AppleEventStatus(status)))
@@ -102,7 +102,7 @@ extension NSAppleEventDescriptor {
         return try await (outcomes.first { _ in true } ?? .failure(.init(subject: subject, reason: .cancelled))).get()
     }
 
-    @concurrent public func consent(to eventClass: AEEventClass, _ eventID: AEEventID, asking: Bool) async -> OSStatus {
+    @concurrent package func consent(to eventClass: AEEventClass, _ eventID: AEEventID, asking: Bool) async -> OSStatus {
         await withTaskExecutorPreference(appleEventQueue) { unsafe AEDeterminePermissionToAutomateTarget(aeDesc, eventClass, eventID, asking) }
     }
 }

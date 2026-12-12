@@ -26,7 +26,7 @@ internal import UnixSignals
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct ServerClaim: Codable, Hashable, Sendable {
+private struct ServerClaim: Codable, Hashable, Sendable {
     let prefixes: [String]
     let server: String
     let scope: String
@@ -118,6 +118,13 @@ private struct QuitResult: Encodable, Sendable {
 private struct CaptureResult<Frame: Encodable & Sendable>: Encodable, Sendable {
     let frames: [Frame]
     let restored: DomainError<AutomationReason>?
+
+    init(_ captured: (frames: [Result<Capture, DomainError<AutomationReason>>], activation: ApplicationSession.ActivationState?, restored: DomainError<AutomationReason>?))
+    where Frame == EncodedResult<Capture> { (frames, restored) = (captured.frames.map(EncodedResult.init), captured.restored) }
+
+    init(
+        _ recorded: (value: Result<Void, DomainError<AutomationReason>>, frames: Result<[Recording.KeyFrame], DomainError<AutomationReason>>, restored: DomainError<AutomationReason>?)
+    ) throws(DomainError<AutomationReason>) where Frame == Recording.KeyFrame { (frames, restored) = try (recorded.value.flatMap { _ in recorded.frames }.get(), recorded.restored) }
 }
 
 private struct Scaled: Encodable, Sendable {
@@ -149,18 +156,25 @@ private struct Scaled: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationRequest {
-    func perform(
-        claim: ServerClaim?, sessions: SessionRegistry, observations: TurnQueue<ProcessInstance>, portLifetime: Duration = .seconds(2), clock: some Clock<Duration> & Sendable = ContinuousClock()
+    private var consoleSubject: String? {
+        switch self {
+        case .capture(_, _, _, .still), .screen: "capture"
+        case .capture(_, _, _, .recording): "recording"
+        case .subscribe, .installations, .installation, .pasteboard, .watch, .release, .interface, .intern, .installationsOpening, .launch, .act, .activate, .quit, .dictionary, .execute, .scale,
+            .diagnostics:
+            nil
+        }
+    }
+
+    fileprivate func perform(
+        claim: ServerClaim?, sessions: SessionRegistry, observations: TurnQueue<ProcessInstance>, listeningPortLifetime: Duration, clock: some Clock<Duration> & Sendable = ContinuousClock()
     ) async throws -> RPCServer.Response {
         try Task.checkCancellation()
+        _ = try consoleSubject.map(LoginSession.require)
         let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
         let predicate = matching()
-        func console<Value>(_ subject: String, _ value: () async throws -> Value) async throws -> Value {
-            try LoginSession.require(subject)
-            return try await value()
-        }
         return switch self {
-        case .subscribe: await Self.subscribe(claim: claim, matching: matching, sessions: sessions, portLifetime: portLifetime)
+        case .subscribe: await Self.subscribe(claim: claim, matching: matching, sessions: sessions, listeningPortLifetime: listeningPortLifetime, clock: clock)
         case .installations(let name):
             switch await Installation.search(
                 NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -173,20 +187,18 @@ extension AutomationRequest {
         case .installation(let url): try .value(ClaimedInstallation(Installation(at: url, matching: predicate)))
         case .pasteboard(let content): try await .value(Pasteboard(.general, reading: content))
         case .watch(let process, let mode):
-            .value(
-                try await observations.perform(for: process, cancellation: .shield) {
-                    let live = { () throws(DomainError<AutomationReason>) in
-                        try Result { () throws(Errno) in try ProcessInstance(of: process.pid) }.flatMap { current -> Result<Void, Errno> in current == process ? .success(()) : .failure(.noSuchProcess)
-                        }.mapError { error in DomainError<AutomationReason>(subject: process.rawValue, reason: error == .noSuchProcess ? .absent : .system(error)) }.get()
-                    }
+            try await .value(
+                observations.perform(for: process, cancellation: .shield) {
+                    let absent = DomainError<AutomationReason>(subject: process.rawValue, reason: .absent)
                     let session = try await sessions.resolve(process, matching: matching)
-                    let snapshot = try await RunningApplication.Snapshot(
-                        session.instance, state: session.current, language: session.language, usage: Result { () throws(Errno) in try ResourceUsage(of: process) },
-                        powerAssertions: Result { () throws(DomainError<HostReason>) in try SystemSleep.assertions(of: process) })
-                    try live()
+                    let (state, language) = await (session.state, session.language)
+                    let snapshot = try process.read(exited: absent) { () throws(DomainError<AutomationReason>) in
+                        try RunningApplication.Snapshot(
+                            session.instance, state: state, language: language, usage: Result { () throws(Errno) in try ResourceUsage(of: process) },
+                            powerAssertions: Result { () throws(DomainError<HostReason>) in try SystemSleep.assertions(of: process) })
+                    }
                     await session.watch(mode)
-                    try live()
-                    return snapshot
+                    return try process.read(exited: absent) { () throws(DomainError<AutomationReason>) in snapshot }
                 })
         case .release(let process):
             .value(
@@ -205,46 +217,37 @@ extension AutomationRequest {
         case .dictionary(let url): try await .value(sessions.dictionaries.dictionary(of: Installation(at: url, matching: predicate)))
         case .execute(let process, let arguments): try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
         case .capture(let process, let source, let longestSide, .still(let annotations, let text)):
-            try await .value(
-                console("capture") {
-                    let captured = try await sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)
-                    return CaptureResult(frames: captured.frames.map(EncodedResult.init), restored: captured.restored)
-                })
+            try await .value(CaptureResult(sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)))
         case .capture(let process, let source, let longestSide, .recording(let keyFrameLimit, let duration, let movie)):
             try await .value(
-                console("recording") {
-                    let recorded = try await sessions.resolve(process, matching: matching).record(
-                        Recording.Options(source: source, longestSide: longestSide, keyFrameLimit: keyFrameLimit, movie: movie)
-                    ) { (_: @escaping @Sendable (Int) -> Void) async throws(DomainError<AutomationReason>) in
+                CaptureResult(
+                    sessions.resolve(process, matching: matching).record(Recording.Options(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
+                        (_: @escaping @Sendable (Int) -> Void) async throws(DomainError<AutomationReason>) in
                         try await DomainError<AutomationReason>.catching(subject: "recording") { try await clock.sleep(for: duration.duration) }
-                    }
-                    try recorded.value.get()
-                    return CaptureResult(frames: try recorded.frames.get(), restored: recorded.restored)
-                })
-        case .screen(let longestSide): try await .value(CaptureResult(frames: console("capture") { try await Capture.screen(longestSide: longestSide) }.map(EncodedResult.init), restored: nil))
-        case .scale(let image, let longestSide): try .value(Scaled(Capture.scale(image, longestSide: longestSide)))
+                    }))
+        case .screen(let longestSide): try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
+        case .scale(let image, let longestSide): try await .value(Scaled(Capture.scale(image, longestSide: longestSide)))
         case .diagnostics(let application, let folders, let since, let limit, let find):
-            try await .value(
-                sessions.diagnostics(
-                    application: application.map { application in (application.url, application.instance) }, folders: folders, since: since?.duration, limit: Int(clamping: limit), find: find,
-                    matching: matching))
+            try await .value(sessions.diagnostics(of: application, folders: folders, since: since?.duration, limit: Int(clamping: limit), find: find, matching: matching))
         }
     }
 
-    private static func subscribe(claim: ServerClaim?, matching: @Sendable () -> NSPredicate, sessions: SessionRegistry, portLifetime: Duration) async -> RPCServer.Response {
+    private static func subscribe<Timing: Clock<Duration> & Sendable>(
+        claim: ServerClaim?, matching: @Sendable () -> NSPredicate, sessions: SessionRegistry, listeningPortLifetime: Duration, clock: Timing
+    ) async -> RPCServer.Response {
         let claimed: @Sendable (NSRunningApplication) -> Bool = { application in claim.map { claim in claim.matches(application) } ?? true }
         let listings = await Installation.search(matching(), in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map { listing in
             [Pushed.installations(ClaimedListing(listing))]
         }
-        let ports: [ProcessInstance: (at: ContinuousClock.Instant, status: InstanceState.Activity.Status, read: Result<[in_port_t], Errno>)] = [:]
+        let ports: [ProcessInstance: (at: Timing.Instant, status: InstanceState.Activity.Status, read: Result<[in_port_t], Errno>)] = [:]
         let instances = sessions.states(of: claimed).reductions(into: (ports: ports, pushed: [Pushed]())) { held, states in
-            let now: ContinuousClock.Instant = .now
+            let now = clock.now
             let listed = states.map { listed in
                 listed.map { instance, tracked in
                     (
                         instance: instance, tracked: tracked,
                         ports: tracked.state.running.map { activity in
-                            held.ports[instance.process].flatMap { cached in cached.status == activity.status && cached.at.duration(to: now) < portLifetime ? cached : nil } ?? (
+                            held.ports[instance.process].flatMap { cached in cached.status == activity.status && cached.at.duration(to: now) < listeningPortLifetime ? cached : nil } ?? (
                                 at: now, status: activity.status, read: Result { () throws(Errno) in try instance.process.listeningPorts() }
                             )
                         }
@@ -279,7 +282,7 @@ extension AutomationRequest {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 package enum AutomationServer {
-    @MainActor package static func main(cachedDefinition: @escaping @Sendable (Installation) -> URL? = { _ in nil }) -> Never {
+    @MainActor package static func main(cachedDefinition: @escaping @Sendable (Installation) -> URL? = { _ in nil }, listeningPortLifetime: Duration = .seconds(2)) -> Never {
         let serving: Result<Void, Errno>? =
             Result { () throws(Errno) in try FileDescriptor.standardInput.stat() }.map { stat in [FileType.fifo, .socket].contains(stat.type) } == .success(true)
             ? Result { () throws(Errno) in try ProcessResponsibility.disclaim() } : nil
@@ -302,17 +305,19 @@ package enum AutomationServer {
             let declared = Result { () throws(DomainError<ApplicationReason>) in try LaunchdService.declared() }
             let registration = ClosureService {
                 let services = try declared.get()
-                let refused = AggregateError(
-                    await withTaskGroup { group in
-                        services.forEach { service in group.addTask { await Result { () async throws(DomainError<ApplicationReason>) in try await service.register() }.error } }
-                        return await Array(group.compactMap(\.self))
-                    })
-                switch refused {
-                case let refused? where refused.errors.allSatisfy({ failure in failure.reason.is(\.requiresApproval) }):
+                let refusals: [DomainError<ApplicationReason>] = await withTaskGroup { group in
+                    services.forEach { service in group.addTask { await Result { () async throws(DomainError<ApplicationReason>) in try await service.register() }.error } }
+                    return await Array(group.compactMap(\.self))
+                }
+                let pending: AggregateError<DomainError<ApplicationReason>>? =
+                    switch AggregateError(refusals) {
+                    case let refused? where refused.errors.allSatisfy({ failure in failure.reason.is(\.requiresApproval) }): refused
+                    case let refused?: throw refused
+                    case nil: nil
+                    }
+                _ = pending.map { pending in
                     SMAppService.openSystemSettingsLoginItems()
-                    logger.notice("approval required", error: refused)
-                case let refused?: throw refused
-                case nil: ()
+                    logger.notice("approval required", error: pending)
                 }
             }
             let (primary, companions): (ClosureService, [ServiceGroupConfiguration.ServiceConfiguration]) =
@@ -330,7 +335,9 @@ package enum AutomationServer {
                                         reading: JSONLines.chunks(DispatchIO(type: .stream, fileDescriptor: FileDescriptor.standardInput.rawValue, queue: input) { _ in }.chunks(on: input))
                                             .cancelOnGracefulShutdown(), writing: { line in _ = try await withTaskExecutorPreference(output) { try FileDescriptor.standardOutput.writeAll(line) } },
                                         onDrop: { failure in logger.debug("dropped", error: failure) },
-                                        { (request: AutomationRequest) in try await request.perform(claim: claim, sessions: sessions, observations: observations) })
+                                        { (request: AutomationRequest) in
+                                            try await request.perform(claim: claim, sessions: sessions, observations: observations, listeningPortLifetime: listeningPortLifetime)
+                                        })
                                 }
                             } catch  where error.reason == .cancelled { logger.info("canceled") }
                         }, [ServiceGroupConfiguration.ServiceConfiguration(service: MetricKitReports(to: logger)), .init(service: SoftwareUpdate())]
@@ -344,16 +351,16 @@ package enum AutomationServer {
             let ending = [primary, ClosureService { _ = await termination.quits.stream.cancelOnGracefulShutdown().first { _ in true } }].map { service in
                 ServiceGroupConfiguration.ServiceConfiguration(service: service, successTerminationBehavior: .gracefullyShutdownGroup, failureTerminationBehavior: .gracefullyShutdownGroup)
             }
-            do {
-                var configuration = ServiceGroupConfiguration(
-                    services: [ServiceGroupConfiguration.ServiceConfiguration(service: telemetry)] + companions + ending, gracefulShutdownSignals: [.sigterm, .sigint], logger: logger)
-                configuration.maximumGracefulShutdownDuration = try declared.get().compactMap(\.boundedExitTimeout).min().map { duration in duration / 2 }
-                try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() }
-                termination.end(EXIT_SUCCESS)
-            } catch {
-                logger.critical("failed", error: error)
-                termination.end(EXIT_FAILURE)
-            }
+            termination.end(
+                await Result { () async throws in
+                    var configuration = ServiceGroupConfiguration(
+                        services: [ServiceGroupConfiguration.ServiceConfiguration(service: telemetry)] + companions + ending, gracefulShutdownSignals: [.sigterm, .sigint], logger: logger)
+                    configuration.maximumGracefulShutdownDuration = try declared.get().compactMap(\.boundedExitTimeout).min().map { duration in duration / 2 }
+                    try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() }
+                }.error.map { failure in
+                    logger.critical("failed", error: failure)
+                    return EXIT_FAILURE
+                } ?? EXIT_SUCCESS)
         }
         NSApplication.shared.run()
         exit(EXIT_SUCCESS)

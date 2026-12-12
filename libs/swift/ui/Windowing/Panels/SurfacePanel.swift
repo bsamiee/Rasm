@@ -316,7 +316,10 @@ private struct SurfacePanelRootView<Content: View>: View {
     }
 
     public func show(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil) {
-        present(frame: resolvedFrame(for: placement, size: size, referenceScreen: referenceScreen))
+        switch phase {
+        case .presented: updateFrame(at: placement, size: size, referenceScreen: referenceScreen)
+        case .hidden, .closing: present(frame: resolvedFrame(for: placement, size: size, referenceScreen: referenceScreen))
+        }
     }
 
     public func updateFrame(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil) {

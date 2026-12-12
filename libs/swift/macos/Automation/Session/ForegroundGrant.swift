@@ -75,7 +75,7 @@ actor ForegroundGrant {
         mutating func sync() throws(DomainError<AutomationReason>) {
             let holders = try DomainError<AutomationReason>.catching { try [ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self) }
             let running = try DomainError<AutomationReason>.catching { try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) } }
-            let wanted = OrderedSet(holders + running.compactMap { application in ProcessSerial(process: application.process.pid) })
+            let wanted = OrderedSet(holders + running.compactMap { application in ProcessSerial.of(application.process.pid) })
             let added = journal.add(wanted.subtracting(listed))
             let removed = ForegroundGrant.change(listed.subtracting(wanted), by: ProcessSerial.removeFromPermittedFront)
             listed = wanted.subtracting(added.failed).union(removed.failed)
@@ -127,7 +127,11 @@ actor ForegroundGrant {
         let holders = try DomainError<AutomationReason>.catching { try [ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess()] }.compactMap { pid in
             pid.flatMap(NSRunningApplication.init(processIdentifier:))
         }
-        let hold: UUID? = try await holders.contains(where: target) ? nil : acquire(excluding: target)
+        let hold: UUID? =
+            switch holders.first(where: target) {
+            case .some: nil
+            case nil: try await acquire(excluding: target)
+            }
         let value = await Result { () async throws(Failure) in try await body() }
         let released: DomainError<AutomationReason>? =
             switch hold {
@@ -137,12 +141,12 @@ actor ForegroundGrant {
         return (value, released)
     }
 
-    func permit(_ process: pid_t) -> Result<Void, DomainError<AutomationReason>> { Result { () throws(DomainError<AutomationReason>) in try held?.permit(process) } }
+    func permit(_ process: pid_t) throws(DomainError<AutomationReason>) { try held?.permit(process) }
 
     private func join(_ launch: (application: NSRunningApplication, serial: ProcessSerial)) { held?.join(launch) }
 
     private func acquire(excluding target: @escaping @Sendable (NSRunningApplication) -> Bool) async throws(DomainError<AutomationReason>) -> UUID {
-        try await turns.perform(for: path, cancelled: DomainError<AutomationReason>(subject: path.string, reason: .cancelled)) { () async throws(DomainError<AutomationReason>) in
+        try await turns.perform(for: path, cancelled: DomainError<AutomationReason>(subject: path.string, reason: .cancelled)) { () async throws(DomainError<AutomationReason>) -> UUID in
             let hold = UUID()
             held =
                 switch held.take() {
@@ -150,24 +154,30 @@ actor ForegroundGrant {
                 case nil: try await open()
                 }
             held?.holds[hold] = (target, [])
-            do throws(DomainError<AutomationReason>) { try held?.sync() } catch { throw DomainError<AutomationReason>.joined([error, release(hold)], subject: "permitted front list") ?? error }
-            return hold
+            return switch Result(catching: { () throws(DomainError<AutomationReason>) in try held?.sync() }) {
+            case .success: hold
+            case .failure(let error): throw DomainError<AutomationReason>.joined([error, release(hold)], subject: "permitted front list") ?? error
+            }
         }
     }
 
     private func open() async throws(DomainError<AutomationReason>) -> Held {
         let journal = try Journal(path)
-        let opened = await Result { () async throws(DomainError<AutomationReason>) in
-            try await DomainError<AutomationReason>.catching(subject: path.string, as: { error in error == .canceled ? .cancelled : .system(error) }) { () async throws(Errno) in
-                try await journal.owner.descriptor.lock(.exclusive)
+        let refusal: DomainError<AutomationReason>? =
+            switch await Result(catching: { () async throws(DomainError<AutomationReason>) -> Int in
+                try await DomainError<AutomationReason>.catching(subject: path.string, as: { error in error == .canceled ? .cancelled : .system(error) }) { () async throws(Errno) in
+                    try await journal.owner.descriptor.lock(.exclusive)
+                }
+                try DomainError<AutomationReason>.catching(subject: path.string, as: { _ in .cancelled }) { try Task.checkCancellation() }
+                try journal.clear()
+                return try DomainError<AutomationReason>.catching { try ProcessSerial.permittedFrontCount() }
+            }) {
+            case .success(0): nil
+            case .success(let entries): DomainError<AutomationReason>(subject: "permitted front list", reason: .frontListHeld(entries: entries))
+            case .failure(let error): error
             }
-            try DomainError<AutomationReason>.catching(subject: path.string, as: { _ in .cancelled }) { try Task.checkCancellation() }
-            try journal.clear()
-            let entries = try DomainError<AutomationReason>.catching { try ProcessSerial.permittedFrontCount() }
-            try (entries == 0 ? .success(()) : Result<Void, DomainError<AutomationReason>>.failure(.init(subject: "permitted front list", reason: .frontListHeld(entries: entries)))).get()
-        }
-        return switch opened {
-        case .success:
+        return switch refusal {
+        case nil:
             Held(
                 journal: journal,
                 launches: Task {
@@ -178,7 +188,7 @@ actor ForegroundGrant {
                         }
                     }.reduce(into: ()) { @Sendable _, launch in await self.join(launch) }
                 })
-        case .failure(let error): throw DomainError<AutomationReason>.joined([error, journal.close().error], subject: "permitted front list") ?? error
+        case let refusal?: throw DomainError<AutomationReason>.joined([refusal, journal.close().error], subject: "permitted front list") ?? refusal
         }
     }
 

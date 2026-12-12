@@ -21,7 +21,7 @@ internal import WindowServer
     }
 
     @Test func labelsEachItemOfADrawnMenuFromRecognizedSideTableSkippingTrailingCells() {
-        let menu = InstanceState.Window(owner: 501, number: 61, frame: CGRect(x: 300, y: 120, width: 220, height: 90), layer: 101, onScreen: true)
+        let menu = InstanceState.Window(owner: 501, number: 61, frame: CGRect(x: 300, y: 120, width: 220, height: 90), layer: 101, onScreen: true, presented: true)
         func line(_ text: String, at imageFrame: CGRect, enabled: Bool, trailing: Bool = false) -> RecognizedText {
             RecognizedText(text: text, frame: imageFrame.offsetBy(dx: menu.frame.minX, dy: menu.frame.minY), imageFrame: imageFrame, enabled: enabled, trailing: trailing)
         }

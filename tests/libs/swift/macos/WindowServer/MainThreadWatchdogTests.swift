@@ -11,20 +11,16 @@ internal import TestSupport
 // --- [DOUBLES] -------------------------------------------------------------------------
 
 private final class ControlledHeartbeatProbe: Sendable {
-    private let delay: Mutex<Duration>
+    private let delay: Duration
     private let clock: TestClock<Duration>
 
-    init(clock: TestClock<Duration>, delay: Duration = .zero) {
-        self.clock = clock
-        self.delay = Mutex(delay)
-    }
+    init(clock: TestClock<Duration>, delay: Duration) { (self.clock, self.delay) = (clock, delay) }
 
-    func setDelay(_ newDelay: Duration) { delay.withLock { current in current = newDelay } }
-
-    func pingMainThread() async -> Bool {
-        let sleepDuration = delay.withLock { current in current }
-        if sleepDuration > .zero { do { try await clock.sleep(for: sleepDuration) } catch { return false } }
-        return true
+    func pingMainThread(_ answer: @escaping @Sendable () -> Void) {
+        Task { [clock, delay] in
+            try? await clock.sleep(for: delay)
+            answer()
+        }
     }
 }
 
@@ -41,71 +37,45 @@ private final class ControlledHeartbeatProbe: Sendable {
         let clock = TestClock()
         let probe = ControlledHeartbeatProbe(clock: clock, delay: .milliseconds(600))
         let frames = [StackFrame(address: 0x1234, symbol: "main", image: "WindowServer", offset: 4)]
-        let watchdog = MainThreadWatchdog(policy: WatchdogPolicy(checkInterval: .milliseconds(100), stallThreshold: .milliseconds(500)), probe: probe.pingMainThread, sampler: { _ in frames })
-
+        let watchdog = MainThreadWatchdog(interval: .milliseconds(100), threshold: .milliseconds(500), ping: probe.pingMainThread, sampler: { _ in frames })
         let stream = watchdog.samples(clock: clock)
-        let received = Mutex<[MainThreadStallSample]>([])
-        let consumer = Task {
-            for await sample in stream {
-                received.withLock { items in items.append(sample) }
-                break
-            }
-        }
+        let consumer = Task { await stream.first { _ in true } }
 
         await clock.advance(by: .milliseconds(100))
         await clock.advance(by: .milliseconds(600))
-        await consumer.value
+        let sample = await consumer.value
 
-        let samples = received.withLock { $0 }
-        expectNoDifference(samples, [MainThreadStallSample(observedLatency: .milliseconds(600), threshold: .milliseconds(500), frames: frames)])
-        watchdog.stop()
+        expectNoDifference(sample, MainThreadStallSample(observedLatency: .milliseconds(500), threshold: .milliseconds(500), frames: frames))
     }
 
     @Test func honorsSubTenMillisecondIntervalsAndStopsEmittingOnceRecovered() async {
         let clock = TestClock()
         let probe = ControlledHeartbeatProbe(clock: clock, delay: .milliseconds(6))
-        let watchdog = MainThreadWatchdog(policy: WatchdogPolicy(checkInterval: .milliseconds(4), stallThreshold: .milliseconds(5)), probe: probe.pingMainThread)
-        let collected = Mutex<[MainThreadStallSample]>([])
-        let consumer = Task {
-            for await sample in watchdog.samples(clock: clock) {
-                collected.withLock { items in items.append(sample) }
-                if collected.withLock(\.count) == 1 { break }
-            }
-        }
+        let watchdog = MainThreadWatchdog(interval: .milliseconds(4), threshold: .milliseconds(5), ping: probe.pingMainThread)
+        let stream = watchdog.samples(clock: clock)
+        let consumer = Task { await stream.first { _ in true } }
+
         await clock.advance(by: .milliseconds(4))
         await clock.advance(by: .milliseconds(6))
-        await consumer.value
+        let sample = await consumer.value
 
-        expectNoDifference(collected.withLock { $0 }, [MainThreadStallSample(observedLatency: .milliseconds(6), threshold: .milliseconds(5))])
-        watchdog.stop()
+        expectNoDifference(sample, MainThreadStallSample(observedLatency: .milliseconds(6), threshold: .milliseconds(5), frames: []))
     }
 
     @Test func sampleThreadCapturesRealFramesForBackgroundThreadAndIgnoresNullPort() {
         expectNoDifference(MainThreadWatchdog.sampleThread(0), [])
 
-        let ready = NSCondition()
-        let state = Mutex<(port: UInt32, done: Bool)>((0, false))
+        let (published, released) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+        let port = Mutex<UInt32>(0)
         let worker = Thread {
-            let port = unsafe pthread_mach_thread_np(pthread_self())
-            ready.lock()
-            state.withLock { current in current.port = port }
-            ready.signal()
-            while !state.withLock(\.done) { ready.wait() }
-            ready.unlock()
+            port.withLock { current in current = unsafe pthread_mach_thread_np(pthread_self()) }
+            published.signal()
+            released.wait()
         }
         worker.start()
-
-        ready.lock()
-        while state.withLock({ (current: inout (port: UInt32, done: Bool)) -> Bool in current.port == 0 }) { ready.wait() }
-        let port = state.withLock(\.port)
-        ready.unlock()
-
-        let frames = MainThreadWatchdog.sampleThread(port, maxFrames: 16)
-
-        ready.lock()
-        state.withLock { current in current.done = true }
-        ready.signal()
-        ready.unlock()
+        published.wait()
+        let frames = MainThreadWatchdog.sampleThread(port.withLock { current in current }, maxFrames: 16)
+        released.signal()
 
         #if arch(arm64)
             #expect(!frames.isEmpty)

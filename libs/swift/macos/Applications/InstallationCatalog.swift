@@ -14,6 +14,8 @@ extension Installation {
     package struct Listing: Encodable, Equatable, Sendable {
         package let installations: [Installation]
         package let unreadable: [DomainError<ApplicationReason>]
+
+        package init(installations: [Installation], unreadable: [DomainError<ApplicationReason>]) { (self.installations, self.unreadable) = (installations, unreadable) }
     }
 }
 
@@ -42,7 +44,7 @@ extension Installation {
                 _ = [change.oldValue, change.newValue].compacted().joined().first { application in application.activationPolicy == .regular }.map { _ in launched.yield([]) }
             }
             var gathering = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: 1).makeAsyncIterator()
-            query.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [applications, spotlight(predicate, within: applications)])
+            query.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [applications, spotlight(predicate, within: applications, unknown: applications)])
             query.searchScopes = directories
             query.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemDisplayNameKey, ascending: true)]
             query.operationQueue = .main
@@ -61,7 +63,8 @@ extension Installation {
                 }
                 query.enableUpdates()
                 let running: [URL] = NSWorkspace.shared.runningApplications.filter { application in
-                    application.activationPolicy == .regular && matches(predicate, application.bundleIdentifier, application.localizedName, application.bundleURL)
+                    application.activationPolicy == .regular
+                        && matches(predicate, bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
                 }.compactMap(\.bundleURL)
                 let (listing, reads) = await read(indexed.compactMap { $0[case: \.success] } + running, reusing: held)
                 continuation.yield(
@@ -79,7 +82,7 @@ extension Installation {
                             switch delivery {
                             case .success(.events(let batch, _))
                             where batch.contains(where: { event in
-                                event.mustScanSubDirs || event.url.pathComponents.suffix(2).elementsEqual(["Contents", "Info.plist"])
+                                event.mustScanSubDirs || event.url == infoPlist(in: event.url.deletingLastPathComponent().deletingLastPathComponent())
                                     || event.flags.contains(.itemIsDir) && !event.flags.isDisjoint(with: [.itemCreated, .itemRemoved, .itemRenamed])
                                         && directories.contains(event.url.deletingLastPathComponent())
                             }): []
@@ -141,24 +144,24 @@ extension Installation {
         return (Listing(installations: ordered.compactMap { $0[case: \.success] }, unreadable: resolved.compactMap { $0[case: \.failure] } + ordered.compactMap { $0[case: \.failure] }), refreshed)
     }
 
-    private static func spotlight(_ predicate: NSPredicate, within candidates: NSPredicate, negated: Bool = false) -> NSPredicate {
-        let compound = predicate as? NSCompoundPredicate
-        let subpredicates = (compound?.subpredicates as? [NSPredicate] ?? []).map { subpredicate in
-            spotlight(subpredicate, within: candidates, negated: negated != (compound?.compoundPredicateType == .not))
-        }
+    private static func spotlight(_ predicate: NSPredicate, within candidates: NSPredicate, unknown: NSPredicate) -> NSPredicate {
+        let compound: NSCompoundPredicate? =
+            predicate as? NSCompoundPredicate
+            ?? [NSPredicate(value: true): NSCompoundPredicate(andPredicateWithSubpredicates: []), NSPredicate(value: false): NSCompoundPredicate(orPredicateWithSubpredicates: [])][predicate]
+        let subpredicates: [NSPredicate] = compound?.subpredicates as? [NSPredicate] ?? []
+        let translated = { (unknown: NSPredicate) -> [NSPredicate] in subpredicates.map { subpredicate in spotlight(subpredicate, within: candidates, unknown: unknown) } }
         return switch (compound?.compoundPredicateType, subpredicates.count, predicate) {
         case (.and, 0, _): candidates
         case (.or, 0, _): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
-        case (.and, 1, _), (.or, 1, _): subpredicates[0]
-        case (let type?, _, _): NSCompoundPredicate(type: type, subpredicates: subpredicates)
+        case (.and, 1, _), (.or, 1, _): translated(unknown)[0]
+        case (.not, _, _): NSCompoundPredicate(type: .not, subpredicates: translated(NSCompoundPredicate(notPredicateWithSubpredicate: unknown)))
+        case (let type?, _, _): NSCompoundPredicate(type: type, subpredicates: translated(unknown))
         case (nil, _, let comparison as NSComparisonPredicate)
         where [.keyPath, .anyKey].contains(comparison.leftExpression.expressionType) && comparison.rightExpression.expressionType == .constantValue
             && comparison.rightExpression.constantValue.map({ value in value is String || value is NSNumber || value is Date }) == true
             && ![.matches, .customSelector, .between, .in].contains(comparison.predicateOperatorType):
             comparison
-        case (nil, _, NSPredicate(value: true)): candidates
-        case (nil, _, NSPredicate(value: false)): NSCompoundPredicate(notPredicateWithSubpredicate: candidates)
-        case (nil, _, _): negated ? NSCompoundPredicate(notPredicateWithSubpredicate: candidates) : candidates
+        case (nil, _, _): unknown
         }
     }
 }

@@ -54,12 +54,9 @@ SwiftPM C, Objective-C++, macro, and Swift targets follow Apple Swift 6 package 
 libs/swift/macos/PrivateSPI/
 ├── include/
 │   ├── module.modulemap
-│   ├── PrivateSPI.apinotes
 │   ├── accessibility.h
-│   └── sky_light_session.h
-├── boundary.hpp
-├── accessibility.mm
-└── sky_light_session.mm
+│   └── window_server.h
+└── window_server.mm
 ```
 
 ## [04]-[VISIBILITY_AND_LINKAGE]

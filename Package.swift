@@ -112,23 +112,28 @@ let exportedModules: [Target] = [
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"), .product(name: "OrderedCollections", package: "swift-collections")
         ], path: "libs/swift/macos/AppleEvents"),
     .target(
-        name: "WindowLayout", dependencies: ["Encoding", "Errors", "Search", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "Tagged", package: "swift-tagged")],
-        path: "libs/swift/macos/WindowLayout"),
+        name: "WindowLayout",
+        dependencies: [
+            "Encoding", "Errors", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "Tagged", package: "swift-tagged")
+        ], path: "libs/swift/macos/WindowLayout"),
     .target(
         name: "WindowServer",
         dependencies: [
             "Concurrency", "Desktop", "Encoding", "Errors", "Files", "Imaging", "Privacy", "PrivateSPI", "Processes", "Trust", "WindowLayout",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "ConcurrencyExtras", package: "swift-concurrency-extras"),
-            .product(name: "DequeModule", package: "swift-collections"), .product(name: "Tagged", package: "swift-tagged")
+            .product(name: "DequeModule", package: "swift-collections"), .product(name: "IdentifiedCollections", package: "swift-identified-collections"),
+            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Tagged", package: "swift-tagged")
         ], path: "libs/swift/macos/WindowServer", linkerSettings: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]),
     .target(
         name: "WindowControl",
         dependencies: [
             "Appearance", "Applications", "Color", "Concurrency", "Desktop", "Effects", "Encoding", "Errors", "Files", "Interaction", "KeyLayout", "MetalPipeline", "Motion", "Privacy", "Processes",
-            "RPC", "ShaderLayout", "Windowing", "WindowLayout", "WindowServer", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            "RPC", "Search", "ShaderLayout", "Windowing", "WindowLayout", "WindowServer", .product(name: "Algorithms", package: "swift-algorithms"),
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"), .product(name: "OrderedCollections", package: "swift-collections"),
-            .product(name: "Tagged", package: "swift-tagged")
+            .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"), .product(name: "Tagged", package: "swift-tagged")
         ], path: "libs/swift/macos/WindowControl")
 ]
 let internalModules: [Target] = [
@@ -331,7 +336,7 @@ let tests: [Target] = [
     .testTarget(
         name: "WindowLayoutTests",
         dependencies: [
-            "Search", "WindowLayout", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "PropertyBased", package: "swift-property-based"),
+            "WindowLayout", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "PropertyBased", package: "swift-property-based"),
             .product(name: "Tagged", package: "swift-tagged")
         ], path: "tests/libs/swift/macos/WindowLayout"),
     .testTarget(
@@ -352,7 +357,9 @@ let tests: [Target] = [
         name: "TrustTests", dependencies: ["Encoding", "Errors", "Processes", "Trust", "TestSupport", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/macos/Trust"),
     .testTarget(name: "KeyLayoutTests", dependencies: ["Errors", "KeyLayout", "TestSupport", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/macos/KeyLayout"),
     .testTarget(
-        name: "DesktopTests", dependencies: ["Desktop", "Errors", "KeyLayout", "WindowLayout", .product(name: "CustomDump", package: "swift-custom-dump")], path: "tests/libs/swift/macos/Desktop"),
+        name: "DesktopTests",
+        dependencies: ["Desktop", "Errors", "KeyLayout", "WindowLayout", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Tagged", package: "swift-tagged")],
+        path: "tests/libs/swift/macos/Desktop"),
     .testTarget(
         name: "WindowServerTests",
         dependencies: [
@@ -380,8 +387,8 @@ let tests: [Target] = [
     .testTarget(
         name: "WindowControlTests",
         dependencies: [
-            "Appearance", "Desktop", "Effects", "Encoding", "Errors", "Interaction", "KeyLayout", "MetalPipeline", "Motion", "RPC", "ShaderLayout", "TestSupport", "WindowControl", "Windowing",
-            "WindowLayout", "WindowServer", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
+            "Appearance", "Concurrency", "Desktop", "Effects", "Encoding", "Errors", "Interaction", "KeyLayout", "MetalPipeline", "Motion", "RPC", "ShaderLayout", "TestSupport", "WindowControl",
+            "Windowing", "WindowLayout", "WindowServer", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Clocks", package: "swift-clocks"), .product(name: "CustomDump", package: "swift-custom-dump"),
             .product(name: "Tagged", package: "swift-tagged")
         ], path: "tests/libs/swift/macos/WindowControl"),

@@ -37,10 +37,10 @@ public import SwiftUI
 extension ExecutionState: Equatable where Failure: Equatable {}
 extension ExecutionState: Hashable where Failure: Hashable {}
 
-@CasePathable public enum ValidationStatus: Hashable, Sendable {
+public enum ValidationStatus: Hashable, CaseIterable, Sendable {
     case valid
-    case warning(String?)
-    case invalid(String?)
+    case warning
+    case invalid
 }
 
 @CasePathable public enum VisualPhase: Hashable, CaseIterable, Sendable {

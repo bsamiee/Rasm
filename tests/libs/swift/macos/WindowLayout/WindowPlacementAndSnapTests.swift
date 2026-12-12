@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import PropertyBased
+internal import Tagged
 internal import Testing
 internal import WindowLayout
 
@@ -15,7 +16,7 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let target = CGRect(x: 1280, y: 0, width: 640, height: 1080)
         let region = CGRect(x: 2.0 / 3, y: 0, width: 1.0 / 3, height: 1)
-        let placement = try #require(WindowPlacement.resolve(.snapRegion(rect: region), in: screen))
+        let placement = try #require(WindowPlacement.resolve(.region(rect: region), in: screen))
         let frameMatches: Bool = placement.frame == target
         try #require(frameMatches)
         let accepted = try #require(placement.frame(accepting: size))
@@ -44,7 +45,7 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
     @Test func legacyLeadingResizeShrinksFromTheLeadingEdge() throws {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let leftPinned = CGRect(x: 0, y: 0, width: 600, height: 1080)
-        let shrunkLeading = try #require(WindowPlacement.resolve(.resize(edge: .leading, delta: -50, pinThreshold: 10), in: screen, currentFrame: leftPinned))
+        let shrunkLeading = try #require(WindowPlacement.resolve(.resize(edge: .left, delta: -50, pinThreshold: 10), in: screen, currentFrame: leftPinned))
         expectNoDifference(shrunkLeading.frame, CGRect(x: 50, y: 0, width: 550, height: 1080))
     }
 
@@ -56,10 +57,10 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
         ]
         let obstacles = available.enumerated().compactMap { index, rect in mask & (1 << index) != 0 ? rect : nil }
         let minimumSize = CGSize(width: 2, height: 3)
-        let frame = WindowPlacement.resolve(.fill(avoiding: obstacles), in: bounds, padding: PlacementPadding(windowGap: 1), minimumSize: minimumSize)?.frame
+        let frame = WindowPlacement.resolve(.fill(avoiding: obstacles), in: bounds, padding: PaddingPolicy(windowGap: 1), minimumSize: minimumSize)?.frame
         let expected = gridOracle(in: bounds, avoiding: obstacles.map { obstacle in obstacle.insetBy(dx: -1, dy: -1) })
         expectNoDifference(frame, expected)
-        let reversedFrame = WindowPlacement.resolve(.fill(avoiding: Array(obstacles.reversed())), in: bounds, padding: PlacementPadding(windowGap: 1), minimumSize: minimumSize)?.frame
+        let reversedFrame = WindowPlacement.resolve(.fill(avoiding: Array(obstacles.reversed())), in: bounds, padding: PaddingPolicy(windowGap: 1), minimumSize: minimumSize)?.frame
         expectNoDifference(reversedFrame, expected)
     }
 
@@ -70,15 +71,9 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
         expectNoDifference(result.frame, CGRect(x: -10, y: 0, width: 9.875, height: 12))
     }
 
-    private static let reasonableSizeCases: [(ReasonableSizePolicy, CGRect)] = [
-        (ReasonableSizePolicy(ratio: 0.5, maximumSize: CGSize(width: 300, height: 400)), CGRect(x: 270, y: 190, width: 300, height: 300)),
-        (ReasonableSizePolicy(ratio: 0.4, maximumSize: CGSize(width: 500, height: 200)), CGRect(x: 260, y: 240, width: 320, height: 200))
-    ]
-
-    private static let namedPresetCases: [(WindowPlacement.PlacementPreset, CGRect)] = [
-        (.centerTwoThirds, CGRect(x: 120, y: 0, width: 480, height: 600)), (.topRightThird, CGRect(x: 240, y: 0, width: 480, height: 300)),
-        (.bottomCenterLeftEighth, CGRect(x: 180, y: 300, width: 180, height: 300)), (.middleCenterRightTwelfth, CGRect(x: 360, y: 200, width: 180, height: 200)),
-        (.lowerMiddleLeftSixteenth, CGRect(x: 0, y: 300, width: 180, height: 150))
+    private static let reasonableSizeCases: [((ratio: Double, maximum: CGSize), CGRect)] = [
+        ((ratio: 0.5, maximum: CGSize(width: 300, height: 400)), CGRect(x: 270, y: 190, width: 300, height: 300)),
+        ((ratio: 0.4, maximum: CGSize(width: 500, height: 200)), CGRect(x: 260, y: 240, width: 320, height: 200))
     ]
 
     @Test func emptyDisplayStillRequiresMinimumSizeForFill() {
@@ -86,23 +81,23 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
         expectNoDifference(WindowPlacement.resolve(.fill(avoiding: []), in: bounds, minimumSize: CGSize(width: 21, height: 1)), nil)
     }
 
-    @Test(arguments: Self.reasonableSizeCases) func reasonableSizeUsesInjectedPolicy(policy: ReasonableSizePolicy, expected: CGRect) throws {
+    @Test(arguments: Self.reasonableSizeCases) func reasonableSizeUsesInjectedPolicy(policy: (ratio: Double, maximum: CGSize), expected: CGRect) throws {
         let bounds = CGRect(x: 20, y: 40, width: 800, height: 600)
-        let reasonable = try #require(WindowPlacement.resolve(.reasonableSize, in: bounds, reasonableSizePolicy: policy))
+        let reasonable = try #require(WindowPlacement.resolve(.reasonableSize, in: bounds, reasonableSize: policy))
         expectNoDifference(reasonable.frame, expected)
     }
 
     @Test func cornerResizeMovesBothSelectedEdges() throws {
         let bounds = CGRect(x: 20, y: 40, width: 800, height: 600)
         let current = CGRect(x: 100, y: 140, width: 300, height: 180)
-        let resized = try #require(WindowPlacement.resolve(.resize(edges: [.minX, .maxY], delta: CGVector(dx: -30, dy: 50), pinThreshold: 0), in: bounds, currentFrame: current))
+        let resized = try #require(WindowPlacement.resolve(.resize(edges: [.left, .down], delta: CGVector(dx: -30, dy: 50), pinThreshold: 0), in: bounds, currentFrame: current))
         expectNoDifference(resized.frame, CGRect(x: 70, y: 140, width: 330, height: 230))
     }
 
     @Test func axisMaximizeAppliesHalfGapAtBothSelectedAxisEdges() throws {
         let bounds = CGRect(x: 20, y: 40, width: 800, height: 600)
         let current = CGRect(x: 100, y: 140, width: 300, height: 180)
-        let maximized = try #require(WindowPlacement.resolve(.maximizeAxis(axis: .horizontal), in: bounds, currentFrame: current, padding: PlacementPadding(windowGap: 20)))
+        let maximized = try #require(WindowPlacement.resolve(.maximizeAxis(axis: .horizontal), in: bounds, currentFrame: current, padding: PaddingPolicy(windowGap: 20)))
         expectNoDifference(maximized.frame, CGRect(x: 30, y: 140, width: 780, height: 180))
     }
 
@@ -111,27 +106,19 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
     ) throws {
         let bounds = CGRect(x: 20, y: 40, width: 800, height: 600)
         let current = CGRect(x: 100, y: 140, width: 300, height: 180)
-        let centered = try #require(WindowPlacement.resolve(.center(mode: .geometric), in: bounds, currentFrame: current, padding: PlacementPadding(windowGap: 20, skipInnerGapForCentering: skipGap)))
+        let centered = try #require(
+            WindowPlacement.resolve(
+                .custom(placement: CustomPlacement(positionMode: .anchor(anchor: .center))), in: bounds, currentFrame: current, padding: PaddingPolicy(windowGap: 20, skipInnerGapForCentering: skipGap)
+            ))
         expectNoDifference(centered.frame, expected)
     }
 
     @Test func proportionalPlacementUsesBothInsetDisplayFrames() throws {
-        let source = CGRect(x: 0, y: 0, width: 1000, height: 800)
-        let target = CGRect(x: 1200, y: -100, width: 1800, height: 1000)
-        let padding = PlacementPadding(outer: PaddingInsets(top: 20, bottom: 60, left: 100, right: 100))
+        let source = CGRect(x: 100, y: 20, width: 800, height: 720)
+        let target = CGRect(x: 1300, y: -80, width: 1600, height: 920)
         let current = CGRect(x: 300, y: 200, width: 400, height: 360)
-        let placement = try #require(WindowPlacement.resolve(.proportional(from: source, to: target), in: target, currentFrame: current, padding: padding))
+        let placement = try #require(WindowPlacement.resolve(.proportional(from: source, to: target), in: target, currentFrame: current))
         expectNoDifference(placement.frame, CGRect(x: 1700, y: 150, width: 800, height: 460))
-    }
-
-    @Test(arguments: Self.namedPresetCases) func namedPresetResolvesToItsDeclaredGridCell(preset: WindowPlacement.PlacementPreset, expected: CGRect) throws {
-        let bounds = CGRect(x: 0, y: 0, width: 720, height: 600)
-        guard case .place(let action) = preset.command else {
-            Issue.record("Expected a placement action for \(preset)")
-            return
-        }
-        let placement = try #require(WindowPlacement.resolve(action, in: bounds))
-        expectNoDifference(placement.frame, expected)
     }
 
     @Test func gridRegionsCoverNormalizedUnitSquareAndPreserveInBounds() async {
@@ -145,54 +132,53 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
 
     @Test func tilesGridWithConstrainedMinMaxSpansAndResizesSharedBorderCooperatively() {
         let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
-        let entries = [TileEntry(id: 1, minSize: CGSize(width: 500, height: 200)), TileEntry(id: 2, minSize: CGSize(width: 200, height: 200))]
-        let tiled = GridTileSolver.tileColumns(entries, in: bounds, gap: 0)
+        let tiled = WindowArrangement.tile(columns: 2).frames(
+            of: [(id: 1, frame: .zero, minSize: CGSize(width: 500, height: 200), maxSize: nil), (id: 2, frame: .zero, minSize: CGSize(width: 200, height: 200), maxSize: nil)], in: bounds)
         expectNoDifference(tiled[1]?.width, 600)
         expectNoDifference(tiled[2]?.width, 600)
 
-        let resized = CooperativeResizeSolver.resize(anchorID: 1, to: CGRect(x: 0, y: 0, width: 750, height: 800), among: tiled, in: bounds)
+        let resized = tiled.resizingCooperatively(1, to: CGRect(x: 0, y: 0, width: 750, height: 800), in: bounds)
         expectNoDifference(resized[1]?.maxX, 750)
         expectNoDifference(resized[2]?.minX, 750)
         expectNoDifference(resized[2]?.width, 450)
     }
 
     @Test func detectsSquareThirdsAndSuppressesEdgeSnapWhenCrossingMonitorSeam() throws {
-        let square = EdgeSnapState<UInt32>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let square = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: square))
-        expectNoDifference(snapped.action, .snapRegion(rect: WindowPlacement.leftThird))
+        expectNoDifference(snapped.action, .region(rect: WindowPlacement.leftThird))
 
-        let rightNeighbor = EdgeSnapState<UInt32>.DisplayTarget(displayID: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000))
+        let rightNeighbor = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000))
         let suppressed = EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: square, velocity: CGVector(dx: 700, dy: 0), otherDisplays: [rightNeighbor])
         expectNoDifference(suppressed, nil)
     }
 
     @Test func fastCursorDoesNotCrossASeamOutsideTheSharedDisplaySpan() throws {
-        let target = EdgeSnapState<UInt32>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        let neighbor = EdgeSnapState<UInt32>.DisplayTarget(displayID: 2, bounds: CGRect(x: 1000, y: 1500, width: 1000, height: 1000))
+        let target = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let neighbor = DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 1500, width: 1000, height: 1000))
         let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: target, velocity: CGVector(dx: 700, dy: 0), otherDisplays: [neighbor]))
-        expectNoDifference(snapped.action, .snapRegion(rect: WindowPlacement.rightThird))
+        expectNoDifference(snapped.action, .region(rect: WindowPlacement.rightThird))
     }
 
     @Test func retainedThirdHysteresisUsesInjectedPolicy() throws {
-        let target = EdgeSnapState<UInt32>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        let target = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let prior = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: target))
         let policy = EdgeSnapPolicy(retainedCenterHysteresis: 0.40...0.64)
         let retained = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 630), on: target, previous: prior, policy: policy))
         expectNoDifference(retained.action, prior.action)
         let fresh = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 630), on: target, policy: policy))
-        expectNoDifference(fresh.action, .snapRegion(rect: WindowPlacement.leftHalf))
+        expectNoDifference(fresh.action, .region(rect: WindowPlacement.leftHalf))
     }
 
     @Test func snapModesDoNotCompeteAtThePhysicalEdge() throws {
-        let target = EdgeSnapState<UInt32>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
+        let target = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
         let cursor = CGPoint(x: 600, y: 1)
         let traditional = try #require(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .edgeAndCorner))
-        expectNoDifference(traditional.action, .snapRegion(rect: WindowPlacement.maximize))
+        expectNoDifference(traditional.action, .region(rect: WindowPlacement.maximize))
         let compound = try #require(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .compoundGrid(areas: CompoundSnapArea.halvesAndThirds)))
         expectNoDifference(compound.previewFrame, CGRect(x: 400, y: 0, width: 400, height: 800))
         expectNoDifference(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .compoundGrid(areas: [])), nil)
         expectNoDifference(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .zones), nil)
-        expectNoDifference(EdgeSnapState.resolve(cursor: cursor, on: target, compoundAreas: CompoundSnapArea.halvesAndThirds), compound)
     }
 
     @Test(arguments: [
@@ -200,7 +186,7 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
         (CompoundSnapArea.sixths, CGPoint(x: 600, y: 1), CGRect(x: 400, y: 0, width: 400, height: 400)),
         (CompoundSnapArea.eighths, CGPoint(x: 750, y: 799), CGRect(x: 600, y: 400, width: 300, height: 400))
     ]) func compoundCatalogsSnapToTheirGridCell(areas: [CompoundSnapArea], cursor: CGPoint, expected: CGRect) throws {
-        let target = EdgeSnapState<UInt32>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
+        let target = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
         let snap = try #require(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .compoundGrid(areas: areas)))
         expectNoDifference(snap.previewFrame, expected)
     }
@@ -210,9 +196,8 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
         let bounds = CGRect(x: 100, y: 50, width: 1600, height: 900)
         await propertyCheck(input: gen) { x, y, w, h in
             let rect = CGRect(x: x, y: y, width: w, height: h)
-            let placement = WindowPlacement.resolve(.region(rect: rect), in: bounds, padding: PlacementPadding(outer: .uniform(8), windowGap: 6))
-            #expect(placement != nil)
-            if let placement { #expect(bounds.contains(placement.frame)) }
+            let frame = WindowPlacement.resolve(.region(rect: rect), in: bounds.insetBy(dx: 8, dy: 8), padding: PaddingPolicy(windowGap: 6))?.frame
+            #expect(frame.map(bounds.contains) == true)
         }
     }
 

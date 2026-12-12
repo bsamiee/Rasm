@@ -1,27 +1,51 @@
 internal import CoreServices.LaunchServices
+internal import DarwinC.Quarantine
 package import Encoding
 package import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct Quarantine: Encodable, Hashable, Sendable {
-    package enum Kind: String, CaseIterable, Sendable {
-        case webDownload = "LSQuarantineTypeWebDownload"
-        case otherDownload = "LSQuarantineTypeOtherDownload"
-        case emailAttachment = "LSQuarantineTypeEmailAttachment"
-        case instantMessageAttachment = "LSQuarantineTypeInstantMessageAttachment"
-        case calendarEventAttachment = "LSQuarantineTypeCalendarEventAttachment"
-        case otherAttachment = "LSQuarantineTypeOtherAttachment"
+    // --- [TYPES]
+
+    package enum Kind: CaseIterable, Hashable, RawRepresentable, Sendable {
+        case webDownload, otherDownload, emailAttachment, instantMessageAttachment, calendarEventAttachment, otherAttachment
+
+        package init?(rawValue: String) {
+            switch Self.allCases.first(where: { kind in kind.rawValue == rawValue }) {
+            case let kind?: self = kind
+            case nil: return nil
+            }
+        }
+
+        package var rawValue: String {
+            let constant: CFString =
+                switch self {
+                case .webDownload: kLSQuarantineTypeWebDownload
+                case .otherDownload: kLSQuarantineTypeOtherDownload
+                case .emailAttachment: kLSQuarantineTypeEmailAttachment
+                case .instantMessageAttachment: kLSQuarantineTypeInstantMessageAttachment
+                case .calendarEventAttachment: kLSQuarantineTypeCalendarEventAttachment
+                case .otherAttachment: kLSQuarantineTypeOtherAttachment
+                }
+            return constant as String
+        }
     }
+
+    // --- [CONSTANTS]
+
+    package static let extendedAttributeName: String = unsafe quarantineExtendedAttributeName().map { name in unsafe String(cString: name) } ?? "com.apple.quarantine"
+
+    // --- [STATE]
 
     package let type: Lenient<Kind>?
     package let agentName: String?
     package let timeStamp: Date?
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    package init(type: Lenient<Kind>?, agentName: String?, timeStamp: Date?) { (self.type, self.agentName, self.timeStamp) = (type, agentName, timeStamp) }
 
-extension Quarantine {
+    // --- [DECODING]
+
     package init(_ properties: [String: Any]) {
         self.init(
             type: (properties[kLSQuarantineTypeKey as String] as? String).map(Lenient.init(rawValue:)), agentName: properties[kLSQuarantineAgentNameKey as String] as? String,

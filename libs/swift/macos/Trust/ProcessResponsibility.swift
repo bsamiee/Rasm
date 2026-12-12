@@ -7,10 +7,9 @@ package import System
 
 package enum ProcessResponsibility {
     package static func responsible(for pid: pid_t) throws(Errno) -> pid_t {
-        let responsible = responsiblePID(for: pid)
-        return switch responsible {
-        case 1...: responsible
-        default: throw Errno(rawValue: errno)
+        switch responsiblePID(for: pid) {
+        case ...0: throw Errno(rawValue: errno)
+        case let responsible: responsible
         }
     }
 

@@ -17,25 +17,6 @@ private enum GPUEnvironment: Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private struct TwoTextureUniformLayout<Uniforms: BitwiseCopyable>: ShaderBindingLayout {
-    struct Parameters {
-        let output: any MTLTexture
-        let input: any MTLTexture
-        let uniforms: Uniforms
-    }
-
-    static var tableSizes: ArgumentTableSizes { ArgumentTableSizes(buffers: 1, textures: 2) }
-
-    static func bind(
-        _ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch: inout ScratchArena, residency: inout RecordingResidency
-    ) throws(DomainError<MetalPipelineReason>) {
-        let slice = try scratch.allocate(parameters.uniforms)
-        table.setTexture(parameters.output, at: 0, residency: &residency)
-        table.setTexture(parameters.input, at: 1, residency: &residency)
-        table.setAddress(slice.gpuAddress, at: 0)
-    }
-}
-
 private struct MetalGPUScene: Sendable {
     let regime: Regime
     let width: Int
@@ -240,8 +221,8 @@ private func measureClearGlassGPU(_ environment: GPUEnvironment, record: (Benchm
         bounds: SIMD4<Float>(origin.x, origin.y, extent.x, extent.y), corner_radii: SIMD4<Float>(28, 28, 28, 28), tint_color: SIMD4<Float>(0.92, 0.95, 1.0, 0.18),
         rim_color: SIMD4<Float>(1.0, 1.0, 1.0, 0.35), feather: 1.5, bend: 0.08, dispersion: 2.5, frost: 1.5, rim_width: 1.5, refractive_index: 1.48, flags: .continuous, specular_strength: 0.25)
     try await runTimedComputePass(scene: scene, label: "Bench.ClearGlass.\(scene.regime)", record: record) { graph throws(DomainError<MetalPipelineReason>) in
-        let table = try graph.bindLayout(
-            TwoTextureUniformLayout<rasm_clear_glass_uniforms>.self, parameters: TwoTextureUniformLayout.Parameters(output: scene.destinationHDR, input: scene.sourceHDR, uniforms: uniforms))
+        let address = try graph.scratch.allocate(uniforms).gpuAddress
+        let table = try graph.argumentTable(buffers: [.address(address)], textures: [scene.destinationHDR, scene.sourceHDR])
         return { pass in
             pass.setComputePipelineState(scene.clearGlassPipeline)
             pass.setArgumentTable(table)
@@ -259,12 +240,11 @@ private func measureLiquidLensAndKawaseGPU(_ environment: GPUEnvironment, record
         refractive_index: 1.52, dispersion: 0.04, fresnel_strength: 0.65, band_angle: 0.65, band_width: 0.25, flags: [])
     let blurUniforms = rasm_blur_uniforms(direction: SIMD2<Float>(1, 0), radius: 2.0, sigma: 4.0, tap_count: 8, flags: [])
     try await runTimedComputePass(scene: scene, label: "Bench.LensKawase.\(scene.regime)", record: record) { graph throws(DomainError<MetalPipelineReason>) in
-        let lensTable = try graph.bindLayout(
-            TwoTextureUniformLayout<rasm_liquid_lens_uniforms>.self, parameters: TwoTextureUniformLayout.Parameters(output: scene.destinationHDR, input: scene.sourceHDR, uniforms: lensUniforms))
-        let downTable = try graph.bindLayout(
-            TwoTextureUniformLayout<rasm_blur_uniforms>.self, parameters: TwoTextureUniformLayout.Parameters(output: scene.halfHDR, input: scene.destinationHDR, uniforms: blurUniforms))
-        let upTable = try graph.bindLayout(
-            TwoTextureUniformLayout<rasm_blur_uniforms>.self, parameters: TwoTextureUniformLayout.Parameters(output: scene.destinationHDR, input: scene.halfHDR, uniforms: blurUniforms))
+        let lensAddress = try graph.scratch.allocate(lensUniforms).gpuAddress
+        let blurAddress = try graph.scratch.allocate(blurUniforms).gpuAddress
+        let lensTable = try graph.argumentTable(buffers: [.address(lensAddress)], textures: [scene.destinationHDR, scene.sourceHDR])
+        let downTable = try graph.argumentTable(buffers: [.address(blurAddress)], textures: [scene.halfHDR, scene.destinationHDR])
+        let upTable = try graph.argumentTable(buffers: [.address(blurAddress)], textures: [scene.destinationHDR, scene.halfHDR])
         return { pass in
             pass.setComputePipelineState(scene.liquidLensPipeline)
             pass.setArgumentTable(lensTable)
@@ -309,15 +289,13 @@ private func measureFrameSlotCPUEncoding(_ fixture: FrameSlotCPUFixture) throws 
     guard let device = fixture.device else { return fixture.drawCount }
     var arena = ScratchArena(device: device, initialCapacity: 65_536)
     var pool = ArgumentTablePool(device: device)
-    let sizes = ArgumentTableSizes(buffers: 2, textures: 1)
+    var residency = RecordingResidency()
     let addressXor: UInt64 = try fixture.uniforms.reduce(0) { acc, uniform in
         let slice = try arena.allocate(uniform)
-        let table = try pool.acquire(sizes: sizes)
-        let writer = ArgumentTableWriter(table: table)
-        writer.setAddress(slice.gpuAddress, at: 0)
+        _ = try pool.acquire(buffers: [.address(slice.gpuAddress), .address(0)], textures: [nil], residency: &residency)
         return acc ^ UInt64(slice.byteCount)
     }
-    let activeCount = pool.activeTables.count
+    let activeCount = residency.retentions.argumentTables.count
     let slabCount = arena.buffers.count
     arena.reset()
     pool.reset()

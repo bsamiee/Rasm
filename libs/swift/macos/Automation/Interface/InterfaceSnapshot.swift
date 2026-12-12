@@ -11,7 +11,7 @@ internal import WindowServer
 struct InterfaceSnapshot: Encodable, Sendable {
     // --- [TYPES]
 
-    struct ControlDescriptor: Encodable, Sendable {
+    struct ControlDescriptor: Encodable, Equatable, Sendable {
         let kind: Control.Kind
         let role: String
         let label: Control.Label?
@@ -34,7 +34,7 @@ struct InterfaceSnapshot: Encodable, Sendable {
         let control: Locator
     }
 
-    @TaggedEncodable enum Condition: Sendable {
+    @TaggedEncodable enum Condition: Equatable, Sendable {
         case value(at: Locator, value: AttributeValue.Scalar)
         case documents(held: Bool)
         case modal(at: Locator?)
@@ -90,13 +90,17 @@ struct InterfaceSnapshot: Encodable, Sendable {
             [Control.Kind.choice, .toggle].contains(control.kind)
         }.compactMap { control in control.value?.scalar.map { value in Condition.value(at: control.locator, value: value) } }
         conditions = chosen + [.documents(held: !held.isEmpty), .modal(at: open.values.last { shown in shown.modal && shown.prompting }?.locator)]
-        controls = keyed.mapValues { control in
-            ControlDescriptor(
-                kind: control.kind, role: control.role.rawValue, label: control.label, labels: control.labels, section: control.section, help: control.help, range: control.range,
-                options: control.options?.map(\.label), shortcut: control.shortcut, mark: control.mark, opens: control.opens.map(locator), separated: control.separated,
-                alternate: control.alternate.map(locator), parent: control.parent.map(locator), positional: control.locator.positional)
-        }
+        controls = keyed.mapValues { control in ControlDescriptor(control, locator: locator) }
         layout = container.frame.map { shown in keyed.compactMapValues { control in control.frame?.offsetBy(dx: -shown.origin.x, dy: -shown.origin.y) } } ?? [:]
         values = keyed.compactMapValues { control in control.kind.traits.valued ? control.value?.scalar : nil }
+    }
+}
+
+extension InterfaceSnapshot.ControlDescriptor {
+    init(_ control: Control, locator: (Int) -> Locator) {
+        self.init(
+            kind: control.kind, role: control.role.rawValue, label: control.label, labels: control.labels, section: control.section, help: control.help, range: control.range,
+            options: control.options?.map(\.label), shortcut: control.shortcut, mark: control.mark, opens: control.opens.map(locator), separated: control.separated,
+            alternate: control.alternate.map(locator), parent: control.parent.map(locator), positional: control.positional)
     }
 }

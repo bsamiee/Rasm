@@ -1,4 +1,5 @@
 import Algorithms
+import CasePaths
 import Concurrency
 import CoreGraphics
 import Encoding
@@ -7,7 +8,26 @@ package import Foundation
 import OrderedCollections
 package import Vision
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+protocol RecognitionRequest: ImageProcessingRequest {
+    associatedtype Level: Decodable
+    associatedtype Outcome: Encodable, Sendable
+
+    static var supported: [Locale.Language] { get }
+
+    init(_ options: RecognitionOptions<Level>, languages: [Locale.Language])
+
+    static func outcome(of observations: Result, in size: CGSize) -> Outcome
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct RecognitionOptions<Level: Decodable>: Decodable {
+    let languages: [String]
+    let words: [String]
+    let level: Level?
+}
 
 struct RecognizedDocument: Encodable, Sendable {
     // --- [WIRE]
@@ -49,17 +69,6 @@ struct RecognizedDocument: Encodable, Sendable {
 
     // --- [READING]
 
-    fileprivate struct Options: Decodable {
-        enum Level: String, Decodable {
-            case accurate = "Accurate"
-            case fast = "Fast"
-        }
-
-        let languages: [String]
-        let words: [String]
-        let level: Level?
-    }
-
     private enum Owner: Hashable {
         case paragraph(Int)
         case region(Int)
@@ -67,6 +76,111 @@ struct RecognizedDocument: Encodable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RecognitionRequest {
+    static func recognize(_ image: CGImage, options: RecognitionOptions<Level>) async throws(DomainError<DarwinExportsReason>) -> Outcome {
+        let languages: [Locale.Language] =
+            switch matchRecognitionLanguages(options.languages.map(Locale.Language.init(identifier:)), against: supported) {
+            case (let matched, []): matched
+            case (_, let unmatched): throw .init(subject: unmatched.map(\.minimalIdentifier).formatted(.list(type: .and)), reason: .unsupported(supported: supported.map(\.minimalIdentifier)))
+            }
+        let observations: Self.Result = try await DomainError<DarwinExportsReason>.catching(subject: "\(image.width)x\(image.height) image", as: { (error: any Error) in .vision(error as NSError) }) {
+            try await Self(options, languages: languages).perform(on: image)
+        }
+        return outcome(of: observations, in: CGSize(width: image.width, height: image.height))
+    }
+
+    static func export(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
+        let (picture, json) = unsafe (Unmanaged<CGImage>.fromOpaque(image).takeUnretainedValue(), Data(bytes: options, count: strlen(options)))
+        let outcome = BlockingSlot<Swift.Result<Outcome, DomainError<DarwinExportsReason>>>.wait { deliver in
+            Task.detached {
+                deliver(
+                    await Swift.Result { () async throws(DomainError<DarwinExportsReason>) -> Outcome in
+                        let decoded: RecognitionOptions<Level> = try DomainError<DarwinExportsReason>.catching(
+                            subject: "recognition options", as: { (error: any Error) in .malformed(error as NSError) }
+                        ) { try JSONDecoder().decode(RecognitionOptions<Level>.self, from: json) }
+                        return try await recognize(picture, options: decoded)
+                    })
+            }
+        }
+        let encoder = JSONEncoder()
+        let encode = { (outcome: Swift.Result<Outcome, DomainError<DarwinExportsReason>>) -> Swift.Result<Data, DomainError<DarwinExportsReason>> in
+            Swift.Result { () throws(DomainError<DarwinExportsReason>) -> Data in
+                try DomainError<DarwinExportsReason>.catching(subject: "\(Outcome.self)", as: { (error: any Error) in .encoding(error as NSError) }) {
+                    try encoder.encode(FiniteFloatEncoder(EncodedResult(outcome)))
+                }
+            }
+        }
+        return unsafe encode(outcome).flatMapError { error in encode(.failure(error)) }[case: \.success].map { json in
+            unsafe Unmanaged.passRetained(String(decoding: json, as: UTF8.self) as CFString).toOpaque()
+        }
+    }
+}
+
+extension RecognizeDocumentsRequest: RecognitionRequest {
+    // --- [LANGUAGES]
+
+    static let supported: [Locale.Language] = Self().supportedRecognitionLanguages
+
+    package static func recognitionLanguages(for requested: [Locale.Language]) -> (matched: [Locale.Language], unmatched: [Locale.Language]) {
+        matchRecognitionLanguages(requested, against: supported)
+    }
+
+    // --- [REQUEST]
+
+    package init(languages: [Locale.Language], words: [String], candidates: Int, barcodes: Bool) {
+        self.init()
+        textRecognitionOptions.recognitionLanguages = languages.isEmpty ? textRecognitionOptions.recognitionLanguages : languages
+        textRecognitionOptions.minimumTextHeightFraction = 0
+        textRecognitionOptions.customWords = words
+        textRecognitionOptions.maximumCandidateCount = candidates
+        barcodeDetectionOptions.enabled = barcodes
+    }
+
+    init(_ options: RecognitionOptions<Never>, languages: [Locale.Language]) { self.init(languages: languages, words: options.words, candidates: 1, barcodes: false) }
+
+    // --- [OUTCOME]
+
+    static func outcome(of observations: [DocumentObservation], in size: CGSize) -> RecognizedDocument { RecognizedDocument(observations, in: size) }
+}
+
+extension RecognizeTextRequest: RecognitionRequest {
+    // --- [LEVEL]
+
+    enum Level: String, Decodable {
+        case accurate = "Accurate"
+        case fast = "Fast"
+
+        var recognitionLevel: RecognitionLevel {
+            switch self {
+            case .accurate: .accurate
+            case .fast: .fast
+            }
+        }
+    }
+
+    // --- [LANGUAGES]
+
+    static let supported: [Locale.Language] = Self().supportedRecognitionLanguages
+
+    // --- [REQUEST]
+
+    init(languages: [Locale.Language], words: [String], level: RecognitionLevel?) {
+        self.init()
+        recognitionLevel = level ?? recognitionLevel
+        automaticallyDetectsLanguage = languages.isEmpty
+        recognitionLanguages = languages.isEmpty ? recognitionLanguages : languages
+        customWords = words
+    }
+
+    init(_ options: RecognitionOptions<Level>, languages: [Locale.Language]) { self.init(languages: languages, words: options.words, level: options.level?.recognitionLevel) }
+
+    // --- [OUTCOME]
+
+    static func outcome(of observations: [RecognizedTextObservation], in size: CGSize) -> [RecognizedDocument.Line] {
+        observations.compactMap { observation in RecognizedDocument.line(observation, in: size) }
+    }
+}
 
 extension RecognizedDocument {
     fileprivate init(_ observations: [DocumentObservation], in size: CGSize) {
@@ -118,44 +232,6 @@ extension RecognizedDocument.Quad {
     }
 }
 
-extension RecognizeTextRequest {
-    static let supported: [Locale.Language] = Self().supportedRecognitionLanguages
-
-    fileprivate init(languages: [Locale.Language], words: [String], level: RecognizedDocument.Options.Level?) {
-        self.init()
-        recognitionLevel =
-            switch level {
-            case .accurate: .accurate
-            case .fast: .fast
-            case nil: recognitionLevel
-            }
-        automaticallyDetectsLanguage = languages.isEmpty
-        recognitionLanguages = languages.isEmpty ? recognitionLanguages : languages
-        customWords = words
-    }
-}
-
-extension RecognizeDocumentsRequest {
-    // --- [LANGUAGES]
-
-    static let supported: [Locale.Language] = Self().supportedRecognitionLanguages
-
-    package static func recognitionLanguages(for requested: [Locale.Language]) -> (matched: [Locale.Language], unmatched: [Locale.Language]) {
-        matchRecognitionLanguages(requested, against: supported)
-    }
-
-    // --- [REQUEST]
-
-    package init(languages: [Locale.Language], words: [String], candidates: Int, barcodes: Bool) {
-        self.init()
-        textRecognitionOptions.recognitionLanguages = languages.isEmpty ? textRecognitionOptions.recognitionLanguages : languages
-        textRecognitionOptions.minimumTextHeightFraction = 0
-        textRecognitionOptions.customWords = words
-        textRecognitionOptions.maximumCandidateCount = candidates
-        barcodeDetectionOptions.enabled = barcodes
-    }
-}
-
 private func matchRecognitionLanguages(_ requested: [Locale.Language], against supported: [Locale.Language]) -> (matched: [Locale.Language], unmatched: [Locale.Language]) {
     let identifiers: [String] = supported.map(\.minimalIdentifier)
     let resolved: [(requested: Locale.Language, matched: Locale.Language?)] = requested.map { language in
@@ -167,48 +243,10 @@ private func matchRecognitionLanguages(_ requested: [Locale.Language], against s
     return (resolved.compactMap(\.matched), resolved.compactMap { item in item.matched == nil ? item.requested : nil })
 }
 
-private func recognize<Request: ImageProcessingRequest, Outcome: Encodable & Sendable>(
-    _ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>, supported: [Locale.Language], _ request: @escaping @Sendable (RecognizedDocument.Options, [Locale.Language]) -> Request,
-    outcome: @escaping @Sendable (Request.Result, CGSize) -> Outcome
-) -> UnsafeMutableRawPointer? {
-    let (picture, json) = unsafe (Unmanaged<CGImage>.fromOpaque(image).takeUnretainedValue(), Data(bytes: options, count: strlen(options)))
-    let slot = BlockingSlot<Result<Outcome, DomainError<DarwinExportsReason>>>()
-    Task.detached {
-        slot.deliver(
-            await Result { () async throws(DomainError<DarwinExportsReason>) -> Outcome in
-                let decoded = try DomainError<DarwinExportsReason>.catching(subject: "recognition options", as: { (error: any Error) in .malformed(error as NSError) }) {
-                    try JSONDecoder().decode(RecognizedDocument.Options.self, from: json)
-                }
-                let languages: [Locale.Language] =
-                    switch matchRecognitionLanguages(decoded.languages.map(Locale.Language.init(identifier:)), against: supported) {
-                    case (let matched, []): matched
-                    case (_, let unmatched): throw .init(subject: unmatched.map(\.minimalIdentifier).formatted(.list(type: .and)), reason: .unsupported(supported: supported.map(\.minimalIdentifier)))
-                    }
-                let observations: Request.Result = try await DomainError<DarwinExportsReason>.catching(
-                    subject: "\(picture.width)x\(picture.height) image", as: { (error: any Error) in .vision(error as NSError) }
-                ) { try await request(decoded, languages).perform(on: picture) }
-                return outcome(observations, CGSize(width: picture.width, height: picture.height))
-            })
-    }
-    let encoder = JSONEncoder()
-    return unsafe [slot.wait(), .failure(.init(subject: "\(Outcome.self)", reason: .encoding))].lazy.compactMap { outcome in try? encoder.encode(FiniteFloatEncoder(EncodedResult(outcome))) }.first.map
-    { json in unsafe Unmanaged.passRetained(String(decoding: json, as: UTF8.self) as CFString).toOpaque() }
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @c(rasm_recognize_document) public func recognizeDocument(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
-    unsafe recognize(image, options, supported: RecognizeDocumentsRequest.supported) { options, languages in
-        RecognizeDocumentsRequest(languages: languages, words: options.words, candidates: 1, barcodes: false)
-    } outcome: { observations, size in
-        RecognizedDocument(observations, in: size)
-    }
+    unsafe RecognizeDocumentsRequest.export(image, options)
 }
 
-@c(rasm_recognize_text) public func recognizeText(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
-    unsafe recognize(image, options, supported: RecognizeTextRequest.supported) { options, languages in
-        RecognizeTextRequest(languages: languages, words: options.words, level: options.level)
-    } outcome: { observations, size in
-        observations.compactMap { observation in RecognizedDocument.line(observation, in: size) }
-    }
-}
+@c(rasm_recognize_text) public func recognizeText(_ image: UnsafeRawPointer, _ options: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? { unsafe RecognizeTextRequest.export(image, options) }

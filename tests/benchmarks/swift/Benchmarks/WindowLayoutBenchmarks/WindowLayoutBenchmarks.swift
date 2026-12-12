@@ -16,7 +16,6 @@ private struct FillFixture: Sendable { let obstacles: [CGRect] }
 private struct StripFixture: Sendable {
     let requests: [AxisSolveRequest]
     let workspace: StripWorkspace<Int>
-    let memo: [UUID: AxisSolveMemo]
 }
 
 private struct TilingFixture: Sendable {
@@ -33,7 +32,7 @@ private struct ZoneFixture: Sendable {
 
 private struct StashFixture: Sendable {
     let display: DisplayFrame
-    let frames: [(id: Int, edge: LayoutEdge, rect: CGRect)]
+    let frames: [(id: Int, edge: DisplayDirection, rect: CGRect)]
     let cursors: [CGPoint]
 }
 
@@ -79,9 +78,7 @@ private func makeStripFixture(for regime: Regime) -> StripFixture {
     let columns: [StripColumn<Int>] = (0..<columnCount).map { index in
         StripColumn(members: [index * 2, index * 2 + 1], style: index.isMultiple(of: 4) ? .tabbed : .normal, widthPolicy: index.isMultiple(of: 2) ? .fraction(ratio: 0.35) : .points(value: 640))
     }
-    let workspace = StripWorkspace(columns: columns)
-    let initial = workspace.resolveLayout(in: displayBounds, reusing: [:], gap: 8, columnGap: 10)
-    return StripFixture(requests: requests, workspace: workspace, memo: initial.memo)
+    return StripFixture(requests: requests, workspace: StripWorkspace(columns: columns))
 }
 
 private func makeTilingFixture(for regime: Regime) -> TilingFixture {
@@ -119,8 +116,8 @@ private func makeStashFixture(for regime: Regime) -> StashFixture {
         case .hard: 64
         }
     let display = DisplayFrame(id: 1, bounds: displayBounds, isMain: true)
-    let edges = LayoutEdge.allCases
-    let frames: [(id: Int, edge: LayoutEdge, rect: CGRect)] = (0..<count).map { index in
+    let edges = DisplayDirection.allCases
+    let frames: [(id: Int, edge: DisplayDirection, rect: CGRect)] = (0..<count).map { index in
         let edge = edges[index % edges.count]
         let y = Double((index * 137) % 1_600)
         let x = Double((index * 211) % 3_000)
@@ -150,24 +147,15 @@ private func makeDynamicsFixture(for regime: Regime) -> DynamicsFixture {
 // --- [WORKLOADS]
 
 private func measureHistogramFill(_ fixture: FillFixture) -> Int {
-    let padding = PlacementPadding(outer: .uniform(12), windowGap: 8)
-    let resolved = WindowPlacement.resolve(.fill(avoiding: fixture.obstacles), in: displayBounds, padding: padding)
-    var digest = Hasher()
-    digest.combine(resolved != nil)
-    if let frame = resolved?.frame { digest.combine(frame) }
-    return digest.finalize()
+    WindowPlacement.resolve(.fill(avoiding: fixture.obstacles), in: displayBounds.insetBy(dx: 12, dy: 12), padding: PaddingPolicy(windowGap: 8)).map(\.frame).hashValue
 }
 
 private func measureStripSolver(_ fixture: StripFixture) -> Int {
-    let spans = StripAxisSolver.solve(fixture.requests, availableSpace: displayBounds.width, gap: 8, isTabbed: false)
-    let cold = fixture.workspace.resolveLayout(in: displayBounds, reusing: [:], gap: 8, columnGap: 10)
-    let warm = fixture.workspace.resolveLayout(in: displayBounds, reusing: fixture.memo, gap: 8, columnGap: 10)
-    precondition(cold.frames.count == warm.frames.count, "Strip memoization parity")
+    let frames = fixture.workspace.resolveLayout(in: displayBounds, gap: 8, columnGap: 10)
     var digest = Hasher()
-    digest.combine(spans.count)
-    for span in spans { digest.combine(span) }
-    digest.combine(warm.frames.count)
-    if let first = warm.frames[0] { digest.combine(first) }
+    digest.combine(fixture.requests.spans(in: displayBounds.width, gap: 8))
+    digest.combine(frames.count)
+    digest.combine(frames[0])
     return digest.finalize()
 }
 
@@ -201,7 +189,7 @@ private func measureZoneSnapping(_ fixture: ZoneFixture) -> Int {
 
 private func measureStashLedger(_ fixture: StashFixture) -> Int {
     let populated = fixture.frames.reduce((ledger: StashLedger<Int>(), evicted: 0)) { state, item in
-        let step = state.ledger.stashingWithEvictions(item.id, edge: item.edge, restoredFrame: item.rect, on: fixture.display)
+        let step = state.ledger.stashing(item.id, edge: item.edge, restoredFrame: item.rect, on: fixture.display)
         return (step.ledger, state.evicted + step.evicted.count)
     }
     let revealed = fixture.cursors.reduce(populated.ledger) { ledger, cursor in
@@ -216,10 +204,9 @@ private func measureStashLedger(_ fixture: StashFixture) -> Int {
 
 private func measureRadialAndSpringDynamics(_ fixture: DynamicsFixture) -> Int {
     let seed = RadialState(origin: CGPoint(x: 1_920, y: 1_080), slotCount: 8)
-    let oscillator = SpringOscillator(value: 0, target: 960, velocity: 240, response: 0.35, dampingRatio: 0.85)
-    let bezier = CubicBezierCurve.easeInOut
+    let dynamics = StripDynamicsPolicy(response: 0.35, dampingRatio: 0.85)
     let finalRadial = fixture.pointers.reduce((state: seed, slotSum: 0)) { acc, pointer in
-        let stepped = RadialGeometry.step(acc.state, pointer: pointer)
+        let stepped = acc.state.moving(to: pointer)
         let contribution: Int =
             switch stepped.outcome {
             case .slot(let index, let ring): index + ring * 16
@@ -229,14 +216,14 @@ private func measureRadialAndSpringDynamics(_ fixture: DynamicsFixture) -> Int {
             }
         return (stepped.state, acc.slotSum &+ contribution)
     }
-    let springTotal = fixture.times.reduce(0.0) { total, time in total + oscillator.position(at: time) }
-    let bezierTotal = fixture.progresses.reduce(0.0) { total, progress in total + bezier.value(atProgress: progress) }
+    let springTotal = fixture.times.reduce(0.0) { total, time in total + dynamics.spring(displacement: -960, velocity: 240, at: time).displacement }
+    let overscrollTotal = fixture.progresses.reduce(0.0) { total, progress in total + dynamics.rubberBand(progress * 1_600 - 200, within: 0...1_200) }
     var digest = Hasher()
     digest.combine(finalRadial.slotSum)
     digest.combine(finalRadial.state.unwrappedAngleDegrees)
     digest.combine(springTotal)
-    digest.combine(oscillator.settlingDuration())
-    digest.combine(bezierTotal)
+    digest.combine(dynamics.springDuration(displacement: -960, velocity: 240))
+    digest.combine(overscrollTotal)
     return digest.finalize()
 }
 

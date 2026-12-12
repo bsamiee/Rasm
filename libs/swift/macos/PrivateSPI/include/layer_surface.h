@@ -4,6 +4,8 @@
 #include <CoreGraphics/CGGeometry.h>
 #include <stdint.h>
 
+#include "weak_symbol.h"
+
 #ifdef __OBJC__
 #import <AppKit/NSGlassEffectView.h>
 #import <QuartzCore/CALayer.h>
@@ -48,7 +50,7 @@ __attribute__((objc_runtime_visible))
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[clang::weak_import, gnu::nothrow]] CGError SLSSetWindowLayerContext(int32_t connection, uint32_t window, CAContext* context);
+RASM_SPI(CGError, SLSSetWindowLayerContext, int32_t connection, uint32_t window, CAContext* context);
 
 #endif
 

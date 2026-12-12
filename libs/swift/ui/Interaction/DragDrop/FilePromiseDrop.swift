@@ -35,11 +35,13 @@ public struct FileDropPolicy: Equatable, Hashable, Sendable {
     public let allowedContentTypes: [UTType]
     public let allowsDirectories: Bool
     public let allowsMultiple: Bool
+    public let promiseDestination: URL?
 
-    public init(allowedContentTypes: [UTType] = [], allowsDirectories: Bool = false, allowsMultiple: Bool = true) {
+    public init(allowedContentTypes: [UTType] = [], allowsDirectories: Bool = false, allowsMultiple: Bool = true, promiseDestination: URL? = nil) {
         self.allowedContentTypes = allowedContentTypes
         self.allowsDirectories = allowsDirectories
         self.allowsMultiple = allowsMultiple
+        self.promiseDestination = promiseDestination
     }
 
     public var selectableTypes: [UTType] {
@@ -82,7 +84,6 @@ public struct FileDropPolicy: Equatable, Hashable, Sendable {
     public var policy = FileDropPolicy() { didSet { if oldValue != policy { acceptedDrop = nil } } }
 
     public var isDropEnabled = true
-    public var promiseDestination: URL?
     public var reportTarget: (@MainActor (Bool) -> Void)?
     public var importFiles: (@MainActor ([URL]) -> Bool)?
 
@@ -185,8 +186,8 @@ public struct FileDropPolicy: Equatable, Hashable, Sendable {
     }
 
     private func receiveFilePromises(_ receivers: [NSFilePromiseReceiver]) -> Bool {
-        let ownsDestination = promiseDestination == nil
-        let destination = promiseDestination ?? FileManager.default.temporaryDirectory.appending(path: "FilePromises-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let ownsDestination = policy.promiseDestination == nil
+        let destination = policy.promiseDestination ?? FileManager.default.temporaryDirectory.appending(path: "FilePromises-\(UUID().uuidString)", directoryHint: .isDirectory)
         do { try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true) } catch { return false }
 
         let receiveQueue = OperationQueue()
@@ -242,16 +243,15 @@ extension DropSession {
 }
 
 extension View {
-    public func fileDropTarget(
-        policy: FileDropPolicy = .init(), promiseDestination: URL? = nil, isEnabled: Bool = true, isTargeted: Binding<Bool>? = nil, onDrop: @escaping @MainActor ([URL]) -> Bool
-    ) -> some View { modifier(FilePromiseDropModifier(policy: policy, promiseDestination: promiseDestination, isEnabled: isEnabled, isTargeted: isTargeted, onDrop: onDrop)) }
+    public func fileDropTarget(policy: FileDropPolicy = .init(), isEnabled: Bool = true, isTargeted: Binding<Bool>? = nil, onDrop: @escaping @MainActor ([URL]) -> Bool) -> some View {
+        modifier(FilePromiseDropModifier(policy: policy, isEnabled: isEnabled, isTargeted: isTargeted, onDrop: onDrop))
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 private struct FilePromiseDropModifier: ViewModifier {
     let policy: FileDropPolicy
-    let promiseDestination: URL?
     let isEnabled: Bool
     let isTargeted: Binding<Bool>?
     let onDrop: @MainActor ([URL]) -> Bool
@@ -262,8 +262,7 @@ private struct FilePromiseDropModifier: ViewModifier {
         let active = isEnabled && environmentEnabled
         content.background {
             FilePromiseDropRepresentable(
-                policy: policy, promiseDestination: promiseDestination, isEnabled: active,
-                reportTarget: { targeted in if let isTargeted, isTargeted.wrappedValue != targeted { isTargeted.wrappedValue = targeted } }, importFiles: onDrop
+                policy: policy, isEnabled: active, reportTarget: { targeted in if let isTargeted, isTargeted.wrappedValue != targeted { isTargeted.wrappedValue = targeted } }, importFiles: onDrop
             ).accessibilityHidden(true)
         }.onChange(of: active) { _, enabled in if !enabled, let isTargeted, isTargeted.wrappedValue { isTargeted.wrappedValue = false } }.onDisappear {
             if let isTargeted, isTargeted.wrappedValue { isTargeted.wrappedValue = false }
@@ -273,7 +272,6 @@ private struct FilePromiseDropModifier: ViewModifier {
 
 private struct FilePromiseDropRepresentable: NSViewRepresentable {
     let policy: FileDropPolicy
-    let promiseDestination: URL?
     let isEnabled: Bool
     let reportTarget: @MainActor (Bool) -> Void
     let importFiles: @MainActor ([URL]) -> Bool
@@ -286,7 +284,6 @@ private struct FilePromiseDropRepresentable: NSViewRepresentable {
 
     func updateNSView(_ receiver: FilePromiseDropReceiver, context _: Context) {
         receiver.policy = policy
-        receiver.promiseDestination = promiseDestination
         receiver.isDropEnabled = isEnabled
         receiver.reportTarget = reportTarget
         receiver.importFiles = importFiles

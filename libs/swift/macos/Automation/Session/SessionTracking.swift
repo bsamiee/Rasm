@@ -7,7 +7,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreServices.AE
-internal import Errors
+package import Errors
 internal import Files
 internal import Foundation
 internal import OrderedCollections
@@ -16,6 +16,16 @@ internal import Synchronization
 internal import System
 internal import WindowLayout
 internal import WindowServer
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+extension RunningApplication {
+    static var front: Self? {
+        get throws(DomainError<AutomationReason>) {
+            try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess().flatMap { pid in try all { application in application.processIdentifier == pid }.first } }
+        }
+    }
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -76,13 +86,19 @@ extension ApplicationSession {
     ) async throws(DomainError<AutomationReason>) -> Matched? {
         let exited = DomainError<AutomationReason>(subject: "waiting on \(instance.displayName)", reason: .system(.noSuchProcess))
         return try await Task.withTimeout(timeout ?? policy.messagingTimeout, clock: clock) { () async throws(DomainError<AutomationReason>) -> Matched? in
-            let verdicts = stream.removeDuplicates { last, message in last.event.map { replayed in replayed.sequence == message.event?.sequence } == true }.compactMap {
-                message async -> Result<Matched, DomainError<AutomationReason>>? in
-                switch message {
+            let fresh = stream.reductions((newest: Int.min, message: Message?.none)) { (held: (newest: Int, message: Message?), message: Message) -> (newest: Int, message: Message?) in
+                switch message.event?.sequence {
+                case let replayed? where replayed <= held.newest: (held.newest, nil)
+                case let sequence?: (sequence, message)
+                case nil: (held.newest, message)
+                }
+            }
+            let verdicts = fresh.compactMap { (held: (newest: Int, message: Message?)) async -> Result<Matched, DomainError<AutomationReason>>? in
+                switch held.message {
                 case .event(let event): await match(event.change).map { matched in .success(matched) }
                 case .failure(let failure), .state(.failed(let failure)): .failure(failure)
                 case .state(.exited): .failure(exited)
-                case .state, .observation: nil
+                case .state(.running), .observation, nil: nil
                 }
             }
             return try await verdicts.first { _ in true }?.get()
@@ -119,10 +135,8 @@ extension ApplicationSession {
 
     func pictured(_ control: Int?, in window: CGWindowID?) -> Int? {
         let held: (control: Control, container: Int)? = control.flatMap { ref in handleStore.controls[ref] }
-        return switch (held, held.flatMap { held in open[held.container] } ?? control.flatMap { ref in open[ref] }) {
-        case let (held?, reached?) where reached.kind == .menu || reached.opaque: held.container
-        case (_, _): window.flatMap { window in open.values.first { container in container.opaque && container.window == window } }?.ref ?? held?.control.ref
-        }
+        let drawn: Int? = held.flatMap { held in (open[held.container] ?? open[held.control.ref]).flatMap { reached in reached.kind == .menu || reached.opaque ? held.container : nil } }
+        return drawn ?? window.flatMap { window in open.values.first { container in container.opaque && container.window == window } }?.ref ?? held?.control.ref
     }
 
     // --- [TABLES]
@@ -135,7 +149,7 @@ extension ApplicationSession {
         return ref
     }
 
-    func intern(_ locators: [Locator]) -> [Int] { locators.map { locator in intern(locator.stored) } }
+    package func intern(_ locators: [Locator]) -> [Int] { locators.map { locator in intern(locator.stored) } }
 
     func reference(of element: AXUIElement) -> Int? { handleStore.table[element].flatMap { id in handleStore.owners[id] } }
 
@@ -171,7 +185,7 @@ extension ApplicationSession {
         register()
         reconciliation.notifiedWindows.removeAll { _, element in marked[element]?.contains(.uiElementDestroyed) == true }
         let unnamed: [AXUIElement] = noticed(windowNamingNotifications).filter { element in !reconciliation.notifiedWindows.values.contains(element) && element.role == .window }
-        let records: [WindowRecord] = unnamed.isEmpty ? [] : WindowCatalog(connection: connection).allWindows()
+        let records: [WindowRecord] = unnamed.isEmpty ? [] : connection.windows()
         reconciliation.notifiedWindows.merge(unnamed.compactMap { element in element.drawingWindow(using: records).map { number in (number, element) } }) { _, element in element }
         referenced(movingNotifications).compactMap { element, ref in
             open[ref].flatMap { container in element.frame.map { frame in InstanceEvent.Change.moved(container: ref, kind: container.kind, frame: frame) } }
@@ -189,26 +203,27 @@ extension ApplicationSession {
         }
         let (values, bars) = read.compactMap(\.self).partitioned { (entry: (element: AXUIElement, shown: AccessibilityElement)) -> Bool in entry.shown.role == .scrollBar }
         reconciliation.scrolled.formUnion(bars.compactMap { bar in bar.shown.values[.topLevelUIElement]?.element })
-        let restated = values.compactMap { element, shown -> (element: AXUIElement, ref: Int, held: (control: Control, container: Int), index: Int, value: AttributeValue?, characters: Int?)? in
-            let ref: Int? = reference(of: element)
-            let held: (control: Control, container: Int)? = ref.flatMap { ref in handleStore.controls[ref] }
-            return switch (ref, held, held.flatMap { held in open[held.container]?.controls.firstIndex { control in control.ref == ref } }) {
-            case let (ref?, held?, index?) where held.control.kind.traits.holdsValueAttribute && held.control.subrole != .secureTextField:
-                (
-                    element, ref, held, index, shown.values[.value].flatMap { value in value.elements.isEmpty ? value : nil },
-                    held.control.numberOfCharacters.flatMap { _ in shown.values[.numberOfCharacters]?.integer }
-                )
-            case (_, _, _): nil
+        let restated = values.compactMap { element, shown -> (element: AXUIElement, held: (control: Control, container: Int), index: Int, value: AttributeValue?, characters: Int?)? in
+            let held: (control: Control, container: Int)? = reference(of: element).flatMap { ref in handleStore.controls[ref] }.flatMap { held in
+                held.control.kind.traits.holdsValueAttribute && held.control.subrole != .secureTextField ? held : nil
+            }
+            return held.flatMap { held in
+                open[held.container]?.controls.firstIndex { control in control.ref == held.control.ref }.map { index in
+                    (
+                        element, held, index, shown.values[.value].flatMap { value in value.elements.isEmpty ? value : nil },
+                        held.control.numberOfCharacters.flatMap { _ in shown.values[.numberOfCharacters]?.integer }
+                    )
+                }
             }
         }
         let updates = restated.filter { entry in entry.value != entry.held.control.value }
         updates.forEach { entry in
-            handleStore.controls[entry.ref]?.control.value = entry.value
-            handleStore.controls[entry.ref]?.control.numberOfCharacters = entry.characters
+            handleStore.controls[entry.held.control.ref]?.control.value = entry.value
+            handleStore.controls[entry.held.control.ref]?.control.numberOfCharacters = entry.characters
             open[entry.held.container]?.controls[entry.index].value = entry.value
             open[entry.held.container]?.controls[entry.index].numberOfCharacters = entry.characters
         }
-        updates.compactMap { entry in entry.value.map { value in InstanceEvent.Change.value(control: entry.ref, kind: entry.held.control.kind, value: value) } }.forEach(emit)
+        updates.compactMap { entry in entry.value.map { value in InstanceEvent.Change.value(control: entry.held.control.ref, kind: entry.held.control.kind, value: value) } }.forEach(emit)
         _ = try updates.map(\.held.container).uniqued().compactMap { container in open[container] }.map { container throws(DomainError<AutomationReason>) in try observe(container, opener: nil) }
         let settled: Set<AXUIElement> = Set(bars.map(\.element) + restated.map(\.element))
         let rewalked: [AXUIElement] = marked.filter { element, names in !names.isDisjoint(with: invalidatingNotifications) || (names.contains(.valueChanged) && !settled.contains(element)) }.map(\.key)
@@ -253,18 +268,15 @@ extension ApplicationSession {
 
     // --- [ACTIVATION]
 
-    func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(DomainError<AutomationReason>) -> ActivationState {
+    package func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(DomainError<AutomationReason>) -> ActivationState {
         let subject = "activating \(instance.displayName)"
-        let ahead: Bool = instance.isActive
-        let activations = messages()
-        let behind: RunningApplication? = try DomainError<AutomationReason>.catching {
-            try ProcessSerial.frontProcess().flatMap { pid in try RunningApplication.all { application in application.processIdentifier == pid }.first }
-        }.flatMap { application in application == instance ? nil : application }
-        return switch (ahead, ahead || instance.application.activate()) {
-        case (true, _): .foreground
-        case (false, false): throw DomainError<AutomationReason>(subject: subject, reason: .refused)
-        case (false, true):
-            switch try await next({ change in change[case: \.frontmost].flatMap { active in active ? ActivationState.foreground : nil } }, in: activations, clock: clock) {
+        let activations: AsyncStream<Message>? = instance.isActive ? nil : messages()
+        let behind: RunningApplication? = try RunningApplication.front.flatMap { application in application == instance ? nil : application }
+        return switch (activations, activations.flatMap { activations in instance.application.activate() ? activations : nil }) {
+        case (nil, _): .foreground
+        case (_?, nil): throw DomainError<AutomationReason>(subject: subject, reason: .refused)
+        case (_?, let raised?):
+            switch try await next({ change in change[case: \.frontmost] == true ? ActivationState.foreground : nil }, in: raised, clock: clock) {
             case .some: .restored(back: behind.map { running in running.application.activate() } != nil)
             case nil: throw DomainError<AutomationReason>(subject: subject, reason: .unanswered)
             }
@@ -282,11 +294,11 @@ extension ApplicationSession {
     @concurrent nonisolated static func press(_ element: AXUIElement, action: NSAccessibility.Action, within timeout: Duration) async throws(DomainError<AutomationReason>) -> AXError {
         let subject = { "messaging timeout on \(element.diagnosticName)" }
         let answer: AXError =
-            switch element.setMessagingTimeout(Float(timeout / 2 / .seconds(1))) {
+            switch AXUIElementSetMessagingTimeout(element, Float(timeout / 2 / .seconds(1))) {
             case .success: element.performAction(action)
             case let refused: throw DomainError<AutomationReason>(refused, subject: subject(), process: element.process)
             }
-        return switch (element.setMessagingTimeout(0), answer) {
+        return switch (AXUIElementSetMessagingTimeout(element, 0), answer) {
         case (.success, _): answer
         case (let refused, .success): throw DomainError<AutomationReason>(refused, subject: subject(), process: element.process)
         case (let refused, _):
@@ -300,12 +312,12 @@ extension ApplicationSession {
     }
 
     func step<Value: Sendable, Failure: Error>(_ body: @concurrent @Sendable () async throws(Failure) -> Value) async throws(Failure) -> Value {
-        steps.running += 1
+        steps += 1
         reconciliation.stepWindows = []
         let outcome: Result<Value, Failure> = await Self.$stepping.withValue(true) { await Result { () async throws(Failure) -> Value in try await body() } }
-        steps.running -= 1
+        steps -= 1
         register()
-        exchange(&steps.waiting, with: []).forEach { waiter in waiter.resume() }
+        stepped.yield(())
         return try outcome.get()
     }
 

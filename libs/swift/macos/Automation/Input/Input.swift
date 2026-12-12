@@ -9,7 +9,7 @@ internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Input: Hashable, Sendable {
+package struct Input: Hashable, Sendable {
     @CasePathable @dynamicMemberLookup enum Contact: Hashable, Sendable, CustomStringConvertible {
         case button(CGMouseButton), hover, wheel(by: SIMD2<Double>, unit: CGScrollEventUnit), key(Key), text(String), modifiers
 
@@ -30,14 +30,16 @@ struct Input: Hashable, Sendable {
         }
     }
 
-    enum Edge: String, CaseIterable, Decodable, Hashable, Sendable { case down, up }
+    package enum Edge: String, CaseIterable, Decodable, Hashable, Sendable { case down, up }
 
-    struct Sample: Hashable, Sendable, CustomStringConvertible {
-        let at: SIMD2<Double>
-        let pressure: Double?
-        let tilt: SIMD2<Double>?
+    package struct Sample: Hashable, Sendable, CustomStringConvertible {
+        package let at: SIMD2<Double>
+        package let pressure: Double?
+        package let tilt: SIMD2<Double>?
 
-        var description: String { at.coordinates }
+        package var description: String { at.coordinates }
+
+        package init(at: SIMD2<Double>, pressure: Double? = nil, tilt: SIMD2<Double>? = nil) { (self.at, self.pressure, self.tilt) = (at, pressure, tilt) }
     }
 
     struct Schedule: Hashable, Sendable {
@@ -63,10 +65,22 @@ extension SIMD2 where Scalar == Double {
     }
 }
 
+extension CGEvent {
+    fileprivate func stamped(flags: CGEventFlags, at point: SIMD2<Double>?, as kind: CGEventType? = nil, integers: [(CGEventField, Int64)] = [], doubles: [(CGEventField, Double)] = []) -> CGEvent {
+        self.flags = flags
+        location = point.map { at in CGPoint(x: at.x, y: at.y) } ?? location
+        type = kind ?? type
+        integers.forEach { field, value in setIntegerValueField(field, value: value) }
+        doubles.forEach { field, value in setDoubleValueField(field, value: value) }
+        return self
+    }
+}
+
 extension Input {
     static let replyLimit: Duration = .seconds(120)
     private static let tablet: Int64 = 1
-    private static let stylus: [(CGEventField, Int64)] = [
+    private static let tabletPoint: [(CGEventField, Int64)] = [(.mouseEventSubtype, Int64(CGEventMouseSubtype.tabletPoint.rawValue))]
+    private static let penProximity: [(CGEventField, Int64)] = [
         (.tabletProximityEventPointerType, Int64(NX_TABLET_POINTER_PEN)), (.tabletProximityEventDeviceID, tablet),
         (
             .tabletProximityEventCapabilityMask,
@@ -80,141 +94,133 @@ extension Input {
     ) throws(DomainError<AutomationReason>) -> [(offset: Duration, event: CGEvent)] {
         let walked: [Double] = path.adjacentPairs().map { from, to in simd_distance(from.at, to.at) }.reductions(+)
         let (travelled, traced, pacing) = (walked.last ?? 0, walked.isEmpty ? [] : path.map(\.at), min(interval / 4, .milliseconds(80)))
-        let (travel, drag, framed, least, cadence): (Double, Bool, [SIMD2<Double>?], Int, Duration) =
+        let (travel, framed, least, cadence, strokes, spacing): (Double, [SIMD2<Double>?], Int, Duration, [Stroke], Duration) =
             switch contact {
-            case .button: (travelled, !walked.isEmpty, traced, max(walked.count, hold == .zero && travelled > 0 ? min(12, max(3, Int((travelled / 24).rounded(.up)))) : 0), pacing)
-            case .hover: (travelled, false, traced, walked.count, pacing)
-            case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), false, path.isEmpty ? [nil] : path.map(\.at), 1, pacing)
-            case .key, .text: (0, false, [], 0, keyRepeat?.interval ?? .zero)
-            case .modifiers: (0, false, [], 0, pacing)
+            case .button: (travelled, traced, max(walked.count, hold == .zero && travelled > 0 ? Int((travelled / 24).rounded(.up)).clamped(to: 3...12) : 0), pacing, [], .zero)
+            case .hover: (travelled, traced, walked.count, pacing, [], .zero)
+            case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), path.isEmpty ? [nil] : path.map(\.at), 1, pacing, [], .zero)
+            case .key(let key): (0, [], 0, keyRepeat?.interval ?? .zero, try DomainError<AutomationReason>.catching { try KeyChord(key, modifiers).strokes(on: layout) }, .zero)
+            case .text(let text): (0, [], 0, keyRepeat?.interval ?? .zero, Stroke.typing(text), .milliseconds(1))
+            case .modifiers: (0, [], 0, pacing, [], .zero)
             }
         let refresh = try framed.map(frame).max() ?? .zero
         let reach = Int(exactly: (refresh > .zero ? min(hold / refresh, travel.rounded()) : 0).rounded(.down)) ?? 0
-        let paced = framed.isEmpty ? 0 : max(least, reach)
+        let paced = max(least, reach)
         let span = max(hold, refresh * paced)
-        let length = span + (drag ? refresh : .zero)
+        let button = contact.button
+        let length = span + (button == nil ? .zero : refresh)
         let step = span / max(paced, 1)
         let every = schedule.every ?? max(length, cadence)
         let deltas: [Duration] = (1..<schedule.count).map { _ in max(every + schedule.jitter * Double.random(in: -1...1, using: &generator), length) }
         let starts: [Duration] = deltas.reductions(Duration.zero, +)
         let clickStates: [Int64] = deltas.reductions(first) { (state: Int64, delta: Duration) -> Int64 in delta < interval ? state + 1 : 1 }
-        let presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)] = zip(starts, clickStates).enumerated().map {
-            (index: Int, press: (Duration, Int64)) -> (start: Duration, clickState: Int64, edges: Set<Edge>) in
-            let entered: Set<Edge> = index > 0 ? [.down] : []
-            let leaving: Set<Edge> = index < schedule.count - 1 ? [.up] : []
-            return (start: press.0, clickState: press.1, edges: edges.union(entered).union(leaving))
-        }
-        let strokes: [Stroke] =
-            try contact.key.map { key throws(DomainError<AutomationReason>) in try DomainError<AutomationReason>.catching { try key.strokes(holding: modifiers, on: layout) } } ?? []
-        let flags = CGEventFlags(modifiers.map(\.key.flag))
-        let pen = path.first.map { sample in sample.pressure != nil || sample.tilt != nil } ?? false
-
-        func pointing(_ button: CGMouseButton?) -> [(offset: Duration, event: CGEvent?)] {
-            let ends: [Int] = walked.indexed().map { index, distance in
-                index + 1 + Int((Double(paced - walked.count) * (travel > 0 ? distance / travel : Double(index + 1) / Double(walked.count))).rounded())
-            }
-            let points: [Sample] =
-                Array(path.prefix(1))
-                + zip(path.adjacentPairs(), ([0] + ends).adjacentPairs()).flatMap { pair, bounds -> [Sample] in
-                    (1...(bounds.1 - bounds.0)).map { move -> Sample in
-                        let linear = Double(move) / Double(bounds.1 - bounds.0)
-                        let share = drag && bounds.1 - bounds.0 > 1 ? linear * linear * (3 - 2 * linear) : linear
-                        return Sample(
-                            at: pair.0.at + (pair.1.at - pair.0.at) * share, pressure: pair.0.pressure.map { start in start + ((pair.1.pressure ?? start) - start) * share },
-                            tilt: pair.0.tilt.map { start in start + ((pair.1.tilt ?? start) - start) * share })
-                    }
+        let presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)] =
+            switch (starts.last ?? .zero) + max(length, spacing * (strokes.count - 1)) {
+            case ...Self.replyLimit:
+                starts.indices.map { (index: Int) -> (start: Duration, clickState: Int64, edges: Set<Edge>) in
+                    let entered: Set<Edge> = index > 0 ? [.down] : []
+                    let leaving: Set<Edge> = index < starts.count - 1 ? [.up] : []
+                    return (starts[index], clickStates[index], edges.union(entered).union(leaving))
                 }
-            let (down, moved, up): (CGEventType, CGEventType, CGEventType?) =
-                switch button {
-                case nil: (.mouseMoved, .mouseMoved, nil)
-                case .left: (.leftMouseDown, .leftMouseDragged, .leftMouseUp)
-                case .right: (.rightMouseDown, .rightMouseDragged, .rightMouseUp)
-                case .some: (.otherMouseDown, .otherMouseDragged, .otherMouseUp)
-                }
-            let mouse = { (type: CGEventType) in CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: button ?? .left) }
-            return presses.flatMap { press -> [(offset: Duration, event: CGEvent?)] in
-                let lifted: [(offset: Duration, type: CGEventType, point: Int)] = press.edges.contains(.up) ? up.map { kind in [(press.start + length, kind, points.count - 1)] } ?? [] : []
-                let moments: [(offset: Duration, type: CGEventType, point: Int)] =
-                    (lifted.isEmpty || press.edges.contains(.down) || points.count > 1 ? [(press.start, press.edges.contains(.down) ? down : moved, 0)] : [])
-                    + points.indices.dropFirst().map { point in (press.start + step * point, moved, point) } + lifted
-                return moments.map { offset, type, point in
-                    let sample = points[point]
-                    let lifting = type == up
-                    let delta: SIMD2<Double> = lifting || point == 0 ? .zero : sample.at.rounded(.toNearestOrAwayFromZero) - points[point - 1].at.rounded(.toNearestOrAwayFromZero)
-                    let pressure: Double = lifting ? 0 : sample.pressure ?? 1
-                    let integers: [(CGEventField, Int64)] =
-                        (pen ? [(.mouseEventSubtype, Int64(CGEventMouseSubtype.tabletPoint.rawValue))] : []) + [(.mouseEventDeltaX, Int64(delta.x)), (.mouseEventDeltaY, Int64(delta.y))]
-                        + (button == nil ? [] : [(.mouseEventClickState, press.clickState)] + (pen ? [(.tabletEventDeviceID, Self.tablet), (.tabletEventPointButtons, lifting ? 0 : 1)] : []))
-                    let doubles: [(CGEventField, Double)] =
-                        button == nil
-                        ? []
-                        : [(.mouseEventPressure, pressure)] + (pen ? [(.tabletEventPointPressure, pressure), (.tabletEventTiltX, sample.tilt?.x ?? 0), (.tabletEventTiltY, sample.tilt?.y ?? 0)] : [])
-                    return (offset, event(mouse(type), flags: flags.union(.maskNonCoalesced), at: sample.at, integers: integers, doubles: doubles))
-                }
-            }
-        }
-
-        func scrolling(_ by: SIMD2<Double>, _ unit: CGScrollEventUnit) -> [(offset: Duration, event: CGEvent?)] {
-            let shares: [SIMD2<Double>] = (0...paced).map { index in (by * Double(index) / Double(paced)).rounded(.toNearestOrAwayFromZero) }.adjacentPairs().map { from, to in to - from }
-            let wheel = { (share: SIMD2<Double>, phase: CGScrollPhase) in
-                event(
-                    CGEvent(scrollWheelEvent2Source: nil, units: unit, wheelCount: 2, wheel1: Int32(share.y), wheel2: Int32(share.x), wheel3: 0), flags: flags, at: path.first?.at,
-                    integers: unit == .pixel ? [(.scrollWheelEventScrollPhase, Int64(phase.rawValue))] : [])
-            }
-            return presses.flatMap { press -> [(offset: Duration, event: CGEvent?)] in
-                shares.indexed().map { index, share in (press.start + step * index, wheel(share, index == 0 && press.edges.contains(.down) ? .began : .changed)) }
-                    + (unit == .pixel && press.edges.contains(.up) ? [(press.start + span, wheel(.zero, .ended))] : [])
-            }
-        }
-
-        func pressing() -> [(offset: Duration, event: CGEvent?)] {
-            let repeats: [Duration] = keyRepeat.map { repeating in Array(sequence(first: repeating.delay) { offset in offset + repeating.interval }.prefix { offset in offset <= hold }) } ?? []
-            return presses.flatMap { press in
-                strokes.indexed().flatMap { order, stroke -> [(offset: Duration, event: CGEvent?)] in
-                    let last = order == strokes.indices.last
-                    let posted: Set<Edge> = last ? press.edges : press.edges.contains(.down) ? Set(Edge.allCases) : []
-                    let downs: [Duration] = posted.contains(.down) ? [press.start] + (last ? repeats.map { offset in press.start + offset } : []) : []
-                    let ups: [Duration] = posted.contains(.up) ? [press.start + (last ? hold : .zero)] : []
-                    return bracket(
-                        Modifier.allCases.filter { modifier in stroke.flags.contains(modifier.key.flag) && !modifiers.contains(modifier) }, holding: flags,
-                        around: downs.map { offset in (offset, keyboard(stroke.code, .down, flags: stroke.flags, text: stroke.text)) }
-                            + ups.map { offset in (offset, keyboard(stroke.code, .up, flags: stroke.flags)) }, edges: posted)
-                }
-            }
-        }
-
-        func typing(_ text: String) -> [(offset: Duration, event: CGEvent?)] {
-            let typed = Stroke.typing(text)
-            return presses.flatMap { press in
-                typed.indexed().flatMap { index, stroke -> [(offset: Duration, event: CGEvent?)] in
-                    let pressed = press.start + .milliseconds(1) * index
-                    return (press.edges.contains(.down) ? [(pressed, keyboard(stroke.code, .down, flags: flags, text: stroke.text))] : [])
-                        + (press.edges.contains(.up) ? [(index == typed.indices.last ? max(pressed, press.start + hold) : pressed, keyboard(stroke.code, .up, flags: flags))] : [])
-                }
-            }
-        }
-
-        let generated: [(offset: Duration, event: CGEvent?)] =
-            switch contact {
-            case .button(let button): pointing(button)
-            case .hover: pointing(nil)
-            case .wheel(let by, let unit): scrolling(by, unit)
-            case .key: pressing()
-            case .text(let text): typing(text)
-            case .modifiers: []
-            }
-        let course: [(offset: Duration, event: CGEvent?)] =
-            switch max(deltas.reduce(Duration.zero, +) + length, generated.map(\.offset).max() ?? .zero) {
-            case ...Self.replyLimit: generated
             case _: throw .init(subject: "\(schedule.count)x \(contact)", reason: .pastReplyDeadline(Self.replyLimit))
             }
-        let proximity = { (edge: Edge, sample: Sample?, offset: Duration) -> [(offset: Duration, event: CGEvent?)] in
-            [edge].filter { posted in pen && edges.contains(posted) }.map { posted in
-                (offset, event(CGEvent(source: nil), flags: flags, at: sample?.at, type: .tabletProximity, integers: [(.tabletProximityEventEnterProximity, posted == .down ? 1 : 0)] + Self.stylus))
+        let flags = CGEventFlags(modifiers.map(\.key.flag))
+        let stylus: Sample? = path.prefix(1).first { sample in sample.pressure != nil || sample.tilt != nil }
+        let repeating: [Duration] = contact.key.flatMap { _ in keyRepeat }.map { held in sequence(first: held.delay) { offset in offset + held.interval }.prefix { offset in offset <= hold } } ?? []
+        let (down, moved, up): (CGEventType, CGEventType, CGEventType?) =
+            switch button {
+            case nil: (.mouseMoved, .mouseMoved, nil)
+            case .left: (.leftMouseDown, .leftMouseDragged, .leftMouseUp)
+            case .right: (.rightMouseDown, .rightMouseDragged, .rightMouseUp)
+            case .some: (.otherMouseDown, .otherMouseDragged, .otherMouseUp)
+            }
+        let ends: [Int] = walked.indexed().map { index, distance in
+            index + 1 + Int((Double(paced - walked.count) * (travel > 0 ? distance / travel : Double(index + 1) / Double(walked.count))).rounded())
+        }
+        let points: [Sample] =
+            Array(path.prefix(1))
+            + zip(path.adjacentPairs(), ([0] + ends).adjacentPairs()).flatMap { pair, bounds -> [Sample] in
+                stride(from: 1, through: bounds.1 - bounds.0, by: 1).map { move -> Sample in
+                    let linear = Double(move) / Double(bounds.1 - bounds.0)
+                    let share = button == nil ? linear : linear * linear * (3 - 2 * linear)
+                    return Sample(
+                        at: pair.0.at + (pair.1.at - pair.0.at) * share, pressure: pair.0.pressure.map { start in start + ((pair.1.pressure ?? start) - start) * share },
+                        tilt: pair.0.tilt.map { start in start + ((pair.1.tilt ?? start) - start) * share })
+                }
+            }
+        let generated: [(offset: Duration, event: CGEvent?)] =
+            switch contact {
+            case .button, .hover:
+                presses.flatMap { press -> [(offset: Duration, event: CGEvent?)] in
+                    let opening: CGEventType = press.edges.contains(.down) ? down : moved
+                    let lifted: [(offset: Duration, type: CGEventType, point: Int)] = up.map { up in press.edges.contains(.up) ? [(press.start + length, up, points.count - 1)] : [] } ?? []
+                    let moments: [(offset: Duration, type: CGEventType, point: Int)] =
+                        (lifted.isEmpty || press.edges.contains(.down) || points.count > 1 ? [(press.start, opening, 0)] : [])
+                        + points.indices.dropFirst().map { point in (press.start + step * point, moved, point) } + lifted
+                    return moments.map { offset, type, point in
+                        let sample = points[point]
+                        let lifting = type == up
+                        let delta: SIMD2<Double> = lifting || point == 0 ? .zero : sample.at.rounded(.toNearestOrAwayFromZero) - points[point - 1].at.rounded(.toNearestOrAwayFromZero)
+                        let (pressure, touching): (Double, Int64) = lifting ? (0, 0) : (sample.pressure ?? 1, 1)
+                        let moving: [(CGEventField, Int64)] = [(.mouseEventDeltaX, Int64(delta.x)), (.mouseEventDeltaY, Int64(delta.y))]
+                        let (integers, doubles): ([(CGEventField, Int64)], [(CGEventField, Double)]) =
+                            switch (button, stylus) {
+                            case (nil, nil): (moving, [])
+                            case (nil, .some): (Self.tabletPoint + moving, [])
+                            case (.some, nil): (moving + [(.mouseEventClickState, press.clickState)], [(.mouseEventPressure, pressure)])
+                            case (.some, .some):
+                                (
+                                    Self.tabletPoint + moving + [(.mouseEventClickState, press.clickState), (.tabletEventDeviceID, Self.tablet), (.tabletEventPointButtons, touching)],
+                                    [(.mouseEventPressure, pressure), (.tabletEventPointPressure, pressure), (.tabletEventTiltX, sample.tilt?.x ?? 0), (.tabletEventTiltY, sample.tilt?.y ?? 0)]
+                                )
+                            }
+                        return (
+                            offset,
+                            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: button ?? .left)?.stamped(
+                                flags: flags.union(.maskNonCoalesced), at: sample.at, integers: integers, doubles: doubles)
+                        )
+                    }
+                }
+            case .wheel(let by, let unit):
+                presses.flatMap { press -> [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] in
+                    let shares: [SIMD2<Double>] = (0...paced).map { index in (by * Double(index) / Double(paced)).rounded(.toNearestOrAwayFromZero) }.adjacentPairs().map { from, to in to - from }
+                    let ended: [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] = unit == .pixel && press.edges.contains(.up) ? [(press.start + span, .zero, .ended)] : []
+                    return shares.indexed().map { index, share in (press.start + step * index, share, index == 0 && press.edges.contains(.down) ? .began : .changed) } + ended
+                }.map { offset, share, phase in
+                    let phased: [(CGEventField, Int64)] = unit == .pixel ? [(.scrollWheelEventScrollPhase, Int64(phase.rawValue))] : []
+                    return (
+                        offset,
+                        CGEvent(scrollWheelEvent2Source: nil, units: unit, wheelCount: 2, wheel1: Int32(share.y), wheel2: Int32(share.x), wheel3: 0)?.stamped(
+                            flags: flags, at: path.first?.at, integers: phased)
+                    )
+                }
+            case .key, .text:
+                presses.flatMap { press in
+                    strokes.indexed().flatMap { order, stroke -> [(offset: Duration, event: CGEvent?)] in
+                        let pressed = press.start + spacing * order
+                        let tapped: Set<Edge> = press.edges.contains(.down) ? Set(Edge.allCases) : []
+                        let (posted, lifted, repeats): (Set<Edge>, Duration, [Duration]) =
+                            order == strokes.indices.last ? (press.edges, max(pressed, press.start + hold), repeating) : (tapped, pressed, [])
+                        let typed: [(offset: Duration, event: CGEvent?)] = Edge.allCases.filter(posted.contains).flatMap { edge -> [(offset: Duration, event: CGEvent?)] in
+                            switch edge {
+                            case .down: ([.zero] + repeats).map { offset in (pressed + offset, keyboard(stroke.code, .down, flags: stroke.flags.union(flags), text: stroke.text)) }
+                            case .up: [(lifted, keyboard(stroke.code, .up, flags: stroke.flags.union(flags)))]
+                            }
+                        }
+                        return bracket(Modifier.allCases.filter { modifier in stroke.flags.contains(modifier.key.flag) && !modifiers.contains(modifier) }, holding: flags, around: typed, edges: posted)
+                    }
+                }
+            case .modifiers: []
+            }
+        let proximal: Set<Edge> = stylus.map { _ in edges } ?? []
+        let proximity = { (edge: Edge, entering: Int64, at: SIMD2<Double>?, offset: Duration) -> [(offset: Duration, event: CGEvent?)] in
+            [edge].filter(proximal.contains).map { _ in
+                (offset, CGEvent(source: nil)?.stamped(flags: flags, at: at, as: .tabletProximity, integers: [(.tabletProximityEventEnterProximity, entering)] + Self.penProximity))
             }
         }
         return try bracket(
-            Modifier.allCases.filter(modifiers.contains), holding: [], around: proximity(.down, path.first, .zero) + course + proximity(.up, path.last, course.last?.offset ?? .zero), edges: edges
+            Modifier.allCases.filter(modifiers.contains), holding: [],
+            around: proximity(.down, 1, path.first?.at, .zero) + generated + proximity(.up, 0, path.last?.at, generated.last?.offset ?? .zero), edges: edges
         ).map { offset, event throws(DomainError<AutomationReason>) -> (offset: Duration, event: CGEvent) in
             switch event {
             case let event?: (offset, event)
@@ -238,26 +244,16 @@ extension Input {
     }
 
     private func keyboard(_ code: CGKeyCode, _ edge: Edge, flags: CGEventFlags, text: Stroke.Text? = nil) -> CGEvent? {
-        event(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: edge == .down), flags: flags, at: path.first?.at, text: text)
-    }
-
-    private func event(
-        _ made: CGEvent?, flags: CGEventFlags, at point: SIMD2<Double>? = nil, text: Stroke.Text? = nil, type: CGEventType? = nil, integers: [(CGEventField, Int64)] = [],
-        doubles: [(CGEventField, Double)] = []
-    ) -> CGEvent? {
-        made.map { event in
-            event.flags = (event.type == .keyDown || event.type == .keyUp ? event.flags.intersection([.maskHelp, .maskSecondaryFn, .maskNumericPad]) : []).union(flags)
-            _ = point.map { at in event.location = CGPoint(x: at.x, y: at.y) }
-            _ = type.map { kind in event.type = kind }
-            integers.forEach { field, value in event.setIntegerValueField(field, value: value) }
-            doubles.forEach { field, value in event.setDoubleValueField(field, value: value) }
+        CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: edge == .down).map { made in
+            let event = made.stamped(
+                flags: ([CGEventType.keyDown, .keyUp].contains(made.type) ? made.flags.intersection([.maskHelp, .maskSecondaryFn, .maskNumericPad]) : []).union(flags), at: path.first?.at)
             _ = text.map { text in
-                let typed: String =
+                let units: [UniChar] =
                     switch text {
-                    case .deadKey: ""
-                    case .unicode(let unicode): unicode
+                    case .deadKey: []
+                    case .unicode(let unicode): Array(unicode.utf16)
                     }
-                typed.withCString(encodedAs: UTF16.self) { units in unsafe event.keyboardSetUnicodeString(stringLength: typed.utf16.count, unicodeString: units) }
+                unsafe event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             }
             return event
         }

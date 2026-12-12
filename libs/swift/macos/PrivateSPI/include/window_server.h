@@ -14,6 +14,8 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#include "weak_symbol.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -46,135 +48,137 @@ typedef struct __attribute__((swift_attr("~Copyable"), swift_attr("destroy:__ras
 
 // --- [CONNECTIONS]
 
-[[clang::weak_import, gnu::nothrow]] int32_t SLSMainConnectionID(void);
-[[clang::weak_import, gnu::nothrow]] CGError SLSNewConnection(int32_t options, int32_t* connection);
-[[clang::weak_import, gnu::nothrow]] void SLSReleaseConnection(int32_t connection);
-[[clang::weak_import, gnu::nothrow]] CGError SLSConnectionGetPIDAndVersion(int32_t connection, int32_t* pid, uint32_t* version);
-[[clang::weak_import, gnu::nothrow]] CGError CGSNewRegionWithRect(const CGRect* rect, CGSRegionRef _Nullable CF_RETURNS_RETAINED* region);
-[[clang::weak_import, gnu::nothrow]] CGError SLSNewWindow(int32_t connection, int32_t backing, float x, float y, CGSRegionRef region, uint32_t* window);
-[[clang::weak_import, gnu::nothrow]] void SLSReleaseWindow(int32_t connection, uint32_t window);
-[[clang::weak_import, gnu::nothrow]] CGError SLSSetWindowProperty(int32_t connection, uint32_t window, CFStringRef property, CFTypeRef value);
+RASM_SPI(int32_t, SLSMainConnectionID, void);
+RASM_SPI(CGError, SLSNewConnection, int32_t options, int32_t* connection);
+RASM_SPI(void, SLSReleaseConnection, int32_t connection);
+RASM_SPI(CGError, SLSConnectionGetPIDAndVersion, int32_t connection, int32_t* pid, uint32_t* version);
+RASM_SPI(CGError, CGSNewRegionWithRect, const CGRect* rect, CGSRegionRef _Nullable CF_RETURNS_RETAINED* region);
+RASM_SPI(CGError, SLSNewWindow, int32_t connection, int32_t backing, float x, float y, CGSRegionRef region, uint32_t* window);
+RASM_SPI(void, SLSReleaseWindow, int32_t connection, uint32_t window);
+RASM_SPI(CGError, SLSSetWindowProperty, int32_t connection, uint32_t window, CFStringRef property, CFTypeRef value);
 
 // --- [TRANSACTIONS]
 
-[[clang::weak_import, gnu::nothrow]] SLSTransactionRef _Nullable SLSTransactionCreate(int32_t connection);
-[[clang::weak_import, gnu::nothrow]] CGError SLSTransactionCommit(SLSTransactionRef transaction, int32_t synchronous);
-[[clang::weak_import, gnu::nothrow]] void SLSTransactionSetWindowAlpha(SLSTransactionRef transaction, uint32_t window, float alpha);
-[[clang::weak_import, gnu::nothrow]] void SLSTransactionSetWindowTransform(SLSTransactionRef transaction, uint32_t window, int32_t unused, int32_t flags, const CGAffineTransform* transform);
-[[clang::weak_import, gnu::nothrow]] void SLSTransactionOrderWindow(SLSTransactionRef transaction, uint32_t window, int32_t mode, uint32_t relative);
-[[clang::weak_import, gnu::nothrow]] void SLSTransactionSetWindowShape(SLSTransactionRef transaction, uint32_t window, CGSRegionRef shape);
-[[clang::weak_import, gnu::nothrow]] void SLSTransactionSetWindowCornerRadius(SLSTransactionRef transaction, uint32_t window, double radius);
-[[clang::weak_import, gnu::nothrow]] void SLSTransactionSetWindowLevel(SLSTransactionRef transaction, uint32_t window, int32_t level);
+RASM_SPI(SLSTransactionRef _Nullable, SLSTransactionCreate, int32_t connection);
+RASM_SPI(CGError, SLSTransactionCommit, SLSTransactionRef transaction, int32_t synchronous);
+RASM_SPI(void, SLSTransactionSetWindowAlpha, SLSTransactionRef transaction, uint32_t window, float alpha);
+RASM_SPI(void, SLSTransactionSetWindowTransform, SLSTransactionRef transaction, uint32_t window, int32_t unused, int32_t flags, const CGAffineTransform* transform);
+RASM_SPI(void, SLSTransactionOrderWindow, SLSTransactionRef transaction, uint32_t window, int32_t mode, uint32_t relative);
+RASM_SPI(void, SLSTransactionSetWindowShape, SLSTransactionRef transaction, uint32_t window, CGSRegionRef shape);
+RASM_SPI(void, SLSTransactionSetWindowCornerRadius, SLSTransactionRef transaction, uint32_t window, double radius);
+RASM_SPI(void, SLSTransactionSetWindowLevel, SLSTransactionRef transaction, uint32_t window, int32_t level);
 
 // --- [EVENTS]
 
-[[clang::weak_import, gnu::nothrow]] CGError SLSRegisterConnectionNotifyProc(int32_t connection, SLSConnectionNotifyProc proc, uint32_t notification, void* _Nullable context);
-[[clang::weak_import, gnu::nothrow]] CGError SLSRemoveConnectionNotifyProc(int32_t connection, SLSConnectionNotifyProc proc, uint32_t notification, void* _Nullable context);
-[[clang::weak_import, gnu::nothrow]] CGError SLSRequestNotificationsForWindows(int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE windows, int32_t count);
-[[clang::weak_import, gnu::nothrow]] void SLEventSetWindowLocation(CGEventRef event, CGPoint location);
-[[clang::weak_import, gnu::nothrow]] const void* _Nullable SLEventRecordPointer(CGEventRef event);
-[[clang::weak_import, gnu::nothrow]] CGError SLPSPostEventRecordTo(const ProcessSerialNumber* psn, const void* record);
+RASM_SPI(CGError, SLSRegisterConnectionNotifyProc, int32_t connection, SLSConnectionNotifyProc proc, uint32_t notification, void* _Nullable context);
+RASM_SPI(CGError, SLSRemoveConnectionNotifyProc, int32_t connection, SLSConnectionNotifyProc proc, uint32_t notification, void* _Nullable context);
+RASM_SPI(CGError, SLSRequestNotificationsForWindows, int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE windows, int32_t count);
+RASM_SPI(void, SLEventSetWindowLocation, CGEventRef event, CGPoint location);
+RASM_SPI(const void* _Nullable, SLEventRecordPointer, CGEventRef event);
+RASM_SPI(CGError, SLPSPostEventRecordTo, const ProcessSerialNumber* psn, const void* record);
 [[gnu::nothrow]] bool rasm_sls_event_authenticate(CGEventRef event, int32_t pid, uint32_t version);
 
 // --- [PROCESSES]
 
-[[clang::weak_import, gnu::nothrow]] bool SLPSFindProcessByPID(pid_t pid, ProcessSerialNumber* psn);
-[[clang::weak_import, gnu::nothrow]] CGError SLPSGetFrontProcess(ProcessSerialNumber* psn);
-[[clang::weak_import, gnu::nothrow]] CGError SLPSGetKeyFocusProcess(ProcessSerialNumber* psn, uint8_t* flag);
-[[clang::weak_import, gnu::nothrow]] CGError _SLPSSetFrontProcessWithOptions(const ProcessSerialNumber* psn, uint32_t window_id, uint32_t options);
-[[clang::weak_import, gnu::nothrow]] CGError SLPSAddToPermittedFrontPSNList(const ProcessSerialNumber* psn);
-[[clang::weak_import, gnu::nothrow]] CGError SLPSRemoveFromPermittedFrontPSNList(const ProcessSerialNumber* psn);
-[[clang::weak_import, gnu::nothrow]] CGError SLSGetConnectionIDForPSN(int32_t connection, const ProcessSerialNumber* psn, int32_t* owner);
-[[clang::weak_import, gnu::nothrow]] CGError
-SLSEventAppUnresponsiveStatus(int32_t connection, const ProcessSerialNumber* psn, double* _Nullable seconds, SLSApplicationResponsiveness* _Nullable flags);
-[[clang::weak_import, gnu::nothrow]] bool CGSIsSymbolicHotKeyEnabled(uint32_t hot_key);
-[[clang::weak_import, gnu::nothrow]] CGError CGSSetSymbolicHotKeyEnabled(uint32_t hot_key, bool enabled);
+RASM_SPI(bool, SLPSFindProcessByPID, pid_t pid, ProcessSerialNumber* psn);
+RASM_SPI(CGError, SLPSGetFrontProcess, ProcessSerialNumber* psn);
+RASM_SPI(CGError, SLPSGetKeyFocusProcess, ProcessSerialNumber* psn, uint8_t* flag);
+RASM_SPI(CGError, _SLPSSetFrontProcessWithOptions, const ProcessSerialNumber* psn, uint32_t window_id, uint32_t options);
+RASM_SPI(CGError, SLPSAddToPermittedFrontPSNList, const ProcessSerialNumber* psn);
+RASM_SPI(CGError, SLPSRemoveFromPermittedFrontPSNList, const ProcessSerialNumber* psn);
+RASM_SPI(CGError, SLSGetConnectionIDForPSN, int32_t connection, const ProcessSerialNumber* psn, int32_t* owner);
+RASM_SPI(CGError, SLSEventAppUnresponsiveStatus, int32_t connection, const ProcessSerialNumber* psn, double* _Nullable seconds, SLSApplicationResponsiveness* _Nullable flags);
+
+// --- [HOT_KEYS]
+
+[[gnu::nothrow]] bool rasm_sls_symbolic_hot_key_enabled(uint32_t hot_key);
+[[gnu::nothrow]] CGError rasm_sls_symbolic_hot_key_enabled_set(uint32_t hot_key, bool enabled);
 
 // --- [CURSOR]
 
-[[clang::weak_import, gnu::nothrow]] int32_t SLSCurrentCursorSeed(void);
-[[clang::weak_import, gnu::nothrow]] CGError SLSGetCurrentCursorLocation(int32_t connection, CGPoint* location);
-[[clang::weak_import, gnu::nothrow]] CGError SLSWarpCursorPosition(int32_t connection, CGPoint location);
-[[clang::weak_import, gnu::nothrow]] CGError SLSGetCursorScale(int32_t connection, float* scale);
-[[clang::weak_import, gnu::nothrow]] const char* _Nullable SLSCursorNameForSystemCursor(int32_t cursor);
-[[clang::weak_import, gnu::nothrow]] CGError SLSGetGlobalCursorDataSize(int32_t connection, int32_t* length);
-[[clang::weak_import, gnu::nothrow]] CGError SLSGetGlobalCursorData(int32_t connection,
-                                                                    void* _Nullable data,
-                                                                    int32_t* length,
-                                                                    int32_t* _Nullable row_bytes,
-                                                                    CGRect* bounds,
-                                                                    CGPoint* hot_spot,
-                                                                    int32_t* _Nullable depth,
-                                                                    int32_t* _Nullable components,
-                                                                    int32_t* _Nullable bits);
-[[clang::weak_import, gnu::nothrow]] CGError SLSGetSystemDefinedCursorDataSize(int32_t connection, int32_t cursor, int32_t* length);
-[[clang::weak_import, gnu::nothrow]] CGError SLSGetSystemDefinedCursorData(int32_t connection,
-                                                                           int32_t cursor,
-                                                                           void* _Nullable data,
-                                                                           int32_t* length,
-                                                                           int32_t* _Nullable row_bytes,
-                                                                           CGRect* bounds,
-                                                                           CGPoint* hot_spot,
-                                                                           int32_t* _Nullable depth,
-                                                                           int32_t* _Nullable components,
-                                                                           int32_t* _Nullable bits);
-[[clang::weak_import, gnu::nothrow]] CGError CoreCursorGetDataSize(int32_t connection, int32_t cursor, int32_t* length);
-[[clang::weak_import, gnu::nothrow]] CGError CoreCursorGetData(int32_t connection,
-                                                               int32_t cursor,
-                                                               void* _Nullable data,
-                                                               int32_t* length,
-                                                               int32_t* _Nullable row_bytes,
-                                                               CGSize* size,
-                                                               CGPoint* _Nullable hot_spot,
-                                                               int32_t* _Nullable depth,
-                                                               int32_t* _Nullable components,
-                                                               int32_t* _Nullable bits,
-                                                               int32_t* frames,
-                                                               int32_t* duration);
+RASM_SPI(int32_t, SLSCurrentCursorSeed, void);
+RASM_SPI(CGError, SLSGetCurrentCursorLocation, int32_t connection, CGPoint* location);
+RASM_SPI(CGError, SLSWarpCursorPosition, int32_t connection, CGPoint location);
+RASM_SPI(CGError, SLSGetCursorScale, int32_t connection, float* scale);
+RASM_SPI(const char* _Nullable, SLSCursorNameForSystemCursor, int32_t cursor);
+RASM_SPI(CGError, SLSGetGlobalCursorDataSize, int32_t connection, int32_t* length);
+RASM_SPI(CGError,
+         SLSGetGlobalCursorData,
+         int32_t connection,
+         void* _Nullable data,
+         int32_t* length,
+         int32_t* _Nullable row_bytes,
+         CGRect* bounds,
+         CGPoint* hot_spot,
+         int32_t* _Nullable depth,
+         int32_t* _Nullable components,
+         int32_t* _Nullable bits);
+RASM_SPI(CGError, SLSGetSystemDefinedCursorDataSize, int32_t connection, int32_t cursor, int32_t* length);
+RASM_SPI(CGError,
+         SLSGetSystemDefinedCursorData,
+         int32_t connection,
+         int32_t cursor,
+         void* _Nullable data,
+         int32_t* length,
+         int32_t* _Nullable row_bytes,
+         CGRect* bounds,
+         CGPoint* hot_spot,
+         int32_t* _Nullable depth,
+         int32_t* _Nullable components,
+         int32_t* _Nullable bits);
+RASM_SPI(CGError, CoreCursorGetDataSize, int32_t connection, int32_t cursor, int32_t* length);
+RASM_SPI(CGError,
+         CoreCursorGetData,
+         int32_t connection,
+         int32_t cursor,
+         void* _Nullable data,
+         int32_t* length,
+         int32_t* _Nullable row_bytes,
+         CGSize* size,
+         CGPoint* _Nullable hot_spot,
+         int32_t* _Nullable depth,
+         int32_t* _Nullable components,
+         int32_t* _Nullable bits,
+         int32_t* frames,
+         int32_t* duration);
 
 // --- [WINDOWS]
 
-[[clang::weak_import, gnu::nothrow]] SLSWindowQueryResultRef _Nullable SLSWindowQueryWindows(int32_t connection, CFArrayRef window_ids, uint64_t options) CF_RETURNS_RETAINED;
-[[clang::weak_import, gnu::nothrow]] SLSWindowIteratorRef _Nullable SLSWindowQueryResultCopyWindows(SLSWindowQueryResultRef result);
-[[clang::weak_import, gnu::nothrow]] bool SLSWindowIteratorAdvance(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] uint32_t SLSWindowIteratorGetWindowID(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] uint32_t SLSWindowIteratorGetParentID(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] int32_t SLSWindowIteratorGetPID(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] int32_t SLSWindowIteratorGetOwner(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] int32_t SLSWindowIteratorGetLevel(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] CGRect SLSWindowIteratorGetBounds(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] uint32_t SLSWindowIteratorGetAttributes(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] float SLSWindowIteratorGetAlpha(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] uint64_t SLSWindowIteratorGetTags(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] CFStringRef _Nullable SLSWindowIteratorCopyTitle(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] CFArrayRef _Nullable SLSWindowIteratorGetResolvedCornerRadii(SLSWindowIteratorRef iterator) CF_RETURNS_RETAINED;
-[[clang::weak_import, gnu::nothrow]] SLSSpaceIteratorRef _Nullable SLSWindowIteratorCopySpaces(SLSWindowIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] CGError
-SLSFindWindowAndOwner(int32_t connection, int32_t zero, int32_t one, int32_t other, const CGPoint* screen, CGPoint* local, uint32_t* window_id, int32_t* owner);
-[[clang::weak_import, gnu::nothrow]] CGError
-SLSFindWindowByGeometry(int32_t connection, int32_t zero, int32_t one, int32_t other, const CGPoint* screen, CGPoint* local, uint32_t* window_id, int32_t* _Nullable owner);
-[[clang::weak_import,
-  gnu::nothrow]] CFArrayRef _Nullable SLSHWCaptureWindowList(int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE windows, int32_t count, uint32_t options) CF_RETURNS_RETAINED;
-[[clang::weak_import, gnu::nothrow]] void CGImageSetCachingFlags(CGImageRef image, uint32_t flags);
+RASM_SPI(CF_RETURNS_RETAINED SLSWindowQueryResultRef _Nullable, SLSWindowQueryWindows, int32_t connection, CFArrayRef window_ids, uint64_t options);
+RASM_SPI(SLSWindowIteratorRef _Nullable, SLSWindowQueryResultCopyWindows, SLSWindowQueryResultRef result);
+RASM_SPI(bool, SLSWindowIteratorAdvance, SLSWindowIteratorRef iterator);
+RASM_SPI(uint32_t, SLSWindowIteratorGetWindowID, SLSWindowIteratorRef iterator);
+RASM_SPI(uint32_t, SLSWindowIteratorGetParentID, SLSWindowIteratorRef iterator);
+RASM_SPI(int32_t, SLSWindowIteratorGetPID, SLSWindowIteratorRef iterator);
+RASM_SPI(int32_t, SLSWindowIteratorGetOwner, SLSWindowIteratorRef iterator);
+RASM_SPI(int32_t, SLSWindowIteratorGetLevel, SLSWindowIteratorRef iterator);
+RASM_SPI(CGRect, SLSWindowIteratorGetBounds, SLSWindowIteratorRef iterator);
+RASM_SPI(uint32_t, SLSWindowIteratorGetAttributes, SLSWindowIteratorRef iterator);
+RASM_SPI(float, SLSWindowIteratorGetAlpha, SLSWindowIteratorRef iterator);
+RASM_SPI(uint64_t, SLSWindowIteratorGetTags, SLSWindowIteratorRef iterator);
+RASM_SPI(CFStringRef _Nullable, SLSWindowIteratorCopyTitle, SLSWindowIteratorRef iterator);
+RASM_SPI(CF_RETURNS_RETAINED CFArrayRef _Nullable, SLSWindowIteratorGetResolvedCornerRadii, SLSWindowIteratorRef iterator);
+RASM_SPI(SLSSpaceIteratorRef _Nullable, SLSWindowIteratorCopySpaces, SLSWindowIteratorRef iterator);
+RASM_SPI(CGError, SLSFindWindowAndOwner, int32_t connection, int32_t zero, int32_t one, int32_t other, const CGPoint* screen, CGPoint* local, uint32_t* window_id, int32_t* owner);
+RASM_SPI(CGError, SLSFindWindowByGeometry, int32_t connection, int32_t zero, int32_t one, int32_t other, const CGPoint* screen, CGPoint* local, uint32_t* window_id, int32_t* _Nullable owner);
+RASM_SPI(CF_RETURNS_RETAINED CFArrayRef _Nullable, SLSHWCaptureWindowList, int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE windows, int32_t count, uint32_t options);
+RASM_SPI(void, CGImageSetCachingFlags, CGImageRef image, uint32_t flags);
 
 // --- [SPACES]
 
-[[clang::weak_import, gnu::nothrow]] SLSManagedDisplayIteratorRef _Nullable SLSWindowQueryResultCopyManagedDisplays(SLSWindowQueryResultRef result);
-[[clang::weak_import, gnu::nothrow]] bool SLSManagedDisplayIteratorAdvance(SLSManagedDisplayIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] CFUUIDBytes SLSManagedDisplayIteratorGetUUIDBytes(SLSManagedDisplayIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] SLSSpaceIteratorRef _Nullable SLSManagedDisplayIteratorCopyManagedSpaces(SLSManagedDisplayIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] bool SLSSpaceIteratorAdvance(SLSSpaceIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] uint64_t SLSSpaceIteratorGetSpaceID(SLSSpaceIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] uint32_t SLSSpaceIteratorGetType(SLSSpaceIteratorRef iterator);
-[[clang::weak_import, gnu::nothrow]] uint64_t SLSSpaceIteratorGetAttributes(SLSSpaceIteratorRef iterator);
-[[gnu::nothrow]] bool rasm_sls_spaces_available_check(void);
+RASM_SPI(SLSManagedDisplayIteratorRef _Nullable, SLSWindowQueryResultCopyManagedDisplays, SLSWindowQueryResultRef result);
+RASM_SPI(bool, SLSManagedDisplayIteratorAdvance, SLSManagedDisplayIteratorRef iterator);
+RASM_SPI(CFUUIDBytes, SLSManagedDisplayIteratorGetUUIDBytes, SLSManagedDisplayIteratorRef iterator);
+RASM_SPI(SLSSpaceIteratorRef _Nullable, SLSManagedDisplayIteratorCopyManagedSpaces, SLSManagedDisplayIteratorRef iterator);
+RASM_SPI(bool, SLSSpaceIteratorAdvance, SLSSpaceIteratorRef iterator);
+RASM_SPI(uint64_t, SLSSpaceIteratorGetSpaceID, SLSSpaceIteratorRef iterator);
+RASM_SPI(uint32_t, SLSSpaceIteratorGetType, SLSSpaceIteratorRef iterator);
+RASM_SPI(uint64_t, SLSSpaceIteratorGetAttributes, SLSSpaceIteratorRef iterator);
 [[gnu::nothrow]] CGError rasm_sls_unmanaged_space_create(int32_t connection, uint32_t options, int32_t level, rasm_sls_unmanaged_space* out_space);
+[[gnu::nothrow]] CGError rasm_sls_space_create(int32_t connection, uint32_t options, int32_t level, uint64_t* out_space_id);
 [[gnu::nothrow]] void rasm_sls_unmanaged_space_destroy(rasm_sls_unmanaged_space space) CF_REFINED_FOR_SWIFT;
 [[gnu::nothrow]] CGError rasm_sls_space_destroy(int32_t connection, uint64_t space_id);
 [[gnu::nothrow]] bool rasm_sls_space_windows_add_and_remove(int32_t connection, uint64_t space_id, const uint32_t* __counted_by(count) CF_NOESCAPE window_ids, size_t count, uint32_t options);
-[[gnu::nothrow]] bool rasm_sls_space_windows_move(int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE window_ids, size_t count, uint64_t space_id);
-[[gnu::nothrow]] bool rasm_sls_space_windows_remove(
-    int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE window_ids, size_t count, const uint64_t* __counted_by(space_count) CF_NOESCAPE space_ids, size_t space_count);
 [[gnu::nothrow]] bool rasm_sls_managed_display_space_set(int32_t connection, CFStringRef display_uuid, uint64_t space_id);
 [[gnu::nothrow]] bool rasm_sls_spaces_visibility_set(int32_t connection, const uint64_t* __counted_by(count) CF_NOESCAPE space_ids, size_t count, bool visible);
 [[gnu::nothrow]] CFArrayRef _Nullable rasm_sls_window_spaces_copy(int32_t connection, const uint32_t* __counted_by(count) CF_NOESCAPE window_ids, size_t count, uint32_t options);

@@ -9,6 +9,12 @@ package final class BlockingSlot<Value: Sendable>: Sendable {
 
     package init() {}
 
+    package static func wait(_ start: (_ deliver: @escaping @Sendable (Value) -> Void) -> Void) -> Value {
+        let slot = BlockingSlot<Value>()
+        start(slot.deliver)
+        return slot.wait()
+    }
+
     package func deliver(_ delivered: Value) {
         condition.withLock {
             value.withLock { held in held = delivered }

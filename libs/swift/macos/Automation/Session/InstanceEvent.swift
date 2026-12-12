@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePaths
@@ -61,7 +62,7 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-package struct InstanceEvent: Encodable, Sendable {
+struct InstanceEvent: Encodable, Sendable {
     // --- [TYPES]
 
     struct Answer: Encodable, Sendable {
@@ -74,13 +75,11 @@ package struct InstanceEvent: Encodable, Sendable {
             case low, medium, high
 
             static func level(_ raw: Int) -> Self? {
-                AXPriority(rawValue: raw).flatMap { (priority: AXPriority) -> Self? in
-                    switch priority {
-                    case .low: .low
-                    case .medium: .medium
-                    case .high: .high
-                    @unknown default: nil
-                    }
+                switch AXPriority(rawValue: raw) {
+                case .low: .low
+                case .medium: .medium
+                case .high: .high
+                case .some, nil: nil
                 }
             }
         }
@@ -115,7 +114,7 @@ package struct InstanceEvent: Encodable, Sendable {
     let at: Date
     let change: Change
 
-    package var isPushed: Bool {
+    var isPushed: Bool {
         switch change {
         case .title, .expanded, .moved, .window, .frontmost: false
         case .started, .opened, .closed, .prompting, .consenting, .focused, .value, .selection, .hidden, .status, .announced, .reported, .sampled, .exited: true
@@ -127,11 +126,13 @@ package struct InstanceEvent: Encodable, Sendable {
 
 extension InstanceEvent.Change {
     init(opened container: Container, secure: InstanceEvent.Answer?, activation: ApplicationSession.ActivationState?) {
-        let labels: [Int: String] = Dictionary(container.controls.compactMap { control in control.label.map { label in (control.ref, label.text) } }) { first, _ in first }
+        let controls: [Int: Control] = container.controls.keyed(by: \.ref)
         let chrome = Set(container.windowButtons ?? [])
         let pressed: [Int] = container.controls.filter { control in control.role == .button && !chrome.contains(control.ref) }.map(\.ref)
-        let answers: [InstanceEvent.Answer] = OrderedSet([container.default, container.cancel].compactMap(\.self) + pressed).map { ref in InstanceEvent.Answer(ref: ref, label: labels[ref]) }
-        let text: [String] = container.text + container.controls.compactMap { control in control.kind == .label ? control.label?.text ?? control.value?.text : nil }
+        let answers: [InstanceEvent.Answer] = OrderedSet([container.default, container.cancel].compactMap(\.self) + pressed).map { ref in
+            InstanceEvent.Answer(ref: ref, label: controls[ref]?.label?.text)
+        }
+        let text: [String] = container.text + container.controls.filter { control in control.kind == .label }.compactMap { control in control.label?.text ?? control.value?.text }
         self =
             container.prompting
             ? .prompting(

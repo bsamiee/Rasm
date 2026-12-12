@@ -1,14 +1,16 @@
+internal import Algorithms
 internal import Carbon.OpenScripting
+package import CasePaths
 internal import CasePathsCore
-public import CoreServices.AE
+package import CoreServices.AE
 internal import Encoding
 internal import Errors
-public import Foundation
+package import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum AppleEventValue: Sendable {
-    public enum KeyForm: String, CaseIterable, Codable, Sendable {
+@CasePathable @dynamicMemberLookup package enum AppleEventValue: Sendable {
+    package enum KeyForm: String, CaseIterable, Codable, Sendable {
         case property, index, name, id, relative, range, test, whose
 
         var code: DescType {
@@ -25,26 +27,24 @@ public enum AppleEventValue: Sendable {
         }
     }
 
-    public enum Ordinal: String, CaseIterable, Sendable {
+    package enum Ordinal: String, CaseIterable, Sendable {
         case first, middle, last, any, every, next, previous
 
-        var traits: (form: KeyForm, code: FourCharCode) {
+        var traits: (form: KeyForm, type: DescType, code: FourCharCode) {
             switch self {
-            case .first: (.index, FourCharCode(kAEFirst))
-            case .middle: (.index, FourCharCode(kAEMiddle))
-            case .last: (.index, FourCharCode(kAELast))
-            case .any: (.index, FourCharCode(kAEAny))
-            case .every: (.index, FourCharCode(kAEAll))
-            case .next: (.relative, FourCharCode(kAENext))
-            case .previous: (.relative, FourCharCode(kAEPrevious))
+            case .first: (.index, DescType(typeAbsoluteOrdinal), FourCharCode(kAEFirst))
+            case .middle: (.index, DescType(typeAbsoluteOrdinal), FourCharCode(kAEMiddle))
+            case .last: (.index, DescType(typeAbsoluteOrdinal), FourCharCode(kAELast))
+            case .any: (.index, DescType(typeAbsoluteOrdinal), FourCharCode(kAEAny))
+            case .every: (.index, DescType(typeAbsoluteOrdinal), FourCharCode(kAEAll))
+            case .next: (.relative, DescType(typeEnumerated), FourCharCode(kAENext))
+            case .previous: (.relative, DescType(typeEnumerated), FourCharCode(kAEPrevious))
             }
         }
 
-        var type: DescType { traits.form == .relative ? DescType(typeEnumerated) : DescType(typeAbsoluteOrdinal) }
+        var key: NSAppleEventDescriptor? { NSAppleEventDescriptor(descriptorType: traits.type, data: NSAppleEventDescriptor(enumCode: traits.code).data) }
 
-        var key: NSAppleEventDescriptor? { NSAppleEventDescriptor(descriptorType: type, data: NSAppleEventDescriptor(enumCode: traits.code).data) }
-
-        public func specifier(_ desired: DescType, in container: NSAppleEventDescriptor = .null()) -> NSAppleEventDescriptor? {
+        package func specifier(_ desired: DescType, in container: NSAppleEventDescriptor = .null()) -> NSAppleEventDescriptor? {
             key.flatMap { key in NSAppleEventDescriptor.specifier(desired, form: traits.form, key: key, in: container) }
         }
     }
@@ -71,7 +71,7 @@ extension AppleEventValue: Codable {
         case fields, name, date, url, `class`, form, key, container, type, data, value
     }
 
-    public init(from decoder: any Decoder) throws {
+    package init(from decoder: any Decoder) throws {
         let value = try decoder.singleValueContainer()
         let primitive: Self? =
             try value.decodeNil()
@@ -98,7 +98,7 @@ extension AppleEventValue: Codable {
             }
     }
 
-    public func encode(to encoder: any Encoder) throws {
+    package func encode(to encoder: any Encoder) throws {
         switch self {
         case .null: try Never?.none.encode(to: encoder)
         case .bool(let value): try value.encode(to: encoder)
@@ -137,21 +137,7 @@ extension AppleEventValue {
     init(_ descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary) {
         let decoded: Self? =
             switch descriptor.descriptorType {
-            case DescType(typeObjectSpecifier):
-                switch (
-                    descriptor.forKeyword(AEKeyword(keyAEDesiredClass)),
-                    descriptor.forKeyword(AEKeyword(keyAEKeyForm)).flatMap { code in KeyForm.allCases.first { form in form.code == code.enumCodeValue } },
-                    descriptor.forKeyword(AEKeyword(keyAEKeyData)), descriptor.forKeyword(AEKeyword(keyAEContainer))
-                ) {
-                case let (desired?, form?, key?, container?):
-                    .specifier(
-                        class: ScriptingDictionary.name(of: desired.typeCodeValue, in: [dictionary.types, dictionary.properties]), form: form,
-                        key: form == .property
-                            ? .type(
-                                ScriptingDictionary.name(of: key.typeCodeValue, in: dictionary.scope(container.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue ?? FourCharCode(cApplication))))
-                            : Self.ordinal(key) ?? Self(key, in: dictionary), container: Self(container, in: dictionary))
-                case (_, _, _, _): Self.recordValue(of: descriptor, in: dictionary)
-                }
+            case DescType(typeObjectSpecifier): Self.specifierValue(of: descriptor, in: dictionary)
             case DescType(typeNull): .null
             case DescType(typeType) where descriptor.typeCodeValue == FourCharCode(cMissingValue): .null
             case DescType(typeTrue), DescType(typeFalse), DescType(typeBoolean): .bool(descriptor.booleanValue)
@@ -180,7 +166,21 @@ extension AppleEventValue {
     }
 
     private static func ordinal(_ descriptor: NSAppleEventDescriptor) -> Self? {
-        Ordinal.allCases.first { ordinal in ordinal.type == descriptor.descriptorType && ordinal.traits.code == descriptor.enumCodeValue }.map { ordinal in .text(ordinal.rawValue) }
+        Ordinal.allCases.first { ordinal in ordinal.traits.type == descriptor.descriptorType && ordinal.traits.code == descriptor.enumCodeValue }.map { ordinal in .text(ordinal.rawValue) }
+    }
+
+    private static func specifierValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary) -> Self {
+        let desired = descriptor.forKeyword(AEKeyword(keyAEDesiredClass)).map { desired in ScriptingDictionary.name(of: desired.typeCodeValue, in: [dictionary.types, dictionary.properties]) }
+        let form = descriptor.forKeyword(AEKeyword(keyAEKeyForm)).flatMap { code in KeyForm.allCases.first { form in form.code == code.enumCodeValue } }
+        return switch (desired, form, descriptor.forKeyword(AEKeyword(keyAEKeyData)), descriptor.forKeyword(AEKeyword(keyAEContainer))) {
+        case let (desired?, .property?, key?, container?):
+            .specifier(
+                class: desired, form: .property,
+                key: .type(ScriptingDictionary.name(of: key.typeCodeValue, in: dictionary.scope(container.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue ?? FourCharCode(cApplication)))),
+                container: Self(container, in: dictionary))
+        case let (desired?, form?, key?, container?): .specifier(class: desired, form: form, key: ordinal(key) ?? Self(key, in: dictionary), container: Self(container, in: dictionary))
+        case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): recordValue(of: descriptor, in: dictionary)
+        }
     }
 
     private static func exactNumber<Value: FixedWidthInteger & ConvertibleFromBytes>(_: Value.Type, from descriptor: NSAppleEventDescriptor) -> Self? {
@@ -191,15 +191,11 @@ extension AppleEventValue {
     private static func recordValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary) -> Self {
         let scope = dictionary.scope(descriptor.forKeyword(AEKeyword(pClass))?.typeCodeValue ?? descriptor.descriptorType)
         let user = descriptor.forKeyword(AEKeyword(keyASUserRecordFields))
-        let keyed: [(String, Self)] = (1..<descriptor.numberOfItems + 1).compactMap { index in
-            let keyword = descriptor.keywordForDescriptor(at: index)
-            return keyword == AEKeyword(keyASUserRecordFields) ? nil : descriptor.atIndex(index).map { value in (ScriptingDictionary.name(of: keyword, in: scope), Self(value, in: dictionary)) }
+        let keyed: [(String, Self)] = (1..<descriptor.numberOfItems + 1).filter { index in descriptor.keywordForDescriptor(at: index) != AEKeyword(keyASUserRecordFields) }.compactMap { index in
+            descriptor.atIndex(index).map { value in (ScriptingDictionary.name(of: descriptor.keywordForDescriptor(at: index), in: scope), Self(value, in: dictionary)) }
         }
         let labelled: [(String, Self)] = stride(from: 1, to: user?.numberOfItems ?? 0, by: 2).compactMap { index in
-            switch (user?.atIndex(index)?.stringValue, user?.atIndex(index + 1)) {
-            case let (label?, value?): (label, Self(value, in: dictionary))
-            case (_, _): nil
-            }
+            (user?.atIndex(index)?.stringValue).flatMap { label in user?.atIndex(index + 1).map { value in (label, Self(value, in: dictionary)) } }
         }
         return .record(type: descriptor.descriptorType, fields: Dictionary(keyed + labelled) { first, _ in first })
     }
@@ -215,7 +211,7 @@ extension AppleEventValue {
         case .type(let name): try NSAppleEventDescriptor(typeCode: ScriptingDictionary.resolve(name, in: [dictionary.types, dictionary.properties]).get().code)
         case .enumerator(let name): try NSAppleEventDescriptor(enumCode: ScriptingDictionary.resolve(name, in: [dictionary.enumerators(of: types), dictionary.enumerators]).get().code)
         case .date(let date): NSAppleEventDescriptor(date: date)
-        case .file(let url): try Self.fileDescriptor(url, for: types)
+        case .file(let url): try Self.fileDescriptor(url, for: types).get()
         case .specifier(let desiredClass, let form, let key, let container): try Self.specifierDescriptor(desiredClass, form: form, key: key, container: container, in: dictionary)
         case .opaque(let type, let data, _): try Self.encoded(NSAppleEventDescriptor(descriptorType: type, data: data), as: type.codeString).get()
         }
@@ -232,28 +228,29 @@ extension AppleEventValue {
         _ text: String, as types: Set<ScriptingDictionary.TypeName>, in dictionary: ScriptingDictionary
     ) throws(AggregateError<DomainError<AppleEventReason>>) -> NSAppleEventDescriptor {
         let enumerators = dictionary.enumerators(of: types)
-        let named = types.contains(.primitive(.type)) ? ScriptingDictionary.resolve(text, in: [dictionary.types, dictionary.properties]) : nil
-        let dated = types.contains(.primitive(.date)) ? Result { try Date(iso8601: text) }.mapError { error in AggregateError(first: DomainError<AppleEventReason>(subject: text, error)) } : nil
-        let file =
-            types.isDisjoint(with: [.primitive(.file), .primitive(.alias), .primitive(.fileSpecification)])
-            ? nil : URL(string: text).flatMap { url in url.isFileURL ? url : nil } ?? (text.hasPrefix("/") ? URL(filePath: text) : nil)
-        return switch (enumerators.contains(text), named, dated, file, types.isDisjoint(with: [.primitive(.text), .primitive(.any)])) {
-        case (true, _, _, _, _): try NSAppleEventDescriptor(enumCode: ScriptingDictionary.resolve(text, in: [enumerators]).get().code)
-        case (false, .success(let term), _, _, _): NSAppleEventDescriptor(typeCode: term.code)
-        case (false, .failure(let failure), _, _, true): throw failure
-        case (false, _, .success(let date), _, _): NSAppleEventDescriptor(date: date)
-        case (false, _, .failure(let failure), _, true): throw failure
-        case (false, _, _, let url?, _): try fileDescriptor(url, for: types)
-        case (false, _, _, nil, _): NSAppleEventDescriptor(string: text)
+        let file = URL(string: text).flatMap { url in url.isFileURL ? url : nil } ?? (text.hasPrefix("/") ? URL(filePath: text) : nil)
+        let candidates: [Result<NSAppleEventDescriptor, AggregateError<DomainError<AppleEventReason>>>?] = [
+            enumerators.contains(text) ? ScriptingDictionary.resolve(text, in: [enumerators]).map { term in NSAppleEventDescriptor(enumCode: term.code) } : nil,
+            types.contains(.primitive(.type)) ? ScriptingDictionary.resolve(text, in: [dictionary.types, dictionary.properties]).map { term in NSAppleEventDescriptor(typeCode: term.code) } : nil,
+            types.contains(.primitive(.date))
+                ? Result { try Date(iso8601: text) }.mapError { error in AggregateError(first: DomainError<AppleEventReason>(subject: text, error)) }.map(NSAppleEventDescriptor.init(date:)) : nil,
+            types.isDisjoint(with: [.primitive(.file), .primitive(.alias), .primitive(.fileSpecification)]) ? nil : file.map { url in fileDescriptor(url, for: types) }
+        ]
+        let readings = candidates.compactMap(\.self)
+        let refusal = types.isDisjoint(with: [.primitive(.text), .primitive(.any)]) ? AggregateError(readings.compactMap { reading in reading[case: \.failure] }.flatMap(\.errors)) : nil
+        return switch (readings.firstNonNil { reading in reading[case: \.success] }, refusal) {
+        case (let descriptor?, _): descriptor
+        case (nil, let refusal?): throw refusal
+        case (nil, nil): NSAppleEventDescriptor(string: text)
         }
     }
 
-    private static func fileDescriptor(_ url: URL, for types: Set<ScriptingDictionary.TypeName>) throws(AggregateError<DomainError<AppleEventReason>>) -> NSAppleEventDescriptor {
+    private static func fileDescriptor(_ url: URL, for types: Set<ScriptingDictionary.TypeName>) -> Result<NSAppleEventDescriptor, AggregateError<DomainError<AppleEventReason>>> {
         let path = url.path(percentEncoded: false)
-        return try types.contains(.primitive(.alias))
+        return types.contains(.primitive(.alias))
             ? Result { try url.bookmarkData() }.mapError { error in AggregateError(first: DomainError<AppleEventReason>(subject: path, error)) }.flatMap { bookmark in
                 encoded(NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: bookmark)?.coerce(toDescriptorType: DescType(typeAlias)), as: "alias \(path)")
-            }.get() : NSAppleEventDescriptor(fileURL: url)
+            } : .success(NSAppleEventDescriptor(fileURL: url))
     }
 
     private static func recordDescriptor(_ type: DescType, _ fields: [String: Self], in dictionary: ScriptingDictionary) throws(AggregateError<DomainError<AppleEventReason>>) -> NSAppleEventDescriptor
@@ -266,9 +263,9 @@ extension AppleEventValue {
             return value.descriptorResult(in: dictionary, as: term?.types ?? []).map { descriptor in (keyword: term?.code, label: label, descriptor: descriptor) }
         }.get()
         let keyed: [(AEKeyword, NSAppleEventDescriptor)] = entries.compactMap { entry in entry.keyword.map { keyword in (keyword, entry.descriptor) } }
-        let user: [NSAppleEventDescriptor] = entries.flatMap { entry in entry.keyword == nil ? [NSAppleEventDescriptor(string: entry.label), entry.descriptor] : [] }
+        let user: [NSAppleEventDescriptor] = entries.filter { entry in entry.keyword == nil }.flatMap { entry in [NSAppleEventDescriptor(string: entry.label), entry.descriptor] }
         return try encoded(
-            NSAppleEventDescriptor.record(user.isEmpty ? keyed : keyed + [(AEKeyword(keyASUserRecordFields), NSAppleEventDescriptor.list(user))], as: type),
+            NSAppleEventDescriptor.record(keyed + (user.isEmpty ? [] : [(AEKeyword(keyASUserRecordFields), NSAppleEventDescriptor.list(user))]), as: type),
             as: "record \(ScriptingDictionary.name(of: type, in: [dictionary.types]))"
         ).get()
     }
@@ -279,20 +276,25 @@ extension AppleEventValue {
         let containerClass = dictionary.classCode(of: container)
         let ordinals = Ordinal.allCases.filter { ordinal in ordinal.traits.form == form }
         let desired: Result<FourCharCode, AggregateError<DomainError<AppleEventReason>>> =
-            form == .property ? .success(FourCharCode(cProperty)) : ScriptingDictionary.resolve(desiredClass, in: dictionary.classes(in: containerClass)).map(\.code)
-        let data: Result<NSAppleEventDescriptor, AggregateError<DomainError<AppleEventReason>>> =
-            switch (form, key) {
-            case (.property, .text(let name)), (.property, .type(let name)):
-                ScriptingDictionary.resolve(name, in: dictionary.scope(containerClass)).map { term in NSAppleEventDescriptor(typeCode: term.code) }
-            case (.index, .text(let text)), (.relative, .text(let text)):
-                AggregateError.lift(
-                    SearchError.single(
-                        ordinals.filter { ordinal in ordinal.rawValue == text }, subject: "ordinal (\(form.rawValue))", query: text, candidates: ordinals.map(\.rawValue), named: \.rawValue)
-                ) { miss in DomainError<AppleEventReason>(subject: text, reason: .unmatched(miss)) }.flatMap { ordinal in encoded(ordinal.key, as: "ordinal \(text)") }
-            case (.index, .number(let value)): encoded(Int32(exactly: value).map(NSAppleEventDescriptor.init(int32:)), as: "index \(value)")
-            case (_, _): key.descriptorResult(in: dictionary, as: [.primitive(.integer)])
+            switch form {
+            case .property: .success(FourCharCode(cProperty))
+            case .index, .name, .id, .relative, .range, .test, .whose: ScriptingDictionary.resolve(desiredClass, in: dictionary.classes(in: containerClass)).map(\.code)
             }
-        let (resolved, keyData, containerData) = try AggregateError.combine(desired, data, container.descriptorResult(in: dictionary)).get()
+        let named: Result<NSAppleEventDescriptor, AggregateError<DomainError<AppleEventReason>>>? =
+            switch form {
+            case .property: (key.text ?? key.type).map { name in ScriptingDictionary.resolve(name, in: dictionary.scope(containerClass)).map { term in NSAppleEventDescriptor(typeCode: term.code) } }
+            case .index, .relative:
+                key.text.map { text in
+                    AggregateError.lift(
+                        SearchError.single(
+                            ordinals.filter { ordinal in ordinal.rawValue == text }, subject: "ordinal (\(form.rawValue))", query: text, candidates: ordinals.map(\.rawValue), named: \.rawValue)
+                    ) { miss in DomainError<AppleEventReason>(subject: text, reason: .unmatched(miss)) }.flatMap { ordinal in encoded(ordinal.key, as: "ordinal \(text)") }
+                } ?? key.number.map { value in encoded(Int32(exactly: value).map(NSAppleEventDescriptor.init(int32:)), as: "index \(value)") }
+            case .name, .id, .range, .test, .whose: nil
+            }
+        let (resolved, keyData, containerData) = try AggregateError.combine(
+            desired, named ?? key.descriptorResult(in: dictionary, as: [.primitive(.integer)]), container.descriptorResult(in: dictionary)
+        ).get()
         return try encoded(NSAppleEventDescriptor.specifier(resolved, form: form, key: keyData, in: containerData), as: "specifier \(desiredClass)").get()
     }
 }

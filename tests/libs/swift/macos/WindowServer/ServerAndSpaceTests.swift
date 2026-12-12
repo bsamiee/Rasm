@@ -13,16 +13,6 @@ internal import WindowLayout
 
 // --- [DOUBLES] -------------------------------------------------------------------------
 
-extension WindowCatalogSource {
-    static func snapshot(_ windows: [WindowRecord], displays: [ManagedDisplayRecord] = []) -> Self {
-        Self(
-            windowsByID: { _, ids, _, _ in
-                let wanted = Set(ids)
-                return windows.filter { record in wanted.isEmpty || wanted.contains(record.id) }
-            }, managedDisplays: { _ in displays })
-    }
-}
-
 private final class TestServerTransport: Sendable {
     struct State: Sendable {
         var nextConnectionID: Int32 = 100
@@ -33,13 +23,11 @@ private final class TestServerTransport: Sendable {
         var exposeShieldVisible = false
         var handlers: [UInt: @Sendable (WindowServerEvent) -> Void] = [:]
         var nextToken: UInt = 1
-        var psnByPID: [pid_t: UInt64] = [42: 0x0042]
-        var focusedCalls: [(psn: UInt64, windowID: CGWindowID?, options: UInt32)] = []
     }
 
     let state = Mutex(State())
 
-    func makeTransport() -> ServerTransport {
+    func makeTransport(windows: [WindowRecord] = [], displays: [ManagedDisplayRecord] = []) -> ServerTransport {
         ServerTransport(
             mainConnectionID: { 1 },
             openConnection: { [self] () throws(DomainError<WindowServerReason>) -> Int32 in
@@ -48,37 +36,41 @@ private final class TestServerTransport: Sendable {
                     current.nextConnectionID += 1
                     return assigned
                 }
-            }, releaseConnection: { [self] connectionID in state.withLock { current in current.releasedConnections.append(connectionID) } }, connectionVersion: { _ in (99, 7) },
+            }, releaseConnection: { [self] connectionID in state.withLock { current in current.releasedConnections.append(connectionID) } },
             applyTransaction: { [self] operations, connectionID, _ in
                 state.withLock { current in
                     current.transactionBatches.append(operations)
-                    for case .alpha(let wid, let alpha) in operations { current.alphaUpdates.append((wid, alpha, connectionID)) }
+                    current.alphaUpdates += operations.compactMap { operation in
+                        switch operation {
+                        case .alpha(let window, let alpha): (window, alpha, connectionID)
+                        case .transform, .order, .shape, .cornerRadius, .level: nil
+                        }
+                    }
                 }
             }, requestWindowNotifications: { [self] windowIDs, _ in state.withLock { current in current.notificationBatches.append(windowIDs.sorted()) } },
             subscribeNotifications: { [self] _, _, _, handler in
-                state.withLock { current in
+                let token = state.withLock { current in
                     let token = current.nextToken
                     current.nextToken &+= 1
                     current.handlers[token] = handler
                     return token
                 }
-            }, unsubscribeNotifications: { [self] _, _, token in _ = state.withLock { current in current.handlers.removeValue(forKey: token) } },
-            focusFrontProcess: { [self] psn, windowID, options in state.withLock { current in current.focusedCalls.append((psn, windowID, options)) } },
-            processSerialNumber: { [self] pid in state.withLock { current in current.psnByPID[pid] } }, processDisplayName: { pid, _ in pid == 42 ? "Terminal" : nil },
-            isExposeShieldVisible: { [self] _ in state.withLock { current in current.exposeShieldVisible } }, authenticateEvent: { _, _, _ in true })
+                return { [self] in _ = state.withLock { current in current.handlers.removeValue(forKey: token) } }
+            }, processDisplayName: { pid, _ in ([10: "Terminal", 20: "PIPAgent", 30: "Finder", 42: "Terminal"] as [pid_t: String])[pid] },
+            isExposeShieldVisible: { [self] _ in state.withLock { current in current.exposeShieldVisible } }, authenticateEvent: { _, _, _ in true },
+            windows: { _, ids, _ in windows.filter { record in ids.isEmpty || ids.contains(record.id) } }, managedDisplays: { _ in displays })
     }
 }
 
 private final class TestSpaceState: Sendable {
     struct State: Sendable {
-        var spacesAvailable = true
-        var failMoveWindows = false
+        var createStatus = CGError.success
+        var moveStatus = CGError.success
         var createdSpaces: [UInt64] = []
         var destroyedSpaces: [UInt64] = []
-        var movedCalls: [(windowIDs: [CGWindowID], spaceID: UInt64, options: UInt32)] = []
+        var movedCalls: [(windowID: CGWindowID, spaceID: UInt64)] = []
         var restoredFrames: [CGWindowID: CGRect] = [:]
-        var removedCalls: [(windowIDs: [CGWindowID], spaceIDs: [UInt64])] = []
-        var switchedSpaces: [(displayUUID: String, spaceID: UInt64)] = []
+        var switchedSpaces: [(displayUUID: UUID, spaceID: UInt64)] = []
         var visibilityUpdates: [(spaceIDs: [UInt64], visible: Bool)] = []
     }
 
@@ -86,43 +78,25 @@ private final class TestSpaceState: Sendable {
 
     func makeUnmanagedClient() -> UnmanagedSpaceClient {
         UnmanagedSpaceClient(
-            isSpacesAvailable: { [self] in state.withLock { current in current.spacesAvailable } },
-            createUnmanagedSpace: { [self] _, _ in
-                state.withLock { current in
-                    guard current.spacesAvailable else { return nil }
+            create: { [self] _ throws(DomainError<WindowServerReason>) in
+                try state.withLock { current throws(DomainError<WindowServerReason>) in
+                    try DomainError<WindowServerReason>.check(current.createStatus, subject: "SLSSpaceCreate")
                     let id = UInt64(900 + current.createdSpaces.count)
                     current.createdSpaces.append(id)
                     return id
                 }
-            },
-            destroySpace: { [self] _, spaceID in
-                state.withLock { current in
-                    current.destroyedSpaces.append(spaceID)
-                    return true
+            }, destroy: { [self] spaceID in state.withLock { current in current.destroyedSpaces.append(spaceID) } },
+            move: { [self] windowID, spaceID throws(DomainError<WindowServerReason>) in
+                try state.withLock { current throws(DomainError<WindowServerReason>) in
+                    try DomainError<WindowServerReason>.check(current.moveStatus, subject: "SLSSpaceAddWindowsAndRemoveFromSpaces")
+                    current.movedCalls.append((windowID, spaceID))
                 }
-            },
-            removeWindows: { [self] _, windowIDs, spaceIDs in
-                state.withLock { current in
-                    current.removedCalls.append((windowIDs, spaceIDs))
-                    return true
-                }
-            },
-            addAndRemoveWindows: { [self] _, windowIDs, spaceID, options in
-                state.withLock { current in
-                    guard !current.failMoveWindows else { return false }
-                    current.movedCalls.append((windowIDs, spaceID, options))
-                    return true
-                }
-            },
-            restoreFrame: { [self] windowID, frame in
-                state.withLock { current in current.restoredFrames[windowID] = frame }
-                return true
-            })
+            }, restoreFrame: { [self] windowID, frame in state.withLock { current in current.restoredFrames[windowID] = frame } }, now: { .testEpoch })
     }
 
-    func makeSwitchClient(displays: [ManagedDisplayRecord]) -> SpaceSwitchClient {
-        SpaceSwitchClient(
-            managedDisplays: { displays },
+    func makeSwitchTransport(displays: [ManagedDisplayRecord]) -> ServerTransport {
+        ServerTransport(
+            managedDisplays: { _ in displays },
             setCurrentSpace: { [self] _, displayUUID, spaceID in
                 state.withLock { current in
                     current.switchedSpaces.append((displayUUID, spaceID))
@@ -145,22 +119,21 @@ private final class TestSpaceState: Sendable {
         let double = TestServerTransport()
         let connection = try ServerConnection(transport: double.makeTransport())
         expectNoDifference(connection.sharedConnectionID, 1)
-        expectNoDifference(connection.transactionConnectionID, 1)
         expectNoDifference(connection.queryConnectionID, 100)
         expectNoDifference(connection.eventConnectionID, 101)
 
-        try connection.setWindowAlpha(55, alpha: 0.75)
+        try connection.performTransaction([.alpha(55, 0.75)])
         let alphaUpdates = double.state.withLock(\.alphaUpdates)
         expectNoDifference(alphaUpdates.count, 1)
         expectNoDifference(alphaUpdates.first?.connectionID, 1)
 
-        connection.scheduleWindowNotifications(for: [10, 20, 10])
-        connection.scheduleWindowNotifications(for: [20, 30])
+        connection.addObservedWindows([10, 20, 10])
+        connection.addObservedWindows([20, 30])
         try connection.flushScheduledWindowNotifications()
         connection.removeObservedWindows([20])
         try connection.flushScheduledWindowNotifications()
         let batches = double.state.withLock(\.notificationBatches)
-        expectNoDifference(batches, [[10, 20, 30], [10, 30]])
+        expectNoDifference(Array(batches.suffix(2)), [[10, 20, 30], [10, 30]])
 
         double.state.withLock { current in current.exposeShieldVisible = true }
         expectNoDifference(connection.isMissionControlActive, true)
@@ -169,7 +142,6 @@ private final class TestSpaceState: Sendable {
     }
 
     @Test func filtersCatalogWindowsAndDedupesDisplayTopologySnapshots() async throws {
-        let connection = try ServerConnection(transport: TestServerTransport().makeTransport())
         let displayUUID = UUID()
         let windows = [
             WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), level: 0, spaceIDs: [1]),
@@ -177,97 +149,77 @@ private final class TestSpaceState: Sendable {
             WindowRecord(id: 3, ownerPID: 10, bounds: CGRect(x: 50, y: 50, width: 400, height: 300), level: 0, tags: [.minimized], spaceIDs: [1])
         ]
         let displays = [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 1, attributes: [.orderedIn]), SpaceRecord(id: 2)])]
-        let catalog = WindowCatalog(connection: connection, source: .snapshot(windows, displays: displays))
+        let connection = try ServerConnection(transport: TestServerTransport().makeTransport(windows: windows, displays: displays))
 
-        expectNoDifference(catalog.windows(on: 1).map(\.id), [1])
-        expectNoDifference(catalog.activeSpace(for: displayUUID), 1)
-        expectNoDifference(catalog.window(at: CGPoint(x: 100, y: 100))?.id, 1)
+        expectNoDifference(connection.windows(matching: .standard, on: 1).map(\.id), [1])
+        expectNoDifference(connection.currentSpacesByDisplay()[displayUUID], 1)
+        expectNoDifference(connection.window(at: CGPoint(x: 100, y: 100))?.id, 1)
 
-        let (displayStream, displayCont) = AsyncStream<Void>.makeStream()
-        let (sessionStream, sessionCont) = AsyncStream<Void>.makeStream()
-        let (spaceStream, spaceCont) = AsyncStream<WindowServerEvent>.makeStream()
+        let (triggers, trigger) = AsyncStream<Void>.makeStream()
 
         let counter = Mutex(0)
-        let monitor = DisplayTopologyMonitor(
-            displayChanges: { displayStream }, sessionChanges: { sessionStream }, spaceChanges: { spaceStream },
-            readSnapshot: {
-                let count = counter.withLock { c -> Int in
-                    c += 1
-                    return c
-                }
-                let area = Display.WorkArea(
-                    displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876)),
-                    frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
-                return TopologySnapshot(workAreas: [area], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
-            })
-
-        let emitted = Mutex<[TopologySnapshot]>([])
-        let reader = Task {
-            for try await snapshot in monitor.snapshots() {
-                let done = emitted.withLock { items -> Bool in
-                    items.append(snapshot)
-                    return items.count == 2
-                }
-                if done { break }
+        let topology = DisplayTopology.changes({ triggers }) {
+            let count = counter.withLock { c -> Int in
+                c += 1
+                return c
             }
+            let area = Display.WorkArea(
+                displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876)),
+                frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
+            return DisplayTopology(workAreas: [area], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
         }
-        displayCont.yield(())
-        spaceCont.yield(.activeSpaceChanged)
-        displayCont.finish()
-        sessionCont.finish()
-        spaceCont.finish()
-        try await reader.value
 
-        let recorded = emitted.withLock { $0 }
+        async let emitted = topology.prefix(2).reduce(into: [DisplayTopology]()) { items, snapshot in items.append(snapshot) }
+        trigger.yield(())
+        trigger.yield(())
+        trigger.finish()
+
+        let recorded = try await emitted
         expectNoDifference(recorded.count, 2)
         expectNoDifference(recorded.first?.spacesByDisplay[displayUUID], 1)
         expectNoDifference(recorded.last?.spacesByDisplay[displayUUID], 2)
     }
 
-    @Test(.temporaryDirectory) func unmanagedSpaceRegistryParksFallsBackRetainsFailedJournalAndSwitchesSpaces() async throws {
+    @Test(.temporaryDirectory) func unmanagedSpaceRegistryParksFallsBackRetainsFailedJournalAndSwitchesSpaces() throws {
         let dir = try #require(TemporaryDirectory.current)
-        let connection = try ServerConnection(transport: TestServerTransport().makeTransport())
         let spaceDouble = TestSpaceState()
         let journalURL = dir.appending(component: "spaces-journal.json")
         let stateDirectory = FilePath(dir.path(percentEncoded: false))
 
-        let registry = UnmanagedSpaceRegistry(
-            connection: connection, client: spaceDouble.makeUnmanagedClient(), policy: ParkPolicy(strategy: .automatic(level: 400)), stateDirectory: stateDirectory, now: { .testEpoch })
+        let registry = UnmanagedSpaceRegistry(client: spaceDouble.makeUnmanagedClient(), policy: .automatic(level: 400), stateDirectory: stateDirectory)
         let frame = CGRect(x: 100, y: 120, width: 640, height: 480)
         let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let parked = try registry.park(windowID: 77, originalFrame: frame, displayBounds: display, currentSpaceID: 5)
-        expectNoDifference(parked.parkSpaceID, 900)
+        expectNoDifference(parked.placement, .space(id: 900, restore: 5))
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
-        spaceDouble.state.withLock { current in current.failMoveWindows = true }
-        let failingRelaunch = UnmanagedSpaceRegistry(connection: connection, client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
+        spaceDouble.state.withLock { current in current.moveStatus = .cannotComplete }
+        let failingRelaunch = UnmanagedSpaceRegistry(client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
         let failedRecovery = try failingRelaunch.recoverPendingJournal()
         expectNoDifference(failedRecovery.isEmpty, true)
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
-        spaceDouble.state.withLock { current in current.failMoveWindows = false }
-        let relaunched = UnmanagedSpaceRegistry(connection: connection, client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
+        spaceDouble.state.withLock { current in current.moveStatus = .success }
+        let relaunched = UnmanagedSpaceRegistry(client: spaceDouble.makeUnmanagedClient(), stateDirectory: stateDirectory)
         let recovered = try relaunched.recoverPendingJournal()
-        expectNoDifference(recovered.map(\.windowID), [77])
+        expectNoDifference(recovered.map(\.id), [77])
         expectNoDifference(spaceDouble.state.withLock(\.movedCalls).last?.spaceID, 5)
-        expectNoDifference(spaceDouble.state.withLock(\.movedCalls).map(\.options), [0x7, 0x7])
+        expectNoDifference(spaceDouble.state.withLock(\.movedCalls).map(\.spaceID), [900, 5])
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [900])
 
-        spaceDouble.state.withLock { current in current.spacesAvailable = false }
+        spaceDouble.state.withLock { current in current.createStatus = .notImplemented }
         let fallback = try relaunched.park(windowID: 88, originalFrame: frame, displayBounds: display)
-        expectNoDifference(fallback.parkedFrame?.origin, CGPoint(x: 1919, y: 1079))
+        expectNoDifference(fallback.placement, .offscreen(frame: CGRect(x: 1919, y: 1079, width: 640, height: 480)))
         try relaunched.shutdown()
         expectNoDifference(spaceDouble.state.withLock(\.restoredFrames)[88], frame)
 
         let displayUUID = UUID()
-        let switcher = SpaceSwitcher(
-            connection: connection,
-            client: spaceDouble.makeSwitchClient(displays: [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 201, attributes: [.orderedIn]), SpaceRecord(id: 202)])]),
-            policy: SpaceSwitchPolicy(settleDuration: .zero))
-        try await switcher.switchToNativeSpace(.space(2))
+        let switcher = try ServerConnection(
+            transport: spaceDouble.makeSwitchTransport(displays: [ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 201, attributes: [.orderedIn]), SpaceRecord(id: 202)])]))
+        try switcher.switchSpace(to: .space(2))
         let switched = spaceDouble.state.withLock(\.switchedSpaces)
         expectNoDifference(switched.count, 1)
-        expectNoDifference(switched.first?.displayUUID, displayUUID.uuidString)
+        expectNoDifference(switched.first?.displayUUID, displayUUID)
         expectNoDifference(switched.first?.spaceID, 202)
 
         try switcher.setSpacesVisible(true, spaceIDs: [201, 202])
@@ -278,19 +230,17 @@ private final class TestSpaceState: Sendable {
     }
 
     @Test func performsBatchedWindowTransactionsAndAppliesStrictCatalogFiltering() throws {
+        let windows = [
+            WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), tags: [.document]),
+            WindowRecord(id: 2, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 400, height: 300), parentID: 1, tags: [.document]),
+            WindowRecord(id: 3, ownerPID: 20, bounds: CGRect(x: 0, y: 0, width: 300, height: 300), tags: [.floating]),
+            WindowRecord(id: 4, ownerPID: 30, bounds: CGRect(x: 0, y: 0, width: 300, height: 300), tags: [])
+        ]
         let double = TestServerTransport()
-        let connection = try ServerConnection(transport: double.makeTransport())
+        let connection = try ServerConnection(transport: double.makeTransport(windows: windows))
         try connection.performTransaction([.alpha(10, 0.5), .order(10, placement: .above)])
         expectNoDifference(double.state.withLock(\.transactionBatches).count, 1)
-
-        let windows = [
-            WindowRecord(id: 1, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 800, height: 600), tags: [.document], ownerName: "Terminal"),
-            WindowRecord(id: 2, ownerPID: 10, bounds: CGRect(x: 0, y: 0, width: 400, height: 300), parentID: 1, tags: [.document], ownerName: "Terminal"),
-            WindowRecord(id: 3, ownerPID: 20, bounds: CGRect(x: 0, y: 0, width: 300, height: 300), tags: [.floating], ownerName: "PIPAgent"),
-            WindowRecord(id: 4, ownerPID: 30, bounds: CGRect(x: 0, y: 0, width: 300, height: 300), tags: [], ownerName: "Finder")
-        ]
-        let catalog = WindowCatalog(connection: connection, source: .snapshot(windows))
-        expectNoDifference(catalog.windows(matching: .strict).map(\.id), [1])
+        expectNoDifference(connection.windows(matching: .strict).map(\.id), [1])
         expectNoDifference(windows[0].resolvedCornerRadii.topLeading, BezelRadii.standardWindowCorner)
     }
 

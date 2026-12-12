@@ -73,18 +73,16 @@ extension Recognition {
                 row.map(\.content.text.lines).filter { lines in !lines.isEmpty }.dropFirst().joined().map(\.boundingBox)
             })
         let reach: Int = labels.map { label in label.split(whereSeparator: \.isWhitespace).count }.max() ?? 0
-        let spans = { (text: String) -> [Range<String.Index>] in
-            let words: [Substring] = text.split(whereSeparator: \.isWhitespace)
-            let named: [Range<String.Index>] = words.indices.flatMap { first in words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex } }.filter { span in
-                labels.contains(String(text[span]))
-            }
-            return named.filter { span in !named.contains { other in other != span && other.contains(span) } }
-        }
         let lines: [(text: String, box: NormalizedRect, trailing: Bool)] = documents.flatMap(\.text.lines).flatMap {
             (line: RecognizedTextObservation) -> [(text: String, box: NormalizedRect, trailing: Bool)] in
             let marked = trailing.contains(line.boundingBox)
-            let matched: (candidate: Vision.RecognizedText, spans: [Range<String.Index>])? = line.topCandidates(request.textRecognitionOptions.maximumCandidateCount).lazy.map { candidate in
-                (candidate: candidate, spans: spans(candidate.string))
+            let matched: (candidate: Vision.RecognizedText, spans: [Range<String.Index>])? = line.topCandidates(request.textRecognitionOptions.maximumCandidateCount).lazy.map {
+                (candidate: Vision.RecognizedText) -> (candidate: Vision.RecognizedText, spans: [Range<String.Index>]) in
+                let words: [Substring] = candidate.string.split(whereSeparator: \.isWhitespace)
+                let named: [Range<String.Index>] = words.indices.flatMap { first in words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex } }.filter {
+                    span in labels.contains(String(candidate.string[span]))
+                }
+                return (candidate, named.filter { span in !named.contains { other in other != span && other.contains(span) } })
             }.first { match in !match.spans.isEmpty }
             return switch matched {
             case let (candidate, found)?: found.map { span in (text: String(candidate.string[span]), box: candidate.boundingBox(for: span)?.boundingBox ?? line.boundingBox, trailing: marked) }

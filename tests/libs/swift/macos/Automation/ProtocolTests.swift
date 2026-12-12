@@ -181,7 +181,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
     }
 
     @Test func writesWindowChangeByCaseName() throws {
-        let row = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 10, y: 30, width: 800, height: 600), layer: 0, onScreen: true)
+        let row = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 10, y: 30, width: 800, height: 600), layer: 0, onScreen: true, presented: true)
         let data = try JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))
         guard case .object(let fields) = try JSONDecoder().decode(JSONValue.self, from: data) else {
             Issue.record("Expected JSON object for window change")
@@ -248,7 +248,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
             Issue.record("Unexpected capture mode \(recording)")
             return
         }
-        expectNoDifference(limit.count, 4)
+        expectNoDifference(limit.rawValue, 4)
         expectNoDifference(duration.duration, .milliseconds(1500))
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"press","at":4,"action":"AXRaise"}"#) }
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"hold","modifiers":[],"hold":100}"#) }
@@ -321,7 +321,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
         let date = Date(timeIntervalSince1970: 1_775_046_896.789)
         let sampleURL = URL(filePath: "/tmp/sample.txt")
-        let window = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 0, y: 0, width: 100, height: 100), layer: 0, onScreen: true)
+        let window = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 0, y: 0, width: 100, height: 100), layer: 0, onScreen: true, presented: true)
         let directory = try #require(TemporaryDirectory.current)
         let reportURL = directory.appending(component: "protocol.ips")
         try CrashReportFixture(pid: process.pid, executable: "/Applications/Worker.app/Contents/MacOS/Worker").write(to: reportURL)

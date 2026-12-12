@@ -1,16 +1,16 @@
 internal import Algorithms
 internal import AppKit
-package import Applications
+internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import CasePaths
 internal import CasePathsCore
-internal import CoreGraphics
+package import CoreGraphics
 package import Diagnostics
 internal import Encoding
 package import Errors
 package import Foundation
-package import Host
+internal import Host
 package import Processes
 internal import Subprocess
 package import System
@@ -19,11 +19,11 @@ internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Space: Encodable, Hashable, Sendable {
-    let id: UInt64
-    let type: UInt32
-    let shown: Bool
-    let display: UUID?
+package struct Space: Encodable, Hashable, Sendable {
+    package let id: UInt64
+    package let type: UInt32
+    package let shown: Bool
+    package let display: UUID?
 
     init(_ record: SpaceRecord, display: UUID?) { (id, type, shown, self.display) = (record.id, record.rawType, record.isOrderedIn, display) }
 }
@@ -32,48 +32,51 @@ struct Space: Encodable, Hashable, Sendable {
     // --- [TYPES]
 
     package struct Activity: Equatable, Sendable {
-        @CasePathable @TaggedEncodable enum Status: Equatable, Sendable {
+        @CasePathable @TaggedEncodable package enum Status: Equatable, Sendable {
             case launching, responding
             case unresponsive(thread: MainThread.Status)
         }
 
-        let status: Status
-        let active: Bool
-        var windows: [Window]
-        let usage: Result<ResourceUsage.Interval, Errno>?
-        var statusItems: Result<Int, DomainError<AutomationReason>>?
+        package let status: Status
+        package let active: Bool
+        package internal(set) var windows: [Window]
+        package let usage: Result<ResourceUsage.Interval, Errno>?
+        package internal(set) var statusItems: Result<Int, DomainError<AutomationReason>>?
 
-        var prompting: Bool { windows.contains(where: \.prompting) }
+        package var prompting: Bool { windows.contains(where: \.prompting) }
     }
 
-    struct Window: Encodable, Equatable, Sendable, CustomStringConvertible {
+    package struct Window: Encodable, Equatable, Sendable, CustomStringConvertible {
         private enum CodingKeys: CodingKey { case number, title, frame, onScreen, minimized, spaces, container, kind, document, prompting, presented }
 
-        let owner: pid_t
-        let number: CGWindowID
-        let frame: CGRect
-        let layer: CGWindowLevel
-        let onScreen: Bool
-        var title: String?
-        var parent: CGWindowID?
-        var spaces: [Space] = []
-        var minimized = false
-        var shared = false
-        var remote: CGWindowID?
-        var container: Int?
-        var kind: Container.Kind?
-        var document: URL?
-        var prompting = false
-        var presented = true
+        package let owner: pid_t
+        package let number: CGWindowID
+        package let frame: CGRect
+        package let layer: CGWindowLevel
+        package let onScreen: Bool
+        package internal(set) var title: String?
+        package internal(set) var parent: CGWindowID?
+        package internal(set) var spaces: [Space] = []
+        package internal(set) var minimized = false
+        package internal(set) var shared = false
+        package internal(set) var desktop = false
+        package internal(set) var remote: CGWindowID?
+        package internal(set) var container: Int?
+        package internal(set) var kind: Container.Kind?
+        package internal(set) var document: URL?
+        package internal(set) var prompting = false
+        package internal(set) var presented: Bool
 
-        var hidden: Bool { !onScreen && spaces.contains(where: \.shown) }
+        package var hidden: Bool { !onScreen && spaces.contains(where: \.shown) }
 
-        var description: String { title.map { title in "window \(AttributeValue.Scalar.text(title))" } ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)" }
+        package var description: String { title.map { title in "window \(AttributeValue.Scalar.text(title))" } ?? "window \(SIMD2(frame.minX, frame.minY).coordinates)" }
     }
 
     package struct Termination: Equatable, Sendable {
-        let exit: ProcessExit
-        let report: Result<CrashReport, DomainError<DiagnosticReason>>?
+        package let exit: ProcessExit
+        package let report: Result<CrashReport, DomainError<DiagnosticReason>>?
+
+        package var reportPending: Bool { report == nil && exit.producesReport != false }
     }
 
     // --- [CASES]
@@ -126,7 +129,7 @@ extension InstanceState.Termination: Encodable {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encodeIfPresent(detail.isEmpty ? nil : detail, forKey: .detail)
         try fields.encodeIfPresent(report.map(EncodedResult.init), forKey: .report)
-        try fields.encodeIfPresent(report == nil && exit.producesReport != false ? true : nil, forKey: .reportPending)
+        try fields.encodeIfPresent(reportPending ? true : nil, forKey: .reportPending)
     }
 }
 
@@ -148,16 +151,16 @@ extension InstanceState.Window {
 
     var statusBar: Bool { onScreen && layer == CGWindowLevelForKey(.mainMenuWindow) }
 
-    static func described(_ number: CGWindowID, in catalog: WindowCatalog) -> Self? {
-        projected(catalog.window(id: number, options: [.spaces], fields: [.title]).map { record in [record] } ?? [], in: catalog).first
+    static func described(_ number: CGWindowID, in connection: ServerConnection) -> Self? {
+        projected(connection.window(id: number, reading: [.spaces, .title]).map { record in [record] } ?? [], in: connection).first
     }
 
-    static func listed(in catalog: WindowCatalog, of owner: pid_t? = nil, where included: (Self) -> Bool = { _ in true }) -> [Self] {
-        projected(catalog.allWindows(options: [.spaces], fields: [.title]), in: catalog).filter { row in (owner.map { owner in row.owner == owner } ?? true) && included(row) }
+    static func listed(in connection: ServerConnection, of owner: pid_t? = nil, where included: (Self) -> Bool = { _ in true }) -> [Self] {
+        projected(connection.windows(reading: [.spaces, .title]), in: connection).filter { row in (owner.map { owner in row.owner == owner } ?? true) && included(row) }
     }
 
-    static func listed(in catalog: WindowCatalog, responsibleFor owner: pid_t) throws(DomainError<AutomationReason>) -> [Self] {
-        let (others, owned) = listed(in: catalog).partitioned { row in row.owner == owner }
+    static func listed(in connection: ServerConnection, responsibleFor owner: pid_t, where included: (Self) -> Bool = { _ in true }) throws(DomainError<AutomationReason>) -> [Self] {
+        let (others, owned) = listed(in: connection, where: included).partitioned { row in row.owner == owner }
         let frames = Set(owned.map(\.frame))
         let candidates = others.filter { row in frames.contains(row.frame) }
         let servers: [pid_t] = try candidates.map(\.owner).uniqued().filter { server throws(DomainError<AutomationReason>) -> Bool in
@@ -175,19 +178,20 @@ extension InstanceState.Window {
         }
     }
 
-    private static func projected(_ records: [WindowRecord], in catalog: WindowCatalog) -> [Self] {
-        let placements: [(UInt64, (record: SpaceRecord, display: UUID?))] = catalog.managedDisplays().flatMap { display in
+    private static func projected(_ records: [WindowRecord], in connection: ServerConnection) -> [Self] {
+        let placements: [(UInt64, (record: SpaceRecord, display: UUID?))] = connection.managedDisplays().flatMap { display in
             display.spaces.map { record in (record.id, (record: record, display: Optional(display.displayUUID))) }
         }
         let spaces: [UInt64: Space] = Dictionary(placements) { shared, next in (next.record, shared.display == next.display ? next.display : nil) }.mapValues { placed in
             Space(placed.record, display: placed.display)
         }
-        return records.filter { record in record.level >= 0 && !record.bounds.isEmpty && !record.tags.contains(.desktopPicture) }.map { record in
+        return records.filter { record in record.level >= 0 && !record.bounds.isEmpty }.map { record in
             let placed = record.spaceIDs.compactMap { id in spaces[id] }
-            let shown = record.isOrderedIn && (placed.isEmpty || placed.contains(where: \.shown)) && !record.tags.contains(.hidden) && !record.isMinimized
+            let shown = record.isOrderedIn && (placed.isEmpty || placed.contains(where: \.shown)) && record.tags.isDisjoint(with: [.hidden, .minimized])
             return Self(
                 owner: record.ownerPID, number: record.id, frame: record.bounds, layer: record.level, onScreen: shown, title: record.title.flatMap { title in title.isEmpty ? nil : title },
-                parent: record.parentID, spaces: placed, minimized: record.isMinimized, shared: !record.tags.contains(.avoidsCapture), presented: shown)
+                parent: record.parentID, spaces: placed, minimized: record.tags.contains(.minimized), shared: !record.tags.contains(.avoidsCapture), desktop: record.tags.contains(.desktopPicture),
+                presented: shown)
         }
     }
 
@@ -228,7 +232,7 @@ extension InstanceState.Activity {
 extension RunningApplication {
     // --- [SNAPSHOT]
 
-    package struct Snapshot: Encodable, Sendable {
+    struct Snapshot: Encodable, Sendable {
         let instance: ProcessInstance
         let identifier: String
         let name: String?
@@ -240,7 +244,7 @@ extension RunningApplication {
         let state: InstanceState
         let listeningPorts: EncodedResult<[in_port_t]>
 
-        package init(
+        init(
             _ instance: RunningApplication, state: InstanceState, language: Locale.Language? = nil, usage: Result<ResourceUsage, Errno>? = nil,
             powerAssertions: Result<[String: [String]], DomainError<HostReason>>? = nil, listeningPorts: Result<[in_port_t], Errno>? = nil
         ) throws(DomainError<AutomationReason>) {

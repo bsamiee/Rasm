@@ -55,16 +55,6 @@ __attribute__((objc_runtime_visible))
 @end
 
 __attribute__((objc_runtime_visible))
-@interface SLSBridgedMoveWindowsToManagedSpaceOperation : NSObject
-- (nullable instancetype)initWithWindows:(NSArray<NSNumber*>*)windows spaceID:(std::uint64_t)space_id;
-@end
-
-__attribute__((objc_runtime_visible))
-@interface SLSBridgedRemoveWindowsFromSpacesOperation : NSObject
-- (nullable instancetype)initWithWindows:(NSArray<NSNumber*>*)windows spaces:(NSArray<NSNumber*>*)spaces;
-@end
-
-__attribute__((objc_runtime_visible))
 @interface SLSBridgedManagedDisplaySetCurrentSpaceOperation : NSObject
 - (nullable instancetype)initWithDisplayIdentifier:(NSString*)display_identifier spaceID:(std::uint64_t)space_id;
 @end
@@ -98,13 +88,13 @@ __attribute__((objc_runtime_visible))
 
 extern "C" {
 [[clang::weak_import, gnu::nothrow]] void SLEventSetAuthenticationMessage(CGEventRef event, SLSEventAuthenticationMessage* message);
+[[clang::weak_import, gnu::nothrow]] bool CGSIsSymbolicHotKeyEnabled(std::uint32_t hot_key);
+[[clang::weak_import, gnu::nothrow]] CGError CGSSetSymbolicHotKeyEnabled(std::uint32_t hot_key, bool enabled);
 [[clang::weak_import, gnu::nothrow]] std::uint64_t SLSSpaceCreate(std::int32_t connection, std::uint32_t options, NSDictionary* _Nullable values);
 [[clang::weak_import, gnu::nothrow]] CGError SLSSpaceDestroy(std::int32_t connection, std::uint64_t space);
 [[clang::weak_import, gnu::nothrow]] CGError SLSSpaceSetAbsoluteLevel(std::int32_t connection, std::uint64_t space, std::int32_t level);
 [[clang::weak_import, gnu::nothrow]] std::int32_t SLSSpaceGetAbsoluteLevel(std::int32_t connection, std::uint64_t space);
 [[clang::weak_import, gnu::nothrow]] void SLSSpaceAddWindowsAndRemoveFromSpaces(std::int32_t connection, std::uint64_t space, NSArray<NSNumber*>* windows, std::uint32_t options);
-[[clang::weak_import, gnu::nothrow]] void SLSMoveWindowsToManagedSpace(std::int32_t connection, NSArray<NSNumber*>* windows, std::uint64_t space);
-[[clang::weak_import, gnu::nothrow]] void SLSRemoveWindowsFromSpaces(std::int32_t connection, NSArray<NSNumber*>* windows, NSArray<NSNumber*>* spaces);
 [[clang::weak_import, gnu::nothrow]] void SLSManagedDisplaySetCurrentSpace(std::int32_t connection, NSString* display, std::uint64_t space);
 [[clang::weak_import, gnu::nothrow]] void SLSShowSpaces(std::int32_t connection, NSArray<NSNumber*>* spaces);
 [[clang::weak_import, gnu::nothrow]] void SLSHideSpaces(std::int32_t connection, NSArray<NSNumber*>* spaces);
@@ -180,15 +170,15 @@ extern "C" bool rasm_sls_event_authenticate(const CGEventRef event, const std::i
     });
 }
 
-// --- [SPACES]
+// --- [HOT_KEYS]
 
-extern "C" bool rasm_sls_spaces_available_check() noexcept {
-    return contain(false, [] {
-        return direct()
-               || ([SLSWindowManagementFallbackBridge class] != Nil && [SLSBridgedSpaceCreateOperation class] != Nil && [SLSBridgedSpaceDestroyOperation class] != Nil &&
-                   [SLSBridgedSpaceSetAbsoluteLevelOperation class] != Nil);
-    });
+extern "C" bool rasm_sls_symbolic_hot_key_enabled(const std::uint32_t hot_key) noexcept { return &CGSIsSymbolicHotKeyEnabled != nullptr && CGSIsSymbolicHotKeyEnabled(hot_key); }
+
+extern "C" CGError rasm_sls_symbolic_hot_key_enabled_set(const std::uint32_t hot_key, const bool enabled) noexcept {
+    return &CGSSetSymbolicHotKeyEnabled != nullptr ? CGSSetSymbolicHotKeyEnabled(hot_key, enabled) : kCGErrorNotImplemented;
 }
+
+// --- [SPACES]
 
 extern "C" CGError rasm_sls_unmanaged_space_create(const std::int32_t connection, const std::uint32_t options, const std::int32_t level, rasm_sls_unmanaged_space* const out_space) noexcept {
     return contain(kCGErrorNotImplemented, [&] {
@@ -208,6 +198,13 @@ extern "C" CGError rasm_sls_unmanaged_space_create(const std::int32_t connection
     });
 }
 
+extern "C" CGError rasm_sls_space_create(const std::int32_t connection, const std::uint32_t options, const std::int32_t level, std::uint64_t* const out_space_id) noexcept {
+    rasm_sls_unmanaged_space space{};
+    const CGError status = rasm_sls_unmanaged_space_create(connection, options, level, &space);
+    *out_space_id = space.space_id;
+    return status;
+}
+
 extern "C" void rasm_sls_unmanaged_space_destroy(const rasm_sls_unmanaged_space space) noexcept { rasm_sls_space_destroy(space.connection, space.space_id); }
 
 extern "C" CGError rasm_sls_space_destroy(const std::int32_t connection, const std::uint64_t space_id) noexcept {
@@ -223,25 +220,6 @@ extern "C" bool rasm_sls_space_windows_add_and_remove(
         NSArray<NSNumber*>* const windows = boxed(window_ids, count);
         return routed<&SLSSpaceAddWindowsAndRemoveFromSpaces>(
             [&] { return [[SLSBridgedSpaceAddWindowsAndRemoveFromSpacesOperation alloc] initWithSpaceID:space_id windows:windows options:options]; }, connection, space_id, windows, options);
-    });
-}
-
-extern "C" bool rasm_sls_space_windows_move(const std::int32_t connection, const std::uint32_t* const CF_NOESCAPE window_ids, const std::size_t count, const std::uint64_t space_id) noexcept {
-    return contain(false, [&] {
-        NSArray<NSNumber*>* const windows = boxed(window_ids, count);
-        return routed<&SLSMoveWindowsToManagedSpace>([&] { return [[SLSBridgedMoveWindowsToManagedSpaceOperation alloc] initWithWindows:windows spaceID:space_id]; }, connection, windows, space_id);
-    });
-}
-
-extern "C" bool rasm_sls_space_windows_remove(const std::int32_t connection,
-                                              const std::uint32_t* const CF_NOESCAPE window_ids,
-                                              const std::size_t count,
-                                              const std::uint64_t* const CF_NOESCAPE space_ids,
-                                              const std::size_t space_count) noexcept {
-    return contain(false, [&] {
-        NSArray<NSNumber*>* const windows = boxed(window_ids, count);
-        NSArray<NSNumber*>* const spaces = boxed(space_ids, space_count);
-        return routed<&SLSRemoveWindowsFromSpaces>([&] { return [[SLSBridgedRemoveWindowsFromSpacesOperation alloc] initWithWindows:windows spaces:spaces]; }, connection, windows, spaces);
     });
 }
 

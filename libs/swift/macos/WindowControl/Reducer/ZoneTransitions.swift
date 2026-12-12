@@ -1,214 +1,144 @@
 internal import Algorithms
+internal import CasePathsCore
 internal import CoreGraphics
-public import Foundation
-public import Tagged
-public import WindowLayout
+internal import Foundation
+internal import Tagged
+internal import WindowLayout
 internal import WindowServer
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-public enum ZoneTransitions: Sendable {
+extension DesktopState {
     // --- [SNAPPING]
 
-    public static func snapWindow(target: WindowTarget, zoneIndices: [Int], state: inout DesktopState) -> [DesktopEffect] {
-        guard !zoneIndices.isEmpty, let window = state.resolveWindow(for: target), let display = state.display(for: window) else { return [] }
-        let surface = state.surfaceKey(for: display)
-        guard let layout = state.zones.layout(for: surface), let frame = layout.combinedZonesRect(zoneIndices, in: display.usableBounds) else { return [] }
-
-        return commitZoneSnap(frame: frame, zoneIndices: zoneIndices, for: window, display: display, surface: surface, state: &state)
-    }
-
-    public static func snapWindowRange(target: WindowTarget, start: Int, end: Int, state: inout DesktopState) -> [DesktopEffect] {
-        guard let window = state.resolveWindow(for: target), let display = state.display(for: window) else { return [] }
-        let surface = state.surfaceKey(for: display)
-        guard let layout = state.zones.layout(for: surface) else { return [] }
-        let indices = layout.combinedZoneRange(from: start, to: end, in: display.usableBounds)
-        return snapWindow(target: .window(id: window.id), zoneIndices: indices, state: &state)
-    }
-
-    public static func commitZonePreview(_ preview: ZonePreview, for window: WindowSnapshot, state: inout DesktopState) -> [DesktopEffect] {
-        guard let display = DisplayFrame.greatestOverlap(for: preview.frame, in: state.displays) ?? state.display(for: window) else { return [] }
-        let surface = state.surfaceKey(for: display)
-        return commitZoneSnap(frame: preview.frame, zoneIndices: preview.zoneIndices, for: window, display: display, surface: surface, state: &state)
-    }
-
-    // --- [LAYOUT_ASSIGNMENT_AND_HOTKEYS]
-
-    public static func assignLayout(_ layout: ZoneLayout, to surface: ZoneSurfaceKey, state: inout DesktopState) -> [DesktopEffect] {
-        state.zones = state.zones.registering(layout).assigning(layout.id, to: surface)
-        let displayID = state.display(uuid: surface.displayUUID)?.id ?? state.activeDisplayID
-        return [.flashToast(title: layout.name, subtitle: "Zone layout applied", displayID: displayID, duration: state.policy.flashDuration)]
-    }
-
-    public static func quickSwitchLayout(hotkey: Int, displayID: DisplayFrame.ID?, state: inout DesktopState) -> [DesktopEffect] {
-        guard (0...9).contains(hotkey), let layout = state.zones.layout(forQuickHotkey: hotkey), let display = displayID.flatMap({ id in state.display(id: id) }) ?? state.activeDisplay else {
-            return []
+    func zoneSelection(_ command: WindowCommand, on display: DisplayFrame) -> (indices: [Int], frame: CGRect)? {
+        zoneFrame(on: display) { layout in
+            switch command {
+            case .zone(let index): [index]
+            case .zoneSpan(let start, let end): layout.combinedZoneRange(from: start, to: end, in: display.usableBounds)
+            case .place, .custom, .cycle, .snapEdge, .tileFocus, .tileSwap, .tileMove, .tilePromote, .tileToggleFloat, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove,
+                .stripResize, .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel, .switcherMove, .switcherAction, .display, .space, .system, .stash, .unstash, .undo, .initial, .paired:
+                nil
+            }
         }
-        let surface = state.surfaceKey(for: display)
-        state.zones = state.zones.assigning(layout.id, to: surface)
-        return [.flashToast(title: layout.name, subtitle: "Quick layout \(hotkey)", displayID: display.id, duration: state.policy.flashDuration)]
     }
 
-    // --- [NEW_WINDOW_AND_DISPLAY_CHANGE]
+    mutating func snap(_ window: WindowSnapshot, into zoned: (indices: [Int], frame: CGRect), on display: DisplayFrame) -> [DesktopEffect] {
+        let surface = surfaceKey(for: display)
+        let slot = zoned.indices.first.map { zone in ZoneSlotKey(surface: surface, zoneIndex: zone) }
+        let joined = slot.map { slot in [slot: zoneTabs[slot, default: InZoneTabGroup(windowIDs: [])].adding(window.id)] } ?? [:]
+        zones = zones.remembering(zoned.indices, for: AppZoneKey(bundleID: window.bundleID, surface: surface, role: window.role, subrole: window.subrole))
+        zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != window.id } }.merging(joined) { _, joined in joined }
+        return commitFrames([window.id: zoned.frame], on: display)
+    }
 
-    public static func applyNewWindowPolicies(for windowID: WindowSnapshot.ID, state: inout DesktopState) -> [DesktopEffect] {
-        guard let window = state.windows[windowID], let display = (state.policy.openWindowOnActiveMonitor ? state.activeDisplay : nil) ?? state.display(for: window) else { return [] }
-        let surface = state.surfaceKey(for: display)
-        let targetSpaceID = state.activeSpaceByDisplay[display.uuid]
+    mutating func placeNewWindow(_ id: WindowSnapshot.ID) -> [DesktopEffect] {
+        windows[id].flatMap { (window: WindowSnapshot) -> [DesktopEffect]? in
+            let relocation = (policy.openWindowOnActiveMonitor ? activeDisplay : nil).flatMap { display in display.id == window.displayID ? nil : display }
+            return (relocation ?? display(for: window)).flatMap { display in
+                zoneFrame(on: display) { _ in rememberedZones(for: window, on: surfaceKey(for: display)) }.map { zoned in snap(window, into: zoned, on: display) }
+            } ?? relocation.flatMap { display in frame(of: PlacementPreset.center.action, for: window, on: display).map { frame in commitFrames([window.id: frame], on: display) } }
+        } ?? []
+    }
 
-        if let rememberedZones = rememberedZones(for: window, on: surface, in: state), let layout = state.zones.layout(for: surface),
-            let frame = layout.combinedZonesRect(rememberedZones, in: display.usableBounds)
-        {
-            return commitZoneSnap(frame: frame, zoneIndices: rememberedZones, for: window, display: display, surface: surface, state: &state)
+    func rememberedZones(for window: WindowSnapshot, on surface: ZoneSurfaceKey) -> [Int]? {
+        zones.appMemory[AppZoneKey(bundleID: window.bundleID, surface: surface, role: window.role, subrole: window.subrole)] ?? zones.appMemory[AppZoneKey(bundleID: window.bundleID, surface: surface)]
+    }
+
+    private func zoneFrame(on display: DisplayFrame, selecting select: (ZoneLayout) -> [Int]?) -> (indices: [Int], frame: CGRect)? {
+        zones.layout(for: surfaceKey(for: display)).flatMap { layout in
+            select(layout).flatMap { indices in layout.combinedZonesRect(indices, in: display.usableBounds).map { frame in (indices, frame) } }
         }
+    }
 
-        if state.policy.openWindowOnActiveMonitor, window.displayID != display.id,
-            let centered = WindowPlacement.resolve(
-                .center(mode: .geometric), in: display.usableBounds, currentFrame: window.frame, padding: state.placementPadding, minimumSize: state.policy.minimumWindowSize)
-        {
-            return PlacementTransitions.commitWindowFrame(centered.frame, for: window, display: display, lane: .ordinary, state: &state, spaceID: targetSpaceID)
+    // --- [LAYOUTS]
+
+    mutating func assignZoneLayout(_ layout: ZoneLayout, to surface: ZoneSurfaceKey, announcing subtitle: String = String(localized: "Zone layout applied")) -> [DesktopEffect] {
+        zones = zones.registering(layout).assigning(layout.id, to: surface)
+        return [.flashToast(title: layout.name, subtitle: subtitle, displayID: display(uuid: surface.displayUUID)?.id ?? activeDisplayID)]
+    }
+
+    mutating func switchZoneLayout(hotkey: Int, on displayID: DisplayFrame.ID?) -> [DesktopEffect] {
+        switch (zones.layout(forQuickHotkey: hotkey), displayID.flatMap { id in display(id: id) } ?? activeDisplay) {
+        case let (layout?, display?): assignZoneLayout(layout, to: surfaceKey(for: display), announcing: String(localized: "Quick layout \(hotkey)"))
+        case (nil, _), (_, nil): []
         }
-        return []
     }
 
-    public static func handleDisplaysChanged(displays: [DisplayFrame], activeDisplayID: DisplayFrame.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], state: inout DesktopState) -> [DesktopEffect]
-    {
-        let previousByID = state.displays.keyed(by: \.id)
-        let previousByUUID = state.displays.keyed(by: \.uuid)
-        state.displays = displays
-        state.activeDisplayID = activeDisplayID ?? displays.first(where: \.isMain)?.id ?? displays.first?.id
-        state.activeSpaceByDisplay = spacesByDisplay
+    // --- [TABS]
 
-        guard state.policy.repositionOnDisplayChange, !displays.isEmpty else { return [] }
-        let fallbackDisplay = state.activeDisplay ?? displays[0]
-
-        let requests: [FrameWriteRequest] = state.windows.keys.sorted().compactMap { windowID in
-            repositionWindowOnDisplayChange(windowID, previousByID: previousByID, previousByUUID: previousByUUID, fallbackDisplay: fallbackDisplay, state: &state)
-        }
-        let managedSpaceEffects = Set(spacesByDisplay.values).sorted().flatMap { spaceID -> [DesktopEffect] in
-            state.layoutMode(for: spaceID) == .float ? [] : TilingTransitions.reconcileSpace(spaceID, state: &state)
-        }
-        let borderEffect = state.focusBorderEffects(affecting: Set(requests.map { request in WindowSnapshot.ID(rawValue: request.windowID) }))
-        return (requests.isEmpty ? [] : [.writeFrames(requests)]) + borderEffect + managedSpaceEffects
+    mutating func cycleZoneTab(on surface: ZoneSurfaceKey, zone: Int, order: SortOrder) -> [DesktopEffect] {
+        let slot = ZoneSlotKey(surface: surface, zoneIndex: zone)
+        zoneTabs[slot] = zoneTabs[slot]?.retaining { id in windows[id]?.isVisible == true }?.cycling(order)
+        return focus(zoneTabs[slot]?.activeWindowID)
     }
 
-    // --- [IN_ZONE_TABBING]
+    // --- [EDITOR]
 
-    public static func cycleZoneTab(surface: ZoneSurfaceKey, zoneIndex: Int, forward: Bool, state: inout DesktopState) -> [DesktopEffect] {
-        let key = ZoneSlotKey(surface: surface, zoneIndex: zoneIndex)
-        guard let group = state.zoneTabs[key] else { return [] }
-        let visibleIDs = group.windowIDs.filter { id in
-            guard let window = state.windows[id] else { return false }
-            return !window.isMinimized && !window.isHidden
-        }
-        guard !visibleIDs.isEmpty else {
-            state.zoneTabs.removeValue(forKey: key)
-            return []
-        }
-        let activeID = group.windowIDs.indices.contains(group.activeIndex) ? group.windowIDs[group.activeIndex] : visibleIDs[0]
-        let prunedIndex = visibleIDs.firstIndex(of: activeID) ?? 0
-        let prunedGroup = InZoneTabGroup(windowIDs: visibleIDs, activeIndex: prunedIndex)
-        let cycled = prunedGroup.cycling(forward: forward)
-        state.zoneTabs[key] = cycled.group
-        guard let nextWindowID = cycled.activeWindowID, let window = state.windows[nextWindowID] else { return [] }
-        return PlacementTransitions.focusWindow(window, state: &state)
+    mutating func beginZoneEditing(_ surface: ZoneSurfaceKey) -> [DesktopEffect] {
+        (display(uuid: surface.displayUUID) ?? activeDisplay).map { display in
+            exitInteractionMode()
+                + showZoneEditor(
+                    ZoneEditState(
+                        surface: surface, displayID: display.id, displayBounds: display.bounds,
+                        layout: zones.layout(for: surface) ?? ZoneLayout(name: String(localized: "Custom Grid"), kind: .columns(count: 2), spacing: policy.padding.windowGap)))
+        } ?? []
     }
 
-    // --- [ZONE_EDITOR_MODE]
-
-    public static func beginEditing(surface: ZoneSurfaceKey, state: inout DesktopState) -> [DesktopEffect] {
-        guard let display = state.display(uuid: surface.displayUUID) ?? state.activeDisplay else { return [] }
-        let existing = state.zones.layout(for: surface) ?? ZoneLayout(name: "Custom Grid", kind: .columns(count: 2, spacing: state.policy.padding.windowGap))
-        let teardown = PlacementTransitions.exitCurrentMode(state: &state)
-        let editState = ZoneEditState(surface: surface, displayID: display.id, displayBounds: display.bounds, layout: existing)
-        state.interactionMode = .zoneEditing(editState)
-        return teardown + [.presentZoneEditor(editState)]
+    mutating func updateZoneEditing(layout: ZoneLayout, selectedIndices: Set<Int>) -> [DesktopEffect] {
+        interactionMode[case: \.zoneEditing].map { edit in
+            showZoneEditor(ZoneEditState(surface: edit.surface, displayID: edit.displayID, displayBounds: edit.displayBounds, layout: layout, selectedZoneIndices: selectedIndices))
+        } ?? []
     }
 
-    public static func updateEditing(layout: ZoneLayout, selectedIndices: Set<Int>, state: inout DesktopState) -> [DesktopEffect] {
-        guard case .zoneEditing(let current) = state.interactionMode else { return [] }
-        let updated = ZoneEditState(surface: current.surface, displayID: current.displayID, displayBounds: current.displayBounds, layout: layout, selectedZoneIndices: selectedIndices)
-        state.interactionMode = .zoneEditing(updated)
-        return [.presentZoneEditor(updated)]
+    mutating func commitZoneEditing() -> [DesktopEffect] { interactionMode[case: \.zoneEditing].map { edit in showZoneEditor(nil) + assignZoneLayout(edit.layout, to: edit.surface) } ?? [] }
+
+    mutating func cancelZoneEditing() -> [DesktopEffect] { interactionMode[case: \.zoneEditing].map { _ in showZoneEditor(nil) } ?? [] }
+
+    private mutating func showZoneEditor(_ edit: ZoneEditState?) -> [DesktopEffect] {
+        interactionMode = edit.map(InteractionMode.zoneEditing) ?? .idle
+        return [edit.map(DesktopEffect.presentZoneEditor) ?? .hideZoneEditor]
     }
 
-    public static func commitEditing(state: inout DesktopState) -> [DesktopEffect] {
-        guard case .zoneEditing(let current) = state.interactionMode else { return [] }
-        state.interactionMode = .idle
-        return [.hideZoneEditor] + assignLayout(current.layout, to: current.surface, state: &state)
+    // --- [DISPLAY_CHANGES]
+
+    mutating func updateDisplays(_ next: [DisplayFrame], active: DisplayFrame.ID?, spaces: [UUID: Tagged<Space, UInt64>]) -> [DesktopEffect] {
+        let previous = displays.keyed(by: \.id)
+        displays = next
+        activeDisplayID = active ?? next.first(where: \.isMain)?.id ?? next.first?.id
+        activeSpaceByDisplay = spaces
+        return (policy.repositionOnDisplayChange ? activeDisplay : nil).map { (fallback: DisplayFrame) -> [DesktopEffect] in
+            let moved: [FrameWriteRequest?] = windows.values.filter(\.isVisible).sorted { lhs, rhs in lhs.id < rhs.id }.map { window in
+                switch stash.entries[window.id] {
+                case let entry?: reanchor(window, entry, display: successorDisplay(of: entry.displayID, after: previous) ?? fallback)
+                case nil: relocate(window, to: successorDisplay(of: window.displayID, after: previous) ?? fallback, after: previous)
+                }
+            }
+            return written(moved) + Set(spaces.values).sorted().filter { space in layoutMode(for: space) != .float }.flatMap { space in reconcile(space) }
+        } ?? []
     }
 
-    public static func cancelEditing(state: inout DesktopState) -> [DesktopEffect] {
-        guard case .zoneEditing = state.interactionMode else { return [] }
-        state.interactionMode = .idle
-        return [.hideZoneEditor]
-    }
-
-    // --- [ZONE_REPOSITIONING]
-
-    static func rememberedZones(for window: WindowSnapshot, on surface: ZoneSurfaceKey, in state: DesktopState) -> [Int]? {
-        let appKey = AppZoneKey(bundleID: window.bundleID, surface: surface, role: window.role, subrole: window.subrole)
-        let fallbackKey = AppZoneKey(bundleID: window.bundleID, surface: surface)
-        return state.zones.appMemory[appKey] ?? state.zones.appMemory[fallbackKey]
-    }
-
-    private static func repositionWindowOnDisplayChange(
-        _ windowID: WindowSnapshot.ID, previousByID: [DisplayFrame.ID: DisplayFrame], previousByUUID: [UUID: DisplayFrame], fallbackDisplay: DisplayFrame, state: inout DesktopState
-    ) -> FrameWriteRequest? {
-        guard let window = state.windows[windowID], !window.isMinimized, !window.isHidden else { return nil }
-        if let stashEntry = state.stash.entries[windowID] { return reanchorStashedWindow(window, entry: stashEntry, previousByID: previousByID, fallbackDisplay: fallbackDisplay, state: &state) }
-        let previousDisplay = previousByID[window.displayID]
-        let targetDisplay = previousDisplay.flatMap { prior in state.display(uuid: prior.uuid) } ?? state.display(id: window.displayID) ?? fallbackDisplay
-        let surface = state.surfaceKey(for: targetDisplay)
-        let zoneFrame = rememberedZones(for: window, on: surface, in: state).flatMap { indices in state.zones.layout(for: surface)?.combinedZonesRect(indices, in: targetDisplay.usableBounds) }
-        let resolvedFrame: CGRect? =
-            switch (zoneFrame, previousDisplay) {
-            case (let frame?, _): frame
-            case (nil, let previous?) where previous.bounds != targetDisplay.bounds || previous.usableBounds != targetDisplay.usableBounds:
-                WindowPlacement.resolve(
-                    .proportional(from: previous.usableBounds, to: targetDisplay.usableBounds), in: targetDisplay.usableBounds, currentFrame: window.frame, padding: .zero,
-                    minimumSize: state.policy.minimumWindowSize)?.frame
-            case (nil, _) where previousByUUID[targetDisplay.uuid] == nil || !targetDisplay.bounds.intersects(window.frame):
-                DisplayFrame.clampedRect(window.frame, to: targetDisplay.usableBounds, minSize: state.policy.minimumWindowSize)
+    private mutating func relocate(_ window: WindowSnapshot, to display: DisplayFrame, after previous: [DisplayFrame.ID: DisplayFrame]) -> FrameWriteRequest? {
+        let fitted: CGRect? =
+            switch (zoneFrame(on: display, selecting: { _ in rememberedZones(for: window, on: surfaceKey(for: display)) }), previous[window.displayID]) {
+            case let (zoned?, _): zoned.frame
+            case (nil, let prior?) where prior.bounds != display.bounds || prior.usableBounds != display.usableBounds:
+                WindowPlacement.resolve(.proportional(from: prior.usableBounds, to: display.usableBounds), in: display.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize)?
+                    .frame
+            case (nil, _) where !previous.values.contains(where: { prior in prior.uuid == display.uuid }) || !display.bounds.intersects(window.frame):
+                DisplayFrame.clampedRect(window.frame, to: display.usableBounds, minSize: policy.minimumWindowSize)
             case (nil, _): nil
             }
-        let frame = resolvedFrame ?? window.frame
-        guard frame != window.frame || window.displayID != targetDisplay.id else { return nil }
-        let targetSpaceID = previousDisplay?.uuid != targetDisplay.uuid ? state.activeSpaceByDisplay[targetDisplay.uuid] : nil
-        state.ledger = state.ledger.retargetingScreen(for: windowID, to: targetDisplay)
-        state.windows[windowID] = window.with { next in
-            next.frame = frame
-            next.displayID = targetDisplay.id
-            next.spaceID = targetSpaceID ?? next.spaceID
-        }
-        return frame == window.frame ? nil : FrameWriteRequest(windowID: windowID.rawValue, pid: window.pid, targetFrame: frame, lane: .ordinary)
+        return move(window.id, to: fitted ?? window.frame, on: display)
     }
 
-    private static func commitZoneSnap(frame: CGRect, zoneIndices: [Int], for window: WindowSnapshot, display: DisplayFrame, surface: ZoneSurfaceKey, state: inout DesktopState) -> [DesktopEffect] {
-        let appKey = AppZoneKey(bundleID: window.bundleID, surface: surface, role: window.role, subrole: window.subrole)
-        state.zones = state.zones.remembering(zoneIndices, for: appKey)
-        if let primaryZone = zoneIndices.first {
-            let slotKey = ZoneSlotKey(surface: surface, zoneIndex: primaryZone)
-            let existingTarget = state.zoneTabs[slotKey] ?? InZoneTabGroup(windowIDs: [])
-            state.zoneTabs = state.zoneTabs.compactMapValues { group in group.removing(window.id) }
-            state.zoneTabs[slotKey] = existingTarget.adding(window.id)
-        }
-        let targetSpace = surface.spaceID != 0 ? surface.spaceID : nil
-        return PlacementTransitions.commitWindowFrame(frame, for: window, display: display, lane: .ordinary, state: &state, spaceID: targetSpace)
+    private mutating func reanchor(_ window: WindowSnapshot, _ entry: StashEntry<WindowSnapshot.ID>, display source: DisplayFrame) -> FrameWriteRequest? {
+        let display = DisplayFrame.outerEdgeDisplay(for: entry.edge, in: displays, from: source.id) ?? source
+        stash = stash.reanchoring(window.id, to: display, frame: DisplayFrame.clampedRect(entry.restoredFrame, to: display.usableBounds, minSize: policy.minimumWindowSize))
+        return park(window.id, lane: .park)
     }
 
-    private static func reanchorStashedWindow(
-        _ window: WindowSnapshot, entry: StashEntry<WindowSnapshot.ID>, previousByID: [DisplayFrame.ID: DisplayFrame], fallbackDisplay: DisplayFrame, state: inout DesktopState
-    ) -> FrameWriteRequest? {
-        let source = previousByID[entry.displayID].flatMap { prior in state.display(uuid: prior.uuid) } ?? state.display(id: entry.displayID) ?? fallbackDisplay
-        let targetDisplay = DisplayFrame.outerEdgeDisplay(for: entry.edge.rectEdge, from: source.id, in: state.displays) ?? source
-        let remappedRestored = DisplayFrame.clampedRect(entry.restoredFrame, to: targetDisplay.usableBounds, minSize: state.policy.minimumWindowSize)
-        state.stash = state.stash.reanchoring(window.id, to: targetDisplay, frame: remappedRestored)
-        guard let stashedFrame = state.stash.stashedFrame(for: window.id, in: targetDisplay.usableBounds, policy: state.policy.stash.geometry) else { return nil }
-        state.windows[window.id] = window.with { next in
-            next.frame = stashedFrame
-            next.displayID = targetDisplay.id
-        }
-        return stashedFrame == window.frame ? nil : FrameWriteRequest(windowID: window.id.rawValue, pid: window.pid, targetFrame: stashedFrame, lane: .park)
+    private func successorDisplay(of id: DisplayFrame.ID, after previous: [DisplayFrame.ID: DisplayFrame]) -> DisplayFrame? {
+        previous[id].flatMap { prior in display(uuid: prior.uuid) } ?? display(id: id)
     }
 }

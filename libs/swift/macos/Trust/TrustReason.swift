@@ -19,6 +19,7 @@ package struct SecurityStatus: StatusCode {
 }
 
 @CasePathable @ErrorReason package enum TrustReason {
+    case absent
     case itemNotFound
     case duplicateItem
     case authenticationFailed
@@ -42,7 +43,7 @@ package struct SecurityStatus: StatusCode {
 }
 
 extension DomainError where Reason == TrustReason {
-    package init(subject: String, status: OSStatus, error: (any Error)? = nil) {
+    init(subject: String, status: OSStatus, error: (any Error)? = nil) {
         let reason: TrustReason =
             switch status {
             case errSecItemNotFound: .itemNotFound
@@ -53,5 +54,33 @@ extension DomainError where Reason == TrustReason {
             default: .security(SecurityStatus(status), error.map { failure in failure as NSError })
             }
         self.init(subject: subject, reason: reason)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+@safe func copied<Result, Value>(_ call: (UnsafeMutablePointer<Value?>) -> Result) -> (result: Result, value: Value?) {
+    var value: Value?
+    let result = unsafe call(&value)
+    return (result, value)
+}
+
+@safe func reported<Value>(_ call: (UnsafeMutablePointer<Unmanaged<CFError>?>) -> Value) -> (result: Value, error: CFError?) {
+    let (value, error) = copied(call)
+    return (value, unsafe error?.takeRetainedValue())
+}
+
+@safe func copy<Value>(_ subject: String, _ call: (UnsafeMutablePointer<Value?>) -> OSStatus) throws(DomainError<TrustReason>) -> Value {
+    switch copied(call) {
+    case (errSecSuccess, let value?): value
+    case (errSecSuccess, nil): throw .init(subject: subject, reason: .absent)
+    case let (status, _): throw .init(subject: subject, status: status)
+    }
+}
+
+@safe func obtain<Value>(_ subject: String, _ call: (UnsafeMutablePointer<Unmanaged<CFError>?>) -> Value?) throws(DomainError<TrustReason>) -> Value? {
+    switch reported(call) {
+    case (nil, let failure?): throw .init(subject: subject, failure)
+    case (let value, _): value
     }
 }

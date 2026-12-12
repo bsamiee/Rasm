@@ -5,7 +5,12 @@ public import Errors
 public import Foundation
 public import Imaging
 public import Privacy
+internal import Processes
 public import System
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum AccessibilityCall: Sendable { case read, action }
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -45,8 +50,6 @@ public struct AccessibilityStatus: StatusCode {
     case foundation(NSError)
     case imaging(DomainError<ImagingReason>)
     case absent
-    case closedToCapture
-    case outsideWindow
     case invalidValue(AttributeValue.Scalar)
     case unanswered
     case unansweredMayHaveRun
@@ -61,27 +64,21 @@ public struct AccessibilityStatus: StatusCode {
 }
 
 extension DomainError where Reason == WindowServerReason {
-    public init(_ status: GraphicsStatus, subject: String) { self.init(subject: subject, reason: .windowServer(status)) }
+    public init(_ code: CGError, subject: String) { self.init(subject: subject, reason: .windowServer(GraphicsStatus(code))) }
 
-    public init(_ code: CGError, subject: String) { self.init(GraphicsStatus(code), subject: subject) }
-
-    static func check(_ code: CGError, subject: @autoclosure () -> String) throws(Self) {
-        switch code {
-        case .success: ()
-        default: throw Self(code, subject: subject())
-        }
-    }
-
-    public init(_ error: AXError, subject: String, processExited: Bool = false, isAction: Bool = false, missingAccessibility: DomainError<PrivacyReason>? = nil, otherwise: (() -> Self)? = nil) {
-        let fallback: () -> Self = otherwise ?? { Self(subject: subject, reason: .accessibility(AccessibilityStatus(error))) }
-        self =
-            switch (error, processExited, isAction) {
-            case (.apiDisabled, _, _): missingAccessibility.map { missing in Self(subject: subject, reason: .privacy(missing)) } ?? fallback()
-            case (.cannotComplete, true, _), (.invalidUIElement, true, _): Self(subject: subject, reason: .noSuchProcess)
-            case (.cannotComplete, false, true): Self(subject: subject, reason: .unansweredMayHaveRun)
-            case (.cannotComplete, false, false): Self(subject: subject, reason: .unanswered)
-            case (.invalidUIElement, false, _): Self(subject: subject, reason: .notOpen)
-            default: fallback()
+    public init(_ error: AXError, subject: String, process: pid_t? = nil, call: AccessibilityCall = .read) {
+        let exited = { process.map { pid in Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess) } ?? false }
+        let reason: WindowServerReason =
+            switch (error, call) {
+            case (.apiDisabled, _): Permission.accessibility.missing.map(WindowServerReason.privacy) ?? .accessibility(AccessibilityStatus(error))
+            case (.cannotComplete, _) where exited(), (.invalidUIElement, _) where exited(): .noSuchProcess
+            case (.cannotComplete, .action): .unansweredMayHaveRun
+            case (.cannotComplete, .read): .unanswered
+            case (.invalidUIElement, _): .notOpen
+            default: .accessibility(AccessibilityStatus(error))
             }
+        self.init(subject: subject, reason: reason)
     }
+
+    static func check(_ code: CGError, subject: @autoclosure () -> String) throws(Self) { try (code == .success ? .success(()) : Result<Void, Self>.failure(Self(code, subject: subject()))).get() }
 }

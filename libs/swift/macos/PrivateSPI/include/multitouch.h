@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "weak_symbol.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -15,8 +17,8 @@ CF_IMPLICIT_BRIDGING_ENABLED
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct CF_SWIFT_SENDABLE CF_BRIDGED_TYPE(id) MTDeviceObject* MTDeviceRef;
-typedef struct CF_SWIFT_SENDABLE CF_BRIDGED_TYPE(id) MTActuatorObject* MTActuatorRef;
+typedef struct CF_BRIDGED_TYPE(id) MTDeviceObject* MTDeviceRef CF_SWIFT_SENDABLE;
+typedef struct CF_BRIDGED_TYPE(id) MTActuatorObject* MTActuatorRef CF_SWIFT_SENDABLE;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -60,22 +62,22 @@ typedef void (*MTContactFrameCallback)(MTDeviceRef device, const MTTouch* _Nulla
 
 // --- [DEVICES]
 
-[[clang::weak_import, gnu::nothrow]] CFArrayRef _Nullable MTDeviceCreateList(void);
-[[clang::weak_import, gnu::nothrow]] MTDeviceRef _Nullable MTDeviceCreateFromDeviceID(uint64_t device_id);
-[[clang::weak_import, gnu::nothrow]] int32_t MTDeviceGetDeviceID(MTDeviceRef device, uint64_t* device_id);
-[[clang::weak_import, gnu::nothrow]] bool MTDeviceIsBuiltIn(MTDeviceRef device);
-[[clang::weak_import, gnu::nothrow]] io_service_t MTDeviceGetService(MTDeviceRef device);
-[[clang::weak_import, gnu::nothrow]] int32_t MTDeviceStart(MTDeviceRef device, int32_t mode);
-[[clang::weak_import, gnu::nothrow]] int32_t MTDeviceStop(MTDeviceRef device);
-[[clang::weak_import, gnu::nothrow]] bool MTRegisterContactFrameCallbackWithRefcon(MTDeviceRef device, MTContactFrameCallback callback, void* _Nullable refcon);
-[[clang::weak_import, gnu::nothrow]] bool MTUnregisterContactFrameCallback(MTDeviceRef device, MTContactFrameCallback callback);
+RASM_SPI(CFArrayRef _Nullable, MTDeviceCreateList, void);
+RASM_SPI(MTDeviceRef _Nullable, MTDeviceCreateFromDeviceID, uint64_t device_id);
+RASM_SPI(int32_t, MTDeviceGetDeviceID, MTDeviceRef device, uint64_t* device_id);
+RASM_SPI(bool, MTDeviceIsBuiltIn, MTDeviceRef device);
+RASM_SPI(io_service_t, MTDeviceGetService, MTDeviceRef device);
+RASM_SPI(int32_t, MTDeviceStart, MTDeviceRef device, int32_t mode);
+RASM_SPI(int32_t, MTDeviceStop, MTDeviceRef device);
+RASM_SPI(bool, MTRegisterContactFrameCallbackWithRefcon, MTDeviceRef device, MTContactFrameCallback callback, void* _Nullable refcon);
+RASM_SPI(bool, MTUnregisterContactFrameCallback, MTDeviceRef device, MTContactFrameCallback callback);
 
 // --- [ACTUATOR]
 
-[[clang::weak_import, gnu::nothrow]] MTActuatorRef _Nullable MTActuatorCreateFromDeviceID(uint64_t device_id);
-[[clang::weak_import, gnu::nothrow]] int32_t MTActuatorOpen(MTActuatorRef actuator);
-[[clang::weak_import, gnu::nothrow]] int32_t MTActuatorActuate(MTActuatorRef actuator, int32_t actuation_id, uint32_t flags, float intensity, float duration);
-[[clang::weak_import, gnu::nothrow]] int32_t MTActuatorClose(MTActuatorRef actuator);
+RASM_SPI(MTActuatorRef _Nullable, MTActuatorCreateFromDeviceID, uint64_t device_id);
+RASM_SPI(int32_t, MTActuatorOpen, MTActuatorRef actuator);
+RASM_SPI(int32_t, MTActuatorActuate, MTActuatorRef actuator, int32_t actuation_id, uint32_t flags, float intensity, float duration);
+RASM_SPI(int32_t, MTActuatorClose, MTActuatorRef actuator);
 
 CF_IMPLICIT_BRIDGING_DISABLED
 #pragma clang assume_nonnull end

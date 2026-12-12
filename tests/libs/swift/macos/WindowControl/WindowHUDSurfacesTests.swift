@@ -1,14 +1,17 @@
 import AppKit
 import Appearance
+internal import CasePathsCore
 import CustomDump
 import Effects
 import Foundation
 internal import Interaction
 import MetalPipeline
 import Motion
+internal import ShaderLayout
+import SwiftUI
 internal import Tagged
 import Testing
-internal import WindowControl
+@testable internal import WindowControl
 import WindowLayout
 import WindowServer
 import Windowing
@@ -16,121 +19,70 @@ import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ZoneEditorMode { fileprivate var grid: GridZoneModel? { if case .grid(let grid) = self { grid } else { nil } } }
+extension ZoneEditorMode {
+    fileprivate var grid: GridZoneModel? {
+        switch self {
+        case .grid(let grid): grid
+        case .canvas: nil
+        }
+    }
+}
 
 // --- [SUITES] --------------------------------------------------------------------------
 
 @Suite struct WindowHUDSurfacesTests {
-    @Test func radialMenuGeometryMatchesRadialStateSectorMathAndClamping() {
-        let clamped = RadialMenuOverlayConfiguration(size: CGSize(width: 180, height: 180), cornerRadius: 80, thickness: 6, lockRadialMenuToCenter: true, hideOnNoSelection: true)
+    @Test func radialMenuPassInputMatchesRadialStateSectorMathAndClamping() {
+        let clamped = RadialMenuConfiguration(size: CGSize(width: 180, height: 180), cornerRadius: 80, thickness: 6).clamped
         expectNoDifference(clamped.size, CGSize(width: 180, height: 180))
         expectNoDifference(clamped.cornerRadius, 50)
         expectNoDifference(clamped.thickness, 10)
 
-        let displayBounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let centerOrigin = RadialMenuGeometry.resolvedOrigin(requested: CGPoint(x: 120, y: 80), in: displayBounds, configuration: clamped)
-        expectNoDifference(centerOrigin, CGPoint(x: 720, y: 450))
-
-        let noSelectionState = RadialState(origin: CGPoint(x: 500, y: 500), slotCount: 8, currentSlot: nil)
-        #expect(!RadialMenuGeometry.shouldShow(state: noSelectionState, isCenterSelected: false, configuration: clamped))
-        #expect(RadialMenuGeometry.shouldShow(state: noSelectionState, isCenterSelected: true, configuration: clamped))
-
-        let northAxis = RadialMenuGeometry.sectorAxis(forSlot: 0, slotCount: 8)
-        let eastAxis = RadialMenuGeometry.sectorAxis(forSlot: 2, slotCount: 8)
-        let southAxis = RadialMenuGeometry.sectorAxis(forSlot: 4, slotCount: 8)
-        let westAxis = RadialMenuGeometry.sectorAxis(forSlot: 6, slotCount: 8)
-        #expect(abs(northAxis.x) < 1e-4 && northAxis.y < -0.999)
-        #expect(eastAxis.x > 0.999 && abs(eastAxis.y) < 1e-4)
-        #expect(abs(southAxis.x) < 1e-4 && southAxis.y > 0.999)
-        #expect(westAxis.x < -0.999 && abs(westAxis.y) < 1e-4)
+        let viewport = HUDOverlayViewport(size: CGSize(width: 180, height: 180), pixelScale: 2)
+        let axes = [0, 2, 4, 6].map { slot in
+            RadialState(origin: .zero, slotCount: 8, currentSlot: slot).uniforms(
+                metrics: .standard, centered: false, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1, time: 0
+            ).sector_axis
+        }
+        #expect(abs(axes[0].x) < 1e-4 && axes[0].y < -0.999)
+        #expect(axes[1].x > 0.999 && abs(axes[1].y) < 1e-4)
+        #expect(abs(axes[2].x) < 1e-4 && axes[2].y > 0.999)
+        #expect(axes[3].x < -0.999 && abs(axes[3].y) < 1e-4)
 
         let state = RadialState(origin: CGPoint(x: 500, y: 500), slotCount: 8, currentSlot: 2, ringIndex: 1, maxVisitedRing: 2)
-        let palette = RadialMenuPalette.from(EffectContext())
-        let passInput = RadialMenuGeometry.makePassInput(
-            state: state, pointer: CGPoint(x: 560, y: 500), isCenterSelected: false, viewport: HUDOverlayViewport(size: CGSize(width: 180, height: 180), pixelScale: 2), palette: palette,
-            configuration: clamped)
-        #expect(passInput != nil)
-        expectNoDifference(passInput?.flags.contains(.hasSelection), true)
-        expectNoDifference(passInput?.ringIndex, 1)
-        expectNoDifference(passInput?.maxVisitedRing, 2)
+        let uniforms = state.uniforms(metrics: .standard, centered: false, configuration: clamped, viewport: viewport, context: EffectContext(), entry: 1, time: 0)
+        expectNoDifference(uniforms.flags.contains(.has_selection), true)
+        expectNoDifference(uniforms.ring_index, 1)
+        expectNoDifference(uniforms.max_visited_ring, 2)
     }
 
-    @Test @MainActor func zonePreviewOverlayEvaluatesCurvesOriginsSpannedSlicesAndCrossDisplaySnap() throws {
+    @Test @MainActor func zonePreviewResolvesOriginsSpannedTargetAndSnapPresenterVisibility() throws {
         let target = CGRect(x: 400, y: 200, width: 600, height: 400)
-        expectNoDifference(ZonePreviewGeometry.initialRect(for: target, origin: .cursor(CGPoint(x: 50, y: 60))), CGRect(x: 49, y: 59, width: 2, height: 2))
-        expectNoDifference(ZonePreviewGeometry.initialRect(for: target, origin: .windowFrame(CGRect(x: 10, y: 20, width: 300, height: 200))), CGRect(x: 10, y: 20, width: 300, height: 200))
-        expectNoDifference(ZonePreviewGeometry.initialRect(for: target, origin: .targetCenter), CGRect(x: 698, y: 398, width: 4, height: 4))
+        expectNoDifference(ZonePreviewOrigin.cursor(CGPoint(x: 50, y: 60)).frame(for: target, cursor: nil), CGRect(x: 49, y: 59, width: 2, height: 2))
+        expectNoDifference(ZonePreviewOrigin.cursor().frame(for: target, cursor: CGPoint(x: 10, y: 10)), CGRect(x: 9, y: 9, width: 2, height: 2))
+        expectNoDifference(ZonePreviewOrigin.windowFrame(CGRect(x: 10, y: 20, width: 300, height: 200)).frame(for: target, cursor: nil), CGRect(x: 10, y: 20, width: 300, height: 200))
+        expectNoDifference(ZonePreviewOrigin.targetCenter.frame(for: target, cursor: nil), CGRect(x: 698, y: 398, width: 4, height: 4))
 
-        let curves: [ZonePreviewCurve] = [.instant, .linear, .easeOut, .spring(.snappy), .cubicBezier(controlPoint1: CGPoint(x: 0.2, y: 0.9), controlPoint2: CGPoint(x: 0.3, y: 1.0))]
-        for curve in curves {
-            let atEnd = curve.evaluate(at: 1)
-            let isSettled = abs(atEnd - 1) < 1e-3
-            #expect(isSettled, "Curve \(curve) must settle near 1.0")
-        }
-        expectNoDifference(ZonePreviewCurve.instant.evaluate(at: 0), 1)
-        let linearMid = ZonePreviewCurve.linear.evaluate(at: 0.5)
-        let isLinearMid = abs(linearMid - 0.5) < 1e-6
-        #expect(isLinearMid)
-
-        let sameDisplay = ZonePreviewGeometry.transition(
-            previous: ZonePreviewTransitionState(displayID: 1, sourceRect: .zero, targetRect: CGRect(x: 0, y: 0, width: 200, height: 200), snapImmediately: false), nextDisplayID: 1,
-            targetRect: target, origin: .targetCenter)
-        #expect(!sameDisplay.snapImmediately)
-        expectNoDifference(sameDisplay.sourceRect, CGRect(x: 0, y: 0, width: 200, height: 200))
-
-        let crossDisplay = ZonePreviewGeometry.transition(previous: sameDisplay, nextDisplayID: 2, targetRect: target, origin: .targetCenter)
-        #expect(crossDisplay.snapImmediately)
-        expectNoDifference(crossDisplay.sourceRect, target)
-
-        let leftRect = CGRect(x: 0, y: 0, width: 400, height: 800)
-        let midRect = CGRect(x: 416, y: 0, width: 400, height: 800)
-        let rightRect = CGRect(x: 832, y: 0, width: 400, height: 800)
-        let snapshot = ZonePreviewSnapshot(
-            displayID: 1, canvasBounds: CGRect(x: 0, y: 0, width: 1232, height: 800), zoneRects: [leftRect, midRect, rightRect], activeIndices: [0], spannedIndices: [0, 1])
-        let spannedUnion = ZonePreviewGeometry.combinedTargetRect(rects: snapshot.zoneRects, spannedIndices: snapshot.spannedIndices, activeIndices: snapshot.activeIndices)
-        expectNoDifference(spannedUnion, leftRect.union(midRect))
-
-        let passInput = ZonePreviewGeometry.makeZonePassInput(
-            snapshot: snapshot, interpolatedSingleZoneRect: nil, viewport: HUDOverlayViewport(size: snapshot.canvasBounds.size), context: EffectContext(), configuration: .default, reduceMotion: false,
-            progress: 1)
-        expectNoDifference(passInput.instances.count, 3)
-        expectNoDifference(passInput.instances[0].flags.contains(.active), true)
-        expectNoDifference(passInput.instances[0].flags.contains(.spanned), true)
-        expectNoDifference(passInput.instances[1].flags.contains(.spanned), true)
-        expectNoDifference(passInput.instances[2].flags.contains(.spanned), false)
+        let zones = [CGRect(x: 0, y: 0, width: 400, height: 800), CGRect(x: 416, y: 0, width: 400, height: 800), CGRect(x: 832, y: 0, width: 400, height: 800)]
+        let canvas = CGRect(x: 0, y: 0, width: 1232, height: 800)
+        expectNoDifference(ZonePreviewSnapshot(displayID: 1, canvasBounds: canvas, zoneRects: zones, activeIndices: [0], spannedIndices: [0, 1]).target, zones[0].union(zones[1]))
+        expectNoDifference(ZonePreviewSnapshot(displayID: 1, canvasBounds: canvas, zoneRects: zones, activeIndices: [2]).target, zones[2])
+        expectNoDifference(ZonePreviewSnapshot(displayID: 1, canvasBounds: canvas, zoneRects: [], activeIndices: [5]).target, canvas)
 
         let previewController = ZonePreviewOverlayController(presenter: .headless)
         let snapPresenter = previewController.makeSnapPresenter(cursorLocation: { CGPoint(x: 120, y: 240) })
-        let snapDisplay = EdgeSnapState<DisplayFrame.ID>.DisplayTarget(displayID: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))
-        let snapState = try #require(EdgeSnapState<DisplayFrame.ID>.resolve(cursor: CGPoint(x: 1, y: 400), on: snapDisplay))
+        let snapState = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 400), on: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800))))
         let handle = snapPresenter(target, snapState)
-        #expect(handle != nil)
         #expect(previewController.isVisible)
         handle?.dismiss()
         #expect(!previewController.isVisible)
     }
 
     @Test func focusBorderStrategyAlignmentAndFunctionConstants() {
-        let fastRim = OverlaySurfaceCapabilities(hasLayerRim: true, hasCAContext: true)
-        let shapeOnly = OverlaySurfaceCapabilities(hasLayerRim: false, hasCAContext: true)
-        let shaderOnly = OverlaySurfaceCapabilities(hasLayerRim: false, hasCAContext: false)
-
-        expectNoDifference(FocusBorderRenderStrategy.select(style: .solid, glowRadius: 0, preferFastPath: true, hasRail: false, capabilities: fastRim), .fastLayerRim)
-        expectNoDifference(FocusBorderRenderStrategy.select(style: .solid, glowRadius: 0, preferFastPath: true, hasRail: false, capabilities: shapeOnly), .fastShapeLayer)
-        expectNoDifference(
-            FocusBorderRenderStrategy.select(style: .solid, glowRadius: 0, preferFastPath: true, hasRail: false, capabilities: shaderOnly), .metalShader(style: .solid, glowEnabled: false))
-        expectNoDifference(
-            FocusBorderRenderStrategy.select(style: .rotatingGradient, glowRadius: 10, preferFastPath: true, hasRail: false, capabilities: fastRim),
-            .metalShader(style: .rotatingGradient, glowEnabled: true))
-        expectNoDifference(FocusBorderRenderStrategy.select(style: .ring, glowRadius: 0, preferFastPath: true, hasRail: true, capabilities: fastRim), .metalShader(style: .ring, glowEnabled: false))
-
-        let base = CGRect(x: 100, y: 100, width: 500, height: 300)
-        expectNoDifference(FocusBorderGeometry.outerFrame(for: base, thickness: 4, alignment: .inside, glowRadius: 0), base)
-        expectNoDifference(FocusBorderGeometry.outerFrame(for: base, thickness: 4, alignment: .center, glowRadius: 0), base.insetBy(dx: -2, dy: -2))
-        expectNoDifference(FocusBorderGeometry.outerFrame(for: base, thickness: 4, alignment: .outside, glowRadius: 6), base.insetBy(dx: -22, dy: -22))
-        expectNoDifference(
-            HUDShaderPass.focusBorder(style: .magneticSnap, glowEnabled: true).makeFunctionConstants(), FunctionConstants([0: .uint32(FocusBorderStyle.magneticSnap.rawValue), 1: .bool(true)]))
-        expectNoDifference(HUDShaderPass.focusBorder(style: nil, glowEnabled: nil).makeFunctionConstants(), nil)
+        expectNoDifference(FocusBorderConfiguration(alignment: .inside, thickness: 4).margin, 0)
+        expectNoDifference(FocusBorderConfiguration(alignment: .center, thickness: 4).margin, 2)
+        expectNoDifference(FocusBorderConfiguration(alignment: .outside, thickness: 4, glowRadius: 6).margin, 22)
+        expectNoDifference(HUDShaderPass.focusBorder(style: .magneticSnap, glowEnabled: true).functionConstants, FunctionConstants([0: .uint32(12), 1: .bool(true)]))
+        expectNoDifference(HUDShaderPass.focusBorder(style: nil, glowEnabled: nil).functionConstants, [:])
         expectNoDifference(FocusBorderStyle.allCases.count, 13)
     }
 
@@ -138,66 +90,56 @@ extension ZoneEditorMode { fileprivate var grid: GridZoneModel? { if case .grid(
         let bounds = CGRect(x: 100, y: 100, width: 800, height: 600)
         let dockBounds = CGRect(x: 480, y: 16, width: 40, height: 40)
 
-        for mode in WindowProxyMode.allCases {
-            let completed = ProxyAnimationItem(id: 42, bounds: bounds, targetBounds: dockBounds, progress: 1.0, mode: mode, direction: .vanish, opacity: 1.0)
-            let eval = ProxyTransformGeometry.evaluateWindowServer(completed)
-            expectNoDifference(eval.alpha, 0)
-            expectNoDifference(eval.shaderProgress, 1)
-            expectNoDifference(eval.isCompleted, true)
+        WindowProxyMode.allCases.forEach { mode in
+            let completed = ProxyAnimationItem(id: 42, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 1.0, opacity: 1.0), mode: mode, direction: .vanish)
+            expectNoDifference(completed.alpha, 0)
+            expectNoDifference(completed.shaderProgress, 1)
 
-            let shaderInstance = ProxyTransformGeometry.makeInstanceInput(completed)
+            let shaderInstance = completed.instance(in: bounds)
             expectNoDifference(shaderInstance.progress, 1)
             expectNoDifference(shaderInstance.opacity, 0)
-
-            let ops = ProxyTransformGeometry.makeTransactionOperations([eval])
-            expectNoDifference(ops.count, 2)
+            expectNoDifference(completed.operations.count, 2)
         }
 
-        let reducedMotion = ProxyAnimationItem(id: 99, bounds: bounds, targetBounds: dockBounds, progress: 0.5, mode: .genie, reduceMotion: true)
-        let evalReduced = ProxyTransformGeometry.evaluateWindowServer(reducedMotion)
-        expectNoDifference(evalReduced.transform, CGAffineTransform.identity)
-        let isHalfAlpha = abs(evalReduced.alpha - 0.5) < 1e-6
+        let reducedMotion = ProxyAnimationItem(
+            id: 99, proxy: WindowProxyInstanceInput(bounds: bounds, targetBounds: dockBounds, progress: 0.5, flags: [.continuous_corners, .reduce_motion]), mode: .genie)
+        expectNoDifference(reducedMotion.transform, CGAffineTransform.identity)
+        let isHalfAlpha = abs(reducedMotion.alpha - 0.5) < 1e-6
         #expect(isHalfAlpha)
     }
 
     @Test func zoneLayoutEditorSplitsShiftFlipsMergesAndCapturesDesktopSnapshot() {
-        let baseLayout = ZoneLayout(name: "Dual", kind: .columns(count: 2, spacing: 16), quickHotkey: 14)
+        let baseLayout = ZoneLayout(name: "Dual", kind: .columns(count: 2), quickHotkey: 14)
         expectNoDifference(baseLayout.quickHotkey, 9)
 
-        var editor = ZoneEditorModel(layout: baseLayout)
         let bounds = CGRect(x: 0, y: 0, width: 1000, height: 600)
-        expectNoDifference(editor.zoneCount, 2)
-        expectNoDifference(editor.resolvedRects(in: bounds).count, 2)
+        var editor = ZoneEditorModel(layout: baseLayout, referenceSize: bounds.size)
+        expectNoDifference(editor.layout.resolvedZoneRects(in: bounds).count, 2)
 
-        editor = editor.splittingGridZone(0, fraction: 0.5, axis: .vertical, shiftPressed: false)
-        expectNoDifference(editor.zoneCount, 3)
-        expectNoDifference(editor.resolvedRects(in: bounds).count, 3)
+        editor = editor.applying(.split(0, along: .horizontal))
+        expectNoDifference(editor.layout.resolvedZoneRects(in: bounds).count, 3)
 
-        editor = editor.splittingGridZone(0, fraction: 0.5, axis: .vertical, shiftPressed: true)
-        expectNoDifference(editor.zoneCount, 4)
-        expectNoDifference(editor.resolvedRects(in: bounds).count, 4)
+        editor = editor.applying(.split(0, along: .vertical))
+        expectNoDifference(editor.layout.resolvedZoneRects(in: bounds).count, 4)
 
-        editor = editor.mergingGridZones([0, 3])
-        expectNoDifference(editor.zoneCount, 3)
-        expectNoDifference(editor.resolvedRects(in: bounds).count, 3)
+        editor = editor.applying(.merge([0, 3]))
+        expectNoDifference(editor.layout.resolvedZoneRects(in: bounds).count, 3)
 
-        editor = editor.withQuickHotkey(3).withSpacing(8, showSpacing: true).withSensitivityRadius(32)
-        let saved = editor.toZoneLayout()
+        (editor.quickHotkey, editor.spacing, editor.sensitivityRadius) = (3, 8, 32)
+        let saved = editor.layout
         expectNoDifference(saved.quickHotkey, 3)
         expectNoDifference(saved.spacing, 8)
         expectNoDifference(saved.sensitivityRadius, 32)
 
-        var canvasEditor = editor.switchingMode(toCanvas: true, referenceSize: CGSize(width: 1000, height: 600))
-        canvasEditor = canvasEditor.addingCanvasZone(CGRect(x: 50, y: 50, width: 300, height: 200))
-        expectNoDifference(canvasEditor.zoneCount, 4)
-        expectNoDifference(canvasEditor.resolvedRects(in: bounds).count, 4)
+        let canvasEditor = editor.applying(.convert(to: .canvas)).applying(.add(CGRect(x: 50, y: 50, width: 300, height: 200)))
+        expectNoDifference(canvasEditor.layout.resolvedZoneRects(in: bounds).count, 4)
 
         let display = DisplayFrame(id: 1, bounds: bounds, uuid: UUID(), usableBounds: bounds, scale: 2)
-        let capture = DesktopCaptureEditorModel<Int>.capture(
+        let capture = DesktopCaptureEditorModel<Int>(
             name: "Dev", displays: [display],
             windows: [DesktopCaptureCandidate(id: 10, bundleID: "com.apple.Terminal", title: "Terminal", frame: CGRect(x: 20, y: 20, width: 400, height: 500), displayFrame: display)],
             activeLayout: saved)
-        let snapshot = capture.snapshot()
+        let snapshot = capture.snapshot
         expectNoDifference(snapshot.name, "Dev")
         let capturedApps = snapshot.apps
         expectNoDifference(capturedApps.count, 1)
@@ -207,169 +149,124 @@ extension ZoneEditorMode { fileprivate var grid: GridZoneModel? { if case .grid(
         #expect(isNormalizedWidthValid)
     }
 
-    @Test @MainActor func switcherPanelFiltersOrdersAndDispatchesShortcuts() {
-        let profiles = [
-            SwitcherProfile(slot: 1, title: "All", filter: .allWindows, order: .recentlyUsed),
-            SwitcherProfile(slot: 2, title: "Active Space", filter: SwitcherFilter(activeSpaceOnly: true), order: .alphabetical)
+    @Test func switcherPanelFiltersOrdersAndDispatchesShortcuts() throws {
+        let profiles = [SwitcherProfile(slot: 1, title: "All"), SwitcherProfile(slot: 2, title: "Active Space", filter: SwitcherFilter(conditions: [.activeSpace]), order: .alphabetical)]
+        let windows = [
+            DesktopFixtures.makeWindow(id: 1, pid: 101, bundleID: "com.apple.Safari", appName: "Safari", title: "Docs", mruRank: 2),
+            DesktopFixtures.makeWindow(id: 2, pid: 102, bundleID: "com.mitchellh.ghostty", appName: "Ghostty", title: "Build Log", mruRank: 0),
+            DesktopFixtures.makeWindow(id: 3, pid: 103, bundleID: "com.apple.Preview", appName: "Preview", title: "Diagram", spaceID: 20, mruRank: 1)
         ]
-        let candidates = [
-            SwitcherCandidate(id: 1, appBundleID: "com.apple.Safari", appName: "Safari", title: "Docs", spaceID: 10, mruRank: 2),
-            SwitcherCandidate(id: 2, appBundleID: "com.mitchellh.ghostty", appName: "Ghostty", title: "Build Log", spaceID: 10, mruRank: 0),
-            SwitcherCandidate(id: 3, appBundleID: "com.apple.Preview", appName: "Preview", title: "Diagram", spaceID: 20, mruRank: 1)
-        ]
-        let controller = SwitcherPanelController(profiles: profiles, candidates: candidates, activeSpaceID: 10)
-        expectNoDifference(controller.state.items.map(\.id), [2, 3, 1])
+        var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: 2, policy: DesktopPolicy(switcherProfiles: profiles))
 
-        controller.query = "Build"
-        expectNoDifference(controller.state.items.map(\.id), [2])
+        _ = state.reduce(.switcherOpen(slot: 1))
+        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [2, 3, 1])
 
-        controller.query = ""
-        controller.navigate(.next)
-        expectNoDifference(controller.selectedID, 3)
+        _ = state.reduce(.switcherQueryChanged("Build"))
+        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [2])
 
-        var recordedAction: SwitcherInlineAction?
-        var recordedTargetID: Int?
-        #expect(
-            controller.handleKeyCharacter("M") { action, target in
-                recordedAction = action
-                recordedTargetID = target.id
-            })
-        expectNoDifference(recordedAction, .toggleMinimize)
-        expectNoDifference(recordedTargetID, 3)
+        _ = state.reduce(.switcherQueryChanged(""))
+        _ = state.reduce(.execute(command: .switcherMove(direction: .next)))
+        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).selectedCandidate?.id, 3)
 
-        #expect(controller.handleKeyCharacter("2") { _, _ in })
-        expectNoDifference(controller.activeSlot, 2)
-        expectNoDifference(controller.state.items.map(\.id), [2, 1])
+        let effects = state.reduce(.execute(command: .switcherAction(action: .minimize)))
+        expectNoDifference(effects, [.performSystemCommand(windowID: 3, pid: 103, command: .minimize)])
 
-        controller.update(candidates: [])
-        expectNoDifference(controller.selectedID, nil)
-
-        let switcherPanel = controller.makeSurfacePanel(presenter: .headless)
-        expectNoDifference(switcherPanel.profile.archetype, .launcher)
+        _ = state.reduce(.switcherOpen(slot: 2))
+        expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [2, 1])
     }
 
-    @Test @MainActor func stripEdgePeekFindsOffscreenColumnsAndCentersOnClick() throws {
+    @Test func stripEdgePeekFindsOffscreenColumnsAndNamesTheColumnToCenter() throws {
         let columns = [
             StripColumn(members: [101], widthPolicy: .points(value: 700)), StripColumn(members: [102], widthPolicy: .points(value: 700)), StripColumn(members: [103], widthPolicy: .points(value: 700))
         ]
         let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let workspace = StripWorkspace(columns: columns).focusingColumn(0, viewportWidth: 1000, gap: 16)
 
-        let controller = StripEdgePeekController(workspace: workspace, displayFrame: display, gap: 16)
-        let indicators = controller.indicators
-        #expect(indicators.contains { indicator in indicator.columnIndex == 2 && indicator.side == .trailing })
-        for indicator in indicators { expectNoDifference(indicator.peekRect.width, 1) }
+        let peeks = workspace.edgePeeks(in: display, gap: 16)
+        #expect(peeks.contains { peek in peek.index == 2 && peek.edge == .trailing })
 
-        let trailing = try #require(indicators.first { indicator in indicator.columnIndex == 2 })
-        let centered = controller.clickToCenter(trailing)
-        expectNoDifference(centered.viewport.activeColumnIndex, 2)
-        let viewOffset = centered.viewport.viewOffset
-        let hasScrolled = viewOffset > 0
-        #expect(hasScrolled)
+        let trailing = try #require(peeks.first { peek in peek.index == 2 })
+        expectNoDifference(trailing.column, columns[2].id)
     }
 
-    @Test @MainActor func integrationAdaptersGateAndCleanUpSafelyWithoutLiveProbes() {
-        let panel = ActiveGlassPanel.makePanel(forcesActiveGlassAppearance: true)
-        #expect(panel.allowsKeyFocus)
+    @Test @MainActor func integrationAdaptersGateAndCleanUpSafelyWithoutLiveProbes() { #expect(ActiveGlassPanel(glassVariant: nil).allowsKeyFocus) }
 
-        let zeroSession = LockScreenSpaceSession(connectionID: 0)
-        expectNoDifference(zeroSession.spaceID, nil)
-        expectNoDifference(zeroSession.ensureSpace(), nil)
-        #expect(!zeroSession.destroy())
-    }
-
-    @Test @MainActor func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() {
+    @Test @MainActor func proxyGeometryLocalizesAndYFlipsWhenCanvasBoundsProvided() throws {
         let item = ProxyAnimationItem(
-            id: 42, bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25, mode: .card, direction: .vanish)
+            id: 42, proxy: WindowProxyInstanceInput(bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25), mode: .card,
+            direction: .vanish)
         let canvas = CGRect(x: 100, y: 200, width: 1000, height: 800)
-        let localized = ProxyTransformGeometry.makeInstanceInput(item, in: canvas)
+        let localized = item.instance(in: canvas)
         expectNoDifference(localized.bounds, CGRect(x: 50, y: 50, width: 300, height: 150))
         expectNoDifference(localized.targetBounds, CGRect(x: 100, y: 700, width: 100, height: 50))
 
-        let passthrough = ProxyTransformGeometry.makeInstanceInput(item)
-        expectNoDifference(passthrough.bounds, item.bounds)
-
-        let unionRect = ProxyTransformGeometry.boundingRect(for: [item])
-        expectNoDifference(unionRect, CGRect(x: 150, y: 250, width: 300, height: 700))
-
-        let controller = ProxyAnimatorController()
-        let surfacePanel = controller.makeSurfacePanel(presenter: .headless)
-        controller.present(panel: surfacePanel, on: canvas)
-        expectNoDifference(controller.canvasBounds, canvas)
-        surfacePanel.dismiss(reason: .programmatic, animated: false)
+        let controller = ProxyAnimatorController(strategy: .metalProxyShader, presenter: .headless)
+        try controller.update([item], on: canvas)
+        #expect(controller.isVisible)
+        controller.dismiss()
     }
 
-    @Test @MainActor func stripEdgePeekYFlipsAndContainsHitOnlyNearIndicators() {
+    @Test func stripEdgePeekBandsSitOnTheDisplayEdgeInsideTheirMargins() throws {
         let columns = [
             StripColumn(members: [101], widthPolicy: .points(value: 700)), StripColumn(members: [102], widthPolicy: .points(value: 700)), StripColumn(members: [103], widthPolicy: .points(value: 700))
         ]
         let display = CGRect(x: 100, y: 200, width: 1000, height: 800)
         let workspace = StripWorkspace(columns: columns).focusingColumn(0, viewportWidth: 1000, gap: 16)
         let config = StripEdgePeekConfiguration(peekSize: 4, verticalMarginRatio: 0.1)
-        let indicators = StripEdgePeekGeometry.indicators(workspace: workspace, displayFrame: display, gap: 16, configuration: config)
-        guard let trailing = indicators.first(where: { indicator in indicator.side == .trailing }) else {
-            Issue.record("Expected trailing indicator")
-            return
-        }
-        let localRect = StripEdgePeekGeometry.localPeekRect(for: trailing, in: display)
-        expectNoDifference(localRect.minX, 996)
-        expectNoDifference(localRect.minY, 80)
-
-        #expect(StripEdgePeekGeometry.containsHit(at: CGPoint(x: localRect.midX, y: localRect.midY), indicators: indicators, displayFrame: display))
-        #expect(!StripEdgePeekGeometry.containsHit(at: CGPoint(x: 500, y: 400), indicators: indicators, displayFrame: display))
+        let trailing = try #require(workspace.edgePeeks(in: display, gap: 16).first { peek in peek.edge == .trailing })
+        let band = config.band(along: trailing.edge, of: display.size, width: config.peekSize)
+        expectNoDifference(band.minX, 996)
+        expectNoDifference(band.minY, 80)
     }
 
     @Test func zoneGridOperationsSplitMergeDividerAndCaptureSelectionStayConsistent() throws {
-        let initialGrid = GridZoneModel(rows: 1, columns: 2, rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])
-        let editor = ZoneEditorModel(name: "Split Test", mode: .grid(initialGrid))
+        let initialGrid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])
+        let editor = ZoneEditorModel(layout: ZoneLayout(name: "Split Test", kind: .grid(initialGrid)), referenceSize: CGSize(width: 1200, height: 800))
 
-        let splitRight = editor.splittingGridZone(1, fraction: 0.5, axis: .vertical)
+        let splitRight = editor.applying(.split(1, along: .horizontal))
         let gridAfterVertical = try #require(splitRight.mode.grid)
         expectNoDifference(gridAfterVertical.columns, 3)
         expectNoDifference(gridAfterVertical.cellChildMap, [[0, 1, 2]])
 
-        let splitHorizontal = splitRight.splittingGridZone(1, fraction: 0.5, axis: .horizontal)
+        let splitHorizontal = splitRight.applying(.split(1, along: .vertical))
         let gridAfterHorizontal = try #require(splitHorizontal.mode.grid)
         expectNoDifference(gridAfterHorizontal.rows, 2)
         expectNoDifference(gridAfterHorizontal.cellChildMap.flatMap(\.self).max(), 3)
 
-        let movedDivider = splitRight.movingGridDivider(axis: .vertical, index: 0, normalizedPosition: 0.25)
+        let movedDivider = splitRight.applying(.moveDivider(0, along: .horizontal, to: 0.25))
         let movedGrid = try #require(movedDivider.mode.grid)
         let delta = abs(movedGrid.columnsPercents[0] - 0.25)
         let tolerance = 0.001
         #expect(delta < tolerance)
 
-        let merged = splitRight.mergingGridZones([1, 2])
+        let merged = splitRight.applying(.merge([1, 2]))
         expectNoDifference(try #require(merged.mode.grid).cellChildMap, [[0, 1, 1]])
 
         let displayRect = CGRect(x: 0, y: 0, width: 1200, height: 800)
         let candidate = DesktopCaptureCandidate(
             id: 7, bundleID: "com.apple.Safari", title: "Safari", frame: CGRect(x: 0, y: 0, width: 600, height: 400),
             displayFrame: DisplayFrame(id: 1, bounds: displayRect, uuid: UUID(), usableBounds: displayRect, scale: 2))
-        let capture = DesktopCaptureEditorModel<Int>(name: "Work", displays: [], candidates: [candidate])
+        let capture = DesktopCaptureEditorModel<Int>(name: "Work", displays: [], windows: [candidate])
         expectNoDifference(capture.selectedID, 7)
-        expectNoDifference(capture.selecting(nil).selectedID, nil)
     }
 
-    @Test @MainActor func focusBorderAndRadialControllersHonorHeadlessCapabilitiesAndUpdates() {
-        let capabilities = OverlaySurfaceCapabilities(hasLayerRim: false, hasCAContext: false)
+    @Test @MainActor func focusBorderAndRadialControllersHonorHeadlessCapabilitiesAndUpdates() throws {
+        let capabilities: Set<OverlayCapability> = []
         let focusController = FocusBorderOverlayController(
             configuration: FocusBorderConfiguration(style: .rotatingGradient, glowRadius: 8, fadeDuration: 0), capabilities: capabilities, presenter: .headless)
-        focusController.show(target: FocusBorderTarget(frame: CGRect(x: 100, y: 100, width: 400, height: 300)))
+        try focusController.show(DesktopFixtures.makeWindow(id: 1, frame: CGRect(x: 100, y: 100, width: 400, height: 300)), on: nil)
         #expect(focusController.isVisible)
-        expectNoDifference(focusController.activeStrategy, .metalShader(style: .rotatingGradient, glowEnabled: true))
-        focusController.hide(animated: false)
+        focusController.hide()
         #expect(!focusController.isVisible)
 
-        let radialController = RadialMenuOverlayController(presenter: .headless)
-        radialController.updateConfiguration(RadialMenuOverlayConfiguration(size: CGSize(width: 240, height: 240), cornerRadius: 24))
+        let radialController = RadialMenuOverlayController(configuration: RadialMenuConfiguration(size: CGSize(width: 240, height: 240), cornerRadius: 24), presenter: .headless, onTap: {})
         #expect(!radialController.isVisible)
-        let cancelledState = RadialState(origin: CGPoint(x: 300, y: 300), slotCount: 8, currentSlot: 1, cancelled: true)
-        radialController.show(state: cancelledState, pointer: CGPoint(x: 300, y: 300), displayBounds: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        radialController.show(RadialState(origin: CGPoint(x: 300, y: 300), slotCount: 8, currentSlot: 1), selection: nil, metrics: .standard)
+        #expect(radialController.isVisible)
+        radialController.hide()
         #expect(!radialController.isVisible)
 
-        let stripController = StripEdgePeekController<Int>(displayFrame: CGRect(x: 0, y: 0, width: 1000, height: 800))
-        let stripPanel = stripController.makeSurfacePanel(presenter: .headless)
-        #expect(!stripPanel.isPresented)
+        let stripController = StripEdgePeekOverlayController(presenter: .headless, onCenter: { _ in })
+        #expect(!stripController.isVisible)
     }
 }

@@ -17,4 +17,16 @@ rule:
                           all:
                               - not: { has: { field: target, kind: key_path_expression } }
                               - has: { field: suffix, kind: navigation_suffix, regex: '^\.indices$' }
-message: '`ForEach(_.indices, ...)` binds SwiftUI row identity to array positions and breaks animations or crashes on mutation, iterate stable `Identifiable` elements or explicit `id:` keys instead'
+        - any:
+              - not: { has: { kind: call_suffix, has: { stopBy: end, kind: lambda_literal } } }
+              - has:
+                    kind: call_suffix
+                    has:
+                        stopBy: end
+                        kind: lambda_literal
+                        any:
+                            - all:
+                                  - has: { kind: lambda_function_type, has: { stopBy: end, kind: lambda_parameter, pattern: $INDEX } }
+                                  - has: { stopBy: end, kind: value_arguments, regex: '^\[', has: { kind: value_argument, has: { field: value, pattern: $INDEX } } }
+                            - has: { stopBy: end, kind: value_arguments, regex: '^\[', has: { kind: value_argument, has: { field: value, regex: '^\$0$' } } }
+message: '`ForEach(_.indices, ...)` whose rows read elements by position binds SwiftUI row identity to array positions and breaks animations or crashes on mutation, iterate stable `Identifiable` elements or explicit `id:` keys instead'

@@ -1,3 +1,4 @@
+package import CasePaths
 package import Errors
 package import Foundation
 package import LocalAuthentication
@@ -5,7 +6,7 @@ package import Security
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package enum KeychainStore: Hashable, Sendable {
+@CasePathable @dynamicMemberLookup package enum KeychainStore: Hashable, Sendable {
     // --- [TYPES]
 
     package enum Accessibility: CaseIterable, Hashable, Sendable {
@@ -18,6 +19,13 @@ package enum KeychainStore: Hashable, Sendable {
             case .whenUnlockedThisDeviceOnly: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             case .afterFirstUnlockThisDeviceOnly: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             case .whenPasscodeSetThisDeviceOnly: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+            }
+        }
+
+        package func accessControl(_ flags: SecAccessControlCreateFlags = [.biometryCurrentSet], subject: String = "access control") throws(DomainError<TrustReason>) -> SecAccessControl {
+            switch try obtain(subject, { unsafe SecAccessControlCreateWithFlags(nil, constant, flags, $0) }) {
+            case let control?: control
+            case nil: throw .init(subject: subject, status: errSecParam)
             }
         }
     }
@@ -82,10 +90,15 @@ package enum KeychainStore: Hashable, Sendable {
         }
     }
 
-    // --- [CASES]
+    // --- [STATE]
 
     case dataProtection(accessGroup: String? = nil, synchronizable: Bool = false)
     case fileBased
+
+    package consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
+        try edit(&self)
+        return self
+    }
 
     // --- [OPERATIONS]
 
@@ -116,52 +129,41 @@ package enum KeychainStore: Hashable, Sendable {
             }
         return switch status {
         case errSecSuccess: replaced
-        default: throw .init(subject: item.subject, status: status)
+        case let failure: throw .init(subject: item.subject, status: failure)
         }
     }
 
     @discardableResult package func delete(_ item: Item, context: LAContext? = nil) throws(DomainError<TrustReason>) -> Bool {
-        let status = SecItemDelete(query(item.attributes, context: context) as CFDictionary)
-        return switch status {
+        switch SecItemDelete(query(item.attributes, context: context) as CFDictionary) {
         case errSecSuccess: true
         case errSecItemNotFound: false
-        default: throw .init(subject: item.subject, status: status)
+        case let status: throw .init(subject: item.subject, status: status)
         }
     }
 
     func query(_ parts: [CFString: Any?]..., context: LAContext?) -> [CFString: Any] {
         let scope: [CFString: Any?] =
             switch self {
-            case .dataProtection(let group, let synchronizable): [kSecUseDataProtectionKeychain: true, kSecAttrAccessGroup: group, kSecAttrSynchronizable: synchronizable ? true : nil]
+            case .dataProtection(let group, let synchronizable): [kSecUseDataProtectionKeychain: true, kSecAttrAccessGroup: group, kSecAttrSynchronizable: synchronizable]
             case .fileBased: [:]
             }
         return Dictionary((parts + [scope, [kSecUseAuthenticationContext: context]]).joined().compactMap { key, value in value.map { present in (key, present) } }) { _, value in value }
     }
 
     func protection(_ accessibility: Accessibility, accessControl flags: SecAccessControlCreateFlags?, subject: String) throws(DomainError<TrustReason>) -> [CFString: Any] {
-        var failure: Unmanaged<CFError>?
-        let attributes: [CFString: Any]? =
-            switch (self, flags) {
-            case (.fileBased, _): [:]
-            case (.dataProtection, nil): [kSecAttrAccessible: accessibility.constant]
-            case (.dataProtection, let flags?):
-                unsafe SecAccessControlCreateWithFlags(nil, accessibility.constant, flags, &failure).map { control -> [CFString: Any] in [kSecAttrAccessControl: control] }
-            }
-        return switch (attributes, unsafe failure?.takeRetainedValue()) {
-        case (let attributes?, _): attributes
-        case (nil, let failure?): throw .init(subject: subject, failure)
-        case (nil, nil): throw .init(subject: subject, status: errSecParam)
+        switch (self, flags) {
+        case (.fileBased, _): [:]
+        case (.dataProtection, nil): [kSecAttrAccessible: accessibility.constant]
+        case (.dataProtection, let flags?): [kSecAttrAccessControl: try accessibility.accessControl(flags, subject: subject)]
         }
     }
 
     private func matching<Value>(_ attributes: [CFString: Any?], _ request: [CFString: Any?], context: LAContext?, subject: String) throws(DomainError<TrustReason>) -> Value? {
-        var result: CFTypeRef?
-        let status = unsafe SecItemCopyMatching(query(attributes, request, context: context) as CFDictionary, &result)
-        return switch (status, result) {
+        switch copied({ (result: UnsafeMutablePointer<CFTypeRef?>) in unsafe SecItemCopyMatching(query(attributes, request, context: context) as CFDictionary, result) }) {
         case (errSecSuccess, let value as Value): value
         case (errSecSuccess, _): throw .init(subject: subject, reason: .invalidData)
         case (errSecItemNotFound, _): nil
-        default: throw .init(subject: subject, status: status)
+        case let (status, _): throw .init(subject: subject, status: status)
         }
     }
 }

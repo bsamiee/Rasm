@@ -1,310 +1,143 @@
-internal import AppKit
 internal import Appearance
-internal import Color
+internal import CoreGraphics
 internal import Interaction
-public import SwiftUI
-public import Tagged
-public import WindowLayout
-public import WindowServer
-public import Windowing
+internal import SwiftUI
+internal import Tagged
+internal import WindowLayout
+internal import WindowServer
+internal import Windowing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SwitcherShortcut: Sendable {
-    public static func inlineAction(for characters: String) -> SwitcherInlineAction? {
-        switch characters.uppercased() {
-        case "W": .close
-        case "M": .toggleMinimize
-        case "F": .toggleFullscreen
-        case "H": .hideApp
-        case "Q": .quitApp
-        default: nil
-        }
-    }
-
-    public static func profileSlot(for characters: String) -> Int? {
-        guard characters.count == 1, let digit = Int(characters), (1...9).contains(digit) else { return nil }
-        return digit
-    }
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-public struct SwitcherVisualEntry<WindowID: Hashable & Sendable>: Identifiable, Sendable {
-    public let candidate: SwitcherCandidate<WindowID>
-    public let frame: CapturedWindowFrame?
-
-    public var id: WindowID { candidate.id }
-
-    public init(candidate: SwitcherCandidate<WindowID>, frame: CapturedWindowFrame? = nil) {
-        self.candidate = candidate
-        self.frame = frame
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@Observable @MainActor public final class SwitcherPanelController<WindowID: Hashable & Sendable> {
-    public var profiles: [SwitcherProfile]
-    public var activeSlot: Int
-    public var query: String
-    public var candidates: [SwitcherCandidate<WindowID>]
-    public var thumbnails: [WindowID: CapturedWindowFrame]
-    public var activeAppBundleID: String?
-    public var activeSpaceID: Tagged<Space, UInt64>?
-    public var activeDisplayID: DisplayFrame.ID?
-    public var hoveredID: WindowID?
-    public private(set) var selectedID: WindowID?
-
-    public var activeProfile: SwitcherProfile { profiles.first { profile in profile.slot == activeSlot } ?? profiles.first ?? SwitcherProfile(slot: 1, title: "All Windows") }
-
-    public var state: SwitcherState<WindowID> {
-        SwitcherState.resolve(
-            profile: activeProfile, candidates: candidates, activeAppBundleID: activeAppBundleID, activeSpaceID: activeSpaceID, activeDisplayID: activeDisplayID, query: query, selectedID: selectedID)
-    }
-
-    public var hoveredFrame: CapturedWindowFrame? {
-        let targetID = hoveredID ?? state.selectedCandidate?.id
-        return targetID.flatMap { id in thumbnails[id] }
-    }
-
-    public init(
-        profiles: [SwitcherProfile] = [SwitcherProfile(slot: 1, title: "All Windows")], activeSlot: Int = 1, candidates: [SwitcherCandidate<WindowID>] = [],
-        thumbnails: [WindowID: CapturedWindowFrame] = [:], query: String = "", activeAppBundleID: String? = nil, activeSpaceID: Tagged<Space, UInt64>? = nil, activeDisplayID: DisplayFrame.ID? = nil,
-        selectedID: WindowID? = nil
-    ) {
-        self.profiles = profiles.isEmpty ? [SwitcherProfile(slot: 1, title: "All Windows")] : profiles
-        self.activeSlot = activeSlot
-        self.candidates = candidates
-        self.thumbnails = thumbnails
-        self.query = query
-        self.activeAppBundleID = activeAppBundleID
-        self.activeSpaceID = activeSpaceID
-        self.activeDisplayID = activeDisplayID
-        self.selectedID = selectedID
-    }
-
-    public func update(
-        candidates: [SwitcherCandidate<WindowID>], thumbnails: [WindowID: CapturedWindowFrame]? = nil, activeAppBundleID: String? = nil, activeSpaceID: Tagged<Space, UInt64>? = nil,
-        activeDisplayID: DisplayFrame.ID? = nil
-    ) {
-        self.candidates = candidates
-        if let thumbnails { self.thumbnails = thumbnails }
-        self.activeAppBundleID = activeAppBundleID
-        self.activeSpaceID = activeSpaceID
-        self.activeDisplayID = activeDisplayID
-        selectedID = state.selectedCandidate?.id
-    }
-
-    public func navigate(_ step: SwitcherNavigation, columns: Int = 4) {
-        let updated = state.navigating(step, columns: columns)
-        selectedID = updated.selectedCandidate?.id
-    }
-
-    public func selectProfile(slot: Int) {
-        guard profiles.contains(where: { profile in profile.slot == slot }) else { return }
-        activeSlot = slot
-        selectedID = state.items.first?.id
-    }
-
-    public func selectCandidate(_ id: WindowID) { selectedID = id }
-
-    public func handleKeyCharacter(_ characters: String, onAction: (SwitcherInlineAction, SwitcherCandidate<WindowID>) -> Void) -> Bool {
-        if let slot = SwitcherShortcut.profileSlot(for: characters) {
-            selectProfile(slot: slot)
-            return true
-        }
-        if let action = SwitcherShortcut.inlineAction(for: characters), let selected = state.selectedCandidate {
-            onAction(action, selected)
-            return true
-        }
-        return false
-    }
-
-    public func makeSurfacePanel(
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live, onActivate: @escaping @MainActor (SwitcherCandidate<WindowID>) -> Void = { _ in },
-        onInlineAction: @escaping @MainActor (SwitcherInlineAction, SwitcherCandidate<WindowID>) -> Void = { _, _ in }
-    ) -> SurfacePanel<SwitcherPanelView<WindowID>> {
-        let controller = self
-        var profile = PanelArchetype.launcher.profile
-        profile.collectionPolicy = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        profile.activatesApplication = false
-        profile.allowsMainWindow = false
-        profile.usesFirstMouse = true
-        profile.prefersMouseMovedEvents = true
-        return SurfacePanel(archetype: .launcher, profileOverride: profile, makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) {
-            SwitcherPanelView(controller: controller, onActivate: onActivate, onInlineAction: onInlineAction)
+extension SystemWindowCommand {
+    fileprivate var traits: (title: LocalizedStringKey, shortcut: KeyboardShortcut, role: ButtonRole?) {
+        switch self {
+        case .close: ("Close", KeyboardShortcut("w"), nil)
+        case .minimize: ("Minimize", KeyboardShortcut("m"), nil)
+        case .minimizeOthers: ("Minimize Others", KeyboardShortcut("m", modifiers: [.command, .option]), nil)
+        case .fullscreen: ("Fullscreen", KeyboardShortcut("f"), nil)
+        case .hide: ("Hide App", KeyboardShortcut("h"), nil)
+        case .quit: ("Quit App", KeyboardShortcut("q"), .destructive)
         }
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private struct SwitcherSurfaceLayerView: NSViewRepresentable {
-    let frame: CapturedWindowFrame
+struct SwitcherPanelView: View {
+    static let size = CGSize(width: 720, height: 480)
+    private static let steps: [KeyEquivalent: SwitcherNavigation] = [.leftArrow: .left, .rightArrow: .right, .upArrow: .up, .downArrow: .down, .home: .first, .end: .last]
 
-    func makeNSView(context _: Context) -> NSView {
-        let view = NSView()
-        view.wantsLayer = true
-        view.layer?.contentsGravity = .resizeAspect
-        applyContents(to: view)
-        return view
+    static var profile: PanelProfile {
+        var profile = PanelArchetype.popover.profile
+        (profile.level, profile.chrome) = (.floating, PanelArchetype.launcher.profile.chrome)
+        return profile
     }
 
-    func updateNSView(_ nsView: NSView, context _: Context) { applyContents(to: nsView) }
+    let state: SwitcherState
+    let policy: DesktopPolicy
+    let capture: CaptureService
+    let send: @Sendable (DesktopEvent) -> Void
 
-    private func applyContents(to view: NSView) {
-        let nextContents: AnyObject = frame.surface ?? frame.image
-        if (view.layer?.contents as AnyObject?) !== nextContents { view.layer?.contents = nextContents }
-    }
-}
-
-private struct SwitcherThumbnailStripCard<WindowID: Hashable & Sendable>: View {
     @Environment(\.theme) private var theme
-
-    let entry: SwitcherVisualEntry<WindowID>
-    let isSelected: Bool
-    let onHover: @MainActor (Bool) -> Void
-    let onSelect: @MainActor () -> Void
-    let onInlineAction: @MainActor (SwitcherInlineAction) -> Void
+    @Environment(\.displayScale) private var displayScale
+    @FocusState private var isFiltering: Bool
+    @State private var query = ""
+    @State private var hoveredID: WindowSnapshot.ID?
+    @State private var frames: [WindowSnapshot.ID: CGImage] = [:]
+    @State private var scroll = ScrollPosition(idType: WindowSnapshot.ID.self)
 
     var body: some View {
-        let strokeStyle = isSelected ? theme.colors.accent : theme.colors.border
-        let cardFill = isSelected ? theme.colors[.selected] : AdaptiveColor(uniform: .clear)
-
-        return VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .topTrailing) {
-                thumbnailFrame(strokeStyle: strokeStyle)
-
-                if entry.candidate.spaceID > 0 {
-                    Text("S\(entry.candidate.spaceID.rawValue)").font(.caption2.weight(.semibold).monospacedDigit()).padding(.horizontal, 6).padding(.vertical, 2).background(
-                        .ultraThinMaterial, in: Capsule()
-                    ).padding(6)
+        let selectedID = state.selectedCandidate?.id
+        VStack(alignment: .leading, spacing: theme.spacing.md) {
+            HStack(spacing: theme.spacing.sm) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Filter windows", text: $query).textFieldStyle(.plain).focused($isFiltering).onSubmit { send(.switcherCommit) }.onKeyPress { press in
+                    Self.steps[press.key].map { step in send(.execute(command: .switcherMove(direction: step))) }.map { _ in KeyPress.Result.handled } ?? .ignored
                 }
-            }
-
-            HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.candidate.title.isEmpty ? entry.candidate.appName : entry.candidate.title).font(.callout.weight(.medium)).lineLimit(1)
-                    Text(entry.candidate.appName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                ForEach(policy.switcherProfiles, id: \.slot) { profile in
+                    let isCurrent = profile.slot == state.profile.slot
+                    Button {
+                        send(.switcherOpen(slot: profile.slot))
+                    } label: {
+                        Text(verbatim: "\(profile.slot) \(profile.title)").font(theme.typography.caption.weight(.medium)).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs)
+                            .background(theme.colors[isCurrent ? .selected : .hover], in: .capsule)
+                    }.buttonStyle(.plain).keyboardShortcut(String(profile.slot).first.map { digit in KeyboardShortcut(KeyEquivalent(digit)) }).accessibilityAddTraits(isCurrent ? .isSelected : [])
                 }
-                Spacer(minLength: 4)
-                if entry.candidate.isMinimized { Image(systemName: "minus.circle").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Minimized") }
-            }.frame(width: 172, alignment: .leading)
-        }.padding(8).background(cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).onHoverIntent(
-            dwell: .asymmetric, onHover
-        ).onTapGesture(perform: onSelect).accessibilityAddTraits(.isButton).contextMenu {
-            Button("Close (W)") { onInlineAction(.close) }
-            Button("Minimize (M)") { onInlineAction(.toggleMinimize) }
-            Button("Fullscreen (F)") { onInlineAction(.toggleFullscreen) }
-            Button("Hide App (H)") { onInlineAction(.hideApp) }
-            Button("Quit App (Q)", role: .destructive) { onInlineAction(.quitApp) }
-        }
-    }
-
-    private func thumbnailFrame(strokeStyle: AdaptiveColor) -> some View {
-        Group {
-            if let frame = entry.frame {
-                SwitcherSurfaceLayerView(frame: frame)
-            } else {
-                ZStack {
-                    Rectangle().fill(theme.colors.surface)
-                    Image(systemName: "macwindow").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
-                }
-            }
-        }.frame(width: 172, height: 108).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous)).overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(strokeStyle, lineWidth: isSelected ? 2 : 1)
-        }
-    }
-}
-
-public struct SwitcherPanelView<WindowID: Hashable & Sendable>: View {
-    private static var inlineShortcuts: [(label: String, action: SwitcherInlineAction)] {
-        [("W Close", .close), ("M Minimize", .toggleMinimize), ("F Fullscreen", .toggleFullscreen), ("H Hide", .hideApp), ("Q Quit", .quitApp)]
-    }
-
-    @Environment(\.theme) private var theme
-
-    public let controller: SwitcherPanelController<WindowID>
-    public let onActivate: @MainActor (SwitcherCandidate<WindowID>) -> Void
-    public let onInlineAction: @MainActor (SwitcherInlineAction, SwitcherCandidate<WindowID>) -> Void
-
-    public init(
-        controller: SwitcherPanelController<WindowID>, onActivate: @escaping @MainActor (SwitcherCandidate<WindowID>) -> Void = { _ in },
-        onInlineAction: @escaping @MainActor (SwitcherInlineAction, SwitcherCandidate<WindowID>) -> Void = { _, _ in }
-    ) {
-        self.controller = controller
-        self.onActivate = onActivate
-        self.onInlineAction = onInlineAction
-    }
-
-    public var body: some View {
-        let resolved = controller.state
-        let selectedCandidate = resolved.selectedCandidate
-        let entries = resolved.items.map { candidate in SwitcherVisualEntry(candidate: candidate, frame: controller.thumbnails[candidate.id]) }
-
-        VStack(alignment: .leading, spacing: 12) {
-            searchHeader(resolved: resolved)
-
-            if let previewFrame = controller.hoveredFrame {
-                SwitcherSurfaceLayerView(frame: previewFrame).frame(maxWidth: .infinity, minHeight: 160, maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.colors.border, lineWidth: 1)
-                }
-            }
-
+            }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).background(theme.colors.surface, in: .rect(cornerRadius: theme.radii.card))
+            thumbnail(of: hoveredID ?? selectedID)
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 10) {
-                    ForEach(entries) { entry in
-                        SwitcherThumbnailStripCard(
-                            entry: entry, isSelected: entry.id == selectedCandidate?.id,
-                            onHover: { admitted in
-                                controller.hoveredID =
-                                    switch (admitted, controller.hoveredID == entry.id) {
-                                    case (true, _): entry.id
-                                    case (false, true): nil
-                                    case (false, false): controller.hoveredID
-                                    }
-                            },
-                            onSelect: {
-                                controller.selectCandidate(entry.id)
-                                onActivate(entry.candidate)
-                            }, onInlineAction: { action in onInlineAction(action, entry.candidate) })
+                LazyHStack(spacing: theme.spacing.sm) {
+                    ForEach(state.items, id: \.id) { candidate in
+                        let isSelected = candidate.id == selectedID
+                        let badges: [String?] = [candidate.spaceID == 0 ? nil : "S\(candidate.spaceID.rawValue)", state.groupCounts[candidate.id].flatMap { count in count > 1 ? "×\(count)" : nil }]
+                        Button {
+                            [DesktopEvent.switcherSelect(candidate.id), .switcherCommit].forEach(send)
+                        } label: {
+                            VStack(alignment: .leading, spacing: theme.spacing.xs) {
+                                thumbnail(of: candidate.id).aspectRatio(1.6, contentMode: .fit).overlay(alignment: .topTrailing) {
+                                    HStack(spacing: theme.spacing.xxs) {
+                                        ForEach(badges.compactMap(\.self), id: \.self) { badge in
+                                            Text(verbatim: badge).font(theme.typography.caption2.weight(.semibold).monospacedDigit()).padding(.horizontal, theme.spacing.xs).padding(
+                                                .vertical, theme.spacing.xxs
+                                            ).background(.ultraThinMaterial, in: .capsule)
+                                        }
+                                    }.padding(theme.spacing.xs)
+                                }
+                                HStack(spacing: theme.spacing.xs) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(candidate.title.isEmpty ? candidate.appName : candidate.title).font(theme.typography.callout.weight(.medium))
+                                        Text(candidate.appName).font(theme.typography.caption2).foregroundStyle(.secondary)
+                                    }.lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    candidate.isMinimized ? Image(systemName: "minus.circle").font(theme.typography.caption2).foregroundStyle(.secondary).accessibilityLabel("Minimized") : nil
+                                }
+                            }.padding(theme.spacing.sm).background(theme.colors[.selected].opacity(isSelected ? 1 : 0), in: .rect(cornerRadius: theme.radii.panel)).contentShape(.rect)
+                        }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : []).containerRelativeFrame(.horizontal, count: policy.switcherColumns, spacing: theme.spacing.sm)
+                            .contextMenu { actions(after: [.switcherSelect(candidate.id)]).labelStyle(.titleOnly) }.onHoverIntent(dwell: .asymmetric) { admitted in
+                                hoveredID = admitted ? candidate.id : hoveredID.flatMap { current in current == candidate.id ? nil : current }
+                            }.task {
+                                frames[candidate.id] =
+                                    (try? await capture.captureWindow(candidate.id.rawValue, scale: displayScale, longestSide: Int(Self.size.width * displayScale)).image) ?? frames[candidate.id]
+                            }
                     }
-                }.padding(.horizontal, 4)
-            }.scrollIndicators(.hidden)
-
-            shortcutFooter(selectedCandidate: selectedCandidate, itemCount: resolved.items.count)
-        }.padding(14).frame(minWidth: 560)
-    }
-
-    private func searchHeader(resolved: SwitcherState<WindowID>) -> some View {
-        @Bindable var bindableController = controller
-        return HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("Filter windows", text: $bindableController.query).textFieldStyle(.plain)
-
-            HStack(spacing: 6) { ForEach(controller.profiles, id: \.slot) { profile in profileChip(profile: profile, isCurrent: resolved.profile.slot == profile.slot) } }
-        }.padding(.horizontal, 10).padding(.vertical, 8).background(theme.colors.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func profileChip(profile: SwitcherProfile, isCurrent: Bool) -> some View {
-        let chipStyle = isCurrent ? theme.colors[.selected] : theme.colors[.hover]
-        let titleText = "\(profile.slot) \(profile.title)"
-        return Button {
-            controller.selectProfile(slot: profile.slot)
-        } label: {
-            Text(titleText).font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 4)
-        }.buttonStyle(.plain).background(chipStyle, in: Capsule())
-    }
-
-    private func shortcutFooter(selectedCandidate: SwitcherCandidate<WindowID>?, itemCount: Int) -> some View {
-        HStack(spacing: 12) {
-            ForEach(Self.inlineShortcuts, id: \.action) { shortcut in
-                Button(shortcut.label) { if let selectedCandidate { onInlineAction(shortcut.action, selectedCandidate) } }.buttonStyle(.borderless).disabled(selectedCandidate == nil)
+                }.scrollTargetLayout()
+            }.scrollPosition($scroll).scrollIndicators(.hidden).fixedSize(horizontal: false, vertical: true).onChange(of: selectedID, initial: true) { _, selected in
+                selected.map { id in scroll.scrollTo(id: id, anchor: .center) }
             }
-            Spacer()
-            Text("\(itemCount) windows").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }.font(.caption)
+            HStack(spacing: theme.spacing.md) {
+                actions(after: []).buttonStyle(.borderless).disabled(selectedID == nil)
+                Spacer()
+                Text("^[\(state.items.count) window](inflect: true)").monospacedDigit().foregroundStyle(.secondary)
+            }.font(theme.typography.caption)
+        }.padding(theme.spacing.md).frame(width: Self.size.width, height: Self.size.height).defaultFocus($isFiltering, true).onChange(of: query) { send(.switcherQueryChanged(query)) }
+    }
+
+    private func thumbnail(of id: WindowSnapshot.ID?) -> some View {
+        let shape = RoundedRectangle(cornerRadius: theme.radii.card)
+        let isSelected = state.selectedCandidate.map { selected in selected.id == id } ?? false
+        return shape.fill(theme.colors.surface).overlay {
+            switch id.flatMap({ shown in frames[shown] }) {
+            case let image?: Image(decorative: image, scale: 1).resizable().scaledToFit()
+            case nil: Image(systemName: "macwindow").font(theme.typography.title2).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+        }.clipShape(shape).overlay { shape.strokeBorder(isSelected ? theme.colors.accent : theme.colors.border, lineWidth: isSelected ? 2 : 1) }
+    }
+
+    private func actions(after prelude: [DesktopEvent]) -> some View {
+        ForEach(SystemWindowCommand.allCases, id: \.self) { action in
+            let (title, shortcut, role) = action.traits
+            let glyphs: String = zip([EventModifiers.control, .option, .shift, .command], "⌃⌥⇧⌘").filter { flag, _ in shortcut.modifiers.contains(flag) }.map { _, glyph in String(glyph) }.joined()
+            Button(role: role) {
+                prelude.forEach(send)
+                send(.execute(command: .switcherAction(action: action)))
+            } label: {
+                Label {
+                    Text(title)
+                } icon: {
+                    Text(verbatim: glyphs + shortcut.key.character.uppercased())
+                }
+            }.keyboardShortcut(shortcut)
+        }
     }
 }

@@ -1,5 +1,6 @@
 internal import AppKit
-internal import Errors
+internal import CasePathsCore
+package import Errors
 package import Foundation
 package import Logging
 internal import Processes
@@ -49,9 +50,8 @@ package struct SoftwareUpdate: Service {
         func standardUserDriverDidReceiveUserAttention(forUpdate _: SUAppcastItem) { dismiss() }
 
         func standardUserDriverWillFinishUpdateSession() {
-            let application = NSApplication.shared
             dismiss()
-            _ = exchange(&restore, with: nil).flatMap { policy in application.activationPolicy() == .regular ? policy : nil }.flatMap(activate).map { refusal in
+            _ = exchange(&restore, with: nil).flatMap { policy in NSApplication.shared.activationPolicy() == .regular ? policy : nil }.flatMap(activate).map { refusal in
                 logger.warning("Could not restore the application activation policy after showing a software update", error: refusal)
             }
         }
@@ -66,16 +66,17 @@ package struct SoftwareUpdate: Service {
         }
     }
 
-    private let logger: Logger
-    private let bundle: Bundle
+    private let updater: SPUUpdater
+    private let delegate: Delegate
+    package let startupError: DomainError<ApplicationReason>?
 
-    package init(logger: Logger = Logger(label: String(reflecting: Self.self)), bundle: Bundle = .main) { (self.logger, self.bundle) = (logger, bundle) }
-
-    @MainActor package func run() async throws {
+    @MainActor package init(logger: Logger = Logger(label: String(reflecting: Self.self)), bundle: Bundle = .main) {
         let delegate = Delegate(logger: logger)
         let updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: SPUStandardUserDriver(hostBundle: bundle, delegate: delegate), delegate: delegate)
-        do { try updater.start() } catch { logger.error("Software update service could not start", error: DomainError<ApplicationReason>(subject: bundle.bundlePath, error)) }
-        try await gracefulShutdown()
-        extendLifetime((updater, delegate))
+        let startupError: DomainError<ApplicationReason>? = Result { try updater.start() }[case: \.failure].map { error in DomainError(subject: bundle.bundlePath, error) }
+        _ = startupError.map { error in logger.error("Software update service could not start", error: error) }
+        (self.updater, self.delegate, self.startupError) = (updater, delegate, startupError)
     }
+
+    package func run() async throws { try await gracefulShutdown() }
 }

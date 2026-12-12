@@ -16,7 +16,7 @@ struct AccessibilitySnapshot: Sendable {
 
     // --- [CONSTANTS]
 
-    private static let levels = (modal: CGWindowLevelForKey(.modalPanelWindow), menuBar: CGWindowLevelForKey(.mainMenuWindow), popUp: CGWindowLevelForKey(.popUpMenuWindow))
+    private static let levels = (popUps: Set([CGWindowLevelForKey(.modalPanelWindow), CGWindowLevelForKey(.popUpMenuWindow)]), menuBar: CGWindowLevelForKey(.mainMenuWindow))
 
     // --- [PROPERTIES]
 
@@ -42,14 +42,9 @@ struct AccessibilitySnapshot: Sendable {
                 element.window.flatMap { number in described.contains(number) ? nil : (number, element.id) }
             }
         ) { first, _ in first }
-        let drawn: [(window: InstanceState.Window, popUp: Bool)] = windows.filter { row in row.onScreen && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }
-            .compactMap { row -> (window: InstanceState.Window, popUp: Bool)? in
-                switch row.layer {
-                case Self.levels.modal, Self.levels.popUp: (row, true)
-                case ..<Self.levels.menuBar: (row, false)
-                default: nil
-                }
-            }
+        let drawn: [(window: InstanceState.Window, popUp: Bool)] = windows.filter { row in row.onScreen && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }.map {
+            row in (window: row, popUp: Self.levels.popUps.contains(row.layer))
+        }.filter { drawn in drawn.popUp || drawn.window.layer < Self.levels.menuBar }
         return (described, hosts, drawn)
     }
 }

@@ -1,18 +1,23 @@
 import Foundation
 import os
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-private func level(_ severity: UInt8) -> OSLogType? {
-    switch severity {
-    case 0: .debug
-    case 1: .info
-    case 2: .default
-    case 3: .error
-    case 4: .fault
-    default: nil
+private enum Severity: UInt8 {
+    case debug, info, `default`, error, fault
+
+    var type: OSLogType {
+        switch self {
+        case .debug: .debug
+        case .info: .info
+        case .default: .default
+        case .error: .error
+        case .fault: .fault
+        }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func handle(_ log: OpaquePointer) -> Unmanaged<OSLog> { unsafe Unmanaged.fromOpaque(UnsafeRawPointer(log)) }
 
@@ -30,11 +35,11 @@ private func handle(_ log: OpaquePointer) -> Unmanaged<OSLog> { unsafe Unmanaged
 }
 
 @c(rasm_log_enabled) public func isLogEnabled(_ log: OpaquePointer, _ severity: UInt8) -> UInt8 {
-    level(severity).map { type in unsafe handle(log).takeUnretainedValue().isEnabled(type: type) } == true ? 1 : 0
+    Severity(rawValue: severity).map { level in unsafe handle(log).takeUnretainedValue().isEnabled(type: level.type) ? 1 : 0 } ?? 0
 }
 
 @c(rasm_log_write) public func writeLog(_ log: OpaquePointer, _ severity: UInt8, _ message: UnsafePointer<CChar>) {
-    level(severity).map { type in Logger(unsafe handle(log).takeUnretainedValue()).log(level: type, "\(unsafe String(cString: message), privacy: .public)") }
+    Severity(rawValue: severity).map { level in Logger(unsafe handle(log).takeUnretainedValue()).log(level: level.type, "\(unsafe String(cString: message), privacy: .public)") }
 }
 
 @c(rasm_log_close) public func closeLog(_ log: OpaquePointer?) { unsafe log.map { log in unsafe handle(log).release() } }

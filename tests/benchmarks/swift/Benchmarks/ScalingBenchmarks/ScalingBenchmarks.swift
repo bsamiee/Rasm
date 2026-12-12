@@ -81,7 +81,7 @@ private func measureScalingSearch(_ items: [SearchItem]) -> Int {
 }
 
 private func measureScalingStripAxis(_ requests: [AxisSolveRequest]) -> Int {
-    let spans = StripAxisSolver.solve(requests, availableSpace: canvasBounds.width, gap: 4, isTabbed: false)
+    let spans = requests.spans(in: canvasBounds.width, gap: 4)
     var digest = Hasher()
     digest.combine(spans.count)
     for span in spans.prefix(16) { digest.combine(span) }

@@ -28,6 +28,8 @@ extension CGSize {
 extension CGRect {
     public var isFiniteNonEmpty: Bool { !isNull && !isInfinite && minX.isFinite && minY.isFinite && width.isFinite && height.isFinite && width > 0 && height > 0 }
 
+    public func flippedTopLeft(in container: CGRect) -> CGRect { CGRect(x: minX - container.minX, y: container.maxY - maxY, width: width, height: height) }
+
     public func pixelAligned(scale: CGFloat) -> CGRect {
         let alignedMinX = minX.pixelAligned(scale: scale)
         let alignedMinY = minY.pixelAligned(scale: scale)

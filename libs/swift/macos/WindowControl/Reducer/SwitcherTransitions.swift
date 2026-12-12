@@ -1,78 +1,50 @@
-public import WindowLayout
+internal import CasePathsCore
+internal import WindowLayout
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-extension PlacementTransitions {
+extension DesktopState {
     // --- [SESSION]
 
-    public static func openSwitcher(slot: Int, state: inout DesktopState) -> [DesktopEffect] {
-        guard let profile = state.policy.switcherProfiles.first(where: { profile in profile.slot == slot }) ?? state.policy.switcherProfiles.first else { return [] }
-        let resolved = resolveSwitcher(profile: profile, query: "", selectedID: state.focusedWindowID, state: state)
-        let teardown: [DesktopEffect] = if case .switcher = state.interactionMode { [] } else { exitCurrentMode(state: &state) }
-        state.interactionMode = .switcher(resolved)
-        return teardown + [.presentSwitcher(resolved)]
+    mutating func openSwitcher(slot: Int) -> [DesktopEffect] {
+        (policy.switcherProfiles.first { profile in profile.slot == slot } ?? policy.switcherProfiles.first).map { (profile: SwitcherProfile) -> [DesktopEffect] in
+            let (query, selection, teardown): (String, WindowSnapshot.ID?, [DesktopEffect]) =
+                switch interactionMode {
+                case .switcher(let current): (current.query, nil, [])
+                case .idle, .radial, .dragging, .zoneEditing, .swiping: ("", focusedWindowID, exitInteractionMode())
+                }
+            return teardown + show(SwitcherState(profile, query: query, selecting: selection, in: self))
+        } ?? []
     }
 
-    public static func updateSwitcherQuery(_ query: String, state: inout DesktopState) -> [DesktopEffect] {
-        guard case .switcher(let current) = state.interactionMode else { return [] }
-        let updated = resolveSwitcher(profile: current.profile, query: query, selectedID: current.selectedCandidate?.id, state: state)
-        state.interactionMode = .switcher(updated)
-        return [.presentSwitcher(updated)]
+    mutating func refreshSwitcher(query: String? = nil, selecting selection: WindowSnapshot.ID? = nil) -> [DesktopEffect] {
+        interactionMode[case: \.switcher].map { current in show(SwitcherState(current.profile, query: query ?? current.query, selecting: selection ?? current.selectedCandidate?.id, in: self)) } ?? []
     }
 
-    public static func selectSwitcherWindow(_ windowID: WindowSnapshot.ID, state: inout DesktopState) -> [DesktopEffect] {
-        guard case .switcher(let current) = state.interactionMode else { return [] }
-        let updated = resolveSwitcher(profile: current.profile, query: current.query, selectedID: windowID, state: state)
-        state.interactionMode = .switcher(updated)
-        return [.presentSwitcher(updated)]
+    mutating func stepSwitcher(_ direction: SwitcherNavigation) -> [DesktopEffect] {
+        interactionMode[case: \.switcher].map { current in show(current.navigating(direction, columns: policy.switcherColumns)) } ?? openSwitcher(slot: 1)
     }
 
-    public static func stepSwitcher(direction: SwitcherNavigation, state: inout DesktopState) -> [DesktopEffect] {
-        guard case .switcher(let current) = state.interactionMode else { return openSwitcher(slot: 1, state: &state) }
-        let updated = current.navigating(direction, columns: state.policy.switcherColumns)
-        state.interactionMode = .switcher(updated)
-        return [.presentSwitcher(updated)]
+    mutating func commitSwitcher() -> [DesktopEffect] {
+        let selection = interactionMode[case: \.switcher]?.selectedCandidate?.id
+        return cancelSwitcher() + focus(selection)
     }
 
-    public static func commitSwitcher(state: inout DesktopState) -> [DesktopEffect] {
-        guard case .switcher(let current) = state.interactionMode else { return [] }
-        let cleanup = cancelSwitcher(state: &state)
-        guard let candidate = current.selectedCandidate, let window = state.windows[candidate.id] else { return cleanup }
-        return cleanup + focusWindow(window, state: &state)
+    mutating func cancelSwitcher() -> [DesktopEffect] {
+        interactionMode[case: \.switcher].map { (_: SwitcherState) -> [DesktopEffect] in
+            interactionMode = .idle
+            return [.hideSwitcher]
+        } ?? []
     }
 
-    public static func cancelSwitcher(state: inout DesktopState) -> [DesktopEffect] {
-        guard case .switcher = state.interactionMode else { return [] }
-        state.interactionMode = .idle
-        return [.hideSwitcher]
+    mutating func performSwitcherAction(_ command: SystemWindowCommand) -> [DesktopEffect] {
+        interactionMode[case: \.switcher]?.selectedCandidate.map { window in execute(.system(command: command), on: .window(id: window.id)) } ?? []
     }
 
-    // --- [CANDIDATES]
+    // --- [RESOLUTION]
 
-    public static func applySwitcherInlineAction(_ action: SwitcherInlineAction, state: inout DesktopState) -> [DesktopEffect] {
-        guard case .switcher(let current) = state.interactionMode, let candidate = current.selectedCandidate, let window = state.windows[candidate.id] else { return [] }
-        let systemCommand: SystemWindowCommand =
-            switch action {
-            case .close: .close
-            case .toggleMinimize: .minimize
-            case .toggleFullscreen: .fullscreen
-            case .hideApp: .hide
-            case .quitApp: .quit
-            }
-        return [.performSystemCommand(windowID: window.id, pid: window.pid, bundleID: window.bundleID, command: systemCommand)]
-    }
-
-    static func refreshSwitcher(state: inout DesktopState) -> [DesktopEffect] {
-        guard case .switcher(let current) = state.interactionMode else { return [] }
-        let updated = resolveSwitcher(profile: current.profile, query: current.query, selectedID: current.selectedCandidate?.id, state: state)
-        guard updated != current else { return [] }
-        state.interactionMode = .switcher(updated)
-        return [.presentSwitcher(updated)]
-    }
-
-    private static func resolveSwitcher(profile: SwitcherProfile, query: String, selectedID: WindowSnapshot.ID?, state: DesktopState) -> SwitcherState<WindowSnapshot.ID> {
-        SwitcherState.resolve(
-            profile: profile, candidates: state.switcherCandidates, activeAppBundleID: state.focusedWindowID.flatMap { state.windows[$0]?.bundleID }, activeSpaceID: state.activeSpaceID,
-            activeDisplayID: state.activeDisplayID, query: query, selectedID: selectedID)
+    private mutating func show(_ next: SwitcherState) -> [DesktopEffect] {
+        let previous = exchange(&interactionMode, with: .switcher(next))
+        return previous == .switcher(next) ? [] : [.presentSwitcher(next)]
     }
 }

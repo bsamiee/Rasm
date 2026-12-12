@@ -31,7 +31,8 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
                 switch access {
                 case .granted: .granted
                 case .denied: .denied
-                default: .notDetermined
+                case .unknown: .notDetermined
+                @unknown default: .notDetermined
                 }
         }
     }
@@ -58,6 +59,10 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
 
     private static let responsible = Result { () throws(Errno) -> pid_t in try ProcessResponsibility.responsible(for: getpid()) }
 
+    private static let hid: [IOHIDAccessType: Status] = [kIOHIDAccessTypeGranted: .granted, kIOHIDAccessTypeDenied: .denied]
+
+    private static let automation: [OSStatus: Status] = [noErr: .granted, OSStatus(errAEEventNotPermitted): .denied, OSStatus(errAEEventWouldRequireUserConsent): .notDetermined]
+
     private var traits: (service: String, anchor: String, check: (() -> Status?)?, request: (() async -> Bool)?) {
         switch self {
         case .accessibility:
@@ -66,8 +71,8 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
                 { unsafe AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary) }
             )
         case .screenCapture: ("kTCCServiceScreenCapture", "Privacy_ScreenCapture", { CGPreflightScreenCaptureAccess() ? .granted : nil }, { CGRequestScreenCaptureAccess() })
-        case .postEvent: ("kTCCServicePostEvent", "Privacy_Accessibility", { Self.hidStatus(kIOHIDRequestTypePostEvent) }, { IOHIDRequestAccess(kIOHIDRequestTypePostEvent) })
-        case .listenEvent: ("kTCCServiceListenEvent", "Privacy_ListenEvent", { Self.hidStatus(kIOHIDRequestTypeListenEvent) }, { IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) })
+        case .postEvent: ("kTCCServicePostEvent", "Privacy_Accessibility", { Self.hid[IOHIDCheckAccess(kIOHIDRequestTypePostEvent)] }, { IOHIDRequestAccess(kIOHIDRequestTypePostEvent) })
+        case .listenEvent: ("kTCCServiceListenEvent", "Privacy_ListenEvent", { Self.hid[IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)] }, { IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) })
         case .appleEvents: ("kTCCServiceAppleEvents", "Privacy_Automation", nil, nil)
         case .camera: ("kTCCServiceCamera", "Privacy_Camera", { Self.captureStatus(.video) }, { await AVCaptureDevice.requestAccess(for: .video) })
         case .microphone: ("kTCCServiceMicrophone", "Privacy_Microphone", { Self.captureStatus(.audio) }, { await AVCaptureDevice.requestAccess(for: .audio) })
@@ -94,14 +99,6 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    private static func hidStatus(_ type: IOHIDRequestType) -> Status? {
-        switch IOHIDCheckAccess(type) {
-        case kIOHIDAccessTypeGranted: .granted
-        case kIOHIDAccessTypeDenied: .denied
-        default: nil
-        }
-    }
-
     private static func captureStatus(_ mediaType: AVMediaType) -> Status {
         switch AVCaptureDevice.authorizationStatus(for: mediaType) {
         case .authorized: .granted
@@ -113,55 +110,40 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
     }
 
     private var preflight: Status {
-        switch (self, Status(TCCAccessPreflight(traits.service as CFString, nil))) {
-        case (.accessibility, .granted): .denied
-        case (_, let status): status
+        let status: Status = if #_hasSymbol(TCCAccessPreflight) { Status(TCCAccessPreflight(traits.service as CFString, nil)) } else { .notDetermined }
+        return switch status {
+        case .granted where self == .accessibility: .denied
+        case .granted, .denied, .notDetermined, .restricted: status
         }
     }
 
-    private func restricting(_ status: Status) -> Status { status != .granted && TCCAccessRestricted(traits.service as CFString) ? .restricted : status }
-
-    private var notificationName: String? {
-        unsafe tcc_service_singleton_for_CF_name(traits.service as CFString).flatMap { service in
-            switch Int(unsafe tcc_authorization_changed_for_service_notification_name(service, nil, 0)) {
-            case let length where length > 0:
-                String(unsafeUninitializedCapacity: length + 1) { bytes in
-                    unsafe bytes.withMemoryRebound(to: CChar.self) { name in
-                        Int(unsafe tcc_authorization_changed_for_service_notification_name(service, name.baseAddress, name.count)) == length ? length : 0
-                    }
-                }
-            case _: nil
-            }
-        }
-    }
+    private func restricting(_ status: Status) -> Status { status != .granted && isRestricted ? .restricted : status }
 
     package var settingsURL: URL { URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(traits.anchor)") ?? URL(filePath: "/System/Applications/System Settings.app") }
 
-    package var status: Status { restricting(traits.check?() ?? preflight) }
+    package var isRestricted: Bool { if #_hasSymbol(TCCAccessRestricted) { TCCAccessRestricted(traits.service as CFString) } else { false } }
 
-    package func status(for auditToken: audit_token_t) -> Status { restricting(Status(TCCAccessPreflightWithAuditToken(traits.service as CFString, auditToken, nil))) }
+    package func status(for process: audit_token_t? = nil) -> Status {
+        let access: Status =
+            switch process {
+            case let token?: if #_hasSymbol(TCCAccessPreflightWithAuditToken) { Status(TCCAccessPreflightWithAuditToken(traits.service as CFString, token, nil)) } else { .notDetermined }
+            case nil: traits.check?() ?? preflight
+            }
+        return restricting(access)
+    }
 
     package static func appleEventsStatus(
         of target: NSAppleEventDescriptor, eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompt: Bool = false
-    ) -> Status {
-        let status: Status =
-            switch unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompt) {
-            case noErr: .granted
-            case OSStatus(errAEEventNotPermitted): .denied
-            case OSStatus(errAEEventWouldRequireUserConsent): .notDetermined
-            default: appleEvents.preflight
-            }
-        return appleEvents.restricting(status)
-    }
+    ) -> Status { appleEvents.restricting(automation[unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompt)] ?? appleEvents.preflight) }
 
     package var missing: DomainError<PrivacyReason>? {
         let reason: PrivacyReason? =
-            switch (status, Self.responsible) {
+            switch (status(), Self.responsible) {
             case (.granted, _): nil
             case (.restricted, _): .restricted(settings: settingsURL)
-            case (_, .failure(let error)): .system(error)
+            case (.denied, .failure(let error)), (.notDetermined, .failure(let error)): .system(error)
             case (.denied, .success(let responsible)): .denied(responsible: ProcessInstance.name(of: responsible), settings: settingsURL)
-            case (.notDetermined, .success(let responsible)): .unknown(responsible: ProcessInstance.name(of: responsible), settings: settingsURL)
+            case (.notDetermined, .success(let responsible)): .notDetermined(responsible: ProcessInstance.name(of: responsible), settings: settingsURL)
             }
         return reason.map { reason in DomainError(subject: rawValue, reason: reason) }
     }
@@ -172,9 +154,8 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
 
     @concurrent package static func request(_ permissions: [Self]) async -> [DomainError<PrivacyReason>] {
         await withTaskExecutorPreference(requests) {
-            await (responsible == .success(getpid()) ? permissions : []).filter { permission in permission.status == .notDetermined }.compactMap(\.traits.request).async.reduce(into: ()) {
-                _, request in _ = await request()
-            }
+            let prompts: [() async -> Bool] = (responsible == .success(getpid()) ? permissions : []).filter { permission in permission.status() == .notDetermined }.compactMap(\.traits.request)
+            await prompts.async.reduce(into: ()) { _, prompt in _ = await prompt() }
             return permissions.compactMap(\.missing)
         }
     }
@@ -182,12 +163,26 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
     package static func changes(of permissions: [Self]) throws(DomainError<PrivacyReason>) -> some AsyncSequence<[Self: Status], Never> & Sendable {
         let tracked = Set(permissions)
         let names = try tracked.map { permission throws(DomainError<PrivacyReason>) -> String in
-            switch permission.notificationName {
+            let name: String? =
+                if #_hasSymbol(unsafe tcc_service_singleton_for_CF_name), #_hasSymbol(unsafe tcc_authorization_changed_for_service_notification_name) {
+                    unsafe tcc_service_singleton_for_CF_name(permission.traits.service as CFString).flatMap { service in
+                        switch Int(unsafe tcc_authorization_changed_for_service_notification_name(service, nil, 0)) {
+                        case let length where length > 0:
+                            String(unsafeUninitializedCapacity: length + 1) { bytes in
+                                unsafe bytes.withMemoryRebound(to: CChar.self) { name in
+                                    Int(unsafe tcc_authorization_changed_for_service_notification_name(service, name.baseAddress, name.count)) == length ? length : 0
+                                }
+                            }
+                        case _: nil
+                        }
+                    }
+                } else { nil }
+            return switch name {
             case let name? where !name.isEmpty: name
             case .some, nil: throw .init(subject: permission.rawValue, reason: .notificationUnavailable)
             }
         }
         let wakes = try DomainError<PrivacyReason>.catching(subject: String(describing: Self.self), as: PrivacyReason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
-        return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status) }) }.removeDuplicates()
+        return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status()) }) }.removeDuplicates()
     }
 }

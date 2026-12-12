@@ -15,7 +15,7 @@ internal import WindowLayout
             let x = column == 2 && row < 2 ? 4600 : column * 1920
             return DisplayFrame(id: DisplayFrame.ID(rawValue: UInt32(index + 1)), bounds: CGRect(origin: CGPoint(x: x, y: row * 1080), size: size), scale: 1, isMain: index == 0)
         }
-        let ids = DisplayFrame.clockwise(displays.reversed(), id: \.id, bounds: \.bounds).map(\.id)
+        let ids = DisplayFrame.clockwise(displays.reversed(), bounds: \.bounds).map(\.id)
         let expected: [DisplayFrame.ID] = [1, 2, 3, 6, 9, 8, 7, 4, 5]
         expectNoDifference(ids, expected)
     }
@@ -29,8 +29,8 @@ internal import WindowLayout
         expectNoDifference(DisplayFrame.directionalTarget(from: 1, direction: .right, in: displays)?.id, 2)
         expectNoDifference(DisplayFrame.directionalTarget(from: 3, direction: .right, in: displays, wrap: true)?.id, 1)
         expectNoDifference(DisplayFrame.directionalTarget(from: 3, direction: .right, in: displays, wrap: false)?.id, nil)
-        expectNoDifference(DisplayFrame.outerEdgeDisplay(for: .minXEdge, in: displays)?.id, 1)
-        expectNoDifference(DisplayFrame.outerEdgeDisplay(for: .maxXEdge, in: displays)?.id, 3)
+        expectNoDifference(DisplayFrame.outerEdgeDisplay(for: .left, in: displays)?.id, 1)
+        expectNoDifference(DisplayFrame.outerEdgeDisplay(for: .right, in: displays)?.id, 3)
 
         let spanning = CGRect(x: 1700, y: 100, width: 1400, height: 800)
         expectNoDifference(DisplayFrame.stackTarget(for: spanning, in: displays)?.id, 2)
@@ -41,7 +41,7 @@ internal import WindowLayout
         let notched = DisplayFrame(
             id: 1, bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), usableBounds: CGRect(x: 0, y: 38, width: 1728, height: 1079), diagonalInches: 16.2, isMain: true, isBuiltIn: true)
         let policy = PaddingPolicy(outer: PaddingInsets(top: 10, bottom: 10, left: 12, right: 12), externalBar: 20, windowGap: 8, ignoreNotch: false, minimumDiagonalInches: 14)
-        let padded = notched.paddedBounds(using: policy, stageManagerStripWidth: 500)
+        let padded = notched.paddedBounds(using: policy, stageManager: (.left, 500))
         expectNoDifference(padded, CGRect(x: 262, y: 68, width: 1454, height: 1039))
     }
 
@@ -52,9 +52,9 @@ internal import WindowLayout
         let exterior = DisplayFrame(id: 4, bounds: CGRect(x: 1600, y: 1000, width: 800, height: 800))
         let displays = [upper, exterior, source, middle]
 
-        let sourceRight = DisplayFrame.outerEdgeDisplay(for: .maxXEdge, from: source.id, in: displays)?.id
-        let upperRight = DisplayFrame.outerEdgeDisplay(for: .maxXEdge, from: upper.id, in: displays)?.id
-        let exteriorLeft = DisplayFrame.outerEdgeDisplay(for: .minXEdge, from: exterior.id, in: displays)?.id
+        let sourceRight = DisplayFrame.outerEdgeDisplay(for: .right, in: displays, from: source.id)?.id
+        let upperRight = DisplayFrame.outerEdgeDisplay(for: .right, in: displays, from: upper.id)?.id
+        let exteriorLeft = DisplayFrame.outerEdgeDisplay(for: .left, in: displays, from: exterior.id)?.id
         expectNoDifference(sourceRight, exterior.id)
         expectNoDifference(upperRight, upper.id)
         expectNoDifference(exteriorLeft, source.id)
@@ -65,7 +65,7 @@ internal import WindowLayout
         let left = DisplayFrame(id: 2, bounds: CGRect(x: 0, y: 240, width: 1200, height: 700))
         let lower = DisplayFrame(id: 3, bounds: CGRect(x: 0, y: 940, width: 900, height: 700))
 
-        expectNoDifference(DisplayFrame.zOrdered([right, lower, left]).map(\.id), [2, 1, 3])
+        expectNoDifference(DisplayFrame.zOrdered([right, lower, left], bounds: \.bounds).map(\.id), [2, 1, 3])
     }
 
     @Test func stackTargetPrefersMainDisplayWhenTheWindowIsEquallySplit() {

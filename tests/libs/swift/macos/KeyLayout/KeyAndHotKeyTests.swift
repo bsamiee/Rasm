@@ -63,19 +63,19 @@ import Testing
     }
 
     @Test func keyStrokesRespectModifiersAndRejectUnmappedModifiedCharacters() throws {
-        let direct = try Key.code(12).strokes(holding: [.command]) { _, _ in nil }
+        let direct = try KeyChord(.code(12), [.command]).strokes { _, _ in nil }
         expectNoDifference(direct, [Stroke(code: 12, flags: Modifier.command.key.flag, text: nil)])
 
-        let mapped = try Key.character("a").strokes(holding: [.option]) { _, _ in [Stroke(code: 0, flags: Modifier.option.key.flag, text: .unicode("å"))] }
+        let mapped = try KeyChord(.character("a"), [.option]).strokes { _, _ in [Stroke(code: 0, flags: Modifier.option.key.flag, text: .unicode("å"))] }
         expectNoDifference(mapped, [Stroke(code: 0, flags: Modifier.option.key.flag, text: .unicode("å"))])
 
-        let newlineWithModifier = try Key.character("\n").strokes(holding: [.command]) { _, _ in nil }
+        let newlineWithModifier = try KeyChord(.character("\n"), [.command]).strokes { _, _ in nil }
         expectNoDifference(newlineWithModifier, [Stroke(code: Key.Special.return.codes.key, flags: Modifier.command.key.flag, text: nil)])
 
-        let fallback = try Key.character("é").strokes(holding: []) { _, _ in nil }
+        let fallback = try KeyChord(.character("é")).strokes { _, _ in nil }
         expectNoDifference(fallback, [Stroke(code: Key.unmappedCode, flags: [], text: .unicode("é"))])
 
-        let thrown = #expect(throws: DomainError<KeyLayoutReason>.self) { _ = try Key.character("é").strokes(holding: [.command, .shift]) { _, _ in nil } }
+        let thrown = #expect(throws: DomainError<KeyLayoutReason>.self) { _ = try KeyChord(.character("é"), [.command, .shift]).strokes { _, _ in nil } }
         expectNoDifference(thrown?.subject, "command+shift+é")
         expectNoDifference(thrown?.reason, .absent)
 

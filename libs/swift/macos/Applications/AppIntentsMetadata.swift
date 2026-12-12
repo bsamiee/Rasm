@@ -63,19 +63,14 @@ extension Installation {
 extension Installation.AppIntent {
     static func declared(by application: Bundle) throws(DomainError<ApplicationReason>) -> [Self] {
         let frameworks = [application.privateFrameworksURL, application.sharedFrameworksURL].compactMap(\.self)
-        let folders: [URL] = [application.builtInPlugInsURL, application.bundleURL.appending(components: "Contents", "Extensions", directoryHint: .isDirectory)].compactMap(\.self)
-        let extensions: [Bundle] = try DomainError<ApplicationReason>.catching(subject: application.bundlePath) {
-            try folders.flatMap { folder throws -> [URL] in try folder.ifPresent { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentTypeKey]) } ?? [] }
-                .filter { entry throws -> Bool in try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .applicationExtension) == true }.compactMap { entry in
-                    Bundle(url: entry)
-                }
-        }
+        let extensions: [Bundle] = try [application.builtInPlugInsURL, application.bundleURL.appending(components: "Contents", "Extensions", directoryHint: .isDirectory)].compactMap(\.self).map {
+            (folder: URL) throws(DomainError<ApplicationReason>) -> [URL] in try folder.entries(conformingTo: .applicationExtension)
+        }.joined().compactMap { (entry: URL) -> Bundle? in Bundle(url: entry) }
         let batches = sequence(state: (owners: OrderedSet([application] + extensions), next: 0)) {
             (state: inout (owners: OrderedSet<Bundle>, next: Int)) -> Result<[Self], DomainError<ApplicationReason>>? in
-            (state.next..<state.owners.count).first.map { index in
-                state.next = index + 1
+            state.owners.elements.dropFirst(state.next).first.map { owner in
+                state.next += 1
                 return Result { () throws(DomainError<ApplicationReason>) -> [Self] in
-                    let owner = state.owners[index]
                     let extracts: [Extract] = try ["extract.actionsdata", "extract.packagedata"].compactMap { name in owner.resourceURL?.appending(components: "Metadata.appintents", name) }.map {
                         file throws(DomainError<ApplicationReason>) -> Extract? in
                         try DomainError<ApplicationReason>.catching(subject: file.path(percentEncoded: false)) {

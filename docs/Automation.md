@@ -40,7 +40,7 @@ One tool call:
 1. Agent calls a tool, for example `act`, over MCP
 2. Tool code in `libs/typescript/ai/automation-tools` decides what to do
 3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.node.ts`
-4. `libs/swift/macos/AutomationServer/AutomationRequest.swift` maps the request to the `Automation` module
+4. `libs/swift/macos/Automation/Server/AutomationServer.swift` maps the request to the `Automation` module
 5. `Automation` reads or drives the application and replies
 6. Tool returns the reply as a typed structured result, with captures as image blocks
 
@@ -59,7 +59,7 @@ Swift also pushes a stream the Node server keeps current: installed applications
 |  [05]   | `Automation/ScreenCapture` | Screenshots, recordings, and Vision text, barcode, and table recognition                    |
 |  [06]   | `Automation/Session`       | One session per running instance, registry, quit flows, launches, events, and pasteboard    |
 |  [07]   | `Automation/WindowServer`  | Window changes and hangs of every application, `ForegroundGrant` holds                      |
-|  [08]   | `AutomationServer`         | Entry point (`EntryPoint.swift`) and request table (`AutomationRequest.swift`)              |
+|  [08]   | `Automation/Server`        | Entry point and request table (`AutomationServer.swift`)                                    |
 |  [09]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
 |  [10]   | `Applications`             | Installations, running instances, launches, pasteboard, and update checks                   |
 |  [11]   | `CodeSigning`              | Static and running code signature inspection and requirement checks                         |
@@ -74,7 +74,7 @@ Key files and shared Swift modules (`libs/swift/data/Encoding`, `libs/swift/netw
 - `Errors` holds `DomainError`, `ModuleError`, and `SearchError`, every `ModuleError` encoding its `cause` chain to depth `2`
 - `Encoding` holds `EncodedResult` (`$error` envelope), `EncodedError` (any error, hoisting a `SearchError` cause by default), and `FiniteFloatEncoder`
 - `Encoding` `@TaggedCodable` codes an enum under its `_tag` key, `tag:` and `cases:` renaming both; `JSONLines` builds every configured JSON coder and streams newline-delimited JSON
-- `RPCServer.serve` reads `DispatchIO` `standardInputChunks()` via `JSONLines.chunks` and emits `Response.{value,stream,chunks}` (`ChunkValues`)
+- `RPCServer.serve` reads standard input through `DispatchIO.chunks(on:)` via `JSONLines.chunks` and emits `Response.{value,stream,chunks}` (`ChunkValues`)
 - `Automation/Session/ApplicationSession.swift` watches one instance's windows, dialogs, controls, status, and exit; `SessionQuit.swift` quits
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
 - `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps on an instance
@@ -191,7 +191,7 @@ Each kind of change has one place:
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
 - Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
-- New request field -> Swift request in `AutomationRequest.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
+- New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`
 
 Builds and installs:

@@ -4,6 +4,7 @@ severity: error
 rule:
     any:
         - kind: if_statement, guard_statement, for_statement, while_statement, repeat_while_statement
+          not: { regex: '^if\s+#(?:available|unavailable|_hasSymbol)\([^()]*\)(?:\s*,\s*#(?:available|unavailable|_hasSymbol)\([^()]*\))*\s*\{' }
         - kind: switch_statement
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
         - kind: ternary_expression

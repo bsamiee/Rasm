@@ -22,12 +22,22 @@ extension NSRunningApplication { package var displayName: String { localizedName
 
 extension RunningApplication {
     package init(_ application: NSRunningApplication) throws(DomainError<ApplicationReason>) {
+        let live: pid_t? = application.isTerminated || application.processIdentifier < 1 ? nil : application.processIdentifier
         let process: ProcessInstance =
-            switch (application.isTerminated, application.processIdentifier) {
-            case (false, 1...): try DomainError<ApplicationReason>.catching(subject: application.displayName) { try ProcessInstance(of: application.processIdentifier) }
-            case (false, _), (true, _): throw .init(subject: application.displayName, reason: .notRunning)
+            switch live {
+            case let pid?: try DomainError<ApplicationReason>.catching(subject: application.displayName) { try ProcessInstance(of: pid) }
+            case nil: throw .init(subject: application.displayName, reason: .notRunning)
             }
         self.init(application: application, process: process)
+    }
+
+    package init(_ process: ProcessInstance) throws(DomainError<ApplicationReason>) {
+        let running: Self? = try NSRunningApplication(processIdentifier: process.pid).map(Self.init(_:))
+        self =
+            switch running {
+            case let running? where running.process == process: running
+            case .some, nil: throw .init(subject: process.rawValue, reason: .notRunning)
+            }
     }
 
     package static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) throws(DomainError<ApplicationReason>) -> [Self] {

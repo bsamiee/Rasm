@@ -2,6 +2,7 @@ import CoreGraphics
 import CustomDump
 import Errors
 import Foundation
+import Tagged
 import Testing
 import WindowLayout
 
@@ -53,32 +54,32 @@ private func makeDisplay(id: CGDirectDisplayID, bounds: CGRect, isMain: Bool = f
         expectNoDifference(Display.containing(.zero, in: displays), nil)
     }
 
-    @Test func edgeSnapWorkAreaOverloadResolvesThirdsAndSuppressesSeamCrossings() throws {
+    @Test func edgeSnapOverWorkAreasResolvesThirdsAndSuppressesSeamCrossings() throws {
         let square = Display.WorkArea(displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000)), frame: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: .init(square)))
-        expectNoDifference(snapped.action, .snapRegion(rect: WindowPlacement.leftThird))
+        let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: square.displayFrame))
+        expectNoDifference(snapped.action, .region(rect: WindowPlacement.leftThird))
 
         let neighbor = Display.WorkArea(displayFrame: DisplayFrame(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000)), frame: CGRect(x: 1000, y: 0, width: 1000, height: 1000))
-        let suppressed = EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: .init(square), velocity: CGVector(dx: 700, dy: 0), otherDisplays: [.init(neighbor)])
+        let suppressed = EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: square.displayFrame, velocity: CGVector(dx: 700, dy: 0), otherDisplays: [neighbor.displayFrame])
         expectNoDifference(suppressed, nil)
 
-        let topRight = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 1), on: .init(square)))
-        expectNoDifference(topRight.action, .snapRegion(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0)))
-        expectNoDifference(topRight.activeEdge, .minYEdge)
+        let topRight = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 1), on: square.displayFrame))
+        expectNoDifference(topRight.action, .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0)))
+        expectNoDifference(topRight.activeEdge, .up)
 
         let withMenuBar = Display.WorkArea(
             displayFrame: DisplayFrame(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870)),
             frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
-        let maximized = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: .init(withMenuBar)))
-        expectNoDifference(maximized.action, .snapRegion(rect: WindowPlacement.maximize))
+        let maximized = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar.displayFrame))
+        expectNoDifference(maximized.action, .region(rect: WindowPlacement.maximize))
         expectNoDifference(maximized.previewFrame, withMenuBar.usableBounds)
 
-        let suppressedTop = EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: .init(withMenuBar), policy: EdgeSnapPolicy(suppressTopEdgeForMissionControl: true))
+        let suppressedTop = EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar.displayFrame, policy: EdgeSnapPolicy(edges: [.left, .right, .down]))
         expectNoDifference(suppressedTop, nil)
 
-        let compoundBottomLeft = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 20, y: 894), on: .init(withMenuBar), compoundAreas: CompoundSnapArea.halvesAndThirds))
-        expectNoDifference(compoundBottomLeft.action, .snapRegion(rect: WindowPlacement.leftHalf))
-        expectNoDifference(compoundBottomLeft.activeEdge, .maxYEdge)
+        let compoundBottomLeft = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 20, y: 894), on: withMenuBar.displayFrame, mode: .compoundGrid(areas: CompoundSnapArea.halvesAndThirds)))
+        expectNoDifference(compoundBottomLeft.action, .region(rect: WindowPlacement.leftHalf))
+        expectNoDifference(compoundBottomLeft.activeEdge, .down)
     }
 
     @Test func displayFrameProjectionAndFallbackUUIDAreDeterministic() {
@@ -99,7 +100,7 @@ private func makeDisplay(id: CGDirectDisplayID, bounds: CGRect, isMain: Bool = f
         expectNoDifference(firstArea.displayFrame.rotation, 90)
         expectNoDifference(firstArea.notchRect, CGRect(x: 860, y: 0, width: 200, height: 32))
         expectNoDifference(firstArea.refreshInterval, .milliseconds(8))
-        expectNoDifference(firstArea.displayFrame.paddedBounds(using: PaddingPolicy(), stageManagerStripWidth: 120, stageManagerEdge: .minX), CGRect(x: 120, y: 25, width: 1800, height: 1055))
+        expectNoDifference(firstArea.displayFrame.paddedBounds(using: PaddingPolicy(), stageManager: (.left, 120)), CGRect(x: 120, y: 25, width: 1800, height: 1055))
         #expect(firstArea.displayFrame.uuid != secondArea.displayFrame.uuid)
 
         let display = Display(

@@ -101,9 +101,15 @@ extension UserDefaults {
                     case let text as String: .string(text)
                     case let texts as [String]: .stringArray(texts)
                     case let data as Data: .bytes(Array(data))
+                    case let chunks as [Data]: .byteChunkArray(chunks.map { chunk in Array(chunk) })
+                    case let date as Date: .int(date.configInt)
+                    case let dates as [Date]: .intArray(dates.map(\.configInt))
                     case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID(): .bool(number.boolValue)
                     case let number as NSNumber where CFNumberIsFloatType(number): .double(number.doubleValue)
                     case let number as NSNumber: .int(number.intValue)
+                    case let numbers as [NSNumber] where numbers.allSatisfy({ number in CFGetTypeID(number) == CFBooleanGetTypeID() }): .boolArray(numbers.map(\.boolValue))
+                    case let numbers as [NSNumber] where numbers.contains(where: { number in CFNumberIsFloatType(number) }): .doubleArray(numbers.map(\.doubleValue))
+                    case let numbers as [NSNumber]: .intArray(numbers.map(\.intValue))
                     default: nil
                     }
                 return content.map { content in (AbsoluteConfigKey(ConfigKey(key)), ConfigValue(content, isSecret: false)) }

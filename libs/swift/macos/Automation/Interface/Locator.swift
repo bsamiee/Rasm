@@ -1,8 +1,9 @@
-internal import Errors
-package import AppKit
+internal import Algorithms
+internal import AppKit
 internal import CasePaths
 internal import Encoding
-package import Foundation
+internal import Errors
+internal import Foundation
 internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -10,8 +11,8 @@ internal import UniformTypeIdentifiers
 package struct Locator: Codable, Hashable, Sendable {
     // --- [STEP]
 
-    package struct Step: Codable, Hashable, Sendable {
-        @CasePathable package enum Key: Codable, Hashable, Sendable {
+    struct Step: Codable, Hashable, Sendable {
+        @CasePathable enum Key: Codable, Hashable, Sendable {
             case identifier(value: String)
             case document(type: String, url: URL?)
             case label(value: String)
@@ -21,23 +22,21 @@ package struct Locator: Codable, Hashable, Sendable {
 
             static func document(at url: URL) -> Self { .document(type: (UTType(filenameExtension: url.pathExtension, conformingTo: .item) ?? .item).identifier, url: url) }
 
-            static func label(folding text: String) -> Self? {
+            static func label(folding text: String, withholding withheld: (String) -> URL? = { _ in nil }) -> Self? {
                 let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).filter { character in !character.isWhitespace }
-                return folded.isEmpty ? nil : .label(value: folded)
+                return withheld(text).map(document(at:)) ?? (folded.isEmpty ? nil : Self.label(value: folded))
             }
-
-            static func label(folding text: String, withholding withheld: (String) -> URL?) -> Self? { withheld(text).map(document(at:)) ?? label(folding: text) }
         }
 
-        package enum Role: RawRepresentable, Codable, Hashable, Sendable {
+        enum Role: RawRepresentable, Codable, Hashable, Sendable {
             case element(NSAccessibility.Role)
             case pasteboard
 
             private static let pasteboardName = String(describing: NSPasteboard.self)
 
-            package init(rawValue: String) { self = rawValue == Self.pasteboardName ? .pasteboard : .element(NSAccessibility.Role(rawValue: rawValue)) }
+            init(rawValue: String) { self = rawValue == Self.pasteboardName ? .pasteboard : .element(NSAccessibility.Role(rawValue: rawValue)) }
 
-            package var rawValue: String {
+            var rawValue: String {
                 switch self {
                 case .element(let role): role.rawValue
                 case .pasteboard: Self.pasteboardName
@@ -45,8 +44,8 @@ package struct Locator: Codable, Hashable, Sendable {
             }
         }
 
-        package let role: Role
-        package let key: Key
+        let role: Role
+        let key: Key
 
         var stored: Self {
             let normalized: Key =
@@ -59,21 +58,24 @@ package struct Locator: Codable, Hashable, Sendable {
         }
 
         static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])]) -> [Self] {
-            let unique: [Int: Self] = Key.allCasePaths.reduce(into: [:]) { resolved, path in
-                let open: [(Self, Int?)] = siblings.indices.filter { index in resolved[index] == nil }.compactMap { index in
-                    siblings[index].keys.first { key in key.case == path }.map { key in (Self(role: .element(siblings[index].role), key: key), index) }
-                }
-                resolved.merge(Dictionary(open) { _, _ in nil }.compactMap { step, index in index.map { position in (position, step) } }) { first, _ in first }
-            }
-            return siblings.indices.reduce(into: (steps: [Self](), reference: Self?.none, offsets: [NSAccessibility.Role: Int]())) { walk, index in
-                let role = siblings[index].role
-                (walk.reference, walk.offsets) =
-                    switch unique[index] {
-                    case let step?: (step, [:])
-                    case nil: (walk.reference, walk.offsets.merging([role: 1], uniquingKeysWith: +))
+            let unique: [Int: Self] = Key.allCasePaths.reduce(into: [:]) { (resolved: inout [Int: Self], path: PartialCaseKeyPath<Key>) in
+                let open: [Self: Int?] = Dictionary(
+                    siblings.indices.filter { index in resolved[index] == nil }.compactMap { index in
+                        siblings[index].keys.first { key in key.case == path }.map { key in (Self(role: .element(siblings[index].role), key: key), Int?.some(index)) }
                     }
-                walk.steps.append(unique[index] ?? Self(role: .element(role), key: .offset(from: walk.reference, by: walk.offsets[role, default: 0])))
-            }.steps
+                ) { _, _ in nil }
+                resolved.merge(open.compactMap { step, index in index.map { index in (index, step) } }) { first, _ in first }
+            }
+            let walks = siblings.indices.reductions((reference: Self?.none, offsets: [NSAccessibility.Role: Int]())) {
+                (walk: (reference: Self?, offsets: [NSAccessibility.Role: Int]), index: Int) -> (reference: Self?, offsets: [NSAccessibility.Role: Int]) in
+                switch unique[index] {
+                case let step?: (step, [:])
+                case nil: (walk.reference, walk.offsets.merging([siblings[index].role: 1], uniquingKeysWith: +))
+                }
+            }
+            return zip(siblings.indices, walks.dropFirst()).map { index, walk in
+                unique[index] ?? Self(role: .element(siblings[index].role), key: .offset(from: walk.reference, by: walk.offsets[siblings[index].role, default: 0]))
+            }
         }
     }
 
@@ -84,7 +86,7 @@ package struct Locator: Codable, Hashable, Sendable {
 
     // --- [PROPERTIES]
 
-    package let steps: [Step]
+    let steps: [Step]
 
     var positional: Bool { steps.last?.key.is(\.offset) == true }
 

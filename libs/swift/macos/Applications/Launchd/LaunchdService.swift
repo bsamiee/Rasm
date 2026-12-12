@@ -1,10 +1,11 @@
+internal import CasePathsCore
 internal import Configuration
 package import Errors
 internal import Files
 package import Foundation
 internal import Logging
 package import ServiceManagement
-internal import System
+package import System
 internal import Trust
 internal import UniformTypeIdentifiers
 
@@ -31,41 +32,28 @@ package struct LaunchdService: Sendable {
 
     package let kind: Kind
     package let label: String
-    package private(set) var boundedExitTimeout: Duration?
-    private var payload: (plist: Data, executable: FilePath)?
+    package let declaration: (file: URL, plist: LaunchdPlist, executable: FilePath)?
 
     package var status: SMAppService.Status { kind.service.status }
+    package var boundedExitTimeout: Duration? { declaration?.plist.exitTimeOut?.bounded }
 
     // --- [DECLARATIONS]
 
-    package static let mainApp = Self(kind: .mainApp, label: AppIdentity.current.identifier)
+    package static let mainApp = Self(kind: .mainApp, label: AppIdentity.current.identifier, declaration: nil)
 
-    package static func loginItem(identifier: String) -> Self { Self(kind: .loginItem(identifier: identifier), label: identifier) }
+    package static func loginItem(identifier: String) -> Self { Self(kind: .loginItem(identifier: identifier), label: identifier, declaration: nil) }
 
-    package static func declared() throws(DomainError<ApplicationReason>) -> [Self] {
-        let bundle = Bundle.main.bundleURL
+    package static func declared(in bundle: Bundle = .main) throws(DomainError<ApplicationReason>) -> [Self] {
+        let root = bundle.bundleURL
         let folders: [(name: String, kind: (String) -> Kind)] = [("LaunchAgents", Kind.agent(plistName:)), ("LaunchDaemons", Kind.daemon(plistName:))]
         return try folders.map { folder throws(DomainError<ApplicationReason>) -> [Self] in
-            let directory = bundle.appending(components: "Contents", "Library", folder.name, directoryHint: .isDirectory)
-            let files: [URL] = try DomainError<ApplicationReason>.catching(subject: directory.path(percentEncoded: false)) {
-                try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) } ?? []
-            }
-            let plists: [URL] = files.filter { file in UTType(filenameExtension: file.pathExtension) == .propertyList }.sorted { first, second in first.lastPathComponent < second.lastPathComponent }
-            return try plists.map { file throws(DomainError<ApplicationReason>) -> Self in
-                let path = file.path(percentEncoded: false)
-                let data = try DomainError<ApplicationReason>.catching(subject: path) { try Data(contentsOf: file) }
-                let plist = try LaunchdPlist(data: data, subject: path)
-                let executable: FilePath =
-                    switch plist.resolveExecutable(in: bundle) {
-                    case let executable?: executable
-                    case nil: throw .init(subject: path, reason: .noExecutable)
-                    }
-                let timeout: Duration? =
-                    switch plist.exitTimeOut {
-                    case .bounded(let duration): duration
-                    case .systemDefined, .infinite, nil: nil
-                    }
-                return Self(kind: folder.kind(file.lastPathComponent), label: plist.label, boundedExitTimeout: timeout, payload: (data, executable))
+            try root.appending(components: "Contents", "Library", folder.name, directoryHint: .isDirectory).entries(conformingTo: .propertyList).map {
+                file throws(DomainError<ApplicationReason>) -> Self in
+                let plist = try LaunchdPlist(contentsOf: file)
+                return switch plist.resolveExecutable(in: root) {
+                case let executable?: Self(kind: folder.kind(file.lastPathComponent), label: plist.label, declaration: (file, plist, executable))
+                case nil: throw .init(file: file, reason: .noExecutable)
+                }
             }
         }.flatMap(\.self)
     }
@@ -76,27 +64,30 @@ package struct LaunchdService: Sendable {
 
     package func register() async throws(DomainError<ApplicationReason>) {
         let (service, identity, key) = (kind.service, AppIdentity.current, ConfigKey("launchd.registered.\(label)"))
-        let fingerprint: Data? = try payload.map { payload throws(DomainError<ApplicationReason>) in
-            try DomainError<ApplicationReason>.catching(subject: payload.executable.string) {
-                try payload.plist + (CodeSignature.of(payload.executable.url.canonical().filePath)?.uniqueHash ?? Data())
-            }
+        let initial = service.status
+        let fingerprint: Data? = try DomainError<ApplicationReason>.catching(subject: label) {
+            try declaration.map { declared in try Data(contentsOf: declared.file) + (CodeSignature.of(declared.executable.url.canonical().filePath)?.uniqueHash ?? Data()) }
         }
-        let (replaced, installed): (Self?, SMAppService?) =
-            switch service.status {
-            case .enabled where fingerprint == identity.settings.bytes(forKey: key).map({ bytes in Data(bytes) }), .requiresApproval: (nil, nil)
-            case .enabled: (self, service)
-            case .notRegistered, .notFound: (nil, service)
-            @unknown default: throw .init(subject: label, reason: Self.refusal(service.status))
+        let installing: (service: SMAppService, replacing: Self?)? =
+            switch initial {
+            case .enabled where fingerprint == identity.settings.bytes(forKey: key).map({ bytes in Data(bytes) }), .requiresApproval: nil
+            case .enabled: (service, self)
+            case .notRegistered, .notFound: (service, nil)
+            @unknown default: throw .init(subject: label, reason: Self.refusal(initial))
             }
-        try await replaced?.unregister()
-        try DomainError<ApplicationReason>.catching(subject: label, as: { failure in Self.refusal(service.status, failure) }) { () throws -> Void in try installed?.register() }
-        let recorded: Data? =
-            switch installed?.status {
-            case nil: nil
-            case .enabled: fingerprint
-            case let status?: throw .init(subject: label, reason: Self.refusal(status))
+        try await installing?.replacing?.unregister()
+        try DomainError<ApplicationReason>.catching(subject: label, as: { failure in Self.refusal(service.status, failure) }) { () throws -> Void in try installing?.service.register() }
+        let settled = installing?.service.status
+        let (recorded, refused): (Data?, SMAppService.Status?) =
+            switch settled {
+            case nil: (nil, nil)
+            case .enabled: (fingerprint, nil)
+            case .requiresApproval: (fingerprint, settled)
+            case .notRegistered, .notFound: (nil, settled)
+            @unknown default: (nil, settled)
             }
         _ = recorded.map { recorded in identity.store(recorded, forKey: key) }
+        _ = try refused.map { status throws(DomainError<ApplicationReason>) in throw .init(subject: label, reason: Self.refusal(status)) }
     }
 
     package func unregister() async throws(DomainError<ApplicationReason>) {
@@ -107,6 +98,10 @@ package struct LaunchdService: Sendable {
 
     private static func refusal(_ status: SMAppService.Status, _ failure: (any Error)? = nil) -> ApplicationReason {
         let underlying = failure.map { failure in failure as NSError }
-        return status == .requiresApproval ? .requiresApproval(underlying) : .registrationStatus(status, underlying: underlying)
+        return switch status {
+        case .requiresApproval: .requiresApproval(underlying)
+        case .notRegistered, .enabled, .notFound: .registrationStatus(status, underlying: underlying)
+        @unknown default: .registrationStatus(status, underlying: underlying)
+        }
     }
 }

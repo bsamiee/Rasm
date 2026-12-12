@@ -10,9 +10,8 @@ internal import WindowLayout
     @Test func computesGridMultiZoneSpanAndOverlappingZoneSelectionAlgorithms() {
         let bounds = CGRect(x: 0, y: 0, width: 1200, height: 900)
         let grid = ZoneLayout(
-            name: "SixGrid",
-            kind: .grid(GridZoneModel(rows: 2, columns: 3, rowsPercents: [0.5, 0.5], columnsPercents: [0.25, 0.5, 0.25], cellChildMap: [[0, 1, 2], [3, 4, 5]], showSpacing: false, spacing: 0)),
-            sensitivityRadius: 10, showSpacing: false, spacing: 0)
+            name: "SixGrid", kind: .grid(GridZoneModel(rowsPercents: [0.5, 0.5], columnsPercents: [0.25, 0.5, 0.25], cellChildMap: [[0, 1, 2], [3, 4, 5]])), sensitivityRadius: 10, showSpacing: false,
+            spacing: 0)
         let spanned = grid.combinedZoneRange(from: 0, to: 4, in: bounds)
         expectNoDifference(spanned, [0, 1, 3, 4])
         expectNoDifference(grid.combinedZonesRect(spanned, in: bounds), CGRect(x: 0, y: 0, width: 900, height: 900))
@@ -23,9 +22,7 @@ internal import WindowLayout
 
         let canvas = ZoneLayout(
             name: "Overlap",
-            kind: .canvas(
-                CanvasZoneModel(
-                    referenceSize: CGSize(width: 1000, height: 1000), zones: [CGRect(x: 0, y: 0, width: 800, height: 800), CGRect(x: 100, y: 100, width: 300, height: 300)], sensitivityRadius: 0)),
+            kind: .canvas(CanvasZoneModel(referenceSize: CGSize(width: 1000, height: 1000), zones: [CGRect(x: 0, y: 0, width: 800, height: 800), CGRect(x: 100, y: 100, width: 300, height: 300)])),
             sensitivityRadius: 0, overlappingAlgorithm: .smallest)
         expectNoDifference(canvas.selectZone(at: CGPoint(x: 200, y: 200), in: CGRect(x: 0, y: 0, width: 1000, height: 1000)), 1)
     }
@@ -42,11 +39,11 @@ internal import WindowLayout
         expectNoDifference(frames[3]?.width, 300)
 
         let tileRect = CGRect(x: 0, y: 0, width: 400, height: 400)
-        expectNoDifference(TilingWorkspace<Int>.dropZone(at: CGPoint(x: 200, y: 200), in: tileRect), .centerSwap)
-        expectNoDifference(TilingWorkspace<Int>.dropZone(at: CGPoint(x: 200, y: 20), in: tileRect), .split(edge: .minY))
-        expectNoDifference(TilingWorkspace<Int>.dropZone(at: CGPoint(x: 380, y: 200), in: tileRect), .split(edge: .maxX))
-        expectNoDifference(TilingWorkspace<Int>.dropZone(at: CGPoint(x: 200, y: 380), in: tileRect), .split(edge: .maxY))
-        expectNoDifference(TilingWorkspace<Int>.dropZone(at: CGPoint(x: 20, y: 200), in: tileRect), .split(edge: .minX))
+        expectNoDifference(DropZone(at: CGPoint(x: 200, y: 200), in: tileRect), .centerSwap)
+        expectNoDifference(DropZone(at: CGPoint(x: 200, y: 20), in: tileRect), .split(edge: .up))
+        expectNoDifference(DropZone(at: CGPoint(x: 380, y: 200), in: tileRect), .split(edge: .right))
+        expectNoDifference(DropZone(at: CGPoint(x: 200, y: 380), in: tileRect), .split(edge: .down))
+        expectNoDifference(DropZone(at: CGPoint(x: 20, y: 200), in: tileRect), .split(edge: .left))
 
         let workspace = TilingWorkspace<Int>().inserting(1).inserting(2, beside: 1, axis: .horizontal).inserting(3, beside: 2, axis: .vertical)
         expectNoDifference(workspace.neighbor(of: 1, direction: .right, in: CGRect(x: 0, y: 0, width: 1200, height: 800)), 2)
@@ -62,10 +59,10 @@ internal import WindowLayout
         await propertyCheck(input: Gen.int(in: 1...40)) { count in
             let members = Array(1...count)
             let node = TilingNode<Int>.container(style: .tiles, weights: [1.0], children: [.leaf(members: members, mruOrder: [], activeIndex: count + 5)], activeIndex: 0)
-            let once = node.normalized()
-            let twice = once?.normalized()
-            expectNoDifference(once, twice)
-            expectNoDifference(once?.windowIDs, Array(members.prefix(maxLeafMembers)))
+            let workspace = TilingWorkspace<Int>(root: node)
+            let twice = workspace.root?.normalized()
+            expectNoDifference(workspace.root, twice)
+            expectNoDifference(workspace.root?.windowIDs, Array(members.prefix(workspace.maxLeafMembers)))
         }
     }
 }

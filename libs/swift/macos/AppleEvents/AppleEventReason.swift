@@ -1,18 +1,18 @@
-public import CasePaths
+package import CasePaths
 internal import CoreServices.AE
-public import Errors
-public import Foundation
+package import Errors
+package import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct AppleEventStatus: StatusCode {
-    public let code: OSStatus
+package struct AppleEventStatus: StatusCode {
+    package let code: OSStatus
 
-    public init(_ code: OSStatus) { self.code = code }
+    package init(_ code: OSStatus) { self.code = code }
 
-    public static var errorDomain: String { NSOSStatusErrorDomain }
+    package static var errorDomain: String { NSOSStatusErrorDomain }
 
-    public var name: String {
+    package var name: String {
         switch code {
         case noErr: "noErr"
         case OSStatus(resNotFound): "resNotFound"
@@ -34,22 +34,25 @@ public struct AppleEventStatus: StatusCode {
     }
 }
 
-@CasePathable @ErrorReason public enum AppleEventReason {
+@CasePathable @ErrorReason package enum AppleEventReason {
     case undeclared
     case osa(AppleEventStatus)
     case foundation(NSError)
     case unmatched(SearchError)
     case encodingFailed
     case activating
-    case notPermitted(AppleEventStatus)
+    case notPermitted(AppleEventStatus, settings: URL)
     case undelivered(AppleEventStatus)
     case unanswered(AppleEventStatus)
     case replied(AppleEventStatus, message: String?, offending: String?)
     case cancelled
 
-    public func recoverySuggestion(for subject: String) -> String? {
+    static let automationSettings =
+        URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Automation") ?? URL(filePath: "/System/Applications/System Settings.app")
+
+    package func recoverySuggestion(for subject: String) -> String? {
         switch self {
-        case .notPermitted: "Allow Automation access for \(subject) in System Settings (x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Automation)."
+        case .notPermitted(_, let settings): "Allow Automation access for \(subject) in System Settings (\(settings.absoluteString))."
         case .undeclared, .osa, .foundation, .unmatched, .encodingFailed, .activating, .undelivered, .unanswered, .replied, .cancelled: nil
         }
     }

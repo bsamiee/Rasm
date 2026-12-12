@@ -1,37 +1,10 @@
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
+public import Errors
 public import Foundation
 internal import PrivateSPI
-public import WindowLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public struct WindowQueryOptions: OptionSet, Hashable, Sendable {
-    public let rawValue: UInt64
-
-    public init(rawValue: UInt64) { self.rawValue = rawValue }
-
-    public static let spaces = Self(rawValue: 1 << 2)
-    public static let managedDisplays = Self(rawValue: 1 << 3)
-}
-
-public struct WindowSnapshotFields: OptionSet, Hashable, Sendable {
-    public let rawValue: UInt32
-
-    public init(rawValue: UInt32) { self.rawValue = rawValue }
-
-    public static let cornerRadii = Self(rawValue: 1 << 0)
-    public static let title = Self(rawValue: 1 << 1)
-    public static let standard: Self = [.cornerRadii, .title]
-}
-
-public struct SpaceAttributes: OptionSet, Hashable, Sendable {
-    public let rawValue: UInt64
-
-    public init(rawValue: UInt64) { self.rawValue = rawValue }
-
-    public static let orderedIn = Self(rawValue: 1 << 0)
-}
 
 public struct WindowTags: OptionSet, Hashable, Sendable {
     public let rawValue: UInt64
@@ -67,104 +40,139 @@ public struct WindowTags: OptionSet, Hashable, Sendable {
     public static let minimized = Self(rawValue: 1 << 60)
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+public struct SpaceAttributes: OptionSet, Hashable, Sendable {
+    public let rawValue: UInt64
 
-public struct WindowRecord: Equatable, Hashable, Sendable {
-    // --- [PROPERTIES]
+    public init(rawValue: UInt64) { self.rawValue = rawValue }
 
-    public let id: CGWindowID
-    public let parentID: CGWindowID?
-    public let ownerPID: pid_t
-    public let ownerConnection: Int32
-    public let level: Int32
-    public let bounds: CGRect
-    public let title: String?
-    public let alpha: Float
-    public let attributes: UInt32
-    public let tags: WindowTags
-    public let cornerRadii: BezelRadii?
-    public let spaceIDs: [UInt64]
-    public let ownerName: String?
+    public static let orderedIn = Self(rawValue: 1 << 0)
+}
 
-    // --- [INITIALIZATION]
+public enum NativeSpaceTarget: Hashable, Sendable {
+    case space(Int)
+    case previous
+    case next
+    case spaceID(UInt64)
 
-    public init(
-        id: CGWindowID, ownerPID: pid_t, bounds: CGRect, parentID: CGWindowID? = nil, ownerConnection: Int32 = 0, level: Int32 = 0, title: String? = nil, alpha: Float = 1, attributes: UInt32 = 0,
-        tags: WindowTags = [], cornerRadii: BezelRadii? = nil, spaceIDs: [UInt64] = [], ownerName: String? = nil
-    ) {
-        self.id = id
-        self.parentID = parentID
-        self.ownerPID = ownerPID
-        self.ownerConnection = ownerConnection
-        self.level = level
-        self.bounds = bounds
-        self.title = title
-        self.alpha = alpha
-        self.attributes = attributes
-        self.tags = tags
-        self.cornerRadii = cornerRadii
-        self.spaceIDs = spaceIDs
-        self.ownerName = ownerName
-    }
-
-    // --- [PREDICATES]
-
-    public var isOrderedIn: Bool { attributes & (1 << 1) != 0 }
-    public var isMinimized: Bool { tags.contains(.minimized) }
-    public var isFloating: Bool { tags.contains(.floating) }
-    public var isModal: Bool { tags.contains(.modal) }
-    public var isSticky: Bool { tags.contains(.sticky) }
-    public var isDocument: Bool { tags.contains(.document) }
-    public var isFullscreen: Bool { tags.contains(.fullscreen) }
-
-    public var resolvedCornerRadii: BezelRadii {
-        cornerRadii
-            ?? BezelRadii(
-                topLeading: BezelRadii.standardWindowCorner, topTrailing: BezelRadii.standardWindowCorner, bottomLeading: BezelRadii.standardWindowCorner,
-                bottomTrailing: BezelRadii.standardWindowCorner)
+    public var symbolicHotKeyID: UInt32? {
+        switch self {
+        case .previous: 79
+        case .next: 81
+        case .space(let index) where (1...16).contains(index): UInt32(117 + index)
+        case .space, .spaceID: nil
+        }
     }
 }
 
-extension BezelRadii { public static let standardWindowCorner: CGFloat = 16 }
+package enum SymbolicHotKeys {
+    package static func isEnabled(_ hotKeyID: UInt32) -> Bool { rasm_sls_symbolic_hot_key_enabled(hotKeyID) }
 
-public struct SpaceRecord: Equatable, Hashable, Sendable {
+    package static func setEnabled(_ hotKeyID: UInt32, enabled: Bool) throws(DomainError<WindowServerReason>) {
+        try DomainError<WindowServerReason>.check(rasm_sls_symbolic_hot_key_enabled_set(hotKeyID, enabled), subject: "CGSSetSymbolicHotKeyEnabled(\(hotKeyID))")
+    }
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct WindowRecord: Hashable, Sendable {
+    // --- [TYPES]
+
+    public struct Fields: OptionSet, Hashable, Sendable {
+        public let rawValue: UInt64
+
+        public init(rawValue: UInt64) { self.rawValue = rawValue }
+
+        public static let spaces = Self(rawValue: 1 << 2)
+        fileprivate static let managedDisplays = Self(rawValue: 1 << 3)
+        public static let title = Self(rawValue: 1 << 32)
+        public static let cornerRadii = Self(rawValue: 1 << 33)
+        public static let all: Self = [.spaces, .title, .cornerRadii]
+
+        fileprivate var query: UInt64 { intersection([.spaces, .managedDisplays]).rawValue }
+    }
+
     // --- [PROPERTIES]
 
-    public let id: UInt64
-    public let rawType: UInt32
-    public let attributes: SpaceAttributes
+    public let id: CGWindowID
+    public let ownerPID: pid_t
+    public let bounds: CGRect
+    public internal(set) var parentID: CGWindowID?
+    public internal(set) var ownerConnection: Int32 = 0
+    public internal(set) var level: Int32 = 0
+    public internal(set) var title: String?
+    public internal(set) var alpha: Float = 1
+    public internal(set) var attributes: UInt32 = 0
+    public internal(set) var tags: WindowTags = []
+    public internal(set) var cornerRadii: BezelRadii?
+    public internal(set) var spaceIDs: [UInt64] = []
+
+    // --- [PROJECTIONS]
+
+    public var isOrderedIn: Bool { attributes & (1 << 1) != 0 }
+
+    public var resolvedCornerRadii: BezelRadii { cornerRadii ?? .uniform(BezelRadii.standardWindowCorner) }
+}
+
+public struct BezelRadii: Hashable, Codable, Sendable {
+    // --- [PROPERTIES]
+
+    public let topLeading: Double
+    public let topTrailing: Double
+    public let bottomLeading: Double
+    public let bottomTrailing: Double
+
+    // --- [CONSTANTS]
+
+    public static let zero = uniform(0)
+    public static let standardWindowCorner = 16.0
 
     // --- [INITIALIZATION]
 
-    public init(id: UInt64, rawType: UInt32 = 0, attributes: SpaceAttributes = []) {
-        self.id = id
-        self.rawType = rawType
-        self.attributes = attributes
+    public init(topLeading: Double, topTrailing: Double, bottomLeading: Double, bottomTrailing: Double) {
+        self.topLeading = topLeading
+        self.topTrailing = topTrailing
+        self.bottomLeading = bottomLeading
+        self.bottomTrailing = bottomTrailing
     }
 
-    // --- [PREDICATES]
+    public static func uniform(_ radius: Double) -> Self { Self(topLeading: radius, topTrailing: radius, bottomLeading: radius, bottomTrailing: radius) }
+}
+
+public struct SpaceRecord: Hashable, Sendable {
+    // --- [PROPERTIES]
+
+    public let id: UInt64
+    public internal(set) var rawType: UInt32 = 0
+    public internal(set) var attributes: SpaceAttributes = []
+
+    // --- [PROJECTIONS]
 
     public var isManaged: Bool { rawType == 0 }
     public var isFullscreen: Bool { rawType == 4 }
     public var isOrderedIn: Bool { attributes.contains(.orderedIn) }
 }
 
-public struct ManagedDisplayRecord: Equatable, Hashable, Sendable {
+public struct ManagedDisplayRecord: Hashable, Sendable {
     // --- [PROPERTIES]
 
     public let displayUUID: UUID
     public let spaces: [SpaceRecord]
 
-    // --- [INITIALIZATION]
-
-    public init(displayUUID: UUID, spaces: [SpaceRecord]) {
-        self.displayUUID = displayUUID
-        self.spaces = spaces
-    }
-
     // --- [PROJECTIONS]
 
     public var currentSpaceID: UInt64? { spaces.first(where: \.isOrderedIn)?.id ?? spaces.first?.id }
+
+    func spaceID(for target: NativeSpaceTarget) -> UInt64? {
+        let current = spaces.firstIndex { space in space.id == currentSpaceID }
+        let index: Int? =
+            switch target {
+            case .space(let ordinal): ordinal - 1
+            case .previous: current.map { current in current - 1 }
+            case .next: current.map { current in current + 1 }
+            case .spaceID(let id): spaces.firstIndex { space in space.id == id }
+            }
+        return index.flatMap { index in spaces.indices.contains(index) ? spaces[index].id : nil }
+    }
 }
 
 public struct WindowFilterPolicy: Equatable, Sendable {
@@ -174,221 +182,157 @@ public struct WindowFilterPolicy: Equatable, Sendable {
     public let allowedLevels: ClosedRange<Int32>
     public let excludedPIDs: Set<pid_t>
     public let excludedProcessNames: Set<String>
-    public let excludeSticky: Bool
+    public let excludedTags: WindowTags
+    public let anyOfTags: WindowTags
     public let excludeChildren: Bool
-    public let requireDocumentOrFloating: Bool
-    public let includeMinimized: Bool
     public let minimumAlpha: Float
 
     // --- [CONSTANTS]
 
-    public static let standard = Self(
-        minSize: CGSize(width: 48, height: 48), allowedLevels: 0...0, excludedPIDs: [], excludedProcessNames: [], excludeSticky: false, excludeChildren: false, requireDocumentOrFloating: false,
-        includeMinimized: false, minimumAlpha: 0.01)
+    public static let standard = Self()
 
     public static let strict = Self(
-        minSize: CGSize(width: 48, height: 48), allowedLevels: Int32(CGWindowLevelForKey(.normalWindow))...Int32(CGWindowLevelForKey(.mainMenuWindow) - 1), excludedPIDs: [],
-        excludedProcessNames: ["PIPAgent", "NotificationCenter", "notificationcenterui"], excludeSticky: false, excludeChildren: true, requireDocumentOrFloating: true, includeMinimized: false,
-        minimumAlpha: 0.01)
+        allowedLevels: CGWindowLevelForKey(.normalWindow)...CGWindowLevelForKey(.mainMenuWindow) - 1, excludedProcessNames: ["PIPAgent", "NotificationCenter", "notificationcenterui"],
+        anyOfTags: [.document, .floating], excludeChildren: true)
 
     // --- [INITIALIZATION]
 
     public init(
-        minSize: CGSize = CGSize(width: 48, height: 48), allowedLevels: ClosedRange<Int32> = 0...0, excludedPIDs: Set<pid_t> = [], excludedProcessNames: Set<String> = [], excludeSticky: Bool = false,
-        excludeChildren: Bool = false, requireDocumentOrFloating: Bool = false, includeMinimized: Bool = false, minimumAlpha: Float = 0.01
+        minSize: CGSize = CGSize(width: 48, height: 48), allowedLevels: ClosedRange<Int32> = 0...0, excludedPIDs: Set<pid_t> = [], excludedProcessNames: Set<String> = [],
+        excludedTags: WindowTags = [.minimized], anyOfTags: WindowTags = [], excludeChildren: Bool = false, minimumAlpha: Float = 0.01
     ) {
-        self.minSize = minSize
-        self.allowedLevels = allowedLevels
-        self.excludedPIDs = excludedPIDs
-        self.excludedProcessNames = excludedProcessNames
-        self.excludeSticky = excludeSticky
-        self.excludeChildren = excludeChildren
-        self.requireDocumentOrFloating = requireDocumentOrFloating
-        self.includeMinimized = includeMinimized
-        self.minimumAlpha = minimumAlpha
+        (self.minSize, self.allowedLevels, self.excludedPIDs, self.excludedProcessNames) = (minSize, allowedLevels, excludedPIDs, excludedProcessNames)
+        (self.excludedTags, self.anyOfTags, self.excludeChildren, self.minimumAlpha) = (excludedTags, anyOfTags, excludeChildren, minimumAlpha)
     }
 
     // --- [PREDICATES]
 
     public func matches(_ record: WindowRecord, processName: String? = nil) -> Bool {
-        let excludedByName = !excludedProcessNames.isEmpty && (processName ?? record.ownerName).map(excludedProcessNames.contains) == true
-        return allowedLevels.contains(record.level) && !excludedPIDs.contains(record.ownerPID) && !excludedByName && record.alpha >= minimumAlpha && record.bounds.width >= minSize.width
-            && record.bounds.height >= minSize.height && (!excludeSticky || !record.isSticky) && (!excludeChildren || record.parentID == nil)
-            && (!requireDocumentOrFloating || record.isDocument || record.isFloating) && (includeMinimized || !record.isMinimized)
+        allowedLevels.contains(record.level) && !excludedPIDs.contains(record.ownerPID) && processName.map(excludedProcessNames.contains) != true && record.alpha >= minimumAlpha
+            && record.bounds.width >= minSize.width && record.bounds.height >= minSize.height && record.tags.isDisjoint(with: excludedTags)
+            && (anyOfTags.isEmpty || !record.tags.isDisjoint(with: anyOfTags)) && (!excludeChildren || record.parentID == nil)
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package struct WindowCatalogSource: Sendable {
-    package var windowsByID: @Sendable (Int32, [CGWindowID], WindowQueryOptions, WindowSnapshotFields) -> [WindowRecord]
-    package var managedDisplays: @Sendable (Int32) -> [ManagedDisplayRecord]
-    package var windowUnderPoint: @Sendable (CGPoint, Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)?
-    package var geometryWindowAtPoint: @Sendable (CGPoint, Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)?
-    package var windowSpaces: @Sendable (Int32, CGWindowID, UInt32) -> [UInt64]
+extension ServerConnection {
+    // --- [WINDOWS]
 
-    package init(
-        windowsByID: @escaping @Sendable (Int32, [CGWindowID], WindowQueryOptions, WindowSnapshotFields) -> [WindowRecord] = { _, _, _, _ in [] },
-        managedDisplays: @escaping @Sendable (Int32) -> [ManagedDisplayRecord] = { _ in [] },
-        windowUnderPoint: @escaping @Sendable (CGPoint, Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? = { _, _ in nil },
-        geometryWindowAtPoint: @escaping @Sendable (CGPoint, Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? = { _, _ in nil },
-        windowSpaces: @escaping @Sendable (Int32, CGWindowID, UInt32) -> [UInt64] = { _, _, _ in [] }
-    ) {
-        self.windowsByID = windowsByID
-        self.managedDisplays = managedDisplays
-        self.windowUnderPoint = windowUnderPoint
-        self.geometryWindowAtPoint = geometryWindowAtPoint
-        self.windowSpaces = windowSpaces
-    }
-}
+    public func windows(_ ids: [CGWindowID] = [], reading fields: WindowRecord.Fields = .all) -> [WindowRecord] { withQueryConnection { queryID in transport.windows(queryID, ids, fields) } }
 
-public final class WindowCatalog: Sendable {
-    private let connection: ServerConnection
-    private let source: WindowCatalogSource?
+    public func window(id: CGWindowID, reading fields: WindowRecord.Fields = .all) -> WindowRecord? { windows([id], reading: fields).first { record in record.id == id } }
 
-    public init(connection: ServerConnection) {
-        self.connection = connection
-        self.source = nil
+    public func windows(matching policy: WindowFilterPolicy, on spaceID: UInt64? = nil) -> [WindowRecord] {
+        let records = windows().filter { record in spaceID.map(record.spaceIDs.contains) ?? true }
+        let owners: Set<pid_t> = policy.excludedProcessNames.isEmpty ? [] : Set(records.map(\.ownerPID))
+        let names = Dictionary(uniqueKeysWithValues: owners.compactMap { pid in processDisplayName(of: pid).map { name in (pid, name) } })
+        return records.filter { record in policy.matches(record, processName: names[record.ownerPID]) }
     }
 
-    package init(connection: ServerConnection, source: WindowCatalogSource) {
-        self.connection = connection
-        self.source = source
+    public func window(at point: CGPoint, excluding excludedID: CGWindowID? = nil) -> WindowRecord? {
+        let hit = withQueryConnection { queryID in transport.windowAt(point, queryID) }
+        return hit.flatMap { id in id == excludedID ? nil : window(id: id) } ?? windows().first { record in record.id != excludedID && record.bounds.contains(point) }
     }
 
-    public func allWindows(options: WindowQueryOptions = [.spaces], fields: WindowSnapshotFields? = nil) -> [WindowRecord] {
-        let resolvedFields = fields ?? (options.isEmpty ? [] : .standard)
-        return connection.withQueryConnection { queryID in
-            source?.windowsByID(queryID, [], options, resolvedFields) ?? Self.queryWindows(connectionID: queryID, windowIDs: [], options: options, fields: resolvedFields)
-        }
-    }
+    // --- [SPACES]
 
-    public func windows(matching policy: WindowFilterPolicy = .standard) -> [WindowRecord] { matching(allWindows(options: [.spaces]), policy: policy) }
-
-    public func windows(on spaceID: UInt64, matching policy: WindowFilterPolicy = .standard) -> [WindowRecord] {
-        matching(allWindows(options: [.spaces]).filter { record in record.spaceIDs.contains(spaceID) }, policy: policy)
-    }
-
-    private func matching(_ records: [WindowRecord], policy: WindowFilterPolicy) -> [WindowRecord] {
-        guard !policy.excludedProcessNames.isEmpty else { return records.filter { policy.matches($0) } }
-        let names = Dictionary(records.compactMap { record in record.ownerName.map { (record.ownerPID, $0) } }, uniquingKeysWith: { first, _ in first })
-        let missing = Set(records.map(\.ownerPID)).subtracting(names.keys)
-        let resolvedNames = names.merging(
-            Dictionary(uniqueKeysWithValues: missing.compactMap { pid in connection.processDisplayName(of: pid).map { (pid, $0) } }), uniquingKeysWith: { first, _ in first })
-        return records.filter { record in policy.matches(record, processName: record.ownerName ?? resolvedNames[record.ownerPID]) }
-    }
-
-    public func window(id: CGWindowID, options: WindowQueryOptions = [.spaces], fields: WindowSnapshotFields = .standard) -> WindowRecord? {
-        guard id != kCGNullWindowID else { return nil }
-        return connection.withQueryConnection { queryID in
-            let records = source?.windowsByID(queryID, [id], options, fields) ?? Self.queryWindows(connectionID: queryID, windowIDs: [id], options: options, fields: fields)
-            return records.first { record in record.id == id }
-        }
-    }
-
-    public func frontmostWindow(excludingWindowID: CGWindowID? = nil, matching policy: WindowFilterPolicy = .standard) -> WindowRecord? {
-        windows(matching: policy).first { record in record.id != excludingWindowID }
-    }
-
-    public func window(at point: CGPoint, excludingWindowID: CGWindowID? = nil) -> WindowRecord? {
-        let hit = connection.withQueryConnection { queryID in
-            source.map { source in source.geometryWindowAtPoint(point, queryID) ?? source.windowUnderPoint(point, queryID) } ?? Self.findWindow(at: point, connectionID: queryID)
-        }
-        return hit.flatMap { hit in hit.windowID == excludingWindowID ? nil : window(id: hit.windowID) }
-            ?? allWindows(options: [.spaces]).first { record in record.id != excludingWindowID && record.bounds.contains(point) }
-    }
-
-    public func managedDisplays() -> [ManagedDisplayRecord] { connection.withQueryConnection { queryID in source?.managedDisplays(queryID) ?? Self.queryManagedDisplays(connectionID: queryID) } }
-
-    public func spaces(for windowID: CGWindowID, options: UInt32 = 0x7) -> [UInt64] {
-        guard windowID != kCGNullWindowID else { return [] }
-        return connection.withQueryConnection { queryID in
-            if let source { return source.windowSpaces(queryID, windowID, options) }
-            let ids: [UInt32] = [windowID]
-            guard let spaces = rasm_sls_window_spaces_copy(queryID, ids.span, options) as? [NSNumber] else { return [] }
-            return spaces.map(\.uint64Value)
-        }
-    }
-
-    public func activeSpace(for displayUUID: UUID) -> UInt64? { managedDisplays().first { display in display.displayUUID == displayUUID }?.currentSpaceID }
+    public func managedDisplays() -> [ManagedDisplayRecord] { withQueryConnection(transport.managedDisplays) }
 
     public func currentSpacesByDisplay() -> [UUID: UInt64] {
         Dictionary(managedDisplays().compactMap { display in display.currentSpaceID.map { spaceID in (display.displayUUID, spaceID) } }, uniquingKeysWith: { first, _ in first })
     }
 
-    private static func queryManagedDisplays(connectionID: Int32) -> [ManagedDisplayRecord] {
-        if #_hasSymbol(SLSWindowQueryWindows), #_hasSymbol(SLSWindowQueryResultCopyManagedDisplays), #_hasSymbol(SLSManagedDisplayIteratorAdvance), #_hasSymbol(SLSManagedDisplayIteratorGetUUIDBytes),
-            #_hasSymbol(SLSManagedDisplayIteratorCopyManagedSpaces)
-        {
-            SLSWindowQueryWindows(connectionID, [] as CFArray, ([.spaces, .managedDisplays] as WindowQueryOptions).rawValue).flatMap(SLSWindowQueryResultCopyManagedDisplays).map { displays in
-                sequence(state: displays) { SLSManagedDisplayIteratorAdvance($0) ? $0 : nil }.map { display in
+    public func spaceIDs(for windowID: CGWindowID) -> [UInt64] { withQueryConnection { queryID in transport.windowSpaces(queryID, windowID) } }
+
+    public func switchSpace(to target: NativeSpaceTarget, on displayUUID: UUID? = nil) throws(DomainError<WindowServerReason>) {
+        let displays = managedDisplays()
+        let display: ManagedDisplayRecord? =
+            switch (displayUUID, target) {
+            case (let uuid?, _): displays.first { display in display.displayUUID == uuid }
+            case (nil, .spaceID(let id)): displays.first { display in display.spaces.contains { space in space.id == id } }
+            case (nil, .space), (nil, .previous), (nil, .next): displays.first { display in !display.spaces.isEmpty }
+            }
+        let (uuid, spaceID): (UUID, UInt64) =
+            switch (display, display?.spaceID(for: target)) {
+            case let (display?, spaceID?): (display.displayUUID, spaceID)
+            case (_?, nil): throw DomainError<WindowServerReason>(subject: "native space \(target)", reason: .refused)
+            case (nil, _): throw DomainError<WindowServerReason>(subject: "managed display", reason: .absent)
+            }
+        try DomainError<WindowServerReason>.check(transport.setCurrentSpace(sharedConnectionID, uuid, spaceID) ? .success : .cannotComplete, subject: "SLSManagedDisplaySetCurrentSpace(\(spaceID))")
+    }
+
+    public func setSpacesVisible(_ visible: Bool, spaceIDs: [UInt64]) throws(DomainError<WindowServerReason>) {
+        try DomainError<WindowServerReason>.check(transport.setSpacesVisible(sharedConnectionID, spaceIDs, visible) ? .success : .cannotComplete, subject: visible ? "SLSShowSpaces" : "SLSHideSpaces")
+    }
+}
+
+extension SkyLightRegistry {
+    // --- [WINDOWS]
+
+    static func windows(_ ids: [CGWindowID], reading fields: WindowRecord.Fields, on connectionID: Int32) -> [WindowRecord] {
+        let windows: SLSWindowIterator? = unsafe (SLSWindowQueryWindows?(connectionID, ids as CFArray, fields.query)?.takeRetainedValue()).flatMap { result in
+            unsafe SLSWindowQueryResultCopyWindows?(result)?.takeRetainedValue()
+        }
+        return windows.map { windows in
+            sequence(state: windows) { iterator in SLSWindowIteratorAdvance?(iterator) == true ? iterator : nil }.compactMap { window in
+                (SLSWindowIteratorGetWindowID?(window)).flatMap { id in id == kCGNullWindowID ? nil : WindowRecord(window, id: id, reading: fields) }
+            }
+        } ?? []
+    }
+
+    static func window(at point: CGPoint, on connectionID: Int32) -> CGWindowID? {
+        unsafe hit { local, window, owner in unsafe SLSFindWindowByGeometry?(connectionID, 0, 1, 0, [point], local, window, owner) }
+            ?? hit { local, window, owner in unsafe SLSFindWindowAndOwner?(connectionID, 0, 1, 0, [point], local, window, owner) }
+    }
+
+    @unsafe private static func hit(_ find: (UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<CGWindowID>, UnsafeMutablePointer<Int32>) -> CGError?) -> CGWindowID? {
+        var (local, window, owner) = (CGPoint.zero, kCGNullWindowID, Int32.zero)
+        return unsafe find(&local, &window, &owner) == .success && window != kCGNullWindowID ? window : nil
+    }
+
+    // --- [SPACES]
+
+    static func managedDisplays(on connectionID: Int32) -> [ManagedDisplayRecord] {
+        let fields: WindowRecord.Fields = [.spaces, .managedDisplays]
+        let displays: SLSManagedDisplayIterator? = unsafe (SLSWindowQueryWindows?(connectionID, [] as CFArray, fields.query)?.takeRetainedValue()).flatMap { result in
+            unsafe SLSWindowQueryResultCopyManagedDisplays?(result)?.takeRetainedValue()
+        }
+        return displays.map { displays in
+            sequence(state: displays) { iterator in SLSManagedDisplayIteratorAdvance?(iterator) == true ? iterator : nil }.compactMap { display in
+                (SLSManagedDisplayIteratorGetUUIDBytes?(display)).map { bytes in
                     ManagedDisplayRecord(
-                        displayUUID: withUnsafeBytes(of: SLSManagedDisplayIteratorGetUUIDBytes(display)) { raw in unsafe UUID(uuid: raw.loadUnaligned(as: uuid_t.self)) },
-                        spaces: spaces(SLSManagedDisplayIteratorCopyManagedSpaces(display)))
+                        displayUUID: withUnsafeBytes(of: bytes) { raw in unsafe UUID(uuid: raw.loadUnaligned(as: uuid_t.self)) },
+                        spaces: spaces(unsafe SLSManagedDisplayIteratorCopyManagedSpaces?(display)?.takeRetainedValue()))
                 }
-            } ?? []
-        } else {
-            []
-        }
+            }
+        } ?? []
     }
 
-    static func queryWindows(connectionID: Int32, windowIDs: [CGWindowID], options: WindowQueryOptions, fields: WindowSnapshotFields) -> [WindowRecord] {
-        if #_hasSymbol(SLSWindowQueryWindows), #_hasSymbol(SLSWindowQueryResultCopyWindows), #_hasSymbol(SLSWindowIteratorAdvance), #_hasSymbol(SLSWindowIteratorGetWindowID),
-            #_hasSymbol(SLSWindowIteratorGetParentID), #_hasSymbol(SLSWindowIteratorGetPID), #_hasSymbol(SLSWindowIteratorGetOwner), #_hasSymbol(SLSWindowIteratorGetLevel),
-            #_hasSymbol(SLSWindowIteratorGetBounds), #_hasSymbol(SLSWindowIteratorGetAttributes), #_hasSymbol(SLSWindowIteratorGetAlpha), #_hasSymbol(SLSWindowIteratorGetTags),
-            #_hasSymbol(SLSWindowIteratorCopyTitle), #_hasSymbol(SLSWindowIteratorGetResolvedCornerRadii), #_hasSymbol(SLSWindowIteratorCopySpaces)
-        {
-            SLSWindowQueryWindows(connectionID, windowIDs as CFArray, options.rawValue).flatMap(SLSWindowQueryResultCopyWindows).map { windows in
-                sequence(state: windows) { SLSWindowIteratorAdvance($0) ? $0 : nil }.compactMap { window in
-                    switch (SLSWindowIteratorGetWindowID(window), SLSWindowIteratorGetParentID(window)) {
-                    case (kCGNullWindowID, _): nil
-                    case let (id, parent):
-                        WindowRecord(
-                            id: id, ownerPID: SLSWindowIteratorGetPID(window), bounds: SLSWindowIteratorGetBounds(window), parentID: parent == kCGNullWindowID ? nil : parent,
-                            ownerConnection: SLSWindowIteratorGetOwner(window), level: SLSWindowIteratorGetLevel(window),
-                            title: fields.contains(.title) ? SLSWindowIteratorCopyTitle(window) as String? : nil, alpha: SLSWindowIteratorGetAlpha(window),
-                            attributes: SLSWindowIteratorGetAttributes(window), tags: WindowTags(rawValue: SLSWindowIteratorGetTags(window)),
-                            cornerRadii: fields.contains(.cornerRadii)
-                                ? (SLSWindowIteratorGetResolvedCornerRadii(window) as? [NSNumber]).flatMap { radii in
-                                    radii.count == 4
-                                        ? BezelRadii(topLeading: radii[0].doubleValue, topTrailing: radii[1].doubleValue, bottomLeading: radii[3].doubleValue, bottomTrailing: radii[2].doubleValue)
-                                        : nil
-                                } : nil, spaceIDs: options.contains(.spaces) ? spaces(SLSWindowIteratorCopySpaces(window)).map(\.id) : [])
-                    }
+    fileprivate static func spaces(_ iterator: SLSSpaceIterator?) -> [SpaceRecord] {
+        iterator.map { spaces in
+            sequence(state: spaces) { iterator in SLSSpaceIteratorAdvance?(iterator) == true ? iterator : nil }.compactMap { space in
+                (SLSSpaceIteratorGetSpaceID?(space)).flatMap { id in
+                    id == 0 ? nil : SpaceRecord(id: id, rawType: SLSSpaceIteratorGetType?(space) ?? 0, attributes: SpaceAttributes(rawValue: SLSSpaceIteratorGetAttributes?(space) ?? 0))
                 }
-            } ?? []
-        } else {
-            []
-        }
+            }
+        } ?? []
     }
+}
 
-    private static func findWindow(at point: CGPoint, connectionID: Int32) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? {
-        if #_hasSymbol(unsafe SLSFindWindowByGeometry), #_hasSymbol(unsafe SLSFindWindowAndOwner) {
-            unsafe hit { local, window, owner in unsafe SLSFindWindowByGeometry(connectionID, 0, 1, 0, [point], local, window, owner) }
-                ?? hit { local, window, owner in unsafe SLSFindWindowAndOwner(connectionID, 0, 1, 0, [point], local, window, owner) }
-        } else {
-            nil
-        }
-    }
-
-    @unsafe private static func hit(
-        _ find: (UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<CGWindowID>, UnsafeMutablePointer<Int32>) -> CGError
-    ) -> (windowID: CGWindowID, ownerConnection: Int32, localPoint: CGPoint)? {
-        var localPoint = CGPoint.zero
-        var windowID = kCGNullWindowID
-        var ownerConnection: Int32 = 0
-        return unsafe find(&localPoint, &windowID, &ownerConnection) == .success && windowID != kCGNullWindowID ? (windowID, ownerConnection, localPoint) : nil
-    }
-
-    private static func spaces(_ iterator: SLSSpaceIterator?) -> [SpaceRecord] {
-        if #_hasSymbol(SLSSpaceIteratorAdvance), #_hasSymbol(SLSSpaceIteratorGetSpaceID), #_hasSymbol(SLSSpaceIteratorGetType), #_hasSymbol(SLSSpaceIteratorGetAttributes) {
-            iterator.map { spaces in
-                sequence(state: spaces) { SLSSpaceIteratorAdvance($0) ? $0 : nil }.map { space in
-                    SpaceRecord(id: SLSSpaceIteratorGetSpaceID(space), rawType: SLSSpaceIteratorGetType(space), attributes: SpaceAttributes(rawValue: SLSSpaceIteratorGetAttributes(space)))
-                }
-            } ?? []
-        } else {
-            []
-        }
+extension WindowRecord {
+    fileprivate init(_ window: SLSWindowIterator, id: CGWindowID, reading fields: Fields) {
+        let radii: [Double] = ((fields.contains(.cornerRadii) ? unsafe SLSWindowIteratorGetResolvedCornerRadii?(window)?.takeRetainedValue() as? [NSNumber] : nil) ?? []).map(\.doubleValue)
+        let parent: CGWindowID = SLSWindowIteratorGetParentID?(window) ?? kCGNullWindowID
+        self.init(id: id, ownerPID: SLSWindowIteratorGetPID?(window) ?? 0, bounds: SLSWindowIteratorGetBounds?(window) ?? .null)
+        parentID = parent == kCGNullWindowID ? nil : parent
+        ownerConnection = SLSWindowIteratorGetOwner?(window) ?? 0
+        level = SLSWindowIteratorGetLevel?(window) ?? 0
+        title = fields.contains(.title) ? unsafe SLSWindowIteratorCopyTitle?(window)?.takeRetainedValue() as String? : nil
+        alpha = SLSWindowIteratorGetAlpha?(window) ?? 1
+        attributes = SLSWindowIteratorGetAttributes?(window) ?? 0
+        tags = WindowTags(rawValue: SLSWindowIteratorGetTags?(window) ?? 0)
+        cornerRadii = radii.count == 4 ? BezelRadii(topLeading: radii[0], topTrailing: radii[1], bottomLeading: radii[3], bottomTrailing: radii[2]) : nil
+        spaceIDs = fields.contains(.spaces) ? SkyLightRegistry.spaces(unsafe SLSWindowIteratorCopySpaces?(window)?.takeRetainedValue()).map(\.id) : []
     }
 }

@@ -12,8 +12,8 @@ public import WindowServer
     case windowServer(DomainError<WindowServerReason>)
     case desktopInput(DomainError<DesktopInputReason>)
     case desktop(DomainError<DesktopReason>)
-    case eventSource(NSError)
     case rpc(DomainError<RPCReason>)
+    case foundation(NSError)
     case unsupportedScheme(expected: String, actual: String?)
     case invalidURL(String)
     case unknownCommand(String)
@@ -22,19 +22,8 @@ public import WindowServer
     case missingQueryParameter(String)
     case layoutNotFound(String)
     case requestTimedOut
-    case requestCancelled
+    case cancelled
     case alreadyRunning
     case statePersistenceFailed(path: FilePath, cause: NSError)
     case windowNotFound
-}
-
-extension DomainError where Reason == ControlReason {
-    init(eventSource error: any Error) {
-        self =
-            switch error {
-            case let server as DomainError<WindowServerReason>: Self(subject: server.subject, reason: .windowServer(server))
-            case let desktop as DomainError<DesktopReason>: Self(subject: desktop.subject, reason: .desktop(desktop))
-            default: Self(subject: "desktop event stream", reason: .eventSource(error as NSError))
-            }
-    }
 }

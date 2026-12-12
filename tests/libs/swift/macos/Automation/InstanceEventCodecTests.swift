@@ -20,7 +20,7 @@ internal import WindowServer
     }
 
     @Test func encodesWindowMovedEventByTagAndChangeName() throws {
-        let row = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 10, y: 30, width: 800, height: 600), layer: 0, onScreen: true)
+        let row = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 10, y: 30, width: 800, height: 600), layer: 0, onScreen: true, presented: true)
         let data = try JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))
         guard case .object(let fields) = try JSONDecoder().decode(JSONValue.self, from: data) else {
             Issue.record("Expected JSON object")

@@ -1,55 +1,62 @@
 internal import Concurrency
 @unsafe @preconcurrency public import CoreFoundation
 public import Foundation
-internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+@safe public struct RunLoopSource: ~Copyable, Sendable {
+    private let source: CFRunLoopSource
+    private let runLoop: CFRunLoop
+    private let mode: CFRunLoopMode
+    private let port: CFMachPort?
+
+    public init(source: CFRunLoopSource, runLoop: CFRunLoop, mode: CFRunLoopMode = .commonModes, port: CFMachPort? = nil) {
+        (self.source, self.runLoop, self.mode, self.port) = (source, runLoop, mode, port)
+        CFRunLoopAddSource(runLoop, source, mode)
+        CFRunLoopWakeUp(runLoop)
+    }
+
+    deinit {
+        _ = port.map(CFMachPortInvalidate)
+        CFRunLoopRemoveSource(runLoop, source, mode)
+        CFRunLoopWakeUp(runLoop)
+    }
+}
+
 public final class DedicatedRunLoopThread: Sendable {
-    // --- [PROPERTIES]
+    // --- [LIFECYCLE]
 
     public let runLoop: CFRunLoop
-    private let stopped = Mutex(false)
 
-    // --- [INITIALIZATION]
-
-    public init?(name: String, qualityOfService: QualityOfService = .userInitiated) {
-        let started = BlockingSlot<CFRunLoop?>()
-        let thread = Thread {
-            guard let currentLoop = CFRunLoopGetCurrent() else {
-                started.deliver(nil)
-                return
+    public init(name: String, qualityOfService: QualityOfService = .userInitiated) {
+        runLoop = BlockingSlot<CFRunLoop>.wait { deliver in
+            let thread = Thread {
+                var context = unsafe CFRunLoopSourceContext()
+                let keepAlive = RunLoopSource(source: unsafe CFRunLoopSourceCreate(nil, 0, &context), runLoop: CFRunLoopGetCurrent())
+                deliver(CFRunLoopGetCurrent())
+                withExtendedLifetime(keepAlive) { CFRunLoopRun() }
             }
-            var sourceContext = unsafe CFRunLoopSourceContext()
-            let keepAlive = unsafe CFRunLoopSourceCreate(nil, 0, &sourceContext).map { source in RunLoopSource(source: source, runLoop: currentLoop) }
-            started.deliver(currentLoop)
-            withExtendedLifetime(keepAlive) { CFRunLoopRun() }
+            (thread.name, thread.qualityOfService) = (name, qualityOfService)
+            thread.start()
         }
-        thread.name = name
-        thread.qualityOfService = qualityOfService
-        thread.start()
-        guard let startedLoop = started.wait() else { return nil }
-        runLoop = startedLoop
     }
 
     deinit { stop() }
 
-    // --- [OPERATIONS]
+    public func stop() { runLoop.perform { CFRunLoopStop(CFRunLoopGetCurrent()) } }
+}
 
-    public func perform(_ work: @escaping @Sendable () -> Void) {
-        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue, work)
-        CFRunLoopWakeUp(runLoop)
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CFRunLoop {
+    package func perform(_ work: @escaping @Sendable () -> Void) {
+        CFRunLoopPerformBlock(self, CFRunLoopMode.commonModes.rawValue, work)
+        CFRunLoopWakeUp(self)
     }
 
-    public func stop() {
-        let shouldStop = stopped.withLock { alreadyStopped -> Bool in
-            guard !alreadyStopped else { return false }
-            alreadyStopped = true
-            return true
-        }
-        guard shouldStop else { return }
-        let loop = runLoop
-        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) { CFRunLoopStop(loop) }
-        CFRunLoopWakeUp(runLoop)
+    package func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
+        let outcome: Result<Value, Failure> =
+            CFRunLoopGetCurrent() === self ? Result(catching: work) : BlockingSlot<Result<Value, Failure>>.wait { deliver in perform { deliver(Result(catching: work)) } }
+        return try outcome.get()
     }
 }

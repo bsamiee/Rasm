@@ -4,11 +4,11 @@ internal import CasePaths
 internal import Concurrency
 package import CoreGraphics
 internal import Encoding
-package import Errors
-package import Foundation
+internal import Errors
+internal import Foundation
 internal import Imaging
-internal import ImageIO
 internal import Privacy
+@unsafe @preconcurrency internal import ScreenCaptureKit
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,28 +22,26 @@ package struct Capture: Encodable, Sendable {
         case region(frame: CGRect)
     }
 
-    package struct LongestSide: Decodable, Sendable {
+    package struct LongestSide: RawRepresentable, Decodable, Sendable {
         package let rawValue: Int
 
-        package init(from decoder: any Decoder) throws { rawValue = try decoder.decode(within: 1...Int.max) }
+        package init?(rawValue: Int) { try? self.init(admitted: (1...Int.max).admitting(rawValue)) }
 
-        func fit(_ image: CGImage) throws(DomainError<AutomationReason>) -> CGImage {
-            try DomainError<AutomationReason>.catching { try image.scaled(longestSide: rawValue, using: CapturePlan.imagingQueue?.ciContext) }
-        }
+        private init(admitted: Int) { rawValue = admitted }
     }
 
-    package struct Annotation: Decodable, Sendable {
+    struct Annotation: Decodable, Sendable {
         let frame: CGRect
         let label: String
     }
 
-    package struct Milliseconds: Decodable, Sendable {
+    struct Milliseconds: Decodable, Sendable {
         let duration: Duration
 
-        package init(from decoder: any Decoder) throws { duration = .milliseconds(try decoder.decode(within: Double.leastNonzeroMagnitude...(Duration.seconds(Int64.max) / .milliseconds(1)))) }
+        init(from decoder: any Decoder) throws { duration = .milliseconds(try decoder.decode(within: Double.leastNonzeroMagnitude...(Duration.seconds(Int64.max) / .milliseconds(1)))) }
     }
 
-    @TaggedDecodable package enum Mode: Sendable {
+    @TaggedDecodable enum Mode: Sendable {
         case still(annotations: [Capture.Annotation], text: Bool?)
         case recording(keyFrameLimit: Recording.KeyFrameLimit, duration: Capture.Milliseconds, movie: URL?)
     }
@@ -79,20 +77,25 @@ package struct Capture: Encodable, Sendable {
 
     // --- [IMAGES]
 
-    package static func scale(_ data: Data, longestSide: LongestSide) throws(DomainError<AutomationReason>) -> CGImage {
-        switch CGImageSourceCreateWithData(data as CFData, nil).flatMap({ source in CGImageSourceCreateImageAtIndex(source, 0, nil) }) {
-        case let image?: try longestSide.fit(image)
-        case nil: throw .init(subject: "image data (\(data.count) bytes)", reason: .absent)
-        }
+    static func scale(_ data: Data, longestSide: LongestSide) async throws(DomainError<AutomationReason>) -> CGImage {
+        try await DomainError<AutomationReason>.catching { try await ImageThumbnail.data(data).decode(maximumPixelDimension: longestSide.rawValue) }
     }
 
-    package static func png(of image: CGImage) throws(DomainError<AutomationReason>) -> Data { try DomainError<AutomationReason>.catching { try image.encodedData() } }
+    static func png(of image: CGImage) throws(DomainError<AutomationReason>) -> Data { try DomainError<AutomationReason>.catching { try image.encodedData() } }
 
     // --- [SCREEN]
 
-    package static func screen(longestSide: LongestSide?) async throws(DomainError<AutomationReason>) -> [Result<Self, DomainError<AutomationReason>>] {
+    static func screen(longestSide: LongestSide?) async throws(DomainError<AutomationReason>) -> [Result<Self, DomainError<AutomationReason>>] {
         try await granted("screenshot") { () async throws(DomainError<AutomationReason>) in
-            try await CapturePlan.displays(connection: DomainError<AutomationReason>.catching { try ServerConnection() }).concurrentMap { plan in
+            let connection: ServerConnection = try DomainError<AutomationReason>.catching { try ServerConnection() }
+            let content: SCShareableContent = try await CapturePlan.shareable()
+            let plans: [CapturePlan] = content.displays.map { display in
+                let filter = SCContentFilter(display: display, excludingWindows: [])
+                return CapturePlan(
+                    content: .filter(filter, displays: [display], density: filter.pointPixelScale), frame: display.frame,
+                    windows: content.windows.filter { window in window.frame.intersects(display.frame) }.map(\.windowID), subject: "display \(display.displayID)", connection: connection)
+            }
+            return await plans.concurrentMap { plan in
                 await Result { () async throws(DomainError<AutomationReason>) -> Self in Self(image: try await plan.capture(longestSide: longestSide), frame: plan.frame, windows: plan.windows) }
             }
         }
@@ -115,14 +118,16 @@ extension ApplicationSession {
         }
     }
 
-    package func capture(
+    func capture(
         _ source: Capture.Source, longestSide: Capture.LongestSide? = nil, annotations: [Capture.Annotation] = [], recognizeText: Bool = false
-    ) async throws(DomainError<AutomationReason>) -> (frames: [Result<Capture, DomainError<AutomationReason>>], activation: ActivationState?, restored: DomainError<AutomationReason>?) {
+    ) async throws(DomainError<AutomationReason>) -> (
+        frames: [Result<Capture, DomainError<AutomationReason>>], activation: ApplicationSession.ActivationState?, restored: DomainError<AutomationReason>?
+    ) {
         try await Capture.granted("capture of \(instance.displayName)") { () async throws(DomainError<AutomationReason>) in
             let reading: Locale.Language? = recognizeText ? language : nil
             let menus: Bool = hasOpenMenus()
             let (shots, activation, restored) = try await presenting(source[case: \.element].map { ref in [ref] } ?? []) { _ async throws(DomainError<AutomationReason>) in
-                try await capturePlan(source, showing: menus).concurrentMap { entry in
+                await capturePlan(source, showing: menus).concurrentMap { entry in
                     await Result { () async throws(DomainError<AutomationReason>) -> (image: CGImage, plan: CapturePlan) in
                         let plan = try entry.get()
                         return (try await plan.capture(longestSide: reading == nil ? longestSide : nil), plan)
@@ -135,8 +140,8 @@ extension ApplicationSession {
                     let (raw, plan) = try shot.get()
                     let sized: CGImage =
                         switch (reading, longestSide) {
-                        case (.some, let side?): try side.fit(raw)
-                        case (nil, _), (_, nil): raw
+                        case (.some, let side?): try DomainError<AutomationReason>.catching { try raw.scaled(longestSide: side.rawValue, using: CapturePlan.imagingQueue?.ciContext) }
+                        case (nil, _), (.some, nil): raw
                         }
                     let recognized: Recognition? =
                         switch reading {
@@ -153,16 +158,16 @@ extension ApplicationSession {
         }
     }
 
-    func recognizeText(in windows: [CGWindowID], labels: [String]) async throws(DomainError<AutomationReason>) -> [CGWindowID: [RecognizedText]] {
-        let (language, requested) = (self.language, Set(labels))
+    func recognizeText(in windows: [CGWindowID], labels: Set<String>) async throws(DomainError<AutomationReason>) -> [CGWindowID: [RecognizedText]] {
+        let language = self.language
         let reads: [Result<[RecognizedText], DomainError<AutomationReason>>] =
             try await windows.isEmpty
             ? []
             : Capture.granted("recognize text in \(instance.displayName)") { () async throws(DomainError<AutomationReason>) in
-                try await capturePlan(.windows(numbers: windows), showing: false).concurrentMap { entry in
+                await capturePlan(.windows(numbers: windows), showing: false).concurrentMap { entry in
                     await Result { () async throws(DomainError<AutomationReason>) -> [RecognizedText] in
                         let plan = try entry.get()
-                        return try await Recognition.recognize(in: plan.capture(longestSide: nil), frame: plan.frame, language: language, purpose: .labels(requested)).text
+                        return try await Recognition.recognize(in: plan.capture(longestSide: nil), frame: plan.frame, language: language, purpose: .labels(labels)).text
                     }
                 }
             }
@@ -178,14 +183,15 @@ extension ApplicationSession {
     }
 }
 
-extension Decoder {
-    func decode<Value: Decodable & Comparable>(within bounds: ClosedRange<Value>) throws -> Value {
-        let value = try Value(from: self)
-        return switch value {
-        case bounds: value
-        default: throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "\(value) lies outside \(bounds)"))
+extension ClosedRange {
+    func admitting(_ value: Bound, at codingPath: [any CodingKey] = []) throws(DecodingError) -> Bound {
+        switch contains(value) ? value : nil {
+        case let admitted?: admitted
+        case nil: throw .dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: "\(value) lies outside \(self)"))
         }
     }
 }
+
+extension Decoder { func decode<Value: Decodable & Comparable>(within bounds: ClosedRange<Value>) throws -> Value { try bounds.admitting(Value(from: self), at: codingPath) } }
 
 extension Collection { fileprivate var nonEmpty: Self? { isEmpty ? nil : self } }

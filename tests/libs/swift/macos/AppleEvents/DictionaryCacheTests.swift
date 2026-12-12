@@ -49,14 +49,15 @@ private func sdef(command name: String, code: String) -> Data {
         let directory = try #require(TemporaryDirectory.current)
         let bundle = directory.appending(component: "Missing.app", directoryHint: .isDirectory)
         let fallback = directory.appending(component: "fallback.sdef")
-        let descriptor = (url: bundle, identifier: "com.rasm.missing", build: String?("100"), executableName: String?.none, scriptingDefinitionFile: String?.none, isDynamic: false)
         let cache = DictionaryCache()
 
-        let failure = try await #require(throws: DomainError<AppleEventReason>.self) { try await cache.dictionary(for: descriptor, fallbackDefinition: fallback) }
+        let failure = try await #require(throws: DomainError<AppleEventReason>.self) {
+            try await cache.dictionary(for: bundle, identifier: "com.rasm.missing", build: "100", fallbackDefinition: fallback)
+        }
         #expect(failure.reason.is(\.undeclared))
 
         try sdef(command: "open", code: "aevtodoc").write(to: fallback)
-        let loaded = try await cache.dictionary(for: descriptor, fallbackDefinition: fallback)
+        let loaded = try await cache.dictionary(for: bundle, identifier: "com.rasm.missing", build: "100", fallbackDefinition: fallback)
         expectNoDifference(loaded.commands.map(\.name), ["open"])
     }
 }

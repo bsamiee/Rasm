@@ -2,6 +2,7 @@ package import AppleEvents
 internal import ApplicationServices.HIServices
 internal import Applications
 package import CasePaths
+internal import CoreGraphics
 package import Desktop
 package import Errors
 package import Foundation
@@ -11,6 +12,10 @@ package import Privacy
 package import Processes
 package import System
 package import WindowServer
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+protocol AutomationLiftable: ErrorReason, Sendable { func lifted(_ error: NSError) -> AutomationReason }
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -33,6 +38,7 @@ package import WindowServer
     case covered(by: String?)
     case closedToCapture
     case invalidValue(AttributeValue.Scalar)
+    case invalidStep(field: ActionStep.Field, rules: [String])
     case pastReplyDeadline(Duration)
     case frontListHeld(entries: Int)
     case outsideWindow
@@ -54,6 +60,10 @@ package import WindowServer
     case cancelled
     case unmatched(SearchError)
 
+    package static func lifting(_ error: any Error, subject _: String) -> DomainError<Self>? {
+        (error as? any ModuleError).flatMap { failure in (failure.reason as? any AutomationLiftable).map { reason in DomainError(subject: failure.subject, reason: reason.lifted(error as NSError)) } }
+    }
+
     package func recoverySuggestion(for _: String) -> String? {
         switch self {
         case .privacy(let error): error.recoverySuggestion
@@ -68,107 +78,95 @@ package import WindowServer
         case .closedToCapture: "Allow screen recording for the window or choose an eligible capture source."
         case .spansDisplays: "Move the window onto a single display or capture a single-display region."
         case .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .noChangeSeen, .refused, .undelivered, .systemShortcut, .keyFocusElsewhere, .covered,
-            .invalidValue, .pastReplyDeadline, .frontListHeld, .outsideWindow, .absent, .outsideDisplays, .noEncoder, .accessibility, .windowServer, .process, .attempts, .system, .foundation,
-            .cancelled, .unmatched:
+            .invalidValue, .invalidStep, .pastReplyDeadline, .frontListHeld, .outsideWindow, .absent, .outsideDisplays, .noEncoder, .accessibility, .windowServer, .process, .attempts, .system,
+            .foundation, .cancelled, .unmatched:
             nil
         }
     }
 }
 
-enum AccessibilityCall { case read, action }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension AutomationReason {
-    package static func lifting(_ error: any Error, subject _: String) -> DomainError<Self>? {
-        switch error {
-        case let error as DomainError<WindowServerReason>: DomainError<Self>(error)
-        case let error as DomainError<ImagingReason>: DomainError<Self>(error)
-        case let error as DomainError<ApplicationReason>: DomainError<Self>(error)
-        case let error as DomainError<KeyLayoutReason>: DomainError<Self>(error)
-        default: nil
+extension ApplicationReason: AutomationLiftable {
+    func lifted(_ error: NSError) -> AutomationReason {
+        switch self {
+        case .absent, .noExecutable: .absent
+        case .alreadyRunning: .alreadyRunning
+        case .notRunning: .system(.noSuchProcess)
+        case .outsideScope: .outsideClaim
+        case .refused: .refused
+        case .unmatched(let miss): .unmatched(miss)
+        case .system(let code): .system(code)
+        case .foundation(let cause): .foundation(cause)
+        case .trust(let failure): .foundation(failure as NSError)
+        case .file(let failure): .foundation(failure as NSError)
+        case .requiresApproval, .registrationStatus: .foundation(error)
+        }
+    }
+}
+
+extension WindowServerReason: AutomationLiftable {
+    func lifted(_: NSError) -> AutomationReason {
+        switch self {
+        case .privacy(let cause): .privacy(cause)
+        case .accessibility(let status): .accessibility(status)
+        case .windowServer(let status): .windowServer(status)
+        case .system(let code): .system(code)
+        case .foundation(let cause): .foundation(cause)
+        case .imaging(let cause): cause.reason.lifted(cause as NSError)
+        case .absent: .absent
+        case .invalidValue(let value): .invalidValue(value)
+        case .unanswered, .unresponsive: .unanswered
+        case .unansweredMayHaveRun: .unansweredMayHaveRun
+        case .notOpen: .notOpen(nearest: [])
+        case .refused: .refused
+        case .readBack(let value): .readBack(value)
+        case .attempts(let errors): .attempts(errors.map(DomainError<AutomationReason>.init))
+        case .noSuchProcess: .system(.noSuchProcess)
+        case .noBackingStore: .noBackingStore
+        case .cancelled: .cancelled
+        }
+    }
+}
+
+extension ImagingReason: AutomationLiftable {
+    func lifted(_ error: NSError) -> AutomationReason {
+        switch self {
+        case .cancelled: .cancelled
+        case .exportFailed(nil): .noEncoder(extensions: [])
+        case .exportFailed(let cause?), .renderFailed(let cause?): .foundation(cause)
+        case .unreadableImage, .renderFailed(nil): .absent
+        case .metalPipeline, .colorSpaceUnavailable, .invalidInput, .allocationFailed: .foundation(error)
+        }
+    }
+}
+
+extension KeyLayoutReason: AutomationLiftable {
+    func lifted(_ error: NSError) -> AutomationReason {
+        switch self {
+        case .absent: .absent
+        case .corrupt(let cause): .foundation(cause)
+        case .carbon: .foundation(error)
         }
     }
 }
 
 extension DomainError where Reason == AutomationReason {
-    init(_ error: DomainError<ApplicationReason>) {
-        let reason: Reason =
-            switch error.reason {
-            case .absent, .noExecutable: .absent
-            case .alreadyRunning: .alreadyRunning
-            case .notRunning: .system(.noSuchProcess)
-            case .outsideScope: .outsideClaim
-            case .refused: .refused
-            case .unmatched(let miss): .unmatched(miss)
-            case .system(let code): .system(code)
-            case .foundation(let cause): .foundation(cause)
-            case .trust(let failure): .foundation(failure as NSError)
-            case .file(let failure): .foundation(failure as NSError)
-            case .requiresApproval, .registrationStatus: .foundation(error as NSError)
-            }
-        self.init(subject: error.subject, reason: reason)
+    init(_ error: DomainError<some AutomationLiftable>) { self.init(subject: error.subject, reason: error.reason.lifted(error as NSError)) }
+
+    init(_ code: CGError, subject: String) { self.init(DomainError<WindowServerReason>(code, subject: subject)) }
+
+    init(_ error: AXError, subject: String, process: pid_t?, call: AccessibilityCall = .read, unclassified: (AccessibilityStatus) -> Self? = { _ in nil }) {
+        let lifted = Self(DomainError<WindowServerReason>(error, subject: subject, process: process, call: call))
+        self = lifted.reason[case: \.accessibility].flatMap(unclassified) ?? lifted
     }
 
-    init(_ error: DomainError<WindowServerReason>) {
-        let reason: Reason =
-            switch error.reason {
-            case .privacy(let cause): .privacy(cause)
-            case .accessibility(let status): .accessibility(status)
-            case .windowServer(let status): .windowServer(status)
-            case .system(let code): .system(code)
-            case .foundation(let cause): .foundation(cause)
-            case .imaging(let cause): Self(cause).reason
-            case .absent: .absent
-            case .closedToCapture: .closedToCapture
-            case .outsideWindow: .outsideWindow
-            case .invalidValue(let value): .invalidValue(value)
-            case .unanswered, .unresponsive: .unanswered
-            case .unansweredMayHaveRun: .unansweredMayHaveRun
-            case .notOpen: .notOpen(nearest: [])
-            case .refused: .refused
-            case .readBack(let value): .readBack(value)
-            case .attempts(let errors): .attempts(errors.map(Self.init))
-            case .noSuchProcess: .system(.noSuchProcess)
-            case .noBackingStore: .noBackingStore
-            case .cancelled: .cancelled
+    init(_ error: AXError, subject: String, process: ProcessInstance, call: AccessibilityCall = .read, unclassified: (AccessibilityStatus) -> Self? = { _ in nil }) {
+        self =
+            switch error {
+            case .cannotComplete where process.hasExited, .invalidUIElement where process.hasExited: Self(DomainError<WindowServerReason>(subject: subject, reason: .noSuchProcess))
+            default: Self(error, subject: subject, process: process.pid, call: call, unclassified: unclassified)
             }
-        self.init(subject: error.subject, reason: reason)
-    }
-
-    init(_ error: DomainError<ImagingReason>) {
-        let reason: Reason =
-            switch error.reason {
-            case .cancelled: .cancelled
-            case .exportFailed(nil): .noEncoder(extensions: [])
-            case .exportFailed(let cause?): .foundation(cause)
-            case .renderFailed(let cause?): .foundation(cause)
-            case .unreadableImage, .renderFailed(nil): .absent
-            case .metalPipeline, .colorSpaceUnavailable, .invalidInput, .allocationFailed: .foundation(error as NSError)
-            }
-        self.init(subject: error.subject, reason: reason)
-    }
-
-    init(_ error: DomainError<KeyLayoutReason>) {
-        let reason: Reason =
-            switch error.reason {
-            case .absent: .absent
-            case .corrupt(let cause): .foundation(cause)
-            case .carbon: .foundation(error as NSError)
-            }
-        self.init(subject: error.subject, reason: reason)
-    }
-
-    init(_ error: AXError, subject: String, process: pid_t?, call: AccessibilityCall = .read, statusSubject: @autoclosure () -> String? = nil) {
-        let exited =
-            switch (error, process) {
-            case (.cannotComplete, let pid?), (.invalidUIElement, let pid?): Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess)
-            case (_, _): false
-            }
-        let lifted = Self(
-            DomainError<WindowServerReason>(
-                error, subject: subject, processExited: exited, isAction: call == .action, missingAccessibility: error == .apiDisabled ? Permission.accessibility.missing : nil))
-        self = lifted.reason[case: \.accessibility].flatMap { status in statusSubject().map { other in Self(subject: other, reason: .accessibility(status)) } } ?? lifted
     }
 
     static func joined(_ failures: [Self?], subject: @autoclosure () -> String) -> Self? {

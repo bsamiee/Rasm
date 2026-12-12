@@ -19,7 +19,7 @@ extension CGImage {
     private func marked(with annotations: [Capture.Annotation], in area: CGRect) throws(DomainError<AutomationReason>) -> CGImage {
         let absent = DomainError<AutomationReason>(subject: "annotations \(width)x\(height)", reason: .absent)
         let scale = (x: CGFloat(width) / area.width, y: CGFloat(height) / area.height)
-        let point = max(1, min(scale.x, scale.y)) / min(scale.x, scale.y)
+        let point = max(1, 1 / min(scale.x, scale.y))
         let font = CTFontCreateUIFontForLanguage(.smallSystem, 11 * point, nil) ?? CTFontCreateWithName("SFMono-Semibold" as CFString, 11 * point, nil)
         let attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true

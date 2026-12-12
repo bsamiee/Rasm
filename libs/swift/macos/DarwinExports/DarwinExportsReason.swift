@@ -8,5 +8,5 @@ import Foundation
     case malformed(NSError)
     case unsupported(supported: [String])
     case vision(NSError)
-    case encoding
+    case encoding(NSError)
 }

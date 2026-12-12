@@ -1,190 +1,155 @@
+internal import Algorithms
+internal import AppKit
+internal import Appearance
 internal import CoreGraphics
-internal import Foundation
-internal import Observation
+internal import Errors
 internal import SwiftUI
 internal import Tagged
 internal import Windowing
 internal import WindowLayout
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
-private struct FlashToastContent: View {
+final class ActiveGlassPanel: SurfacePanelWindow {
+    private let glassVariant: Int?
+
+    override var contentView: NSView? { didSet { _ = glassVariant.flatMap { variant in contentView.flatMap(Self.glass(in:)).map { glass in glass.applyVariant(variant) } } } }
+
+    @objc(_hasActiveAppearanceIgnoringKeyFocus) private var activeAppearanceIgnoringKeyFocus: Bool { true }
+
+    init(glassVariant: Int?) {
+        self.glassVariant = glassVariant
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    }
+
+    private static func glass(in root: NSView) -> NSGlassEffectView? { root as? NSGlassEffectView ?? root.subviews.firstNonNil(glass(in:)) }
+}
+
+@MainActor final class HUDPresenter {
+    // --- [SURFACES]
+
+    private let clock: any Clock<Duration>
+    private let send: @Sendable (DesktopEvent) -> Void
+    private let focusBorderConfiguration: FocusBorderConfiguration
+    private let glassVariant: Int?
+    private let lockScreen: LockScreenSpace?
+    private lazy var radial = RadialMenuOverlayController(makePanel: makePanel, spaceBinder: bindSpace, onTap: { [send] in send(.radialCycleAdvance) })
+    private lazy var zonePreview = ZonePreviewOverlayController(makePanel: makePanel, spaceBinder: bindSpace)
+    private lazy var focusBorder = FocusBorderOverlayController(configuration: focusBorderConfiguration, makePanel: makePanel, spaceBinder: bindSpace)
+    private lazy var stripPeeks = StripEdgePeekOverlayController(makePanel: makePanel, spaceBinder: bindSpace, onCenter: { [send] column in send(.stripCentered(columnID: column)) })
+    private lazy var switcher: SurfacePanel<SwitcherPanelView?> = panel(.popover, profile: SwitcherPanelView.profile, cancelling: .switcherCancel)
+    private lazy var zoneEditor: SurfacePanel<ZoneEditorPanel?> = panel(.launcher, cancelling: .zoneEditCancel)
+    private lazy var toast: SurfacePanel<FlashToast?> = panel(.hud)
+    private var toastDismissal: Task<Void, any Error>?
+
+    private var makePanel: @MainActor () -> SurfacePanelWindow { { [glassVariant] in ActiveGlassPanel(glassVariant: glassVariant) } }
+
+    private var bindSpace: @MainActor @Sendable (NSWindow) -> Void { { [weak self] window in _ = self?.lockScreen?.bind(window) } }
+
+    nonisolated init(
+        clock: any Clock<Duration>, focusBorder: FocusBorderConfiguration = FocusBorderConfiguration(), glassVariant: Int? = nil, lockScreenLevel: Int32? = nil,
+        send: @escaping @Sendable (DesktopEvent) -> Void
+    ) {
+        self.clock = clock
+        self.send = send
+        self.focusBorderConfiguration = focusBorder
+        self.glassVariant = glassVariant
+        self.lockScreen =
+            switch lockScreenLevel {
+            case let level?: try? LockScreenSpace(level: level)
+            case nil: nil
+            }
+    }
+
+    // --- [PRESENTATION]
+
+    func perform(_ effect: DesktopEffect, policy: DesktopPolicy, connection: ServerConnection) throws(DomainError<WindowServerReason>) {
+        switch effect {
+        case .presentRadialMenu(let state, let selection): radial.show(state, selection: selection, metrics: policy.radialMetrics)
+        case .hideRadialMenu: radial.hide()
+        case .presentZonePreview(let snapshot, let cursor): zonePreview.present(snapshot, cursor: cursor)
+        case .hideZonePreview: zonePreview.dismiss()
+        case .presentFocusBorder(let window): try focusBorder.show(window, on: connection)
+        case .hideFocusBorder: focusBorder.hide()
+        case .presentStripEdgePeeks(let peeks, let displayBounds): stripPeeks.show(peeks, on: displayBounds)
+        case .hideStripEdgePeeks: stripPeeks.hide()
+        case .presentSwitcher(let state):
+            show(switcher, SwitcherPanelView(state: state, policy: policy, capture: CaptureService(connection: connection), send: send), at: .center(), size: SwitcherPanelView.size)
+        case .hideSwitcher: hide(switcher)
+        case .presentZoneEditor(let edit):
+            show(
+                zoneEditor, ZoneEditorPanel(model: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size, selection: edit.selectedZoneIndices), send: send),
+                at: .center(displayID: edit.displayID.rawValue))
+        case .hideZoneEditor: hide(zoneEditor)
+        case .flashToast(let title, let subtitle, let displayID): flash(FlashToast(title: title, subtitle: subtitle), on: displayID, for: policy.flashDuration)
+        case .writeFrames, .focusWindow, .warpCursor, .setWindowAlpha, .setWindowTransform, .performSystemCommand, .parkWindow, .unparkWindow, .switchNativeSpace, .launchTarget,
+            .persistWorkspaceLayout, .deleteWorkspaceLayout, .syncWindowNotifications, .scheduleStashReveal, .cancelStashReveal:
+            ()
+        }
+    }
+
+    private func flash(_ content: FlashToast, on displayID: DisplayFrame.ID?, for duration: Duration) {
+        show(toast, content, at: .screenEdge(edge: .top, displayID: displayID?.rawValue))
+        exchange(
+            &toastDismissal,
+            with: duration > .zero
+                ? Task { [toast, clock] in
+                    try await clock.sleep(for: duration)
+                    toast.dismiss()
+                } : nil)?.cancel()
+    }
+
+    private func show<Content: View>(_ panel: SurfacePanel<Content?>, _ content: Content, at placement: PanelPlacement, size: CGSize? = nil) {
+        panel.updateContent(content)
+        panel.show(at: placement, size: size)
+    }
+
+    private func hide<Content: View>(_ panel: SurfacePanel<Content?>) {
+        panel.dismiss(animated: false)
+        panel.updateContent(nil)
+    }
+
+    private func panel<Content: View>(_ archetype: PanelArchetype, profile: PanelProfile? = nil, cancelling cancel: DesktopEvent? = nil) -> SurfacePanel<Content?> {
+        let panel = SurfacePanel(archetype: archetype, profileOverride: profile, makePanel: makePanel, spaceBinder: bindSpace) { Content?.none }
+        panel.onDismiss = { [send] reason in _ = (reason == .programmatic ? nil : cancel).map(send) }
+        return panel
+    }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+private struct FlashToast: View {
+    @Environment(\.theme) private var theme
+
     let title: String
     let subtitle: String?
 
     var body: some View {
-        VStack(alignment: .center, spacing: 2) {
-            Text(title).font(.headline)
-            if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
-        }.padding(.horizontal, 18).padding(.vertical, 10)
+        VStack(spacing: theme.spacing.xxs) {
+            Text(title).font(theme.typography.headline)
+            subtitle.map { line in Text(line).font(theme.typography.caption).foregroundStyle(.secondary) }
+        }.padding(.horizontal, theme.spacing.lg).padding(.vertical, theme.spacing.sm)
     }
 }
 
-@MainActor @Observable private final class ZoneEditorBox {
-    var model: ZoneEditorModel
+private struct ZoneEditorPanel: View {
+    let model: ZoneEditorModel
+    let send: @Sendable (DesktopEvent) -> Void
 
-    init(model: ZoneEditorModel) { self.model = model }
-}
-
-private struct ZoneEditorPanelContent: View {
-    let box: ZoneEditorBox
-    let feedback: @Sendable (DesktopEvent) -> Void
+    @State private var draft: ZoneEditorModel?
 
     var body: some View {
-        @Bindable var bindable = box
         VStack {
-            ZoneLayoutEditorView(model: $bindable.model)
+            ZoneLayoutEditorView(model: Binding(get: { draft ?? model }, set: { edited in draft = edited }))
             HStack {
-                Button("Cancel", role: .cancel) { feedback(.zoneEditCancel) }
+                Button("Cancel", role: .cancel) { send(.zoneEditCancel) }
                 Button("Apply") {
-                    feedback(.zoneEditUpdate(layout: box.model.toZoneLayout(), selectedIndices: box.model.selectedZoneIndices))
-                    feedback(.zoneEditCommit)
+                    let edited = draft ?? model
+                    send(.zoneEditUpdate(layout: edited.layout, selectedIndices: edited.selection))
+                    send(.zoneEditCommit)
                 }.keyboardShortcut(.defaultAction)
             }
-        }
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@MainActor final class HUDPresenter {
-    private static let commandTitles = Dictionary(WindowCommand.catalog.map { entry in (entry.command, entry.title) }, uniquingKeysWith: { first, _ in first })
-
-    private let clock: any Clock<Duration>
-    private let feedback: @Sendable (DesktopEvent) -> Void
-    private var captureTask: Task<Void, Never>?
-    private lazy var radialController = RadialMenuOverlayController(onLeftClick: { [feedback] in feedback(.radialCycleAdvance) })
-    private lazy var zonePreviewController = ZonePreviewOverlayController()
-    private var focusBorderController: FocusBorderOverlayController?
-    private lazy var stripPeekController = StripEdgePeekController<WindowSnapshot.ID>()
-    private var stripPeekPanel: SurfacePanel<StripEdgePeekOverlayView<WindowSnapshot.ID>>?
-    private lazy var switcherController = SwitcherPanelController<WindowSnapshot.ID>()
-    private var switcherPanel: SurfacePanel<SwitcherPanelView<WindowSnapshot.ID>>?
-    private var zoneEditorBox: ZoneEditorBox?
-    private var zoneEditorPanel: SurfacePanel<ZoneEditorPanelContent>?
-    private var flashPanel: SurfacePanel<FlashToastContent>?
-    private var flashDismissTask: Task<Void, Never>?
-
-    nonisolated init(clock: any Clock<Duration>, feedback: @escaping @Sendable (DesktopEvent) -> Void) {
-        self.clock = clock
-        self.feedback = feedback
-    }
-
-    func presentRadialMenu(state: RadialState, pointer: CGPoint, displayBounds: CGRect, isCenterSelected: Bool, policy: DesktopPolicy) {
-        let descriptors = policy.radialSlotCommands.mapValues { command in RadialMenuSlotDescriptor(systemImage: "macwindow", title: Self.commandTitles[command] ?? "Window") }
-        radialController.updateConfiguration(
-            RadialMenuOverlayConfiguration(lockRadialMenuToCenter: policy.lockRadialMenuToCenter, hideOnNoSelection: policy.hideOnNoSelection, metrics: policy.radialMetrics), slots: descriptors)
-        radialController.show(state: state, pointer: pointer, displayBounds: displayBounds, isCenterSelected: isCenterSelected)
-    }
-
-    func hideRadialMenu() { radialController.hide() }
-
-    func presentZonePreview(snapshot: ZonePreviewSnapshot, cursor: CGPoint?) {
-        let localZones = snapshot.zoneRects.map { rect in rect.offsetBy(dx: -snapshot.canvasBounds.minX, dy: -snapshot.canvasBounds.minY) }
-        let model = CanvasZoneModel(referenceSize: snapshot.canvasBounds.size, zones: localZones)
-        let layout = ZoneLayout(name: "Preview", kind: .canvas(model), showSpacing: false, spacing: 0)
-        zonePreviewController.presentZones(
-            layout: layout, displayBounds: snapshot.canvasBounds, displayID: snapshot.displayID, activeIndices: snapshot.activeIndices, spannedIndices: snapshot.spannedIndices, guide: snapshot.guide,
-            cursorLocation: cursor)
-    }
-
-    func hideZonePreview() { zonePreviewController.dismiss() }
-
-    func presentFocusBorder(_ target: FocusBorderTarget, connection: ServerConnection) {
-        let controller = focusBorderController ?? FocusBorderOverlayController(connection: connection)
-        focusBorderController = controller
-        controller.show(target: target)
-    }
-
-    func hideFocusBorder() { focusBorderController?.hide() }
-
-    func presentStripEdgePeeks(workspace: StripWorkspace<WindowSnapshot.ID>, displayBounds: CGRect, otherDisplayBounds: [CGRect], gap: Double) {
-        stripPeekController.workspace = workspace
-        stripPeekController.displayFrame = displayBounds
-        stripPeekController.otherDisplayFrames = otherDisplayBounds
-        stripPeekController.gap = gap
-        let panel =
-            stripPeekPanel
-            ?? stripPeekController.makeSurfacePanel(onCentered: { [feedback] workspace in
-                guard workspace.columns.indices.contains(workspace.viewport.activeColumnIndex) else { return }
-                feedback(.stripCentered(columnID: workspace.columns[workspace.viewport.activeColumnIndex].id))
-            })
-        stripPeekPanel = panel
-        if stripPeekController.indicators.isEmpty { panel.dismiss(animated: false) } else { panel.show(at: .frame(displayBounds), size: displayBounds.size) }
-    }
-
-    func hideStripEdgePeeks() { stripPeekPanel?.dismiss(animated: false) }
-
-    func presentSwitcher(_ state: SwitcherState<WindowSnapshot.ID>, capture: CaptureService) {
-        if let existingIndex = switcherController.profiles.firstIndex(where: { profile in profile.slot == state.profile.slot }) {
-            switcherController.profiles[existingIndex] = state.profile
-        } else {
-            switcherController.profiles.append(state.profile)
-        }
-        switcherController.activeSlot = state.profile.slot
-        switcherController.query = state.query
-        switcherController.update(candidates: state.items)
-        if let selected = state.selectedCandidate { switcherController.selectCandidate(selected.id) }
-        let panel =
-            switcherPanel
-            ?? switcherController.makeSurfacePanel(
-                onActivate: { [feedback] candidate in
-                    feedback(.switcherSelect(candidate.id))
-                    feedback(.switcherCommit)
-                },
-                onInlineAction: { [feedback] action, candidate in
-                    feedback(.switcherSelect(candidate.id))
-                    feedback(.execute(command: .switcherAction(action: action), target: .window(id: candidate.id)))
-                })
-        switcherPanel = panel
-        panel.show(at: .center())
-        let visible = Set(state.items.map(\.id))
-        switcherController.thumbnails = switcherController.thumbnails.filter { item in visible.contains(item.key) }
-        let pending = visible.subtracting(switcherController.thumbnails.keys)
-        captureTask?.cancel()
-        captureTask = Task { @MainActor [weak self] in
-            await withTaskGroup(of: (WindowSnapshot.ID, CapturedWindowFrame?).self) { group in
-                for id in pending { group.addTask { (id, try? await capture.captureWindow(id.rawValue)) } }
-                for await (id, frame) in group {
-                    guard !Task.isCancelled else { break }
-                    self?.switcherController.thumbnails[id] = frame
-                }
-            }
-        }
-    }
-
-    func hideSwitcher() {
-        captureTask?.cancel()
-        switcherController.thumbnails.removeAll()
-        switcherPanel?.dismiss(animated: false)
-    }
-
-    func presentZoneEditor(_ editState: ZoneEditState) {
-        let baseModel = ZoneEditorModel(layout: editState.layout, referenceSize: editState.displayBounds.size)
-        let editorModel = editState.selectedZoneIndices.sorted().reduce(baseModel) { model, index in model.togglingZoneSelection(index) }
-        let box = zoneEditorBox ?? ZoneEditorBox(model: editorModel)
-        box.model = editorModel
-        zoneEditorBox = box
-        let panel = zoneEditorPanel ?? SurfacePanel(archetype: .launcher) { ZoneEditorPanelContent(box: box, feedback: feedback) }
-        zoneEditorPanel = panel
-        panel.show(at: .center(displayID: editState.displayID.rawValue))
-    }
-
-    func hideZoneEditor() { zoneEditorPanel?.dismiss(animated: false) }
-
-    func presentFlashToast(title: String, subtitle: String?, displayID: DisplayFrame.ID?, duration: Duration) {
-        flashDismissTask?.cancel()
-        let content = FlashToastContent(title: title, subtitle: subtitle)
-        let panel = flashPanel ?? SurfacePanel(archetype: .hud) { content }
-        flashPanel = panel
-        panel.updateContent(content)
-        panel.show(at: .screenEdge(edge: .top, displayID: displayID?.rawValue))
-        guard duration > .zero else { return }
-        let activeClock = clock
-        flashDismissTask = Task { @MainActor [weak self] in
-            do { try await activeClock.sleep(for: duration) } catch { return }
-            self?.flashPanel?.dismiss(animated: true)
-        }
+        }.onChange(of: model) { draft = nil }
     }
 }

@@ -1,0 +1,215 @@
+internal import Concurrency
+internal import CoreGraphics
+public import Darwin
+public import Errors
+public import Foundation
+internal import RPC
+public import System
+internal import Tagged
+public import WindowLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private enum Verb: String { case query, execute, command }
+
+private enum Parameter: String {
+    case action, anchor, axis, column, columnSpan = "columnspan", columns, command, delta, direction, dx, dy, edge, end, factor, height, index, minHeight = "minheight", minWidth = "minwidth", mode
+    case offset, pin, points, ratio, row, rowSpan = "rowspan", rows, selector, start, style, target, width
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public enum WindowControlRequest: Codable, Hashable, Sendable {
+    case execute(command: WindowCommand, target: WindowTarget = .focused)
+    case query
+}
+
+extension KeyedDecodingContainer { fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws -> WindowTarget { try decodeIfPresent(WindowTarget.self, forKey: key) ?? .focused } }
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+extension WindowController {
+    @discardableResult public func open(_ url: URL, scheme: String) async throws(DomainError<ControlReason>) -> CommandExecutionSummary? {
+        switch try WindowControlRequest(url, scheme: scheme) {
+        case .execute(let command, let target): try await execute(command, target: target)
+        case .query: nil
+        }
+    }
+
+    public nonisolated func serve(
+        at socketPath: FilePath, requestTimeout: Duration? = nil, maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, allowedUID: uid_t = geteuid(),
+        onDrop: @escaping @Sendable (DomainError<ControlReason>) -> Void = { _ in }
+    ) async throws(DomainError<ControlReason>) {
+        let turns = TurnQueue<FilePath>()
+        let answer: @Sendable (WindowControlRequest) async throws(DomainError<ControlReason>) -> RPCServer.Response = { request async throws(DomainError<ControlReason>) in
+            switch request {
+            case .execute(let command, let target):
+                .value(
+                    try await turns.perform(for: socketPath, cancelled: DomainError<ControlReason>(subject: "control request", reason: .cancelled)) { () async throws(DomainError<ControlReason>) in
+                        try await self.execute(command, target: target)
+                    })
+            case .query: .value(await self.snapshot)
+            }
+        }
+        try await DomainError<ControlReason>.catching(as: ControlReason.rpc) { () async throws(DomainError<RPCReason>) in
+            try await UnixSocketServer.serve(
+                at: socketPath, allowedUID: allowedUID, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: maxLineBytes,
+                onDrop: { error in onDrop(DomainError<ControlReason>(subject: error.subject, reason: .rpc(error))) }
+            ) { (request: WindowControlRequest) async throws(DomainError<ControlReason>) -> RPCServer.Response in
+                switch requestTimeout {
+                case let limit?:
+                    try await Task.withTimeout(limit, expired: DomainError<ControlReason>(subject: "control request", reason: .requestTimedOut)) {
+                        () async throws(DomainError<ControlReason>) -> RPCServer.Response in try await answer(request)
+                    }
+                case nil: try await answer(request)
+                }
+            }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension WindowControlRequest {
+    public init(_ url: URL, scheme: String) throws(DomainError<ControlReason>) {
+        let (text, scheme) = (url.absoluteString, scheme.lowercased())
+        let steps = ([url.host(percentEncoded: false) ?? ""] + url.pathComponents).filter { step in !["", "/"].contains(step) }
+        let verb = steps.first.flatMap { step in Verb(rawValue: step.lowercased()) }
+        let path = steps.dropFirst(verb == nil ? 0 : 1)
+        let parameters = Dictionary(
+            (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).compactMap { item in
+                Parameter(rawValue: item.name.lowercased()).flatMap { parameter in item.value.flatMap { value in value.isEmpty ? nil : (parameter, value) } }
+            }, uniquingKeysWith: { _, latest in latest })
+        self =
+            switch (url.scheme?.lowercased(), verb, path.first) {
+            case (scheme, .query, _): .query
+            case (scheme, _, let name?): try .execute(command: parameters.command(named: name), target: (parameters[.target] ?? path.dropFirst().first).map(WindowTarget.init(text:)) ?? .focused)
+            case (scheme, _, nil): throw DomainError<ControlReason>(subject: text, reason: .invalidURL(text))
+            case (_, _, _): throw DomainError<ControlReason>(subject: text, reason: .unsupportedScheme(expected: scheme, actual: url.scheme))
+            }
+    }
+}
+
+extension [Parameter: String] {
+    // --- [COMMANDS]
+
+    fileprivate func command(named name: String) throws(DomainError<ControlReason>) -> WindowCommand {
+        switch name.lowercased() {
+        case "snap-edge": try .snapEdge(edge: value(.edge, decode: DisplayDirection.named))
+        case "stash": try .stash(edge: value(.edge, decode: DisplayDirection.named))
+        case "unstash": try .unstash(edge: value(.edge, decode: DisplayDirection.named))
+        case "zone": try .zone(index: value(.index))
+        case "zone-span": try .zoneSpan(start: value(.start), end: value(.end))
+        case "tile-focus": try .tileFocus(direction: value(.direction))
+        case "tile-swap": try .tileSwap(direction: value(.direction))
+        case "tile-move": try .tileMove(direction: value(.direction))
+        case "tile-layout": try .tileLayout(style: value(.style))
+        case "strip-move": try .stripMove(offset: value(.offset))
+        case "strip-consume": try .stripConsume(direction: value(.direction))
+        case "strip-resize":
+            switch (self[.ratio], self[.points], self[.mode]?.lowercased()) {
+            case (nil, _?, _): try .stripResize(size: .points(value: value(.points)))
+            case (nil, nil, "fill"): .stripResize(size: .fillRemaining)
+            case (_?, _, _), (nil, nil, _): try .stripResize(size: .fraction(ratio: value(.ratio)))
+            }
+        case "switcher-move": try .switcherMove(direction: value(.direction))
+        case "switcher-action": try .switcherAction(action: value(.action))
+        case "display":
+            try .display(
+                selector: value(.selector) { text in
+                    switch (text.lowercased(), DisplayDirection(rawValue: text.lowercased()), Int(text)) {
+                    case ("next", _, _): .next
+                    case ("previous", _, _): .previous
+                    case (_, let direction?, _): .direction(direction: direction)
+                    case (_, nil, let slot?) where 1...9 ~= slot: .index(slot: slot)
+                    case (_, nil, _): nil
+                    }
+                })
+        case "space":
+            try .space(
+                selector: value(.selector) { text in
+                    switch (text.lowercased(), Int(text)) {
+                    case ("next", _): .next
+                    case ("previous", _): .previous
+                    case (_, let slot?) where 1...16 ~= slot: .index(slot: slot)
+                    case (_, _): nil
+                    }
+                })
+        case "system": try .system(command: value(.command))
+        case "grid":
+            try .place(
+                action: .region(
+                    rect: WindowPlacement.gridRegion(
+                        columns: value(.columns), rows: value(.rows), column: value(.column), row: value(.row), columnSpan: value(.columnSpan, default: 1), rowSpan: value(.rowSpan, default: 1))))
+        case "move": try .place(action: .move(delta: CGVector(dx: value(.dx) as Double, dy: value(.dy) as Double)))
+        case "resize": try .place(action: .resize(edge: value(.edge, decode: DisplayDirection.named), delta: value(.delta), pinThreshold: value(.pin, default: 0)))
+        case "adjust-size": try .place(action: .adjustSize(axis: value(.axis), delta: value(.delta), pinThreshold: value(.pin, default: 0)))
+        case "scale":
+            try .place(
+                action: .scale(axes: [.horizontal, .vertical], factor: value(.factor), minimum: CGSize(width: value(.minWidth, default: 0) as Double, height: value(.minHeight, default: 0) as Double)))
+        case "sized":
+            try .place(
+                action: .custom(
+                    placement: CustomPlacement(
+                        positionMode: .anchor(anchor: value(.anchor, default: .center)), sizeMode: .fixed(size: CGSize(width: value(.width) as Double, height: value(.height) as Double)))))
+        case let id:
+            switch WindowCommandEntity.catalog.first(where: { entity in entity.id == id }) {
+            case let entity?: entity.command
+            case nil: throw DomainError<ControlReason>(subject: name, reason: .unknownCommand(name))
+            }
+        }
+    }
+
+    // --- [VALUES]
+
+    private func value<Decoded>(_ parameter: Parameter, default fallback: Decoded? = nil, decode: (String) -> Decoded?) throws(DomainError<ControlReason>) -> Decoded {
+        let text = self[parameter]
+        return switch (text, text.flatMap(decode), fallback) {
+        case (_, let value?, _), (nil, nil, let value?): value
+        case (let text?, nil, _): throw DomainError<ControlReason>(subject: parameter.rawValue, reason: .invalidQueryParameter(name: parameter.rawValue, value: text))
+        case (nil, nil, nil): throw DomainError<ControlReason>(subject: parameter.rawValue, reason: .missingQueryParameter(parameter.rawValue))
+        }
+    }
+
+    private func value(_ parameter: Parameter, default fallback: Int? = nil) throws(DomainError<ControlReason>) -> Int { try value(parameter, default: fallback) { text in Int(text) } }
+
+    private func value(_ parameter: Parameter, default fallback: Double? = nil) throws(DomainError<ControlReason>) -> Double { try value(parameter, default: fallback, decode: finite) }
+
+    private func value<Decoded: RawRepresentable<String>>(_ parameter: Parameter, default fallback: Decoded? = nil) throws(DomainError<ControlReason>) -> Decoded {
+        try value(parameter, default: fallback) { text in Decoded(rawValue: text) ?? Decoded(rawValue: text.lowercased()) }
+    }
+}
+
+extension DisplayDirection {
+    fileprivate static func named(_ text: String) -> Self? {
+        switch text.lowercased() {
+        case "left", "leading", "minx": .left
+        case "right", "trailing", "maxx": .right
+        case "top", "up", "miny": .up
+        case "bottom", "down", "maxy": .down
+        default: nil
+        }
+    }
+}
+
+extension WindowTarget {
+    fileprivate init(text: String) throws(DomainError<ControlReason>) {
+        let parts = text.wholeMatch(of: /([^:]*)(?::([^,]*)(?:,(.*))?)?/)?.output
+        let target: Self? =
+            switch (parts?.1.lowercased(), parts?.2, parts?.3) {
+            case ("focused", nil, nil): .focused
+            case ("frontmost", nil, nil): .frontmost
+            case ("window", let id?, nil): WindowSnapshot.ID(String(id)).map { id in .window(id: id) }
+            case ("app", let bundleID?, nil) where !bundleID.isEmpty: .application(bundleID: String(bundleID))
+            case ("cursor", let x?, let y?): finite(x).flatMap { x in finite(y).map { y in .underCursor(point: CGPoint(x: x, y: y)) } }
+            default: nil
+            }
+        self =
+            switch target {
+            case let target?: target
+            case nil: throw DomainError<ControlReason>(subject: text, reason: .unknownTarget(text))
+            }
+    }
+}
+
+private func finite(_ text: some StringProtocol) -> Double? { Double(text).flatMap { number in number.isFinite ? number : nil } }

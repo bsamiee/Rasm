@@ -1,266 +1,134 @@
-public import AppKit
+internal import AppKit
 internal import Appearance
-public import CoreGraphics
-public import Effects
-internal import Errors
+internal import CoreGraphics
+internal import Effects
 internal import Foundation
-internal import MetalPipeline
 internal import Motion
 internal import QuartzCore
-public import SwiftUI
-public import WindowLayout
-public import Windowing
+internal import ShaderLayout
+internal import SwiftUI
+internal import WindowLayout
+internal import WindowServer
+internal import Windowing
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct RadialMenuSlotDescriptor: Equatable, Hashable, Sendable {
-    public let systemImage: String
-    public let title: String
+struct RadialMenuConfiguration: Equatable, Sendable {
+    var size = CGSize(width: 180, height: 180)
+    var cornerRadius: CGFloat = 40
+    var thickness: CGFloat = 22
+    var borderWidth: CGFloat = 1
+    var rimIntensity: Float = 0.45
+    var rippleAmplitude: Float = 0.35
+    var hdrBoost: Float = 0.15
+    var entryScale: Float = 0.84
+    var segmentCount: UInt32 = 48
+    var fillRing = false
+    var symbol = "macwindow"
 
-    public init(systemImage: String, title: String) {
-        self.systemImage = systemImage
-        self.title = title
+    var clamped: Self {
+        Self(
+            size: CGSize(width: max(64, size.width), height: max(64, size.height)), cornerRadius: min(max(cornerRadius, 30), 50), thickness: min(max(thickness, 10), 35),
+            borderWidth: max(0, borderWidth), rimIntensity: max(0, rimIntensity), rippleAmplitude: max(0, rippleAmplitude), hdrBoost: max(0, hdrBoost), entryScale: min(max(entryScale, 0.1), 1),
+            segmentCount: segmentCount, fillRing: fillRing, symbol: symbol)
     }
-}
-
-public struct RadialMenuOverlayConfiguration: Equatable, Sendable {
-    public static let `default` = Self()
-
-    public let size: CGSize
-    public let cornerRadius: CGFloat
-    public let thickness: CGFloat
-    public let borderWidth: CGFloat
-    public let rimIntensity: Float
-    public let rippleAmplitude: Float
-    public let hdrBoost: Float
-    public let entryScale: Float
-    public let segmentCount: UInt32
-    public let lockRadialMenuToCenter: Bool
-    public let hideOnNoSelection: Bool
-    public let fillRing: Bool
-    public let metrics: RadialMetrics
-
-    public init(
-        size: CGSize = CGSize(width: 180, height: 180), cornerRadius: CGFloat = 40, thickness: CGFloat = 22, borderWidth: CGFloat = 1, rimIntensity: Float = 0.45, rippleAmplitude: Float = 0.35,
-        hdrBoost: Float = 0.15, entryScale: Float = 0.84, segmentCount: UInt32 = 48, lockRadialMenuToCenter: Bool = false, hideOnNoSelection: Bool = false, fillRing: Bool = false,
-        metrics: RadialMetrics = .standard
-    ) {
-        self.size = CGSize(width: max(64, size.width), height: max(64, size.height))
-        self.cornerRadius = min(max(cornerRadius, 30), 50)
-        self.thickness = min(max(thickness, 10), 35)
-        self.borderWidth = max(0, borderWidth)
-        self.rimIntensity = max(0, rimIntensity)
-        self.rippleAmplitude = max(0, rippleAmplitude)
-        self.hdrBoost = max(0, hdrBoost)
-        self.entryScale = min(max(entryScale, 0.1), 1)
-        self.segmentCount = max(segmentCount, 3)
-        self.lockRadialMenuToCenter = lockRadialMenuToCenter
-        self.hideOnNoSelection = hideOnNoSelection
-        self.fillRing = fillRing
-        self.metrics = metrics
-    }
-}
-
-public struct RadialMenuPalette: Equatable, Sendable {
-    public let primary: SIMD4<Float>
-    public let secondary: SIMD4<Float>
-    public let border: SIMD4<Float>
-    public let glow: SIMD4<Float>
-
-    public init(primary: SIMD4<Float>, secondary: SIMD4<Float>, border: SIMD4<Float>, glow: SIMD4<Float>) {
-        self.primary = primary
-        self.secondary = secondary
-        self.border = border
-        self.glow = glow
-    }
-
-    public static func from(_ context: EffectContext) -> Self { Self(primary: context.theme.accent, secondary: context.theme.selection, border: context.theme.border, glow: context.theme.accent) }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor @Observable public final class RadialMenuOverlayController {
-    public private(set) var state: RadialState?
-    public private(set) var pointer: CGPoint = .zero
-    public private(set) var isCenterSelected = false
-    public private(set) var isVisible = false
+@MainActor final class RadialMenuOverlayController {
+    private static let titles = Dictionary(WindowCommandEntity.catalog.map { entity in (entity.command, entity.title) }, uniquingKeysWith: { first, _ in first })
 
-    private var configuration: RadialMenuOverlayConfiguration
-    private var slots: [Int: RadialMenuSlotDescriptor]
-    private var centerDescriptor: RadialMenuSlotDescriptor
-    private var onLeftClick: (@MainActor () -> Void)?
-    private let panel: SurfacePanel<RadialMenuOverlayView>
+    private let configuration: RadialMenuConfiguration
+    private let onTap: @MainActor () -> Void
+    private let panel: SurfacePanel<RadialMenuOverlayView?>
+    private var appeared: CFTimeInterval = 0
 
-    public init(
-        configuration: RadialMenuOverlayConfiguration = .default, slots: [Int: RadialMenuSlotDescriptor] = [:],
-        centerDescriptor: RadialMenuSlotDescriptor = RadialMenuSlotDescriptor(systemImage: "macwindow", title: "Window"),
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        presenter: SurfacePanelPresenter = .live, onLeftClick: (@MainActor () -> Void)? = nil
+    var isVisible: Bool { panel.isPresented }
+
+    init(
+        configuration: RadialMenuConfiguration = RadialMenuConfiguration(), makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },
+        spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in }, presenter: SurfacePanelPresenter = .live, onTap: @escaping @MainActor () -> Void
     ) {
-        self.configuration = configuration
-        self.slots = slots
-        self.centerDescriptor = centerDescriptor
-        self.onLeftClick = onLeftClick
-        self.panel = SurfacePanel(archetype: .hud, profileOverride: Self.makeProfile(for: configuration), makePanel: makePanel, spaceBinder: spaceBinder, presenter: presenter) {
-            RadialMenuOverlayView(state: nil, pointer: .zero, isCenterSelected: false, configuration: configuration, slots: slots, centerDescriptor: centerDescriptor, onLeftClick: onLeftClick)
-        }
+        let clamped = configuration.clamped
+        self.configuration = clamped
+        self.onTap = onTap
+        self.panel = SurfacePanel(
+            archetype: .hud, profileOverride: .hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(clamped.cornerRadius), interactive: true), makePanel: makePanel,
+            spaceBinder: spaceBinder, presenter: presenter
+        ) { RadialMenuOverlayView?.none }
     }
 
-    private static func makeProfile(for configuration: RadialMenuOverlayConfiguration) -> PanelProfile {
-        .hudOverlay(level: .statusBar, glassStyle: .clear, cornerPolicy: .fixed(configuration.cornerRadius), interactive: true)
+    func show(_ state: RadialState, selection: WindowCommand?, metrics: RadialMetrics) {
+        appeared = panel.isPresented ? appeared : CACurrentMediaTime()
+        panel.updateContent(
+            RadialMenuOverlayView(
+                state: state, metrics: metrics, centered: state.currentSlot == nil && selection != nil, title: selection.flatMap { command in Self.titles[command] } ?? "Window",
+                configuration: configuration, appeared: appeared, onTap: onTap))
+        panel.show(at: .frame(CGRect(origin: state.origin, size: .zero).insetBy(dx: -configuration.size.width / 2, dy: -configuration.size.height / 2).applying(.quartzToAppKit)))
     }
 
-    private func currentView() -> RadialMenuOverlayView {
-        RadialMenuOverlayView(
-            state: state, pointer: pointer, isCenterSelected: isCenterSelected, configuration: configuration, slots: slots, centerDescriptor: centerDescriptor, onLeftClick: onLeftClick)
-    }
-
-    public func show(state: RadialState, pointer: CGPoint, displayBounds: CGRect, isCenterSelected: Bool = false, referenceScreen: NSScreen? = nil) {
-        self.state = state
-        self.pointer = pointer
-        self.isCenterSelected = isCenterSelected
-        guard RadialMenuGeometry.shouldShow(state: state, isCenterSelected: isCenterSelected, configuration: configuration) else {
-            hide(animated: false)
-            return
-        }
-        let origin = RadialMenuGeometry.resolvedOrigin(requested: state.origin, in: displayBounds, configuration: configuration)
-        let frame = CGRect(x: origin.x - configuration.size.width * 0.5, y: origin.y - configuration.size.height * 0.5, width: configuration.size.width, height: configuration.size.height)
-        panel.updateContent(currentView())
-        panel.presentOrUpdate(frame: frame, referenceScreen: referenceScreen)
-        isVisible = true
-    }
-
-    public func updateConfiguration(
-        _ configuration: RadialMenuOverlayConfiguration, slots: [Int: RadialMenuSlotDescriptor]? = nil, centerDescriptor: RadialMenuSlotDescriptor? = nil, onLeftClick: (@MainActor () -> Void)? = nil
-    ) {
-        self.configuration = configuration
-        if let slots { self.slots = slots }
-        if let centerDescriptor { self.centerDescriptor = centerDescriptor }
-        if let onLeftClick { self.onLeftClick = onLeftClick }
-        panel.applyProfile(Self.makeProfile(for: configuration))
-        if isVisible, state != nil { panel.updateContent(currentView()) }
-    }
-
-    public func hide(animated: Bool = true) {
-        isVisible = false
-        panel.dismiss(reason: .programmatic, animated: animated)
-    }
+    func hide() { panel.dismiss() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public enum RadialMenuGeometry: Sendable {
-    private static let sectorFeatherRatio: Float = 0.96
-
-    public static func resolvedOrigin(requested: CGPoint, in displayBounds: CGRect, configuration: RadialMenuOverlayConfiguration) -> CGPoint {
-        guard !configuration.lockRadialMenuToCenter else { return CGPoint(x: displayBounds.midX, y: displayBounds.midY) }
-        let clampRadius = max(configuration.metrics.outerRadius, min(configuration.size.width, configuration.size.height) * 0.5)
-        return RadialGeometry.clampedOrigin(requested, outerRadius: clampRadius, in: displayBounds)
-    }
-
-    public static func shouldShow(state: RadialState, isCenterSelected: Bool, configuration: RadialMenuOverlayConfiguration) -> Bool {
-        guard !state.cancelled else { return false }
-        return !configuration.hideOnNoSelection || state.currentSlot != nil || isCenterSelected
-    }
-
-    public static func sectorAxis(forSlot slotIndex: Int, slotCount: Int) -> SIMD2<Float> {
-        let count = max(1, slotCount)
-        let angleRadians = (2.0 * Double.pi * Double(slotIndex)) / Double(count)
-        return SIMD2(Float(sin(angleRadians)), Float(-cos(angleRadians)))
-    }
-
-    public static func sectorArc(slotCount: Int) -> SIMD2<Float> {
-        let halfStep = Double.pi / Double(max(1, slotCount))
-        let halfCos = Float(cos(halfStep))
-        return SIMD2(halfCos * sectorFeatherRatio, halfCos)
-    }
-
-    public static func makePassInput(
-        state: RadialState, pointer: CGPoint, isCenterSelected: Bool, viewport: HUDOverlayViewport, palette: RadialMenuPalette, configuration: RadialMenuOverlayConfiguration = .default,
-        reduceMotion: Bool = false, reduceTransparency: Bool = false, time: Float = 0, progress: Float = 1
-    ) -> RadialMenuPassInput? {
-        guard shouldShow(state: state, isCenterSelected: isCenterSelected, configuration: configuration) else { return nil }
-        let halfMin = Float(min(viewport.size.width, viewport.size.height)) * 0.5
-        let outerRadius = min(Float(configuration.metrics.outerRadius), max(24, halfMin - Float(configuration.borderWidth) - 2))
-        let deadzone = min(Float(configuration.metrics.deadzoneRadius), outerRadius * 0.45)
-        let innerRadius = max(deadzone, outerRadius - Float(configuration.thickness))
-        let center = SIMD2<Float>(Float(viewport.size.width) * 0.5, Float(viewport.size.height) * 0.5)
-        let localPointer = SIMD2<Float>(center.x + Float(pointer.x - state.origin.x), center.y + Float(pointer.y - state.origin.y))
-        let axis = state.currentSlot.map { slot in sectorAxis(forSlot: slot, slotCount: state.slotCount) } ?? SIMD2(0, -1)
-        let arc = sectorArc(slotCount: state.slotCount)
-        let flags: RadialMenuPassFlags = (reduceMotion ? RadialMenuPassFlags.reduceMotion : []).union(reduceTransparency ? .reduceTransparency : []).union(
-            state.currentSlot != nil ? .hasSelection : []
-        ).union(configuration.fillRing ? .fillRing : []).union(isCenterSelected ? .centerSelected : [])
-
-        return RadialMenuPassInput(
-            viewport: viewport, primaryColor: palette.primary, secondaryColor: palette.secondary, borderColor: palette.border, glowColor: palette.glow, center: center, pointer: localPointer,
-            sectorAxis: axis, sectorArc: arc, innerRadius: innerRadius, outerRadius: outerRadius, cornerRadius: Float(min(configuration.cornerRadius, CGFloat(outerRadius))),
-            borderWidth: Float(configuration.borderWidth), deadzoneRadius: deadzone, ringStepWidth: Float(configuration.metrics.ringStepWidth), rimIntensity: configuration.rimIntensity,
-            rippleAmplitude: configuration.rippleAmplitude, time: time, progress: progress, hdrBoost: configuration.hdrBoost, entryScale: configuration.entryScale,
-            ringIndex: UInt32(max(0, state.ringIndex)), maxVisitedRing: UInt32(max(0, state.maxVisitedRing)), segmentCount: configuration.segmentCount, flags: flags)
+extension RadialState {
+    func uniforms(
+        metrics: RadialMetrics, centered: Bool, configuration: RadialMenuConfiguration, viewport: HUDOverlayViewport, context: EffectContext, entry: Float?, time: Float
+    ) -> rasm_radial_menu_uniforms {
+        let center = SIMD2<Float>(Float(viewport.size.width), Float(viewport.size.height)) * 0.5
+        let outer = min(Float(metrics.outerRadius), max(24, center.min() - Float(configuration.borderWidth) - 2))
+        let deadzone = min(Float(metrics.deadzoneRadius), outer * 0.45)
+        let angle = 2 * Double.pi * Double(currentSlot ?? 0) / Double(slotCount)
+        let arc = Float(cos(Double.pi / Double(slotCount)))
+        let pointer: SIMD2<Float> = center + SIMD2<Float>(Float(accumulatedDelta.dx), Float(accumulatedDelta.dy))
+        let axis = SIMD2<Float>(Float(sin(angle)), Float(-cos(angle)))
+        let flags: rasm_radial_menu_flags = [
+            entry == nil ? .reduce_motion : [], context.reduceTransparency ? .reduce_transparency : [], currentSlot == nil ? [] : .has_selection, configuration.fillRing ? .fill_ring : [],
+            centered ? .center_selected : []
+        ]
+        return rasm_radial_menu_uniforms(
+            viewport: viewport.abi, primary_color: context.theme.accent, secondary_color: context.theme.selection, border_color: context.theme.border, glow_color: context.theme.accent, center: center,
+            pointer: pointer, sector_axis: axis, sector_arc: SIMD2(arc * 0.96, arc), time: time, progress: entry ?? 1, inner_radius: max(deadzone, outer - Float(configuration.thickness)),
+            outer_radius: outer, corner_radius: min(Float(configuration.cornerRadius), outer), border_width: Float(configuration.borderWidth), deadzone_radius: deadzone,
+            ring_step_width: Float(metrics.ringStepWidth), rim_intensity: configuration.rimIntensity, ripple_amplitude: configuration.rippleAmplitude, hdr_boost: configuration.hdrBoost,
+            entry_scale: configuration.entryScale, ring_index: UInt32(max(0, ringIndex)), max_visited_ring: UInt32(max(0, maxVisitedRing)), segment_count: configuration.segmentCount, flags: flags)
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct RadialMenuOverlayView: View {
+struct RadialMenuOverlayView: View {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.theme) private var theme
-    @State private var appearTimestamp: CFTimeInterval = CACurrentMediaTime()
 
-    private let state: RadialState?
-    private let pointer: CGPoint
-    private let isCenterSelected: Bool
-    private let configuration: RadialMenuOverlayConfiguration
-    private let slots: [Int: RadialMenuSlotDescriptor]
-    private let centerDescriptor: RadialMenuSlotDescriptor
-    private let onLeftClick: (@MainActor () -> Void)?
+    let state: RadialState
+    let metrics: RadialMetrics
+    let centered: Bool
+    let title: String
+    let configuration: RadialMenuConfiguration
+    let appeared: CFTimeInterval
+    let onTap: @MainActor () -> Void
 
-    public init(
-        state: RadialState?, pointer: CGPoint, isCenterSelected: Bool = false, configuration: RadialMenuOverlayConfiguration = .default, slots: [Int: RadialMenuSlotDescriptor] = [:],
-        centerDescriptor: RadialMenuSlotDescriptor = RadialMenuSlotDescriptor(systemImage: "macwindow", title: "Window"), onLeftClick: (@MainActor () -> Void)? = nil
-    ) {
-        self.state = state
-        self.pointer = pointer
-        self.isCenterSelected = isCenterSelected
-        self.configuration = configuration
-        self.slots = slots
-        self.centerDescriptor = centerDescriptor
-        self.onLeftClick = onLeftClick
-    }
-
-    private var activeDescriptor: RadialMenuSlotDescriptor { state?.currentSlot.flatMap { slot in slots[slot] } ?? centerDescriptor }
-
-    private var isDisplayed: Bool { state.map { current in RadialMenuGeometry.shouldShow(state: current, isCenterSelected: isCenterSelected, configuration: configuration) } ?? false }
-
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: configuration.cornerRadius, style: .continuous)
-        let startTime = appearTimestamp
-        let entrySpring = theme.motion.spring(for: .snappy)
-        let allowsSpatialMotion = motionPolicy.permitsSpatialMotion
+    var body: some View {
+        let spatial = motionPolicy.permitsSpatialMotion
+        let spring = theme.motion.spring(for: .snappy)
         ZStack {
-            if isDisplayed, let state {
-                HUDMetalCanvas { graph, drawable, drawableSize, timestamp, context, budget throws(DomainError<MetalPipelineReason>) in
-                    let target = drawable.texture
-                    let device = target.device
-                    guard let pipeline = HUDPipelineRegistry.shared.cachedPipeline(for: .radialMenu, pixelFormat: target.pixelFormat, device: device) else { return }
-                    let viewport = HUDOverlayViewport(drawableSize: drawableSize, pointSize: configuration.size)
-                    let permitsMotion = allowsSpatialMotion && budget.permitsShaders
-                    let elapsed = max(0, timestamp - startTime)
-                    let entryProgress: Float = if permitsMotion, let entrySpring { Float(min(1, max(0, entrySpring.value(target: 1.0, time: elapsed)))) } else { 1 }
-                    guard
-                        let input = RadialMenuGeometry.makePassInput(
-                            state: state, pointer: pointer, isCenterSelected: isCenterSelected, viewport: viewport, palette: RadialMenuPalette.from(context), configuration: configuration,
-                            reduceMotion: !permitsMotion, reduceTransparency: context.reduceTransparency, time: Float(timestamp), progress: entryProgress)
-                    else { return }
-                    try HUDPasses.encodeRadialMenu(input, pipeline: pipeline, target: target, into: &graph)
-                }
-
-                Image(systemName: activeDescriptor.systemImage).font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.colors.primary).contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.drawOn, isActive: isCenterSelected && allowsSpatialMotion).accessibilityLabel(Text(activeDescriptor.title))
+            HUDMetalCanvas { viewport, context, budget in
+                let entry: Float? = (spatial && budget.permitsShaders ? spring : nil).map { entering in Float(min(1, max(0, entering.value(target: 1.0, time: max(0, context.time - appeared))))) }
+                return [
+                    .radialMenu(
+                        state.uniforms(
+                            metrics: metrics, centered: centered, configuration: configuration, viewport: viewport, context: context, entry: entry,
+                            time: Float(context.time.truncatingRemainder(dividingBy: 3_600))))
+                ]
             }
-        }.frame(width: configuration.size.width, height: configuration.size.height).contentShape([.interaction, .focusEffect], shape).onChange(of: isDisplayed) { _, displayed in
-            if displayed { appearTimestamp = CACurrentMediaTime() }
-        }.onTapGesture { onLeftClick?() }.accessibilityAddTraits(.isButton)
+            Image(systemName: configuration.symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.colors.primary).contentTransition(.symbolEffect(.replace)).symbolEffect(
+                .drawOn, isActive: centered && spatial
+            ).accessibilityLabel(Text(title))
+        }.frame(width: configuration.size.width, height: configuration.size.height).contentShape(
+            [.interaction, .focusEffect], RoundedRectangle(cornerRadius: configuration.cornerRadius, style: .continuous)
+        ).onTapGesture { onTap() }.accessibilityAddTraits(.isButton)
     }
 }

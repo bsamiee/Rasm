@@ -1,3 +1,4 @@
+package import CasePaths
 internal import Darwin
 package import Encoding
 package import Errors
@@ -14,12 +15,12 @@ private protocol LaunchdDictionary: Codable {
 }
 
 extension LaunchdDictionary {
-    package init(from decoder: any Decoder) throws {
+    init(fields decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: StringCodingKey.self)
         self = try Self.keys.reduce(into: Self()) { value, key in try key.decode(&value, fields) }
     }
 
-    package func encode(to encoder: any Encoder) throws {
+    func encode(fields encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: StringCodingKey.self)
         try Self.keys.forEach { key in try key.encode(self, &fields) }
     }
@@ -31,11 +32,17 @@ private struct LaunchdKey<Root> {
     let decode: @Sendable (inout Root, KeyedDecodingContainer<StringCodingKey>) throws -> Void
     let encode: @Sendable (Root, inout KeyedEncodingContainer<StringCodingKey>) throws -> Void
 
+    init<Value: Codable & SendableMetatype>(_ name: String, required path: any WritableKeyPath<Root, Value> & Sendable) {
+        let key = StringCodingKey(stringValue: name)
+        decode = { root, fields in root[keyPath: path] = try fields.decode(Value.self, forKey: key) }
+        encode = { root, fields in try fields.encode(root[keyPath: path], forKey: key) }
+    }
+
     init<Value, Decoded: Decodable & SendableMetatype, Encoded: Encodable & SendableMetatype>(
-        _ name: String, _ path: any WritableKeyPath<Root, Value?> & Sendable, decoding: @escaping @Sendable (Decoded) -> Value, encoding: @escaping @Sendable (Value) -> Encoded
+        _ name: String, _ path: any WritableKeyPath<Root, Value?> & Sendable, decoding: @escaping @Sendable (Decoded) -> Value?, encoding: @escaping @Sendable (Value) -> Encoded
     ) {
         let key = StringCodingKey(stringValue: name)
-        decode = { root, fields in root[keyPath: path] = try fields.decodeIfPresent(Decoded.self, forKey: key).map(decoding) }
+        decode = { root, fields in root[keyPath: path] = try fields.decodeIfPresent(Decoded.self, forKey: key).flatMap(decoding) }
         encode = { root, fields in try fields.encodeIfPresent(root[keyPath: path].map(encoding), forKey: key) }
     }
 
@@ -53,25 +60,22 @@ package struct LaunchdPlist: Equatable, Sendable {
 
     package enum ProcessType: String, Codable, Sendable { case background = "Background", standard = "Standard", adaptive = "Adaptive", interactive = "Interactive" }
 
-    package enum ExitTimeOut: RawRepresentable, Codable, Equatable, Sendable {
-        case systemDefined
+    @CasePathable @dynamicMemberLookup package enum ExitTimeOut: RawRepresentable, Equatable, Sendable {
         case infinite
         case bounded(Duration)
 
-        package init(rawValue seconds: Int) {
+        package init(rawValue seconds: UInt32) {
             self =
                 switch seconds {
-                case 1...: .bounded(.seconds(seconds))
                 case 0: .infinite
-                default: .systemDefined
+                case let seconds: .bounded(.seconds(seconds))
                 }
         }
 
-        package var rawValue: Int {
+        package var rawValue: UInt32 {
             switch self {
-            case .systemDefined: -1
             case .infinite: 0
-            case .bounded(let duration): max(1, Int(duration.components.seconds))
+            case .bounded(let duration): UInt32(clamping: max(1, duration.components.seconds))
             }
         }
     }
@@ -87,6 +91,8 @@ package struct LaunchdPlist: Equatable, Sendable {
             package var afterInitialDemand: Bool?
             package var pathState: [String: Bool]?
             package var otherJobEnabled: [String: Bool]?
+
+            package init() {}
         }
 
         package init(from decoder: any Decoder) throws {
@@ -108,6 +114,8 @@ package struct LaunchdPlist: Equatable, Sendable {
         package var day: Int?
         package var weekday: Int?
         package var month: Int?
+
+        package init() {}
     }
 
     package struct Socket: Equatable, Sendable {
@@ -137,6 +145,8 @@ package struct LaunchdPlist: Equatable, Sendable {
         package var family: SocketFamily?
         package var `protocol`: SocketProtocol?
         package var secureWithKey: String?
+
+        package init() {}
     }
 
     // --- [STATE]
@@ -166,14 +176,16 @@ package struct LaunchdPlist: Equatable, Sendable {
     package var enableTransactions: Bool?
     package var enablePressuredExit: Bool?
     package var associatedBundleIdentifiers: [String]?
+
+    package init(label: String) { self.label = label }
 }
 
-extension LaunchdPlist: Codable {
-    private static let labelKey = StringCodingKey(stringValue: LAUNCH_JOBKEY_LABEL)
-    private static let keys: [LaunchdKey<Self>] = [
-        .init(LAUNCH_JOBKEY_DISABLED, \.disabled), .init(LAUNCH_JOBKEY_BUNDLEPROGRAM, \.bundleProgram), .init(LAUNCH_JOBKEY_PROGRAM, \.program),
+extension LaunchdPlist: LaunchdDictionary {
+    fileprivate static let keys: [LaunchdKey<Self>] = [
+        .init(LAUNCH_JOBKEY_LABEL, required: \.label), .init(LAUNCH_JOBKEY_DISABLED, \.disabled), .init(LAUNCH_JOBKEY_BUNDLEPROGRAM, \.bundleProgram), .init(LAUNCH_JOBKEY_PROGRAM, \.program),
         .init(LAUNCH_JOBKEY_PROGRAMARGUMENTS, \.programArguments), .init(LAUNCH_JOBKEY_WORKINGDIRECTORY, \.workingDirectory), .init(LAUNCH_JOBKEY_ENVIRONMENTVARIABLES, \.environmentVariables),
-        .init(LAUNCH_JOBKEY_RUNATLOAD, \.runAtLoad), .init(LAUNCH_JOBKEY_KEEPALIVE, \.keepAlive), .init(LAUNCH_JOBKEY_EXITTIMEOUT, \.exitTimeOut),
+        .init(LAUNCH_JOBKEY_RUNATLOAD, \.runAtLoad), .init(LAUNCH_JOBKEY_KEEPALIVE, \.keepAlive),
+        .init(LAUNCH_JOBKEY_EXITTIMEOUT, \.exitTimeOut, decoding: { (seconds: Int) in UInt32(exactly: seconds).map(ExitTimeOut.init(rawValue:)) }, encoding: \.rawValue),
         .init(LAUNCH_JOBKEY_THROTTLEINTERVAL, \.throttleInterval), .init(LAUNCH_JOBKEY_STARTINTERVAL, \.startInterval),
         .init(LAUNCH_JOBKEY_STARTCALENDARINTERVAL, \.startCalendarInterval, decoding: \OneOrMany<CalendarInterval>.elements, encoding: \.self), .init(LAUNCH_JOBKEY_WATCHPATHS, \.watchPaths),
         .init(LAUNCH_JOBKEY_QUEUEDIRECTORIES, \.queueDirectories),
@@ -186,16 +198,10 @@ extension LaunchdPlist: Codable {
         .init(LAUNCH_JOBKEY_ASSOCIATEDBUNDLEIDENTIFIERS, \.associatedBundleIdentifiers, decoding: \OneOrMany<String>.elements, encoding: \.self)
     ]
 
-    package init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: StringCodingKey.self)
-        self = try Self.keys.reduce(into: Self(label: fields.decode(String.self, forKey: Self.labelKey))) { plist, key in try key.decode(&plist, fields) }
-    }
+    fileprivate init() { self.init(label: "") }
 
-    package func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: StringCodingKey.self)
-        try fields.encode(label, forKey: Self.labelKey)
-        try Self.keys.forEach { key in try key.encode(self, &fields) }
-    }
+    package init(from decoder: any Decoder) throws { try self.init(fields: decoder) }
+    package func encode(to encoder: any Encoder) throws { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
@@ -204,6 +210,9 @@ extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
         .init(LAUNCH_JOBKEY_KEEPALIVE_AFTERINITIALDEMAND, \.afterInitialDemand), .init(LAUNCH_JOBKEY_KEEPALIVE_PATHSTATE, \.pathState),
         .init(LAUNCH_JOBKEY_KEEPALIVE_OTHERJOBENABLED, \.otherJobEnabled)
     ]
+
+    package init(from decoder: any Decoder) throws { try self.init(fields: decoder) }
+    package func encode(to encoder: any Encoder) throws { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.CalendarInterval: LaunchdDictionary {
@@ -211,6 +220,9 @@ extension LaunchdPlist.CalendarInterval: LaunchdDictionary {
         .init(LAUNCH_JOBKEY_CAL_MINUTE, \.minute), .init(LAUNCH_JOBKEY_CAL_HOUR, \.hour), .init(LAUNCH_JOBKEY_CAL_DAY, \.day), .init(LAUNCH_JOBKEY_CAL_WEEKDAY, \.weekday),
         .init(LAUNCH_JOBKEY_CAL_MONTH, \.month)
     ]
+
+    package init(from decoder: any Decoder) throws { try self.init(fields: decoder) }
+    package func encode(to encoder: any Encoder) throws { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.Socket: LaunchdDictionary {
@@ -219,12 +231,15 @@ extension LaunchdPlist.Socket: LaunchdDictionary {
         .init(LAUNCH_JOBSOCKETKEY_NODENAME, \.nodeName), .init(LAUNCH_JOBSOCKETKEY_SERVICENAME, \.serviceName), .init(LAUNCH_JOBSOCKETKEY_FAMILY, \.family),
         .init(LAUNCH_JOBSOCKETKEY_PROTOCOL, \.protocol), .init(LAUNCH_JOBSOCKETKEY_SECUREWITHKEY, \.secureWithKey)
     ]
+
+    package init(from decoder: any Decoder) throws { try self.init(fields: decoder) }
+    package func encode(to encoder: any Encoder) throws { try encode(fields: encoder) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LaunchdPlist {
-    package init(data: Data, subject: String = "launchd plist") throws(DomainError<ApplicationReason>) {
+    package init(data: Data, subject: String = String(describing: Self.self)) throws(DomainError<ApplicationReason>) {
         self = try DomainError<ApplicationReason>.catching(subject: subject) { try PropertyListDecoder().decode(Self.self, from: data) }
     }
 

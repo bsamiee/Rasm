@@ -242,7 +242,7 @@ struct AccountCard: View {
     }
 
     var body: some View {
-        let role = MeterProgressViewStyle.headerRole(for: controlSize)
+        let role = MeterProgressViewStyle.metrics(for: controlSize).role
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             HStack(alignment: .firstTextBaseline) {
                 Text("\(model.account.identity.email) \(Text(model.account.provider.name).foregroundStyle(theme.colors.secondary))").fixedSize(horizontal: false, vertical: true)
@@ -296,7 +296,7 @@ struct AccountCard: View {
                         Text(window.kind.name).lineLimit(1).foregroundStyle(theme.colors[activeReading ? .primary : .secondary])
                     } currentValueLabel: {
                         Text(window.reading(at: now)).lineLimit(1).foregroundStyle(theme.colors[activeReading ? .secondary : .muted]).layoutPriority(1)
-                    }.progressViewStyle(.meter).saturation(activeReading ? 1 : 0).frame(maxWidth: .infinity, alignment: .leading).help(
+                    }.progressViewStyle(.meter()).saturation(activeReading ? 1 : 0).frame(maxWidth: .infinity, alignment: .leading).help(
                         window.resetsAt.map { reset in reset.formatted(.detail) } ?? "No reset")
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
