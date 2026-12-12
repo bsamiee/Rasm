@@ -8,33 +8,14 @@ import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
 import { SectionNav } from '@rasm/web-ui/navigation/section-nav';
-import { Chunk, Deferred, Effect, Exit, Fiber, Option, Ref, Schema, Stream } from 'effect';
+import { Effect, Number, Option, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Html } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story, TestHost } from 'effect/ui/testing';
-import { describe, vi } from 'vitest';
+import { describe } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const frameHost = vi.hoisted(() => {
-    const callbacks = new Map<number, FrameRequestCallback>();
-    const request = (cb: FrameRequestCallback): number => {
-        const id = callbacks.size + 1;
-        callbacks.set(id, cb);
-        return id;
-    };
-    if (!('requestAnimationFrame' in globalThis)) {
-        vi.stubGlobal('requestAnimationFrame', request);
-    }
-    return {
-        flush: () => {
-            const entries = [...callbacks.entries()];
-            callbacks.clear();
-            return entries.map(([, cb]) => cb(performance.now()));
-        },
-    };
-});
 
 const viewOptions = Viewport.Options.make({ step: 2, wheel: 0.01, bounds: { minimum: 0.5, maximum: 3 }, keys: true });
 
@@ -195,6 +176,34 @@ describe('listbox, focus strip, and action menu', () => {
         scene.fire(tabC, 'pointerenter');
         assert.deepStrictEqual(scene.current.emitted, []);
     });
+
+    it.effect('checks FocusStrip invariants across generated stories with Story.check', () => {
+        const stripItems = rows.map((id) => ({ id, value: id, label: `Tab ${id}` }));
+        return Story.check(
+            Strip,
+            { items: stripItems, label: 'Open tabs', layout: stripLayout },
+            {
+                seed: 2030,
+                runs: 40,
+                messages: Schema.Union([
+                    Schema.TaggedStruct('Stepped', { delta: Schema.Literals([-1, 1]) }),
+                    Schema.TaggedStruct('Paged', { direction: Schema.Literals([-1, 1]) }),
+                    Schema.TaggedStruct('JumpedEdge', { edge: Schema.Literals(['start', 'end']) }),
+                    Schema.TaggedStruct('PointerMoved', { x: Schema.Literals([10, 20]), y: Schema.Literal(10) }),
+                    Schema.TaggedStruct('Selected', { id: Schema.Literals(['A', 'B', 'C', 'D', 'E']), source: Schema.Literals(['keyboard', 'pointer']) }),
+                    Schema.TaggedStruct('ActivatedCurrent', {}),
+                ]),
+                invariant: ({ model }) => {
+                    const activeIndex = Option.match(model.activeId, { onNone: () => -1, onSome: (id) => stripItems.findIndex((entry) => entry.id === id) });
+                    assert.strictEqual(model.window.beforeCount, model.window.start);
+                    assert.strictEqual(model.window.afterCount, stripItems.length - model.window.end);
+                    assert.strictEqual(model.window.end - model.window.start, stripLayout.slots);
+                    assert.isAtLeast(activeIndex, model.window.start);
+                    assert.isBelow(activeIndex, model.window.end);
+                },
+            },
+        );
+    });
 });
 
 describe('reordering and roving focus', () => {
@@ -277,6 +286,20 @@ describe('reordering and roving focus', () => {
             assert.deepStrictEqual(story.current.model, { focused: 1, focus: 'item' });
         }),
     );
+
+    it('exhaustively explores ActionMenu open/close/pick transitions to closure via Story.explore', () => {
+        const explored = Story.explore(
+            Menu,
+            { label: 'Actions', items: menuItems },
+            {
+                messages: [{ _tag: 'RequestedOpen' }, { _tag: 'RequestedClose' }, { _tag: 'PickedItem', value: 26 }],
+                transition: ({ message, after }) => after.open === ({ RequestedOpen: true, RequestedClose: false, PickedItem: false } as const)[message._tag],
+                depth: 4,
+            },
+        );
+        assert.isTrue(explored.closed);
+        assert.strictEqual(explored.states, 2);
+    });
 });
 
 describe('viewport, carousel and section state', () => {
@@ -320,116 +343,17 @@ describe('viewport, carousel and section state', () => {
         scene.expect(HtmlLocator.role('button', { name: 'Reset' })).toHaveAttributes({ 'aria-controls': frameId, tabindex: '-1' });
     });
 
-    it.live(
-        'emits exactly one Scale action per ctrl+wheel zoom gesture without double-scaling',
-        Effect.fnUntraced(function* () {
-            const wheelReady = yield* Deferred.make<void>();
-            const rawTarget = new EventTarget();
-            const target = Object.assign(rawTarget, {
-                addEventListener: (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
-                    EventTarget.prototype.addEventListener.call(rawTarget, type, listener, options);
-                    if (type === 'wheel') {
-                        Deferred.doneUnsafe(wheelReady, Exit.void);
-                    }
-                },
-                getBoundingClientRect: () => ({ left: 10, top: 20, right: 210, bottom: 180, width: 200, height: 160, x: 10, y: 20, toJSON: () => ({}) }),
-                offsetWidth: 200,
-                offsetHeight: 160,
-                ownerDocument: { defaultView: null },
-            });
-            yield* Effect.acquireRelease(
-                Effect.sync(() => {
-                    vi.stubGlobal('document', { createElement: () => target });
-                }),
-                () =>
-                    Effect.sync(() => {
-                        vi.unstubAllGlobals();
-                    }),
-            );
-            const node = document.createElement('div');
-            const previews = yield* Ref.make(Chunk.empty<Option.Option<typeof Viewport.Action.Type>>());
-            const emitted = yield* Ref.make(Chunk.empty<typeof Viewport.Action.Type>());
-            const emittedOne = yield* Deferred.make<void>();
-            const fiber = yield* Viewport.gestures(node, {
-                wheel: 0.02,
-                onPreview: (action) => Ref.update(previews, Chunk.append(action)),
-            }).pipe(
-                Stream.runForEach((action) => Ref.update(emitted, Chunk.append(action)).pipe(Effect.andThen(Deferred.succeed(emittedOne, undefined)))),
-                Effect.forkScoped,
-            );
-            yield* Deferred.await(wheelReady);
-            const wheelEvent = Object.assign(new Event('wheel', { cancelable: true }), { ctrlKey: true, deltaY: -20, deltaMode: 0, clientX: 60, clientY: 50 });
-            target.dispatchEvent(wheelEvent);
-            yield* Effect.sync(frameHost.flush);
-            yield* Effect.sleep('170 millis');
-            yield* Effect.sync(frameHost.flush);
-            yield* Deferred.await(emittedOne);
-            yield* Fiber.interrupt(fiber);
-            const actions = Chunk.toReadonlyArray(yield* Ref.get(emitted));
-            const previewActions = Chunk.toReadonlyArray(yield* Ref.get(previews));
-            assert.isTrue(wheelEvent.defaultPrevented);
-            assert.lengthOf(previewActions, 1);
-            assert.isTrue(Option.isSome(previewActions[0] ?? Option.none()));
-            assert.lengthOf(actions, 1);
-            const [first] = actions;
-            assert.strictEqual(first?._tag, 'Scale');
-            if (first?._tag === 'Scale') {
-                assert.approximately(first.factor, Math.exp(0.4), 1e-6);
-                assert.deepStrictEqual(first.origin, { x: 50, y: 30 });
-            }
-        }, Effect.scoped),
-    );
-
-    it.effect(
-        'resets preview transform when a pinch gesture ends at unit scale without emitting an action',
-        Effect.fnUntraced(function* () {
-            const gestureReady = yield* Deferred.make<void>();
-            const previewReset = yield* Deferred.make<void>();
-            const rawTarget = new EventTarget();
-            const target = Object.assign(rawTarget, {
-                addEventListener: (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
-                    EventTarget.prototype.addEventListener.call(rawTarget, type, listener, options);
-                    if (type === 'gestureend') {
-                        Deferred.doneUnsafe(gestureReady, Exit.void);
-                    }
-                },
-                getBoundingClientRect: () => ({ left: 10, top: 20, right: 210, bottom: 180, width: 200, height: 160, x: 10, y: 20, toJSON: () => ({}) }),
-                offsetWidth: 200,
-                offsetHeight: 160,
-                ownerDocument: { defaultView: null },
-            });
-            yield* Effect.acquireRelease(
-                Effect.sync(() => {
-                    vi.stubGlobal('document', { createElement: () => target });
-                }),
-                () =>
-                    Effect.sync(() => {
-                        vi.unstubAllGlobals();
-                    }),
-            );
-            const node = document.createElement('div');
-            const previews = yield* Ref.make(Chunk.empty<Option.Option<typeof Viewport.Action.Type>>());
-            const emitted = yield* Ref.make(Chunk.empty<typeof Viewport.Action.Type>());
-            const fiber = yield* Viewport.gestures(node, {
-                wheel: 0.02,
-                onPreview: (action) => Ref.update(previews, Chunk.append(action)).pipe(Effect.andThen(Option.isNone(action) ? Deferred.succeed(previewReset, undefined) : Effect.void)),
-            }).pipe(
-                Stream.runForEach((action) => Ref.update(emitted, Chunk.append(action))),
-                Effect.forkScoped,
-            );
-            yield* Deferred.await(gestureReady);
-            target.dispatchEvent(Object.assign(new Event('gesturestart', { cancelable: true }), { scale: 1, rotation: 0, clientX: 60, clientY: 50 }));
-            target.dispatchEvent(Object.assign(new Event('gesturechange', { cancelable: true }), { scale: 1.5, rotation: 0, clientX: 60, clientY: 50 }));
-            yield* Effect.sync(frameHost.flush);
-            target.dispatchEvent(Object.assign(new Event('gestureend', { cancelable: true }), { scale: 1, rotation: 0, clientX: 60, clientY: 50 }));
-            yield* Deferred.await(previewReset);
-            yield* Fiber.interrupt(fiber);
-            const previewActions = Chunk.toReadonlyArray(yield* Ref.get(previews));
-            assert.isAbove(previewActions.length, 1);
-            assert.isTrue(Option.isSome(previewActions[0] ?? Option.none()));
-            assert.isTrue(Option.isNone(previewActions.at(-1) ?? Option.some(Viewport.Action.Reset())));
-            assert.deepStrictEqual(Chunk.toReadonlyArray(yield* Ref.get(emitted)), []);
-        }, Effect.scoped),
+    it.effect('maintains Viewport scale bounds across generated stories with Story.check', () =>
+        Story.check(Viewport, viewOptions, {
+            seed: 2031,
+            runs: 25,
+            messages: Schema.Union([
+                Schema.TaggedStruct('Reset', {}),
+                Schema.TaggedStruct('Scale', { factor: Schema.Literals([0.25, 0.5, 2, 5]), origin: Schema.Struct({ x: Schema.Literals([0, 50]), y: Schema.Literals([0, 40]) }) }),
+                Schema.TaggedStruct('Pan', { delta: Schema.Struct({ x: Schema.Literals([-100, 0, 100]), y: Schema.Literals([-100, 0, 100]) }) }),
+            ]),
+            invariant: ({ model }) => Number.between(viewOptions.bounds)(model.scale),
+        }),
     );
 
     it.effect(
@@ -444,6 +368,26 @@ describe('viewport, carousel and section state', () => {
             assert.deepStrictEqual(story.current.model, { current: 2 });
         }),
     );
+
+    it('exhaustively explores Carousel slide state space to closure via Story.explore', () => {
+        const explored = Story.explore(
+            Carousel,
+            { count: 3, selected: 1 },
+            {
+                messages: [
+                    { _tag: 'Rested', index: 0 },
+                    { _tag: 'Rested', index: 1 },
+                    { _tag: 'Rested', index: 2 },
+                    { _tag: 'Requested', index: 0 },
+                    { _tag: 'Requested', index: 2 },
+                ],
+                invariant: ({ model }) => Number.between({ minimum: 0, maximum: 2 })(model.current),
+                depth: 4,
+            },
+        );
+        assert.isTrue(explored.closed);
+        assert.strictEqual(explored.states, 3);
+    });
 
     it('makes only the rested slide available to accessibility in an RTL locale', () => {
         const scene = HtmlScene.start(

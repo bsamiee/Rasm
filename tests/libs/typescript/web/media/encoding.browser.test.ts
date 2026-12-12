@@ -8,17 +8,24 @@ import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
+import { Gallery } from '@rasm/web-media/view/gallery';
 import { Lightbox } from '@rasm/web-media/view/lightbox';
 import { Picture } from '@rasm/web-media/view/picture';
 import { ByteSize, Effect, Option, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { BrowserHost, Html, HtmlServer } from 'effect/ui/html';
+import { Ssr } from 'effect/ui/html/testing';
+import { TestHost } from 'effect/ui/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-const encodeBase64 = Schema.encodeSync(Schema.Uint8ArrayFromBase64);
+const DOCUMENT_SHELL = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Media Browser Suite</title></head><body><!--app-html--></body></html>';
+
+const SSR_PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=';
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 const LightboxMessage = UiSchema.TaggedEnum({ Moved: { index: Schema.Int }, Closed: {} });
 
@@ -41,6 +48,8 @@ const LightboxHost = Html.component({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeBase64 = Schema.encodeSync(Schema.Uint8ArrayFromBase64);
 
 const createMainContainer = Effect.acquireRelease(
     Effect.sync(() => {
@@ -72,7 +81,8 @@ const decodePixel = (blob: Blob, { x, y }: { readonly x: number; readonly y: num
             const rgba = yield* surface.render(bitmap.width, bitmap.height, (_canvas, context) =>
                 Effect.sync(() => {
                     context.drawImage(bitmap, 0, 0);
-                    return [...context.getImageData(x, y, 1, 1).data];
+                    const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(x, y, 1, 1).data;
+                    return [r, g, b, a] as const;
                 }),
             );
             return { width: bitmap.width, height: bitmap.height, rgba };
@@ -115,10 +125,11 @@ describe('encoder', () => {
             assert.isTrue(webpHeader.startsWith('RIFF') && webpHeader.endsWith('WEBP'));
 
             const topSample = yield* decodePixel(croppedWebp.blob, { x: 160, y: 40 });
+            const [topRed, , topBlue] = topSample.rgba;
             assert.strictEqual(topSample.width, 320);
             assert.strictEqual(topSample.height, 200);
-            assert.isAbove(topSample.rgba[0] ?? 0, 180);
-            assert.isBelow(topSample.rgba[2] ?? 255, 80);
+            assert.isAbove(topRed, 180);
+            assert.isBelow(topBlue, 80);
 
             const p3Png = yield* Encoder.transcode(sourceCanvas, {
                 width: 160,
@@ -133,9 +144,11 @@ describe('encoder', () => {
             assert.strictEqual(p3Png.rendition.height, 120);
 
             const bottomSample = yield* decodePixel(p3Png.blob, { x: 80, y: 100 });
+            const [bottomRed, , bottomBlue] = bottomSample.rgba;
             assert.strictEqual(bottomSample.width, 160);
             assert.strictEqual(bottomSample.height, 120);
-            assert.isAbove(bottomSample.rgba[2] ?? 0, 180);
+            assert.isBelow(bottomRed, 80);
+            assert.isAbove(bottomBlue, 180);
 
             const mismatch = yield* Effect.flip(
                 Encoder.transcode(sourceCanvas, {
@@ -183,7 +196,7 @@ describe('bitmap canvas, picture, and lightbox', () => {
     );
 
     it.live(
-        'renders Picture and Lightbox filmstrip with axe-core and valid HTML',
+        'renders Picture and Lightbox with Stage keyboard nav',
         Effect.fnUntraced(function* () {
             yield* Effect.promise(() => page.viewport(1024, 720));
             const firstCanvas = yield* paintSplitCanvas({ width: 240, height: 160, topColor: 'rgb(200, 60, 40)', bottomColor: 'rgb(40, 90, 180)' });
@@ -213,7 +226,7 @@ describe('bitmap canvas, picture, and lightbox', () => {
             yield* Accessibility.assert(pictureContainer);
 
             const renderedPicture = yield* HtmlServer.renderToHtml(Picture, { ...firstStill, sizes: '240px', priority: 'visible' });
-            yield* assertValidHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Media Browser Suite</title></head><body><!--app-html--></body></html>', renderedPicture));
+            yield* assertValidHtml(HtmlServer.document(DOCUMENT_SHELL, renderedPicture));
 
             const lightboxContainer = yield* createMainContainer;
             yield* Effect.acquireRelease(
@@ -233,15 +246,38 @@ describe('bitmap canvas, picture, and lightbox', () => {
             yield* Effect.promise(() => expect.element(page.getByRole('listbox', { name: 'Filmstrip' })).toBeVisible());
             yield* Accessibility.assert(lightboxContainer);
 
-            const originalLink = yield* Effect.fromOption(Option.fromNullishOr(lightboxContainer.querySelector('a[target="_blank"]')).pipe(Option.filter((node): node is HTMLElement => node instanceof HTMLElement)));
+            const stage = yield* Effect.fromOption(Option.fromNullishOr(lightboxContainer.querySelector('[data-media-lightbox-stage]')).pipe(Option.filter((node): node is HTMLElement => node instanceof HTMLElement)));
             yield* Effect.sync(() => {
-                originalLink.focus();
+                stage.focus();
             });
             yield* Effect.promise(() => userEvent.keyboard('{ArrowRight}'));
             yield* Effect.promise(() => expect.poll(() => lightboxContainer.querySelector('[role="status"]')?.textContent).toBe('2 of 2'));
 
             yield* Effect.promise(() => userEvent.click(page.getByRole('option', { name: 'Courtyard facade' })));
             yield* Effect.promise(() => expect.poll(() => lightboxContainer.querySelector('[role="status"]')?.textContent).toBe('1 of 2'));
+
+            const renderedCanvas = yield* HtmlServer.renderToHtml(BitmapCanvas, { source: firstEncoded.blob, subject: 'canvas-ssr', alt: Alt.cases.Described.make({ text: 'Courtyard preview' }) });
+            yield* assertValidHtml(HtmlServer.document(DOCUMENT_SHELL, renderedCanvas));
         }, Effect.scoped),
+    );
+
+    it.effect(
+        'hydrates Picture and Gallery via Ssr.ssr in Chromium',
+        Effect.fnUntraced(
+            function* () {
+                const still = {
+                    image: { mime: 'image/png' as const, width: 240, height: 160 },
+                    src: SSR_PNG_DATA_URL,
+                    sources: [{ mime: 'image/png' as const, width: 240, src: SSR_PNG_DATA_URL }],
+                    alt: { _tag: 'Described' as const, text: 'Courtyard facade' },
+                };
+                const pictureSsr = yield* Ssr.ssr(Picture, { ...still, sizes: '240px', priority: 'visible' });
+                const gallerySsr = yield* Ssr.ssr(Gallery, { items: [still], label: 'Project images', row: '160px', index: 0 });
+                assert.include(pictureSsr.adopted, '/MediaPicture');
+                assert.include(gallerySsr.adopted, '/MediaGallery');
+            },
+            Effect.scoped,
+            Effect.provide(TestHost.layer()),
+        ),
     );
 });

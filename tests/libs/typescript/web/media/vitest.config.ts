@@ -26,6 +26,7 @@ export default defineConfig({
                 },
             },
             {
+                optimizeDeps: { include: ['effect/ui/html/testing', 'effect/ui/testing'] },
                 test: {
                     name: `${NAME} browser`,
                     include: [BROWSER],

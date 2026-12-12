@@ -9,7 +9,7 @@ import { Placeholder } from '@rasm/web-media/placeholder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
-import { Array, ByteSize, Duration, Effect, Layer, Number, Option, Predicate, Ref, Schema } from 'effect';
+import { Array, ByteSize, Deferred, Duration, Effect, Exit, Fiber, Layer, Number, Option, Predicate, Ref, Schema } from 'effect';
 import { Renderer } from 'effect/ui';
 import { HtmlLocator, HtmlScene, TestHtmlHost } from 'effect/ui/html/testing';
 import { Locator, Story, TestHost } from 'effect/ui/testing';
@@ -105,7 +105,7 @@ const canvasHost = (context: { readonly transferFromImageBitmap: (bitmap: ImageB
 const awaitStatus = (root: Renderer.Root<{ readonly status: string }, never, never>, expected: string): Effect.Effect<{ readonly status: string } | undefined> =>
     Effect.suspend(() => {
         const current = root.model();
-        return current?.status === expected ? Effect.succeed(current) : Effect.sleep('5 millis').pipe(Effect.andThen(awaitStatus(root, expected)));
+        return current?.status === expected ? Effect.succeed(current) : Effect.yieldNow.pipe(Effect.andThen(awaitStatus(root, expected)));
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -269,6 +269,9 @@ it.live('serializes concurrent fibers sharing one Encoder.Surface without racing
     installCanvas();
     const active = Ref.makeUnsafe(0);
     const peak = Ref.makeUnsafe(0);
+    const invocations = Ref.makeUnsafe(0);
+    const firstEntered = Deferred.makeUnsafe<void>();
+    const releaseFirst = Deferred.makeUnsafe<void>();
     vi.stubGlobal(
         'OffscreenCanvas',
         class extends Canvas {
@@ -278,9 +281,13 @@ it.live('serializes concurrent fibers sharing one Encoder.Surface without racing
                 Object.assign(this, {
                     convertToBlob: (blobOptions?: ImageEncodeOptions) =>
                         Effect.gen(function* () {
+                            const callIndex = yield* Ref.getAndUpdate(invocations, Number.increment);
                             const current = yield* Ref.updateAndGet(active, Number.increment);
                             yield* Ref.update(peak, (best) => Number.max(best, current));
-                            yield* Effect.sleep('15 millis');
+                            if (callIndex === 0) {
+                                yield* Deferred.succeed(firstEntered, undefined);
+                                yield* Deferred.await(releaseFirst);
+                            }
                             const blob = yield* Effect.promise(() => toBlob(blobOptions));
                             yield* Ref.update(active, Number.decrement);
                             return blob;
@@ -291,15 +298,22 @@ it.live('serializes concurrent fibers sharing one Encoder.Surface without racing
     );
     return Effect.gen(function* () {
         yield* Encoder.formats;
+        yield* Ref.set(invocations, 0);
         const redFile = solidImage({ width: 8, height: 4, fillStyle: 'red', name: 'red.png' });
         const blueFile = solidImage({ width: 4, height: 8, fillStyle: 'blue', name: 'blue.png' });
         const [redOut, blueOut] = yield* Effect.scoped(
             Effect.gen(function* () {
                 const surface = yield* Encoder.Surface.make({ colorSpace: 'srgb', subject: 'shared' });
                 const [redSource, blueSource] = yield* Effect.all([Encoder.decode(redFile, redFile.name), Encoder.decode(blueFile, blueFile.name)], { concurrency: 'unbounded' });
-                return yield* Effect.all([Encoder.encode(redSource, { width: 8, mime: 'image/png', colorSpace: 'srgb', surface, subject: redFile.name }), Encoder.encode(blueSource, { width: 4, mime: 'image/png', colorSpace: 'srgb', surface, subject: blueFile.name })], {
-                    concurrency: 'unbounded',
-                });
+                const redFiber = yield* Effect.forkChild(Encoder.encode(redSource, { width: 8, mime: 'image/png', colorSpace: 'srgb', surface, subject: redFile.name }));
+                const blueFiber = yield* Effect.forkChild(Encoder.encode(blueSource, { width: 4, mime: 'image/png', colorSpace: 'srgb', surface, subject: blueFile.name }));
+                yield* Deferred.await(firstEntered);
+                yield* Effect.yieldNow;
+
+                expect(yield* Ref.get(active)).toBe(1);
+
+                yield* Deferred.succeed(releaseFirst, undefined);
+                return yield* Effect.all([Fiber.join(redFiber), Fiber.join(blueFiber)]);
             }),
         );
         const [redPixel, bluePixel] = yield* Effect.all([samplePixel(redOut.blob, 4, 2), samplePixel(blueOut.blob, 2, 4)], { concurrency: 'unbounded' });
@@ -429,7 +443,20 @@ it.live('runs BitmapCanvasRendering on bitmaprenderer, cancels stale decodes via
         [firstSource, firstGate.promise],
         [transferFailSource, Promise.resolve(Object.assign(thirdBitmap, {}))],
     ]);
-    const decode = vi.fn<(source: ImageBitmapSource) => Promise<ImageBitmap>>((source) => responses.get(source) ?? secondGate.promise);
+    const firstDecodeStarted = Deferred.makeUnsafe<void>();
+    const secondDecodeStarted = Deferred.makeUnsafe<void>();
+    const decodeCalls = new Set<number>();
+    const decode = vi.fn<(source: ImageBitmapSource) => Promise<ImageBitmap>>((source) => {
+        const index = decodeCalls.size;
+        decodeCalls.add(index);
+        if (index === 0) {
+            Deferred.doneUnsafe(firstDecodeStarted, Exit.void);
+        }
+        if (index === 1) {
+            Deferred.doneUnsafe(secondDecodeStarted, Exit.void);
+        }
+        return responses.get(source) ?? secondGate.promise;
+    });
     vi.stubGlobal('createImageBitmap', decode);
     const alt = Alt.cases.Decorative.make({});
     return Effect.gen(function* () {
@@ -437,10 +464,11 @@ it.live('runs BitmapCanvasRendering on bitmaprenderer, cancels stale decodes via
         const models = yield* Effect.scoped(
             Effect.gen(function* () {
                 const root = yield* Renderer.mount(BitmapCanvas, { source: firstSource, subject: 'tab-1', alt }, container);
-                yield* Effect.sleep('10 millis');
+                yield* Deferred.await(firstDecodeStarted);
                 root.setProps({ source: secondSource, subject: 'tab-2', alt });
-                yield* Effect.sleep('10 millis');
+                yield* Effect.yieldNow;
                 firstGate.resolve(Object.assign(firstBitmap, {}));
+                yield* Deferred.await(secondDecodeStarted);
                 secondGate.resolve(Object.assign(secondBitmap, {}));
                 const loaded = yield* awaitStatus(root, 'loaded');
                 decode.mockRejectedValueOnce(new Error('corrupt'));

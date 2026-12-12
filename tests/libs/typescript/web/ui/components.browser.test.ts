@@ -9,12 +9,16 @@ import { Field } from '@rasm/web-ui/form/field';
 import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
+import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
-import { Effect, Fiber, Layer, Option, Queue, Schema } from 'effect';
+import { Chunk, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Schema, Stream } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
 import { BrowserHost, Html, HtmlServer } from 'effect/ui/html';
+import { Ssr } from 'effect/ui/html/testing';
+import { Toaster } from 'effect/ui/kit';
+import { TestHost } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -37,8 +41,10 @@ const VIEWPORT_OPTIONS = Viewport.Options.make({
     keys: true,
 });
 
+const LIMESTONE_MATERIAL = { id: 4, finish: 'matt' } as const;
+
 const MATERIAL_OPTIONS = [
-    { value: { id: 4, finish: 'matt' }, label: 'Limestone', description: 'Honed matte finish' },
+    { value: LIMESTONE_MATERIAL, label: 'Limestone', description: 'Honed matte finish' },
     { value: { id: 7, finish: 'polished' }, label: 'Marble', disabled: true },
     { value: { id: 9, finish: 'brushed' }, label: 'Steel' },
 ] as const;
@@ -49,7 +55,9 @@ const DOCUMENT_SHELL = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-
 
 const Strip = FocusStrip.of(Schema.String);
 
-const MaterialChoice = Choice.of(Schema.Struct({ id: Schema.Int, finish: Schema.String }));
+const MaterialValue = Schema.Struct({ id: Schema.Int, finish: Schema.String });
+
+const MaterialChoice = Choice.of(MaterialValue);
 
 const FormScopeRef = Html.ref('BrowserFormScope', 'div');
 
@@ -113,33 +121,86 @@ const ViewportHost = Html.component({
 
 const FormMessage = UiSchema.TaggedEnum({
     EditedNotes: { value: Schema.String },
-    ChangedMaterial: { value: Schema.Struct({ id: Schema.Int, finish: Schema.String }) },
+    ChangedRadio: { value: MaterialValue },
+});
+
+const SelectMessage = UiSchema.TaggedEnum({
+    ChangedSelect: { value: MaterialValue },
+});
+
+const ShellSurface = Html.component({ name: 'ShellSurface', model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => AppShell(h, { props: {}, slots: { header: h.h1('Project'), main: h.p('Drawing contents'), footer: h.p('Copyright') } }),
 });
 
 const FormSurface = Html.component({
     name: 'FormSurface',
     model: Schema.Struct({
         notes: Schema.String,
-        material: Schema.NullOr(Schema.Struct({ id: Schema.Int, finish: Schema.String })),
+        radioMaterial: Schema.NullOr(MaterialValue),
     }),
     message: FormMessage,
 }).make({
-    init: ($) => $.set({ notes: 'Initial', material: MATERIAL_OPTIONS[0].value }).run(Field.Focus.make({ ref: FormScopeRef, path: ['notes'] })),
+    init: ($) => $.set({ notes: 'Initial', radioMaterial: LIMESTONE_MATERIAL }).run(Field.Focus.make({ ref: FormScopeRef, path: ['notes'] })),
     update: {
         EditedNotes: ($, { value }) => $.evolve({ notes: value }),
-        ChangedMaterial: ($, { value }) => $.evolve({ material: value }),
+        ChangedRadio: ($, { value }) => $.evolve({ radioMaterial: value }),
     },
     view: (h, model) =>
         h.div.ref(FormScopeRef).children(
             Field(h, {
-                props: { label: 'Project notes', description: 'Shown on sheet header', path: ['notes'], type: 'textarea', ref: NotesRef, value: model.notes },
+                props: {
+                    label: 'Project notes',
+                    description: 'Shown on sheet header',
+                    path: ['notes'],
+                    required: true,
+                    type: 'textarea',
+                    ref: NotesRef,
+                    value: model.notes,
+                },
                 onEmit: { Edited: ({ value }) => FormMessage.EditedNotes({ value }), Left: () => undefined },
             }),
             MaterialChoice(h, {
-                props: { label: 'Material', control: 'select', options: MATERIAL_OPTIONS, value: model.material },
-                onEmit: { Changed: ({ value }) => FormMessage.ChangedMaterial({ value }) },
+                key: 'radio-material',
+                props: {
+                    label: 'Secondary finish',
+                    description: 'Backup specification',
+                    required: true,
+                    control: 'radios',
+                    options: MATERIAL_OPTIONS,
+                    value: model.radioMaterial,
+                },
+                onEmit: { Changed: ({ value }) => FormMessage.ChangedRadio({ value }) },
             }),
         ),
+});
+
+const SelectSurface = Html.component({
+    name: 'SelectSurface',
+    model: Schema.Struct({
+        selectMaterial: Schema.NullOr(MaterialValue),
+    }),
+    message: SelectMessage,
+}).make({
+    init: () => ({ selectMaterial: null }),
+    update: {
+        ChangedSelect: ($, { value }) => $.evolve({ selectMaterial: value }),
+    },
+    view: (h, model) =>
+        MaterialChoice(h, {
+            key: 'select-material',
+            props: {
+                label: 'Material',
+                description: 'Choose surface finish',
+                required: true,
+                control: 'select',
+                options: MATERIAL_OPTIONS,
+                value: model.selectMaterial,
+                errors: model.selectMaterial === null ? ['Selection required'] : [],
+            },
+            onEmit: { Changed: ({ value }) => SelectMessage.ChangedSelect({ value }) },
+        }),
 });
 
 const DialogMessage = UiSchema.TaggedEnum({ SetOpen: { open: Schema.Boolean } });
@@ -444,45 +505,103 @@ describe('viewport', () => {
             yield* Accessibility.assert(container);
         }, Effect.scoped),
     );
+
+    it.live(
+        'resets preview transform on real DOM when a pinch gesture ends at unit scale without emitting',
+        Effect.fnUntraced(function* () {
+            const container = yield* createMainContainer;
+            const node = yield* Effect.sync(() => {
+                const target = document.createElement('div');
+                target.style.width = '200px';
+                target.style.height = '160px';
+                container.append(target);
+                return target;
+            });
+            const rect = node.getBoundingClientRect();
+            const previews = yield* Ref.make(Chunk.empty<Option.Option<typeof Viewport.Action.Type>>());
+            const emitted = yield* Ref.make(Chunk.empty<typeof Viewport.Action.Type>());
+            const previewReset = yield* Deferred.make<void>();
+            const fiber = yield* Viewport.gestures(node, {
+                wheel: 0.02,
+                onPreview: (action) => Ref.update(previews, Chunk.append(action)).pipe(Effect.andThen(Option.isNone(action) ? Deferred.succeed(previewReset, undefined) : Effect.void)),
+            }).pipe(
+                Stream.runForEach((action) => Ref.update(emitted, Chunk.append(action))),
+                Effect.forkScoped,
+            );
+            yield* nextFrame;
+            yield* Effect.sync(() => {
+                node.dispatchEvent(Object.assign(new Event('gesturestart', { cancelable: true }), { scale: 1, rotation: 0, clientX: rect.left + 50, clientY: rect.top + 30 }));
+                node.dispatchEvent(Object.assign(new Event('gesturechange', { cancelable: true }), { scale: 1.5, rotation: 0, clientX: rect.left + 50, clientY: rect.top + 30 }));
+            });
+            yield* nextFrame;
+            yield* Effect.sync(() => {
+                node.dispatchEvent(Object.assign(new Event('gestureend', { cancelable: true }), { scale: 1, rotation: 0, clientX: rect.left + 50, clientY: rect.top + 30 }));
+            });
+            yield* Deferred.await(previewReset);
+            yield* Fiber.interrupt(fiber);
+            const previewActions = Chunk.toReadonlyArray(yield* Ref.get(previews));
+            const [firstPreview] = previewActions;
+            assert.isAbove(previewActions.length, 1);
+            assert.isTrue(Option.isSome(firstPreview ?? Option.none()));
+            assert.isTrue(Option.isNone(previewActions.at(-1) ?? Option.some(Viewport.Action.Reset())));
+            assert.deepStrictEqual(Chunk.toReadonlyArray(yield* Ref.get(emitted)), []);
+        }, Effect.scoped),
+    );
 });
 
 describe('overlays and forms', () => {
     it.live(
-        'focuses Field textarea, renders Choice option descriptions, and validates HTML',
+        'exercises Field textarea, Choice select and radios',
         Effect.fnUntraced(function* () {
-            const container = yield* createMainContainer;
-            yield* BrowserHost.mountEffect(FormSurface, {}, container, { head: false });
-            const textarea = yield* queryHtml(container, 'textarea');
+            const formContainer = yield* createMainContainer;
+            yield* BrowserHost.mountEffect(FormSurface, {}, formContainer, { head: false });
+            const textarea = yield* queryHtml(formContainer, 'textarea');
 
             yield* Effect.promise(() => expect.poll(() => document.activeElement === textarea).toBe(true));
-            yield* Accessibility.assert(container);
+            yield* Accessibility.assert(formContainer);
 
             yield* Effect.promise(() => userEvent.type(page.getByRole('textbox', { name: 'Project notes' }), ' updated'));
-            yield* Effect.promise(() => expect.poll(() => container.querySelector('textarea')?.value).toBe('Initial updated'));
+            yield* Effect.promise(() => expect.poll(() => formContainer.querySelector('textarea')?.value).toBe('Initial updated'));
 
+            const radioLimestone = page.getByRole('radio', { name: /Limestone/u });
+            const radioSteel = page.getByRole('radio', { name: 'Steel' });
+            assert.strictEqual(radioLimestone.element().getAttribute('aria-checked'), 'true');
+            assert.isTrue(page.getByRole('radio', { name: 'Marble' }).element().hasAttribute('disabled'));
+            yield* Effect.promise(() => userEvent.click(radioSteel));
+            yield* Effect.promise(() => expect.poll(() => radioSteel.element().getAttribute('aria-checked')).toBe('true'));
+            yield* Accessibility.assert(formContainer);
+
+            const selectContainer = yield* createMainContainer;
+            yield* BrowserHost.mountEffect(SelectSurface, {}, selectContainer, { head: false });
             const combobox = page.getByRole('combobox', { name: 'Material' });
+            assert.strictEqual(combobox.element().getAttribute('aria-required'), 'true');
+            assert.strictEqual(combobox.element().getAttribute('aria-invalid'), 'true');
+            yield* Accessibility.assert(selectContainer);
+
             yield* Effect.promise(() => userEvent.click(combobox));
             yield* Effect.promise(() => expect.poll(() => combobox.element().getAttribute('aria-expanded')).toBe('true'));
 
-            const popupList = yield* queryHtml(container, '[role="listbox"]');
-            const description = yield* queryHtml(container, '[data-choice-description]');
+            const description = yield* queryHtml(selectContainer, '[role="listbox"] [data-choice-description]');
             const limestone = page.getByRole('option', { name: /Limestone/u });
             assert.strictEqual(description.textContent, 'Honed matte finish');
             assert.strictEqual(limestone.element().getAttribute('aria-describedby'), description.id);
             assert.strictEqual(page.getByRole('option', { name: 'Marble' }).element().getAttribute('aria-disabled'), 'true');
-            yield* Accessibility.assert(popupList);
+            yield* Accessibility.assert(selectContainer);
 
             yield* Effect.promise(() => userEvent.click(page.getByRole('option', { name: 'Steel' })));
             yield* Effect.promise(() => expect.poll(() => combobox.element().getAttribute('aria-expanded')).toBe('false'));
-            yield* Accessibility.assert(container);
+            yield* Effect.promise(() => expect.poll(() => combobox.element().getAttribute('aria-invalid')).toBeNull());
+            yield* Accessibility.assert(selectContainer);
 
-            const rendered = yield* HtmlServer.renderToHtml(FormSurface, {});
-            yield* assertValidHtml(HtmlServer.document(DOCUMENT_SHELL, rendered));
+            const renderedForm = yield* HtmlServer.renderToHtml(FormSurface, {});
+            const renderedSelect = yield* HtmlServer.renderToHtml(SelectSurface, {});
+            yield* assertValidHtml(HtmlServer.document(DOCUMENT_SHELL, renderedForm));
+            yield* assertValidHtml(HtmlServer.document(DOCUMENT_SHELL, renderedSelect));
         }, Effect.scoped),
     );
 
     it.live(
-        'opens and closes Dialog and Overlay.Host modals with focus restoration',
+        'opens and closes Dialog, Overlay.Host, and Toasts',
         Effect.fnUntraced(
             function* () {
                 const container = yield* createMainContainer;
@@ -518,11 +637,37 @@ describe('overlays and forms', () => {
                 yield* Effect.promise(() => expect.element(alertDialog).not.toBeInTheDocument());
                 yield* Effect.promise(() => expect.poll(() => document.activeElement === trigger.element()).toBe(true));
 
-                const renderedDialog = yield* HtmlServer.renderToHtml(Dialog, { open: true, title: 'Export drawing', description: 'Choose output format' });
-                yield* assertValidHtml(HtmlServer.document(DOCUMENT_SHELL, renderedDialog));
+                const toaster = yield* Toaster;
+                yield* toaster.add({ id: 'saved', title: 'Drawing saved', description: 'A-102.pdf' });
+                const toastDialog = page.getByRole('dialog', { name: 'Drawing saved' });
+                yield* Effect.promise(() => expect.element(toastDialog).toBeVisible());
+                yield* Accessibility.assert(container);
+                yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Close' })));
+                yield* Effect.promise(() => expect.element(toastDialog).not.toBeInTheDocument());
+
+                const rendered = yield* HtmlServer.renderToHtml(OverlaySurface, {});
+                yield* assertValidHtml(HtmlServer.document(DOCUMENT_SHELL, rendered));
             },
             Effect.scoped,
             Effect.provide(Overlay.layer.pipe(Layer.provideMerge(AtomRegistry.layer))),
+        ),
+    );
+
+    it.effect(
+        'hydrates AppShell, FormSurface, SelectSurface, and OverlaySurface via Ssr.ssr',
+        Effect.fnUntraced(
+            function* () {
+                const shellSsr = yield* Ssr.ssr(ShellSurface, {});
+                const formSsr = yield* Ssr.ssr(FormSurface, {});
+                const selectSsr = yield* Ssr.ssr(SelectSurface, {});
+                const overlaySsr = yield* Ssr.ssr(OverlaySurface, {});
+                assert.include(shellSsr.adopted, '/ShellSurface');
+                assert.include(formSsr.adopted, '/FormSurface');
+                assert.include(selectSsr.adopted, '/SelectSurface');
+                assert.include(overlaySsr.adopted, '/OverlaySurface');
+            },
+            Effect.scoped,
+            Effect.provide(Overlay.layer.pipe(Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()))),
         ),
     );
 });

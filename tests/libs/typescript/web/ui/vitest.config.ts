@@ -29,6 +29,7 @@ export default defineConfig({
             },
             {
                 plugins: [ThemePlugin(Theme.default)],
+                optimizeDeps: { include: ['effect/ui/html/testing', 'effect/ui/testing'] },
                 test: {
                     name: `${NAME} browser`,
                     include: [BROWSER],

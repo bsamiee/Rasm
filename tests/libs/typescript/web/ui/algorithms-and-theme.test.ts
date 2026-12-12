@@ -16,7 +16,7 @@ import { ThemePlugin } from '@rasm/web-ui/theme.node';
 import { Deferred, Duration, Effect, Exit, Fiber, Option, Record, Result, Schema } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 import { AtomRegistry } from 'effect/reactivity';
-import { TestClock } from 'effect/testing';
+import { TestClock, TestSchema } from 'effect/testing';
 import { type AtRule, type ChildNode, type Declaration, parse, type Rule } from 'postcss';
 import { describe } from 'vitest';
 
@@ -57,6 +57,8 @@ const form = Schema.Struct({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodePreferenceCookie = Schema.encodeSync(Schema.fromJsonString(Appearance.Preference));
 
 const rect = (left: number, top: number) => ({ left, top, right: left + 10, bottom: top + 10 });
 
@@ -205,6 +207,27 @@ describe('theme contract', () => {
             '--duration-spatial-3': '0s',
         });
     });
+
+    it.effect.prop(
+        'preserves cascade and shadow-CSS invariants across arbitrary theme geometry parameters',
+        {
+            radius: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 })),
+            focusRing: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6 })),
+            measure: Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 90 })),
+            columns: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 5 })),
+        },
+        Effect.fnUntraced(function* ({ radius, focusRing, measure, columns }) {
+            const built = yield* Theme.makeEffect({ ...theme, radius, focusRing, containers: { measure, columns } });
+            const pageCss = built.toCss().pipe(Result.getOrThrow, parse);
+            const shadowCss = built.toShadowCss().pipe(Result.getOrThrow, parse);
+            assert.strictEqual(rules(pageCss.nodes, 'layer')[0]?.params, 'reset, tokens, base, vendor, components, motion, app');
+            assert.lengthOf(rules(pageCss.nodes, 'custom-media'), columns - 1);
+            assert.deepStrictEqual(rules(shadowCss.nodes, 'property'), []);
+            assert.deepStrictEqual(rules(shadowCss.nodes, 'custom-media'), []);
+            assert.strictEqual(rootTokens(tokenNodes(shadowCss.nodes), ':host, :host > [popover]')['--focus-ring'], `${focusRing}px`);
+        }),
+        { arbitrary: { seed: 2026 } },
+    );
 });
 
 describe('localization and appearance', () => {
@@ -268,6 +291,18 @@ describe('localization and appearance', () => {
                 assert.strictEqual(registry.get(custom.atom.atom), 'light');
             }).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [custom.initial('dark')] })));
         }),
+    );
+
+    it.effect.prop(
+        'round-trips Appearance.Preference cookies and falls back on arbitrary non-preference values',
+        { preference: Appearance.Preference, invalid: Schema.String.check(Schema.isMaxLength(24)) },
+        Effect.fnUntraced(function* ({ preference, invalid }) {
+            const asserts = new TestSchema.Asserts(Appearance.Preference);
+            yield* asserts.decoding().succeedEffect(preference);
+            assert.strictEqual(Appearance.fromCookies({ cookies: { Appearance: encodePreferenceCookie(preference) } }), preference);
+            assert.strictEqual(Appearance.fromCookies({ cookies: { Appearance: `unquoted-${invalid}` } }), 'light dark');
+        }),
+        { arbitrary: { seed: 2027 } },
     );
 });
 
@@ -370,6 +405,41 @@ describe('focus strip math', () => {
         assert.deepStrictEqual(FocusStrip.step(previous, { activeId: Option.some('b'), delta: 1, rtl: true }), Option.some('a'));
         assert.deepStrictEqual(FocusStrip.step(previous, { activeId: Option.some('a'), delta: 2, wrap: false }), Option.some('c'));
     });
+
+    it.effect(
+        'verifies FocusStrip schema round-trips with TestSchema.Asserts',
+        Effect.fnUntraced(function* () {
+            yield* new TestSchema.Asserts(FocusStrip.Layout).verifyRoundTripEffect({ seed: 301, runs: 20 });
+            yield* new TestSchema.Asserts(FocusStrip.Window).verifyRoundTripEffect({ seed: 302, runs: 20 });
+            yield* new TestSchema.Asserts(FocusStrip.Pointer).verifyRoundTripEffect({ seed: 303, runs: 20 });
+        }),
+    );
+
+    it.prop(
+        'maintains window containment, overflow accounting, and RTL mirroring for any strip geometry',
+        {
+            count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })),
+            slots: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 7 })),
+            activeRatio: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 19 })),
+            heroWidth: Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 320 })),
+            mode: Schema.Literals(['spatial-anchor', 'center-locked']),
+        },
+        ({ count, slots, activeRatio, heroWidth, mode }) => {
+            const active = activeRatio % count;
+            const layout = FocusStrip.Layout.make({ heroWidth, neighborScale: 0.8, heroGap: 12, outerGap: 8, mode, slots });
+            const range = FocusStrip.window({ count, active, slots, mode });
+            assert.strictEqual(range.beforeCount, range.start);
+            assert.strictEqual(range.afterCount, count - range.end);
+            assert.strictEqual(range.end - range.start, Math.min(count, slots));
+            assert.isAtLeast(active, range.start);
+            assert.isBelow(active, range.end);
+            const ltr = FocusStrip.place(layout, { count, active, window: range, rtl: false });
+            const rtl = FocusStrip.place(layout, { count, active, window: range, rtl: true });
+            assert.strictEqual(rtl.heroX, -ltr.heroX + 0);
+            assert.strictEqual(ltr.items.filter((item) => item.active).length, 1);
+        },
+        { arbitrary: { seed: 2028 } },
+    );
 });
 
 describe('keyboard session fsm and layout service', () => {
@@ -477,6 +547,40 @@ describe('keyboard session fsm and layout service', () => {
             assert.deepStrictEqual(result, { first: Option.some('a'), second: Option.some('a'), countBeforeChange: 1, after: Option.some('q') });
             assert.strictEqual(calls.size, 2);
         }, Effect.scoped),
+    );
+
+    it.effect(
+        'verifies KeyboardSession schema round-trips with TestSchema.Asserts',
+        Effect.fnUntraced(function* () {
+            yield* new TestSchema.Asserts(KeyboardSession.State).verifyRoundTripEffect({ seed: 401, runs: 20 });
+            yield* new TestSchema.Asserts(KeyboardSession.Event).verifyRoundTripEffect({ seed: 402, runs: 20 });
+        }),
+    );
+
+    it.prop(
+        'preserves tap-commit, latch-retention, and active-cancellation invariants across arbitrary timings',
+        {
+            delayMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 400 })),
+            startAt: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 })),
+            text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8)),
+        },
+        ({ delayMs, startAt, text }) => {
+            const opts = KeyboardSession.Options.make({ armDelay: Duration.millis(delayMs) });
+            const armed = KeyboardSession.transition(KeyboardSession.initial, KeyboardSession.Event.cases.Invoked.make({ at: startAt }), opts);
+            assert.strictEqual(armed.state._tag, 'Arming');
+            assert.isFalse(armed.reveal);
+            assert.deepStrictEqual(KeyboardSession.transition(armed.state, KeyboardSession.Event.cases.ModifierReleased.make({}), opts).state, { _tag: 'Committed', reason: 'tap' });
+
+            const held = KeyboardSession.transition(armed.state, KeyboardSession.Event.cases.ArmElapsed.make({ at: startAt + delayMs }), opts);
+            assert.strictEqual(held.state._tag, 'Holding');
+            assert.isTrue(held.reveal);
+
+            const latched = KeyboardSession.transition(held.state, KeyboardSession.Event.cases.Typed.make({ text }), opts);
+            assert.deepStrictEqual(latched.state, { _tag: 'Latched', query: text });
+            assert.deepStrictEqual(KeyboardSession.transition(latched.state, KeyboardSession.Event.cases.ModifierReleased.make({}), opts).state, latched.state);
+            assert.deepStrictEqual(KeyboardSession.transition(latched.state, KeyboardSession.Event.cases.Escaped.make({}), opts).state, { _tag: 'Cancelled', reason: 'escape' });
+        },
+        { arbitrary: { seed: 2029 } },
     );
 });
 

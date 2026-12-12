@@ -1,16 +1,20 @@
+import { it } from '@effect/vitest';
+import { assertValidHtml } from '@rasm/testing/web/html';
 import { MediaAsset } from '@rasm/web-media/asset';
 import { captureModel } from '@rasm/web-media/ingest/capture-model';
 import { Alt } from '@rasm/web-media/view/alt';
 import { AudioPlayer } from '@rasm/web-media/view/audio-player';
+import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { Gallery } from '@rasm/web-media/view/gallery';
 import { Lightbox } from '@rasm/web-media/view/lightbox';
 import { ModelViewer } from '@rasm/web-media/view/model-viewer';
 import { Picture } from '@rasm/web-media/view/picture';
 import { VideoPlayer } from '@rasm/web-media/view/video-player';
 import { Duration, Effect } from 'effect';
+import { HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Scene, Story, TestHost } from 'effect/ui/testing';
-import { expect, it, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -207,3 +211,27 @@ it('classifies a missing model-viewer host without allocating an object URL', as
     expect(failure).toMatchObject({ reason: { _tag: 'Unavailable' }, subject: '@google/model-viewer' });
     expect(createUrl).not.toHaveBeenCalled();
 });
+
+it('exhaustively explores BitmapCanvas status transitions via Story.explore to closure', () => {
+    const explored = Story.explore(
+        BitmapCanvas,
+        { source: new Blob([new Uint8Array([1])], { type: 'image/webp' }), subject: 'thumb', alt: Alt.cases.Decorative.make({}) },
+        {
+            messages: [{ _tag: 'Loaded' }, { _tag: 'FailedLoad' }, { _tag: 'Reloaded' }],
+            transition: ({ message, after }) => after.status === ({ Loaded: 'loaded', FailedLoad: 'failed', Reloaded: 'pending' } as const)[message._tag],
+            depth: 4,
+        },
+    );
+
+    expect(explored.closed).toBe(true);
+});
+
+it.live(
+    'server-renders Picture and BitmapCanvas into valid HTML documents',
+    Effect.fnUntraced(function* () {
+        const renderedPicture = yield* HtmlServer.renderToHtml(Picture, picture);
+        const renderedCanvas = yield* HtmlServer.renderToHtml(BitmapCanvas, { source: new Blob([new Uint8Array([1])], { type: 'image/webp' }), subject: 'thumb', alt: Alt.cases.Described.make({ text: 'Preview' }) });
+        yield* assertValidHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Picture</title></head><body><!--app-html--></body></html>', renderedPicture));
+        yield* assertValidHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Canvas</title></head><body><!--app-html--></body></html>', renderedCanvas));
+    }, Effect.provide(TestHost.layer())),
+);

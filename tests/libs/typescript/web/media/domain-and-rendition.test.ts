@@ -1,7 +1,9 @@
+import { it } from '@effect/vitest';
 import { MediaAsset } from '@rasm/web-media/asset';
 import { Rendition } from '@rasm/web-media/rendition';
-import { Array, ByteSize, DateTime, Duration, Option, Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { Array, ByteSize, DateTime, Duration, Effect, Option, Schema } from 'effect';
+import { TestSchema } from 'effect/testing';
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -121,4 +123,32 @@ describe('rendition planning', () => {
             ['image/gif', '/original.gif 800w'],
         ]);
     });
+
+    it.effect(
+        'verifies Rendition.Focus and Rendition schema round-trips with TestSchema.Asserts',
+        Effect.fnUntraced(function* () {
+            yield* new TestSchema.Asserts(Rendition.Focus).verifyRoundTripEffect({ seed: 501, runs: 20 });
+            yield* new TestSchema.Asserts(Rendition.Format).verifyRoundTripEffect({ seed: 502, runs: 20 });
+        }),
+    );
+
+    it.prop(
+        'produces strictly descending widths bounded by original width across arbitrary layout ladders',
+        {
+            original: Schema.Int.check(Schema.isBetween({ minimum: 200, maximum: 4000 })),
+            slotMin: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 600 })),
+            slotSpan: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 600 })),
+        },
+        ({ original, slotMin, slotSpan }) => {
+            const ladder = Rendition.Ladder.make({
+                widths: { _tag: 'Layout', slots: [{ minimum: slotMin, maximum: slotMin + slotSpan }], density: { minimum: 1, maximum: 2 } },
+                formats,
+            });
+            const widths = Array.unfold<readonly Pick<Rendition, 'width' | 'size'>[], number>([], (rungs) => Option.map(Rendition.next(ladder, original, rungs), (width) => [width, [...rungs, { width, size: ByteSize.bytes(1) }]]));
+
+            expect(widths.every((width) => width <= original)).toBe(true);
+            expect(Array.window(widths, 2).every(([prev, next]) => prev > next)).toBe(true);
+        },
+        { arbitrary: { seed: 2032 } },
+    );
 });

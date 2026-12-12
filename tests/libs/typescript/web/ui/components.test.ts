@@ -1,5 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
+import { assertValidHtml } from '@rasm/testing/web/html';
 import { Avatar } from '@rasm/web-ui/display/avatar';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Choice } from '@rasm/web-ui/form/choice';
@@ -8,11 +9,11 @@ import { Field } from '@rasm/web-ui/form/field';
 import { Messages } from '@rasm/web-ui/messages';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
-import { Effect, Option, Result, Schema } from 'effect';
+import { Effect, Match, Option, Result, Schema } from 'effect';
 import { Component } from 'effect/ui';
-import { Html, HtmlCommand } from 'effect/ui/html';
+import { Html, HtmlCommand, HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
-import { Locator, TestHost } from 'effect/ui/testing';
+import { Locator, Story, TestHost } from 'effect/ui/testing';
 import { describe } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -62,7 +63,15 @@ const options = [
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const attribute = (node: TestHost.TestNode, name: string) => Schema.decodeUnknownSync(Schema.NonEmptyString)(node.attrs?.[name]);
+const decodeNonEmpty = Schema.decodeUnknownSync(Schema.NonEmptyString);
+
+const attribute = (node: TestHost.TestNode, name: string) => decodeNonEmpty(node.attrs?.[name]);
+
+const expectedChoiceOpen = Match.type<{ readonly _tag: 'SetOpen'; readonly open: boolean } | { readonly _tag: 'Changed' }>().pipe(
+    Match.tag('SetOpen', ({ open }) => open),
+    Match.tag('Changed', () => false),
+    Match.exhaustive,
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -208,4 +217,31 @@ describe('accessible form controls', () => {
             yield* play.expect(HtmlLocator.role('alert')).toHaveText('Required');
         }, Effect.provide(TestHost.layer())),
     );
+
+    it.live(
+        'server-renders AppShell and CustomField into valid HTML documents',
+        Effect.fnUntraced(function* () {
+            const shellHtml = yield* HtmlServer.renderToHtml(Shell, {});
+            const fieldHtml = yield* HtmlServer.renderToHtml(CustomField, {});
+            yield* assertValidHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Shell</title></head><body><!--app-html--></body></html>', shellHtml));
+            yield* assertValidHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Field</title></head><body><!--app-html--></body></html>', fieldHtml));
+        }, Effect.provide(TestHost.layer())),
+    );
+
+    it('exhaustively explores Choice open/changed states via Story.explore to closure', () => {
+        const explored = Story.explore(
+            Material,
+            { label: 'Material', control: 'select', options, value: null },
+            {
+                messages: [
+                    { _tag: 'SetOpen', open: true },
+                    { _tag: 'SetOpen', open: false },
+                    { _tag: 'Changed', value: { id: 9, finish: 'brushed' } },
+                ],
+                transition: ({ message, after }) => after.open === expectedChoiceOpen(message),
+                depth: 4,
+            },
+        );
+        assert.isTrue(explored.closed);
+    });
 });

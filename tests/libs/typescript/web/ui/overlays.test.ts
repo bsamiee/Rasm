@@ -1,12 +1,13 @@
 import { assert, it } from '@effect/vitest';
+import { assertValidHtml } from '@rasm/testing/web/html';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Effect, Fiber, Function, Layer, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
-import { Html } from 'effect/ui/html';
+import { Html, HtmlServer } from 'effect/ui/html';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { Toaster } from 'effect/ui/kit';
-import { Locator, TestHost } from 'effect/ui/testing';
+import { Locator, Story, TestHost } from 'effect/ui/testing';
 import { describe } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -45,6 +46,28 @@ describe('dismissible surfaces', () => {
                 play.root.emitted.filter((event) => event._tag === 'RequestedClose'),
                 [{ _tag: 'RequestedClose', reason: 'close-press' }],
             );
+        }, Effect.provide(TestHost.layer())),
+    );
+
+    it.live(
+        'server-renders DialogFixture into valid HTML and explores event passthrough to closure',
+        Effect.fnUntraced(function* () {
+            const rendered = yield* HtmlServer.renderToHtml(DialogFixture, { open: false, title: 'Export drawing', description: 'Choose output format' });
+            yield* assertValidHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Dialog</title></head><body><!--app-html--></body></html>', rendered));
+            const explored = Story.explore(
+                DialogFixture,
+                { open: true, title: 'Export drawing' },
+                {
+                    messages: [
+                        { _tag: 'RequestedClose', reason: 'close-press' },
+                        { _tag: 'Settled', open: false },
+                        { _tag: 'Settled', open: true },
+                    ],
+                    depth: 3,
+                },
+            );
+            assert.isTrue(explored.closed);
+            assert.strictEqual(explored.states, 1);
         }, Effect.provide(TestHost.layer())),
     );
 });
@@ -146,6 +169,14 @@ describe('awaited overlay requests', () => {
             yield* play.expect(Locator.text('A-102.pdf')).toExist();
             yield* play.click(HtmlLocator.role('button', { name: 'Close' }));
             yield* play.expect(HtmlLocator.role('dialog', { name: 'Drawing saved' })).toHaveAttribute('data-ending-style', '');
+        }, Effect.provide(runtime)),
+    );
+
+    it.live(
+        'server-renders Overlay.Host into valid HTML',
+        Effect.fnUntraced(function* () {
+            const rendered = yield* HtmlServer.renderToHtml(Overlay.Host, {});
+            yield* assertValidHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Overlay</title></head><body><!--app-html--></body></html>', rendered));
         }, Effect.provide(runtime)),
     );
 });
