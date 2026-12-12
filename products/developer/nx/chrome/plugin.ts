@@ -1,11 +1,17 @@
+import { existsSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { Dependencies } from '@rasm/nx/workspace/dependencies';
+import { readTsconfigEmit } from '@rasm/nx/workspace/tsconfig';
 import { Array, Effect, FileSystem, Option, Schema, Struct } from 'effect';
 import { Listing } from '#/listing';
 import { Manifest } from '#/manifest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const VITE_CONFIG_FILES = ['vite.config.ts', 'vite.config.mts', 'vite.config.cts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cjs'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,6 +33,7 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { workspaceRoot, isProject, readJson, readProjectName } = context;
         const fs = yield* FileSystem.FileSystem;
+        const jsonCache: NonNullable<Parameters<typeof readTsconfigEmit>[2]> = new Map();
         const members = yield* Effect.cached(
             context.glob(['**/package.json']).pipe(
                 Effect.map(([files = []]) =>
@@ -53,7 +60,9 @@ const plugin = Plugin({
             );
             const requirements = yield* members;
             const folderName = root === '.' ? basename(workspaceRoot) : posix.basename(root);
-            const buildTargetGlob = context.targetGlob('build');
+            const tsEmit = readTsconfigEmit(workspaceRoot, root, jsonCache);
+            const hasVite = VITE_CONFIG_FILES.some((name) => existsSync(join(workspaceRoot, root, name)));
+            const buildDependency = tsEmit.emitting && hasVite ? context.targetName('build', 'vite') : context.targetGlob('build');
             const packTargetName = context.targetName('pack');
             const deployTargetName = context.targetName('deploy');
             const versionActionsOptions = Struct.pick(context.options, ['credential', 'publisher']);
@@ -72,11 +81,11 @@ const plugin = Plugin({
                             context.pack(root, {
                                 name: `${folderName}.zip`,
                                 outputPath: context.resolveOutput(context.options.outputPath, root, isProject(root) ? undefined : folderName),
-                                dependsOn: [buildTargetGlob],
+                                dependsOn: [buildDependency],
                                 metadata: { description: 'Writes the Chrome extension ZIP archive from build outputs or project sources' },
                             }),
                             { verb: 'attach', target: { dependsOn: ['...', ...mediaDependsOn], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } satisfies TargetConfiguration },
-                            context.install({ dependsOn: [buildTargetGlob], metadata: { description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it', help: { command: 'chrome-devtools --help', example: {} } } }),
+                            context.install({ dependsOn: [buildDependency], metadata: { description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it', help: { command: 'chrome-devtools --help', example: {} } } }),
                             {
                                 verb: 'deploy',
                                 target: {
@@ -107,7 +116,8 @@ const plugin = Plugin({
                         ],
                     },
                 },
-                sources: [escapeGlob(file), escapeGlob(listing), ...Array.fromNullishOr(packageName).map(() => '**/package.json')],
+                sources: Array.dedupe([escapeGlob(file), escapeGlob(listing), ...Array.fromNullishOr(packageName).map(() => '**/package.json'), ...tsEmit.sources, posix.join(escapeGlob(root), 'vite.config.{js,mjs,ts,cjs,mts,cts}')]),
+                installed: tsEmit.installed,
             };
         });
     }),
