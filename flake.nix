@@ -439,7 +439,7 @@
                   (pkgs.local.clangsharp.override {
                     extraPatches = [ ./.config/patches/ClangSharp.patch ];
                   })
-                  pkgs.ilspycmd
+                  pkgs.local.ilspycmd
                   pkgs.resvg
                 ];
                 watchFiles = [ ".config/patches/ClangSharp.patch" ];
