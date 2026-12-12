@@ -73,7 +73,6 @@ class Extension {
     readonly #sessions = new Map<Page | Frame, CDPSession>();
     readonly #transparency = new Map<Page, boolean>();
     readonly #detachWorker = MutableRef.make<Effect.Effect<void>>(Effect.void);
-    readonly #stopped = new WeakSet<Worker>();
     readonly #errors = MutableRef.make(Chunk.empty<string>());
     readonly #waiterId = MutableRef.make(1);
 
@@ -453,7 +452,7 @@ class Extension {
             yield* this.#trackWorker(this.worker);
             const onServiceWorker = (next: Worker) => {
                 const current = MutableRef.get(this.#worker);
-                const keepCurrent = this.#stopped.has(next) || Option.exists(current, (held) => held === next || (this.#liveWorkers().includes(held) && next !== held));
+                const keepCurrent = Option.exists(current, (held) => held === next || (this.#liveWorkers().includes(held) && next !== held));
                 if (new URL(next.url()).host !== this.#id || keepCurrent) {
                     return;
                 }
@@ -480,11 +479,7 @@ class Extension {
     // --- [TARGETS]
 
     #liveWorkers() {
-        return this.#context.serviceWorkers().filter((worker) => new URL(worker.url()).host === this.#id && !this.#stopped.has(worker));
-    }
-
-    #hasLiveWorker() {
-        return this.#liveWorkers().length > 0;
+        return this.#context.serviceWorkers().filter((worker) => new URL(worker.url()).host === this.#id);
     }
 
     #swEval<A>(run: (live: Worker) => Promise<A>) {
@@ -639,8 +634,9 @@ class Extension {
             const active = Array.findLast(this.#liveWorkers(), Function.constTrue);
             const live = yield* Option.match(active, {
                 onSome: Effect.succeed,
-                onNone: () => Effect.promise(() => this.#context.waitForEvent('serviceworker', { predicate: (worker) => new URL(worker.url()).host === this.#id && !this.#stopped.has(worker), timeout: Duration.toMillis(DEFAULT_TIMEOUT) })),
+                onNone: () => Effect.promise(() => this.#context.waitForEvent('serviceworker', { predicate: (worker) => new URL(worker.url()).host === this.#id, timeout: Duration.toMillis(DEFAULT_TIMEOUT) })),
             });
+            yield* Effect.tryPromise({ try: () => live.evaluate(() => true), catch: Function.constVoid }).pipe(Effect.retry(POLL_SCHEDULE), Effect.timeoutOption('2 seconds'));
             yield* this.#adoptWorker(live);
             return live;
         });
@@ -651,11 +647,20 @@ class Extension {
             const prefix = `chrome-extension://${this.#id}/`;
             const [{ targetId }, running] = yield* Effect.all([this.#tabbed(page), this.#targets('service_worker')], { concurrency: 'unbounded' });
             const trigger = Effect.promise(() => this.#browser.send('Extensions.triggerAction', { id: this.#id, targetId }));
-            if (running.some(({ url }) => url.startsWith(prefix)) && this.#hasLiveWorker()) {
+            if (running.some(({ url }) => url.startsWith(prefix))) {
                 yield* trigger;
                 return;
             }
-            const [woken] = yield* Effect.all([Effect.promise(() => this.#context.waitForEvent('serviceworker', (worker) => new URL(worker.url()).host === this.#id && !this.#stopped.has(worker))).pipe(Effect.timeoutOption('2 seconds')), trigger], { concurrency: 'unbounded' });
+            yield* trigger;
+            yield* this.#targets('service_worker').pipe(
+                Effect.filterOrFail(
+                    (infos) => infos.some(({ url }) => url.startsWith(prefix)),
+                    (infos) => new Cause.UnknownError(infos, `Service worker for ${this.#id} did not wake`),
+                ),
+                Effect.retry(POLL_SCHEDULE),
+                Effect.timeoutOption('2 seconds'),
+            );
+            const woken = Array.findLast(this.#liveWorkers(), Function.constTrue);
             if (Option.isSome(woken)) {
                 yield* this.#adoptWorker(woken.value);
             }
@@ -760,16 +765,7 @@ class Extension {
     stop(page: Page) {
         return Effect.gen({ self: this }, function* () {
             const prefix = `chrome-extension://${this.#id}/`;
-            const markStopped = () => {
-                this.#context
-                    .serviceWorkers()
-                    .filter((worker) => new URL(worker.url()).host === this.#id)
-                    .forEach((worker) => {
-                        this.#stopped.add(worker);
-                    });
-                MutableRef.set(this.#worker, Option.none());
-            };
-            const clearWorker = this.#workerLock.withPermits(1)(this.#detachTrackedWorker().pipe(Effect.andThen(Effect.sync(markStopped))));
+            const clearWorker = this.#workerLock.withPermits(1)(this.#detachTrackedWorker().pipe(Effect.andThen(Effect.sync(() => MutableRef.set(this.#worker, Option.none())))));
             yield* clearWorker;
             const before = yield* this.#targets('service_worker');
             if (before.some(({ url }) => url.startsWith(prefix))) {
