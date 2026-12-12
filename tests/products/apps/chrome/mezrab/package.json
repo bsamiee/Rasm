@@ -7,6 +7,7 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@axe-core/playwright": "catalog:",
         "@fontsource-variable/inter": "catalog:",
         "@fontsource-variable/source-serif-4": "catalog:",
         "@playwright/test": "catalog:",

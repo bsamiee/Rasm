@@ -1,0 +1,172 @@
+import { expect } from '@playwright/test';
+import { it } from '#/fixtures';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+it('opens cold after service-worker stop and opens warm after cancel', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed }) => {
+    await openSite('https://alpha.example/one', 'Alpha One');
+    await page.goto(fixtures.url('/'));
+    await page.bringToFront();
+    await extension.stop(page);
+
+    const cold = await openOverlay(page);
+    await expect(cold.locator('.card[aria-selected="true"] .card-title')).toHaveText('Alpha One');
+    await page.keyboard.press('Escape');
+    await waitClosed(page);
+
+    const warm = await openOverlay(page);
+    await expect(warm.locator('.card[aria-selected="true"] .card-title')).toHaveText('Alpha One');
+});
+
+it('coalesces rapid double-taps within 15ms and commits fast release-before-draw without revealing the overlay', async ({ page, fixtures, extension, openSite, waitOverlay, waitClosed, activeTabUrl }) => {
+    await openSite('https://one.example/', 'Tab One');
+    await openSite('https://two.example/', 'Tab Two');
+    await openSite('https://three.example/', 'Tab Three');
+    await page.goto(fixtures.url('/'));
+    await page.bringToFront();
+
+    const worker = await extension.liveWorker();
+    await worker.evaluate(async () => {
+        const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+        const dispatch: unknown = Reflect.get(browser.commands.onCommand, 'dispatch');
+        if (typeof dispatch === 'function') {
+            Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab]);
+            Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab]);
+        }
+    });
+    const coalesced = await waitOverlay(page);
+    await expect(coalesced.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab Two');
+    await page.keyboard.press('Escape');
+    await waitClosed(page);
+
+    await extension.messages.watch();
+    await extension.messages.clear();
+    const mounted = extension.messages.waitFor({ kind: 'port-in', channel: 'varaq-host', tag: 'Mounted' });
+    await extension.command('cycle-forward', page);
+    await mounted;
+    await page.evaluate(() => globalThis.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true })));
+
+    await expect.poll(activeTabUrl).toBe('https://three.example/');
+    const events = await extension.messages.list();
+    const revealed = events.some(({ kind, channel, payload }) => kind === 'port-out' && channel === 'varaq-host' && typeof payload === 'object' && payload !== null && '_tag' in payload && payload._tag === 'Reveal');
+    expect(revealed).toBe(false);
+});
+
+it('transitions Hold to Latched on typing, stays Latched with focus on delete-all, cancels on 1 Escape, and unlatches on Alt+Tab', async ({ page, fixtures, openSite, openOverlay, waitClosed, activeTabUrl }) => {
+    await openSite('https://atlas.example/', 'Atlas Map');
+    await openSite('https://beacon.example/', 'Beacon Log');
+    await page.goto(fixtures.url('/'));
+    await page.bringToFront();
+
+    const panel = await openOverlay(page);
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'false');
+    await page.keyboard.type('at');
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(panel.locator('.query-input')).toBeFocused();
+    await expect(panel.locator('.query-input')).toHaveValue('at');
+
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await expect(panel.locator('.query-input')).toHaveValue('');
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(panel.locator('.query-input')).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await waitClosed(page);
+    expect(await activeTabUrl()).toBe(fixtures.url('/'));
+
+    const latched = await openOverlay(page, 'action');
+    await expect(latched.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await page.keyboard.down('Alt');
+    await page.keyboard.down('Tab');
+    await page.keyboard.up('Tab');
+    await expect(latched.locator('.monolith')).toHaveAttribute('data-latched', 'false');
+    await page.keyboard.up('Alt');
+    await waitClosed(page);
+    await expect.poll(activeTabUrl).toBe('https://atlas.example/');
+});
+
+it('relays keyup release from a cross-origin subframe to commit the selected tab', async ({ page, fixtures, openSite, openOverlay, waitClosed, activeTabUrl }) => {
+    await openSite('https://peer.example/', 'Peer Destination');
+    await page.goto(fixtures.url('/cross-origin-frame'));
+    await page.bringToFront();
+    await page.frameLocator('#cross-origin').locator('#inner-input').click();
+
+    await openOverlay(page);
+    const subframe = page.frames().find((frame) => frame.url().startsWith(fixtures.crossOrigin));
+    expect(subframe).toBeDefined();
+    await subframe?.evaluate(() => globalThis.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true })));
+
+    await waitClosed(page);
+    await expect.poll(activeTabUrl).toBe('https://peer.example/');
+});
+
+it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/Ctrl+1..9 jump, and Cmd/Ctrl+K Action Sheet', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
+    const t1 = await openSite('https://first.example/', 'First Tab');
+    const t2 = await openSite('https://second.example/', 'Second Tab');
+    const t3 = await openSite('https://third.example/', 'Third Tab');
+    const t4 = await openSite('https://fourth.example/', 'Fourth Tab');
+    await page.goto(fixtures.url('/'));
+    await page.bringToFront();
+
+    const panel = await openOverlay(page);
+    await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Fourth Tab');
+    await page.keyboard.press('Backspace');
+    await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Third Tab');
+    expect(t4.isClosed()).toBe(true);
+
+    await page.keyboard.press('Control+w');
+    await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Second Tab');
+    expect(t3.isClosed()).toBe(true);
+
+    await page.keyboard.press('Control+m');
+    await expect(panel.locator('.card[aria-selected="true"] .badge-audio')).toBeVisible();
+    await page.keyboard.press('Control+p');
+    await expect(panel.locator('.card[aria-selected="true"] .inline-pin')).toBeVisible();
+    await page.keyboard.press('Control+d');
+    await expect(panel.locator('.telemetry-tag', { hasText: '×2' })).toBeVisible();
+    await page.keyboard.press('Control+s');
+    await expect(panel.locator('.card[aria-selected="true"]')).toHaveAttribute('data-asleep', 'true');
+
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(panel.locator('.action-sheet')).toBeVisible();
+    await expect(panel.locator('.action-input')).toBeFocused();
+    await page.keyboard.type('unpin');
+    await page.keyboard.press('Enter');
+    await expect(panel.locator('.action-sheet')).toBeHidden();
+    await expect(panel.locator('.query-input')).toBeFocused();
+    await expect(panel.locator('.card[aria-selected="true"] .inline-pin')).toHaveCount(0);
+
+    await page.keyboard.press('ControlOrMeta+1');
+    await waitClosed(page);
+    expect(await activeTabUrl()).toBe(fixtures.url('/'));
+    expect(t1.isClosed() || t2.isClosed()).toBe(false);
+
+    const worker = await extension.liveWorker();
+    const total = await worker.evaluate(() => browser.tabs.query({}).then((tabs) => tabs.length));
+    expect(total).toBeGreaterThanOrEqual(4);
+});
+
+it('toggles Split View with Alt+Enter and restores recently closed tabs via /c', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
+    const closedTab = await openSite('https://closed-doc.example/notes', 'Closed Notes');
+    await closedTab.close();
+    await openSite('https://split-peer.example/', 'Split Peer');
+    await page.goto(fixtures.url('/'));
+    await page.bringToFront();
+
+    const worker = await extension.liveWorker();
+    const panel = await openOverlay(page, 'action');
+    await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Split Peer');
+    await page.keyboard.press('Alt+Enter');
+    await expect.poll(() => worker.evaluate(() => browser.tabs.query({ url: 'https://split-peer.example/*' }).then(([tab]) => tab?.splitViewId ?? browser.tabs.SPLIT_VIEW_ID_NONE))).not.toBe(-1);
+    await expect(panel.locator('.split-bridge')).toHaveCount(1);
+
+    await page.keyboard.press('Alt+Enter');
+    await expect.poll(() => worker.evaluate(() => browser.tabs.query({ url: 'https://split-peer.example/*' }).then(([tab]) => tab?.splitViewId ?? browser.tabs.SPLIT_VIEW_ID_NONE))).toBe(-1);
+
+    await page.keyboard.type('/c');
+    await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Closed Notes');
+    await page.keyboard.press('Enter');
+    await waitClosed(page);
+    await expect.poll(activeTabUrl).toBe('https://closed-doc.example/notes');
+});

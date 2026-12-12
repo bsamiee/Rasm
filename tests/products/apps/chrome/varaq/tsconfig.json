@@ -7,12 +7,13 @@
     },
     "references": [
         {
+            "path": "../../../../../libs/typescript/graphics/color"
+        },
+        {
+            "path": "../../../../../products/apps/chrome/varaq/tsconfig.lib.json"
+        },
+        {
             "path": "../../../../support/typescript"
         }
-    ],
-    "nx": {
-        "sync": {
-            "ignoredDependencies": ["@rasm/varaq"]
-        }
-    }
+    ]
 }

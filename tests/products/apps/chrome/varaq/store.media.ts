@@ -1,17 +1,12 @@
 import { expect, type Frame, type Page } from '@playwright/test';
 import type { Extension } from '@rasm/testing/playwright/extension';
+import { StoreMedia } from '@rasm/testing/playwright/store-media';
 import varaq from '@rasm/varaq/package.json' with { type: 'json' };
 import { Array, Effect } from 'effect';
-import { media } from '#/media';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Stage {
-    readonly page: Page;
-    readonly extension: Extension;
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const FONT = import.meta.resolve('@fontsource-variable/inter');
 
 const SITES = [
     {
@@ -72,8 +67,6 @@ const SITES = [
     },
 ] as const;
 
-const QUOTA = '1 second';
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SITES]
@@ -81,13 +74,11 @@ const QUOTA = '1 second';
 const address = ({ host }: (typeof SITES)[number]) => `https://${host}.example/`;
 
 const markup = ({ title, color, css, body }: (typeof SITES)[number]) =>
-    `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><link rel="icon" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${color}"/><circle cx="16" cy="16" r="7" fill="white"/></svg>`)}"><link rel="stylesheet" href="${media.hosted(import.meta.resolve('@fontsource-variable/inter'))}"><style>:root { color-scheme: light; font: 17px / 1.6 'Inter Variable' } body { margin: 0; min-height: 100vh } ${css}</style>${body}`;
+    `<!doctype html><html lang="en"><meta charset="utf-8"><title>${title}</title><link rel="icon" href="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${color}"/><circle cx="16" cy="16" r="7" fill="white"/></svg>`)}"><link rel="stylesheet" href="${StoreMedia.hosted(FONT)}"><style>:root { color-scheme: light; font: 17px / 1.6 'Inter Variable' } body { margin: 0; min-height: 100vh } ${css}</style>${body}`;
 
 // --- [PANEL]
 
-const press = ({ worker }: Extension) => Effect.promise(() => worker.evaluate("browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => browser.commands.onCommand.dispatch('cycle-forward', tab))"));
-
-const staged = (drive: (stage: Stage, panel: Frame) => Effect.Effect<unknown>) => (stage: Stage) =>
+const staged = (drive: (stage: { readonly page: Page; readonly extension: Extension }, panel: Frame) => Effect.Effect<unknown>) => (stage: { readonly page: Page; readonly extension: Extension }) =>
     Effect.gen(function* () {
         const { page, extension } = stage;
         const context = page.context();
@@ -95,20 +86,49 @@ const staged = (drive: (stage: Stage, panel: Frame) => Effect.Effect<unknown>) =
         const open = context.pages().filter((one) => one !== page);
         const added = yield* Effect.forEach(others.slice(open.length), () => Effect.promise(() => context.newPage()));
         yield* Effect.forEach(SITES, (site) => Effect.promise(() => context.route(address(site), (route) => route.fulfill({ contentType: 'text/html', body: markup(site) }))), { discard: true });
-        yield* Effect.sleep(QUOTA);
         yield* Effect.forEach(
             Array.zip([...open, ...added, page], [...others, SITES[0]]),
             ([tab, site]) =>
                 Effect.gen(function* () {
-                    yield* Effect.promise(() => tab.goto(address(site)));
+                    const url = address(site);
+                    yield* Effect.promise(() => tab.goto(url));
                     yield* Effect.promise(() => tab.evaluate("document.fonts.load('1em Inter Variable')"));
                     yield* Effect.promise(() => tab.bringToFront());
-                    yield* Effect.sleep(QUOTA);
+                    yield* Effect.promise(() =>
+                        expect
+                            .poll(async () => {
+                                const worker = await extension.liveWorker();
+                                return worker.evaluate(async (targetUrl) => {
+                                    const databases = await indexedDB.databases();
+                                    if (!databases.some(({ name }) => name === 'keyval-store')) {
+                                        return false;
+                                    }
+                                    const opened = Promise.withResolvers<IDBDatabase | null>();
+                                    const openDb = indexedDB.open('keyval-store');
+                                    openDb.addEventListener('error', () => opened.resolve(null), { once: true });
+                                    openDb.addEventListener('success', () => opened.resolve(openDb.result), { once: true });
+                                    const db = await opened.promise;
+                                    if (db === null || !db.objectStoreNames.contains('keyval')) {
+                                        db?.close();
+                                        return false;
+                                    }
+                                    const read = Promise.withResolvers<boolean>();
+                                    const req = db.transaction('keyval', 'readonly').objectStore('keyval').getKey(targetUrl);
+                                    req.addEventListener('error', () => read.resolve(false), { once: true });
+                                    req.addEventListener('success', () => read.resolve(req.result === targetUrl), { once: true });
+                                    const found = await read.promise;
+                                    db.close();
+                                    return found;
+                                }, url);
+                            })
+                            .toBe(true),
+                    );
                 }),
             { discard: true },
         );
-        const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith('chrome-extension:'))), press(extension)], { concurrency: 'unbounded' });
-        yield* Effect.promise(() => expect(panel.locator('.shot[src]')).toHaveCount(SITES.length));
+        const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => extension.command('cycle-forward', page))], { concurrency: 'unbounded' });
+        yield* Effect.promise(() => expect(panel.locator('.monolith')).toHaveAttribute('data-ready', 'true'));
+        yield* Effect.promise(() => StoreMedia.ready(panel, { canvases: SITES.length }));
         yield* drive(stage, panel);
         yield* Effect.all([Effect.promise(() => expect.poll(() => panel.evaluate('document.getAnimations().length')).toBe(0)), Effect.promise(() => expect.poll(() => extension.evaluate(page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).getAnimations().length")).toBe(0))]);
     }).pipe(Effect.runPromise);
@@ -117,8 +137,18 @@ const staged = (drive: (stage: Stage, panel: Frame) => Effect.Effect<unknown>) =
 
 const stage = { url: address(SITES[0]), body: markup(SITES[0]) };
 
-media(varaq.config.brand, [
+StoreMedia.define({ color: varaq.config.brand, font: FONT }, [
     { ...stage, name: 'switch', after: staged(() => Effect.void) },
-    { ...stage, name: 'cycle-dark', colorScheme: 'dark', after: staged(({ extension }) => Effect.repeat(press(extension), { times: 2 })) },
+    {
+        ...stage,
+        name: 'cycle-dark',
+        colorScheme: 'dark',
+        after: staged(({ page, extension }) =>
+            Effect.repeat(
+                Effect.promise(() => extension.command('cycle-forward', page)),
+                { times: 2 },
+            ),
+        ),
+    },
     { ...stage, name: 'filter', after: staged(({ page }, panel) => Effect.promise(() => page.keyboard.type('re')).pipe(Effect.andThen(Effect.promise(() => expect(panel.locator('#cards > .card')).not.toHaveCount(SITES.length))))) },
 ]);

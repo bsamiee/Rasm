@@ -1,18 +1,22 @@
 {
     "name": "@rasm/test-varaq",
     "private": true,
-    "description": "Web Store screenshots of @rasm/varaq drawn in Chromium from its built extension",
+    "description": "@rasm/varaq unit, Playwright E2E, and Web Store screenshot suites in Node and Chromium",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@axe-core/playwright": "catalog:",
+        "@effect/vitest": "catalog:",
         "@fontsource-variable/inter": "catalog:",
         "@playwright/test": "catalog:",
+        "@rasm/color": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/varaq": "workspace:*",
         "@types/chrome": "catalog:",
         "@types/node": "catalog:",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "vitest": "catalog:"
     }
 }
