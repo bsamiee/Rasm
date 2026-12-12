@@ -36,10 +36,10 @@ import Testing
         OpticsEffect.adaptiveSharpen()
         GlassEffect.enclosureBevel()
         LiquidDynamicsEffect.waterCaustics()
-        SimulatedWarpEffect.meshDeform()
-        CompositeEffect.vignette()
-        FilmEffect.grain()
-        QuantizeEffect.dither()
+        WarpEffect.meshDeform()
+        ColorGradeEffect.vignette()
+        MediaEffect.grain()
+        MediaEffect.dither()
         ParticleEffect.fluidDust()
     }
 

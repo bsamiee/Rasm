@@ -54,15 +54,15 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
     case metallicCoat(preset: MetallicPreset? = nil, roughness: CGFloat = 0.28, metalness: CGFloat = 0.75, brushAmount: CGFloat = 0.35, tint: Color? = nil, specularColor: Color? = nil)
     case specularSweep(angle: Angle = .degrees(35), progress: CGFloat? = nil, width: CGFloat = 0.18, intensity: CGFloat = 0.6, tint: Color? = nil)
 
-    public var requiresClock: Bool {
+    public var drivers: EffectDriver {
         switch self {
-        case .foil: true
-        case .specularSweep(_, let progress, _, _, _): progress == nil
-        case .glitter, .metallicCoat: false
+        case .foil: [.clock, .hover]
+        case .specularSweep(_, let progress, _, _, _): progress == nil ? .clock : []
+        case .glitter, .metallicCoat: .hover
         }
     }
 
-    internal func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
+    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
         switch self {
         case .foil(let variant, let intensity, let scale, let phaseShift, let tint):
             let loc = context.interaction.normalizedLocation

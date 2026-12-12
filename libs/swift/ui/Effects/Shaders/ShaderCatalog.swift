@@ -4,12 +4,23 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum UniformLayout: Sendable {
-    case effect
-    case ripple
-    case transition
-    case clearGlass
-    case liquidLens
+internal enum EffectKernel: String {
+    case blurKarisDownsample = "blur_karis_downsample"
+    case blurKawaseDownsample = "blur_kawase_downsample"
+    case blurKawaseUpsample = "blur_kawase_upsample"
+    case blurSeparable = "blur_separable"
+    case clearGlassEffect = "clear_glass_effect"
+    case edtColPass = "edt_col_pass"
+    case edtInitAlpha = "edt_init_alpha"
+    case edtRowPass = "edt_row_pass"
+    case fieldProceduralPlasma = "field_procedural_plasma"
+    case fieldReactionDiffusion = "field_reaction_diffusion"
+    case fieldReactionDiffusionSeed = "field_reaction_diffusion_seed"
+    case layerEffectsComposite = "layer_effects_composite"
+    case liquidLensEffect = "liquid_lens_effect"
+    case particleFragment = "particle_fragment"
+    case particleStep = "particle_step"
+    case particleVertex = "particle_vertex"
 }
 
 internal enum EffectShaderID: String, CaseIterable, Sendable {
@@ -103,62 +114,61 @@ internal enum EffectShaderID: String, CaseIterable, Sendable {
 
     // --- [TRAITS]
 
-    internal var traits: (usage: Shader.UsageType, layout: UniformLayout, dithersColor: Bool) {
-        switch self {
+    internal var traits: (usage: Shader.UsageType, uniformBytes: Int, dithersColor: Bool) {
+        let effect = MemoryLayout<rasm_effect_uniforms>.size
+        return switch self {
         case .iridescentFoil, .metallicCoat, .proceduralLensFlare, .backlitIconTile, .ambientWashMesh, .wideGamutColorSpace, .primaryCDLGrade, .perceptualColorMixer, .parametricCurvesLUT, .hdrToneMap,
             .lensVignette, .themeBackdrop, .warpStarfieldNebula, .volumetricDepthFog, .multiBasisNoiseField, .plasmaEnergyField, .reactionDiffusionPattern:
-            (.colorEffect, .effect, true)
+            (.colorEffect, effect, true)
         case .microGlitter, .specularSweep, .w3cCompositeBlend, .falseColorThermal, .chromaKeyMatte, .thresholdEdgeMatte, .photographicFilmGrain, .ditherQuantize, .proceduralLightningBolt,
             .aaPatternGrid, .sdfShapeComposer, .fluidDustVeil, .bokehParticleField:
-            (.colorEffect, .effect, false)
-        case .heatVibrationWarp, .brownConradyLensWarp, .projectionReproject, .curvedEdgeScrollWarp, .interactiveLiquify, .waveEquationWarp, .meshDeformWarp: (.distortionEffect, .effect, false)
-        case .clearGlassSurface: (.layerEffect, .clearGlass, false)
-        case .liquidLensSurface: (.layerEffect, .liquidLens, false)
-        case .multiWaveRipple: (.layerEffect, .ripple, false)
-        case .transitionRadialSweep, .transitionGeometricGrid: (.colorEffect, .transition, false)
+            (.colorEffect, effect, false)
+        case .heatVibrationWarp, .brownConradyLensWarp, .projectionReproject, .curvedEdgeScrollWarp, .interactiveLiquify, .waveEquationWarp, .meshDeformWarp: (.distortionEffect, effect, false)
+        case .clearGlassSurface: (.layerEffect, MemoryLayout<rasm_clear_glass_uniforms>.size, false)
+        case .liquidLensSurface: (.layerEffect, MemoryLayout<rasm_liquid_lens_uniforms>.size, false)
+        case .multiWaveRipple: (.layerEffect, MemoryLayout<rasm_ripple_uniforms>.size, false)
+        case .transitionRadialSweep, .transitionGeometricGrid: (.colorEffect, MemoryLayout<rasm_transition_uniforms>.size, false)
         case .transitionLiquidWipe, .transitionGenieWarp, .transitionCrosswarp, .transitionSwirl, .transitionPixellate, .transitionWindDissolve, .transitionFluidDust:
-            (.layerEffect, .transition, false)
+            (.layerEffect, MemoryLayout<rasm_transition_uniforms>.size, false)
         case .gaussianBlur, .dualKawaseBlur, .variableMaskBlur, .backdropBlur, .directionalRadialBlur, .spectralRainbowBlur, .opticalBokehDoF, .velocityMotionBlur, .anisotropicKuwahara,
             .adaptiveSharpen, .nonLocalMeansDenoise, .diffractionPSF, .chromaticFringe, .glassEnclosureBevel, .glassReliefSurface, .organicLiquidGlass, .orbitingRefractiveDrops, .volumetricJellySDF,
             .waterCausticRefraction, .physicalBloom, .volumetricGodRays, .subjectRimLight, .layerStylesSDF, .radianceCascadesGI, .screenSpaceIndirectLighting, .parametricDisplacement, .embossRelief,
             .pixelSortSpans, .localToneClarity, .filmDamageFlicker, .crtRasterPhosphor, .analogVHSStatic, .digitalBlockGlitch, .jpegCodecDegrade, .halftoneScreen, .mosaicPixelate, .asciiGlyphMosaic,
             .jumpFloodOutline:
-            (.layerEffect, .effect, false)
+            (.layerEffect, effect, false)
         }
     }
 
-    internal func shader<Uniforms: BitwiseCopyable>(_ uniforms: Uniforms, in library: ShaderLibrary = EffectLibrary.shaderLibrary) -> Shader {
-        let function = ShaderFunction(library: library, name: rawValue)
-        var built = Shader(function: function, arguments: [.boundingRect, .data(packBitwiseCopyable(uniforms))])
-        built.dithersColor = traits.dithersColor
-        return built
-    }
+    // --- [PASSES]
 
-    internal func scaledPass(scale: CGFloat, budget: EffectBudget, p1: CGFloat = 0, p2: CGFloat = 0, p3: CGFloat = 0, mode: UInt32 = 0, seed: UInt32 = 0, time: Double = 0) -> InlinePass {
-        let effective = Float(scale) * Float(budget.sampleScale)
-        let uniforms = rasm_effect_uniforms.make(params0: SIMD4(effective, Float(p1), Float(p2), Float(p3)), mode: mode, seed: seed, time: Float(time))
-        let pad = CGSize(width: abs(CGFloat(effective)), height: abs(CGFloat(effective)))
-        return inlinePass(shader(uniforms), maxSampleOffset: pad)
-    }
+    internal var zeroed: Shader { built(from: Data(count: traits.uniformBytes)) }
 
-    internal func inlinePass(_ built: Shader, maxSampleOffset: CGSize = .zero) -> InlinePass {
-        switch traits.usage {
+    internal func shader(_ uniforms: some BitwiseCopyable) -> Shader { withUnsafeBytes(of: uniforms) { bytes in built(from: unsafe Data(bytes)) } }
+
+    internal func pass<Uniforms: BitwiseCopyable>(uniforms: Uniforms, reach: (Uniforms) -> SIMD2<Double> = { _ in .zero }) -> InlinePass {
+        let built = shader(uniforms)
+        let offset = reach(uniforms)
+        let maxSampleOffset = CGSize(width: abs(offset.x), height: abs(offset.y))
+        return switch traits.usage {
         case .colorEffect: .color(built)
         case .distortionEffect: .distortion(built, maxSampleOffset: maxSampleOffset)
-        case .layerEffect, _: .layer(built, maxSampleOffset: maxSampleOffset)
+        default: .layer(built, maxSampleOffset: maxSampleOffset)
         }
     }
 
-    internal func emptyDescriptor(in library: ShaderLibrary) -> (shader: Shader, usage: Shader.UsageType) {
-        let built: Shader =
-            switch traits.layout {
-            case .effect: shader(rasm_effect_uniforms(), in: library)
-            case .ripple: shader(rasm_ripple_uniforms(), in: library)
-            case .transition: shader(rasm_transition_uniforms(), in: library)
-            case .clearGlass: shader(rasm_clear_glass_uniforms(), in: library)
-            case .liquidLens: shader(rasm_liquid_lens_uniforms(), in: library)
-            }
-        return (built, traits.usage)
+    internal func pass(
+        _ params0: SIMD4<Double> = .zero, _ params1: SIMD4<Double> = .zero, _ params2: SIMD4<Double> = .zero, primary: SIMD4<Float> = .zero, secondary: SIMD4<Float> = .zero, flags: UInt32 = 0,
+        mode: UInt32 = 0, seed: UInt32 = 0, time: Double = 0, reach: (SIMD4<Double>) -> SIMD2<Double> = { _ in .zero }
+    ) -> InlinePass {
+        let uniforms = rasm_effect_uniforms(
+            primary: primary, secondary: secondary, params0: SIMD4(params0), params1: SIMD4(params1), params2: SIMD4(params2), flags: flags, mode: mode, seed: seed, time: Float(time))
+        return pass(uniforms: uniforms) { _ in reach(params0) }
+    }
+
+    private func built(from uniforms: Data) -> Shader {
+        var shader = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: rawValue), arguments: [.boundingRect, .data(uniforms)])
+        shader.dithersColor = traits.dithersColor
+        return shader
     }
 }
 
@@ -170,17 +180,3 @@ extension rasm_effect_uniforms {
         mode: UInt32 = 0, seed: UInt32 = 0, time: Float = 0
     ) -> Self { Self(primary: primary, secondary: secondary, params0: params0, params1: params1, params2: params2, flags: flags, mode: mode, seed: seed, time: time) }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public enum ShaderCatalog: Sendable {
-    public static let allEntries: [(name: String, usage: Shader.UsageType)] = EffectShaderID.allCases.map { id in (id.rawValue, id.traits.usage) }
-
-    public static func allDescriptors(in library: ShaderLibrary = EffectLibrary.shaderLibrary) -> [(shader: Shader, usage: Shader.UsageType)] {
-        EffectShaderID.allCases.map { id in id.emptyDescriptor(in: library) }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func packBitwiseCopyable<Uniforms: BitwiseCopyable>(_ uniforms: Uniforms) -> Data { withUnsafeBytes(of: uniforms) { rawBuffer in unsafe Data(rawBuffer) } }

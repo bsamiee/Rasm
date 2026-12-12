@@ -15,7 +15,7 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
         const float2 b = local[0] - local[1];
         const float2 c = local[0];
         const float disc = b.y * b.y - a.y * c.y;
-        const float q = b.y + metal::copysign(metal::sqrt(disc), b.y);
+        const float q = b.y + metal::copysign(metal::precise::sqrt(disc), b.y);
         const float q_over_a = q / a.y;
         const float2 roots = float2(metal::select(q_over_a, c.y / q, disc != 0.0F && q != 0.0F), q_over_a);
         const float2 t = metal::select(metal::select(roots, roots.yx, bool2(b.y < 0.0F)), float2(c.y / (2.0F * b.y)), bool2(a.y == 0.0F));

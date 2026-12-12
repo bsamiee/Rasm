@@ -1,7 +1,8 @@
 {
-    "output": "Metal4Effects.metallib",
+    "library": "Metal4Effects",
     "config": ".config/xcode/metal.cfg",
-    "includes": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/MetalPipeline/Metal"],
-    "headers": ["libs/cpp/graphics/shading", "libs/cpp/graphics/vector", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/MetalPipeline/Metal"],
-    "sources": ["libs/cpp/graphics/vector/*.metal", "libs/swift/graphics/MetalPipeline/Metal/**/*.metal"]
+    "flags": ["-fmetal-math-mode=relaxed", "-fmetal-math-fp32-functions=fast"],
+    "includes": ["libs/cpp"],
+    "headers": ["libs/cpp/graphics/shading"],
+    "sources": ["libs/cpp/graphics/vector"]
 }

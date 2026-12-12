@@ -37,7 +37,7 @@
 [[stitchable]] auto snow(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
     const Snow_parameters parameters = parameters_of<Snow_parameters>(step);
     const float along = (float(position.x) + 0.5F) / parameters.length;
-    const float draw = unit_draws(hashed(int4(int(along), int(scanline(position.y, parameters.lines, extent.y)), 0, 0), seeded(parameters.seed))).x;
+    const float draw = unit_draws(int4(int(along), int(scanline(position.y, parameters.lines, extent.y)), 0, 0), seeded(parameters.seed)).x;
     const float streak = metal::select(0.0F, parameters.amount * (1.0F - metal::fract(along)), draw < parameters.density);
     const float dimming = parameters.hum * (1.0F + metal::cospi(2.0F * ((float(position.y) + 0.5F) / float(extent.y) + parameters.hum_phase))) / 2.0F;
     const float3 lit = metal::mix(color.rgb, float3(color.a), streak);

@@ -181,6 +181,18 @@ static inline auto safe_normalize(const T vector) -> T {
     return metal::select(T(0), vector * metal::rsqrt(len_sq), T(len_sq) > FLT_MIN);
 }
 
+static inline auto bearing(const float angle) -> float2 { return float2(metal::cos(angle), metal::sin(angle)); }
+
+static inline auto rotation(const float2 turn) -> metal::float2x2 { return metal::float2x2(turn, float2(-turn.y, turn.x)); }
+
+static inline auto rotation(const float angle) -> metal::float2x2 { return rotation(bearing(angle)); }
+
+template <typename Field>
+[[gnu::always_inline]] static inline auto central_difference(const Field field, const float2 at, const float reach) -> float2 {
+    const float2 step = float2(reach, 0.0F);
+    return float2(field(at + step) - field(at - step), field(at + step.yx) - field(at - step.yx));
+}
+
 static inline auto transform(const rasm_metal_packed_float4x4 matrix) -> metal::float4x4 {
     return metal::float4x4(float4(matrix.rows[0]), float4(matrix.rows[1]), float4(matrix.rows[2]), float4(matrix.rows[3]));
 }

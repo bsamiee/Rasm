@@ -11,293 +11,233 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
+#pragma METAL fp math_mode(fast)
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
-template <typename T>
-inline auto gaussian_weight(const T squared, const float sigma) -> T {
-    return metal::fast::exp2(squared * (-0.5F * M_LOG2E_F / (sigma * sigma)));
-}
-
-inline auto bearing(const float angle) -> float2 { return float2(metal::cos(angle), metal::sin(angle)); }
-
-inline auto rotation(const float angle) -> metal::float2x2 {
-    const float2 turn = bearing(angle);
-    return metal::float2x2(turn, float2(-turn.y, turn.x));
-}
-
 inline auto tapped(const SwiftUI::Layer layer, const float2 position, const float4 bounds) {
-#pragma METAL fp math_mode(fast)
-    return [=](const float2 offset) { return swiftui_sample_clamped(layer, position + offset, bounds); };
+    return [=](const float2 offset) __attribute__((always_inline)) { return swiftui_sample_clamped(layer, position + offset, bounds); };
 }
 
-inline auto spiral_blur(const float taps, const float sigma) {
-#pragma METAL fp math_mode(fast)
-    return [=](const auto tap, const metal::half2x4 start, const float2 edge) -> half4 {
-        const metal::float2x2 golden = rotation(math_golden_angle);
-        const auto gathered = [&](const auto& self, const metal::half2x4 sum, const float2 spoke, const float index) -> half4 {
-            const float area = index / taps;
-            const metal::half2x4 next = sum + half(gaussian_weight(area, sigma)) * metal::half2x4(tap(spoke * metal::fast::sqrt(area)), half4(1.0H));
-            return index < taps ? self(self, next, golden * spoke, index + 1.0F) : next[0] / next[1];
-        };
-        return gathered(gathered, start, golden * edge, 1.0F);
-    };
+inline auto scattered(const float2 position) -> float2 {
+    const float turn = 2.0F * ign_dither(position) - 1.0F;
+    return float2(metal::fast::cospi(turn), metal::fast::sinpi(turn));
+}
+
+inline auto weighed(const half4 color, const float weight) -> metal::float2x4 { return weight * metal::float2x4(float4(color), float4(1.0F)); }
+
+inline auto averaged(const metal::float2x4 sum) -> half4 { return half4(sum[0] / sum[1]); }
+
+inline auto dithered(const half4 color, const float2 position) -> half4 {
+    return half4(metal::clamp(color.rgb + dither_8bit_offset(position) * color.a, 0.0H, color.a), color.a);
+}
+
+inline auto covered(const half4 light) -> half4 {
+    const half3 rgb = metal::saturate(light.rgb);
+    return half4(rgb, metal::max(metal::saturate(light.a), metal::max3(rgb.r, rgb.g, rgb.b)));
+}
+
+template <typename Tap>
+inline auto spiral_blur(const Tap tap, const metal::float2x4 center, const float2 edge, const float taps, const float sigma) -> half4 {
+    return averaged(radial_sum(center, edge, math_golden_angle, taps, [&](const float2 spoke, const float index) {
+        const float area = (index + 1.0F) / taps;
+        return weighed(tap(spoke * metal::fast::sqrt(area)), gaussian_weight(area, sigma));
+    }));
 }
 
 }
 
 [[stitchable]] half4 gaussian_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const float radius = uniforms.params0.x;
-    const float sigma = metal::max(uniforms.params0.w, radius * 0.42F);
-    const float pairs = metal::min(radius * 0.5F, 12.0F);
-    const float2 direction = safe_normalize(uniforms.params0.yz);
-    const float2 axis = metal::select(float2(1.0F, 0.0F), direction, bool2(metal::any(direction != 0.0F)));
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
-    const auto gathered = [&](const auto& self, const metal::half2x4 sum, const float pair) -> half4 {
-        const float2 offsets = 2.0F * pair + float2(-0.5F, 0.5F);
-        const float2 weights = gaussian_weight(offsets * offsets, sigma);
+    const auto gathered = [&](const auto& self, const metal::float2x4 sum, const float near) -> half4 {
+        const float2 weights = gaussian_weight(float2(near * near, (near + 1.0F) * (near + 1.0F)), uniforms.params0.w);
         const float weight = weights.x + weights.y;
-        const float2 delta = axis * metal::min(safe_div(metal::dot(offsets, weights), weight), radius);
-        const metal::half2x4 next = sum + half(weight) * metal::half2x4(tap(delta) + tap(-delta), half4(2.0H));
-        return pair < pairs ? self(self, next, pair + 1.0F) : next[0] / next[1];
+        const float2 shift = uniforms.params0.yz * metal::min(near + weights.y / metal::max(weight, FLT_MIN), radius);
+        return near < metal::min(radius, 24.0F) + 1.0F ? self(self, sum + weighed(tap(shift), weight) + weighed(tap(-shift), weight), near + 2.0F) : averaged(sum);
     };
-    return radius >= 0.25F ? gathered(gathered, metal::half2x4(center, half4(1.0H)), 1.0F) : center;
+    return radius >= 0.25F ? gathered(gathered, weighed(center, 1.0F), 1.0F) : center;
 }
 
 [[stitchable]] half4 dual_kawase_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const float radius = uniforms.params0.x;
+    const bool flat = (uniforms.flags & rasm_blur_flags_no_karis) != 0U;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
-    const auto blurred = [&](const auto weight) -> half4 {
-        const auto weighed = [&](const half4 color, const half share) -> metal::half2x4 { return share * half(weight(float4(color))) * metal::half2x4(color, half4(1.0H)); };
-        const float2 spread = radius * float2(0.45F, -0.45F);
-        const auto ring = [&](const auto... diagonal) { return (weighed(center, 4.0H) + ... + (weighed(tap(diagonal), 2.0H) + weighed(tap(diagonal + float2(-diagonal.y, diagonal.x)), 1.0H))); };
-        const metal::half2x4 sum = ring(spread.xx, spread.xy, spread.yx, spread.yy);
-        return sum[0] / sum[1];
-    };
-    const auto flat = [](const float4) { return 1.0F; };
-    const auto karis = [](const float4 color) { return karis_weight(color); };
-    return radius >= 0.25F ? ((uniforms.flags & 1U) != 0U ? blurred(flat) : blurred(karis)) : center;
+    const auto shared = [=](const half4 color, const float share)
+                            __attribute__((always_inline)) { return weighed(color, share * metal::select(karis_weight(float4(color)), 1.0F, flat)); };
+    const auto ring = [&](const float2 corner, const float) { return shared(tap(corner), 2.0F) + shared(tap(corner + float2(-corner.y, corner.x)), 1.0F); };
+    return radius >= 0.25F ? averaged(radial_sum(shared(center, 4.0F), float2(0.45F * radius), M_PI_2_F, 4.0F, ring)) : center;
 }
 
 [[stitchable]] half4 variable_mask_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const float2 local = position - bounds.xy - uniforms.params0.yz * bounds.zw;
-    const float2 half_extent = metal::max(uniforms.params1.xy, 0.05F) * bounds.zw;
     const float feather = metal::max(uniforms.params1.w * metal::min(bounds.z, bounds.w), 1.0F);
-    const float distance = sdf_continuous_squircle(local, half_extent, uniforms.params1.z) / feather;
-    const float mask = metal::select(metal::smoothstep(-0.5F, 0.5F, distance), metal::saturate(1.0F - distance), (uniforms.flags & 1U) != 0U);
-    const float radius = uniforms.params0.x * mask;
+    const float distance = sdf_continuous_squircle(local, metal::max(uniforms.params1.xy, 0.05F) * bounds.zw, uniforms.params1.z) / feather;
+    const float radius = uniforms.params0.x * metal::select(metal::smoothstep(-0.5F, 0.5F, distance), metal::saturate(1.0F - distance), uniforms.flags != 0U);
     const auto tap = tapped(layer, position, bounds);
-    const half4 base = tap(float2(0.0F));
-    const auto dithered = [&](const half4 color) { return half4(metal::clamp(color.rgb + dither_8bit_offset(position) * color.a, 0.0H, color.a), color.a); };
-    return radius >= 0.25F ? dithered(spiral_blur(12.0F, 0.5F)(tap, metal::half2x4(base, half4(1.0H)), radius * bearing(ign_dither(position) * math_tau))) : base;
+    const half4 center = tap(float2(0.0F));
+    return radius >= 0.25F ? dithered(spiral_blur(tap, weighed(center, 1.0F), radius * scattered(position), 12.0F, 0.5F), position) : center;
 }
 
 [[stitchable]] half4 backdrop_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const float radius = uniforms.params0.x;
     const auto tap = tapped(layer, position, bounds);
-    const half4 base = tap(float2(0.0F));
-    const auto tinted = [&](const half4 color) -> half4 {
+    const half4 center = tap(float2(0.0F));
+    const auto tinted = [&](const half4 color) {
         const half4 tint = half4(uniforms.primary);
         const half3 saturated = metal::mix(half3(rec709_luma(color.rgb)), color.rgb, half(metal::min(uniforms.params0.y, 2.0F)));
-        const half3 mixed = metal::mix(saturated, tint.rgb * color.a, tint.a);
-        return half4(metal::clamp(mixed + dither_8bit_offset(position) * color.a, 0.0H, color.a), color.a);
+        return dithered(half4(metal::mix(saturated, tint.rgb * color.a, tint.a), color.a), position);
     };
-    return radius >= 0.25F ? tinted(spiral_blur(14.0F, 0.55F)(tap, 1.2H * metal::half2x4(base, half4(1.0H)), radius * bearing(ign_dither(position) * math_tau))) : base;
+    return radius >= 0.25F ? tinted(spiral_blur(tap, weighed(center, 1.2F), radius * scattered(position), 14.0F, 0.55F)) : center;
 }
 
 [[stitchable]] half4 directional_radial_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
-    constexpr float reach = 6.0F;
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const float strength = uniforms.params0.x;
-    const float2 heading = bearing(uniforms.params0.w);
-    const float2 from_center = position - bounds.xy - uniforms.params0.yz * bounds.zw;
-    const float2 zoom = from_center / metal::max3(metal::fast::length(from_center), metal::fast::length(bounds.zw) * 0.5F, 1.0F);
-    const float2 around = metal::select(float2(-zoom.y, zoom.x), zoom, bool2(uniforms.mode == 1U));
-    const float2 span = strength * metal::select(around, heading, bool2(uniforms.mode == 0U));
+    const float2 local = position - bounds.xy - uniforms.params0.yz * bounds.zw;
+    const float2 zoom = local / metal::max3(metal::fast::length(local), metal::fast::length(bounds.zw) * 0.5F, 1.0F);
+    const float2 axis = metal::float3x2(bearing(uniforms.params0.w), zoom, float2(-zoom.y, zoom.x)) * float3(uniforms.mode == uint3(0U, 1U, 2U));
     const float jitter = ign_dither(position) - 0.5F;
     const auto tap = tapped(layer, position, bounds);
-    const auto smeared = [&](const auto& self, const float4 sum, const float index) -> half4 {
-        const float4 next = sum + float4(tap(span * ((index + jitter) / reach)));
-        return index < reach ? self(self, next, index + 1.0F) : half4(next / (2.0F * reach + 1.0F));
-    };
-    return strength >= 0.25F ? smeared(smeared, float4(0.0F), -reach) : tap(float2(0.0F));
+    const auto smeared = [&](const auto... step) { return half4((... + float4(tap(axis * (strength / 6.0F * (float(step) + jitter))))) / float(sizeof...(step))); };
+    return strength >= 0.25F ? smeared(-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6) : tap(float2(0.0F));
 }
 
 [[stitchable]] half4 spectral_rainbow_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const float spread = uniforms.params0.x;
-    const float2 axis = bearing(uniforms.params0.y);
+    const float2 axis = spread * bearing(uniforms.params0.y);
     const auto tap = tapped(layer, position, bounds);
-    const auto band = [&](const uint index) -> float4 {
-        const float2 offset = axis * ((float(index) * 0.5F - 1.0F) * spread);
-        return float4(tap(offset)) * float4(optical_cie_d65_weights[index], 0.2F);
+    const auto dispersed = [&](const auto... band) {
+        return covered(half4((... + (float4(tap(axis * (float(band) * 0.5F - 1.0F))) * float4(optical_cie_d65_weights[band], 0.2F)))));
     };
-    const auto spectral = [&](const auto... index) {
-        const half4 raw = half4((... + band(index)));
-        const half3 rgb = metal::saturate(raw.rgb);
-        return half4(rgb, metal::max(metal::saturate(raw.a), metal::max3(rgb.r, rgb.g, rgb.b)));
-    };
-    return spread >= 0.1F ? spectral(0U, 1U, 2U, 3U, 4U) : tap(float2(0.0F));
+    return spread >= 0.1F ? dispersed(0U, 1U, 2U, 3U, 4U) : tap(float2(0.0F));
 }
 
 [[stitchable]] half4 optical_bokeh_dof(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
-    constexpr float taps = 17.0F;
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const float confusion = uniforms.params0.x;
     const auto tap = tapped(layer, position, bounds);
-    const half4 base = tap(float2(0.0F));
-    const auto blurred = [&]() -> half4 {
+    const half4 center = tap(float2(0.0F));
+    const auto blurred = [&]() {
+        constexpr float taps = 17.0F;
         const rasm_metal_iris_parameters iris = {int(uniforms.params1.x), uniforms.params1.y, uniforms.params1.z, uniforms.params1.w, uniforms.params2.x, 1.0F};
         const auto outline = iris_outline(iris);
         const auto aperture = iris_tap(iris, uniforms.params0.y);
-        const auto gathered = [&](const auto& self, const metal::float2x4 sum, const float2 heading, const float index) -> half4 {
+        const metal::float2x4 sum = radial_sum(metal::float2x4(0.0F), scattered(position), math_golden_angle, taps, [&](const float2 heading, const float index) {
             const float2 point = heading * metal::fast::sqrt((index + 0.5F) / taps);
             const float4 color = float4(tap(point * confusion));
-            const float luma = metal::max(metal::dot(color.rgb, color_rec709_luma), 0.0F);
+            const float luma = metal::max(rec709_luma(color.rgb), 0.0F);
             const float4 weights = aperture(outline(point), 1.0F) * float4(float3(1.0F + uniforms.params0.z * luma * luma * luma), 1.0F);
-            const metal::float2x4 next = sum + metal::float2x4(color * weights, weights);
-            const auto resolved = [&] {
-                const half4 out = half4(safe_div(next[0], next[1], float4(base)));
-                const half3 rgb = metal::saturate(out.rgb);
-                return half4(rgb, metal::max(metal::saturate(out.a), metal::max3(rgb.r, rgb.g, rgb.b)));
-            };
-            return index + 1.0F < taps ? self(self, next, rotation(math_golden_angle) * heading, index + 1.0F) : resolved();
-        };
-        return gathered(gathered, metal::float2x4(0.0F), bearing(ign_dither(position) * math_tau), 0.0F);
+            return metal::float2x4(color * weights, weights);
+        });
+        return covered(half4(safe_div(sum[0], sum[1], float4(center))));
     };
-    return confusion >= 0.25F ? blurred() : base;
+    return confusion >= 0.25F ? blurred() : center;
 }
 
 [[stitchable]] half4 velocity_motion_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
-    constexpr float reach = 5.0F;
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
-    const float2 span = uniforms.params0.xy * (uniforms.params0.z * 0.5F);
+    const float2 velocity = uniforms.params0.xy;
     const float jitter = ign_dither(position) - 0.5F;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
-    const auto smeared = [&](const auto& self, const metal::float2x4 sum, const float index) -> half4 {
-        const float along = (index + jitter) / (reach + 0.5F);
-        const float4 color = float4(tap(span * along));
-        const metal::float2x4 next = sum + (1.0F - 0.45F * metal::abs(along)) * metal::float2x4(color, float4(1.0F));
-        return index < reach ? self(self, next, index + 1.0F) : half4(next[0] / next[1]);
-    };
-    return metal::length(uniforms.params0.xy) >= 0.25F ? smeared(smeared, metal::float2x4(float4(center), float4(1.0F)), -reach) : center;
+    const auto exposed = [&](const float time) { return weighed(tap(velocity * (uniforms.params0.z * 0.5F * time)), 1.0F - 0.45F * metal::abs(time)); };
+    const auto smeared = [&](const auto... step) { return averaged((weighed(center, 1.0F) + ... + exposed((float(step) + jitter) / 5.5F))); };
+    return metal::fast::length(velocity) >= 0.25F ? smeared(-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5) : center;
 }
 
 [[stitchable]] half4 anisotropic_kuwahara(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const float radius = uniforms.params0.x;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
-    const auto filtered = [&]() -> half4 {
-        constexpr float sectors = 8.0F;
+    const auto filtered = [&]() {
         const auto slope = [&](const float2 side) { return float3(tap(side).rgb) - float3(tap(-side).rgb); };
         const float3 across = slope(float2(1.0F, 0.0F));
         const float3 down = slope(float2(0.0F, 1.0F));
-        const float angle = 0.5F * metal::atan2(2.0F * metal::dot(across, down), metal::length_squared(across) - metal::length_squared(down));
-        const float reach = metal::max(radius * 0.5F, 0.75F);
-        const auto summed = [&](const auto& self, const metal::float2x4 sum, const metal::float2x2 spokes, const float turn) -> half4 {
-            const float4 inner = float4(tap(spokes[0]));
-            const float4 outer = float4(tap(spokes[1]));
-            const float weight = 1.0F / (1.0F + metal::powr(5.0F * metal::fast::distance(inner.rgb, outer.rgb), uniforms.params0.y));
-            const metal::float2x4 next = sum + weight * metal::float2x4((inner + outer) * 0.5F, float4(1.0F));
-            return turn + 1.0F < sectors ? self(self, next, rotation(math_tau / sectors) * spokes, turn + 1.0F) : half4(next[0] / metal::max(next[1], 1e-4F));
-        };
-        return summed(summed, metal::float2x4(0.0F), metal::float2x2(bearing(angle - 0.11F) * reach, bearing(angle + 0.11F) * (2.0F * reach)), 0.0F);
+        const float2 tensor = float2(metal::length_squared(across) - metal::length_squared(down), 2.0F * metal::dot(across, down));
+        const float2 turn = metal::fast::sqrt(metal::saturate(0.5F + float2(0.5F, -0.5F) * safe_div(tensor.x, metal::fast::length(tensor), 1.0F)));
+        const metal::float2x2 sector = metal::max(radius * 0.5F, 0.75F) * metal::float2x2(bearing(-0.11F), 2.0F * bearing(0.11F));
+        const metal::float2x2 first = rotation(float2(turn.x, metal::copysign(turn.y, tensor.y))) * sector;
+        const metal::float2x4 sum = radial_sum(metal::float2x4(0.0F), first, M_PI_4_F, 8.0F, [&](const metal::float2x2 spokes, const float) {
+            const half4 inner = tap(spokes[0]);
+            const half4 outer = tap(spokes[1]);
+            const float contrast = metal::fast::powr(5.0F * metal::fast::distance(float3(inner.rgb), float3(outer.rgb)), uniforms.params0.y);
+            return weighed((inner + outer) * 0.5H, 1.0F / (1.0F + contrast));
+        });
+        return half4(safe_div(sum[0], sum[1], float4(center)));
     };
     return radius >= 0.75F && center.a >= 1e-4H ? filtered() : center;
 }
 
 [[stitchable]] half4 adaptive_sharpen(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const float2 reach = float2(uniforms.params0.y, 0.0F);
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
-    const auto sharpened = [&]() -> half4 {
-        const float2 reach = float2(uniforms.params0.y, 0.0F);
-        const half3 north = tap(-reach.yx).rgb;
-        const half3 south = tap(reach.yx).rgb;
-        const half3 west = tap(-reach).rgb;
-        const half3 east = tap(reach).rgb;
+    const auto sharpened = [&](const half3 north, const half3 south, const half3 west, const half3 east) {
         const half3 low = metal::min3(center.rgb, metal::min(north, south), metal::min(west, east));
         const half3 high = metal::max3(center.rgb, metal::max(north, south), metal::max(west, east));
         const half3 range = high - low;
-        const half contrast = metal::max3(range.r, range.g, range.b);
-        const half gain = half(uniforms.params0.x) * (1.0H - metal::smoothstep(0.2H, 0.85H, contrast));
+        const half gain = half(uniforms.params0.x) * (1.0H - metal::smoothstep(0.2H, 0.85H, metal::max3(range.r, range.g, range.b)));
         const half3 detail = center.rgb - 0.25H * (north + south + west + east);
         const half3 least = metal::max(low - 0.05H * metal::abs(low), 0.0H);
         const half3 most = metal::min(high + 0.05H * metal::abs(high), center.a);
         return half4(metal::clamp(center.rgb + detail * gain, least, most), center.a);
     };
-    return center.a >= 1e-4H ? sharpened() : center;
+    return center.a >= 1e-4H ? sharpened(tap(-reach.yx).rgb, tap(reach.yx).rgb, tap(-reach).rgb, tap(reach).rgb) : center;
 }
 
 [[stitchable]] half4 non_local_means_denoise(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
-    const float falloff = -0.5F / (uniforms.params0.x * uniforms.params0.x);
+    const float sigma = uniforms.params0.x;
     const auto tap = tapped(layer, position, bounds);
     const half4 center = tap(float2(0.0F));
-    const auto similar = [&](const int index) -> metal::float2x4 {
+    const auto similar = [&](const int index) {
         const float2 cell = float2(int2(index % 3, index / 3) - 1);
-        const float4 color = float4(tap(cell * uniforms.params0.y));
-        const float similarity = metal::distance_squared(color.rgb, float3(center.rgb)) * falloff - 0.1F * metal::length_squared(cell);
-        return metal::fast::exp(similarity) * metal::float2x4(color, float4(1.0F));
+        const half4 color = tap(cell * uniforms.params0.y);
+        const float difference = metal::distance_squared(float3(color.rgb), float3(center.rgb));
+        return weighed(color, gaussian_weight(difference + 0.2F * sigma * sigma * metal::length_squared(cell), sigma));
     };
-    const auto denoised = [&](const auto... index) -> half4 {
-        const metal::float2x4 sum = (metal::float2x4(float4(center), float4(1.0F)) + ... + similar(index));
-        return half4(sum[0] / sum[1]);
-    };
+    const auto denoised = [&](const auto... index) { return averaged((weighed(center, 1.0F) + ... + similar(index))); };
     return center.a >= 1e-4H ? denoised(0, 1, 2, 3, 5, 6, 7, 8) : center;
 }
 
 [[stitchable]] half4 diffraction_psf(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
     const float radius = uniforms.params0.x;
     const float blades = uniforms.params0.y;
     const auto tap = tapped(layer, position, bounds);
-    const half4 base = tap(float2(0.0F));
-    const auto glare = [&](const float2 offset) -> float3 {
+    const half4 center = tap(float2(0.0F));
+    const auto glare = [&](const float2 offset) __attribute__((always_inline)) {
         const float3 color = float3(tap(offset).rgb);
-        return color * metal::max(metal::dot(color, color_rec709_luma) - uniforms.params0.z, 0.0F);
+        return color * metal::max(rec709_luma(color) - uniforms.params0.z, 0.0F);
     };
-    const auto starred = [&]() -> half4 {
-        const metal::float2x2 spin = rotation(M_PI_F / blades);
-        const auto summed = [&](const auto& self, const float3 sum, const float2 outer, const float blade) -> half4 {
-            const float2 inner = outer * 0.5F;
-            const float3 next = sum + (glare(inner) + glare(-inner)) / 2.0F + (glare(outer) + glare(-outer)) / 3.0F;
-            return blade + 1.0F < blades ? self(self, next, spin * outer, blade + 1.0F) : screen_surface(base, half3(next * (uniforms.params0.w / (4.0F * blades))));
-        };
-        return summed(summed, float3(0.0F), radius * bearing(uniforms.params1.x), 0.0F);
+    const auto starred = [&]() {
+        const float3 sum = radial_sum(float3(0.0F), radius * bearing(uniforms.params1.x), M_PI_F / blades, 2.0F * blades, [&](const float2 spoke, const float) {
+            return glare(0.5F * spoke) / 2.0F + glare(spoke) / 3.0F;
+        });
+        return screen_surface(center, half3(sum * (uniforms.params0.w / (4.0F * blades))));
     };
-    return radius >= 0.5F ? starred() : base;
+    return radius >= 0.5F ? starred() : center;
 }
 
 [[stitchable]] half4 chromatic_fringe(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
-#pragma METAL fp math_mode(fast)
     const rasm_effect_uniforms uniforms = load_uniforms<rasm_effect_uniforms>(ptr, size);
+    const float separation = uniforms.params0.x;
     const float2 radial = swiftui_normalized_uv(position, bounds) * 2.0F - 1.0F;
-    const float2 heading = bearing(uniforms.params0.y);
-    const float2 shift = uniforms.params0.x * metal::select(heading, radial, bool2(uniforms.mode == 0U));
+    const float2 shift = separation * metal::select(bearing(uniforms.params0.y), radial, bool2(uniforms.mode == 0U));
     const auto tap = tapped(layer, position, bounds);
-    const half4 base = tap(float2(0.0F));
-    const auto fringed = [&](const half4 red, const half4 blue) { return half4(red.r, base.g, blue.b, metal::max3(base.a, red.a, blue.a)); };
-    return metal::abs(uniforms.params0.x) >= 0.05F ? fringed(tap(shift), tap(-shift)) : base;
+    const half4 center = tap(float2(0.0F));
+    const auto fringed = [&](const half4 red, const half4 blue) { return half4(red.r, center.g, blue.b, metal::max3(center.a, red.a, blue.a)); };
+    return metal::abs(separation) >= 0.05F ? fringed(tap(shift), tap(-shift)) : center;
 }

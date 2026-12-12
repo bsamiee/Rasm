@@ -1,102 +1,59 @@
 public import Errors
 @unsafe @preconcurrency public import Metal
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ArgumentTableSizes: Hashable, Sendable {
-    public static let maxBuffers = 31
-    public static let maxTextures = 128
-    public static let maxSamplers = 16
-
-    public let buffers: Int
-    public let textures: Int
-    public let samplers: Int
-
-    public init(buffers: Int = 0, textures: Int = 0, samplers: Int = 0) {
-        self.buffers = min(max(buffers, 0), Self.maxBuffers)
-        self.textures = min(max(textures, 0), Self.maxTextures)
-        self.samplers = min(max(samplers, 0), Self.maxSamplers)
-    }
+public enum BufferBinding: Sendable {
+    case address(MTLGPUAddress)
+    case buffer(any MTLBuffer, offset: Int = 0)
+    case resource(MTLResourceID)
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public struct ArgumentTableWriter: ~Copyable, ~Sendable {
-    public let table: any MTL4ArgumentTable
-
-    public init(table: any MTL4ArgumentTable) { self.table = table }
-
-    public func setAddress(_ gpuAddress: MTLGPUAddress, at index: Int) { table.setAddress(gpuAddress, index: index) }
-
-    public func setAddress(_ gpuAddress: MTLGPUAddress, attributeStride: Int, at index: Int) { table.setAddress(gpuAddress, attributeStride: attributeStride, index: index) }
-
-    public func setResource(_ resourceID: MTLResourceID, atBufferIndex index: Int) { table.setResource(resourceID, bufferIndex: index) }
-
-    public func setTexture(_ resourceID: MTLResourceID, at index: Int) { table.setTexture(resourceID, index: index) }
-
-    public func setTexture(_ texture: any MTLTexture, at index: Int, residency: inout RecordingResidency) {
-        residency.retain(texture)
-        setTexture(texture.gpuResourceID, at: index)
-    }
-
-    public func setBuffer(_ buffer: any MTLBuffer, at index: Int, residency: inout RecordingResidency, offset: Int = 0) {
-        precondition(offset >= 0 && offset <= buffer.length)
-        residency.retain(buffer)
-        setAddress(buffer.gpuAddress + UInt64(offset), at: index)
-    }
-
-    public func setSamplerState(_ resourceID: MTLResourceID, at index: Int) { table.setSamplerState(resourceID, index: index) }
-
-    public func setSamplerState(_ sampler: any MTLSamplerState, at index: Int, residency: inout RecordingResidency) {
-        residency.retain(sampler: sampler)
-        setSamplerState(sampler.gpuResourceID, at: index)
-    }
-}
-
 public struct ArgumentTablePool: ~Copyable, Sendable {
-    // --- [STATE]
-
     private let device: any MTLDevice
-    private var available: [ArgumentTableSizes: [any MTL4ArgumentTable]] = [:]
-    private var inUse: [(sizes: ArgumentTableSizes, table: any MTL4ArgumentTable)] = []
+    private var idle: [SIMD3<Int>: [any MTL4ArgumentTable]] = [:]
+    private var bound: [(slots: SIMD3<Int>, table: any MTL4ArgumentTable)] = []
 
     public init(device: any MTLDevice) { self.device = device }
 
-    // --- [POOLING]
-
-    public var activeTables: [any MTL4ArgumentTable] { inUse.map(\.table) }
-
-    public mutating func acquire(sizes: ArgumentTableSizes) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
-        let recycled: (any MTL4ArgumentTable)? = available[sizes]?.popLast()
-        if let recycled { Self.clear(recycled, sizes: sizes) }
+    public mutating func acquire(
+        buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [any MTLSamplerState] = [], residency: inout RecordingResidency
+    ) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
+        let slots = SIMD3(buffers.count, textures.count, samplers.count)
         let table: any MTL4ArgumentTable =
-            switch recycled {
-            case .some(let existing): existing
-            case .none: try makeTable(sizes: sizes)
+            switch idle[slots]?.popLast() {
+            case let recycled?: recycled
+            case nil:
+                try DomainError<MetalPipelineReason>.catching(subject: "ArgumentTablePool", as: { (error: any Error) in .resourceCreationFailed("MTL4ArgumentTable: \(error.localizedDescription)") }) {
+                    let descriptor = MTL4ArgumentTableDescriptor()
+                    descriptor.maxBufferBindCount = buffers.count
+                    descriptor.maxTextureBindCount = textures.count
+                    descriptor.maxSamplerStateBindCount = samplers.count
+                    return try device.makeArgumentTable(descriptor: descriptor)
+                }
             }
-        inUse.append((sizes: sizes, table: table))
+        bound.append((slots, table))
+        residency.retain(table: table)
+        residency.retain(textures.compactMap(\.self))
+        buffers.enumerated().forEach { index, binding in
+            switch binding {
+            case .address(let address): table.setAddress(address, index: index)
+            case .buffer(let buffer, let offset):
+                precondition(0...buffer.length ~= offset)
+                residency.retain(buffer)
+                table.setAddress(buffer.gpuAddress + UInt64(offset), index: index)
+            case .resource(let resource): table.setResource(resource, bufferIndex: index)
+            }
+        }
+        textures.enumerated().forEach { index, texture in table.setTexture(texture?.gpuResourceID ?? MTLResourceID(), index: index) }
+        samplers.enumerated().forEach { index, sampler in
+            residency.retain(sampler: sampler)
+            table.setSamplerState(sampler.gpuResourceID, index: index)
+        }
         return table
     }
 
-    public mutating func reset() {
-        for entry in inUse { available[entry.sizes, default: []].append(entry.table) }
-        inUse.removeAll(keepingCapacity: true)
-    }
-
-    private func makeTable(sizes: ArgumentTableSizes) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
-        let descriptor = MTL4ArgumentTableDescriptor()
-        descriptor.maxBufferBindCount = sizes.buffers
-        descriptor.maxTextureBindCount = sizes.textures
-        descriptor.maxSamplerStateBindCount = sizes.samplers
-        descriptor.initializeBindings = true
-        return try DomainError<MetalPipelineReason>.catching(subject: "ArgumentTablePool", as: { (error: any Error) in .resourceCreationFailed("MTL4ArgumentTable: \(error.localizedDescription)") }) {
-            try device.makeArgumentTable(descriptor: descriptor)
-        }
-    }
-
-    private static func clear(_ table: any MTL4ArgumentTable, sizes: ArgumentTableSizes) {
-        for index in 0..<sizes.buffers { table.setAddress(0, index: index) }
-        for index in 0..<sizes.textures { table.setTexture(MTLResourceID(), index: index) }
-        for index in 0..<sizes.samplers { table.setSamplerState(MTLResourceID(), index: index) }
-    }
+    public mutating func reset() { exchange(&bound, with: []).forEach { slots, table in idle[slots, default: []].append(table) } }
 }

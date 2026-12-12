@@ -92,7 +92,7 @@ static inline auto transition_mask(const float progress, const float moving) -> 
     const rasm_transition_uniforms uniforms = load_uniforms<rasm_transition_uniforms>(ptr, size);
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds) - 0.5F;
-    const float angle = metal::fma(metal::atan2(uv.y, uv.x), 1.0F / math_tau, 0.5F);
+    const float angle = metal::fma(metal::precise::atan2(uv.y, uv.x), 1.0F / math_tau, 0.5F);
     const float feather = metal::max(uniforms.params.x, 0.01F);
     const float mask = transition_mask(p, metal::smoothstep(p - feather, p + feather, angle));
     return current_color * half(mask);

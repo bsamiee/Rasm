@@ -46,7 +46,7 @@ static inline auto iris_circular(const float half_sector) -> bool { return half_
     const float half_sector = M_PI_F / float(iris.blades);
     return [=, boundary = iris_boundary(iris), sector = 2.0F * half_sector, turns = 0.5F / half_sector](const float2 point) __attribute__((always_inline)) {
         const float2 squeezed = float2(iris.squeeze * point.x, point.y);
-        const float turned = metal::atan2(-squeezed.y, squeezed.x) - iris.rotation - half_sector;
+        const float turned = metal::precise::atan2(-squeezed.y, squeezed.x) - iris.rotation - half_sector;
         const float edge = boundary(turned - sector * metal::rint(turned * turns))(float2(1.0F, 0.0F));
         return float2(metal::length(squeezed) / edge, edge);
     };
@@ -88,7 +88,7 @@ static inline auto iris_mass(const rasm_metal_iris_parameters iris, const T radi
         const float sector = 2.0F * half_sector;
         const float turned = -iris.rotation - 2.0F * M_PI_F * metal::floor(-iris.rotation / (2.0F * M_PI_F));
         const float phase = turned - sector * metal::floor(turned / sector);
-        const float4 angles = metal::atan2(squeezed.ywyw, squeezed.xxzz);
+        const float4 angles = metal::precise::atan2(squeezed.ywyw, squeezed.xxzz);
         const float4 corners = metal::select(angles, angles + 2.0F * M_PI_F, angles < 0.0F);
         const float4 axes = float4(M_PI_F / 2.0F, M_PI_F, 3.0F * M_PI_F / 2.0F, 2.0F * M_PI_F);
         const bool2 inside = squeezed.xy <= 0.0F && squeezed.zw >= 0.0F;

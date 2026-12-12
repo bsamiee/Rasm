@@ -73,15 +73,14 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
     case fluidDust(scale: CGFloat = 5, speed: CGFloat = 0.45, intensity: CGFloat = 0.65, tint: Color? = nil, seed: UInt32 = 17)
     case bokehParticles(densityScale: CGFloat = 7, orbRadius: CGFloat = 0.24, speed: CGFloat = 0.35, primaryColor: Color? = nil, secondaryColor: Color? = nil, seed: UInt32 = 23)
 
-    public var requiresClock: Bool {
+    public var drivers: EffectDriver {
         switch self {
-        case .simulation: true
-        case .fluidDust(_, let speed, _, _, _): speed != 0
-        case .bokehParticles(_, _, let speed, _, _, _): speed != 0
+        case .simulation: .clock
+        case .fluidDust(_, let speed, _, _, _), .bokehParticles(_, _, let speed, _, _, _): speed != 0 ? .clock : []
         }
     }
 
-    internal func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
+    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
         switch self {
         case .simulation(let preset, let particleCount, _, _, let colorMode, let seed):
             let count = particleCount ?? preset.parameters.count
@@ -132,8 +131,13 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let byteLength = resolvedCount * MemoryLayout<rasm_particle_state>.stride
         guard byteLength <= device.maxBufferLength else { throw .init(subject: "Effects.ParticleSimulation", reason: .resourceCreationFailed("Particle count exceeds device buffer capacity")) }
         let persistent = try session.map { activeSession throws(DomainError<MetalPipelineReason>) in
-            try activeSession.bind(to: graph.commandQueue)
-            return try activeSession.particleBuffers(count: resolvedCount, effect: self, extent: SIMD2(destination.width, destination.height), context: context, initialize: makeInitialStates)
+            try activeSession.resources(
+                of: Self.self, for: (self, destination.width, destination.height, context.colorScheme, context.theme.primaryInk), by: ==, on: graph.commandQueue
+            ) { () throws(DomainError<MetalPipelineReason>) in
+                let current = try activeSession.makeBuffer(length: byteLength, options: .storageModeShared, label: "Effects.ParticleSimulation.Current")
+                makeInitialStates().withUnsafeBytes { states in unsafe UnsafeMutableRawBufferPointer(start: current.contents(), count: byteLength).copyMemory(from: states) }
+                return (current: current, previous: try activeSession.makeBuffer(length: byteLength, options: .storageModePrivate, label: "Effects.ParticleSimulation.Previous"))
+            }
         }
         let scratchPair: (previous: MTLGPUAddress, next: MTLGPUAddress)? =
             try persistent == nil
@@ -152,24 +156,16 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let indirectSlice = try graph.scratch.allocate(indirectArgs)
         let targetExtentSlice = try graph.scratch.allocate(SIMD2<Float>(width, height))
 
-        let stepTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 5))
-        let stepWriter = ArgumentTableWriter(table: stepTable)
-        if let persistent {
-            stepWriter.setBuffer(persistent.previous, at: 0, residency: &graph.residency)
-            stepWriter.setBuffer(persistent.current, at: 4, residency: &graph.residency)
-        } else if let scratchPair {
-            stepWriter.setAddress(scratchPair.previous, at: 0)
-            stepWriter.setAddress(scratchPair.next, at: 4)
-        }
-        stepWriter.setAddress(uniformsSlice.gpuAddress, at: 1)
-        stepWriter.setAddress(aliveSlice.gpuAddress, at: 2)
-        stepWriter.setAddress(indirectSlice.gpuAddress, at: 3)
-
-        let renderTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 3))
-        let renderWriter = ArgumentTableWriter(table: renderTable)
-        if let persistent { renderWriter.setBuffer(persistent.current, at: 0, residency: &graph.residency) } else if let scratchPair { renderWriter.setAddress(scratchPair.next, at: 0) }
-        renderWriter.setAddress(targetExtentSlice.gpuAddress, at: 1)
-        renderWriter.setAddress(aliveSlice.gpuAddress, at: 2)
+        let states: (previous: BufferBinding, next: BufferBinding) =
+            switch (persistent, scratchPair) {
+            case (let persistent?, _): (.buffer(persistent.previous), .buffer(persistent.current))
+            case (nil, let scratchPair?): (.address(scratchPair.previous), .address(scratchPair.next))
+            case (nil, nil): (.address(0), .address(0))
+            }
+        let stepTable = try graph.argumentTable(buffers: [
+            states.previous, .address(uniformsSlice.gpuAddress), .address(aliveSlice.gpuAddress), .address(indirectSlice.gpuAddress), states.next
+        ])
+        let renderTable = try graph.argumentTable(buffers: [states.next, .address(targetExtentSlice.gpuAddress), .address(aliveSlice.gpuAddress)])
 
         let particleResource = ResourceID(UInt32(truncatingIfNeeded: indirectSlice.gpuAddress))
         let computeUsages: [PassResourceUsage] =

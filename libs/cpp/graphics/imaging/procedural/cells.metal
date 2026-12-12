@@ -105,13 +105,13 @@ glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const uint2 cell = scaled / pixels;
     const uint field = seeded(parameters.seed);
     const int4 key = int4(int2(cell), 0, 0);
-    const float4 gray = uniforms(key, branch(field, 0U));
+    const float4 gray = unit_draws(key, branch(field, 0U));
     const float3 mean = cell_color(means.read(cell));
     const float level = metal::saturate(metal::saturate(metal::dot(float3(parameters.luminance), mean)) + parameters.jitter * (gray.x - 0.5F));
     const uint2 glyph = uint2(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).xy);
     const uint2 within = scaled % pixels * parameters.side / pixels;
     const float3 text = parameters.coloring == glyph_coloring_code_text       ? colors.read(uint2(0U, 0U)).rgb
-                        : parameters.coloring == glyph_coloring_code_per_cell ? metal::mix(float3(gray.y), uniforms(key, branch(field, 1U)).xyz, parameters.saturation)
+                        : parameters.coloring == glyph_coloring_code_per_cell ? metal::mix(float3(gray.y), unit_draws(key, branch(field, 1U)).xyz, parameters.saturation)
                                                                               : mean;
     output.write(premultiply(float4(metal::mix(colors.read(uint2(1U, 0U)).rgb, text, atlas.read(glyph * parameters.side + within).a), input.read(position).a), Alpha_association::stored), position);
 }

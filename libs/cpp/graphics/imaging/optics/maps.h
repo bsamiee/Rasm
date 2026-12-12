@@ -233,7 +233,7 @@ inline auto displaced(const device uchar* const payload, const Displacement_code
             const float2 spoke = reach > 0.0F ? offset / reach : float2(1.0F, 0.0F);
             const float4 ring = rings ? float4(spoke, turned(spoke, -wave.turn)) : float4(0.0F);
             const auto summed = [&](const auto& self, const float2 sum, const int index) __attribute__((always_inline)) -> float2 {
-                const float4 draw = uniforms(int4(0), branch(field, uint(index)));
+                const float4 draw = unit_draws(int4(0), branch(field, uint(index)));
                 const float4 frame = rings ? ring : banded(index);
                 const float2 next = sum
                                     + frame.zw * metal::mix(wave.amplitude.x, wave.amplitude.y, draw.y)

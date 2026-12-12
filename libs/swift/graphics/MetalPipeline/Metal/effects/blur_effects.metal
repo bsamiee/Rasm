@@ -43,7 +43,7 @@ template [[host_name("blur_kawase_upsample")]] [[kernel]] void blur_pyramid<8U>(
     const float taps = float(metal::clamp(uniforms.tap_count, 1U, 32U));
     const float sigma = metal::max(uniforms.sigma, 0.5F);
     const auto gathered = [&](const thread auto& self, const float2 offsets, const float4 sum, const float total) -> float4 {
-        const float2 weights = metal::select(float2(0.0F), metal::fast::exp2(offsets * offsets * (-0.5F * M_LOG2E_F / (sigma * sigma))), offsets <= taps);
+        const float2 weights = metal::select(float2(0.0F), gaussian_weight(offsets * offsets, sigma), offsets <= taps);
         const float weight = weights.x + weights.y;
         const float2 shift = step * (offsets.x + metal::fast::divide(weights.y, metal::max(weight, FLT_MIN)));
         return offsets.x > taps ? sum * (1.0F / total) : self(self, offsets + 2.0F, sum + weight * (source(uv + shift) + source(uv - shift)), total + 2.0F * weight);

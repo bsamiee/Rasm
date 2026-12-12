@@ -335,7 +335,7 @@ public struct EditorParkingState: Equatable, Sendable {
 
         if textChanged { replaceText(editor.text, registerUndo: !initial && configuration.isEditable) }
         if snapshotChanged || textChanged {
-            snapshotMatchesText = currentSnapshot.map { snapshot in snapshot.utf16Length == gutterView.lineIndex.utf16Length && snapshot.source.utf16.elementsEqual(lastText.utf16) } ?? false
+            snapshotMatchesText = currentSnapshot?.matches(lastText) ?? false
         }
         gutterView.activeLineIndex = activeLine
 
@@ -494,9 +494,9 @@ public struct EditorParkingState: Equatable, Sendable {
 
     // --- [DELEGATE]
 
-    func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
+    func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength _: Int) {
         guard editedMask.contains(.editedCharacters) else { return }
-        gutterView.lineIndex.update(text: textStorage.string as NSString, editedRange: editedRange, changeInLength: delta)
+        gutterView.lineIndex.update(text: textStorage.string as NSString, editedRange: editedRange)
         snapshotMatchesText = false
         pendingRendering = RangeSet(0..<gutterView.lineIndex.utf16Length)
     }
@@ -505,7 +505,7 @@ public struct EditorParkingState: Equatable, Sendable {
         guard !isProgrammaticUpdate else { return }
         lastText = textView.string
         if textView.textLayoutManager == nil { gutterView.lineIndex = CodeLineIndex(text: lastText) }
-        snapshotMatchesText = currentSnapshot.map { snapshot in snapshot.utf16Length == gutterView.lineIndex.utf16Length && snapshot.source.utf16.elementsEqual(lastText.utf16) } ?? false
+        snapshotMatchesText = currentSnapshot?.matches(lastText) ?? false
         gutterView.activeLineIndex = activeLine
         refreshGutterWidth()
         invalidateSyntax()

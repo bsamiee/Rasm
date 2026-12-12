@@ -4,8 +4,14 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color.h"
+#include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename T>
+static inline auto gaussian_weight(const T squared, const float sigma) -> T {
+    return metal::fast::exp2(squared * (-0.5F * M_LOG2E_F / (sigma * sigma)));
+}
 
 static inline auto karis_weight(const float4 color) -> float {
     const float luma = metal::max(rec709_luma(color.rgb), 0.0F);
@@ -52,6 +58,15 @@ template <typename Sampler>
     return (sample_fn(uv + float2(-d.x * 2.0F, 0.0F)) + sample_fn(uv + float2(-d.x, d.y)) * 2.0F + sample_fn(uv + float2(0.0F, d.y * 2.0F)) + sample_fn(uv + d) * 2.0F
             + sample_fn(uv + float2(d.x * 2.0F, 0.0F)) + sample_fn(uv + float2(d.x, -d.y)) * 2.0F + sample_fn(uv + float2(0.0F, -d.y * 2.0F)) + sample_fn(uv - d) * 2.0F)
            * (1.0F / 12.0F);
+}
+
+template <typename Sum, typename Spoke, typename Term>
+[[gnu::always_inline]] static inline auto radial_sum(const Sum start, const Spoke spoke, const float angle, const float count, const Term term) -> Sum {
+    const metal::float2x2 turn = rotation(angle);
+    const auto added = [&](const auto& self, const Sum held, const Spoke at, const float index) -> Sum {
+        return index < count ? self(self, held + term(at, index), turn * at, index + 1.0F) : held;
+    };
+    return added(added, start, spoke, 0.0F);
 }
 
 #endif

@@ -1,205 +1,142 @@
 public import Errors
-public import Foundation
-@unsafe @preconcurrency public import Metal
+internal import Foundation
+@unsafe @preconcurrency internal import Metal
 public import MetalPipeline
-public import SwiftUI
+internal import SwiftUI
 internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public enum EffectLibrary: Sendable {
-    // --- [CONSTANTS]
-
-    public static let interfaceLibraryName = "InterfaceEffects"
-    public static let metal4LibraryName = PipelineLibrary.effectsLibraryName
+public enum EffectLibrary {
+    private struct PipelineKey: Hashable {
+        let device: ObjectIdentifier
+        let kernels: [EffectKernel]
+        let constants: FunctionConstants
+        let pixelFormat: MTLPixelFormat
+    }
 
     // --- [STATE]
 
-    private struct PipelineCacheKey: Hashable {
-        let deviceID: ObjectIdentifier
-        let libraryName: String
-        let functionName: String
-    }
+    internal static let interfaceLibraryURL = Bundle.module.url(forResource: "InterfaceEffects", withExtension: "metallib")
+    internal static let shaderLibrary = interfaceLibraryURL.map(ShaderLibrary.init(url:)) ?? .bundle(.module)
+    private static let compilers = Mutex<[ObjectIdentifier: (library: any MTLLibrary, compiler: any MTL4Compiler)]>([:])
+    private static let computePipelines = Mutex<[PipelineKey: any MTLComputePipelineState]>([:])
+    private static let renderPipelines = Mutex<[PipelineKey: any MTLRenderPipelineState]>([:])
 
-    private struct RenderPipelineCacheKey: Hashable {
-        let deviceID: ObjectIdentifier
-        let libraryName: String
-        let vertexFunction: String
-        let fragmentFunction: String
-        let pixelFormatRawValue: UInt
-    }
+    // --- [PIPELINES]
 
-    private struct LibraryEntry {
-        let library: any MTLLibrary
-        let functionNames: Set<String>
-        let functionsWithConstants: Set<String>
-    }
-
-    private struct CompilerState {
-        var compilers: [ObjectIdentifier: any MTL4Compiler] = [:]
-        var libraries: [PipelineCacheKey: LibraryEntry] = [:]
-        var pipelines: [PipelineCacheKey: any MTLComputePipelineState] = [:]
-        var renderPipelines: [RenderPipelineCacheKey: any MTLRenderPipelineState] = [:]
-        var resourceIDs: [ObjectIdentifier: ResourceID] = [:]
-        var nextResourceID: UInt32 = 1
-    }
-
-    private static let cache = Mutex(CompilerState())
-
-    // --- [PROPERTIES]
-
-    public static let shaderLibrary: ShaderLibrary = interfaceLibraryURL().map(ShaderLibrary.init(url:)) ?? ShaderLibrary.bundle(.module)
-
-    // --- [OPERATIONS]
-
-    public static func interfaceLibraryURL() -> URL? { Bundle.module.url(forResource: interfaceLibraryName, withExtension: "metallib") }
-
-    public static func makeMetalLibrary(device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> any MTLLibrary {
-        guard let url = interfaceLibraryURL() else { throw .init(subject: interfaceLibraryName, reason: .libraryNotFound(interfaceLibraryName)) }
-        return try DomainError<MetalPipelineReason>.catching(subject: interfaceLibraryName, as: { (error: any Error) in .pipelineCompilationFailed(interfaceLibraryName, error as NSError) }) {
-            try device.makeLibrary(URL: url)
-        }
-    }
-
-    public static func makeMetal4EffectsLibrary(device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> any MTLLibrary { try PipelineLibrary.loadEffectsLibrary(device: device) }
-
-    internal static func resourceID(for allocation: any MTLAllocation) -> ResourceID {
-        let identifier = ObjectIdentifier(allocation as AnyObject)
-        return cache.withLock { state in
-            if let existing = state.resourceIDs[identifier] { return existing }
-            let assigned = ResourceID(state.nextResourceID)
-            state.nextResourceID &+= 1
-            state.resourceIDs[identifier] = assigned
-            return assigned
-        }
-    }
-
-    internal static func cachedComputePipeline(
-        functionName: String, subject: String, device: any MTLDevice, libraryName: String = metal4LibraryName
-    ) throws(DomainError<MetalPipelineReason>) -> any MTLComputePipelineState {
-        let key = PipelineCacheKey(deviceID: ObjectIdentifier(device), libraryName: libraryName, functionName: functionName)
-        return try cache.withLock { state throws(DomainError<MetalPipelineReason>) in
-            if let existing = state.pipelines[key] { return existing }
-            let resolved = try resolvedLibrary(in: &state, device: device, libraryName: libraryName)
-            guard resolved.functionNames.contains(functionName) else { throw .init(subject: subject, reason: .functionNotFound(functionName)) }
-            let compiler = try resolvedCompiler(in: &state, device: device)
-            let pipelineDescriptor = MTL4ComputePipelineDescriptor()
-            pipelineDescriptor.label = functionName
-            pipelineDescriptor.computeFunctionDescriptor = makeFunctionDescriptor(in: resolved, name: functionName)
-            let pipeline = try DomainError<MetalPipelineReason>.catching(subject: subject, as: { (error: any Error) in .pipelineCompilationFailed(functionName, error as NSError) }) {
-                try compiler.makeComputePipelineState(descriptor: pipelineDescriptor, compilerTaskOptions: nil)
-            }
-            state.pipelines[key] = pipeline
-            return pipeline
-        }
-    }
-
-    internal static func cachedAdditiveRenderPipeline(
-        vertexFunction: String, fragmentFunction: String, pixelFormat: MTLPixelFormat, subject: String, device: any MTLDevice, libraryName: String = metal4LibraryName
-    ) throws(DomainError<MetalPipelineReason>) -> any MTLRenderPipelineState {
-        let key = RenderPipelineCacheKey(
-            deviceID: ObjectIdentifier(device), libraryName: libraryName, vertexFunction: vertexFunction, fragmentFunction: fragmentFunction, pixelFormatRawValue: pixelFormat.rawValue)
-        return try cache.withLock { state throws(DomainError<MetalPipelineReason>) in
-            if let existing = state.renderPipelines[key] { return existing }
-            let resolved = try resolvedLibrary(in: &state, device: device, libraryName: libraryName)
-            guard resolved.functionNames.contains(vertexFunction) else { throw .init(subject: subject, reason: .functionNotFound(vertexFunction)) }
-            guard resolved.functionNames.contains(fragmentFunction) else { throw .init(subject: subject, reason: .functionNotFound(fragmentFunction)) }
-            let compiler = try resolvedCompiler(in: &state, device: device)
-            let descriptor = MTL4RenderPipelineDescriptor()
-            descriptor.label = "\(vertexFunction)+\(fragmentFunction)"
-            descriptor.vertexFunctionDescriptor = makeFunctionDescriptor(in: resolved, name: vertexFunction)
-            descriptor.fragmentFunctionDescriptor = makeFunctionDescriptor(in: resolved, name: fragmentFunction)
-            if let attachment = descriptor.colorAttachments[0] {
-                attachment.pixelFormat = pixelFormat
-                attachment.blendingState = .enabled
-                attachment.sourceRGBBlendFactor = .one
-                attachment.destinationRGBBlendFactor = .one
-                attachment.rgbBlendOperation = .add
-                attachment.sourceAlphaBlendFactor = .one
-                attachment.destinationAlphaBlendFactor = .one
-                attachment.alphaBlendOperation = .add
-            }
-            let pipeline = try DomainError<MetalPipelineReason>.catching(subject: subject, as: { (error: any Error) in .pipelineCompilationFailed(vertexFunction, error as NSError) }) {
-                try compiler.makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil)
-            }
-            state.renderPipelines[key] = pipeline
-            return pipeline
-        }
-    }
-
-    internal static func dispatchCompute<Uniforms: BitwiseCopyable>(
-        functionName: String, label: String, uniforms: Uniforms, source: (any MTLTexture)?, destination: any MTLTexture, into graph: inout PassGraph
-    ) throws(DomainError<MetalPipelineReason>) {
-        let pipeline = try cachedComputePipeline(functionName: functionName, subject: label, device: destination.device)
-        let slice = try graph.scratch.allocate(uniforms)
-        let table = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: source == nil ? 1 : 2))
-        let writer = ArgumentTableWriter(table: table)
-        writer.setTexture(destination, at: 0, residency: &graph.residency)
-        if let source { writer.setTexture(source, at: 1, residency: &graph.residency) }
-        writer.setAddress(slice.gpuAddress, at: 0)
-        let usages: [PassResourceUsage] =
-            [PassResourceUsage(resource: resourceID(for: destination), access: .write(stages: .dispatch))]
-            + (source.map { src in [PassResourceUsage(resource: resourceID(for: src), access: .read(stages: .dispatch))] } ?? [])
-        try graph.computePass(label: label, usages: usages) { scope in
-            scope.setComputePipelineState(pipeline)
-            scope.setArgumentTable(table)
-            let threadgroup = MTLSize(width: 16, height: 16, depth: 1)
-            let threads = MTLSize(width: destination.width, height: destination.height, depth: 1)
-            scope.dispatchThreads(threads, threadsPerThreadgroup: threadgroup)
-        }
-    }
-
-    public static func prewarm(_ descriptors: [(shader: Shader, usage: Shader.UsageType)]) async -> Bool {
-        await withTaskGroup(of: Bool.self) { group in
-            for descriptor in descriptors {
+    public static func prewarm() async -> [DomainError<MetalPipelineReason>] {
+        await withTaskGroup(of: DomainError<MetalPipelineReason>?.self) { group in
+            EffectShaderID.allCases.forEach { id in
                 group.addTask {
-                    do {
-                        try await descriptor.shader.compile(as: descriptor.usage)
-                        return true
-                    } catch { return false }
+                    switch await Result(catching: { try await id.zeroed.compile(as: id.traits.usage) }) {
+                    case .failure(let error): DomainError(subject: id.rawValue, reason: .pipelineCompilationFailed(id.rawValue, error as NSError))
+                    case .success: nil
+                    }
                 }
             }
-            return await group.allSatisfy(\.self)
+            return await group.compactMap(\.self).reduce(into: []) { failures, failure in failures.append(failure) }
         }
     }
 
-    public static func prewarmCatalog(library: ShaderLibrary = shaderLibrary) async -> Bool { await prewarm(ShaderCatalog.allDescriptors(in: library)) }
-
-    private static func resolvedCompiler(in state: inout CompilerState, device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> any MTL4Compiler {
-        let id = ObjectIdentifier(device)
-        if let existing = state.compilers[id] { return existing }
-        let descriptor = MTL4CompilerDescriptor()
-        descriptor.label = "Effects.MTL4Compiler"
-        let compiler = try DomainError<MetalPipelineReason>.catching(subject: "Effects.MTL4Compiler", as: { (error: any Error) in .resourceCreationFailed(error.localizedDescription) }) {
-            try device.makeCompiler(descriptor: descriptor)
+    internal static func computePipeline(
+        _ kernel: EffectKernel, constants: FunctionConstants = [:], device: any MTLDevice
+    ) throws(DomainError<MetalPipelineReason>) -> any MTLComputePipelineState {
+        try pipeline([kernel], constants: constants, device: device, in: computePipelines) { compiler, functions in
+            let descriptor = MTL4ComputePipelineDescriptor()
+            descriptor.label = kernel.rawValue
+            descriptor.computeFunctionDescriptor = functions[0]
+            return try compiler.makeComputePipelineState(descriptor: descriptor, compilerTaskOptions: nil)
         }
-        state.compilers[id] = compiler
-        return compiler
     }
 
-    private static func makeFunctionDescriptor(in resolved: LibraryEntry, name: String) -> MTL4FunctionDescriptor {
-        let base = MTL4LibraryFunctionDescriptor()
-        base.library = resolved.library
-        base.name = name
-        guard resolved.functionsWithConstants.contains(name) else { return base }
-        let specialized = MTL4SpecializedFunctionDescriptor()
-        specialized.functionDescriptor = base
-        specialized.constantValues = MTLFunctionConstantValues()
-        return specialized
+    internal static func additivePipeline(
+        vertex: EffectKernel, fragment: EffectKernel, constants: FunctionConstants = [:], pixelFormat: MTLPixelFormat, device: any MTLDevice
+    ) throws(DomainError<MetalPipelineReason>) -> any MTLRenderPipelineState {
+        try pipeline([vertex, fragment], constants: constants, pixelFormat: pixelFormat, device: device, in: renderPipelines) { compiler, functions in
+            let descriptor = MTL4RenderPipelineDescriptor()
+            descriptor.label = "\(vertex.rawValue)+\(fragment.rawValue)"
+            descriptor.vertexFunctionDescriptor = functions[0]
+            descriptor.fragmentFunctionDescriptor = functions[1]
+            descriptor.colorAttachments[0].pixelFormat = pixelFormat
+            PipelineBlendMode.additive.apply(to: descriptor.colorAttachments[0])
+            return try compiler.makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil)
+        }
     }
 
-    private static func resolvedLibrary(in state: inout CompilerState, device: any MTLDevice, libraryName: String) throws(DomainError<MetalPipelineReason>) -> LibraryEntry {
-        let key = PipelineCacheKey(deviceID: ObjectIdentifier(device), libraryName: libraryName, functionName: "")
-        if let existing = state.libraries[key] { return existing }
-        let loaded: any MTLLibrary =
-            switch libraryName {
-            case interfaceLibraryName: try makeMetalLibrary(device: device)
-            default: try makeMetal4EffectsLibrary(device: device)
+    private static func pipeline<State: Sendable>(
+        _ kernels: [EffectKernel], constants: FunctionConstants, pixelFormat: MTLPixelFormat = .invalid, device: any MTLDevice, in states: borrowing Mutex<[PipelineKey: State]>,
+        compile: (any MTL4Compiler, [MTL4FunctionDescriptor]) throws -> State
+    ) throws(DomainError<MetalPipelineReason>) -> State {
+        let key = PipelineKey(device: ObjectIdentifier(device), kernels: kernels, constants: constants, pixelFormat: pixelFormat)
+        return try states.value(for: key) { () throws(DomainError<MetalPipelineReason>) in
+            let (library, compiler) = try compilers.value(for: key.device) { () throws(DomainError<MetalPipelineReason>) in
+                let library = try PipelineLibrary.loadEffectsLibrary(device: device)
+                let compiler = try DomainError<MetalPipelineReason>.catching(subject: "Effects.MTL4Compiler", as: { (error: any Error) in .resourceCreationFailed(error.localizedDescription) }) {
+                    try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+                }
+                return (library, compiler)
             }
-        let names = Set(loaded.functionNames)
-        let specialized = Set(names.filter { name in loaded.makeFunction(name: name)?.functionConstantsDictionary.isEmpty == false })
-        let entry = LibraryEntry(library: loaded, functionNames: names, functionsWithConstants: specialized)
-        state.libraries[key] = entry
-        return entry
+            let functions = try kernels.map { kernel throws(DomainError<MetalPipelineReason>) -> MTL4FunctionDescriptor in
+                let function = MTL4LibraryFunctionDescriptor()
+                function.library = library
+                function.name = kernel.rawValue
+                let specialized = MTL4SpecializedFunctionDescriptor()
+                specialized.functionDescriptor = function
+                specialized.constantValues = constants.makeMTLFunctionConstantValues()
+                return switch library.makeFunction(name: kernel.rawValue) {
+                case .some: specialized
+                case nil: throw .init(subject: kernel.rawValue, reason: .functionNotFound(kernel.rawValue))
+                }
+            }
+            let name = kernels.map(\.rawValue).joined(separator: "+")
+            return try DomainError<MetalPipelineReason>.catching(subject: name, as: { (error: any Error) in .pipelineCompilationFailed(name, error as NSError) }) { try compile(compiler, functions) }
+        }
+    }
+
+    // --- [DISPATCH]
+
+    internal static func dispatchCompute(
+        label: String, uniforms: some BitwiseCopyable, steps: [(kernel: EffectKernel, source: (any MTLTexture)?, destination: any MTLTexture)], into graph: inout PassGraph
+    ) throws(DomainError<MetalPipelineReason>) {
+        let address = try graph.scratch.allocate(uniforms).gpuAddress
+        let dispatches = try steps.map { step throws(DomainError<MetalPipelineReason>) in
+            (
+                pipeline: try computePipeline(step.kernel, device: step.destination.device),
+                table: try graph.argumentTable(buffers: [.address(address)], textures: [step.destination] + [step.source].compactMap(\.self)),
+                threads: MTLSize(width: step.destination.width, height: step.destination.height, depth: 1)
+            )
+        }
+        let usages =
+            steps.map { step in PassResourceUsage(resource: ResourceID(step.destination), access: .write(stages: .dispatch)) }
+            + steps.compactMap(\.source).map { source in PassResourceUsage(resource: ResourceID(source), access: .read(stages: .dispatch)) }
+        try graph.computePass(label: label, usages: usages) { scope in
+            scope.barrier(afterQueueStages: .dispatch, beforeStages: .dispatch)
+            dispatches.forEach { pipeline, table, threads in
+                let width = pipeline.threadExecutionWidth
+                scope.setComputePipelineState(pipeline)
+                scope.setArgumentTable(table)
+                scope.dispatchThreads(threads, threadsPerThreadgroup: MTLSize(width: width, height: pipeline.maxTotalThreadsPerThreadgroup / width, depth: 1))
+                scope.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+            }
+        }
+    }
+}
+
+extension Mutex {
+    fileprivate borrowing func value<Key: Hashable & Sendable, Stored: Sendable, Failure: Error>(
+        for key: Key, make: () throws(Failure) -> Stored
+    ) throws(Failure) -> Stored where Value == [Key: Stored] {
+        switch withLock({ entries in entries[key] }) {
+        case let stored?: stored
+        case nil: insert(try make(), for: key)
+        }
+    }
+
+    private borrowing func insert<Key: Hashable & Sendable, Stored: Sendable>(_ made: Stored, for key: Key) -> Stored where Value == [Key: Stored] {
+        withLock { entries in
+            entries.merge([key: made]) { stored, _ in stored }
+            return entries[key] ?? made
+        }
     }
 }

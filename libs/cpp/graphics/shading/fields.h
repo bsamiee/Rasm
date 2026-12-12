@@ -143,7 +143,7 @@ static inline auto field_polygon(const float2 point, const float2 extent, const 
     const float reach = extent.x - radius;
     const float2 outer = float2(0.0F, reach);
     const float2 inner = float2(reach * depth * sine, reach * depth * cosine);
-    const float angle = metal::atan2(point.x, point.y);
+    const float angle = metal::precise::atan2(point.x, point.y);
     float turned_cosine = 0.0F;
     const float turned_sine = metal::sincos(metal::abs(angle - 2.0F * span * metal::rint(angle * sides * (0.5F * M_1_PI_F))), turned_cosine);
     const float2 folded = metal::length(point) * float2(turned_sine, turned_cosine);
@@ -302,7 +302,7 @@ static inline auto spot_threshold(const rasm_metal_spot_function_code spot, cons
         const float knee = metal::min(metal::sqrt(metal::max(rho * rho - height * height, 0.0F)), reach);
         const float2 low = float2(metal::sqrt(rho * rho - knee * knee), knee);
         const float2 high = float2(metal::sqrt(rho * rho - reach * reach), reach);
-        return height * knee + (high.x * high.y - low.x * low.y + rho * rho * metal::atan2(wedge(low, high), metal::dot(low, high))) / 2.0F;
+        return height * knee + (high.x * high.y - low.x * low.y + rho * rho * metal::precise::atan2(wedge(low, high), metal::dot(low, high))) / 2.0F;
     };
     const auto wavy = [&] {
         const float wave = offset.y - 0.5F * metal::sinpi(offset.x);

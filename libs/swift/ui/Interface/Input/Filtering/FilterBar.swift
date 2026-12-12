@@ -33,7 +33,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                if showsSearchField { FieldControl(searchPrompt, text: $query.searchText, mode: .search(prompt: Text(searchPrompt), showsClearButton: true), chrome: .inset) }
+                if showsSearchField { FieldControl(searchPrompt, mode: .search($query.searchText, prompt: Text(searchPrompt)), chrome: .inset) }
 
                 if !fields.isEmpty { addFilterMenu }
 
@@ -105,7 +105,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
                 editingCriterionID = value.id
             } label: {
                 Badge(
-                    summaryLabel, tone: value.isEnabled ? .accent : .neutral, appearance: value.isEnabled ? .subtle : .outline, isSelected: value.isEnabled,
+                    summaryLabel, tone: value.isEnabled ? .accent : .secondary, appearance: value.isEnabled ? .subtle : .outline, isSelected: value.isEnabled,
                     leading: { if let icon = descriptor.systemImage { Image(systemName: icon).font(theme.typography.caption2).accessibilityHidden(true) } })
             }.buttonStyle(.plain).focused($focusedCriterionID, equals: value.id).focusEffectDisabled().focusVisibleRing(isFocused: focusedCriterionID == value.id, tier: .pill).accessibilityHint(
                 Text("Edit filter", bundle: .module))

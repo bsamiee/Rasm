@@ -38,19 +38,17 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         scale: CGFloat = 6, feedRate: CGFloat = 0.055, killRate: CGFloat = 0.062, diffusionA: CGFloat = 1.0, diffusionB: CGFloat = 0.5, opacity: CGFloat = 0.75, primaryColor: Color? = nil,
         secondaryColor: Color? = nil, seed: UInt32 = 15)
 
-    public var requiresClock: Bool {
+    public var drivers: EffectDriver {
         switch self {
-        case .themeBackdrop(let speed, _, _): speed > 0
-        case .starfield(let speed, _, _, _, _, _): speed != 0
-        case .depthFog(_, _, let speed, _, _): speed != 0
-        case .noiseField(_, _, let speed, _, _, _, _): speed != 0
-        case .plasma(_, let speed, _, _, _): speed != 0
-        case .lightning, .reactionDiffusion: true
-        case .patternGrid, .sdfComposer, .jumpFloodOutline: false
+        case .themeBackdrop(let speed, _, _): speed > 0 ? .clock : []
+        case .starfield(let speed, _, _, _, _, _), .depthFog(_, _, let speed, _, _), .noiseField(_, _, let speed, _, _, _, _), .plasma(_, let speed, _, _, _): speed != 0 ? .clock : []
+        case .lightning, .reactionDiffusion: .clock
+        case .sdfComposer: .hover
+        case .patternGrid, .jumpFloodOutline: []
         }
     }
 
-    internal func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
+    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
         switch self {
         case .themeBackdrop(let speed, let accentStrength, let seed):
             let uniforms = rasm_effect_uniforms.make(
@@ -129,56 +127,60 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
     public func encodeStep(
         session: ComputeEffectSession, width: Int, height: Int, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float
     ) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
-        try session.bind(to: graph.commandQueue)
         let label = "Effects.ReactionDiffusionSim"
-        let output = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
         switch self {
-        case .plasma: try encode(source: output, destination: output, context: context, budget: budget, into: &graph)
-        case .reactionDiffusion(let scale, _, _, _, _, _, _, _, let seed):
-            guard [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat) else {
-                throw .init(subject: label, reason: .invalidPassUsage("Reaction diffusion requires two floating-point channels"))
-            }
+        case .plasma:
+            let output = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: "Effects.PlasmaEnergyField")
+            try encode(source: output, destination: output, context: context, budget: budget, into: &graph)
+            return output
+        case .reactionDiffusion(let scale, _, _, _, _, _, _, _, let seed) where [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat):
             let fieldScale = Float(max(1, scale))
-            let field = try session.fieldTexture(width: width, height: height, pixelFormat: pixelFormat, scale: fieldScale, seed: seed)
-            let seedPipeline = try EffectLibrary.cachedComputePipeline(functionName: "field_reaction_diffusion_seed", subject: label, device: session.device)
-            let stepPipeline = try EffectLibrary.cachedComputePipeline(functionName: "field_reaction_diffusion", subject: label, device: session.device)
-            let seedAddress = try graph.scratch.allocate(seed).gpuAddress
-            let scaleAddress = try graph.scratch.allocate(fieldScale).gpuAddress
-            let uniformsAddress = try graph.scratch.allocate(reactionUniforms(budget: budget)).gpuAddress
-            let seedTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 3, textures: 1))
-            let seedWriter = ArgumentTableWriter(table: seedTable)
-            seedWriter.setTexture(field.texture, at: 0, residency: &graph.residency)
-            seedWriter.setAddress(seedAddress, at: 0)
-            seedWriter.setAddress(scaleAddress, at: 1)
-            seedWriter.setBuffer(field.initialized, at: 2, residency: &graph.residency)
-            let stepTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: 2))
-            let stepWriter = ArgumentTableWriter(table: stepTable)
-            stepWriter.setTexture(output, at: 0, residency: &graph.residency)
-            stepWriter.setTexture(field.texture, at: 1, residency: &graph.residency)
-            stepWriter.setAddress(uniformsAddress, at: 0)
+            let field = try session.resources(
+                of: Self.self, for: (width, height, pixelFormat, fieldScale, seed), by: ==, on: graph.commandQueue,
+                next: { field in (current: field.next, next: field.current, initialized: field.initialized) }
+            ) { () throws(DomainError<MetalPipelineReason>) in
+                (
+                    current: try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label),
+                    next: try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label),
+                    initialized: try session.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared, label: label)
+                )
+            }
+            let unseeded = unsafe field.initialized.contents().load(as: UInt32.self) == 0
+            let seeding: [(function: String, buffers: [BufferBinding], textures: [any MTLTexture])] =
+                unseeded
+                ? [
+                    (
+                        "field_reaction_diffusion_seed",
+                        [.address(try graph.scratch.allocate(seed).gpuAddress), .address(try graph.scratch.allocate(fieldScale).gpuAddress), .buffer(field.initialized)], [field.current]
+                    )
+                ] : []
+            let stepping = ("field_reaction_diffusion", [BufferBinding.address(try graph.scratch.allocate(reactionUniforms(budget: budget)).gpuAddress)], [field.next, field.current])
+            let dispatches = try (seeding + [stepping]).map { dispatch throws(DomainError<MetalPipelineReason>) in
+                (
+                    pipeline: try EffectLibrary.cachedComputePipeline(functionName: dispatch.function, subject: label, device: session.device),
+                    table: try graph.argumentTable(buffers: dispatch.buffers, textures: dispatch.textures)
+                )
+            }
             let usages = [
-                PassResourceUsage(resource: ResourceID(field.texture), access: .readWrite(stages: [.dispatch, .blit])),
+                PassResourceUsage(resource: ResourceID(field.current), access: .readWrite(stages: .dispatch)),
                 PassResourceUsage(resource: ResourceID(field.initialized), access: .readWrite(stages: [.dispatch, .blit])),
-                PassResourceUsage(resource: ResourceID(output), access: .write(stages: .dispatch))
+                PassResourceUsage(resource: ResourceID(field.next), access: .write(stages: .dispatch))
             ]
-            let threads = MTLSize(width: width, height: height, depth: 1)
-            let threadgroup = MTLSize(width: 8, height: 8, depth: 1)
             try graph.computePass(label: label, usages: usages) { scope in
-                scope.barrier(afterQueueStages: [.dispatch, .blit], beforeStages: [.dispatch, .blit])
-                scope.setComputePipelineState(seedPipeline)
-                scope.setArgumentTable(seedTable)
-                scope.dispatchThreads(threads, threadsPerThreadgroup: threadgroup)
-                scope.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: [.dispatch, .blit])
-                scope.setComputePipelineState(stepPipeline)
-                scope.setArgumentTable(stepTable)
-                scope.dispatchThreads(threads, threadsPerThreadgroup: threadgroup)
-                scope.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit)
-                scope.copy(from: output, to: field.texture)
+                scope.barrier(afterQueueStages: [.dispatch, .blit, .vertex, .fragment], beforeStages: [.dispatch, .blit])
+                dispatches.forEach { dispatch in
+                    scope.setComputePipelineState(dispatch.pipeline)
+                    scope.setArgumentTable(dispatch.table)
+                    scope.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                    scope.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: [.dispatch, .blit])
+                }
                 scope.fill(buffer: field.initialized, range: 0..<MemoryLayout<UInt32>.stride, value: 1)
             }
-        default: throw .init(subject: label, reason: .invalidPassUsage("Effect case has no evolving field"))
+            return field.next
+        case .reactionDiffusion: throw .init(subject: label, reason: .invalidPassUsage("Reaction diffusion requires two floating-point channels"))
+        case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
+            throw .init(subject: label, reason: .invalidPassUsage("Effect case has no evolving field"))
         }
-        return output
     }
 
     private func reactionUniforms(budget: EffectBudget) throws(DomainError<MetalPipelineReason>) -> rasm_reaction_diffusion_uniforms {

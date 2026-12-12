@@ -102,7 +102,7 @@ public struct ValueSlider: View {
 
                 Spacer(minLength: theme.spacing.xs)
 
-                FieldControl(title, value: clampedBinding, scale: scale, format: format, unit: unit, allowsScrubbing: true, chrome: .inset).frame(width: 84)
+                FieldControl(title, mode: .numeric(clampedBinding, scale: scale, format: format, unit: unit), chrome: .inset).frame(width: 84)
             }
 
             if let bounds = scale.boundedRange {

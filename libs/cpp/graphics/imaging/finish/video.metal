@@ -27,11 +27,11 @@ constant float crest_share = 0.9F;
     const float band = (height - y) / parameters.switch_band;
     const auto jittered = [&](const auto& self, const float sum, const uint tap) -> float {
         const int row = line + int(tap) - int(taps.get_width() / 2U);
-        return tap < taps.get_width() ? self(self, metal::fma(taps.read(uint2(tap, 0U)).x, normal_quantile(unit_draws(hashed(int4(0, row, 0, 0), branch(field, 2U))).x), sum), tap + 1U) : sum;
+        return tap < taps.get_width() ? self(self, metal::fma(taps.read(uint2(tap, 0U)).x, normal_quantile(unit_draws(int4(0, row, 0, 0), branch(field, 2U)).x), sum), tap + 1U) : sum;
     };
     const float wrinkle = parameters.wrinkle * metal::max(0.0F, 1.0F - metal::abs(crest - metal::rint(crest / height) * height) / parameters.wrinkle_band);
     const float jitter = parameters.jitter != 0.0F ? parameters.jitter * jittered(jittered, 0.0F, 0U) : 0.0F;
     const float head = metal::max(0.0F, metal::min(band * (1.0F / crest_share), (1.0F - band) * (1.0F / (1.0F - crest_share))));
     const float shift = (line % 2 == 0 ? 0.0F : parameters.interlace) + jitter + wrinkle + parameters.switching * head;
-    output.write(float4(-shift, -parameters.bounce * metal::fma(2.0F, unit_draws(hashed(int4(0), branch(field, 3U))).x, -1.0F), 0.0F, 1.0F), position);
+    output.write(float4(-shift, -parameters.bounce * metal::fma(2.0F, unit_draws(int4(0), branch(field, 3U)).x, -1.0F), 0.0F, 1.0F), position);
 }

@@ -31,5 +31,5 @@
                               metal::texture2d<float, metal::access::read> ranks [[texture(1)]],
                               const uint2 position [[thread_position_in_grid]]) {
     const float4 tails = ranks.read(position);
-    output.write(float4(normal_quantile_from_tail(tails.x), normal_quantile_from_tail(tails.y), normal_quantile_from_tail(tails.z), normal_quantile_from_tail(tails.w)), position);
+    output.write(metal::copysign(normal_quantile(metal::abs(tails)), tails), position);
 }

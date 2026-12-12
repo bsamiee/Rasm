@@ -4,7 +4,6 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color.h"
-#include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -92,9 +91,14 @@ static inline auto spectral_refraction(const Sampler sample, const float2 positi
 
 template <typename Sampler>
 static inline auto optical_frost(const Sampler sample, const float2 position, const float radius) -> float4 {
-    const float2 halfpixel = float2(0.5F);
-    const auto filtered = [&](const float2 point) { return kawase_downsample_5([&](const float2 tap) { return float4(sample(tap)); }, point, halfpixel, radius); };
-    return radius > 0.0F ? kawase_upsample_8(filtered, position, halfpixel, radius) : float4(sample(position));
+    const auto quarter = [&](const float2 heading) {
+        const metal::float2x2 axes = rotation(heading);
+        const auto tap = [&](const float x, const float y) { return float4(sample(position + axes * float2(x, y))); };
+        return 8.0F * tap(2.0F, 0.0F) + 10.0F * tap(1.0F, 1.0F) + 2.0F * tap(2.0F, 2.0F) + tap(3.0F, 1.0F) + tap(1.0F, 3.0F);
+    };
+    const float2 reach = float2(0.5F + 0.5F * radius, 0.0F);
+    const float4 center = float4(sample(position));
+    return radius > 0.0F ? (8.0F * center + quarter(reach.xy) + quarter(reach.yx) + quarter(-reach.xy) + quarter(-reach.yx)) * (1.0F / 96.0F) : center;
 }
 
 template <typename T>

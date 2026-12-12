@@ -1236,6 +1236,7 @@
     "Angular": {},
     "Apply": {
       "comment": "Apply the filter.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -1352,7 +1353,9 @@
         }
       }
     },
-    "Back": {},
+    "Back": {
+      "extractionState": "manual"
+    },
     "Bold": {
       "comment": "Toggle bold text.",
       "localizations": {
@@ -1473,6 +1476,7 @@
     },
     "Cancel": {
       "comment": "Cancel the current action.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3093,7 +3097,9 @@
       },
       "extractionState": "manual"
     },
-    "Next": {},
+    "Next": {
+      "extractionState": "manual"
+    },
     "Next match": {},
     "Next month": {
       "comment": "Accessibility label for moving to the next month.",
@@ -4696,7 +4702,9 @@
         }
       }
     },
-    "Skip": {},
+    "Skip": {
+      "extractionState": "manual"
+    },
     "Stop Color": {
       "comment": "Color of the selected gradient stop.",
       "localizations": {

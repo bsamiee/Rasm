@@ -19,7 +19,7 @@ inline auto glitch_cell(const float2 offset, const float2 block) -> int4 { retur
     });
     const float2 draw = unit_draws(fields.yz);
     const float2 offset = pixel_offset(position, float2(output.get_width(), output.get_height()));
-    const float3 block = unit_draws(hashed(glitch_cell(offset, float2(parameters.block)), fields.x));
+    const float3 block = unit_draws(glitch_cell(offset, float2(parameters.block)), fields.x).xyz;
     const float2 moved = metal::select(float2(0.0F), float2(parameters.shift) * (2.0F * block.yz - 1.0F), block.x < parameters.density);
     const float turns = offset.y / parameters.tear_period + draw.x;
     output.write(float4(-moved - float2(parameters.tear * (turns - metal::floor(turns) - 0.5F), 0.0F), 1.0F - parameters.jitter + parameters.jitter * (2.0F * draw.y - 1.0F), 1.0F), position);
@@ -38,8 +38,8 @@ inline auto glitch_cell(const float2 offset, const float2 block) -> int4 { retur
     });
     const int4 cell = glitch_cell(pixel_offset(position, float2(output.get_width(), output.get_height())), float2(parameters.block));
     const float3 reach = float3(1.0F, 2.0F, 2.0F);
-    const float3 bent = metal::copysign(metal::pow(metal::abs(signal.xyz * reach), metal::exp2(4.0F * unit_draws(hashed(cell, fields.y).xy) - 2.0F).xyy), signal.xyz) / reach;
+    const float3 bent = metal::copysign(metal::pow(metal::abs(signal.xyz * reach), metal::exp2(4.0F * unit_draws(cell, fields.y).xy - 2.0F).xyy), signal.xyz) / reach;
     const float3 amount = float3(parameters.luma, parameters.chroma, parameters.chroma);
     const float3 color = metal::select(signal.xyz, metal::mix(signal.xyz, bent, amount), amount != 0.0F);
-    output.write(unit_draws(hashed(cell, fields.x)).x < parameters.density ? float4(color, signal.w) : signal, position);
+    output.write(unit_draws(cell, fields.x).x < parameters.density ? float4(color, signal.w) : signal, position);
 }

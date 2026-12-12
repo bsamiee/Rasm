@@ -4,13 +4,6 @@ public import MetalFX
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ShaderBindingLayout: Sendable {
-    associatedtype Parameters
-    static var tableSizes: ArgumentTableSizes { get }
-    static func bind(
-        _ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch: inout ScratchArena, residency: inout RecordingResidency) throws(DomainError<MetalPipelineReason>)
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum ResourceID: Hashable, Sendable {
@@ -522,13 +515,9 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
     // --- [BINDINGS]
 
-    public mutating func bindLayout<Layout: ShaderBindingLayout>(_ layout: Layout.Type, parameters: borrowing Layout.Parameters) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
-        let table = try argumentTables.acquire(sizes: layout.tableSizes)
-        let writer = ArgumentTableWriter(table: table)
-        try layout.bind(parameters, into: writer, scratch: &scratch, residency: &residency)
-        residency.retain(table: table)
-        return table
-    }
+    public mutating func argumentTable(
+        buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [any MTLSamplerState] = []
+    ) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable { try argumentTables.acquire(buffers: buffers, textures: textures, samplers: samplers, residency: &residency) }
 
     // --- [PASSES]
 

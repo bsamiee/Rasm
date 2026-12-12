@@ -171,7 +171,7 @@ inline auto tone_curve_drago_applied(const float3 color, const Tone_curve_drago_
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
         const auto shifted = 1.0F + x;
-        return metal::select(metal::log(shifted) * (x / (shifted - 1.0F)), x, shifted == 1.0F);
+        return metal::select(metal::precise::log(shifted) * (x / (shifted - 1.0F)), x, shifted == 1.0F);
     };
     const float white = white_level(parameters.statistic, parameters.white);
     const float3 light = metal::max(color, 0.0F);

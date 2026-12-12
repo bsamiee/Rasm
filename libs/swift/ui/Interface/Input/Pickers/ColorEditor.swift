@@ -265,7 +265,7 @@ public struct ColorEditor: View {
 
     private var hexAndGamutRow: some View {
         HStack(spacing: theme.spacing.xs) {
-            FieldControl(LocalizedStringResource("Hex Color", bundle: .module), text: $hexDraft, mode: .plain(prompt: Text(verbatim: "#RRGGBB")), validation: hexValidation, chrome: .inset).onSubmit(
+            FieldControl(LocalizedStringResource("Hex Color", bundle: .module), mode: .plain($hexDraft, prompt: Text(verbatim: "#RRGGBB")), validation: hexValidation, chrome: .inset).onSubmit(
                 commitHexDraft)
 
             Picker(selection: $selectedGamut) {

@@ -1,10 +1,9 @@
 internal import Algorithms
 public import Foundation
-internal import HeapModule
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct CodeSyntaxSpan: Equatable, Hashable, Sendable {
+public struct CodeSyntaxSpan: Hashable, Sendable {
     public let range: NSRange
     public let role: SyntaxRole
 
@@ -17,56 +16,27 @@ public struct CodeSyntaxSpan: Equatable, Hashable, Sendable {
 public struct CodeSyntaxSnapshot: Equatable, Sendable {
     public let source: String
     public let renderingSpans: [CodeSyntaxSpan]
-    let utf16Length: Int
     private let generation = UUID()
 
     public init(source: String, spans: [CodeSyntaxSpan]) {
+        let length = source.utf16.count
+        let valid = spans.filter { span in
+            (0...length).contains(span.range.location) && (0...length - span.range.location).contains(span.range.length)
+                && [span.range.lowerBound, span.range.upperBound].allSatisfy { offset in String.Index(utf16Offset: offset, in: source).samePosition(in: source.unicodeScalars) != nil }
+        }
+        let roles = valid.sorted { lhs, rhs in lhs.range.location < rhs.range.location }.reduce(into: [SyntaxRole?](repeating: nil, count: length)) { roles, span in
+            roles.replaceSubrange(span.range.lowerBound..<span.range.upperBound, with: repeatElement(span.role, count: span.range.length))
+        }
         self.source = source
-        let totalLength = source.utf16.count
-        utf16Length = totalLength
-        let filtered = spans.filter { span in
-            guard span.range.location >= 0, span.range.location < totalLength, span.range.length > 0, span.range.length <= totalLength - span.range.location else { return false }
-            let lower = String.Index(utf16Offset: span.range.location, in: source)
-            let upper = String.Index(utf16Offset: span.range.upperBound, in: source)
-            return lower.samePosition(in: source.unicodeScalars) != nil && upper.samePosition(in: source.unicodeScalars) != nil
-        }
-        let valid = filtered.sorted { lhs, rhs in lhs.range.location < rhs.range.location }
-
-        let initial = (active: Heap<Int>(), next: valid.startIndex, lower: valid.first?.range.location ?? totalLength)
-        let segments = Array(
-            sequence(state: initial) { state -> CodeSyntaxSpan? in
-                while state.lower < totalLength {
-                    while state.next < valid.endIndex, valid[state.next].range.location == state.lower {
-                        state.active.insert(state.next)
-                        state.next += 1
-                    }
-                    while let top = state.active.max, valid[top].range.upperBound <= state.lower { _ = state.active.removeMax() }
-                    let nextStart = state.next < valid.endIndex ? valid[state.next].range.location : totalLength
-                    guard let top = state.active.max else {
-                        state.lower = nextStart
-                        continue
-                    }
-                    let upper = min(nextStart, valid[top].range.upperBound)
-                    let span = CodeSyntaxSpan(range: NSRange(location: state.lower, length: upper - state.lower), role: valid[top].role)
-                    state.lower = upper
-                    return span
-                }
-                return nil
-            })
-
-        renderingSpans = segments.reduce(into: []) { merged, span in
-            if let last = merged.last, last.role == span.role, last.range.upperBound == span.range.location {
-                merged[merged.count - 1] = CodeSyntaxSpan(range: NSRange(location: last.range.location, length: span.range.upperBound - last.range.location), role: last.role)
-            } else {
-                merged.append(span)
-            }
-        }
+        renderingSpans = roles.indices.chunked(on: { offset in roles[offset] }).compactMap { role, range in role.map { role in CodeSyntaxSpan(range: NSRange(range), role: role) } }
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.generation == rhs.generation }
+
+    func matches(_ text: String) -> Bool { source.utf16.count == text.utf16.count && source.utf16.elementsEqual(text.utf16) }
 }
 
-public struct CodeLinePosition: Equatable, Hashable, Sendable {
+public struct CodeLinePosition: Hashable, Sendable {
     public let line: Int
     public let column: Int
 
@@ -76,75 +46,49 @@ public struct CodeLinePosition: Equatable, Hashable, Sendable {
     }
 }
 
-public struct CodeLineIndex: Equatable, Hashable, Sendable {
+struct CodeLineIndex: Equatable, Sendable {
     // --- [STATE]
 
-    public private(set) var lineStarts: [Int]
-    public private(set) var utf16Length: Int
+    private(set) var lineStarts = [0]
+    private(set) var utf16Length = 0
 
-    public init(text: String = "") {
-        let nsText = text as NSString
-        lineStarts = [0] + Self.lineBreaks(in: nsText, range: 0..<nsText.length)
-        utf16Length = nsText.length
+    init(text: String = "") {
+        let text = text as NSString
+        update(text: text, editedRange: NSRange(location: 0, length: text.length))
+    }
+
+    mutating func update(text: NSString, editedRange: NSRange) {
+        let shift = text.length - utf16Length
+        let first = max(lineStarts.partitioningIndex { start in start >= editedRange.location }, 1)
+        let last = lineStarts.partitioningIndex { start in start > editedRange.upperBound - shift }
+        let inserted = sequence(first: lineStarts[first - 1]) { start in
+            var (next, contentsEnd) = (0, 0)
+            unsafe text.getLineStart(nil, end: &next, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+            return contentsEnd < next ? next : nil
+        }.dropFirst().prefix { start in start <= editedRange.upperBound }
+        (last..<lineStarts.count).forEach { line in lineStarts[line] += shift }
+        lineStarts.replaceSubrange(first..<last, with: inserted)
+        utf16Length = text.length
     }
 
     // --- [QUERIES]
 
-    public var lineCount: Int { lineStarts.count }
+    var lineCount: Int { lineStarts.count }
 
-    public func lineIndex(atUTF16Offset offset: Int) -> Int {
-        let clamped = min(max(offset, 0), utf16Length)
-        return max(lineStarts.partitioningIndex { start in start > clamped } - 1, 0)
+    func lineIndex(atUTF16Offset offset: Int) -> Int { max(lineStarts.partitioningIndex { start in start > offset }, 1) - 1 }
+
+    func lineRange(forLine line: Int) -> NSRange {
+        let line = min(max(line, 0), lineStarts.count - 1)
+        return NSRange(lineStarts[line]..<(lineStarts.dropFirst(line + 1).first ?? utf16Length))
     }
 
-    public func lineRange(forLine line: Int) -> NSRange {
-        let clampedLine = min(max(line, 0), lineStarts.count - 1)
-        let start = lineStarts[clampedLine]
-        let end = clampedLine + 1 < lineStarts.count ? lineStarts[clampedLine + 1] : utf16Length
-        return NSRange(location: start, length: max(0, end - start))
+    func position(atUTF16Offset offset: Int) -> CodeLinePosition {
+        let line = lineIndex(atUTF16Offset: offset)
+        return CodeLinePosition(line: line, column: min(offset, utf16Length) - lineStarts[line])
     }
 
-    public func position(atUTF16Offset offset: Int) -> CodeLinePosition {
-        let clamped = min(max(offset, 0), utf16Length)
-        let line = lineIndex(atUTF16Offset: clamped)
-        let column = max(0, clamped - lineStarts[line])
-        return CodeLinePosition(line: line, column: column)
-    }
-
-    public func utf16Offset(at position: CodeLinePosition) -> Int {
+    func utf16Offset(at position: CodeLinePosition) -> Int {
         let range = lineRange(forLine: position.line)
         return range.location + min(position.column, range.length)
-    }
-
-    // --- [UPDATES]
-
-    public mutating func update(text: NSString, editedRange: NSRange, changeInLength delta: Int) {
-        guard editedRange.location >= 0, editedRange.location <= text.length, editedRange.length >= 0, editedRange.length <= text.length - editedRange.location, text.length - utf16Length == delta,
-            editedRange.length >= delta
-        else {
-            lineStarts = [0] + Self.lineBreaks(in: text, range: 0..<text.length)
-            utf16Length = text.length
-            return
-        }
-        let first = lineIndex(atUTF16Offset: max(0, editedRange.location - 1))
-        let previousEnd = editedRange.upperBound - delta
-        let afterBoundary = previousEnd < utf16Length ? previousEnd + 1 : utf16Length
-        let suffix = lineStarts.partitioningIndex { start in start > afterBoundary }
-        let scanEnd = suffix == lineStarts.endIndex ? text.length : lineStarts[suffix] + delta
-        let scanStart = lineStarts[first]
-        let updated = Self.lineBreaks(in: text, range: scanStart..<scanEnd)
-        let tail = min(suffix + 1, lineStarts.count)
-        if delta != 0 { for index in tail..<lineStarts.count { lineStarts[index] += delta } }
-        lineStarts.replaceSubrange((first + 1)..<tail, with: updated)
-        utf16Length = text.length
-    }
-
-    private static func lineBreaks(in text: NSString, range: Range<Int>) -> [Int] {
-        guard range.lowerBound < range.upperBound else { return [] }
-        var breaks: [Int] = []
-        unsafe text.enumerateSubstrings(in: NSRange(range), options: [.byLines, .substringNotRequired]) { _, lineRange, enclosingRange, _ in
-            if lineRange.upperBound < enclosingRange.upperBound { breaks.append(enclosingRange.upperBound) }
-        }
-        return breaks
     }
 }

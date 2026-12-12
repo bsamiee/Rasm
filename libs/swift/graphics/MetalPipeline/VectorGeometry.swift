@@ -469,12 +469,7 @@ public enum VectorGeometry: Sendable {
     private static func isFinite(_ point: SIMD2<Float>) -> Bool { point.x.isFinite && point.y.isFinite }
 
     fileprivate static func bindBuffers(_ buffers: [any MTLBuffer], into graph: inout PassGraph, output: (any MTLTexture)? = nil) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
-        let table = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: buffers.count, textures: output == nil ? 0 : 1))
-        let writer = ArgumentTableWriter(table: table)
-        for (index, buffer) in buffers.enumerated() { writer.setBuffer(buffer, at: index, residency: &graph.residency) }
-        if let output { writer.setTexture(output, at: 0, residency: &graph.residency) }
-        graph.residency.retain(table: table)
-        return table
+        try graph.argumentTable(buffers: buffers.map { .buffer($0) }, textures: [output])
     }
 
     static func makeSharedBuffer(device: any MTLDevice, length: Int, label: String) throws(DomainError<MetalPipelineReason>) -> any MTLBuffer {

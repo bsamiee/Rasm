@@ -10,7 +10,7 @@
 
 inline auto mark_fields(const Mark_parameters mark, const uint index) -> uint3 {
     const auto shot = [&](const uint period) { return branch(seeded(rasm_metal_seed_parameters{mark.seed.seed, period, mark.seed.stream}), index); };
-    return uint3(uint(uniforms(int4(0), shot(mark.seed.period)).x < mark.likelihood), shot(mark.seed.period), shot(0U));
+    return uint3(uint(unit_draws(int4(0), shot(mark.seed.period)).x < mark.likelihood), shot(mark.seed.period), shot(0U));
 }
 
 inline auto marked(const float4 color, const float2 mark) -> float4 { return metal::all(mark == 0.0F) ? color : float4(color.rgb * (1.0F - mark.x) + color.a * mark.y, color.a); }
@@ -23,7 +23,7 @@ inline auto scratches(const thread Damage_marks& marks, const uint field, const 
         voronoi_sample(rasm_metal_voronoi_feature_code_f1, 2, float4(across, marks.scratch_drift, 0.0F, 0.0F), marks.site_octaves, marks.site_exponent, marks.site_randomness, 0.0F, branch(field, 0U))
             .site;
     const float coverage = field_stroke(metal::abs(site.x - across) / marks.scratch_count * width, marks.scratch_width, 1.0F);
-    return float2(coverage, unit_draws(hashed(int4(metal::floor(site)), branch(field, 1U))).x < marks.scratches.white ? coverage : 0.0F);
+    return float2(coverage, unit_draws(int4(metal::floor(site)), branch(field, 1U)).x < marks.scratches.white ? coverage : 0.0F);
 }
 
 inline auto hairs(const thread Damage_marks& marks, const uint field, const float2 offset) -> float2 {
@@ -31,7 +31,7 @@ inline auto hairs(const thread Damage_marks& marks, const uint field, const floa
     const float2 curl = marks.hair_curl * float2(fbm(2, strand, marks.strand_octaves, branch(field, 0U)), fbm(2, strand, marks.strand_octaves, branch(field, 1U)));
     const Noise_sample edge = voronoi_sample(
         rasm_metal_voronoi_feature_code_distance_to_edge, 3, float4(strand.xy + curl, marks.hair_drift, 0.0F), marks.site_octaves, marks.site_exponent, marks.site_randomness, 0.0F, branch(field, 2U));
-    const float2 draw = unit_draws(hashed(int4(metal::floor(edge.site)), branch(field, 3U)).xy);
+    const float2 draw = unit_draws(int4(metal::floor(edge.site)), branch(field, 3U)).xy;
     const float coverage = draw.x < marks.hair_share
                                ? field_stroke(edge.value * marks.hair_length, marks.hair_width, 1.0F) * metal::smoothstep(-0.1F, 0.1F, fbm(2, strand, marks.strand_octaves, branch(field, 4U)))
                                : 0.0F;
@@ -49,12 +49,12 @@ inline auto spots(const thread Spot_parameters& spot, const uint2 fields, const 
     const int2 last = int2(metal::floor(pixel.zw + cells.largest));
     const auto weighed = [&](const int4 cell, const float3 draw) __attribute__((always_inline)) -> float {
         const float2 drawn = cell_draw(cells, float4(draw, 0.0F));
-        const float2 site = float2(cell.xy) + unit_draws(hashed(cell, sites).xy) * cells.randomness;
+        const float2 site = float2(cell.xy) + unit_draws(cell, sites).xy * cells.randomness;
         return drawn.x > 0.0F ? metal::min(iris_mass(cells.disc, drawn.x, cells.softness * drawn.x, pixel - site.xyxy, rule) * drawn.y * (scale * scale), 1.0F) : 0.0F;
     };
     const auto covered = [&](const auto& self, const float2 disc, const int2 at) __attribute__((always_inline)) -> float2 {
         const int4 cell = int4(at, 0, 0);
-        const float3 draw = unit_draws(hashed(cell, colors));
+        const float3 draw = unit_draws(cell, colors).xyz;
         const float weight = draw.x < cells.density ? weighed(cell, draw) : 0.0F;
         const float2 held = float2(disc.x + weight * (1.0F - disc.x), metal::mix(disc.y, float(draw.x < whiteness), weight));
         return metal::all(at == last) ? held : self(self, held, metal::select(at + int2(1, 0), int2(first.x, at.y + 1), bool2(at.x == last.x)));

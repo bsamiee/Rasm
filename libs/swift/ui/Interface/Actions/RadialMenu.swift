@@ -120,7 +120,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         switch (transition.phase, transition.sample) {
         case (.active, let sample?), (.ended, let sample?):
             let initial = isDragging ? radialState : RadialState(origin: center, slotCount: max(1, items.count))
-            let stepped = RadialGeometry.step(initial, pointer: sample.location, metrics: metrics)
+            let stepped = initial.moving(to: sample.location, metrics: metrics)
             radialState = stepped.state
             isDragging = transition.phase == .active
             guard !isDragging else { return }

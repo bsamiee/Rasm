@@ -48,7 +48,7 @@ inline auto flare_ring(const thread Flare_layer& parameters, const float2 point,
 }
 
 inline auto flare_ghost(const thread Flare_layer& parameters, const float2 point, const float2 at, const float side, const int ghost, const uint field) -> float4 {
-    const float2 draw = unit_draws(hashed(int4(ghost, 0, 0, 0), field).xy);
+    const float2 draw = unit_draws(int4(ghost, 0, 0, 0), field).xy;
     const float place = (float(ghost) + 0.5F + parameters.ghost_variation * (draw.y - 0.5F)) / float(parameters.ghost_count);
     const float scale = metal::mix(parameters.ghost_first, parameters.ghost_last, place);
     const float shrink = 1.0F - parameters.ghost_variation * draw.x;
@@ -85,7 +85,7 @@ inline auto ray_marched(const thread Ray_march& parameters, const metal::texture
     const float density = 1.0F - parameters.jitter;
     const float last = density * metal::floor(metal::min(parameters.reach, distance));
     const float portion = 1.0F / last;
-    const float offset = parameters.jitter == 0.0F ? 0.0F : unit_draws(hashed(int4(int2(position), 0, 0), seeded(parameters.seed))).x;
+    const float offset = parameters.jitter == 0.0F ? 0.0F : unit_draws(int4(int2(position), 0, 0), seeded(parameters.seed)).x;
     const float2 step = (source - point) / (distance * density);
     const float2 extent = float2(light.get_width(), light.get_height());
     const auto marched = [&](const thread auto& self, const int index, const float4 sum) -> float4 {

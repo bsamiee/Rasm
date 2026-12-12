@@ -49,7 +49,7 @@ auto weight(const device uchar* const steps, const float4 backdrop, const uint2 
     const float4 over = texel(layer, int2(position), rasm_metal_wrap_mode_code_black, rasm_metal_wrap_mode_code_black);
     const auto scaled = [](const float factor, const auto value) { return factor != 0.0F ? factor * value : decltype(factor * value)(0.0F); };
     const float coverage = over.a != 0.0F && parameters.opacity != 0.0F ? parameters.opacity * weight(steps, under, position) : 0.0F;
-    const float amount = parameters.mode == blending_mode_code_dissolve ? metal::select(0.0F, 1.0F / over.a, unit_draws(hashed(int4(int2(position), 0, 0), 0U)).x < coverage * over.a) : coverage;
+    const float amount = parameters.mode == blending_mode_code_dissolve ? metal::select(0.0F, 1.0F / over.a, unit_draws(int4(int2(position), 0, 0), 0U).x < coverage * over.a) : coverage;
     const float2 factors = porter_duff_factors(parameters.alpha, scaled(amount, over.a), under.a);
     const float source_factor = scaled(amount, factors.x);
     const auto blended = [&] {

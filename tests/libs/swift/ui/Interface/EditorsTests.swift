@@ -1,6 +1,6 @@
 internal import CustomDump
 internal import Foundation
-internal import Interface
+@testable internal import Interface
 internal import Testing
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -39,10 +39,9 @@ internal import Testing
 
         for edit in edits {
             let nsBefore = text as NSString
-            let delta = edit.replacement.utf16.count - edit.range.length
             let updatedText = nsBefore.replacingCharacters(in: edit.range, with: edit.replacement)
             let editedRange = NSRange(location: edit.range.location, length: edit.replacement.utf16.count)
-            incremental.update(text: updatedText as NSString, editedRange: editedRange, changeInLength: delta)
+            incremental.update(text: updatedText as NSString, editedRange: editedRange)
             text = updatedText
 
             let fresh = CodeLineIndex(text: text)

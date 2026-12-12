@@ -98,7 +98,7 @@ inline auto grid_shade(const thread Grid_layer& parameters, const rasm_metal_tab
     const int2 beside = cell + metal::select(int2(1), int2(-1), before <= after);
     const int4 cells = int4(cell, metal::select(int2(int(metal::floor(course(beside.y).x)), beside.y), int2(beside.x, cell.y), bool2(gap.x <= gap.y)));
     const float side = metal::min(gap.x, gap.y);
-    const float2 drawn = parameters.pattern == grid_pattern_code_brick ? float2(uniforms(int4(cells.xy, 0, 0), seeded(parameters.seed)).x, uniforms(int4(cells.zw, 0, 0), seeded(parameters.seed)).x)
+    const float2 drawn = parameters.pattern == grid_pattern_code_brick ? float2(unit_draws(int4(cells.xy, 0, 0), seeded(parameters.seed)).x, unit_draws(int4(cells.zw, 0, 0), seeded(parameters.seed)).x)
                                                                        : float2((cells.xz ^ cells.yw) & 1);
     const float3 fill = metal::mix(colors.read(uint2(1U, 0U)).rgb, colors.read(uint2(2U, 0U)).rgb, metal::mix(drawn.x, drawn.y, field_coverage(side, parameters.band)));
     return metal::mix(

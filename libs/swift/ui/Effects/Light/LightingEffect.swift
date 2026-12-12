@@ -20,14 +20,15 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
     case radianceCascades(reach: CGFloat = 32, intensity: CGFloat = 0.65, emissionThreshold: CGFloat = 0.55)
     case indirectLighting(radius: CGFloat = 14, aoStrength: CGFloat = 0.45, bounceStrength: CGFloat = 0.35)
 
-    public var requiresClock: Bool {
+    public var drivers: EffectDriver {
         switch self {
-        case .ambientWash(_, _, let speed, _): speed > 0
-        case .bloom, .lensFlare, .godRays, .rimLight, .layerStylesSDF, .backlitIconTile, .radianceCascades, .indirectLighting: false
+        case .ambientWash(_, _, let speed, _): speed > 0 ? .clock : []
+        case .lensFlare: .hover
+        case .bloom, .godRays, .rimLight, .layerStylesSDF, .backlitIconTile, .radianceCascades, .indirectLighting: []
         }
     }
 
-    internal func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
+    public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let scale = Float(budget.sampleScale)
         return switch self {
         case .bloom(let threshold, let intensity, let radius, let knee, let tint):
@@ -129,23 +130,12 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         let composite = try EffectLibrary.cachedComputePipeline(functionName: "layer_effects_composite", subject: label, device: device)
         let steps: [(output: any MTLTexture, input: any MTLTexture, linePass: Bool)] = [(textures[0], source, false), (textures[1], textures[0], true), (textures[2], textures[1], true)]
         let tables = try steps.map { step throws(DomainError<MetalPipelineReason>) in
-            let table = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: step.linePass ? 2 : 1, textures: 2))
-            let writer = ArgumentTableWriter(table: table)
-            writer.setAddress(edtAddress, at: 0)
-            writer.setTexture(step.output, at: 0, residency: &graph.residency)
-            writer.setTexture(step.input, at: 1, residency: &graph.residency)
-            if step.linePass { writer.setBuffer(overflow, at: 1, residency: &graph.residency) }
-            return table
+            try graph.argumentTable(buffers: [.address(edtAddress)] + (step.linePass ? [.buffer(overflow)] : []), textures: [step.output, step.input])
         }
-        let finalTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: 3))
-        let finalWriter = ArgumentTableWriter(table: finalTable)
-        finalWriter.setAddress(layerAddress, at: 0)
-        finalWriter.setTexture(destination, at: 0, residency: &graph.residency)
-        finalWriter.setTexture(source, at: 1, residency: &graph.residency)
-        finalWriter.setTexture(textures[2], at: 2, residency: &graph.residency)
+        let finalTable = try graph.argumentTable(buffers: [.address(layerAddress)], textures: [destination, source, textures[2]])
         let usages = [
-            PassResourceUsage(resource: EffectLibrary.resourceID(for: source), access: .read(stages: .dispatch)),
-            PassResourceUsage(resource: EffectLibrary.resourceID(for: destination), access: .write(stages: .dispatch))
+            PassResourceUsage(resource: ResourceID(source), access: .read(stages: .dispatch)),
+            PassResourceUsage(resource: ResourceID(destination), access: .write(stages: .dispatch))
         ]
         let threads = MTLSize(width: width, height: height, depth: 1)
         let threadgroup = MTLSize(width: 8, height: 8, depth: 1)

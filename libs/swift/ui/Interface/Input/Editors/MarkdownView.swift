@@ -1,254 +1,164 @@
 internal import Algorithms
 internal import AppKit
 internal import Appearance
-internal import Combine
-public import Foundation
+internal import Foundation
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct MarkdownListItem: Equatable, Hashable, Sendable {
-    public let text: AttributedString
-    public let isCompleted: Bool?
+private struct MarkdownNode: Identifiable {
+    let id: Int?
+    let kind: PresentationIntent.Kind?
+    let isCompleted: Bool?
+    let text: AttributedString
+    let children: [Self]
 
-    public init(text: AttributedString, isCompleted: Bool? = nil) {
-        self.text = text
-        self.isCompleted = isCompleted
-    }
-}
-
-public enum MarkdownBlock: Equatable, Hashable, Sendable {
-    case heading(level: Int, text: AttributedString)
-    case paragraph(AttributedString)
-    case codeBlock(language: String?, code: String)
-    case blockquote([Self])
-    case list(ordered: Bool, items: [MarkdownListItem])
-    case thematicBreak
-    case table(headers: [AttributedString], rows: [[AttributedString]])
-}
-
-public struct MarkdownDocument: Equatable, Hashable, Sendable {
-    // --- [STATE]
-
-    public let source: String
-    public let blocks: [MarkdownBlock]
-
-    public init(source: String) {
-        self.source = source
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
-        blocks =
-            switch Result(catching: { try AttributedString(markdown: source, options: options) }) {
-            case .success(let parsed):
-                Self.parseBlocks(parsed.runs.map { run in (text: AttributedString(parsed[run.range]), path: Array(run.presentationIntent?.components.reversed() ?? [])) }[...], depth: 0)
-            case .failure: [.paragraph(AttributedString(source))]
-            }
+    static func parse(_ source: String) -> [Self] {
+        let text = (try? AttributedString(markdown: source, options: .init(failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(source)
+        return nodes(text.runs[\.presentationIntent].map { intent, range in (path: (intent?.components ?? [])[...], text: text[range]) })
     }
 
-    // --- [PARSING]
-
-    private static func parseBlocks(_ runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>, depth: Int) -> [MarkdownBlock] {
-        runs.chunked(on: { run in run.path.dropFirst(depth).first?.identity }).map { _, group in
-            switch group.first?.path.dropFirst(depth).first?.kind {
-            case .header(let level): .heading(level: level, text: inlineText(group))
-            case .codeBlock(let language): codeBlock(language: language, runs: group)
-            case .blockQuote: .blockquote(parseBlocks(group, depth: depth + 1))
-            case .orderedList: .list(ordered: true, items: listItems(group, depth: depth + 1))
-            case .unorderedList: .list(ordered: false, items: listItems(group, depth: depth + 1))
-            case .thematicBreak: .thematicBreak
-            case .table(let columns): table(group, columns: columns.count, depth: depth + 1)
-            case .paragraph, .listItem, .tableHeaderRow, .tableRow, .tableCell, nil: .paragraph(inlineText(group))
-            @unknown default: .paragraph(inlineText(group))
-            }
-        }
-    }
-
-    private static func codeBlock(language: String?, runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>) -> MarkdownBlock {
-        let code = String(inlineText(runs).characters)
-        return .codeBlock(language: language, code: code.hasSuffix("\n") ? String(code.dropLast()) : code)
-    }
-
-    private static func inlineText(_ runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>) -> AttributedString {
-        var text = runs.reduce(into: AttributedString()) { text, run in text.append(run.text) }
-        text.presentationIntent = nil
-        return text
-    }
-
-    private static func listItems(_ runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>, depth: Int) -> [MarkdownListItem] {
-        runs.chunked(on: { run in run.path.dropFirst(depth).first?.identity }).map { _, group in
-            let paragraphs = group.chunked(on: { run in run.path.dropFirst(depth + 1).first?.identity }).map { _, paragraph in inlineText(paragraph) }
-            let text = paragraphs.reduce(into: AttributedString()) { content, paragraph in
-                if !content.characters.isEmpty { content.append(AttributedString("\n")) }
-                content.append(paragraph)
-            }
-            let completed: Bool? =
-                switch String(text.characters.prefix(4)) {
-                case "[x] ", "[X] ": true
-                case "[ ] ": false
+    private static func nodes(_ runs: [(path: ArraySlice<PresentationIntent.IntentType>, text: AttributedSubstring)]) -> [Self] {
+        runs.chunked(on: { run in run.path.last }).map { intent, runs in
+            var runs = runs.map { run in (path: run.path.dropLast(), text: run.text) }
+            let opening = runs[0].text
+            let isCompleted: Bool? =
+                switch (intent?.kind, runs[0].path.last?.kind, String(opening.characters.prefix(4))) {
+                case (.listItem, .paragraph, "[x] "), (.listItem, .paragraph, "[X] "): true
+                case (.listItem, .paragraph, "[ ] "): false
                 default: nil
                 }
-            let content = completed == nil ? text : AttributedString(text[text.characters.index(text.startIndex, offsetBy: 4)...])
-            return MarkdownListItem(text: content, isCompleted: completed)
-        }
-    }
-
-    private static func table(_ runs: ArraySlice<(text: AttributedString, path: [PresentationIntent.IntentType])>, columns: Int, depth: Int) -> MarkdownBlock {
-        let rows = runs.chunked(on: { run in run.path.dropFirst(depth).first?.identity }).compactMap { _, row -> (isHeader: Bool, cells: [AttributedString])? in
-            let isHeader: Bool
-            switch row.first?.path.dropFirst(depth).first?.kind {
-            case .tableHeaderRow: isHeader = true
-            case .tableRow: isHeader = false
-            default: return nil
+            runs[0].text = opening[opening.characters.index(opening.startIndex, offsetBy: isCompleted == nil ? 0 : 4)...]
+            let (own, nested) = runs.partitioned { run in !run.path.isEmpty }
+            let text = own.reduce(into: AttributedString()) { text, run in
+                text.append(run.text)
+                text.presentationIntent = nil
             }
-            let fields = Dictionary(
-                uniqueKeysWithValues: row.chunked(on: { run in run.path.dropFirst(depth + 1).first?.identity }).compactMap { _, cell -> (Int, AttributedString)? in
-                    guard case .tableCell(let column)? = cell.first?.path.dropFirst(depth + 1).first?.kind else { return nil }
-                    return (column, inlineText(cell))
-                })
-            return (isHeader, (0..<columns).map { fields[$0] ?? AttributedString() })
+            return Self(id: intent?.identity, kind: intent?.kind, isCompleted: isCompleted, text: text, children: nodes(nested))
         }
-        let (body, headers) = rows.partitioned(by: \.isHeader)
-        return .table(headers: headers.first?.cells ?? Array(repeating: AttributedString(), count: columns), rows: body.map(\.cells))
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor private final class MarkdownCache: ObservableObject {
-    @Published private(set) var document: MarkdownDocument
+@MainActor private final class MarkdownCache {
+    private var parsed: (source: String, nodes: [MarkdownNode]) = ("", [])
 
-    init(source: String) { document = MarkdownDocument(source: source) }
-
-    func update(_ source: String) { if document.source != source { document = MarkdownDocument(source: source) } }
+    func nodes(for source: String) -> [MarkdownNode] {
+        parsed = parsed.source == source ? parsed : (source, MarkdownNode.parse(source))
+        return parsed.nodes
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct MarkdownView: View {
     private let source: String
-    private let highlight: ((String?, String) -> CodeSyntaxSnapshot?)?
+    private let highlight: (String?, String) -> CodeSyntaxSnapshot?
 
     @Environment(\.theme) private var theme
     @Environment(\.syntaxTheme) private var syntaxTheme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @StateObject private var cache: MarkdownCache
+    @State private var cache = MarkdownCache()
 
-    public init(_ source: String, highlight: ((String?, String) -> CodeSyntaxSnapshot?)? = nil) {
+    public init(_ source: String, highlight: @escaping (String?, String) -> CodeSyntaxSnapshot? = { _, _ in nil }) {
         self.source = source
         self.highlight = highlight
-        _cache = StateObject(wrappedValue: MarkdownCache(source: source))
     }
 
     public var body: some View {
-        let resolvedSyntax = syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast)
-        VStack(alignment: .leading, spacing: theme.spacing.sm) { MarkdownBlocksView(blocks: cache.document.blocks, resolvedSyntax: resolvedSyntax, highlight: highlight) }.textSelection(.enabled)
-            .onChange(of: source) { _, updated in cache.update(updated) }
+        MarkdownNodesView(
+            nodes: cache.nodes(for: source), spacing: theme.spacing.sm, syntax: syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast), highlight: highlight
+        ).font(theme.typography.body).foregroundStyle(theme.colors.primary).textSelection(.enabled)
     }
 }
 
-private struct MarkdownBlocksView: View {
-    let blocks: [MarkdownBlock]
-    let resolvedSyntax: ResolvedSyntaxTheme
-    let highlight: ((String?, String) -> CodeSyntaxSnapshot?)?
+private struct MarkdownNodesView: View {
+    let nodes: [MarkdownNode]
+    let spacing: CGFloat
+    let syntax: ResolvedSyntaxTheme
+    let highlight: (String?, String) -> CodeSyntaxSnapshot?
 
     @Environment(\.theme) private var theme
 
-    var body: some View { ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in blockView(block) } }
+    var body: some View { VStack(alignment: .leading, spacing: spacing) { ForEach(nodes) { node in content(node) } } }
 
-    @ContentBuilder private func blockView(_ block: MarkdownBlock) -> some View {
-        switch block {
-        case .heading(let level, let text): Text(text).font(headingFont(for: level)).foregroundStyle(theme.colors.primary).padding(.top, level <= 2 ? theme.spacing.sm : theme.spacing.xs)
+    @ContentBuilder private func content(_ node: MarkdownNode) -> some View {
+        switch node.kind {
+        case .header(let level):
+            Text(node.text).font(theme.typography.font(for: [Typography.Role.title, .title2, .title3, .headline][min(level, 4) - 1])).padding(.top, level <= 2 ? theme.spacing.sm : theme.spacing.xs)
 
-        case .paragraph(let text): Text(text).font(theme.typography.body).foregroundStyle(theme.colors.primary)
+        case .codeBlock(let language):
+            let code = String(node.text.characters.dropLast(node.text.characters.last == "\n" ? 1 : 0))
+            MarkdownCodeBlockView(language: language, code: code, syntax: syntax, snapshot: highlight(language, code))
 
-        case .codeBlock(let language, let code): MarkdownCodeBlockView(language: language, code: code, resolvedSyntax: resolvedSyntax, snapshot: highlight?(language, code))
-
-        case .blockquote(let inner):
+        case .blockQuote:
             HStack(alignment: .top, spacing: theme.spacing.sm) {
                 Capsule().fill(theme.colors.accent).frame(width: 3)
-                VStack(alignment: .leading, spacing: theme.spacing.xs) { Self(blocks: inner, resolvedSyntax: resolvedSyntax, highlight: highlight) }.foregroundStyle(theme.colors.secondary)
+                Self(nodes: node.children, spacing: theme.spacing.xs, syntax: syntax, highlight: highlight).foregroundStyle(theme.colors.secondary)
             }.padding(.vertical, theme.spacing.xxs)
 
-        case .list(let ordered, let items):
+        case .orderedList, .unorderedList:
             VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
+                ForEach(node.children) { item in
                     HStack(alignment: .firstTextBaseline, spacing: theme.spacing.xs) {
-                        listMarker(ordered: ordered, index: offset + 1, isCompleted: item.isCompleted)
-                        Text(item.text).font(theme.typography.body).foregroundStyle(theme.colors.primary)
+                        Group {
+                            switch (item.isCompleted, node.kind, item.kind) {
+                            case (let isCompleted?, _, _):
+                                Image(systemName: isCompleted ? "checkmark.square.fill" : "square").foregroundStyle(isCompleted ? theme.colors.accent : theme.colors.secondary).accessibilityHidden(
+                                    true)
+                            case (nil, .orderedList, .listItem(let ordinal)): Text(verbatim: "\(ordinal).").monospacedDigit()
+                            default: Text(verbatim: "•")
+                            }
+                        }.font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
+                        Self(nodes: item.children, spacing: theme.spacing.xxs, syntax: syntax, highlight: highlight)
                     }
                 }
             }.padding(.leading, theme.spacing.sm)
 
         case .thematicBreak: Divider()
 
-        case .table(let headers, let rows):
-            let tableShape = theme.radii.concentricShape(tier: .control)
+        case .table(let columns):
             Grid(alignment: .leading, horizontalSpacing: theme.spacing.md, verticalSpacing: theme.spacing.xs) {
-                GridRow { ForEach(Array(headers.enumerated()), id: \.offset) { _, header in Text(header).font(theme.typography.headline).foregroundStyle(theme.colors.primary) } }
+                GridRow { cells(of: node.children.first { row in row.kind == .tableHeaderRow }, count: columns.count).font(theme.typography.headline) }
                 Divider()
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(cell).font(theme.typography.body).foregroundStyle(theme.colors.primary) } }
-                }
-            }.padding(theme.spacing.sm).surface(.opaque(.surface), in: tableShape)
+                ForEach(node.children.filter { row in row.kind != .tableHeaderRow }) { row in GridRow { cells(of: row, count: columns.count) } }
+            }.padding(theme.spacing.sm).surface(.opaque(.surface), in: theme.radii.concentricShape(tier: .control))
+
+        default: Text(node.text)
         }
     }
 
-    private func headingFont(for level: Int) -> Font {
-        switch level {
-        case 1: theme.typography.title
-        case 2: theme.typography.title2
-        case 3: theme.typography.title3
-        default: theme.typography.headline
-        }
-    }
-
-    @ContentBuilder private func listMarker(ordered: Bool, index: Int, isCompleted: Bool?) -> some View {
-        switch (isCompleted, ordered) {
-        case (let completed?, _):
-            Image(systemName: completed ? "checkmark.square.fill" : "square").font(theme.typography.callout).foregroundStyle(completed ? theme.colors.accent : theme.colors.secondary)
-                .accessibilityHidden(true)
-        case (nil, true): Text(verbatim: "\(index).").font(theme.typography.callout).monospacedDigit().foregroundStyle(theme.colors.secondary)
-        case (nil, false): Text(verbatim: "•").font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
-        }
+    private func cells(of row: MarkdownNode?, count: Int) -> some View {
+        ForEach(0..<count, id: \.self) { column in Text(row?.children.first { cell in cell.kind == .tableCell(columnIndex: column) }?.text ?? AttributedString()) }
     }
 }
 
 private struct MarkdownCodeBlockView: View {
     let language: String?
     let code: String
-    let resolvedSyntax: ResolvedSyntaxTheme
+    let syntax: ResolvedSyntaxTheme
+    let snapshot: CodeSyntaxSnapshot?
 
     @Environment(\.theme) private var theme
-    let snapshot: CodeSyntaxSnapshot?
 
     var body: some View {
         let shape = theme.radii.concentricShape(tier: .control)
+        let spans = snapshot.flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil } ?? []
+        let text = spans.reduce(into: AttributedString(code)) { text, span in Range(span.range, in: text).map { range in text[range].foregroundColor = syntax[span.role].swiftUIColor } }
 
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                if let language { Text(verbatim: language).font(theme.typography.caption2).foregroundStyle(theme.colors.secondary) }
+                language.map { language in Text(verbatim: language).font(theme.typography.caption2).foregroundStyle(theme.colors.secondary) }
                 Spacer(minLength: 0)
                 CopyFeedbackButton(Text("Copy code", bundle: .module)) {
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    return pasteboard.setString(code, forType: .string)
+                    NSPasteboard.general.clearContents()
+                    return NSPasteboard.general.setString(code, forType: .string)
                 }
             }
 
-            ScrollView(.horizontal) { Text(highlightedCode).font(theme.typography.code).foregroundStyle(resolvedSyntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading) }
-        }.padding(theme.spacing.sm).background(shape.fill(resolvedSyntax.canvas.swiftUIColor)).hairlineBorder(theme.colors.borderSubtle, in: shape)
-    }
-
-    private var highlightedCode: AttributedString {
-        var text = AttributedString(code)
-        text.foregroundColor = resolvedSyntax[.plain].swiftUIColor
-        guard let snapshot, snapshot.source.utf16.elementsEqual(code.utf16) else { return text }
-        for span in snapshot.renderingSpans {
-            guard let range = Range(span.range, in: code), let lower = AttributedString.Index(range.lowerBound, within: text), let upper = AttributedString.Index(range.upperBound, within: text) else {
-                continue
-            }
-            text[lower..<upper].foregroundColor = resolvedSyntax[span.role].swiftUIColor
-        }
-        return text
+            ScrollView(.horizontal) { Text(text).font(theme.typography.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading) }
+        }.padding(theme.spacing.sm).background(syntax.canvas.swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape)
     }
 }

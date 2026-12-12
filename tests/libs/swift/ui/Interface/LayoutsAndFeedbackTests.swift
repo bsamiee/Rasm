@@ -3,7 +3,7 @@ internal import Appearance
 internal import CoreText
 internal import CustomDump
 internal import Foundation
-internal import Interface
+@testable internal import Interface
 internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI
@@ -90,9 +90,9 @@ internal import Testing
                 Text(verbatim: "Weekly")
             } currentValueLabel: {
                 Text(verbatim: "65%")
-            }.progressViewStyle(.meter(warningThreshold: 0.8))
+            }.progressViewStyle(.meter(thresholds: [.warning: 0.8]))
 
-            ProgressView(value: 0.75) { Text(verbatim: "Storage") }.progressViewStyle(.segmented(segments: segments, capacity: 100))
+            ProgressView(value: 0.75) { Text(verbatim: "Storage") }.progressViewStyle(.segmented(segments, capacity: 100))
 
             ProgressView(value: 0.4) { Text(verbatim: "Sync") }.progressViewStyle(.ring())
 
@@ -125,7 +125,7 @@ internal import Testing
         center.unregister(key)
         #expect(!center.trigger(key))
 
-        let notice = Notice("Sync paused", message: "Reconnect to resume updates.", severity: .warning, details: "Background token expired.", progress: 0.4, action: Notice.Action("Retry") {})
+        let notice = Notice("Sync paused", message: "Reconnect to resume updates.", severity: .warning, details: "Background token expired.", progress: 0.4, action: (title: "Retry", perform: {}))
         expectNoDifference(notice.progress, 0.4)
 
         let stack = VStack(alignment: .leading, spacing: 8) {

@@ -47,7 +47,7 @@ private struct SampleRecord: Sendable {
         expectNoDifference(warn.merging(with: fail), fail)
         expectNoDifference(fail.merging(with: warn), fail)
         #expect(fail.isInvalid)
-        #expect(warn.isWarning)
+        #expect(warn.traits.status == .warning)
 
         let combined = FieldRule<String>.nonEmpty() && FieldRule<String>.length(in: 3...8)
         let either = FieldRule<String>.length(in: 2...2) || FieldRule<String>.length(in: 5...6)
@@ -70,7 +70,7 @@ private struct SampleRecord: Sendable {
         }
 
         let draft = Draft()
-        let controller = FormController<FormField>(trigger: .onBlur)
+        let controller = FormController<FormField>(trigger: .blur)
         controller.register(.name) { FieldRule<String>.nonEmpty().evaluate(draft.name) }
         controller.register(.age) { FieldRule<Int>.range(18...120).evaluate(draft.age) }
 
@@ -80,7 +80,7 @@ private struct SampleRecord: Sendable {
         expectNoDifference(controller.invalidFields, [.name, .age])
         expectNoDifference(controller.visibleValidation(for: .name), .valid)
 
-        controller.touch(.name)
+        controller.record(.blur, for: .name)
         #expect(controller.visibleValidation(for: .name).isInvalid)
 
         var submitCalls = 0

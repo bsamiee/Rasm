@@ -3,7 +3,7 @@ internal import Color
 internal import CustomDump
 internal import Foundation
 internal import Interaction
-internal import Interface
+@testable internal import Interface
 internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI
@@ -54,7 +54,7 @@ internal import Testing
             Text(verbatim: "Card body")
         } label: {
             Text(verbatim: "Card title")
-        }.groupBoxStyle(.card)
+        }.groupBoxStyle(.card())
 
         let image = ViewSnapshotEnvironment.deterministic.renderImage(of: card, layout: .fixed(width: 240, height: 100))
         expectNoDifference(image.size, CGSize(width: 240, height: 100))
@@ -151,15 +151,19 @@ internal import Testing
         var receivedStrings: [String] = []
         var voidCalls = 0
 
-        let firstToken = registry.register(intCheckpoint) { value in receivedInts.append(value) }
-        let secondToken = registry.register(intCheckpoint) { value in receivedInts.append(value * 10) }
-        let stringToken = registry.register(stringCheckpoint) { value in receivedStrings.append(value) }
-        let voidToken = registry.register(voidCheckpoint) { _ in voidCalls += 1 }
+        let firstToken = UUID()
+        let secondToken = UUID()
+        let stringToken = UUID()
+        let voidToken = UUID()
+        registry.register(intCheckpoint, token: firstToken) { value in receivedInts.append(value) }
+        registry.register(intCheckpoint, token: secondToken) { value in receivedInts.append(value * 10) }
+        registry.register(stringCheckpoint, token: stringToken) { value in receivedStrings.append(value) }
+        registry.register(voidCheckpoint, token: voidToken) { _ in voidCalls += 1 }
 
         expectNoDifference(registry.returnTo(intCheckpoint, value: 3), .returned)
         expectNoDifference(receivedInts, [30])
 
-        registry.updateHandler(intCheckpoint, token: secondToken) { value in receivedInts.append(value * 100) }
+        registry.register(intCheckpoint, token: secondToken) { value in receivedInts.append(value * 100) }
         expectNoDifference(registry.returnTo(intCheckpoint, value: 4), .returned)
         expectNoDifference(receivedInts, [30, 400])
 
@@ -167,21 +171,21 @@ internal import Testing
         expectNoDifference(receivedStrings, ["ok"])
 
         let lockID = UUID()
-        registry.setLock(true, token: lockID)
+        registry.lock(lockID)
         #expect(registry.isLocked)
         expectNoDifference(registry.returnTo(voidCheckpoint), .blockedByLock)
         expectNoDifference(voidCalls, 0)
         expectNoDifference(registry.returnTo(voidCheckpoint, ignoringLocks: true), .returned)
         expectNoDifference(voidCalls, 1)
 
-        registry.setLock(false, token: lockID)
-        registry.unregister(intCheckpoint, token: secondToken)
+        registry.release(lockID)
+        registry.release(secondToken)
         expectNoDifference(registry.returnTo(intCheckpoint, value: 5), .returned)
         expectNoDifference(receivedInts, [30, 400, 5])
 
-        registry.unregister(intCheckpoint, token: firstToken)
-        registry.unregister(stringCheckpoint, token: stringToken)
-        registry.unregister(voidCheckpoint, token: voidToken)
+        registry.release(firstToken)
+        registry.release(stringToken)
+        registry.release(voidToken)
         expectNoDifference(registry.returnTo(intCheckpoint, value: 6), .checkpointNotFound)
     }
 

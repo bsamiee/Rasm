@@ -4,10 +4,12 @@ public import SwiftUI
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnContent<Row, KeyPathComparator<Row>>>: View where Row.ID: Hashable & Sendable {
+public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnContent<Row, KeyPathComparator<Row>>>: View where Row.ID: Sendable {
+    // --- [STATE]
+
     private let rows: [Row]
-    private let selection: Binding<Set<Row.ID>>
-    private let sortOrder: Binding<[KeyPathComparator<Row>]>
+    @Binding private var selection: Set<Row.ID>
+    @Binding private var sortOrder: [KeyPathComparator<Row>]
     private let onActivate: (@MainActor (Row.ID) -> Void)?
     private let columns: () -> Columns
 
@@ -19,28 +21,23 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
         @TableColumnBuilder<Row, KeyPathComparator<Row>> columns: @escaping () -> Columns
     ) {
         self.rows = rows.sorted(using: sortOrder.wrappedValue)
-        self.selection = selection
-        self.sortOrder = sortOrder
+        _selection = selection
+        _sortOrder = sortOrder
         self.onActivate = onActivate
         self.columns = columns
     }
 
+    // --- [BODY]
+
     public var body: some View {
-        let table = Table(rows, selection: selection, sortOrder: sortOrder, columns: columns)
-        Group {
-            if let onActivate {
-                table.contextMenu(forSelectionType: Row.ID.self) { selected in
-                    if let target = rows.first(where: { row in selected.contains(row.id) }) { Button(LocalizedStringResource("Open", bundle: .module)) { onActivate(target.id) } }
-                } primaryAction: { selected in
-                    guard appearsActive, let target = rows.first(where: { row in selected.contains(row.id) }) else { return }
-                    onActivate(target.id)
-                }
-            } else {
-                table
-            }
-        }.onChange(of: rows.map(\.id), initial: true) { _, validIDs in
-            let pruned = selection.wrappedValue.intersection(validIDs)
-            if pruned != selection.wrappedValue { selection.wrappedValue = pruned }
-        }.background(theme.colors.canvas)
+        Table(rows, selection: $selection, sortOrder: $sortOrder, columns: columns).contextMenu(forSelectionType: Row.ID.self) { selected in
+            activation(of: selected).map { open in Button(LocalizedStringResource("Open", bundle: .module), action: open) }
+        } primaryAction: { selected in
+            (appearsActive ? activation(of: selected) : nil)?()
+        }.onChange(of: rows.map(\.id), initial: true) { _, ids in selection.formIntersection(ids) }.background(theme.colors.canvas)
+    }
+
+    private func activation(of selected: Set<Row.ID>) -> (@MainActor () -> Void)? {
+        onActivate.flatMap { activate in rows.first { row in selected.contains(row.id) }.map { row in { activate(row.id) } } }
     }
 }

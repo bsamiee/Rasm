@@ -170,7 +170,7 @@ static inline auto lattice_neighbor(const int4 cell, const float4 offset) -> int
 
 // --- [GRADIENTS]
 
-static inline auto gradient_shift(const uint field) -> float4 { return 100.0F * (1.0F + uniforms(int4(0), field)); }
+static inline auto gradient_shift(const uint field) -> float4 { return 100.0F * (1.0F + unit_draws(int4(0), field)); }
 
 static inline auto gradient_noise(const int rank, const float4 point, const uint field, const float4 shift) -> float {
     constexpr float repeat = 100000.0F;
@@ -203,7 +203,7 @@ static inline auto noise_distorted(const int rank, const float4 point, const flo
     return distortion == 0.0F ? point : point + moved(0, 1, 2, 3);
 }
 
-static inline auto white(const int dimensions, const float4 point, const uint field) -> float4 { return uniforms(lattice_split(point * lattice_mask(dimensions)).cell, field); }
+static inline auto white(const int dimensions, const float4 point, const uint field) -> float4 { return unit_draws(lattice_split(point * lattice_mask(dimensions)).cell, field); }
 
 // --- [CELLS]
 
@@ -235,7 +235,7 @@ static inline auto cell_measure(const float4 delta, const int rank, const float 
 }
 
 static inline auto cell_site(const int4 cell, const float4 offset, const int rank, const float randomness, const uint field) -> float4 {
-    return offset + uniforms(lattice_neighbor(cell, offset), field) * lattice_mask(rank) * randomness;
+    return offset + unit_draws(lattice_neighbor(cell, offset), field) * lattice_mask(rank) * randomness;
 }
 
 template <typename Then>
@@ -328,11 +328,11 @@ static inline auto gabor(const int dimensions, const float4 point, const float f
     };
     const auto packet = [&](const float2 phasor, const float4 neighbor, const uint2 fields) -> float2 {
         const int4 cell = lattice_neighbor(lattice.cell, neighbor);
-        const float4 center = uniforms(cell, fields.x);
+        const float4 center = unit_draws(cell, fields.x);
         const float4 reach = lattice.local - neighbor - center * shape;
         const float spread = metal::length_squared(reach);
         const auto wave = [&]() -> float2 {
-            const float projected = metal::dot(reach, oriented(uniforms(cell, fields.y)));
+            const float projected = metal::dot(reach, oriented(unit_draws(cell, fields.y)));
             const float phase = 2.0F * period_product(frequency, projected);
             return metal::copysign(metal::exp(-M_PI_F * spread) * (0.5F + 0.5F * metal::cospi(spread)), center.w - 0.5F) * float2(metal::cospi(phase), metal::sinpi(phase));
         };

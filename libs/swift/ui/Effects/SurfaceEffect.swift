@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 public import Errors
 @unsafe @preconcurrency public import Metal
@@ -14,342 +15,161 @@ public enum InlinePass: Sendable {
     case layer(Shader, maxSampleOffset: CGSize)
 }
 
-public struct ProceduralLayerPass: Sendable {
+public enum EffectPass: Sendable {
     public enum Placement: Hashable, Sendable {
         case background
         case overlay
     }
 
-    public let placement: Placement
-    public let configuration: MetalSurfaceConfiguration
-    public let encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
-
-    public init(
-        placement: Placement = .background, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
-        encode: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void
-    ) {
-        self.placement = placement
-        self.configuration = configuration
-        self.encode = encode
-    }
+    case inline(@Sendable (CGSize) -> InlinePass)
+    case surface(
+        Placement = .background, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
+        encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(DomainError<MetalPipelineReason>) -> Void)
 }
 
-public enum EffectPass: Sendable {
-    case inline(InlinePass)
-    case proceduralLayer(ProceduralLayerPass)
-}
-
-public protocol SurfaceEffect: Sendable, Equatable {
-    associatedtype EffectModifier: ViewModifier = DefaultSurfaceEffectModifier
-
-    var requiresClock: Bool { get }
+public protocol SurfaceEffect: Equatable, Sendable {
+    var drivers: EffectDriver { get }
     var degradesOnReduceTransparency: Bool { get }
-    func appendPasses(in size: CGSize, context: EffectContext, budget: EffectBudget, into passes: inout [EffectPass])
-    @MainActor func makeModifier(size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectModifier
+    func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass]
 }
 
-public protocol ColorSurfaceEffect: SurfaceEffect { func colorShader(in size: CGSize, context: EffectContext, budget: EffectBudget) -> Shader }
+public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass }
 
-public protocol DistortionSurfaceEffect: SurfaceEffect { func distortionShader(in size: CGSize, context: EffectContext, budget: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) }
-
-public protocol LayerSurfaceEffect: SurfaceEffect { func layerShader(in size: CGSize, context: EffectContext, budget: EffectBudget) -> (shader: Shader, maxSampleOffset: CGSize) }
-
-internal protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass }
-
-public protocol ComputeEffect: Sendable, Equatable {
+public protocol ComputeEffect: Equatable, Sendable {
     func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>)
 }
 
 extension SurfaceEffect {
-    public var requiresClock: Bool { false }
+    public var drivers: EffectDriver { [] }
     public var degradesOnReduceTransparency: Bool { false }
 
-    public func resolvedPasses(in size: CGSize, context: EffectContext, budget: EffectBudget) -> [EffectPass] {
-        var passes: [EffectPass] = []
-        appendPasses(in: size, context: context, budget: budget, into: &passes)
-        return passes
-    }
-}
-
-extension SurfaceEffect where EffectModifier == DefaultSurfaceEffectModifier {
-    @MainActor public func makeModifier(size: CGSize, context: EffectContext, budget: EffectBudget) -> DefaultSurfaceEffectModifier {
-        DefaultSurfaceEffectModifier(passes: resolvedPasses(in: size, context: context, budget: budget))
-    }
+    fileprivate func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self }
 }
 
 extension InlineSurfaceEffect {
-    public func appendPasses(in size: CGSize, context: EffectContext, budget: EffectBudget, into passes: inout [EffectPass]) {
-        guard budget.permitsShaders else { return }
-        passes.append(.inline(inlinePass(in: size, context: context, budget: budget)))
-    }
-}
-
-extension ColorSurfaceEffect {
-    public func appendPasses(in size: CGSize, context: EffectContext, budget: EffectBudget, into passes: inout [EffectPass]) {
-        guard budget.permitsShaders else { return }
-        passes.append(.inline(.color(colorShader(in: size, context: context, budget: budget))))
-    }
-}
-
-extension DistortionSurfaceEffect {
-    public func appendPasses(in size: CGSize, context: EffectContext, budget: EffectBudget, into passes: inout [EffectPass]) {
-        guard budget.permitsShaders else { return }
-        let resolved = distortionShader(in: size, context: context, budget: budget)
-        passes.append(.inline(.distortion(resolved.shader, maxSampleOffset: resolved.maxSampleOffset)))
-    }
-}
-
-extension LayerSurfaceEffect {
-    public func appendPasses(in size: CGSize, context: EffectContext, budget: EffectBudget, into passes: inout [EffectPass]) {
-        guard budget.permitsShaders else { return }
-        let resolved = layerShader(in: size, context: context, budget: budget)
-        passes.append(.inline(.layer(resolved.shader, maxSampleOffset: resolved.maxSampleOffset)))
-    }
+    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { [.inline { size in inlinePass(in: size, context: context, budget: budget) }] }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct EmptyEffect: SurfaceEffect {
-    public init() {}
+@resultBuilder public struct EffectChain: SurfaceEffect {
+    private let effects: [any SurfaceEffect]
 
-    public func appendPasses(in _: CGSize, context _: EffectContext, budget _: EffectBudget, into _: inout [EffectPass]) {}
+    public var drivers: EffectDriver { EffectDriver(effects.map(\.drivers)) }
 
-    @MainActor public func makeModifier(size _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EmptyModifier { EmptyModifier() }
+    public var degradesOnReduceTransparency: Bool { effects.contains(where: \.degradesOnReduceTransparency) }
+
+    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { effects.flatMap { effect in effect.passes(context: context, budget: budget) } }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.effects.elementsEqual(rhs.effects) { lhs, rhs in lhs.matches(rhs) } }
+
+    // --- [BUILDING]
+
+    public static func buildExpression(_ effect: some SurfaceEffect) -> Self { Self(effects: [effect]) }
+
+    public static func buildBlock(_ chains: Self...) -> Self { buildArray(chains) }
+
+    public static func buildArray(_ chains: [Self]) -> Self { Self(effects: chains.flatMap(\.effects)) }
+
+    public static func buildOptional(_ chain: Self?) -> Self { chain ?? buildBlock() }
+
+    public static func buildEither(first chain: Self) -> Self { chain }
+
+    public static func buildEither(second chain: Self) -> Self { chain }
+
+    public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
 }
 
-public struct PairedEffect<First: SurfaceEffect, Second: SurfaceEffect>: SurfaceEffect {
-    public let first: First
-    public let second: Second
-
-    public init(_ first: First, _ second: Second) {
-        self.first = first
-        self.second = second
-    }
-
-    public var requiresClock: Bool { first.requiresClock || second.requiresClock }
-
-    public var degradesOnReduceTransparency: Bool { first.degradesOnReduceTransparency || second.degradesOnReduceTransparency }
-
-    public func appendPasses(in size: CGSize, context: EffectContext, budget: EffectBudget, into passes: inout [EffectPass]) {
-        first.appendPasses(in: size, context: context, budget: budget, into: &passes)
-        second.appendPasses(in: size, context: context, budget: budget, into: &passes)
-    }
-
-    @MainActor public func makeModifier(size: CGSize, context: EffectContext, budget: EffectBudget) -> PairedSurfaceEffectModifier<First.EffectModifier, Second.EffectModifier> {
-        PairedSurfaceEffectModifier(first: first.makeModifier(size: size, context: context, budget: budget), second: second.makeModifier(size: size, context: context, budget: budget))
-    }
-}
-
-public enum ConditionalEffect<TrueEffect: SurfaceEffect, FalseEffect: SurfaceEffect>: SurfaceEffect {
-    case first(TrueEffect)
-    case second(FalseEffect)
-
-    public var requiresClock: Bool {
-        switch self {
-        case .first(let effect): effect.requiresClock
-        case .second(let effect): effect.requiresClock
-        }
-    }
-
-    public var degradesOnReduceTransparency: Bool {
-        switch self {
-        case .first(let effect): effect.degradesOnReduceTransparency
-        case .second(let effect): effect.degradesOnReduceTransparency
-        }
-    }
-
-    public func appendPasses(in size: CGSize, context: EffectContext, budget: EffectBudget, into passes: inout [EffectPass]) {
-        switch self {
-        case .first(let effect): effect.appendPasses(in: size, context: context, budget: budget, into: &passes)
-        case .second(let effect): effect.appendPasses(in: size, context: context, budget: budget, into: &passes)
-        }
-    }
-
-    @MainActor public func makeModifier(size: CGSize, context: EffectContext, budget: EffectBudget) -> ConditionalSurfaceEffectModifier<TrueEffect.EffectModifier, FalseEffect.EffectModifier> {
-        switch self {
-        case .first(let effect): .first(effect.makeModifier(size: size, context: context, budget: budget))
-        case .second(let effect): .second(effect.makeModifier(size: size, context: context, budget: budget))
-        }
-    }
-}
-
-public struct OptionalEffect<Wrapped: SurfaceEffect>: SurfaceEffect {
-    public let wrapped: Wrapped?
-
-    public init(_ wrapped: Wrapped?) { self.wrapped = wrapped }
-
-    public var requiresClock: Bool { wrapped?.requiresClock ?? false }
-
-    public var degradesOnReduceTransparency: Bool { wrapped?.degradesOnReduceTransparency ?? false }
-
-    public func appendPasses(in size: CGSize, context: EffectContext, budget: EffectBudget, into passes: inout [EffectPass]) {
-        wrapped?.appendPasses(in: size, context: context, budget: budget, into: &passes)
-    }
-
-    @MainActor public func makeModifier(size: CGSize, context: EffectContext, budget: EffectBudget) -> OptionalSurfaceEffectModifier<Wrapped.EffectModifier> {
-        OptionalSurfaceEffectModifier(wrapped: wrapped?.makeModifier(size: size, context: context, budget: budget))
-    }
-}
-
-public struct ArrayEffect<Element: SurfaceEffect>: SurfaceEffect {
-    public let elements: [Element]
-
-    public init(_ elements: [Element]) { self.elements = elements }
-
-    public var requiresClock: Bool { elements.contains(where: \.requiresClock) }
-
-    public var degradesOnReduceTransparency: Bool { elements.contains(where: \.degradesOnReduceTransparency) }
-
-    public func appendPasses(in size: CGSize, context: EffectContext, budget: EffectBudget, into passes: inout [EffectPass]) {
-        for element in elements { element.appendPasses(in: size, context: context, budget: budget, into: &passes) }
-    }
-}
-
-public struct EmptyMotionInput: Equatable, Hashable, Sendable { public init() {} }
-
-public struct SurfaceMotionEffect<Input: Equatable & Sendable, Effect: SurfaceEffect>: MotionEffect {
+public struct SurfaceMotionEffect<Input: Equatable & Sendable>: MotionEffect {
     public let input: Input
     public let kind: MotionEffectKind
     public let requiresSpatialMotion: Bool
-    private let build: @Sendable (Input, MotionEffectPhase) -> Effect
+    private let build: @Sendable (Input, MotionEffectPhase) -> EffectChain
 
-    public init(input: Input, kind: MotionEffectKind = .conditional, requiresSpatialMotion: Bool = false, build: @escaping @Sendable (Input, MotionEffectPhase) -> Effect) {
+    public init(
+        input: Input, kind: MotionEffectKind = .conditional, requiresSpatialMotion: Bool = false, @EffectChain build: @escaping @Sendable (Input, MotionEffectPhase) -> EffectChain
+    ) {
         self.input = input
         self.kind = kind
         self.requiresSpatialMotion = requiresSpatialMotion
         self.build = build
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.input == rhs.input && lhs.kind == rhs.kind && lhs.requiresSpatialMotion == rhs.requiresSpatialMotion }
+    public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.input, lhs.kind, lhs.requiresSpatialMotion) == (rhs.input, rhs.kind, rhs.requiresSpatialMotion) }
 
-    public func makeModifier(phase: MotionEffectPhase) -> SurfaceMotionModifier<Effect> { SurfaceMotionModifier(effect: build(input, phase), isEnabled: phase.isActive) }
+    public func makeModifier(phase: MotionEffectPhase) -> some ViewModifier { SurfaceMotionModifier(effect: build(input, phase), isEnabled: phase.isActive) }
 }
 
-extension SurfaceMotionEffect where Input == EmptyMotionInput {
-    public init(kind: MotionEffectKind = .conditional, requiresSpatialMotion: Bool = false, build: @escaping @Sendable (MotionEffectPhase) -> Effect) {
-        self.init(input: EmptyMotionInput(), kind: kind, requiresSpatialMotion: requiresSpatialMotion, build: { _, phase in build(phase) })
+extension SurfaceMotionEffect where Input == EmptyAnimatableData {
+    public init(kind: MotionEffectKind = .conditional, requiresSpatialMotion: Bool = false, @EffectChain build: @escaping @Sendable (MotionEffectPhase) -> EffectChain) {
+        self.init(input: EmptyAnimatableData(), kind: kind, requiresSpatialMotion: requiresSpatialMotion) { _, phase in build(phase) }
     }
 }
 
-public struct SurfaceMotionModifier<Effect: SurfaceEffect>: ViewModifier, Sendable {
-    public let effect: Effect
-    public let isEnabled: Bool
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    public func body(content: Content) -> some View { content.surfaceEffect(effect, drivers: [], isEnabled: isEnabled) }
+extension VisualEffect {
+    func applying(_ pass: InlinePass, isEnabled: Bool) -> some VisualEffect {
+        let (shader, reach, usage): (Shader, CGSize, Shader.UsageType) =
+            switch pass {
+            case .color(let shader): (shader, .zero, .colorEffect)
+            case .distortion(let shader, let reach): (shader, reach, .distortionEffect)
+            case .layer(let shader, let reach): (shader, reach, .layerEffect)
+            }
+        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect).distortionEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect)
+            .layerEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect)
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct PairedSurfaceEffectModifier<First: ViewModifier, Second: ViewModifier>: ViewModifier {
-    let first: First
-    let second: Second
-
-    public func body(content: Content) -> some View { content.modifier(first).modifier(second) }
-}
-
-public enum ConditionalSurfaceEffectModifier<First: ViewModifier, Second: ViewModifier>: ViewModifier {
-    case first(First)
-    case second(Second)
-
-    @ViewBuilder public func body(content: Content) -> some View {
-        switch self {
-        case .first(let modifier): content.modifier(modifier)
-        case .second(let modifier): content.modifier(modifier)
-        }
-    }
-}
-
-public struct OptionalSurfaceEffectModifier<Wrapped: ViewModifier>: ViewModifier {
-    let wrapped: Wrapped?
-
-    @ViewBuilder public func body(content: Content) -> some View { if let wrapped { content.modifier(wrapped) } else { content } }
-}
-
-public struct DefaultSurfaceEffectModifier: ViewModifier {
+struct EffectPassModifier: ViewModifier {
     let passes: [EffectPass]
-
-    public func body(content: Content) -> some View {
-        let inlinePasses: [InlinePass] = passes.compactMap { pass in
-            switch pass {
-            case .inline(let inline): inline
-            case .proceduralLayer: nil
-            }
-        }
-        let backgroundLayers: [ProceduralLayerPass] = passes.compactMap { pass in
-            switch pass {
-            case .proceduralLayer(let layer) where layer.placement == .background: layer
-            case .inline, .proceduralLayer: nil
-            }
-        }
-        let overlayLayers: [ProceduralLayerPass] = passes.compactMap { pass in
-            switch pass {
-            case .proceduralLayer(let layer) where layer.placement == .overlay: layer
-            case .inline, .proceduralLayer: nil
-            }
-        }
-
-        content.modifier(InlinePassRunModifier(passes: inlinePasses[...])).background { ProceduralPassSurface(layers: backgroundLayers) }.overlay {
-            ProceduralPassSurface(layers: overlayLayers).allowsHitTesting(false)
-        }
-    }
-}
-
-@resultBuilder public enum SurfaceEffectBuilder: Sendable {
-    public static func buildBlock() -> EmptyEffect { EmptyEffect() }
-
-    public static func buildPartialBlock<Effect: SurfaceEffect>(first: Effect) -> Effect { first }
-
-    public static func buildPartialBlock<Accumulated: SurfaceEffect, Next: SurfaceEffect>(accumulated: Accumulated, next: Next) -> PairedEffect<Accumulated, Next> { PairedEffect(accumulated, next) }
-
-    public static func buildOptional<Effect: SurfaceEffect>(_ component: Effect?) -> OptionalEffect<Effect> { OptionalEffect(component) }
-
-    public static func buildEither<TrueEffect: SurfaceEffect, FalseEffect: SurfaceEffect>(first component: TrueEffect) -> ConditionalEffect<TrueEffect, FalseEffect> { .first(component) }
-
-    public static func buildEither<TrueEffect: SurfaceEffect, FalseEffect: SurfaceEffect>(second component: FalseEffect) -> ConditionalEffect<TrueEffect, FalseEffect> { .second(component) }
-
-    public static func buildArray<Effect: SurfaceEffect>(_ components: [Effect]) -> ArrayEffect<Effect> { ArrayEffect(components) }
-
-    public static func buildLimitedAvailability<Effect: SurfaceEffect>(_ component: Effect) -> Effect { component }
-}
-
-private struct ProceduralPassSurface: View {
-    let layers: [ProceduralLayerPass]
-
-    @ViewBuilder var body: some View {
-        if let primary = layers.first {
-            let captured = layers
-            MetalSurface(configuration: primary.configuration) { graph, drawable, size, timestamp, context, budget throws(DomainError<MetalPipelineReason>) in
-                for layer in captured { try layer.encode(&graph, drawable, size, timestamp, context, budget) }
-            }
-        }
-    }
-}
-
-private struct SingleInlinePassModifier: ViewModifier {
-    let pass: InlinePass
+    let isEnabled: Bool
 
     func body(content: Content) -> some View {
-        switch pass {
-        case .color(let shader): content.colorEffect(shader)
-        case .distortion(let shader, let offset): content.distortionEffect(shader, maxSampleOffset: offset)
-        case .layer(let shader, let offset): content.layerEffect(shader, maxSampleOffset: offset)
+        let inline = passes.compactMap { pass in
+            switch pass {
+            case .inline(let resolve): Optional(resolve)
+            case .surface: nil
+            }
+        }
+        content.compositingGroup().modifier(InlinePassModifier(passes: inline[...], isEnabled: isEnabled)).background { surfaces(.background) }.overlay {
+            surfaces(.overlay).allowsHitTesting(false)
+        }
+    }
+
+    private func surfaces(_ placement: EffectPass.Placement) -> some View {
+        let layers = (isEnabled ? passes : []).compactMap { pass in
+            switch pass {
+            case .surface(placement, let configuration, let encode): Optional((configuration: configuration, encode: encode))
+            case .inline, .surface: nil
+            }
+        }
+        return ForEach(layers.chunked { lhs, rhs in lhs.configuration == rhs.configuration }.enumerated(), id: \.offset) { _, run in
+            MetalSurface(configuration: run[run.startIndex].configuration) { graph, drawable, size, timestamp, context, budget throws(DomainError<MetalPipelineReason>) in
+                _ = try run.map { layer throws(DomainError<MetalPipelineReason>) in try layer.encode(&graph, drawable, size, timestamp, context, budget) }
+            }
         }
     }
 }
 
-private struct InlinePassRunModifier: ViewModifier {
-    let passes: ArraySlice<InlinePass>
+private struct InlinePassModifier: ViewModifier {
+    let passes: ArraySlice<@Sendable (CGSize) -> InlinePass>
+    let isEnabled: Bool
 
     func body(content: Content) -> some View {
-        let base = passes.startIndex
-        switch passes.count {
-        case 0: content
-        case 1: content.modifier(SingleInlinePassModifier(pass: passes[base]))
-        case 2: content.modifier(SingleInlinePassModifier(pass: passes[base])).modifier(SingleInlinePassModifier(pass: passes[base + 1]))
-        case 3: content.modifier(SingleInlinePassModifier(pass: passes[base])).modifier(SingleInlinePassModifier(pass: passes[base + 1])).modifier(SingleInlinePassModifier(pass: passes[base + 2]))
-        default:
-            content.modifier(SingleInlinePassModifier(pass: passes[base])).modifier(SingleInlinePassModifier(pass: passes[base + 1])).modifier(SingleInlinePassModifier(pass: passes[base + 2]))
-                .modifier(SingleInlinePassModifier(pass: passes[base + 3]))
+        switch passes.first {
+        case let pass?:
+            content.visualEffect { [isEnabled] view, proxy in view.applying(pass(proxy.size), isEnabled: isEnabled) }.modifier(Self(passes: passes.dropFirst(), isEnabled: isEnabled))
+        case nil: content
         }
     }
+}
+
+private struct SurfaceMotionModifier: ViewModifier {
+    let effect: EffectChain
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View { content.surfaceEffect(isEnabled: isEnabled) { effect } }
 }

@@ -1,13 +1,13 @@
 internal import Appearance
-public import CasePaths
 public import Foundation
+internal import IdentifiedCollections
 internal import Interaction
 internal import Motion
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@CasePathable public enum GuidedFlowOutcome: Equatable, Hashable, Sendable {
+public enum GuidedFlowOutcome: Sendable {
     case completed
     case dismissed
 }
@@ -35,9 +35,9 @@ public struct GuidedStep<ID: Hashable & Sendable>: Identifiable, Equatable, Send
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
-    private let steps: [GuidedStep<ID>]
+    private let steps: IdentifiedArrayOf<GuidedStep<ID>>
     @Binding private var currentStepID: ID
-    private let finishLabel: LocalizedStringResource
+    private let finishLabel: LocalizedStringResource?
     private let onFinish: @MainActor (GuidedFlowOutcome) -> Void
     private let stepContent: (GuidedStep<ID>) -> StepContent
 
@@ -48,91 +48,59 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         steps: [GuidedStep<ID>], currentStepID: Binding<ID>, finishLabel: LocalizedStringResource? = nil, onFinish: @escaping @MainActor (GuidedFlowOutcome) -> Void,
         @ContentBuilder content: @escaping (GuidedStep<ID>) -> StepContent
     ) {
-        self.steps = steps
+        self.steps = IdentifiedArray(steps, uniquingIDsWith: { first, _ in first })
         _currentStepID = currentStepID
-        self.finishLabel = finishLabel ?? LocalizedStringResource("Apply", bundle: .module)
+        self.finishLabel = finishLabel
         self.onFinish = onFinish
         self.stepContent = content
     }
 
     public var body: some View {
-        let indexByID = Dictionary(steps.enumerated().map { offset, step in (step.id, offset) }, uniquingKeysWith: { first, _ in first })
-        let activeIndex = indexByID[currentStepID] ?? 0
-        let activeStep = steps.indices.contains(activeIndex) ? steps[activeIndex] : nil
-        let isFirst = activeIndex == 0
-        let isLast = activeIndex >= max(0, steps.count - 1)
+        let index = steps.index(id: currentStepID) ?? steps.startIndex
+        let active = steps[index...].first
+        let next = steps[index...].dropFirst().first
+        let skipped = active?.isOptional == true ? next : nil
+        let (advanceLabel, advance): (LocalizedStringResource, @MainActor () -> Void) =
+            switch next {
+            case let step?: (.next, { move(to: step) })
+            case nil: (finishLabel ?? .apply, { onFinish(.completed) })
+            }
 
-        let style = ScrollViewportStyle(
-            scrollerChrome: .overlayNoSlot, elasticity: .clamped, sizing: .fitted(), edgeFadeStyle: .soft, floatingAccessories: steps.count > 1 ? [.topHeader, .bottomFooter] : [.bottomFooter])
-
-        ScrollHost(style: style) {
-            Group {
-                if let activeStep {
-                    VStack(alignment: .leading, spacing: theme.spacing.md) {
-                        stepHeader(activeStep)
-                        stepContent(activeStep).frame(maxWidth: .infinity, alignment: .leading)
-                    }.id(activeStep.id).transition(.opacity)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading).motionAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy), value: activeStep?.id)
+        ScrollHost(style: ScrollViewportStyle(scrollerChrome: .overlayNoSlot, elasticity: .clamped, sizing: .fitted(), edgeFadeStyle: .soft, floatingAccessories: [.topHeader, .bottomFooter])) {
+            active.map { step in
+                VStack(alignment: .leading, spacing: theme.spacing.md) {
+                    HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
+                        step.systemImage.map { name in Image(systemName: name).font(theme.typography.title2).foregroundStyle(theme.colors.accent).accessibilityHidden(true) }
+                        VStack(alignment: .leading, spacing: theme.spacing.xxs) {
+                            Text(step.title).font(theme.typography.title2).foregroundStyle(theme.colors.primary)
+                            step.subtitle.map { subtitle in Text(subtitle).font(theme.typography.callout).foregroundStyle(theme.colors.secondary) }
+                        }.firstTextMidlineGuide(role: .title2)
+                    }
+                    stepContent(step).frame(maxWidth: .infinity, alignment: .leading)
+                }.id(step.id).transition(.opacity)
+            }.frame(maxWidth: .infinity, alignment: .leading).motionAnimation(theme.motion.animation(for: .snappy), value: active?.id)
         } header: {
-            if steps.count > 1 {
-                StepProgress(
+            steps.count > 1
+                ? StepProgress(
                     steps, layout: .horizontal,
                     status: { step in
-                        switch indexByID[step.id] {
-                        case let index? where index < activeIndex: .complete
-                        case activeIndex: .current
+                        switch steps.index(id: step.id) ?? steps.endIndex {
+                        case ..<index: .complete
+                        case index: .current
                         default: .upcoming
                         }
                     }
-                ) { step in Text(step.title).lineLimit(1) }.padding(.bottom, theme.spacing.md + theme.spacing.xs)
-            }
+                ) { step in Text(step.title).lineLimit(1) }.padding(.bottom, theme.spacing.md + theme.spacing.xs) : nil
         } footer: {
             HStack(spacing: theme.spacing.sm) {
-                Button(LocalizedStringResource("Cancel", bundle: .module), role: .cancel) { onFinish(.dismissed) }
-
+                Button(.cancel, role: .cancel) { onFinish(.dismissed) }
                 Spacer(minLength: 0)
-
-                if !isFirst {
-                    Button {
-                        move(to: activeIndex - 1)
-                    } label: {
-                        Text("Back", bundle: .module)
-                    }
-                }
-
-                if let activeStep, activeStep.isOptional, !isLast {
-                    Button {
-                        move(to: activeIndex + 1)
-                    } label: {
-                        Text("Skip", bundle: .module)
-                    }
-                }
-
-                Button {
-                    if isLast { onFinish(.completed) } else { move(to: activeIndex + 1) }
-                } label: {
-                    Text(isLast ? finishLabel : LocalizedStringResource("Next", bundle: .module))
-                }.buttonStyle(.borderedProminent).disabled(!(activeStep?.canAdvance ?? false)).keyboardShortcut(.defaultAction)
+                steps[..<index].last.map { step in Button(.back) { move(to: step) } }
+                skipped.map { step in Button(.skip) { move(to: step) } }
+                Button(advanceLabel, action: advance).buttonStyle(.borderedProminent).disabled(active?.canAdvance != true).keyboardShortcut(.defaultAction)
             }.padding(.top, theme.spacing.md)
-        }.padding(theme.spacing.contentPadding).onChange(of: [Optional(currentStepID), activeStep?.id], initial: true) {
-            if let activeStep, currentStepID != activeStep.id { currentStepID = activeStep.id }
-        }
+        }.padding(theme.spacing.contentPadding).onChange(of: steps[id: currentStepID] == nil ? active?.id : nil, initial: true) { _, resolved in resolved.map { id in currentStepID = id } }
     }
 
-    private func stepHeader(_ step: GuidedStep<ID>) -> some View {
-        HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
-            if let systemImage = step.systemImage { Image(systemName: systemImage).font(theme.typography.title2).foregroundStyle(theme.colors.accent).accessibilityHidden(true) }
-            VStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                Text(step.title).font(theme.typography.title2).foregroundStyle(theme.colors.primary)
-                if let subtitle = step.subtitle { Text(subtitle).font(theme.typography.callout).foregroundStyle(theme.colors.secondary) }
-            }.firstTextMidlineGuide(role: .title2)
-        }
-    }
-
-    private func move(to index: Int) {
-        guard steps.indices.contains(index) else { return }
-        let animation = theme.motion.animation(for: .snappy, policy: motionPolicy)
-        withAnimation(animation) { currentStepID = steps[index].id }
-    }
+    private func move(to step: GuidedStep<ID>) { withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) { currentStepID = step.id } }
 }

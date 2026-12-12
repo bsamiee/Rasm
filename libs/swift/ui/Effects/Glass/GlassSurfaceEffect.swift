@@ -79,29 +79,14 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
         guard levelCount > 1 else { return source }
         let device = source.device
         let label = "Effects.GlassFrost"
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: source.pixelFormat, width: source.width, height: source.height, mipmapped: true)
-        descriptor.mipmapLevelCount = levelCount
-        descriptor.usage = [.shaderRead, .shaderWrite, .pixelFormatView]
-        descriptor.storageMode = .private
-        guard let pyramid = device.makeTexture(descriptor: descriptor) else { throw .init(subject: label, reason: .resourceCreationFailed("Frost pyramid texture")) }
-        let views = try (0..<levelCount).map { level throws(DomainError<MetalPipelineReason>) in
-            guard let view = pyramid.makeTextureView(pixelFormat: pyramid.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1) else {
-                throw .init(subject: label, reason: .resourceCreationFailed("Frost mip \(level)"))
-            }
-            return view
-        }
+        let (pyramid, views) = try ComputeEffectSession(device: device).pyramid(
+            of: Self.self, width: source.width, height: source.height, pixelFormat: source.pixelFormat, levels: levelCount, in: &graph)
         let uniforms = rasm_blur_uniforms(direction: .zero, radius: 1, sigma: 0, tap_count: 0, flags: .no_karis)
         let address = try graph.scratch.allocate(uniforms).gpuAddress
         let pipeline = try EffectLibrary.cachedComputePipeline(functionName: "blur_kawase_downsample", subject: label, device: device)
         let tables = try views.adjacentPairs().map { input, output throws(DomainError<MetalPipelineReason>) in
-            let table = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: 2))
-            let writer = ArgumentTableWriter(table: table)
-            writer.setAddress(address, at: 0)
-            writer.setTexture(output, at: 0, residency: &graph.residency)
-            writer.setTexture(input, at: 1, residency: &graph.residency)
-            return table
+            try graph.argumentTable(buffers: [.address(address)], textures: [output, input])
         }
-        graph.residency.retain(pyramid)
         try graph.computePass(
             label: label,
             usages: [PassResourceUsage(resource: ResourceID(source), access: .read(stages: .blit)), PassResourceUsage(resource: ResourceID(pyramid), access: .write(stages: [.blit, .dispatch]))]

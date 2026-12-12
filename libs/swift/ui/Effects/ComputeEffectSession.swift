@@ -1,9 +1,6 @@
-internal import Appearance
 internal import Errors
 @unsafe @preconcurrency public import Metal
 internal import MetalPipeline
-internal import ShaderLayout
-internal import SwiftUI
 internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -11,105 +8,67 @@ internal import Synchronization
 public final class ComputeEffectSession: Sendable {
     // --- [STATE]
 
-    private struct FieldState {
-        let texture: any MTLTexture
-        let initialized: any MTLBuffer
-        let seed: UInt32
-        let scale: Float
-    }
-
-    private struct ParticleState {
-        let current: any MTLBuffer
-        let previous: any MTLBuffer
-        let effect: ParticleEffect
-        let extent: SIMD2<Int>
-        let colorScheme: ColorScheme
-        let fallback: SIMD4<Float>
-    }
-
-    private struct Storage {
-        var queue: (any MTL4CommandQueue)?
-        var field: FieldState?
-        var pyramidLevels: [any MTLTexture] = []
-        var particles: ParticleState?
-    }
-
     public let device: any MTLDevice
-    private let storage = Mutex(Storage())
+    private let held = Mutex<(queue: (any MTL4CommandQueue)?, resources: [ObjectIdentifier: (key: any Sendable, value: any Sendable)])>((nil, [:]))
 
     public init(device: any MTLDevice) { self.device = device }
 
+    public func reset() { held.withLock { held in held = (nil, [:]) } }
+
     // --- [RESOURCES]
 
-    internal func bind(to queue: any MTL4CommandQueue) throws(DomainError<MetalPipelineReason>) {
-        try storage.withLock { held throws(DomainError<MetalPipelineReason>) in
-            guard queue.device === device, held.queue == nil || held.queue === queue else {
-                throw .init(subject: "ComputeEffectSession", reason: .invalidPassUsage("A simulation session must use one Metal command queue"))
-            }
+    internal func resources<Key: Sendable, Value: Sendable>(
+        of effect: Any.Type, for key: Key, by areEqual: (Key, Key) -> Bool, on queue: any MTL4CommandQueue, next: (Value) -> Value = { value in value },
+        make: () throws(DomainError<MetalPipelineReason>) -> Value
+    ) throws(DomainError<MetalPipelineReason>) -> Value {
+        try held.withLock { held throws(DomainError<MetalPipelineReason>) in
+            let slot = ObjectIdentifier(effect)
+            let current = held.resources[slot].flatMap { entry in (entry.key as? Key).flatMap { heldKey in areEqual(heldKey, key) ? entry.value as? Value : nil } }
+            let value =
+                switch (held.queue ?? queue, current) {
+                case (let bound, _) where bound !== queue || queue.device !== device:
+                    throw DomainError<MetalPipelineReason>(subject: "ComputeEffectSession", reason: .invalidPassUsage("A simulation session must use one Metal command queue"))
+                case (_, let current?): current
+                case (_, nil): try make()
+                }
             held.queue = queue
+            held.resources[slot] = (key, next(value))
+            return value
         }
     }
 
-    internal func fieldTexture(
-        width: Int, height: Int, pixelFormat: MTLPixelFormat, scale: Float, seed: UInt32
-    ) throws(DomainError<MetalPipelineReason>) -> (texture: any MTLTexture, initialized: any MTLBuffer) {
-        try storage.withLock { held throws(DomainError<MetalPipelineReason>) in
-            if let field = held.field, field.texture.width == width, field.texture.height == height, field.texture.pixelFormat == pixelFormat, field.scale == scale, field.seed == seed {
-                return (field.texture, field.initialized)
+    internal func pyramid(
+        of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int, in graph: inout PassGraph
+    ) throws(DomainError<MetalPipelineReason>) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
+        let count = levels.clamped(to: 1...max(1, Int.bitWidth - max(width, height).leadingZeroBitCount))
+        let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), by: ==, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+            let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, levels: count, label: "Effects.Pyramid")
+            let levels = try (0..<count).map { level throws(DomainError<MetalPipelineReason>) in
+                try created(texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1), "Level \(level)", label: "Effects.Pyramid.\(level)")
             }
-            let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: "ComputeEffectSession.Field")
-            guard let initialized = device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
-                throw .init(subject: "ComputeEffectSession.Field", reason: .resourceCreationFailed("Initialization flag"))
-            }
-            unsafe initialized.contents().storeBytes(of: UInt32(0), as: UInt32.self)
-            held.field = FieldState(texture: texture, initialized: initialized, seed: seed, scale: scale)
-            return (texture, initialized)
+            return (texture: texture, levels: levels)
         }
+        graph.residency.retain(pyramid.texture)
+        return pyramid
     }
 
-    internal func pyramidTextures(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int) throws(DomainError<MetalPipelineReason>) -> [any MTLTexture] {
-        guard width > 0, height > 0 else { throw .init(subject: "ComputeEffectSession", reason: .resourceCreationFailed("Non-positive pyramid size")) }
-        let levelCount = min(max(1, levels), max(1, Int.bitWidth - max(width, height).leadingZeroBitCount - 1))
-        return try storage.withLock { held throws(DomainError<MetalPipelineReason>) in
-            let existing = held.pyramidLevels
-            if existing.count == levelCount, existing.first?.width == max(1, width / 2), existing.first?.height == max(1, height / 2), existing.first?.pixelFormat == pixelFormat { return existing }
-            let created: [any MTLTexture] = try (1...levelCount).map { level throws(DomainError<MetalPipelineReason>) in
-                try makeTexture(width: max(1, width >> level), height: max(1, height >> level), pixelFormat: pixelFormat, label: "ComputeEffectSession.Pyramid.\(level)")
-            }
-            held.pyramidLevels = created
-            return created
-        }
-    }
-
-    internal func particleBuffers(
-        count: Int, effect: ParticleEffect, extent: SIMD2<Int>, context: EffectContext, initialize: () -> [rasm_particle_state]
-    ) throws(DomainError<MetalPipelineReason>) -> (current: any MTLBuffer, previous: any MTLBuffer) {
-        try storage.withLock { held throws(DomainError<MetalPipelineReason>) in
-            if let existing = held.particles, existing.effect == effect, existing.extent == extent, existing.colorScheme == context.colorScheme, existing.fallback == context.theme.primaryInk {
-                return (existing.current, existing.previous)
-            }
-            let states = initialize()
-            let byteLength = count * MemoryLayout<rasm_particle_state>.stride
-            guard let current = device.makeBuffer(length: byteLength, options: .storageModeShared), let previous = device.makeBuffer(length: byteLength, options: .storageModePrivate) else {
-                throw .init(subject: "ComputeEffectSession.Particles", reason: .resourceCreationFailed("Particle state buffers (\(byteLength) bytes)"))
-            }
-            current.label = "ComputeEffectSession.Particles.Current"
-            previous.label = "ComputeEffectSession.Particles.Previous"
-            states.withUnsafeBytes { bytes in if let base = bytes.baseAddress { unsafe current.contents().copyMemory(from: base, byteCount: byteLength) } }
-            held.particles = ParticleState(current: current, previous: previous, effect: effect, extent: extent, colorScheme: context.colorScheme, fallback: context.theme.primaryInk)
-            return (current, previous)
-        }
-    }
-
-    public func reset() { storage.withLock { held in held = Storage() } }
-
-    internal func makeTexture(width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
-        guard width > 0, height > 0 else { throw .init(subject: label, reason: .resourceCreationFailed("Non-positive texture size")) }
+    internal func makeTexture(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = 1, label: String) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
+        descriptor.mipmapLevelCount = levels
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .private
-        guard let texture = device.makeTexture(descriptor: descriptor) else { throw .init(subject: label, reason: .resourceCreationFailed("MTLTexture(\(width)x\(height))")) }
-        texture.label = label
-        return texture
+        return try created(min(width, height) > 0 ? device.makeTexture(descriptor: descriptor) : nil, "MTLTexture(\(width)x\(height))", label: label)
+    }
+
+    internal func makeBuffer(length: Int, options: MTLResourceOptions, label: String) throws(DomainError<MetalPipelineReason>) -> any MTLBuffer {
+        try created(1...device.maxBufferLength ~= length ? device.makeBuffer(length: length, options: options) : nil, "MTLBuffer (\(length) bytes)", label: label)
+    }
+
+    private func created<Resource: MTLResource>(_ resource: Resource?, _ name: String, label: String) throws(DomainError<MetalPipelineReason>) -> Resource {
+        resource?.label = label
+        return switch resource {
+        case let resource?: resource
+        case nil: throw DomainError<MetalPipelineReason>(subject: label, reason: .resourceCreationFailed(name))
+        }
     }
 }

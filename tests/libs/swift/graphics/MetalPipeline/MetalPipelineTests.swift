@@ -218,15 +218,15 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let oracle = try MetalOracleHarness()
         let ring = try FrameRing(device: oracle.device, depth: .double)
 
+        let sharedTexture = try oracle.makeTexture(width: 16, height: 16)
         var pool = ArgumentTablePool(device: oracle.device)
-        let sizes = ArgumentTableSizes(buffers: 2, textures: 2, samplers: 1)
-        let firstTable = try pool.acquire(sizes: sizes)
+        var tableResidency = RecordingResidency()
+        let firstTable = try pool.acquire(buffers: [.address(0), .address(0)], textures: [sharedTexture, nil], residency: &tableResidency)
         pool.reset()
-        let recycledTable = try pool.acquire(sizes: sizes)
+        let recycledTable = try pool.acquire(buffers: [.address(0), .address(0)], textures: [nil, sharedTexture], residency: &tableResidency)
         #expect(firstTable === recycledTable)
         pool.reset()
 
-        let sharedTexture = try oracle.makeTexture(width: 16, height: 16)
         let memorylessDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 16, height: 16, mipmapped: false)
         memorylessDescriptor.storageMode = .memoryless
         memorylessDescriptor.usage = .renderTarget
@@ -1079,32 +1079,10 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             let edtSlice = try graph.scratch.allocate(edtUniforms)
             let layerSlice = try graph.scratch.allocate(layerUniforms)
 
-            let initTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: 2))
-            let initWriter = ArgumentTableWriter(table: initTable)
-            initWriter.setTexture(seeds, at: 0, residency: &graph.residency)
-            initWriter.setTexture(source, at: 1, residency: &graph.residency)
-            initWriter.setAddress(edtSlice.gpuAddress, at: 0)
-
-            let rowTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 2, textures: 2))
-            let rowWriter = ArgumentTableWriter(table: rowTable)
-            rowWriter.setTexture(horizontal, at: 0, residency: &graph.residency)
-            rowWriter.setTexture(seeds, at: 1, residency: &graph.residency)
-            rowWriter.setAddress(edtSlice.gpuAddress, at: 0)
-            rowWriter.setBuffer(overflow, at: 1, residency: &graph.residency)
-
-            let colTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 2, textures: 2))
-            let colWriter = ArgumentTableWriter(table: colTable)
-            colWriter.setTexture(field, at: 0, residency: &graph.residency)
-            colWriter.setTexture(horizontal, at: 1, residency: &graph.residency)
-            colWriter.setAddress(edtSlice.gpuAddress, at: 0)
-            colWriter.setBuffer(overflow, at: 1, residency: &graph.residency)
-
-            let compositeTable = try graph.argumentTables.acquire(sizes: ArgumentTableSizes(buffers: 1, textures: 3))
-            let compositeWriter = ArgumentTableWriter(table: compositeTable)
-            compositeWriter.setTexture(output, at: 0, residency: &graph.residency)
-            compositeWriter.setTexture(source, at: 1, residency: &graph.residency)
-            compositeWriter.setTexture(field, at: 2, residency: &graph.residency)
-            compositeWriter.setAddress(layerSlice.gpuAddress, at: 0)
+            let initTable = try graph.argumentTable(buffers: [.address(edtSlice.gpuAddress)], textures: [seeds, source])
+            let rowTable = try graph.argumentTable(buffers: [.address(edtSlice.gpuAddress), .buffer(overflow)], textures: [horizontal, seeds])
+            let colTable = try graph.argumentTable(buffers: [.address(edtSlice.gpuAddress), .buffer(overflow)], textures: [field, horizontal])
+            let compositeTable = try graph.argumentTable(buffers: [.address(layerSlice.gpuAddress)], textures: [output, source, field])
 
             let tgBytes = ((2 * max(width, height) * 4 + 15) / 16) * 16
             try graph.computePass(label: "LayerEffectsEDT") { pass in
@@ -1198,24 +1176,6 @@ private func makeOverlayViewport(width: Int, height: Int, pixelScale: Float = 1)
     rasm_overlay_viewport(inv_size: SIMD2<Float>(1 / Float(width), 1 / Float(height)), pixel_scale: pixelScale, inv_pixel_scale: 1 / pixelScale)
 }
 
-private struct OverlayBindingLayout: ShaderBindingLayout {
-    struct Parameters: BitwiseCopyable {
-        let uniformAddress: MTLGPUAddress
-        let instanceAddress: MTLGPUAddress
-        let textureID: MTLResourceID?
-    }
-
-    static let tableSizes = ArgumentTableSizes(buffers: 2, textures: 1)
-
-    static func bind(
-        _ parameters: borrowing Parameters, into table: borrowing ArgumentTableWriter, scratch _: inout ScratchArena, residency _: inout RecordingResidency
-    ) throws(DomainError<MetalPipelineReason>) {
-        table.setAddress(parameters.uniformAddress, at: 0)
-        if parameters.instanceAddress != 0 { table.setAddress(parameters.instanceAddress, at: 1) }
-        if let textureID = parameters.textureID { table.setTexture(textureID, at: 0) }
-    }
-}
-
 private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>(
     ring: FrameRing, pipeline: any MTLRenderPipelineState, target: any MTLTexture, uniforms: Uniforms, instances: [Instance], texture: (any MTLTexture)?, vertexCount: Int, instanceCount: Int
 ) async throws(DomainError<MetalPipelineReason>) {
@@ -1228,11 +1188,9 @@ private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>
     let slot = try await ring.acquireSlot()
     let submissionID = try ring.submit(slot, label: "OverlayOracleRender") { graph throws(DomainError<MetalPipelineReason>) in
         let uniformSlice = try graph.scratch.allocate(uniforms)
-        let instanceAddress: MTLGPUAddress = if instances.isEmpty { 0 } else { try graph.scratch.allocate(instances.span).gpuAddress }
+        let instanceSlice = try graph.scratch.allocate(instances.span)
         graph.residency.retain(target)
-        if let texture { graph.residency.retain(texture) }
-        let table = try graph.bindLayout(
-            OverlayBindingLayout.self, parameters: OverlayBindingLayout.Parameters(uniformAddress: uniformSlice.gpuAddress, instanceAddress: instanceAddress, textureID: texture?.gpuResourceID))
+        let table = try graph.argumentTable(buffers: [.address(uniformSlice.gpuAddress), .address(instanceSlice.gpuAddress)], textures: [texture])
         try graph.renderPass(descriptor: descriptor, label: "OverlayPass") { pass in
             pass.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(target.width), height: Double(target.height), znear: 0, zfar: 1))
             pass.setScissorRect(MTLScissorRect(x: 0, y: 0, width: target.width, height: target.height))

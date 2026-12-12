@@ -253,7 +253,7 @@ public struct OptionControl<ID: Hashable & Sendable>: View {
     }
 
     private func comboBoxBody(visible: [OptionItem<ID>], maxHeight: CGFloat) -> some View {
-        FieldControl(title, text: $searchText, mode: .search(prompt: Text(emptyPrompt), showsClearButton: true) { activateHighlighted(in: visible, dismissOnSingleSelect: !selection.allowsMultiple) })
+        FieldControl(title, mode: .search($searchText, prompt: Text(emptyPrompt)) { activateHighlighted(in: visible, dismissOnSingleSelect: !selection.allowsMultiple) })
         {
             EmptyView()
         } trailing: {
@@ -294,7 +294,7 @@ public struct OptionControl<ID: Hashable & Sendable>: View {
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             if searchable {
                 FieldControl(
-                    .search, text: $searchText, mode: .search(prompt: Text(.search), showsClearButton: true) { activateHighlighted(in: visible, dismissOnSingleSelect: dismissOnSingleSelect) },
+                    .search, mode: .search($searchText) { activateHighlighted(in: visible, dismissOnSingleSelect: dismissOnSingleSelect) },
                     chrome: .inset
                 ).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in moveHighlight(press, in: visible) }
             }

@@ -1,5 +1,5 @@
 public import Appearance
-public import Color
+internal import Color
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,22 +34,19 @@ public enum SyntaxHighlight: String, CaseIterable, Codable, CodingKeyRepresentab
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct ResolvedSyntaxTheme: Equatable, Hashable, Sendable {
-    public let canvas: PerceptualColor
-    public let gutterBackground: PerceptualColor
-    public let gutterDivider: PerceptualColor
-    fileprivate let plain: PerceptualColor
-    public let foregrounds: [SyntaxRole: PerceptualColor]
-    public let highlights: [SyntaxHighlight: PerceptualColor]
+struct ResolvedSyntaxTheme: Equatable {
+    let canvas: PerceptualColor
+    let gutterBackground: PerceptualColor
+    let gutterDivider: PerceptualColor
+    fileprivate let foregrounds: [SyntaxRole: PerceptualColor]
+    fileprivate let highlights: [SyntaxHighlight: PerceptualColor]
 
-    public subscript(role: SyntaxRole) -> PerceptualColor { foregrounds[role] ?? plain }
+    subscript(role: SyntaxRole) -> PerceptualColor { foregrounds[role] ?? .clear }
 
-    public subscript(highlight: SyntaxHighlight) -> PerceptualColor { highlights[highlight] ?? .clear }
+    subscript(highlight: SyntaxHighlight) -> PerceptualColor { highlights[highlight] ?? .clear }
 }
 
-public struct SyntaxTheme: Equatable, Hashable, Sendable {
-    public static let `default` = Self()
-
+public struct SyntaxTheme: Hashable, Sendable {
     public var roleOverrides: [SyntaxRole: AdaptiveColor]
     public var highlightOverrides: [SyntaxHighlight: AdaptiveColor]
 
@@ -58,54 +55,51 @@ public struct SyntaxTheme: Equatable, Hashable, Sendable {
         self.highlightOverrides = highlightOverrides
     }
 
-    public func resolved(palette: Palette, colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> ResolvedSyntaxTheme {
+    func resolved(palette: Palette, colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> ResolvedSyntaxTheme {
         let base = palette.resolved(for: colorScheme, contrast: contrast)
         let canvas = base[.canvas]
-        let isDark = colorScheme == .dark
-        let lightness = isDark ? 0.78 : 0.44
-        let chroma = isDark ? 0.16 : 0.17
+        let (lightness, chroma) = colorScheme == .dark ? (0.78, 0.16) : (0.44, 0.17)
+        let (wash, lineWash) = contrast == .increased ? (0.24, 0.14) : (0.14, 0.08)
+        let legible = { (color: PerceptualColor) in palette.foreground(color, on: canvas, contrast: contrast) }
+        let hued = { (degrees: Double) in legible(PerceptualColor(oklchLightness: lightness, chroma: chroma, hue: degrees).gamutMapped(to: .displayP3)) }
+        let washed = { (role: Palette.Role, strength: Double) in base[role].withAlpha(strength).composited(over: canvas) }
 
-        func derivedHue(_ degrees: Double) -> PerceptualColor {
-            let seed = PerceptualColor(oklchLightness: lightness, chroma: chroma, hue: degrees).gamutMapped(to: .displayP3)
-            return palette.foreground(seed, on: canvas, requirement: .text, contrast: contrast)
+        let foreground = { (role: SyntaxRole) -> PerceptualColor in
+            switch role {
+            case .plain, .variable: base[.primary]
+            case .operator, .punctuation: base[.secondary]
+            case .comment, .lineNumber: base[.muted]
+            case .function: legible(base[.accent])
+            case .string: legible(base[.destructive])
+            case .macro: hued(35)
+            case .attribute: hued(55)
+            case .type: hued(195)
+            case .number: hued(255)
+            case .keyword: hued(305)
+            }
+        }
+        let highlight = { (mark: SyntaxHighlight) -> PerceptualColor in
+            switch mark {
+            case .currentLine: washed(.accent, lineWash)
+            case .selection: base[.selection]
+            case .findMatch: washed(.warning, wash + 0.08)
+            case .activeFindMatch: washed(.warning, wash + 0.22)
+            case .addition: washed(.success, wash)
+            case .removal: washed(.destructive, wash)
+            case .modification: washed(.info, wash)
+            case .diagnosticError: base[.destructive]
+            case .diagnosticWarning: base[.warning]
+            }
         }
 
-        let defaultForegrounds: [SyntaxRole: PerceptualColor] = [
-            .plain: base[.primary], .variable: base[.primary], .keyword: derivedHue(305), .type: derivedHue(195),
-            .function: palette.foreground(base[.accent], on: canvas, requirement: .text, contrast: contrast),
-            .string: palette.foreground(base[.destructive], on: canvas, requirement: .text, contrast: contrast), .number: derivedHue(255), .comment: base[.muted], .operator: base[.secondary],
-            .punctuation: base[.secondary], .attribute: derivedHue(55), .macro: derivedHue(35), .lineNumber: base[.muted]
-        ]
-
-        let foregrounds = Dictionary(
-            uniqueKeysWithValues: SyntaxRole.allCases.map { role in
-                let chosen =
-                    roleOverrides[role].map { override in palette.foreground(override.color(for: colorScheme, contrast: contrast), on: canvas, requirement: .text, contrast: contrast) }
-                    ?? defaultForegrounds[role] ?? base[.primary]
-                return (role, chosen)
-            })
-
-        let washStrength = contrast == .increased ? 0.24 : 0.14
-        let defaultHighlights: [SyntaxHighlight: PerceptualColor] = [
-            .currentLine: base[.accent].withAlpha(contrast == .increased ? 0.14 : 0.08).composited(over: canvas), .selection: base[.selection],
-            .findMatch: base[.warning].withAlpha(washStrength + 0.08).composited(over: canvas), .activeFindMatch: base[.warning].withAlpha(washStrength + 0.22).composited(over: canvas),
-            .addition: base[.success].withAlpha(washStrength).composited(over: canvas), .removal: base[.destructive].withAlpha(washStrength).composited(over: canvas),
-            .modification: base[.info].withAlpha(washStrength).composited(over: canvas), .diagnosticError: base[.destructive], .diagnosticWarning: base[.warning]
-        ]
-
-        let highlights = Dictionary(
-            uniqueKeysWithValues: SyntaxHighlight.allCases.map { mark in
-                let chosen = highlightOverrides[mark]?.color(for: colorScheme, contrast: contrast) ?? defaultHighlights[mark] ?? .clear
-                return (mark, chosen)
-            })
-
         return ResolvedSyntaxTheme(
-            canvas: canvas, gutterBackground: base[.surface], gutterDivider: base[.borderSubtle], plain: foregrounds[.plain] ?? base[.primary], foregrounds: foregrounds, highlights: highlights)
+            canvas: canvas, gutterBackground: base[.surface], gutterDivider: base[.borderSubtle],
+            foregrounds: Dictionary(
+                uniqueKeysWithValues: SyntaxRole.allCases.map { role in (role, roleOverrides[role].map { color in legible(color.color(for: colorScheme, contrast: contrast)) } ?? foreground(role)) }),
+            highlights: Dictionary(uniqueKeysWithValues: SyntaxHighlight.allCases.map { mark in (mark, highlightOverrides[mark]?.color(for: colorScheme, contrast: contrast) ?? highlight(mark)) }))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var syntaxTheme: SyntaxTheme = .default }
-
-extension View { public func syntaxTheme(_ theme: SyntaxTheme) -> some View { environment(\.syntaxTheme, theme) } }
+extension EnvironmentValues { @Entry public var syntaxTheme = SyntaxTheme() }

@@ -70,7 +70,7 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
 
     const half3 primary = half3(inst.primary_color.rgb);
     const half3 secondary = half3(inst.secondary_color.rgb);
-    const auto turn = [&] { return metal::atan2(local.y, local.x) / math_tau + 0.5F; };
+    const auto turn = [&] { return metal::precise::atan2(local.y, local.x) / math_tau + 0.5F; };
     const auto pulse = [&](const float speed) { return 0.5H + 0.5H * metal::cospi(2.0H * half(metal::fract(time * speed))); };
     const auto corner_mask = [&](const float fraction) {
         const float2 distance = metal::max(half_size - metal::abs(local), 0.0F);

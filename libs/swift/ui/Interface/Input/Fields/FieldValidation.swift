@@ -1,6 +1,5 @@
 public import Appearance
 public import CasePaths
-internal import CasePathsCore
 public import Foundation
 public import Interaction
 internal import Observation
@@ -14,50 +13,28 @@ public import SwiftUI
     case warning(Text?)
     case invalid(Text?)
 
-    public var status: ValidationStatus {
+    public var traits: (status: ValidationStatus, caption: Text?, role: Palette.Role?) {
         switch self {
-        case .valid: .valid
-        case .warning: .warning(nil)
-        case .invalid: .invalid(nil)
+        case .valid: (.valid, nil, nil)
+        case .warning(let caption): (.warning, caption, .warning)
+        case .invalid(let caption): (.invalid, caption, .destructive)
         }
     }
 
-    public var isInvalid: Bool { self.is(\.invalid) }
-
-    public var isWarning: Bool { self.is(\.warning) }
-
-    public var caption: Text? {
-        switch self {
-        case .valid: nil
-        case .warning(let message), .invalid(let message): message
-        }
-    }
-
-    public var borderRole: Palette.Role? {
-        switch self {
-        case .valid: nil
-        case .warning: .warning
-        case .invalid: .destructive
-        }
-    }
-
-    public var captionRole: Palette.Role { borderRole ?? .secondary }
+    public var isInvalid: Bool { traits.status == .invalid }
 
     public func merging(with other: Self) -> Self {
         switch (self, other) {
-        case (.invalid, _): self
-        case (_, .invalid): other
-        case (.warning, _): self
-        case (_, .warning): other
-        case (.valid, .valid): .valid
+        case (.invalid, _), (.warning, .valid), (.warning, .warning): self
+        case (.valid, _), (.warning, .invalid): other
         }
     }
 }
 
-public enum FormValidationTrigger: Hashable, CaseIterable, Sendable {
-    case onChange
-    case onBlur
-    case onSubmit
+public enum FormEvent: CaseIterable, Comparable, Sendable {
+    case change
+    case blur
+    case submit
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -67,71 +44,48 @@ public struct FieldRule<Value>: Sendable {
 
     public init(_ evaluate: @escaping @Sendable (Value) -> FieldValidation) { self.evaluate = evaluate }
 
-    public static var alwaysValid: Self { Self { _ in .valid } }
+    public init(_ holds: @escaping @Sendable (Value) -> Bool, otherwise refusal: FieldValidation) { evaluate = { value in holds(value) ? .valid : refusal } }
 
     public static func && (lhs: Self, rhs: Self) -> Self {
         Self { value in
             let first = lhs.evaluate(value)
-            guard !first.isInvalid else { return first }
-            return first.merging(with: rhs.evaluate(value))
+            return first.isInvalid ? first : first.merging(with: rhs.evaluate(value))
         }
     }
 
     public static func || (lhs: Self, rhs: Self) -> Self {
         Self { value in
             let first = lhs.evaluate(value)
-            guard first.isInvalid else { return first }
-            return rhs.evaluate(value)
+            return first.isInvalid ? rhs.evaluate(value) : first
         }
     }
 
     public func pullback<Root>(_ project: @escaping @Sendable (Root) -> Value) -> FieldRule<Root> { FieldRule<Root> { root in evaluate(project(root)) } }
-
-    public static func predicate(_ check: @escaping @Sendable (Value) -> Bool, invalid message: LocalizedStringResource) -> Self { Self { value in check(value) ? .valid : .invalid(Text(message)) } }
-
-    public static func warning(_ check: @escaping @Sendable (Value) -> Bool, message: LocalizedStringResource) -> Self { Self { value in check(value) ? .valid : .warning(Text(message)) } }
 }
 
 extension FieldRule where Value: StringProtocol & Sendable {
-    public static func nonEmpty(trimmingWhitespace: Bool = true, message: LocalizedStringResource? = nil) -> Self {
-        .predicate(
-            { value in
-                let text = trimmingWhitespace ? value.trimmingCharacters(in: .whitespacesAndNewlines) : String(value)
-                return !text.isEmpty
-            }, invalid: message ?? LocalizedStringResource("This field is required.", bundle: .module))
+    public static func nonEmpty(ignoring blanks: CharacterSet = .whitespacesAndNewlines, message: LocalizedStringResource? = nil) -> Self {
+        Self({ value in !value.unicodeScalars.allSatisfy(blanks.contains) }, otherwise: .invalid(Text(message ?? LocalizedStringResource("This field is required.", bundle: .module))))
     }
 
-    public static func length(in range: ClosedRange<Int>, message: LocalizedStringResource? = nil) -> Self {
-        .predicate({ value in range.contains(value.count) }, invalid: message ?? LocalizedStringResource("Value length is out of range.", bundle: .module))
+    public static func length(in bounds: some RangeExpression<Int> & Sendable, message: LocalizedStringResource? = nil) -> Self {
+        FieldRule<Int>.range(bounds, message: message ?? LocalizedStringResource("Value length is out of range.", bundle: .module)).pullback { value in value.count }
     }
 }
 
 extension FieldRule where Value: Comparable & Sendable {
-    public static func range(_ bounds: ClosedRange<Value>, message: LocalizedStringResource? = nil) -> Self {
-        .predicate({ bounds.contains($0) }, invalid: message ?? LocalizedStringResource("Value is out of range.", bundle: .module))
+    public static func range(_ bounds: some RangeExpression<Value> & Sendable, message: LocalizedStringResource? = nil) -> Self {
+        Self({ value in bounds.contains(value) }, otherwise: .invalid(Text(message ?? LocalizedStringResource("Value is out of range.", bundle: .module))))
     }
 }
 
 public struct FormFieldState: Equatable, Sendable {
-    public var validation: FieldValidation
-    public var isDirty: Bool
-    public var isTouched: Bool
+    public internal(set) var validation: FieldValidation = .valid
+    public internal(set) var events: Set<FormEvent> = []
 
-    public init(validation: FieldValidation = .valid, isDirty: Bool = false, isTouched: Bool = false) {
-        self.validation = validation
-        self.isDirty = isDirty
-        self.isTouched = isTouched
-    }
+    public var isDirty: Bool { events.contains(.change) }
 
-    public func visibleValidation(trigger: FormValidationTrigger, hasSubmitted: Bool) -> FieldValidation {
-        let shouldShow =
-            switch trigger {
-            case .onChange: isDirty || isTouched || hasSubmitted
-            case .onBlur: isTouched || hasSubmitted
-            case .onSubmit: hasSubmitted
-            }
-        return shouldShow ? validation : .valid
-    }
+    public var isTouched: Bool { events.contains { event in event >= .blur } }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -139,14 +93,14 @@ public struct FormFieldState: Equatable, Sendable {
 @MainActor @Observable public final class FormController<FieldID: Hashable & Sendable> {
     // --- [STATE]
 
-    public var trigger: FormValidationTrigger
+    public var trigger: FormEvent
     public private(set) var fields: OrderedDictionary<FieldID, FormFieldState> = [:]
     public private(set) var submissionCount = 0
     public private(set) var isSubmitting = false
 
     @ObservationIgnored private var validators: [FieldID: @MainActor () -> FieldValidation] = [:]
 
-    public init(trigger: FormValidationTrigger = .onBlur) { self.trigger = trigger }
+    public init(trigger: FormEvent = .blur) { self.trigger = trigger }
 
     // --- [QUERIES]
 
@@ -154,83 +108,84 @@ public struct FormFieldState: Equatable, Sendable {
 
     public var isDirty: Bool { fields.values.contains(where: \.isDirty) }
 
-    public var isValid: Bool { !fields.values.contains(where: \.validation.isInvalid) }
+    public var isValid: Bool { firstInvalidField == nil }
 
     public var canSubmit: Bool { !isSubmitting && isValid }
 
     public var firstInvalidField: FieldID? { fields.first(where: \.value.validation.isInvalid)?.key }
 
-    public var invalidFields: [FieldID] { fields.compactMap { entry in entry.value.validation.isInvalid ? entry.key : nil } }
+    public var invalidFields: [FieldID] { fields.lazy.filter(\.value.validation.isInvalid).map(\.key) }
 
     public func state(for id: FieldID) -> FormFieldState { fields[id] ?? FormFieldState() }
 
-    public func visibleValidation(for id: FieldID) -> FieldValidation { state(for: id).visibleValidation(trigger: trigger, hasSubmitted: hasSubmitted) }
+    public func visibleValidation(for id: FieldID) -> FieldValidation {
+        let field = state(for: id)
+        return hasSubmitted || field.events.contains(where: { event in event >= trigger }) ? field.validation : .valid
+    }
 
-    // --- [MUTATIONS]
+    // --- [VALIDATION]
 
     public func register(_ id: FieldID, validate: @escaping @MainActor () -> FieldValidation) {
         validators[id] = validate
-        fields[id, default: FormFieldState()].validation = validate()
+        refresh([id])
     }
 
     public func unregister(_ id: FieldID) {
-        validators.removeValue(forKey: id)
-        fields.removeValue(forKey: id)
+        validators[id] = nil
+        fields[id] = nil
     }
 
     @discardableResult public func validate(_ id: FieldID) -> FieldValidation {
-        let result = validators[id]?() ?? state(for: id).validation
-        fields[id, default: FormFieldState()].validation = result
-        return result
+        refresh([id])
+        return state(for: id).validation
     }
 
     @discardableResult public func validateAll() -> Bool {
-        for id in fields.keys { _ = validate(id) }
+        refresh(fields.keys)
         return isValid
     }
 
     public func setValidation(_ validation: FieldValidation, for id: FieldID) { fields[id, default: FormFieldState()].validation = validation }
 
-    public func markDirty(_ id: FieldID) {
-        fields[id, default: FormFieldState()].isDirty = true
-        validate(id)
-    }
-
-    public func touch(_ id: FieldID) {
-        fields[id, default: FormFieldState()].isTouched = true
-        validate(id)
-    }
+    public func record(_ event: FormEvent, for id: FieldID) { refresh([id]) { field in field.events.insert(event) } }
 
     public func reset() {
         submissionCount = 0
-        for id in fields.keys {
-            let refreshed = validators[id]?() ?? .valid
-            fields[id] = FormFieldState(validation: refreshed, isDirty: false, isTouched: false)
+        refresh(fields.keys) { field in field = FormFieldState() }
+    }
+
+    private func refresh(_ ids: some Sequence<FieldID>, after edit: (inout FormFieldState) -> Void = { _ in }) {
+        ids.forEach { id in
+            edit(&fields[id, default: FormFieldState()])
+            validators[id].map { validate in setValidation(validate(), for: id) }
         }
     }
 
-    @discardableResult public func submit(_ action: @MainActor () async -> Void) async -> Bool {
-        guard !isSubmitting else { return false }
+    // --- [COMMITS]
+
+    @discardableResult public func submit(_ action: @escaping @MainActor () async -> Void) async -> Bool {
+        let admitted = isSubmitting ? nil : begin(action)
+        await admitted?()
+        isSubmitting = isSubmitting && admitted == nil
+        return admitted != nil
+    }
+
+    private func begin(_ action: @escaping @MainActor () async -> Void) -> (@MainActor () async -> Void)? {
         submissionCount += 1
-        for id in fields.keys { touch(id) }
-        guard isValid else { return false }
-        isSubmitting = true
-        defer { isSubmitting = false }
-        await action()
-        return true
+        refresh(fields.keys) { field in field.events.insert(.submit) }
+        isSubmitting = isValid
+        return isSubmitting ? action : nil
     }
 
     public func editableField<Value>(
         id: FieldID, read: @escaping @MainActor (FieldID) -> Value?, rule: FieldRule<Value>, commit: @escaping @MainActor (FieldID, Value, Value, Transaction) -> Value?
     ) -> EditableField<FieldID, Value> {
-        EditableField(
-            id: id, read: read,
-            commit: { fieldID, expected, proposed, transaction in
-                let validation = rule.evaluate(proposed)
-                self.fields[fieldID] = FormFieldState(validation: validation, isDirty: true, isTouched: self.state(for: fieldID).isTouched)
-                guard !validation.isInvalid else { return expected }
-                return commit(fieldID, expected, proposed, transaction)
-            })
+        EditableField(id: id, read: read) { id, expected, proposed, transaction in
+            let validation = rule.evaluate(proposed)
+            self.fields[id, default: FormFieldState()].events.insert(.change)
+            self.setValidation(validation, for: id)
+            return validation.isInvalid ? expected : commit(id, expected, proposed, transaction)
+        }
     }
 }
 
@@ -241,5 +196,5 @@ extension EnvironmentValues { @Entry public var fieldValidation: FieldValidation
 extension View {
     public func fieldValidation(_ validation: FieldValidation) -> some View { environment(\.fieldValidation, validation) }
 
-    public func fieldValidation<FieldID: Hashable & Sendable>(for id: FieldID, in form: FormController<FieldID>) -> some View { environment(\.fieldValidation, form.visibleValidation(for: id)) }
+    public func fieldValidation<FieldID>(for id: FieldID, in form: FormController<FieldID>) -> some View { fieldValidation(form.visibleValidation(for: id)) }
 }

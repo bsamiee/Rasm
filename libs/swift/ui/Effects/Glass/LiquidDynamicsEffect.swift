@@ -12,7 +12,12 @@ public enum LiquidDynamicsEffect: InlineSurfaceEffect {
     case volumetricJelly(thickness: CGFloat = 16, squash: CGFloat = 0.08, absorptionDensity: CGFloat = 0.08, tint: Color? = nil, tintOpacity: CGFloat = 0.25, specularColor: Color? = nil)
     case waterCaustics(scale: CGFloat = 6, amplitude: CGFloat = 6, causticGain: CGFloat = 0.35, speed: CGFloat = 0.8, tint: Color? = nil)
 
-    public var requiresClock: Bool { true }
+    public var drivers: EffectDriver {
+        switch self {
+        case .organicLiquidGlass: [.clock, .hover]
+        case .orbitingDrops, .volumetricJelly, .waterCaustics: .clock
+        }
+    }
 
     public var degradesOnReduceTransparency: Bool {
         switch self {
@@ -21,7 +26,7 @@ public enum LiquidDynamicsEffect: InlineSurfaceEffect {
         }
     }
 
-    internal func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
+    public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
         let scale = Float(budget.sampleScale)
         return switch self {
         case .organicLiquidGlass(let morphSmoothness, let dropletScale, let shadowFeather, let refractionPixels, let tint, let tintOpacity):

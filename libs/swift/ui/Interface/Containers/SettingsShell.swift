@@ -1,5 +1,5 @@
 internal import Appearance
-public import ConcurrencyExtras
+internal import ConcurrencyExtras
 public import Foundation
 internal import Interaction
 internal import OrderedCollections
@@ -8,36 +8,28 @@ public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct SettingsPaneDescriptor: Identifiable, Equatable, Sendable {
-    public let id: AnyHashableSendable
-    public let title: LocalizedStringResource
-    public let systemImage: String
-    public let subtitle: LocalizedStringResource?
-    public let keywords: [String]
-
-    public init<ID: Hashable & Sendable>(id: ID, title: LocalizedStringResource, systemImage: String, subtitle: LocalizedStringResource? = nil, keywords: [String] = []) {
-        self.id = AnyHashableSendable(id)
-        self.title = title
-        self.systemImage = systemImage
-        self.subtitle = subtitle
-        self.keywords = keywords
-    }
+private struct SettingsPane: Identifiable, Sendable {
+    let id: AnyHashableSendable
+    let title: LocalizedStringResource
+    let systemImage: String
+    let subtitle: LocalizedStringResource?
+    let keywords: [String]
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ContainerValues { @Entry public var settingsPane: SettingsPaneDescriptor? }
+extension ContainerValues { @Entry fileprivate var settingsPane: SettingsPane? }
 
 extension View {
-    public func settingsPane<ID: Hashable & Sendable>(id: ID, title: LocalizedStringResource, systemImage: String, subtitle: LocalizedStringResource? = nil, keywords: [String] = []) -> some View {
-        containerValue(\.settingsPane, SettingsPaneDescriptor(id: id, title: title, systemImage: systemImage, subtitle: subtitle, keywords: keywords))
-    }
+    public func settingsPane(
+        _ title: LocalizedStringResource, systemImage: String, id: (any Hashable & Sendable)? = nil, subtitle: LocalizedStringResource? = nil, keywords: [String] = []
+    ) -> some View { containerValue(\.settingsPane, SettingsPane(id: AnyHashableSendable(id ?? title.key), title: title, systemImage: systemImage, subtitle: subtitle, keywords: keywords)) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View {
-    @Binding private var selection: Selection
+    private let selection: Binding<Selection>?
     private let sidebarWidth: CGFloat
     private let isSearchable: Bool
     private let content: Content
@@ -45,86 +37,63 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
     @Environment(\.theme) private var theme
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.locale) private var locale
-
-    @FocusState private var searchFocused: Bool
     @State private var query = ""
-    @State private var highlightedID: AnyHashableSendable?
     @State private var selectionModel = SelectionModel<AnyHashableSendable>(allowsMultipleSelection: false, allowsEmptySelection: false)
 
-    public init(selection: Binding<Selection>, sidebarWidth: CGFloat = 220, isSearchable: Bool = true, @ContentBuilder content: () -> Content) {
-        _selection = selection
+    public init(selection: Binding<Selection>? = Binding<Never>?.none, sidebarWidth: CGFloat = 220, isSearchable: Bool = true, @ContentBuilder content: () -> Content) {
+        self.selection = selection
         self.sidebarWidth = sidebarWidth.isFinite && sidebarWidth > 0 ? sidebarWidth : 220
         self.isSearchable = isSearchable
         self.content = content()
     }
 
-    // --- [BODY]
-
     public var body: some View {
-        let selectedKey = AnyHashableSendable(selection)
+        let requestedID = selection.map { binding in AnyHashableSendable(binding.wrappedValue) }
 
         Group(sections: content) { sections in
-            let panes = sections.flatMap { section in
-                section.content.compactMap { subview in
-                    subview.containerValues.settingsPane.flatMap { descriptor in paneSelection(descriptor.id).map { _ in (descriptor: descriptor, subview: subview, section: section) } }
-                }
+            let entries = sections.flatMap { section in section.content.compactMap { subview in subview.containerValues.settingsPane.map { pane in (pane: pane, subview: subview, section: section) } }
             }
-            let entries = panes.map(\.descriptor)
-            let sectionsByItem = Dictionary(panes.map { pane in (pane.descriptor.id, pane.section) }, uniquingKeysWith: { first, _ in first })
-            let activePane = panes.first { pane in pane.descriptor.id == selectedKey } ?? panes.first
-            let activeKey = activePane?.descriptor.id
+            let requested = entries.first { entry in entry.pane.id == requestedID }
+            let active = entries.first { entry in selectionModel.isSelected(entry.pane.id) } ?? requested ?? entries.first
 
             HStack(spacing: 0) {
-                sidebar(entries: entries, sectionsByItem: sectionsByItem).frame(width: sidebarWidth).background(theme.colors.surface)
+                sidebar(entries.map(\.pane), sections: Dictionary(entries.map { entry in (entry.pane.id, entry.section) }) { first, _ in first }).frame(width: sidebarWidth).background(
+                    theme.colors.surface)
 
                 Rectangle().fill(theme.colors.borderSubtle).frame(width: pixelLength).accessibilityHidden(true)
 
-                ScrollView { if let activePane { activePane.subview.padding(theme.spacing.xl).frame(maxWidth: .infinity, alignment: .topLeading) } }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(theme.colors.canvas)
-            }.onChange(of: [Optional(selectedKey), activeKey], initial: true) {
-                guard let activeKey, let typed = paneSelection(activeKey) else { return }
-                if selection != typed { selection = typed }
-                if !selectionModel.isSelected(activeKey) { selectionModel.replaceSelection(with: [activeKey]) }
-                highlightedID = activeKey
-            }
+                ScrollView { active?.subview.padding(theme.spacing.xl).frame(maxWidth: .infinity, alignment: .topLeading) }.frame(maxWidth: .infinity, maxHeight: .infinity).background(
+                    theme.colors.canvas)
+            }.onChange(of: requestedID, initial: true) { activate((requested ?? active)?.pane.id) }.onChange(of: active?.pane.id) { _, id in activate(id) }
         }.trackFocusModality()
     }
 
-    private func paneSelection(_ id: AnyHashableSendable) -> Selection? { id.base as? Selection ?? id as? Selection }
+    private func activate(_ id: AnyHashableSendable?) {
+        id.map { id in selectionModel.replaceSelection(with: [id]) }
+        id.flatMap { id in id.base as? Selection }.flatMap { value in value == selection?.wrappedValue ? nil : value }.map { value in selection?.wrappedValue = value }
+    }
 
-    private func sidebar(entries: [SettingsPaneDescriptor], sectionsByItem: [AnyHashableSendable: SectionConfiguration]) -> some View {
+    private func sidebar(_ panes: [SettingsPane], sections: [AnyHashableSendable: SectionConfiguration]) -> some View {
         let matcher = SearchMatcher(query, locale: locale)
-        let visible =
-            matcher.isEmpty ? entries : matcher.ranked(entries) { descriptor in (String(localized: descriptor.title), descriptor.keywords, descriptor.subtitle.map { String(localized: $0) }) }
-        let sections = OrderedDictionary(grouping: visible) { descriptor in sectionsByItem[descriptor.id]?.id }
-        let eligible = sections.values.flatMap { group in group.map(\.id) }
+        let matches = matcher.isEmpty ? panes : matcher.ranked(panes) { pane in (String(localized: pane.title), pane.keywords, pane.subtitle.map { subtitle in String(localized: subtitle) }) }
+        let visible = OrderedDictionary(grouping: matches) { pane in sections[pane.id]?.id }.values.flatMap(\.self)
+        let highlightedID = (visible.first { pane in selectionModel.isSelected(pane.id) } ?? visible.first)?.id
 
         return VStack(alignment: .leading, spacing: theme.spacing.sm) {
-            if isSearchable {
-                HStack(spacing: theme.spacing.xs) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
-                    TextField(.search, text: $query).textFieldStyle(.plain).focused($searchFocused).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                        guard press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]) else { return .ignored }
-                        guard let next = selectionModel.moveListFocus(press.key == .upArrow ? .up : .down, in: eligible, current: highlightedID), let typed = paneSelection(next) else {
-                            return .ignored
+            isSearchable
+                ? FieldControl(.search, mode: .search($query, onSubmit: { activate(highlightedID) }), chrome: .glass).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                    let delta: RovingDelta? =
+                        switch (press.key, press.modifiers.isDisjoint(with: [.command, .control, .option, .shift])) {
+                        case (.upArrow, true): .up
+                        case (.downArrow, true): .down
+                        default: nil
                         }
-                        highlightedID = next
-                        selection = typed
-                        return .handled
-                    }.onSubmit {
-                        let target = highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? eligible.first
-                        if let typed = target.flatMap(paneSelection) { selection = typed }
-                    }
-                    if !query.isEmpty { FieldClearButton(label: LocalizedStringResource("Clear search", bundle: .module)) { query = "" } }
-                }.modifier(FieldChromeModifier(chrome: .glass, isFocused: searchFocused)).padding([.horizontal, .top], theme.spacing.sm)
-            }
+                    return delta.flatMap { delta in selectionModel.moveListFocus(delta, in: visible.map(\.id), current: highlightedID) }.map { _ in .handled } ?? .ignored
+                }.padding([.horizontal, .top], theme.spacing.sm) : nil
 
-            SelectableList(
-                entries, selectionModel: selectionModel, visibleItems: visible, highlightedID: $highlightedID, sectionsByItem: sectionsByItem,
-                onSelectionChange: { selected in if let typed = selected.first.flatMap(paneSelection) { selection = typed } }
-            ) { descriptor, isSelected, isHighlighted in
-                CollectionRow(Text(descriptor.title), subtitle: descriptor.subtitle.map { subtitle in Text(subtitle) }, isSelected: isSelected, isHighlighted: isHighlighted) {
-                    Image(systemName: descriptor.systemImage).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
+            SelectableList(panes, selectionModel: selectionModel, visibleItems: visible, highlightedID: .constant(highlightedID), sectionsByItem: sections) { pane, isSelected, isHighlighted in
+                CollectionRow(Text(pane.title), subtitle: pane.subtitle.map { subtitle in Text(subtitle) }, isSelected: isSelected, isHighlighted: isHighlighted) {
+                    Image(systemName: pane.systemImage).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
                 }
             }
         }
