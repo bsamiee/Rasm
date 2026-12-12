@@ -80,10 +80,7 @@ pub fn rate_for(bands: &[(Cents, Rate)]) -> impl Fn(Cents) -> Option<Rate> + use
 Factories bind a resource once and return an async closure applying a pure transition through the resource's atomic update:
 
 ```rust
-pub type Depositing<L: Ledger> = impl AsyncFn(Deposit) -> Result<Account, LedgerError>;
-
-#[define_opaque(Depositing)]
-pub fn bind<L>(ledger: L) -> Depositing<L>
+pub fn bind<L>(ledger: L) -> impl AsyncFn(Deposit) -> Result<Account, LedgerError>
 where L: Ledger {
     async move |command: Deposit| ledger.update(command.account, |account| account.post(command.amount)).await
 }
@@ -91,6 +88,5 @@ where L: Ledger {
 
 `Ledger::update` commits the transition its closure returns in one atomic step, where a load and a save apart lose a concurrent update:
 - `main` calls `bind(store)` once, and each request borrows the captured ledger
-- `#[define_opaque]` under `type_alias_impl_trait` fixes `Depositing<L>` to the returned closure type
-- Records hold `deposit: Depositing<Store>` with no box or type parameter
-- Opaque aliases take no inherent or trait `impl`
+- Records holding the closure take its type as a parameter (`Desk<D> { deposit: D }`), inferred where `main` builds them with no box
+- Methods calling it state the bound once on their block (`impl<D: AsyncFn(Deposit) -> Result<Account, LedgerError>> Desk<D>`)

@@ -27,19 +27,17 @@ Select members by each pass's operation and input domain:
 |  [19]   | Range or precision of a dtype               | `np.iinfo(<dtype>).max`, `np.finfo(<dtype>).eps`                                         |
 |  [20]   | Orientation per polygon of `(n, k, 2)`      | `shapely.is_ccw(shapely.linearrings(<coords>))`                                          |
 
-Bracketed residuals are continuous and change sign across endpoints, and fitting intervals stay inside the model's domain. `roots` brackets and refines one root per element of a monotonic function, one call each:
+Bracketed residuals are continuous and change sign across endpoints, and fitting intervals stay inside the model's domain. `inverted` finds where a monotonic ufunc reaches each level, one root per element in one call:
 
 ```python
-type Samples = npt.NDArray[np.float64]
-
-
-def roots[**P](curve: Callable[Concatenate[Samples, P], Samples], guess: Samples, /, *args: P.args, **kwargs: P.kwargs) -> Outcome[Samples]:
-    found = elementwise.find_root(curve, elementwise.bracket_root(curve, guess, args=args, kwargs=kwargs).bracket, args=args, kwargs=kwargs)
-    return Ok(found).filter_with(lambda result: bool(result.success.all()), partial(Fault.of, Reason.ABSENT, "curve", member="root")).map(lambda result: np.asarray(result.x))
+def inverted(curve: np.ufunc, interval: tuple[float, float], levels: npt.NDArray[np.float64], /) -> Result[npt.NDArray[np.float64], Faults]:
+    found = elementwise.find_root(lambda x, *level: np.subtract(curve(x), *level), interval, args=(levels,))
+    return Ok(found).filter_with(lambda result: bool(result.success.all()), partial(Fault.of, Reason.ABSENT, curve.__name__, member="root")).map(lambda result: np.asarray(result.x))
 ```
 
-`roots(lambda x, level: x - level, np.zeros(3), levels)` solves one residual per level:
-- Per-element parameters enter through `args` and `kwargs`, broadcast against the guesses
+`inverted(sp.special.ndtr, (-10.0, 10.0), shares)` returns one normal quantile per share:
+- Per-element parameters enter through `args` and `kwargs`, broadcast against the interval
+- Residuals with no known interval take `elementwise.bracket_root(<residual>, <guess>, args=<args>).bracket`
 - Results hold per-element `success` and `status`, a failed element can retain a finite root estimate
 - Refused results stay the fault's cause
 - `elementwise` imports as `from scipy.optimize import elementwise`, every other member reads through `import scipy as sp`
@@ -52,7 +50,7 @@ def roots[**P](curve: Callable[Concatenate[Samples, P], Samples], guess: Samples
 Linear operators over a grid are package values, and evolution under one operator is one call. `LaplacianNd` builds the discrete Laplacian of a grid of any dimension, and `expm_multiply` applies its exponential at evenly spaced times:
 
 ```python
-def diffused(heat: Samples, span: float, count: int, /) -> Samples:
+def diffused(heat: npt.NDArray[np.float64], span: float, count: int, /) -> npt.NDArray[np.float64]:
     laplacian = sp.sparse.linalg.LaplacianNd(heat.shape, dtype=heat.dtype).tosparse()
     return sp.sparse.linalg.expm_multiply(laplacian, heat.ravel(), start=0.0, stop=span, num=count).reshape((count, *heat.shape))
 ```
@@ -67,7 +65,7 @@ def diffused(heat: Samples, span: float, count: int, /) -> Samples:
 Passes return a new array, arrays a function receives stay unwritten, and `out=` targets a buffer the pass allocated:
 
 ```python
-def kernel(offsets: Samples, width: float, /) -> Samples:
+def kernel(offsets: npt.NDArray[np.float64], width: float, /) -> npt.NDArray[np.float64]:
     weights = np.exp(-0.5 * np.square(offsets / width))
     return np.divide(weights, weights.sum(axis=-1, keepdims=True), out=weights)
 ```
@@ -84,18 +82,15 @@ def kernel(offsets: Samples, width: float, /) -> Samples:
 
 Error bounds hold for the dtype, operation order, and rounding a pass runs, which an ideal formula or a sampled extreme leaves unproved. Passes requiring finite samples refuse `nan` and `inf` at their input boundary.
 
-NumPy defaults warn on division by zero, overflow, and invalid operations and ignore underflow. Scopes nest per call, and a helper ignoring one condition keeps ignoring it inside a caller raising every other one:
+NumPy defaults warn on division by zero, overflow, and invalid operations and ignore underflow. Scopes nest, and an inner scope ignoring one condition leaves the outer scope raising every other one:
 
 ```python
-@np.errstate(under="ignore")
-def _falloff(distance: Samples, /) -> Samples:
-    return np.exp(-distance * distance)
-
-
 @caught(FloatingPointError)
 @np.errstate(all="raise")
-def glow(distance: Samples, weight: Samples, /) -> Samples:
-    return _falloff(distance) / weight
+def glow(distance: npt.NDArray[np.float64], weight: float, /) -> npt.NDArray[np.float64]:
+    with np.errstate(under="ignore"):
+        falloff = np.exp(-np.square(distance))
+    return falloff / weight
 ```
 
 `glow` returns `Ok` zero where `exp` underflows and fails with `glow failed. divide by zero encountered in divide` on a zero weight. Each `errstate` keyword names one error kind:
@@ -119,21 +114,16 @@ def stream(key: bytes, /, *path: int) -> np.random.Generator:
 
 ## [06]-[TABLES]
 
-Tables take read-only access through `setflags(write=False)` once built, and a tier table holds one row per tier a pass indexes with an array of keys. `np.digitize` returns each reading's tier from the floor column, and `weighted` reads its weight from column 1:
+Tier tables hold one row per tier and build once, and a pass indexes them with an array of keys. `weighting` binds its table to the lookup it returns, and `np.digitize` finds each reading's tier from the floors:
 
 ```python
-def readonly(*columns: Samples) -> Samples:
-    table: Samples = np.column_stack(columns)
-    table.setflags(write=False)
-    return table
-
-
-def weighted(tiers: Samples, volts: Samples, /) -> Samples:
-    return tiers[:, 1][np.digitize(volts, tiers[:, 0]) - 1]
+def weighting(*tiers: tuple[float, float]) -> Callable[[npt.NDArray[np.float64]], npt.NDArray[np.float64]]:
+    floors, weights = np.transpose(tiers)
+    return lambda volts: weights[np.digitize(volts, floors) - 1]
 ```
 
-`weighted(readonly(floors, weights), volts)` maps each reading to its tier weight from the caller's table in one pass, and a value on a floor falls in that floor's tier:
+`weighting((-np.inf, 0.0), (1.0, 0.5))(volts)` maps each reading to its tier weight in one pass, and a value on a floor falls in that floor's tier:
 - Floors open at `-np.inf`, a reading below the first floor indexes row `-1` and reads the top tier's weight
 - `NaN` readings sort past every floor and read the top tier's weight
-- Read-only flags block writes through an array, existing writable aliases retain access and owning arrays can restore write access
-- `weighted` returns a writable copy its caller owns
+- Tables leaving their builder take `setflags(write=False)`, earlier writable views keep write access and an owning array can restore it
+- Lookups return a writable copy their caller owns

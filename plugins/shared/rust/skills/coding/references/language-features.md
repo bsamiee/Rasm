@@ -56,19 +56,7 @@ pub struct Layout {
 - Crates writing a `..` literal of a foreign record enable `default_field_values`, and `Default::default()` needs no gate
 - Typed dependencies (a store, a layer) enter as a parameter beside the record
 
-## [03]-[TRAIT_ALIASES]
-
-`trait_alias` names a bound list once, in place of a memberless trait with a blanket `impl` over its supertraits:
-
-```rust
-pub trait Rule = Fn(&Order) -> Option<Discount> + Send + Sync + 'static;
-
-pub fn first(rules: Vec<Box<dyn Rule>>) -> impl Rule { move |order: &Order| rules.iter().find_map(|rule| rule(order)) }
-```
-
-Aliases add no member and take no `impl`, and `dyn` takes an alias naming one trait beside auto traits.
-
-## [04]-[ASSOCIATED_IMPL_TRAIT]
+## [03]-[ASSOCIATED_IMPL_TRAIT]
 
 `impl_trait_in_assoc_type` names the `async` block or closure chain a method builds as its trait's associated type, in place of a boxed future:
 
@@ -91,7 +79,7 @@ impl Service<Query> for Answering {
 - Auto traits of the hidden type leak, and a consumer bounding `S::Future: Send` accepts it with no bound declared
 - Hidden types capture only the impl's parameters, and state the block reads moves in (`Arc::clone`), a borrow of `self` failing to compile
 
-## [05]-[DEREF_PATTERNS]
+## [04]-[DEREF_PATTERNS]
 
 `deref_patterns` matches through `Box`, `Rc`, `Arc`, `Vec`, `String`, and `Cow` as if each were absent, in place of a nested `match` per level:
 
@@ -111,7 +99,7 @@ pub fn rewritten(expr: Expr) -> Expr {
 - Matches through `Vec`, `Rc`, or `Arc` move no non-`Copy` field out, and a match over a reference to one binds each field by reference
 - String literal patterns match a `String`, a `Box<str>`, or a `Cow<str>`, and slice patterns match a `Vec`
 
-## [06]-[CONST_PARAMETERS]
+## [05]-[CONST_PARAMETERS]
 
 `min_adt_const_params` takes a type deriving `ConstParamTy` as a const parameter, in place of a marker type per kind:
 

@@ -33,7 +33,7 @@ def decoder[T](form: TypeForm[T], /) -> Callable[[bytes], Result[T, msgspec.Deco
 ```
 
 - `decoder(Order)` builds one `Decoder` per form, and steps repeating arguments inside one call are cached in a local (`cache(partial(split, table))`)
-- `TypeForm[T]` accepts aliases and unions, and constrained `[N: (int, Decimal, Fraction)]` returns the argument's type, each replacing overloads
+- `TypeForm[T]` accepts `Annotated` and unions, and constrained `[N: (int, Decimal, Fraction)]` returns the argument's type, each replacing overloads
 - `TypeIs[T]` predicates narrow both branches and `filter`, so `tuple(filter(is_order, values))` types `tuple[Order, ...]` with no `cast`
 - Decorators keep signatures through `**P`, tie argument tuples through `*Ts` (`Callable[[*Ts], R]`), and prepend parameters through `Concatenate`
 - Keyword sets shared across signatures are one `closed=True` `TypedDict` each spreads as `**options: Unpack[Options]`
@@ -111,7 +111,6 @@ def validated[T, E](results: Collection[Result[T, E]], /) -> Result[tuple[T, ...
 
 - `bind` and `traverse(f, block)` stop at the first error, `map2` keeps a pair's first, and `validated` every one of a raw `list[Result[T, E]]`
 - Steps failing with different records chain directly: `bind` infers `Error[Missing] | Error[Conflict]`, and returns declare `Missing | Conflict`
-- `type Outcome[T, E = Faults] = Result[T, E]` serves every error through a type parameter default, as `Outcome[int]` or `Outcome[int, OSError]`
 - `@effect.result[T, E]()` binds steps of differing types through `yield from` in a generator, `await outcome.abind(step)` an async step
 - `T | None` with `match` holds absence that never nests, and `Option` holds absence that nests (`Option[Option[T]]`) or chains
 - Decoders in msgspec stop at the first refused field, and `pydantic.TypeAdapter(T).validate_json` over a model or `TypedDict` reports every one
@@ -179,21 +178,22 @@ Each smell rebuilds into the form its section teaches:
 
 | [INDEX] | [SMELL]                                          | [REBUILD]                                                                      |
 | :-----: | :----------------------------------------------- | :----------------------------------------------------------------------------- |
-|  [01]   | Alias or record one signature or decode reads    | Inline annotation, local, or `convert(raw, type=...)`                          |
-|  [02]   | Record carrying one call's arguments             | Keyword-only parameters of that call                                           |
-|  [03]   | Patch, DTO, or wire record mirroring an owner    | Owner with `rename=`, patched by `convert(to_builtins(order) \| patch, Order)` |
-|  [04]   | Property rebuilding a collection on each read    | Field holding that collection                                                  |
-|  [05]   | Class per kind with the same fields              | `Enum` of tuple rows set in `__new__`                                          |
-|  [06]   | Record of `bool` fields                          | `Flag` members                                                                 |
-|  [07]   | Classes differing in one field type              | One generic class                                                              |
-|  [08]   | Record of same-typed fields named by a known set | `frozendict[Kind, V]`                                                          |
-|  [09]   | Class wrapping one validated value               | `Annotated[T, Meta(...)]` alias decoded at the boundary                        |
-|  [10]   | Class holding configuration and one method       | `partial` over a function, or a function a prefix returns                      |
-|  [11]   | `bool`, enum, or one-use union selecting a path  | Function or package value it selects, passed by its caller                     |
-|  [12]   | `isinstance` chain, or a pass per type           | `match` class patterns in one pass, or `singledispatch`                        |
-|  [13]   | String tested for its kind (`":" in key`)        | Union with a type per kind (`str \| int \| None`)                              |
-|  [14]   | `id(node)` keys and `enumerate` index sets       | Objects as keys, `held[1:]`, or `zip(*columns)`                                |
-|  [15]   | `held.setdefault(key, value)` in a loop          | `dict(reversed(rows))`, keeping each key's first row                           |
-|  [16]   | `for` holding an early `return`                  | `next(hits, None)`, `Seq.try_pick`, or `traverse`                              |
-|  [17]   | Accumulators, stack, or trampoline in a walk     | Recursive function, or `fold` with an algebra                                  |
-|  [18]   | One `match` arm spanning a whole algorithm       | Function per algorithm returning values the next takes, composed in the arm    |
+|  [01]   | Alias of a type, instantiation, or function type | Type spelled at its use, or a record declared for the concept                  |
+|  [02]   | Record one signature or decode reads             | Inline annotation, local, or `convert(raw, type=...)`                          |
+|  [03]   | Record carrying one call's arguments             | Keyword-only parameters of that call                                           |
+|  [04]   | Patch, DTO, or wire record mirroring an owner    | Owner with `rename=`, patched by `convert(to_builtins(order) \| patch, Order)` |
+|  [05]   | Property rebuilding a collection on each read    | Field holding that collection                                                  |
+|  [06]   | Class per kind with the same fields              | `Enum` of tuple rows set in `__new__`                                          |
+|  [07]   | Record of `bool` fields                          | `Flag` members                                                                 |
+|  [08]   | Classes differing in one field type              | One generic class                                                              |
+|  [09]   | Record of same-typed fields named by a known set | `frozendict[Kind, V]`                                                          |
+|  [10]   | Class wrapping one validated value               | `Annotated[T, Meta(...)]` decoded at the boundary                              |
+|  [11]   | Class holding configuration and one method       | `partial` over a function, or a function a prefix returns                      |
+|  [12]   | `bool`, enum, or one-use union selecting a path  | Function or package value it selects, passed by its caller                     |
+|  [13]   | `isinstance` chain, or a pass per type           | `match` class patterns in one pass, or `singledispatch`                        |
+|  [14]   | String tested for its kind (`":" in key`)        | Union with a type per kind (`str \| int \| None`)                              |
+|  [15]   | `id(node)` keys and `enumerate` index sets       | Objects as keys, `held[1:]`, or `zip(*columns)`                                |
+|  [16]   | `held.setdefault(key, value)` in a loop          | `dict(reversed(rows))`, keeping each key's first row                           |
+|  [17]   | `for` holding an early `return`                  | `next(hits, None)`, `Seq.try_pick`, or `traverse`                              |
+|  [18]   | Accumulators, stack, or trampoline in a walk     | Recursive function, or `fold` with an algebra                                  |
+|  [19]   | One `match` arm spanning a whole algorithm       | Function per algorithm returning values the next takes, composed in the arm    |

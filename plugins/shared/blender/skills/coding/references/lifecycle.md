@@ -86,7 +86,7 @@ Frame and `render_*` handlers run on the render job thread beside viewport drawi
 Drivers read sources through variables, each target taking its ID and path from a struct and its member:
 
 ```python
-def driven(owner: Struct, member: str, source: Struct, read: str, /, *, index: int = -1) -> Outcome[bpy.types.Driver]:
+def driven(owner: "bpy.types.bpy_struct[object]", member: str, source: "bpy.types.bpy_struct[object]", read: str, /, *, index: int = -1) -> Result[bpy.types.Driver, Faults]:
     match owner.driver_add(member, index), source.id_data:
         case bpy.types.FCurve(driver=bpy.types.Driver() as driver), bpy.types.ID() as holder:
             variable = driver.variables.new()

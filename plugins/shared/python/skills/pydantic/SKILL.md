@@ -26,7 +26,7 @@ def faulted(error: ValueError, /) -> Faults:
     match error:
         case ValidationError(title=title):
             first, *rest = (fault(title, detail) for detail in error.errors(include_url=False))
-            return (first, *rest)
+            return Faults(first, tuple(rest))
         case _:
             return Fault.of(Reason.INVALID, type(error), error)
 ```
@@ -60,7 +60,7 @@ Class keywords (`class Wire(BaseModel, frozen=True, extra="forbid")`) set config
 
 ### [02.1]-[CONSTRAINTS]
 
-`Field`, `annotated_types`, and `StringConstraints` compile into one schema node, and validators serve rules none of them states. Generic aliases (`NonEmpty[T]`) hold one constraint over any element type:
+`Field`, `annotated_types`, and `StringConstraints` compile into one schema node, and validators serve rules none of them states. Generic constraints (`NonEmpty[T]`) hold over any element type:
 
 ```python
 type NonEmpty[T] = Annotated[tuple[T, ...], Field(min_length=1)]
@@ -72,12 +72,12 @@ class Knot[X: float, Y: float](BaseModel, frozen=True, extra="forbid"):
     y: Y
 ```
 
-`Curve` holds `code: Code` and `knots: NonEmpty[Knot[Unit, Positive]]`. `type` aliases `Unit` and `Positive` hold `Field(ge=0.0, le=1.0)` and `Field(gt=0.0)`. `Curve` refuses `{"code": "abcd", "knots": [{"x": 1.5, "y": 0}]}` at `code`, `("knots", 0, "x")`, `("knots", 0, "y")`, and `knots`:
+`Curve` holds `code: Code` and `knots: NonEmpty[Knot[Unit, Positive]]`. `Unit` and `Positive` bound a `float` by `Field(ge=0.0, le=1.0)` and `Field(gt=0.0)`. `Curve` refuses `{"code": "abcd", "knots": [{"x": 1.5, "y": 0}]}` at `code`, `("knots", 0, "x")`, `("knots", 0, "y")`, and `knots`:
 - Length bounds count items that validated
 - Metadata after a validator checks output: `Code` uppercases before strip and pattern, `StringConstraints` alone checks `pattern` before `to_upper`
 - `PlainValidator` discards every validator and constraint to its left, `Annotated[int, Gt(0), PlainValidator(int)]` accepts `-5`
 - Constraints after a validator publish no JSON schema keyword, `Code` publishes a plain string
-- `type` aliases over `Annotated` publish a named `$defs` entry, an assignment alias inlines its node
+- `type` statements over `Annotated` publish a named `$defs` entry, `Annotated` at its use inlines its node
 - `AwareDatetime` and `NaiveDatetime` require timezone state, pydantic ignores `at.Timezone` and `at.doc`
 - `pattern` compiles with the Rust `regex` crate, a lookaround raises `SchemaError` at class build until `regex_engine="python-re"`
 
@@ -92,7 +92,7 @@ Lax mode coerces by the conversion table, strict mode accepts exact types, and J
 
 ## [03]-[VALIDATORS]
 
-Validators attach by mode in `Annotated` beside their type, and a `type` alias holds them with it. Validators run model, field, and right-to-left `Annotated` `before`/`wrap`, core, then left-to-right `Annotated`, field, and model `after`. Model `after` validators hold cross-field rules and run once every field validated, a failed field skips them:
+Validators attach by mode in `Annotated` beside their type. Validators run model, field, and right-to-left `Annotated` `before`/`wrap`, core, then left-to-right `Annotated`, field, and model `after`. Model `after` validators hold cross-field rules and run once every field validated, a failed field skips them:
 
 ```python
 class Span(BaseModel, frozen=True, extra="forbid"):
@@ -141,13 +141,13 @@ type Ref = Annotated[str, AfterValidator(known)]
 
 ## [04]-[SERIALIZERS]
 
-Types with a pydantic wire form take no serializer: `Decimal` holds exact amounts, round-trips JSON text, and reads numbers. `Field(decimal_places=<n>)` bounds one currency's amounts at its ISO 4217 minor unit (2 for `EUR`, 0 for `JPY`). Serializers for output no type states attach in `Annotated` as `PlainSerializer(fn, return_type=, when_used=)` or `WrapSerializer(fn)`. `WrapSerializer` functions take `(value, handler, info)` and branch on `info.mode_is_json()`. Set dump order follows per-process string hashing, and `Names` writes sorted JSON:
+Types with a pydantic wire form take no serializer: `Decimal` holds exact amounts, round-trips JSON text, and reads numbers. `Field(decimal_places=<n>)` bounds one currency's amounts at its ISO 4217 minor unit (2 for `EUR`, 0 for `JPY`). Serializers for output no type states attach in `Annotated` as `PlainSerializer(fn, return_type=, when_used=)` or `WrapSerializer(fn)`. `WrapSerializer` functions take `(value, handler, info)` and branch on `info.mode_is_json()`. Set dump order follows per-process string hashing, and `NAMES` writes sorted JSON:
 
 ```python
-type Names = Annotated[frozenset[str], PlainSerializer(sorted, return_type=list[str], when_used="json")]
+NAMES = TypeAdapter(Annotated[frozenset[str], PlainSerializer(sorted, return_type=list[str], when_used="json")])
 ```
 
-- `model_dump()` keeps a `frozenset`, JSON output validates back to an equal set, and `return_type` types the serialization schema as an array
+- `dump_python()` keeps a `frozenset`, JSON output validates back to an equal set, and `return_type` types the serialization schema as an array
 - `@model_serializer(mode="wrap")` calls `handler(self)`, a `TypedDict` return keeps a typed schema and `dict[str, Any]` an open object
 - `Field(exclude_if=predicate)` removes a field from dumps when the predicate holds for its value
 - `model_dump_json()` returns `str`, `TypeAdapter.dump_json()` returns `bytes`, `model_dump(mode="json")` returns JSON builtins
@@ -209,13 +209,13 @@ type Shape = Annotated[Annotated[Circle, Tag(Circle.__name__)] | Annotated[Rect,
 - `None` from `fn` raises the custom error type with its message
 - Untagged unions run smart mode, exact types first: `int | str` keeps `"1"` a `str`, `date | str` keeps Python ISO strings and reads JSON as `date`
 - Untagged model unions take a member that validates, input meant for one member can validate as another through lax coercion
-- Untagged unions report one error per member at every level of a recursive alias
+- Untagged unions report one error per member at every level of a recursive union
 - `Field(union_mode="left_to_right")` takes the first member that validates
 
 ## [06]-[ADAPTERS]
 
 `TypeAdapter(T)` builds a validator and serializer once and gives any type the validate, dump, and schema calls of a model:
-- `TypeAdapter` types its value from its argument under mypy and ty, an `Annotated` or `type` alias included
+- `TypeAdapter` types its value from its argument under mypy and ty, an `Annotated` form or a union included
 - `validate_strings` reads a string or a mapping of strings (environment, query) and rejects a list with `string_type`
 - `from_attributes=True` on a validate call or in configuration reads a host object and its nested objects by attribute
 - `config=` sets configuration on types without their own, a model or `TypedDict` target raises `PydanticUserError`
@@ -237,7 +237,7 @@ Generic models take PEP 695 class parameters and parametrize at the boundary (`K
 - Each parametrization is one cached subclass, `Knot[Unit, Positive]` titling its schema and `Knot_Unit_Positive_` keying its `$defs` entry
 - Annotations naming a class defined later leave a model incomplete until its first validate, dump, or schema call rebuilds it
 - Unparametrized generics validate a free parameter as `Any`, a bound (`[T: int]`) or default (`[T = int]`) validates against itself
-- `type Tree = int | list[Tree]` validates recursive input, a quoted `TypeAlias` recursion raises `RecursionError` at build
+- `type Tree = int | list[Tree]` validates recursive input
 - Fields typed `Self` validate a recursive model
 - `TypedDict(closed=True)` rejects unknown keys, `extra_items=T` validates them, `NotRequired` drops a key from `required`
 - `ReadOnly` items validate with a `UserWarning` that pydantic leaves them mutable
@@ -294,7 +294,7 @@ class Settings(BaseSettings, frozen=True, env_prefix=f"{_PACKAGE.upper()}_", env
         return (init_settings, env_settings, dotenv_settings, file_secret_settings, TomlConfigSettingsSource(settings_cls))
 
 
-def settings() -> Outcome[Settings]:
+def settings() -> Result[Settings, Faults]:
     return catch(Settings.settings_cached, exception=ValueError)().map_error(faulted)
 ```
 

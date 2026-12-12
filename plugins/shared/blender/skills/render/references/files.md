@@ -24,7 +24,7 @@ Parts take pass display names, and channels take component suffixes in file orde
 `parts` keys each part's `ImageBuf` by its name in file order, an unreadable file failing once:
 
 ```python
-def parts(path: Path, /) -> Outcome[dict[str, OpenImageIO.ImageBuf]]:
+def parts(path: Path, /) -> Result[dict[str, OpenImageIO.ImageBuf], Faults]:
     match OpenImageIO.ImageBuf(str(path)):
         case OpenImageIO.ImageBuf(has_error=True) as failed:
             return Error(Fault.of(Reason.UNREADABLE, path, failed.geterror()))
@@ -48,14 +48,14 @@ Cryptomatte parts `<layer>.CryptoObjectNN`, `CryptoMaterialNN`, and `CryptoAsset
 Manifests hold raw hashes, and pixels hold float ids keeping sign and mantissa bits with the exponent clamped to 1 through 254. `matte` checks the layer and every name against the first part's header before reading a rank:
 
 ```python
-def matte(path: Path, layer: str, names: frozenset[str], /) -> Outcome[NDArray[np.float32]]:
+def matte(path: Path, layer: str, names: frozenset[str], /) -> Result[NDArray[np.float32], Faults]:
     def summed(held: dict[str, OpenImageIO.ImageBuf], manifest: dict[str, str], /) -> NDArray[np.float32]:
         hashes = np.array([int(manifest[name], 16) for name in names], np.uint32)
         ranks = np.concatenate([part.get_pixels(OpenImageIO.FLOAT) for key, part in held.items() if re.fullmatch(rf"{re.escape(layer)}\d+", key)], axis=-1)
         matched = np.isin(ranks.view(np.uint32)[..., ::2], hashes & 0x807FFFFF | np.clip(hashes >> 23 & 0xFF, 1, 254) << 23)
         return np.asarray(ranks[..., 1::2].sum(axis=-1, where=matched))
 
-    def manifested(held: dict[str, OpenImageIO.ImageBuf], /) -> Outcome[NDArray[np.float32]]:
+    def manifested(held: dict[str, OpenImageIO.ImageBuf], /) -> Result[NDArray[np.float32], Faults]:
         header = next(iter(held.values())).spec()
         return (
             option.of_optional(next((attribute.name for attribute in header.extra_attribs if attribute.name.startswith("cryptomatte/") and attribute.value == layer), None))

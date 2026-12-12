@@ -15,7 +15,7 @@ Dependent steps chain on one result: `await (await loaded(index)).bind(named).ab
 Each item holds one limiter token for its work, and a deadline inside `async with limiter` times the work alone, one outside counts the token wait. `move_on_after` ends its block at the deadline, and execution continues past it to the expiry fault:
 
 ```python
-async def bounded[S, T](step: Callable[[S], Awaitable[Outcome[T]]], limiter: anyio.CapacityLimiter, limit: timedelta, subject: S, /) -> Outcome[T]:
+async def bounded[S, T](step: Callable[[S], Awaitable[Result[T, Faults]]], limiter: anyio.CapacityLimiter, limit: timedelta, subject: S, /) -> Result[T, Faults]:
     async with limiter:
         with anyio.move_on_after(limit.total_seconds()):
             return await step(subject)
@@ -33,7 +33,7 @@ async def bounded[S, T](step: Callable[[S], Awaitable[Outcome[T]]], limiter: any
 Cancel scopes cancel at every checkpoint inside them until they exit. An `await` in a `finally` under a cancelled scope raises at its first checkpoint, before its cleanup runs. `staged` runs a step that writes a scratch path and removes the path on every exit under a shielded scope its `limit` ends:
 
 ```python
-async def staged[T](step: Callable[[anyio.Path], Awaitable[Outcome[T]]], limit: timedelta, scratch: anyio.Path, /) -> Outcome[T]:
+async def staged[T](step: Callable[[anyio.Path], Awaitable[Result[T, Faults]]], limit: timedelta, scratch: anyio.Path, /) -> Result[T, Faults]:
     try:
         return await step(scratch)
     finally:
@@ -59,7 +59,7 @@ Workers run synchronous code off the event loop through one call shape, `await <
 Workers run a whole synchronous pipeline in one call and return its `Result` to the loop as a value. msgspec refuses to load in a subinterpreter, and a module an interpreter worker imports takes package faults through `lazy` imports:
 
 ```python
-lazy from signals.faults import Fault, Outcome, Reason
+lazy from signals.faults import Fault, Faults, Reason
 
 
 @catch(exception=SyntaxError)
@@ -67,7 +67,7 @@ def imported(source: str, /) -> frozenset[str]:
     return frozenset(alias.name for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Import) for alias in node.names)
 
 
-async def modules(name: str, source: str, /) -> Outcome[frozenset[str]]:
+async def modules(name: str, source: str, /) -> Result[frozenset[str], Faults]:
     return (await to_interpreter.run_sync(imported, source)).map_error(partial(Fault.of, Reason.INVALID, name))
 ```
 

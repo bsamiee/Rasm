@@ -324,7 +324,7 @@ Writes follow socket creation, each step adding sockets the next one reads:
 Node clipboard operators copy whole nodes between trees through a node editor, any screen area serving once its `ui_type` names the tree class:
 
 ```python
-def pasted(context: bpy.types.Context, area: bpy.types.Area, nodes: tuple[bpy.types.Node, *tuple[bpy.types.Node, ...]], target: bpy.types.NodeTree, /) -> Outcome[frozenset[bpy.types.Node]]:
+def pasted(context: bpy.types.Context, area: bpy.types.Area, nodes: tuple[bpy.types.Node, *tuple[bpy.types.Node, ...]], target: bpy.types.NodeTree, /) -> Result[frozenset[bpy.types.Node], Faults]:
     match nodes[0].id_data:
         case bpy.types.NodeTree() as source:
             before = frozenset(target.nodes)

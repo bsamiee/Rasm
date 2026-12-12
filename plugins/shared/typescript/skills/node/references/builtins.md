@@ -6,12 +6,12 @@ Built-in modules that replace a package or have no Effect service.
 
 Storage and compression run in process:
 
-| [INDEX] | [MODULE]      | [EXPORTS]                                                     | [NOTES]                                                  |
-| :-----: | :------------ | :------------------------------------------------------------ | :------------------------------------------------------- |
-|  [01]   | `node:sqlite` | `DatabaseSync`, `Database`, `Statement*`, `Session`, `backup` | Sync (`Database` aliases `DatabaseSync`); `backup` async |
-|  [02]   | `node:vfs`    | `VirtualFileSystem`, `MemoryProvider`, `RealFSProvider`       | Includes `ZipProvider`, `ComposableProvider`             |
-|  [03]   | `node:zlib`   | `ZipFile`, `ZipEntry`, `ZipBuffer`, `createZipArchive*`       | Includes `zipFiles`; `ZipFile` is disposable             |
-|  [04]   | `node:zlib`   | `ZstdCompress`, `zstdCompress*`, `zstdDecompress*`, `crc32*`  | Streaming/one-shot Zstd and hardware CRC32C              |
+| [INDEX] | [MODULE]      | [EXPORTS]                                                    | [NOTES]                                      |
+| :-----: | :------------ | :----------------------------------------------------------- | :------------------------------------------- |
+|  [01]   | `node:sqlite` | `DatabaseSync`, `StatementSync`, `Session`, `backup`         | Sync, `backup` async                         |
+|  [02]   | `node:vfs`    | `VirtualFileSystem`, `MemoryProvider`, `RealFSProvider`      | Includes `ZipProvider`, `ComposableProvider` |
+|  [03]   | `node:zlib`   | `ZipFile`, `ZipEntry`, `ZipBuffer`, `createZipArchive*`      | Includes `zipFiles`; `ZipFile` is disposable |
+|  [04]   | `node:zlib`   | `ZstdCompress`, `zstdCompress*`, `zstdDecompress*`, `crc32*` | Streaming/one-shot Zstd and hardware CRC32C  |
 
 ## [02]-[CRYPTO_AND_NET]
 

@@ -11,7 +11,7 @@ Extensions read packaged files through `importlib.resources.files(__package__)` 
 Folders come from `Path.mkdir` under one `catch`, the `OSError` kept as the fault's cause:
 
 ```python
-def folder(package: str, /, *, name: str = "") -> Outcome[Path]:
+def folder(package: str, /, *, name: str = "") -> Result[Path, Faults]:
     path = Path(bpy.utils.extension_path_user(package, path=name))
     return catch(Path.mkdir, exception=OSError)(path, parents=True, exist_ok=True).map(lambda _: path).map_error(partial(Fault.of, Reason.UNWRITABLE, str(path)))
 ```
@@ -45,14 +45,14 @@ class Import(bpy.types.Operator, ImportHelper):
     filepath: Annotated[str, ImportHelper.__annotations__["filepath"]]
     filter_glob: Annotated[str, bpy.props.StringProperty(default="*.item;*.itm", options={"HIDDEN"})]
     directory: Annotated[str, bpy.props.StringProperty(subtype="DIR_PATH", options={"SKIP_SAVE", "HIDDEN"})]
-    files: Annotated[Elements[bpy.types.OperatorFileListElement], bpy.props.CollectionProperty(type=bpy.types.OperatorFileListElement, options={"SKIP_SAVE", "HIDDEN"})]
+    files: Annotated[Iterable[bpy.types.OperatorFileListElement], bpy.props.CollectionProperty(type=bpy.types.OperatorFileListElement, options={"SKIP_SAVE", "HIDDEN"})]
 
     @override
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:  # ty: ignore[incompatible-method-override]
         return self.invoke_popup(context)
 
     @override
-    def execute(self, context: bpy.types.Context) -> Returns:
+    def execute(self, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
         paths = tuple(Path(self.directory, file.name) for file in self.files) or (Path(self.filepath),)
         created = tuple(data.objects.new(path.stem, None) for data in option.of_optional(context.blend_data).to_list() for path in paths)
         if context.scene and (collection := context.collection):

@@ -49,7 +49,7 @@ Reads hold by root:
 - Interpreter: `<python>` reads release its root installs, as `uv pip list` reads the environment `VIRTUAL_ENV` names
 - Installs: `[tool.uv]` `default-groups = "all"` installs every dependency group, and step 3's command reads any root package with no install
 - Imports: inventories import each module, and modules missing optional dependencies print their error in inventory and stay unread
-- Members: `<python> -m inspect` reads class members (`expression.core.option:Some.map`), as `type` aliases hold no members
+- Members: `<python> -m inspect` reads class members (`expression.core.option:Some.map`), as a union (`Option`) holds no members
 - Blender: modules importing `bpy` load inside Blender alone, read through step 9 and `bpy-stubs`, `rna_enums` literals included
 
 ## [03]-[MAPPING]
@@ -120,7 +120,7 @@ Python binds every name at runtime in its module or class namespace, and classes
 - Builtins: `msgspec.to_builtins` and `msgspec.structs.asdict` write record mappings, in place of dict literals spelling each field
 - Shapes: `msgspec.inspect.type_info` lists fields with wire names, defaults, and bounds, and flag, column, and key lists derive from records
 - Unions: `type Shape = Circle | Rect` over cases of one tagged base, folded by one `match` with class patterns, `@case` where no codec reads it
-- Types: `typing.get_args` over alias `__value__` lists `Literal` or union members at runtime, `Self` and `type(self)` name the class
+- Types: `typing.get_args` over the `__value__` of a `type` lists `Literal` or union members at runtime, `Self` and `type(self)` name the class
 - Signatures: `**P` with `Concatenate`, `*Ts`, and `Unpack[TypedDict]` state wrapper parameters from their callee, `TypeForm` type arguments
 
 [EXPRESSIONS]:

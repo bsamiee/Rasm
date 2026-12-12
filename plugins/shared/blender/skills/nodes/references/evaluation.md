@@ -17,14 +17,7 @@ Tree edits reach every user's next evaluation, nested groups included:
 Evaluate built-in nodes (Noise, Voronoi, Map Range, Color Ramp, Math) for their values in place of a numpy port. Shader texture and converter nodes run in geometry trees, an unlinked texture `Vector` reading `Position`, over one scratch point cloud in one depsgraph pass:
 
 ```python
-def sampled(context: bpy.types.Context, points: NDArray[np.float32], field: Callable[[bpy.types.NodeTree], bpy.types.NodeSocket], /) -> Option[Buffer]:
-    def copied(stored: bpy.types.Attribute) -> Option[Buffer]:
-        match stored.bl_rna.properties["data"], stored.path_resolve("data"):
-            case bpy.types.CollectionProperty(fixed_type=bpy.types.bpy_struct() as item), bpy.types.bpy_prop_collection() as values:
-                return Some(column(values, type(item), next(prop.identifier for prop in item.properties if not prop.is_readonly)))
-            case _:
-                return NOTHING
-
+def sampled(context: bpy.types.Context, points: NDArray[np.float32], field: Callable[[bpy.types.NodeTree], bpy.types.NodeSocket], /) -> Option[NDArray[np.bool | np.int32 | np.float32]]:
     name = f".{sampled.__name__}"
     cloud = bpy.data.pointclouds.new(name)
     holder = bpy.data.objects.new(name, cloud)
@@ -49,7 +42,12 @@ def sampled(context: bpy.types.Context, points: NDArray[np.float32], field: Call
         modifier.node_group = tree
         scene.collection.objects.link(holder)
         geometry = holder.evaluated_get(context.evaluated_depsgraph_get()).evaluated_geometry()
-        return option.of_optional(geometry.pointcloud).bind(lambda held: option.of_optional(held.attributes.get(name))).bind(copied)
+        stored = option.of_optional(geometry.pointcloud).bind(lambda held: option.of_optional(try_downcast(bpy.types.Attribute, held.attributes.get(name))))
+        match stored.map(lambda held: (held.bl_rna.properties["data"], held.path_resolve("data"))).to_optional():
+            case bpy.types.CollectionProperty(fixed_type=bpy.types.bpy_struct() as described), bpy.types.bpy_prop_collection() as values:
+                return Some(column(values, type(described), next(prop.identifier for prop in described.properties if not prop.is_readonly)))
+            case _:
+                return NOTHING
 ```
 
 `sampled(context, points, lambda tree: tree.nodes.new(bpy.types.ShaderNodeTexNoise.__name__).outputs["Fac"])` returns each point's noise factor, and a Noise to Map Range to Color Ramp `field` returns ramp colors in one pass:

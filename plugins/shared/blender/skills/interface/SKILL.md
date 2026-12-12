@@ -103,7 +103,7 @@ Layout panels fold sections inside a draw:
 Settings draw a struct's own properties in declaration order with the label, tooltip, unit, and range each `bpy.props` call states. `use_<name>` booleans beside `<name>` draw in the value's row under its heading, dimming the value while off. Collections draw as a list over `<name>_index`, nested groups as a layout panel:
 
 ```python
-def drawn(layout: bpy.types.UILayout, struct: Struct, /, *, switch: str = "use_{}", index: str = "{}_index", listtype_name: str = UI_UL_list.__name__) -> None:
+def drawn(layout: bpy.types.UILayout, struct: "bpy.types.bpy_struct[object]", /, *, switch: str = "use_{}", index: str = "{}_index", listtype_name: str = UI_UL_list.__name__) -> None:
     rna = struct.bl_rna
     bases = option.of_optional(try_downcast(bpy.types.Struct, rna)).bind(lambda held: option.of_optional(held.base)).to_list()
     inherited = frozenset(prop.identifier for base in bases for prop in base.properties)
@@ -250,10 +250,10 @@ class WeightedList(bpy.types.UIList):
         self,
         context: bpy.types.Context | None,
         layout: bpy.types.UILayout,
-        data: Struct | None,
-        item: Struct | None,
+        data: object,
+        item: object,
         icon: int | None,
-        active_data: Struct,
+        active_data: object,
         active_property: str | None,
         index: int | None = 0,
         flt_flag: int | None = 0,
@@ -262,8 +262,8 @@ class WeightedList(bpy.types.UIList):
         layout.prop(item, "weight", text="")
 
     @override
-    def filter_items(self, context: bpy.types.Context | None, data: Struct | None, property: str) -> tuple[list[int], list[int]]:
-        items: Elements[bpy.types.PropertyGroup] = getattr(data, property)
+    def filter_items(self, context: bpy.types.Context | None, data: object, property: str) -> tuple[list[int], list[int]]:
+        items: bpy.types.bpy_prop_collection[bpy.types.PropertyGroup] = getattr(data, property)
         items.foreach_get("hidden", hidden := np.empty(len(items), np.bool_))
         items.foreach_get("weight", weights := np.empty(len(items), np.float32))
         named = UI_UL_list.filter_items_by_name(self.filter_name, self.bitflag_filter_item, items, reverse=self.use_filter_invert)

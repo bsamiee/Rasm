@@ -59,14 +59,11 @@ Built-in property panels poll `context.engine in cls.COMPAT_ENGINES`. Engines jo
 One table of fills over normalized coordinates registers passes, writes every layer, view, and border window, and bakes from surface UVs:
 
 ```python
-type Fill = Callable[[NDArray[np.float32]], NDArray[np.float32]]
-
-
 class Engine(bpy.types.RenderEngine):
     bl_idname = "ITEM_ENGINE"
     bl_label = "Item"
 
-    passes: ClassVar[Mapping[str, tuple[str, Literal["COLOR", "VECTOR", "VALUE"], Fill]]] = MappingProxyType({
+    passes: ClassVar[Mapping[str, tuple[str, Literal["COLOR", "VECTOR", "VALUE"], Callable[[NDArray[np.float32]], NDArray[np.float32]]]]] = MappingProxyType({
         "Combined": ("RGBA", "COLOR", lambda uv: np.concatenate((uv, np.zeros_like(uv[..., :1]), np.ones_like(uv[..., :1])), axis=-1)),
         "Coverage": ("X", "VALUE", lambda uv: uv[..., :1]),
     })

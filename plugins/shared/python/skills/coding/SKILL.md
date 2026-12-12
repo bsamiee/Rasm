@@ -36,7 +36,7 @@ def smoothstep[V: (float, npt.NDArray[np.float64])](values: V, /) -> V:
 
 ### [01.1]-[TOTAL_FUNCTIONS]
 
-Functions failing on part of their input narrow it to a validated type or widen output to `Option[T]` or `Outcome[T]`:
+Functions failing on part of their input narrow it to a validated type or widen output to `Option[T]` or `Result[T, E]`:
 - `int -> Tier` is incomplete when some integers fail validation, `Quantity -> Tier` over a validated record covers every value
 - `dict.get`, `next`, `min`, and `max` take the value for absence as an argument, and `x or default` replaces `0` and `""`
 - `TypeIs[T]` predicates narrow both branches and `filter`, and `tuple(filter(<predicate>, values))` types `tuple[T, ...]`
@@ -54,18 +54,18 @@ Pure functions read their arguments alone, and mutating a local that stays in it
 
 Higher-order functions own fixed control flow and take the varying rule as a function, which `partial` binds over a top-level function:
 - Parameters run dependency, policy, then subject, and `partial` binds a prefix
-- Prefixes building a costly value (a decoder, a compiled pattern) return a closure, where a `partial` builds it per call
+- Prefixes building a costly value (a decoder) return a closure, as does a generic `def` returning a `Result`, its `partial` typed `Error` by ty
 - Callables pass as themselves (`map(str.strip, lines)`, `reduce(Box.merged, boxes)`)
 - Key functions are lambdas or unbound methods (`str.casefold`), as `attrgetter`, `itemgetter`, and `methodcaller` type results `Any`
 
-`read` owns the catch and its fault once, and each reader is a `partial` over the function it applies, `partial(read, Path.read_text)` for text:
+`read` owns the catch and its fault once and returns the reader a function makes, `read(Path.read_text)` for text:
 
 ```python
-def read[T](reader: Callable[[Path], T], path: Path, /) -> Outcome[T]:
-    return catch(reader, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
+def read[T](reader: Callable[[Path], T], /) -> Callable[[Path], Result[T, Faults]]:
+    return lambda path: catch(reader, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
 
 
-content = partial(read, Path.read_bytes)
+content = read(Path.read_bytes)
 ```
 
 ## [02]-[EXPRESSIONS]
@@ -117,7 +117,7 @@ class Watch(msgspec.Struct, frozen=True):
 
 ## [03]-[RECORDS]
 
-Domain values no language or package type (`datetime`, `Path`, `ndarray`) states are frozen `msgspec.Struct` records: slotted, hashable, matchable. Fields state constraints as `Meta` bounds, a `type` alias names each bounded domain fields share, and behavior is a method or property. `Ramp` bounds each stop and the stop count, checks stop order in `__post_init__`, and derives a value no field stores:
+Domain values no language or package type (`datetime`, `Path`, `ndarray`) states are frozen `msgspec.Struct` records: slotted, hashable, matchable. Fields state constraints as `Meta` bounds, and behavior is a method or property. `type` declares a bounded domain fields share or a union of cases, and every other type is spelled at its use or declared as a record, as an alias hides the type it renames. `Ramp` bounds each stop and the stop count, checks stop order in `__post_init__`, and derives a value no field stores:
 
 ```python
 type Unit = Annotated[float, msgspec.Meta(ge=0.0, le=1.0)]
@@ -140,7 +140,7 @@ class Ramp(msgspec.Struct, frozen=True):
 - Parts a projection reads together by position are a typed tuple (`tuple[Unit, Positive]`), parts read by name are record fields
 - Decoders enforce `Meta` and constructors skip it, `msgspec.convert(mapping, Ramp)` validates and `Ramp(...)` trusts its caller
 - `__post_init__` raises `ValueError` for cross-field invariants on every construction, decode, and replacement
-- Transitions run `copy.replace`, where ty and mypy check each keyword, and a transition that can break an invariant returns an `Outcome`
+- Transitions run `copy.replace`, where ty and mypy check each keyword, and a transition that can break an invariant returns a `Result`
 - Methods returning `copy.replace(self, ...)` declare the class name, as ty types it apart from `Self`
 - Fields hold frozen typed values (`tuple[T, ...]`, `frozenset[T]`, `frozendict[K, V]`, a frozen record), hashing a record hashes every field
 - Fields no consumer reads apart from another merge into it, and optional fields set together are one optional record
@@ -176,7 +176,7 @@ def area(shape: Shape, /) -> float:
 ```
 
 `msgspec.json.decode(raw, type=tuple[Shape, ...])` dispatches each element by `kind` in one pass, and `math.fsum(map(area, shapes))` sums them:
-- Consumers take the `Shape` alias, and a new case adds its arm to every `match` over it
+- Consumers take `Shape`, and a new case adds its arm to every `match` over it
 - Cases extend the tagged base directly and restate `frozen=True`, as ty and mypy read it per class
 
 ### [03.2]-[DERIVATION]
@@ -207,11 +207,11 @@ class Tier(IntEnum):
 
 Fallible functions return a result type, one type per concern:
 
-| [INDEX] | [TYPE]       | [CONCERN]                                          |
-| :-----: | :----------- | :------------------------------------------------- |
-|  [01]   | `T \| None`  | Absence one `match` reads                          |
-|  [02]   | `Option[T]`  | Absence that nests or chains                       |
-|  [03]   | `Outcome[T]` | Expected failure with reasons, first failure stops |
+| [INDEX] | [TYPE]         | [CONCERN]                                          |
+| :-----: | :------------- | :------------------------------------------------- |
+|  [01]   | `T \| None`    | Absence one `match` reads                          |
+|  [02]   | `Option[T]`    | Absence that nests or chains                       |
+|  [03]   | `Result[T, E]` | Expected failure with reasons, first failure stops |
 
 Input boundaries select the result type and functions keep it. One boundary converts it through the member named for its target (`to_result_with`, `to_option`, `option.of_optional`, `to_optional`):
 - `default_value` and `default_with` supply a default the domain defines for absence or failure
@@ -220,13 +220,9 @@ Input boundaries select the result type and functions keep it. One boundary conv
 
 ### [04.1]-[ERRORS]
 
-Exceptions mark a violated precondition or a third-party raise a boundary converts. One `Fault` record serves every package, its `reason` an enum member holding the message template, and `message` renders each held value once by its kind. `Fault.of` returns the non-empty tuple every fault builder needs:
+Exceptions mark a violated precondition or a third-party raise a boundary converts. One `Fault` record serves every package, its `reason` an enum member holding the message template, and `message` renders each held value once by its kind. `Faults` holds at least one fault, and `Fault.of` builds it for every fault builder:
 
 ```python
-type Faults = tuple[Fault, *tuple[Fault, ...]]
-type Outcome[T, E = Faults] = Result[T, E]
-
-
 class Reason(StrEnum):
     ABSENT = "{subject} holds no {member}"
     INVALID = "{subject} is invalid. {cause}"
@@ -237,18 +233,10 @@ class Reason(StrEnum):
     FAILED = "{subject} failed. {cause}"
 
 
-def shown(value: object, /) -> str:
-    match value:
-        case str():
-            return value
-        case os.PathLike():
-            return os.fsdecode(value)
-        case tuple():
-            return shlex.join(map(str, value))
-        case type():
-            return value.__qualname__
-        case _:
-            return reprlib.repr(value)
+shown = singledispatch(reprlib.repr)
+shown.register(str | os.PathLike, os.fsdecode)
+shown.register(tuple, lambda value: shlex.join(map(str, value)))
+shown.register(type | FunctionType, lambda value: value.__qualname__)
 
 
 class Fault(msgspec.Struct, frozen=True, kw_only=True):
@@ -263,12 +251,20 @@ class Fault(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(cls, reason: StrEnum, subject: object, cause: object = "", /, *, member: object = "") -> Faults:
-        return (cls(reason=reason, subject=subject, member=member, cause=cause),)
+        return Faults(cls(reason=reason, subject=subject, member=member, cause=cause))
+
+
+class Faults(msgspec.Struct, frozen=True):
+    first: Fault
+    rest: tuple[Fault, ...] = ()
+
+    def __iter__(self) -> Iterator[Fault]:
+        return iter((self.first, *self.rest))
 ```
 
 `reason` takes a member of any package's reason enum, with one member and its template per failure a consumer handles apart:
 - `subject` holds the refused value and `member` the member or bound it misses, each as the value `shown` prints, and `cause` a caught exception
-- `Outcome[T]` fails with `Faults`, and `Outcome[T, OSError]` with an exception its caller converts
+- `Result[T, Faults]` fails with faults, and `Result[T, OSError]` with an exception its caller converts
 - Numbers print through a format spec (`{count:,}`, `{ratio:.2%}`), quantities through `pint`'s `~P`, and durations as their `timedelta`
 - `partial(Fault.of, <reason>, <subject>)` serves `map_error` and `filter_with` with the refused value as `cause`, and `to_result_with` with none
 - Consumers classify a fault by its `reason` member or by a class pattern on its `cause`
@@ -277,7 +273,7 @@ class Fault(msgspec.Struct, frozen=True, kw_only=True):
 Calls raising one class run under `catch`, an overloaded one in a typed `def` under `@catch`, and calls raising unrelated classes take a `try`. `ran` keeps native launch and exit exceptions as its fault cause:
 
 ```python
-def ran(program: str, /, *args: str, stdout: int | None = None) -> Outcome[subprocess.CompletedProcess[bytes]]:
+def ran(program: str, /, *args: str, stdout: int | None = None) -> Result[subprocess.CompletedProcess[bytes], Faults]:
     try:
         return Ok(subprocess.run((program, *args), stdout=stdout, check=True))
     except (OSError, subprocess.CalledProcessError) as error:
@@ -302,7 +298,7 @@ Give each step a function, and select its operator by signature and by whether s
 Checks reading a value alone are `Meta` bounds or `__post_init__` on its record, and chains hold checks reading a runtime value (a range, a held set). Independent checks combine through `paired`:
 
 ```python
-def accepted(sizes: range, names: frozenset[str], entry: Entry, /) -> Outcome[Entry]:
+def accepted(sizes: range, names: frozenset[str], entry: Entry, /) -> Result[Entry, Faults]:
     return paired(
         Ok(entry.size).filter_with(sizes.__contains__, partial(Fault.of, Reason.OUTSIDE, "size", member=sizes)),
         Ok(entry.name).filter_with(names.__contains__, partial(Fault.of, Reason.OUTSIDE, "name", member=names)),
@@ -327,13 +323,13 @@ EXITS = frozendict[StrEnum, int]({
 
 def status(faults: Faults, /) -> int:
     match faults:
-        case (Fault(cause=subprocess.CalledProcessError(returncode=code)),):
+        case Faults(Fault(cause=subprocess.CalledProcessError(returncode=code)), ()):
             return code
-        case (first, *_):
+        case Faults(first):
             return EXITS[first.reason]
 
 
-def exited(outcome: Outcome[int], /) -> int:
+def exited(outcome: Result[int, Faults], /) -> int:
     sys.stderr.writelines(f"{fault.message}\n" for fault in outcome.swap().default_value(()))
     return outcome.map_error(status).merge()
 ```
@@ -344,15 +340,15 @@ Lone failed children exit with their own status, other faults with the status of
 
 ### [05.1]-[CODECS]
 
-Decode external bytes or builtins in one typed call through `msgspec.<format>.decode(raw, type=T)` or `msgspec.convert`. Module-level codecs hold a fixed type or decoder-only options (JSON `float_hook`). `TypeForm[T]` parameters accept any type form, a `type` alias over `Annotated` included, and type the result as `T`. `stored` builds one decoder per form and returns the reader of its files:
+Decode external bytes or builtins in one typed call through `msgspec.<format>.decode(raw, type=T)` or `msgspec.convert`. Module-level codecs hold a fixed type or decoder-only options (JSON `float_hook`). `TypeForm[T]` parameters accept any type form, `Annotated` included, and type the result as `T`. `stored` builds one decoder per form and returns the reader of its files:
 
 ```python
-def stored[T](form: TypeForm[T], /) -> Callable[[Path], Outcome[T]]:
+def stored[T](form: TypeForm[T], /) -> Callable[[Path], Result[T, Faults]]:
     decode = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
     return lambda path: content(path).bind(lambda raw: decode(raw).map_error(partial(Fault.of, Reason.INVALID, path)))
 ```
 
-`stored(Ports)(path)` over `type Ports = tuple[Annotated[int, msgspec.Meta(ge=1, le=65535)], ...]` reads as `Outcome[tuple[int, ...]]`:
+`stored(tuple[Annotated[int, msgspec.Meta(ge=1, le=65535)], ...])(path)` reads as `Result[tuple[int, ...], Faults]`:
 - `DecodeError` covers malformed input and its subclass `ValidationError` a schema mismatch
 - Wire records apart from domain records exist only where units or nesting differ, and `rename=` covers names
 - Files a program owns are read by key path at their use site, schemas validate input a program does not own
@@ -365,7 +361,7 @@ Inject a snapshot value, an on-demand function, or a `Protocol` each platform im
 
 ```python
 @contextmanager
-def opened(paths: Sequence[Path], /) -> Generator[Outcome[tuple[BufferedReader, ...]]]:
+def opened(paths: Sequence[Path], /) -> Generator[Result[tuple[BufferedReader, ...], Faults]]:
     with ExitStack() as stack:
         yield catch(tuple, exception=OSError)(stack.enter_context(path.open("rb")) for path in paths).map_error(partial(Fault.of, Reason.UNREADABLE, tuple(paths)))
 ```
@@ -380,7 +376,7 @@ Failed opens release every stream opened before them at scope exit, and the body
 Concurrent regions are anyio task groups, tasks return results that cancel no sibling on an expected failure, and exception groups hold defects. `catch` and `bind` span no `await`, and an `async def` holds an awaited raising call in `try` and returns `Error` from its handler:
 
 ```python
-async def loaded(path: anyio.Path, /) -> Outcome[bytes]:
+async def loaded(path: anyio.Path, /) -> Result[bytes, Faults]:
     try:
         return Ok(await path.read_bytes())
     except OSError as error:
@@ -418,17 +414,17 @@ Each module holds one owner, and imports point down its layers, absolute from it
 from expression.extra.result import catch
 lazy import numpy as np
 
-lazy from signals import Samples
+lazy from signals import Trace
 
 
 @catch(exception=ValueError)
-def smoothed(values: Samples, weights: Samples, /) -> Samples:
-    return np.convolve(values, weights / weights.sum(), mode="same")
+def level(trace: Trace, share: float, /) -> float:
+    return float(np.quantile(trace.volts, share))
 ```
 
-`expression` loads with the module for the decorator `smoothed` reads, `numpy` at the first call, and `Samples` at the first read of the function's annotations:
+`expression` loads with the module for the decorator `level` reads, `numpy` at the first call, and `Trace` at the first read of the function's annotations:
 - Sources take one statement, `import <module>` read through attributes or `from <module> import <names>`
-- Imports bind each name as its source declares it or as its import convention aliases it (`np`)
+- Imports bind each name as its source declares it, community names (`np`, `npt`, `sp`) the one rename
 - Names another import or definition holds read through their module (`msgspec.Struct`)
 - Each package's `__init__.py` is its entry: a docstring, one import per private module of its public names, and `__all__`
 - Private modules and internal subpackages take `_`, siblings import them by that path and re-export nothing
@@ -447,7 +443,7 @@ def smoothed(values: Samples, weights: Samples, /) -> Samples:
 `lazy` binds a proxy and loads its module at the first read of the name, a saving only for a module nothing loads at startup or import time (`sys`, `os`, `abc`, a module an eager import loads):
 - Import-time reads (base, decorator, default argument, module constant, class body) reify a name, and its import stays eager
 - Records read their field annotations at class creation (`msgspec.Struct`, dataclass, `NamedTuple`), and those names reify there
-- Function annotations and `type` alias values reify at their first read
+- Function annotations and `type` values reify at their first read
 - `lazy import a.b.c` binds `a`, and a read of `a.b.c.X` loads `a`, `a.b`, then `a.b.c`
 - Failed loads raise at the first read, chained to the `lazy` statement, and each later read retries
 - `lazy` imports raise `SyntaxError` inside `try`, a function, or a class body, and as `lazy from <module> import *`

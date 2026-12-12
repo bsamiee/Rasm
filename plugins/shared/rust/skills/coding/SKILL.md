@@ -160,11 +160,11 @@ pub enum Delivery {
 
 ### [03.2]-[CONSTRAINED_VALUES]
 
-Rules the domain owns become types whose constructor enforces them, and the inner value is reachable only through that constructor:
+Rules the domain owns (a range, a sorted list) become types only their constructor builds, and each operation takes and returns the type:
 - `nutype` declares a validated newtype with its `<Name>Error` enum, or returns the crate error through `validate(with = <fn>, error = <Error>)`
 - Floats ruled by sign and finiteness alone take their `typed_floats` type (`tf64::StrictlyPositiveFinite`), and `nutype` holds a rule beyond it
 - Values whose consumers read a derived quantity are a struct holding it, its constructor computing and testing it once
-- Invariants consumers rely on (a sorted list) are a type each operation takes and returns
+- Concepts with no rule keep the type they have, a foreign or generic type written at each use (`Vec<Line>`) in place of a `type` alias
 - Guarded records declare `pub mut(self)` fields (`mut_restriction`), read and matched anywhere, built and written in their module alone
 - Plain `pub` fields hold values no rule across fields constrains, each in its foreign type and unwrapped at the raw call reading it
 - Constants build in a const context, an invalid value failing the build, and a `NonZero` constant is `NonZero::new(<value>).unwrap()`
@@ -306,7 +306,7 @@ Traits state a capability a consumer needs, and dispatch follows what varies and
 - Associated types hold an output the implementor decides, and generic parameters a choice the caller makes
 - Traits declare `async fn`, and a function spawning its future bounds it there (`G: Gateway<apply(..): Send>` under `return_type_notation`)
 - Traits one crate implements are `pub impl(crate) trait` (`impl_restriction`)
-- Bounds name the traits whose members a generic body calls, and bounds repeated across signatures are one trait alias (`trait_alias`)
+- Bounds name the traits whose members a generic body calls, and bounds more than one function reads are stated once on their `impl` block
 - Members restated across traits are one supertrait, and a trait with one implementor no caller fills is an inherent `impl` on a crate type
 - Operations on a foreign type are functions generic over the bound they read, a trait existing for many implementations or a contract a caller fills
 - Extension traits are a public `<Trait>Ext: <Trait>` with one blanket impl over `T: <Trait> + ?Sized` and provided methods continuing call chains

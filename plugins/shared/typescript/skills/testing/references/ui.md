@@ -99,9 +99,7 @@ End-to-end suites run a built app or extension, with `trace: 'retain-on-failure'
 import { test } from '@playwright/test';
 import { Effect } from 'effect';
 
-type Server = Effect.Success<typeof startServer>;
-
-const appTest = test.extend<{ readonly resetState: void }, { readonly server: Server }>({
+const appTest = test.extend<{ readonly resetState: void }, { readonly server: Effect.Success<typeof startServer> }>({
     server: [
         ({}, use) => Effect.runPromise(Effect.scoped(Effect.flatMap(startServer, (server) => Effect.promise(() => use(server))))),
         { scope: 'worker' },

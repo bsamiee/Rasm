@@ -56,8 +56,6 @@ Per-element geometry data sits in attributes, each built-in layer existing once 
 Collection `foreach_get` and `foreach_set` take a flat sequence of `len(collection)` times member width. RNA raw access copies matching types as one buffer for contiguous storage and per item for strided members, converting other values per element. Dtype and shape derive from item-class RNA, enum members reading each item's `value`:
 
 ```python
-type Buffer = NDArray[np.bool | np.int32 | np.float32]
-
 STORED: MappingProxyType[type[bpy.types.Property], type[np.bool | np.int32 | np.float32]] = MappingProxyType({
     bpy.types.BoolProperty: np.bool,
     bpy.types.IntProperty: np.int32,
@@ -66,12 +64,10 @@ STORED: MappingProxyType[type[bpy.types.Property], type[np.bool | np.int32 | np.
 })
 
 
-def column[T: Struct](items: Elements[T], kind: type[T], member: str, /) -> Buffer:
-    match kind.bl_rna.properties[member]:
-        case bpy.types.BoolProperty(array_dimensions=dims) | bpy.types.IntProperty(array_dimensions=dims) | bpy.types.FloatProperty(array_dimensions=dims) as described:
-            buffer: Buffer = np.empty((len(items), *np.trim_zeros(np.asarray(dims))), STORED[type(described)])
-        case described:
-            buffer = np.empty(len(items), STORED[type(described)])
+def column[T: bpy.types.bpy_struct[object]](items: "bpy.types.bpy_prop_collection[T]", kind: type[T], member: str, /) -> NDArray[np.bool | np.int32 | np.float32]:
+    described = kind.bl_rna.properties[member]
+    dims = np.trim_zeros(np.asarray(described.array_dimensions)) if isinstance(described, bpy.types.BoolProperty | bpy.types.IntProperty | bpy.types.FloatProperty) else ()
+    buffer = np.empty((len(items), *dims), STORED[type(described)])
     items.foreach_get(member, buffer.reshape(-1))
     return buffer
 ```
@@ -98,27 +94,27 @@ Buffers follow host storage:
 Exporters transform the temporary evaluated mesh in place through `Mesh.transform` and copy its buffers out before `to_mesh_clear`:
 
 ```python
-type Surface = tuple[Buffer, Buffer, Buffer]
+class Surface(msgspec.Struct, frozen=True, eq=False):
+    positions: NDArray[np.float32]
+    corners: NDArray[np.int32]
+    starts: NDArray[np.int32]
 
 
 def surface(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, /) -> Option[Surface]:
     evaluated: bpy.types.Object = source.evaluated_get(depsgraph)
-
-    def read(mesh: bpy.types.Mesh) -> Option[Surface]:
-        match mesh.attributes["position"], mesh.attributes[".corner_vert"]:
-            case bpy.types.FloatVectorAttribute(data=positions), bpy.types.IntAttribute(data=corners):
-                mesh.transform(evaluated.matrix_world)
-                return Some((
-                    column(positions, bpy.types.FloatVectorAttributeValue, "vector"),
-                    column(corners, bpy.types.IntAttributeValue, "value"),
-                    column(mesh.polygons, bpy.types.MeshPolygon, "loop_start"),
-                ))
-            case _:
-                return NOTHING
-
     with ExitStack() as scope:
         scope.callback(evaluated.to_mesh_clear)
-        return option.of_optional(evaluated.to_mesh()).bind(read)
+        if (mesh := evaluated.to_mesh()) is None:
+            return NOTHING
+        mesh.transform(evaluated.matrix_world)
+        match mesh.attributes["position"], mesh.attributes[".corner_vert"]:
+            case bpy.types.FloatVectorAttribute(data=placed), bpy.types.IntAttribute(data=cornered):
+                positions = np.asarray(column(placed, bpy.types.FloatVectorAttributeValue, "vector"), np.float32)
+                corners = np.asarray(column(cornered, bpy.types.IntAttributeValue, "value"), np.int32)
+                starts = np.asarray(column(mesh.polygons, bpy.types.MeshPolygon, "loop_start"), np.int32)
+                return Some(Surface(positions, corners, starts))
+            case held:
+                raise TypeError(held)
 ```
 
 `to_mesh()` returns `None` for geometry evaluating to no mesh (an empty curve) and raises `RuntimeError` on a camera, empty, or point cloud.

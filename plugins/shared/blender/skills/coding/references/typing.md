@@ -3,11 +3,11 @@
 ## [01]-[ANNOTATIONS]
 
 Blender's Python 3.13 evaluates module, class, and signature annotations as their statement runs. `register_class` resolves every annotation on a registrable class and its bases through `typing.get_type_hints` in its module:
-- Stub-generic `bpy_struct` and `bpy_prop_collection` raise `TypeError` on a runtime subscript, and annotations reach them through a `type` alias
-- Stub-only names (`bpy.stub_internal`, `TYPE_CHECKING` imports) stay unbound at runtime, and a `type` alias value evaluates on first read alone
-- Signatures name earlier declarations and aliases, a quote holding a later declaration
+- Stub-generic `bpy_struct` and `bpy_prop_collection` raise `TypeError` on a runtime subscript, and signatures quote them whole
+- Stub-only names (`bpy.stub_internal`, `TYPE_CHECKING` imports) stay unbound at runtime, and signatures quote the name inside its container
+- Signatures name earlier declarations and quote a later one, and type parameter bounds and local annotations stay unevaluated and take no quote
 - Unresolvable annotations raise at `register_class` on `PropertyGroup` and `AddonPreferences` classes or bases, and leave `Operator` with no property
-- Registrable classes annotate properties and runtime-bound names alone
+- Registrable classes annotate properties and runtime-bound names alone, as quotes evaluate too, and a `CollectionProperty` takes `Iterable[<item>]`
 - Extension classes declare `Annotated[<type>, <bpy.props call>]` and register as `type(<name>, (<class>,), {"__annotations__": annotated(<class>)})`
 - Classes an MCP run or `blender:host` script registers take the bare `bpy.props` call
 - `register_class` registers nothing from an `Annotated` hint and prints no error, and a bare call takes `# ty: ignore[invalid-type-form]`
@@ -16,18 +16,14 @@ Blender's Python 3.13 evaluates module, class, and signature annotations as thei
 
 ```python
 if TYPE_CHECKING:
-    from bpy.stub_internal.rna_enums import OperatorReturnItems
-
-type Returns = set[OperatorReturnItems]
-type Elements[T] = bpy.types.bpy_prop_collection[T]
-type Struct = bpy.types.bpy_struct[object]
+    from bpy.stub_internal import rna_enums
 
 
 def annotated(form: type, /) -> dict[str, bpy.props._PropertyDeferred]:
     return {name: definition for name, hint in get_type_hints(form, include_extras=True).items() for definition in (hint, *get_args(hint)) if isinstance(definition, bpy.props._PropertyDeferred)}
 ```
 
-Aliases import and run in Blender, `Returns` typing `execute`, `invoke`, and `modal` returns, `Elements[bpy.types.Object]` a `collection.objects` parameter, and `Struct` any RNA struct. `annotated` returns every definition a class and its bases declare, bases first. `rna_enums` literals type every static host enum value (`OperatorReturnItems`, `EventTypeItems`, `OperatorTypeFlagItems`). mypy narrowing compares each member of a declared union with each narrowed member at every read and class pattern, a cost a large `rna_enums` literal multiplies, and a `match` over such a parameter reads through a local typed as the union its arms test (`Path | bpy.types.ID | str`).
+`execute`, `invoke`, and `modal` return `set["rna_enums.OperatorReturnItems"]`, a `collection.objects` parameter takes `"bpy.types.bpy_prop_collection[bpy.types.Object]"`, and any RNA struct is `"bpy.types.bpy_struct[object]"`. `annotated` returns every definition a class and its bases declare, bases first. `rna_enums` literals type every static host enum value (`OperatorReturnItems`, `EventTypeItems`, `OperatorTypeFlagItems`). mypy narrowing compares each member of a declared union with each narrowed member at every read and class pattern, a cost a large `rna_enums` literal multiplies, and a `match` over such a parameter reads through a local typed as the union its arms test (`Path | bpy.types.ID | str`).
 
 ## [02]-[STUB_DEFECTS]
 
@@ -44,7 +40,7 @@ Stub defects take their row's form, and suppressions stay only where a live run 
 |  [07]   | Dynamic enum values as literals              | Live items                     | `setattr` under `catch(exception=TypeError)`         |
 |  [08]   | Data and node `new` as base class            | Subclass the call names        | Class pattern or `isinstance`                        |
 |  [09]   | Collection `get(key)` as `None`              | Item or `None`                 | `<item type> \| None` local                          |
-|  [10]   | `bpy_prop_collection` outside `Sequence`     | Indexes, iterates, takes `len` | `Iterable[T]` parameter, else `Elements[T]`          |
+|  [10]   | `bpy_prop_collection` outside `Sequence`     | Indexes, iterates, takes `len` | `Iterable[T]` parameter, else quoted generic         |
 |  [11]   | `Menu.append` draw as `draw(context)`        | `draw(self, context)`          | Two-parameter draw, `invalid-argument-type`          |
 |  [12]   | `bl_ui` classes on `_bpy_types` bases        | `bpy.types` class subclasses   | `type[bpy.types.Panel]` local, `invalid-assignment`  |
 |  [13]   | `gpu.matrix` stack contexts as plain classes | Context managers               | `push` with a `pop` callback                         |

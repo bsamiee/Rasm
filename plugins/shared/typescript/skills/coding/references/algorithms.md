@@ -88,19 +88,17 @@ Folds take one function per tree case, so each evaluation is a record and recurs
 import { BigInt, Data, HashMap, Match, Option, Result } from 'effect';
 
 type Sum = Data.TaggedEnum<{ Literal: { value: bigint }; Name: { id: string }; Add: { terms: ReadonlyArray<Sum> } }>;
-type Algebra<B> = { readonly Literal: (value: bigint) => B; readonly Name: (id: string) => B; readonly Add: (terms: ReadonlyArray<B>) => B };
 
-const fold = <B>(algebra: Algebra<B>): ((tree: Sum) => B) =>
-    Match.typeTags<Sum, B>()({
-        Literal: ({ value }) => algebra.Literal(value),
-        Name: ({ id }) => algebra.Name(id),
-        Add: ({ terms }) => algebra.Add(terms.map(fold(algebra))),
-    });
+const fold = <B>(algebra: {
+    readonly Literal: (leaf: Data.TaggedEnum.Value<Sum, 'Literal'>) => B;
+    readonly Name: (leaf: Data.TaggedEnum.Value<Sum, 'Name'>) => B;
+    readonly Add: (terms: ReadonlyArray<B>) => B;
+}): ((tree: Sum) => B) => Match.typeTags<Sum, B>()({ ...algebra, Add: ({ terms }) => algebra.Add(terms.map(fold(algebra))) });
 
 const evaluate = (scope: HashMap.HashMap<string, Result.Result<bigint, string>>) =>
     fold<Result.Result<Option.Option<bigint>, string>>({
-        Literal: Result.succeedSome,
-        Name: (id) => Option.match(HashMap.get(scope, id), { onNone: () => Result.succeedNone, onSome: Result.map(Option.some) }),
+        Literal: ({ value }) => Result.succeedSome(value),
+        Name: ({ id }) => Option.match(HashMap.get(scope, id), { onNone: () => Result.succeedNone, onSome: Result.map(Option.some) }),
         Add: (terms) => Result.map(Result.all(terms), (known) => Option.map(Option.all(known), BigInt.sumAll)),
     });
 ```

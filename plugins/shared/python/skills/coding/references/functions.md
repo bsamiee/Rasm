@@ -84,7 +84,7 @@ def generations[K: Hashable](graph: Mapping[K, Iterable[K]], /) -> Iterator[tupl
 slug: Callable[[str], str] = compose(str.strip, str.casefold, partial(re.compile(r"[\s-]+").sub, "_"))
 
 
-def tide(text: str, /) -> Outcome[Tide]:
+def tide(text: str, /) -> Result[Tide, Faults]:
     return catch(Tide, exception=ValueError)(slug(text)).map_error(partial(Fault.of, Reason.INVALID, text))
 ```
 

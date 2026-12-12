@@ -138,7 +138,7 @@ Each kind goes on its criterion and takes its replacement:
 | :-----: | :--------------------- | :-------------------------------------------------------------- | :------------------------------------ |
 |  [01]   | Struct, record, class  | Repeats fields without adding a contract or behavior            | Owner's type or inference             |
 |  [02]   | Enum, union            | Repeats the same cases, fields, and invariants                  | Owner's type or inference             |
-|  [03]   | Alias                  | Only forwards a type, or dodges a clash                         | Inference or reference to owner       |
+|  [03]   | Alias                  | Renames a type, instantiation, or function type                 | Type at its use, or a declared record |
 |  [04]   | Constant, string row   | Owner states the value, or one site reads it                    | Read from the owner, inline value     |
 |  [05]   | Bool pair, flag        | Selects among cases, or holds a fact the target derives         | One enum, derivation from target      |
 |  [06]   | Wrapper, adapter       | Forwards a call unchanged, or converts as a package member does | Direct call, package's conversion     |

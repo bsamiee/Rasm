@@ -121,7 +121,7 @@ Overrides reach the members an operator reads alone:
 Operator calls fail by raising (`RuntimeError`, `TypeError`) or by a return set holding no success, and `called` turns both into a fault keeping the exception or set as `cause`. Stubs type each operator as a class with `__new__` stating its properties, and `called` takes them through a `ParamSpec` ty checks per call. `object.join` reads `active_object` and `selected_editable_objects` and leaves joined meshes at zero users, one `batch_remove` after the call clearing them on a join and nothing on a failure:
 
 ```python
-def called[**P](operator: Callable[Concatenate["OperatorContextItems", P], Returns], subject: str, /, *args: P.args, **keywords: P.kwargs) -> Outcome[Returns]:
+def called[**P, R](operator: Callable[Concatenate["rna_enums.OperatorContextItems", P], set[R]], subject: str, /, *args: P.args, **keywords: P.kwargs) -> Result[set[R], Faults]:
     try:
         answer = operator("EXEC_DEFAULT", *args, **keywords)
     except (RuntimeError, TypeError) as error:
@@ -129,7 +129,7 @@ def called[**P](operator: Callable[Concatenate["OperatorContextItems", P], Retur
     return Ok(answer).filter_with(lambda held: not held.isdisjoint({"FINISHED", "RUNNING_MODAL", "INTERFACE"}), partial(Fault.of, Reason.FAILED, subject))
 
 
-def merged(context: bpy.types.Context, target: bpy.types.Object, items: Sequence[bpy.types.Object], /) -> Outcome[bpy.types.Object]:
+def merged(context: bpy.types.Context, target: bpy.types.Object, items: Sequence[bpy.types.Object], /) -> Result[bpy.types.Object, Faults]:
     joined = tuple(item.data for item in items if item.data is not None)
     with context.temp_override(active_object=target, selected_editable_objects=[target, *items]):
         answer = called(bpy.ops.object.join, target.name)
@@ -152,7 +152,7 @@ Calls and their return sets:
 Created IDs are the `bpy.data.all_ids` difference across a call in place of a requested name or `selected_objects`. Raising calls keep their writes, and one function serving every importer removes the created set on a failure:
 
 ```python
-def imported[**P](importer: Callable[Concatenate["OperatorContextItems", P], Returns], subject: str, /, *args: P.args, **keywords: P.kwargs) -> Outcome[frozenset[bpy.types.ID]]:
+def imported[**P, R](importer: Callable[Concatenate["rna_enums.OperatorContextItems", P], set[R]], subject: str, /, *args: P.args, **keywords: P.kwargs) -> Result[frozenset[bpy.types.ID], Faults]:
     before = frozenset(bpy.data.all_ids)
     answer = called(importer, subject, *args, **keywords)
     created = frozenset(bpy.data.all_ids) - before
@@ -167,7 +167,7 @@ def imported[**P](importer: Callable[Concatenate["OperatorContextItems", P], Ret
 Settings, operator properties, and preferences are `bpy.props` annotations on `PropertyGroup`, `Operator`, and `AddonPreferences` classes. Properties take Blender's keywords (`min`, `max`, `soft_min`, `soft_max`, `step`, `precision`, `subtype`), a `use_<name>` `BoolProperty` beside each value it switches. Copies of an RNA member take every keyword its RNA states, enum items as 5-tuples keeping each item's RNA `value` and floats their `unit` in place of `subtype`. Update callbacks act on the owning ID through `id_data` in place of the active item:
 
 ```python
-def copied(owner: type[Struct], member: str, /, *, update: Callable[[bpy.types.PropertyGroup, bpy.types.Context], None] | None = None) -> bpy.props._PropertyDeferred:
+def copied(owner: type["bpy.types.bpy_struct[object]"], member: str, /, *, update: Callable[[bpy.types.PropertyGroup, bpy.types.Context], None] | None = None) -> bpy.props._PropertyDeferred:
     described = owner.bl_rna.properties[member]
     match described:
         case bpy.types.EnumProperty(enum_items=items, default=default):
@@ -292,7 +292,7 @@ Each entry point translates the result once into Blenders form:
 Helpers below an operator body return faults as the error and skipped-item faults as the success value, and the body reports each once:
 
 ```python
-def answered(operator: bpy.types.Operator, outcome: Outcome[tuple[Fault, ...]], /) -> Returns:
+def answered(operator: bpy.types.Operator, outcome: Result[tuple[Fault, ...], Faults], /) -> set["rna_enums.OperatorReturnItems"]:
     match outcome:
         case Ok(skipped):
             for fault in skipped:

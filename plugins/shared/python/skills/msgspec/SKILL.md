@@ -224,15 +224,15 @@ Over `Host` with `address: IPv4Address` and `port` bounded by `Meta(ge=1, le=655
 - Wire names, `Meta` constraints, tags as one-value `enum`, defaults, and `required` follow the declaration, and docstrings become `description`
 - Tagged unions emit `anyOf` with a `discriminator` mapping each tag to its member
 - `__post_init__` rules and hook logic stay out of the schema
-- Custom types without a `schema_hook` raise `TypeError`, and `Meta(extra_json_schema=...)` on an alias supplies one type's node
+- Custom types without a `schema_hook` raise `TypeError`, and `Meta(extra_json_schema=...)` in `Annotated` supplies one type's node
 
 ## [11]-[TYPING]
 
-Decoders expand `type` aliases, PEP 695 parameters, and unquoted forward references at first use, and unparametrized parameters decode as their bound. Forms msgspec reads in part take a replacement:
+Decoders expand `type` statements, PEP 695 parameters, and unquoted forward references at first use, and unparametrized parameters decode as their bound. Forms msgspec reads in part take a replacement:
 
 | [INDEX] | [FORM]                                  | [BEHAVIOR]                          | [REPLACEMENT]                    |
 | :-----: | :-------------------------------------- | :---------------------------------- | :------------------------------- |
 |  [01]   | PEP 696 default `[T = int]`             | Unparametrized `T` decodes as `Any` | Parametrized target (`Box[int]`) |
-|  [02]   | Recursive `type` alias                  | `RecursionError` at type analysis   | Recursive struct field           |
+|  [02]   | Recursive `type` statement              | `RecursionError` at type analysis   | Recursive struct field           |
 |  [03]   | `ReadOnly` TypedDict item               | `TypeError` at type analysis        | Frozen struct                    |
 |  [04]   | TypedDict `closed=True`, `extra_items=` | Extra keys dropped unvalidated      | `forbid_unknown_fields=True`     |

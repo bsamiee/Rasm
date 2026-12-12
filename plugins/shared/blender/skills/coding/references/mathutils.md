@@ -14,7 +14,7 @@
 `Matrix @ Vector` with a 4x4 matrix moves 3D points, directions taking `to_3x3()` and normals `inverted_safe().transposed().to_3x3()` then `normalized()`. Stored `MATRIX` buffers fit numpy's row-vector product untransposed. World corners of many objects read `matrix_world` and `bound_box` once each through `column`:
 
 ```python
-def corners(objects: Elements[bpy.types.Object], /) -> Buffer:
+def corners(objects: "bpy.types.bpy_prop_collection[bpy.types.Object]", /) -> NDArray[np.float32]:
     worlds, boxes = (column(objects, bpy.types.Object, member) for member in ("matrix_world", "bound_box"))
     return boxes @ worlds[:, :3, :3] + worlds[:, None, 3, :3]
 ```
@@ -52,6 +52,6 @@ Spatial questions take the member that answers them:
 
 ```python
 def touching(first: Surface, second: Surface, /) -> tuple[tuple[int, int], ...]:
-    left, right = (BVHTree.FromPolygons(positions.tolist(), [face.tolist() for face in np.split(corners, starts[1:].tolist())]) for positions, corners, starts in (first, second))
+    left, right = (BVHTree.FromPolygons(side.positions.tolist(), [face.tolist() for face in np.split(side.corners, side.starts[1:].tolist())]) for side in (first, second))
     return tuple(left.overlap(right))
 ```

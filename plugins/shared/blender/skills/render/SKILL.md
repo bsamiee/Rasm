@@ -35,8 +35,8 @@ Governing writes keep every other member and refuse values outside live items:
 Writes follow mapping order, each governing member before the members it resets (`display_settings` before `view_settings`, `file_format` before `color_depth`, `image_settings` before `ffmpeg`). `bl_rna.properties` lists scene `view_settings` first and `look` before `view_transform`. Ordered assignment returns the host's error at its member:
 
 ```python
-def assigned(owner: Struct, values: Mapping[str, object], /) -> Outcome[None]:
-    def written(name: str, value: object) -> Outcome[None]:
+def assigned(owner: "bpy.types.bpy_struct[object]", values: Mapping[str, object], /) -> Result[None, Faults]:
+    def written(name: str, value: object) -> Result[None, Faults]:
         match value:
             case Mapping():
                 return assigned(getattr(owner, name), value)
@@ -81,7 +81,7 @@ Colors in code follow the working space and config names:
 `DisplayViewTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, display=..., view=...)` applies display and view at look `None`, its source role naming the working space, and a preceding `ExposureContrastTransform` adds exposure. Blender gamma, white balance, and curves stay outside that processor. Premultiplied buffers divide alpha out of a copy, run one CPU processor, and multiply alpha back:
 
 ```python
-def displayed(config: PyOpenColorIO.Config, pixels: NDArray[np.float32], /, *, display: str, view: str) -> Outcome[NDArray[np.float32]]:
+def displayed(config: PyOpenColorIO.Config, pixels: NDArray[np.float32], /, *, display: str, view: str) -> Result[NDArray[np.float32], Faults]:
     def encoded(processor: PyOpenColorIO.Processor) -> NDArray[np.float32]:
         buffer, alpha = np.array(pixels, np.float32, order="C"), pixels[..., 3:]
         nonzero = alpha != 0
@@ -99,8 +99,8 @@ def displayed(config: PyOpenColorIO.Config, pixels: NDArray[np.float32], /, *, d
 `Baker` writes a display, view, and looks as a LUT file in a format `Baker.getFormats()` lists, raising at construction on any other, and `setDisplayView` replaces its empty target space:
 
 ```python
-def cubed(config: PyOpenColorIO.Config, space: str, path: Path, /, *, display: str, view: str, form: str, looks: str = "", size: int = -1) -> Outcome[Path]:
-    def baked(baker: PyOpenColorIO.Baker) -> Outcome[Path]:
+def cubed(config: PyOpenColorIO.Config, space: str, path: Path, /, *, display: str, view: str, form: str, looks: str = "", size: int = -1) -> Result[Path, Faults]:
+    def baked(baker: PyOpenColorIO.Baker) -> Result[Path, Faults]:
         baker.setDisplayView(display, view)
         return catch(baker.bake, exception=PyOpenColorIO.Exception)(str(path)).map(lambda _: path).map_error(partial(Fault.of, Reason.FAILED, path))
 
@@ -291,7 +291,7 @@ Multi-view renders follow `render.use_multiview` and `render.views`, each view w
 One scope adds a target node to every material, makes it active, and removes it after the bake on every path:
 
 ```python
-def baked(context: bpy.types.Context, item: bpy.types.Object, image: bpy.types.Image, /, *, kind: "rna_enums.BakePassTypeItems") -> Outcome[bpy.types.Image]:
+def baked(context: bpy.types.Context, item: bpy.types.Object, image: bpy.types.Image, /, *, kind: "rna_enums.BakePassTypeItems") -> Result[bpy.types.Image, Faults]:
     with ExitStack() as scope:
         for tree in {tree for slot in item.material_slots if slot.material is not None and (tree := slot.material.node_tree) is not None}:
             if isinstance(target := tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__), bpy.types.ShaderNodeTexImage):
@@ -333,7 +333,7 @@ Tiled images (`tiled=True`) save one file per tile through `<UDIM>` in `filepath
 Exports take a caller-prepared scene's output format and color settings through `save_render`, keeping the image's source and tag:
 
 ```python
-def exported(image: bpy.types.Image, path: Path, scene: bpy.types.Scene, /) -> Outcome[Path]:
+def exported(image: bpy.types.Image, path: Path, scene: bpy.types.Scene, /) -> Result[Path, Faults]:
     return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map(lambda _: path).map_error(partial(Fault.of, Reason.UNWRITABLE, path))
 ```
 

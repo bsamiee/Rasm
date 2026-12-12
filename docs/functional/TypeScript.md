@@ -193,7 +193,7 @@ Each smell beside its rebuild:
 | :-----: | :------------------------------------------------------------- | :---------------------------------------------------------------------- |
 |  [01]   | `readonly key?: T \| undefined` on a data record               | `Schema.optionalKey`, while option records accept forwarded `undefined` |
 |  [02]   | Flag or discriminant beside fields it restates or governs      | One `TaggedUnion` case per state, or a test on the value it restates    |
-|  [03]   | Type, schema, class for one concept, class around one field    | One `Schema.Opaque`, the field's own type, or a `Newtype` for an id     |
+|  [03]   | Alias of a named type, class beside a schema or around a field | Named type at its use, one `Schema.Opaque`, or a `Newtype` for an id    |
 |  [04]   | `Raw` or `Patch` copy of an owner, fields copied one by one    | `mapFields` for schemas, `Struct.pick` or rest destructuring for values |
 |  [05]   | String compared, split, or matched by regex to choose behavior | Literal union or `Schema.TemplateLiteralParser` decoded once            |
 |  [06]   | Getter returning a fresh value on a data class                 | Method, or `Schema.extendTo` field, as `Equal` and `Hash` read getters  |

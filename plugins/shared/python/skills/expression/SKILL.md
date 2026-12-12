@@ -9,7 +9,7 @@ description: "Use when calling an expression member, covering cases, results, op
 
 ## [01]-[CASES]
 
-`Some`, `Nothing`, `Ok`, and `Error` are frozen case classes, `Option[T]` and `Result[T, E]` alias their unions, and `match` reads each case by its class:
+`Some`, `Nothing`, `Ok`, and `Error` are frozen case classes, `Option[T]` and `Result[T, E]` are the unions over them, and `match` reads each case by its class:
 
 ```python
 def merged[T](join: Callable[[T, T], T], left: Option[T], right: Option[T], /) -> Option[T]:
@@ -113,7 +113,7 @@ def area(shape: Shape, /) -> float:
 - `@final` refuses subclasses for checkers, and `@case` refuses subclasses, `InitVar`, non-tag `init=False` fields, `__init__`, and dataclass bases
 - `__post_init__` checks payloads, and `@case(kw_only=True)` takes keyword payloads
 - Unit cases compare equal and build a new instance per call
-- Payloads naming a later case or the alias spell it as a string (`Block["Tree"]`), as `@case` evaluates annotations at class creation
+- Payloads naming a later case or the union spell it as a string (`Block["Tree"]`), as `@case` evaluates annotations at class creation
 
 ## [06]-[COLLECTIONS]
 
@@ -202,4 +202,4 @@ Records crossing codec boundaries hold `T | None`, `tuple`, and tagged `msgspec.
 - Frozen msgspec records holding `Option` and `Result` construct, compare, and `structs.replace` in process
 - Pydantic validates `Option`, `Result`, and case union fields from tagged objects and instances, refuses `None` and raw values, and dumps tagged
 - Pydantic validates `Block` fields from an instance or `{"_value":[...]}` and refuses a list
-- `TypeAdapter` over the alias (`Option[int]`, `Shape`) validates the tag, and `TypeAdapter(Circle)` skips it
+- `TypeAdapter` over the union (`Option[int]`, `Shape`) validates the tag, and `TypeAdapter(Circle)` skips it

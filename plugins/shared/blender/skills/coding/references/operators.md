@@ -43,7 +43,7 @@ class Shrink(bpy.types.Operator):
     factor: Annotated[float, bpy.props.FloatProperty(name="Factor", subtype="FACTOR", min=0.0, max=1.0, default=1.0)]
 
     @override
-    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> Returns:
+    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
         if self.properties.is_property_set("factor"):
             return self.execute(context)
         self.before = {obj.session_uid: obj.delta_scale.copy() for obj in context.selected_editable_objects}
@@ -51,7 +51,7 @@ class Shrink(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     @override
-    def modal(self, context: bpy.types.Context, event: bpy.types.Event) -> Returns:
+    def modal(self, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
         match context.region, event.type, event.value:
             case (None, _, _) | (_, "RIGHTMOUSE" | "ESC", "PRESS"):
                 self.cancel(context)
@@ -71,7 +71,7 @@ class Shrink(bpy.types.Operator):
             obj.delta_scale = self.before[obj.session_uid]
 
     @override
-    def execute(self, context: bpy.types.Context) -> Returns:
+    def execute(self, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
         for obj in context.selected_editable_objects:
             obj.delta_scale = mathutils.Vector.Fill(3, self.factor)
         return {"FINISHED"}

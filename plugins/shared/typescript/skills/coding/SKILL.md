@@ -31,24 +31,24 @@ Modules are designed and rebuilt in dependency order:
 
 Code compiles under `erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, and `noUncheckedIndexedAccess`, and each pattern below has one rebuild:
 
-| [INDEX] | [ANTI_PATTERN]                                    | [REBUILD]                                                             |
-| :-----: | :------------------------------------------------ | :-------------------------------------------------------------------- |
-|  [01]   | `typeof X.Type` alias beside a record schema      | `Schema.Opaque` or `Schema.Class`, its instance the only type         |
-|  [02]   | DTO, `Input`, or `Patch` copy of an owner         | `mapFields` over `Struct.pick`, `Struct.omit`, or `Struct.map`        |
-|  [03]   | Paired booleans, or a tag beside optional fields  | One `Schema.TaggedUnion` case per state with its own fields           |
-|  [04]   | `key?: T \| undefined`                            | `Schema.optionalKey`, or a case where absence names a state           |
-|  [05]   | `as unknown as T`, `any`, `!`                     | Decoder, refinement, or signature that proves the type                |
-|  [06]   | String compared or split to choose behavior       | Literal union or `Schema.TemplateLiteralParser`, decoded once         |
-|  [07]   | `switch` or `if` chain on a literal               | Table read by key, or `Match.tagsExhaustive` on a tagged union        |
-|  [08]   | Flag parameter                                    | Case of the input union, or one named operation per mode              |
-|  [09]   | `Option.isSome(x) ? f(x.value) : z`               | `Option.match`, `Option.map`, or `Option.all` of both                 |
-|  [10]   | `Option` match with `Function.constVoid` callback | Pure fold reported once at boundary, or predicate on shared adapter   |
-|  [11]   | `Match.type`, `Schema.is`, `RegExp` per call      | Bind at module or init scope, outside loops, recursion, and callbacks |
-|  [12]   | `for` and `while` loops, `.push`                  | Member naming the loop shape                                          |
-|  [13]   | `Readonly<{ … }>`                                 | `readonly` on each property                                           |
-|  [14]   | `Effect.acquireUseRelease` around known steps     | `Effect.acquireRelease` or `acquireDisposable` under `Effect.scoped`  |
-|  [15]   | `Effect.runSync` inside a library                 | Returned `Effect`, run at the entry point                             |
-|  [16]   | Utility module with many exports, `X as Y` rename | One export per concept with its operations as members, imported as is |
+| [INDEX] | [ANTI_PATTERN]                                             | [REBUILD]                                                             |
+| :-----: | :--------------------------------------------------------- | :-------------------------------------------------------------------- |
+|  [01]   | Alias of a named, generic, function, or record schema type | Type at its use, a record named by `Schema.Opaque` or `Schema.Class`  |
+|  [02]   | DTO, `Input`, or `Patch` copy of an owner                  | `mapFields` over `Struct.pick`, `Struct.omit`, or `Struct.map`        |
+|  [03]   | Paired booleans, or a tag beside optional fields           | One `Schema.TaggedUnion` case per state with its own fields           |
+|  [04]   | `key?: T \| undefined`                                     | `Schema.optionalKey`, or a case where absence names a state           |
+|  [05]   | `as unknown as T`, `any`, `!`                              | Decoder, refinement, or signature that proves the type                |
+|  [06]   | String compared or split to choose behavior                | Literal union or `Schema.TemplateLiteralParser`, decoded once         |
+|  [07]   | `switch` or `if` chain on a literal                        | Table read by key, or `Match.tagsExhaustive` on a tagged union        |
+|  [08]   | Flag parameter                                             | Case of the input union, or one named operation per mode              |
+|  [09]   | `Option.isSome(x) ? f(x.value) : z`                        | `Option.match`, `Option.map`, or `Option.all` of both                 |
+|  [10]   | `Option` match with `Function.constVoid` callback          | Pure fold reported once at boundary, or predicate on shared adapter   |
+|  [11]   | `Match.type`, `Schema.is`, `RegExp` per call               | Bind at module or init scope, outside loops, recursion, and callbacks |
+|  [12]   | `for` and `while` loops, `.push`                           | Member naming the loop shape                                          |
+|  [13]   | `Readonly<{ … }>`                                          | `readonly` on each property                                           |
+|  [14]   | `Effect.acquireUseRelease` around known steps              | `Effect.acquireRelease` or `acquireDisposable` under `Effect.scoped`  |
+|  [15]   | `Effect.runSync` inside a library                          | Returned `Effect`, run at the entry point                             |
+|  [16]   | Utility module with many exports, `X as Y` rename          | One export per concept with its operations as members, imported as is |
 
 ## [03]-[CONTROL_FLOW]
 

@@ -34,7 +34,7 @@ Indexing a built table (`tariff[zone]`) has no absent case, and values no input 
 
 ## [02]-[CONSTRAINED_VALUES]
 
-Rules beyond a literal integer range take `nutype`, and a literal range takes a `bounded_integer` alias:
+Rules beyond a literal integer range take `nutype`, and a literal range is its `bounded_integer` type at each use (`rating: BoundedU8<1, 5>`):
 
 ```rust
 #[nutype(
@@ -43,15 +43,13 @@ Rules beyond a literal integer range take `nutype`, and a literal range takes a 
     derive(Debug, Clone, PartialEq, Eq, Hash, Display, AsRef, FromStr)
 )]
 pub struct Email(String);
-
-pub type Rating = BoundedU8<1, 5>;
 ```
 
 `nutype` and `bounded_integer` generate each constructor and its refusal:
 - `Email::try_new` and derived `FromStr` trim and lowercase before they validate
 - `EmailError` holds one variant per validator (`NotEmptyViolated`, `LenCharMaxViolated`, `PredicateViolated`)
-- `Rating::new` returns `Option`, and `Rating::const_new::<3>()` fails to compile out of range
-- `serde1` refuses an out-of-range `Rating` on decode, and `schemars1` writes both bounds into a derived schema
+- `BoundedU8::<1, 5>::new` returns `Option`, and `BoundedU8::<1, 5>::const_new::<6>()` fails to compile
+- `serde1` refuses an out-of-range value on decode, and `schemars1` writes both bounds into a derived schema
 
 ## [03]-[IDENTITIES]
 
@@ -100,18 +98,17 @@ impl<const KIND: Kind> FromStr for Handle<KIND> {
 - `order:a1` read as `Handle<{ Kind::Customer }>` is refused with the kind it expected and the text it found
 - `SerializeDisplay` and `DeserializeFromStr` write a handle as its text and read it through `from_str`
 
-UUID identities take `TypedUuid<K>` of `newtype-uuid`, one row of `impl_typed_uuid_kinds!` (`newtype-uuid-macros`) declaring each kind and its alias:
+UUID identities are `TypedUuid<T>` of `newtype-uuid`, each entity stating its tag:
 
 ```rust
-impl_typed_uuid_kinds! {
-    kinds = {
-        Parcel = {},
-    },
+impl TypedUuidKind for Parcel {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("parcel") } }
 }
 ```
 
-`ParcelKind` is uninhabited, and `ParcelUuid` names `TypedUuid<ParcelKind>`:
-- `ParcelUuid::new_v7` takes the `uuid::Timestamp` that `from_unix(&context, seconds, nanos)` builds from a caller's instant
+`Parcel` holds `id: TypedUuid<Self>`, and a `TypedUuid<Route>` passed in its place fails to compile:
+- `Debug` text and parse refusals print the tag, and `Display` and `serde` write the UUID alone
+- `TypedUuid::<Parcel>::new_v7` takes the `uuid::Timestamp` that `from_unix(&context, seconds, nanos)` builds from a caller's instant
 - `ContextV7` of the caller orders identifiers created within one millisecond
 
 ## [04]-[STAGE_TYPES]

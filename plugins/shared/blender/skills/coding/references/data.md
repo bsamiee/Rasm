@@ -21,7 +21,7 @@ def kept(owner: bpy.types.ID, record: msgspec.Struct, /) -> None:
     owner[type(record).__name__] = msgspec.json.encode(record)
 
 
-def held[S: msgspec.Struct](form: type[S], owner: bpy.types.ID, /) -> Outcome[S]:
+def held[S: msgspec.Struct](form: type[S], owner: bpy.types.ID, /) -> Result[S, Faults]:
     decode: Callable[[bytes], Result[S, msgspec.DecodeError]] = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
     return (
         option.of_optional(try_downcast(bytes, owner.get(form.__name__)))

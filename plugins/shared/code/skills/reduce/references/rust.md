@@ -158,7 +158,7 @@ Rust resolves types, values, and macros in separate namespaces and attaches memb
 - Errors: one `thiserror` enum per crate, `#[from]` fields and `?` converting a source, `#[error(transparent)]` passing a whole foreign error through
 - Flat chains: let chains, `let else`, `?` inside `try` blocks, and tuple `match` with match guards replace nested `match`, `if let`, and closures
 - Platforms: `cfg_select!` chooses differing expressions inside one item, and `#[cfg]` gates items one platform holds alone
-- Traits: extension traits take public blanket implementations (`impl<T: Iterator> IterExt for T`), and trait aliases name repeated bound lists
+- Traits: extension traits take public blanket implementations (`impl<T: Iterator> IterExt for T`), and repeated bounds sit once on their `impl` block
 - Macros: local `macro_rules!` states one table no derive reaches once (a field list generating a codec's read and write)
 
 Host and package rules bind where a probe or the installed source proved them:

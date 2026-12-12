@@ -71,20 +71,20 @@ Roots run every handler inside `with observed(<distribution>):` with the level, 
 
 ## [02]-[SPANS]
 
-Steps returning an `Outcome` take span, status, duration, and log entry from one decorator that derives each name from the function. Tracer, meter, and logger take its module, span and event its `__qualname__`, and `step.duration`'s `code.function.name` both. Expected failures set `ERROR` status and the `error.type` attribute histogram and log entry share, and exceptions propagate through the span:
+Steps returning a `Result` take span, status, duration, and log entry from one decorator that derives each name from the function. Tracer, meter, and logger take its module, span and event its `__qualname__`, and `step.duration`'s `code.function.name` both. Expected failures set `ERROR` status and the `error.type` attribute histogram and log entry share, and exceptions propagate through the span:
 
 ```python
-def traced[**P, T](step: Callable[P, Outcome[T]], /) -> Callable[P, Outcome[T]]:
+def traced[**P, R: Result[object, Faults]](step: Callable[P, R], /) -> Callable[P, R]:
     tracer, log = trace.get_tracer(step.__module__), structlog.get_logger(step.__module__)
     durations = metrics.get_meter(step.__module__).create_histogram("step.duration", unit="s")
 
     @wraps(step)
-    def run(*args: P.args, **kwargs: P.kwargs) -> Outcome[T]:
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
         with tracer.start_as_current_span(run.__qualname__) as span:
             started = perf_counter()
             outcome = step(*args, **kwargs)
             elapsed = perf_counter() - started
-            faults = outcome.swap().default_value(())
+            faults = tuple(outcome.swap().default_value(()))
             attributes = {ERROR_TYPE: faults[0].reason.name} if faults else {}
             if faults:
                 span.set_status(Status(StatusCode.ERROR, "; ".join(fault.message for fault in faults)))
@@ -152,7 +152,7 @@ Units of work bind log fields through `bound_contextvars` and open their span in
 TRACER = trace.get_tracer(__name__)
 
 
-async def handled(headers: Mapping[str, str], writes: Mapping[Path, bytes], /) -> list[Outcome[Path]]:
+async def handled(headers: Mapping[str, str], writes: Mapping[Path, bytes], /) -> list[Result[Path, Faults]]:
     with ExitStack() as stack:
         stack.callback(context.detach, context.attach(propagate.extract(headers)))
         with TRACER.start_as_current_span(handled.__qualname__, kind=SpanKind.CONSUMER), bound_contextvars(batch=len(writes)):

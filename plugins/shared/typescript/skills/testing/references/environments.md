@@ -14,7 +14,7 @@ One container serves a file through an outer `layer`, and each test opens its ow
 
 ```ts
 import { randomUUID } from 'node:crypto';
-import { layer as client } from '@effect/sql-pg/PgClient';
+import { PgClient } from '@effect/sql-pg';
 import { assert, layer } from '@effect/vitest';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { Context, Effect, Layer, Redacted } from 'effect';
@@ -31,7 +31,7 @@ class Postgres extends Context.Service<Postgres>()('test/Postgres', {
             ),
         );
         const url = Redacted.make(container.getConnectionUri());
-        return { url, admin: Context.get(yield* Layer.build(client({ url })), SqlClient.SqlClient) };
+        return { url, admin: Context.get(yield* Layer.build(PgClient.layer({ url })), SqlClient.SqlClient) };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
@@ -42,7 +42,7 @@ class Postgres extends Context.Service<Postgres>()('test/Postgres', {
             yield* Effect.acquireRelease(admin`CREATE DATABASE ${admin(database)}`, () =>
                 Effect.orDie(admin`DROP DATABASE ${admin(database)} WITH (FORCE)`),
             );
-            return client({ url, database });
+            return PgClient.layer({ url, database });
         }),
     );
 }
@@ -108,14 +108,14 @@ export default defineConfig({
 Tests read live bindings from `cloudflare:workers` and clear them per test:
 
 ```ts
-import { layer as client } from '@effect/sql-d1/D1Client';
+import { D1Client } from '@effect/sql-d1';
 import { assert, layer } from '@effect/vitest';
 import { reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { Effect, Layer } from 'effect';
 import { SqlClient } from 'effect/sql';
 
-const database = Layer.provide(client({ db: env.DB }), Layer.effectDiscard(Effect.promise(reset)));
+const database = Layer.provide(D1Client.layer({ db: env.DB }), Layer.effectDiscard(Effect.promise(reset)));
 
 layer(database, { buildPerTest: true, excludeTestServices: true })('d1', (it) => {
     it.effect(

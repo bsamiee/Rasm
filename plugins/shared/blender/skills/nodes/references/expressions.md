@@ -57,7 +57,7 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 Lowering walks expressions through `ordered`, sources first, reuses the node each key marks, creates the rest, links what `tree.links` lacks, and removes marked nodes the graph no longer reaches:
 
 ```python
-def lowered(tree: bpy.types.NodeTree, roots: Mapping[bpy.types.NodeSocket, Expr], /, *, mark: str = Expr.__name__) -> Outcome[tuple[bpy.types.Node, ...]]:
+def lowered(tree: bpy.types.NodeTree, roots: Mapping[bpy.types.NodeSocket, Expr], /, *, mark: str = Expr.__name__) -> Result[tuple[bpy.types.Node, ...], Faults]:
     def encoded(value: object) -> tuple[object, ...]:
         match value:
             case bpy.types.NodeSocket(node=bpy.types.Node() as node, identifier=identifier):
@@ -77,7 +77,7 @@ def lowered(tree: bpy.types.NodeTree, roots: Mapping[bpy.types.NodeSocket, Expr]
         node[mark] = key
         return node
 
-    def stored(socket: bpy.types.NodeSocket, operand: Operand) -> Outcome[None]:
+    def stored(socket: bpy.types.NodeSocket, operand: Operand) -> Result[None, Faults]:
         value = np.broadcast_to(cells(operand), cells(socket).shape).tolist()
         return catch(setattr, exception=TypeError)(socket, "default_value", value).map_error(partial(Fault.of, Reason.INVALID, socket.path_from_id("default_value")))
 

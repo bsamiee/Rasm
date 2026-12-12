@@ -37,14 +37,13 @@ impl<S> Order<S> {
 Signatures run from behavior through configuration to data, so a closure capturing leading arguments applies the rest, and inline closures go last:
 
 ```rust
-pub trait Rule = Fn(&Decimal) -> bool + Copy;
-pub fn above(limit: Decimal) -> impl Rule { move |total| limit < *total }
-pub fn totals(rule: impl Rule, window: Range<usize>, orders: &[Order]) -> impl Iterator<Item = Decimal> {
+pub fn above(limit: Decimal) -> impl Fn(&Decimal) -> bool + Copy { move |total| limit < *total }
+pub fn totals(rule: impl Fn(&Decimal) -> bool, window: Range<usize>, orders: &[Order]) -> impl Iterator<Item = Decimal> {
     orders.iter().map(Order::total).filter(rule).get(window)
 }
 ```
 
-- Choices a traversal repeats precede it (`LazyCell` if a branch skips one), arms coerced to `fn(&T) -> U`, or a `type_alias_impl_trait` if capturing
+- Choices a traversal repeats precede it (`LazyCell` if a branch skips one), arms coerced to `fn(&T) -> U`, or to `&dyn Fn(&T) -> U` if capturing
 - Parameters state what no other argument holds, and those a caller could swap or leave at a default take names through a `#[bon::builder]` fn
 - Each `let` binds one step: a value read twice, a read ahead of a write, a state-advancing `next()`, or a pair (`<[_; 2]>::from(pair).map(f)`)
 - Closures called twice bind by `let`, the fn's lifetime on a parameter they return, a nested `fn` holds a generic body, and one call stays inline
@@ -188,12 +187,13 @@ Each smell rebuilds into the form its section states, and adapters swapped insid
 |  [01]   | Struct per state repeating shared fields (`PaidOrder`)             | `Order<S>`, `..self` retyping (`type_changing_struct_update`)      |
 |  [02]   | Kind enum listed beside its payload enum, a getter per column      | `EnumDiscriminants`, `EnumMap<Column, f64>` built by `try_map`     |
 |  [03]   | Newtype with no invariant, quantity unwrapped before arithmetic    | Foreign (`Decimal`) or checked type, unwrapped at the raw call     |
-|  [04]   | One-implementor trait, unit struct per strategy, one-variant error | Inherent `impl`, closure, `cmp::Reverse`, crate error variant      |
-|  [05]   | Same `Option` field in each variant, `Option`s read together       | Field beside the sum, one `Option` of a record                     |
-|  [06]   | `kind: &'static str` field, `match s.as_str() { "2.0" => .. }`     | Fieldless enum, `EnumString` or winnow `dispatch!` at the boundary |
-|  [07]   | `if let .. { Some(x) } else { None }`, `and_then` nesting a choice | `let x = stated?;` ahead of it, `find_map(Entity::try_as_line)`    |
-|  [08]   | `if a > b { a } else { b }`, `else if` chain over one value        | `max`, `clamp`, `abs_diff`, `saturating_sub`, `a.cmp(&b)`, ranges  |
-|  [09]   | `while` over a kept stack or accumulator, `fold` into `last_mut()` | `find_map`, `stacksafe` fold, `become`, `try_fold`, `coalesce`     |
-|  [10]   | Out-parameter, `RefCell` scratch, `let mut` filled by setters      | Returned record, `maybe_done` output, `map_init`, `with()` chain   |
-|  [11]   | `if cond { write(..)?; }` runs, `for_each` merges                  | Plan of `then_some` items, one `try_for_each` runs it              |
-|  [12]   | `fold` returning a `mut` state, `for_each` assigning zipped slots  | `for` mutating the owned buffer, `out.iter_mut().set_from(values)` |
+|  [04]   | `type X = Y` outside a trait, `trait Rule = Fn(&T) -> bool`        | Type or bound at each use, `nutype` where a rule holds             |
+|  [05]   | One-implementor trait, unit struct per strategy, one-variant error | Inherent `impl`, closure, `cmp::Reverse`, crate error variant      |
+|  [06]   | Same `Option` field in each variant, `Option`s read together       | Field beside the sum, one `Option` of a record                     |
+|  [07]   | `kind: &'static str` field, `match s.as_str() { "2.0" => .. }`     | Fieldless enum, `EnumString` or winnow `dispatch!` at the boundary |
+|  [08]   | `if let .. { Some(x) } else { None }`, `and_then` nesting a choice | `let x = stated?;` ahead of it, `find_map(Entity::try_as_line)`    |
+|  [09]   | `if a > b { a } else { b }`, `else if` chain over one value        | `max`, `clamp`, `abs_diff`, `saturating_sub`, `a.cmp(&b)`, ranges  |
+|  [10]   | `while` over a kept stack or accumulator, `fold` into `last_mut()` | `find_map`, `stacksafe` fold, `become`, `try_fold`, `coalesce`     |
+|  [11]   | Out-parameter, `RefCell` scratch, `let mut` filled by setters      | Returned record, `maybe_done` output, `map_init`, `with()` chain   |
+|  [12]   | `if cond { write(..)?; }` runs, `for_each` merges                  | Plan of `then_some` items, one `try_for_each` runs it              |
+|  [13]   | `fold` returning a `mut` state, `for_each` assigning zipped slots  | `for` mutating the owned buffer, `out.iter_mut().set_from(values)` |

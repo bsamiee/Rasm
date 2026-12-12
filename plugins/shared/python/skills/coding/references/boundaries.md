@@ -10,7 +10,7 @@ class Quota[L: int](msgspec.Struct, frozen=True):
     limit: L
 
 
-def quotas(limit: int, raw: bytes, /) -> tuple[Outcome[Quota[int]], ...]:
+def quotas(limit: int, raw: bytes, /) -> tuple[Result[Quota[int], Faults], ...]:
     decoded = catch(msgspec.json.Decoder(Quota[Annotated[int, msgspec.Meta(ge=1, le=limit)]]).decode, exception=msgspec.DecodeError)
     return tuple(decoded(line).map_error(partial(Fault.of, Reason.INVALID, f"line {index}")) for index, line in enumerate(raw.splitlines(), start=1) if line.strip())
 ```
@@ -39,7 +39,7 @@ def argv(template: Template, /) -> tuple[str, ...]:
 Path changes are one function over the change and its arguments that returns the path or its `UNWRITABLE` fault. File replacements write a uniquely named temporary file beside the target and commit through `replace`, readers see the old file or the new one:
 
 ```python
-def changed[*Ts](change: Callable[[Path, *Ts], object], target: Path, /, *args: *Ts) -> Outcome[Path]:
+def changed[*Ts](change: Callable[[Path, *Ts], object], target: Path, /, *args: *Ts) -> Result[Path, Faults]:
     return catch(change, exception=OSError)(target, *args).map(lambda _: target).map_error(partial(Fault.of, Reason.UNWRITABLE, target))
 
 
@@ -65,28 +65,28 @@ def _links(folder: Path, /) -> frozendict[Path, Path]:
     return frozendict({entry: entry.readlink() for entry in folder.iterdir() if entry.info.is_symlink()})
 
 
-def _relinked(link: Path, sides: tuple[Option[Path], Option[Path]], /) -> Outcome[Path]:
+def _relinked(link: Path, sides: tuple[Option[Path], Option[Path]], /) -> Result[Path, Faults]:
     before, after = sides
     removed = before.map(lambda _: changed(Path.unlink, link)).default_value(Ok(link))
     return after.map(lambda source: removed.bind(lambda _: changed(Path.symlink_to, link, source))).default_value(removed)
 
 
-def reconciled(wanted: Mapping[Path, Path], live: Mapping[Path, Path], /) -> Outcome[tuple[Path, ...]]:
+def reconciled(wanted: Mapping[Path, Path], live: Mapping[Path, Path], /) -> Result[tuple[Path, ...], Faults]:
     return accumulated(starmap(_relinked, edits(live, wanted).items()))
 ```
 
-`read(_links, folder).bind(partial(reconciled, wanted))` reads live state once and applies its plan. `read(_links, folder).map(lambda live: edits(live, wanted))` returns a dry run. Failed reads stop all changes, failed unlinks stop their relink, and `entry.info.is_symlink()` reuses directory-scan metadata.
+`read(_links)(folder).bind(partial(reconciled, wanted))` reads live state once and applies its plan. `read(_links)(folder).map(lambda live: edits(live, wanted))` returns a dry run. Failed reads stop all changes, failed unlinks stop their relink, and `entry.info.is_symlink()` reuses directory-scan metadata.
 
 ## [05]-[ENTRY_POINTS]
 
 Commands compose the flow and return one outcome. `run` writes every decoded quota and combines the write with each line's outcome through `paired`:
 
 ```python
-def run(source: Path, target: Path, /, *, limit: PositiveInt) -> Outcome[Path]:
+def run(source: Path, target: Path, /, *, limit: PositiveInt) -> Result[Path, Faults]:
     return content(source).map(partial(quotas, limit)).bind(partial(_kept, target))
 
 
-def _kept(target: Path, lines: tuple[Outcome[Quota[int]], ...], /) -> Outcome[Path]:
+def _kept(target: Path, lines: tuple[Result[Quota[int], Faults], ...], /) -> Result[Path, Faults]:
     granted = tuple(*line.to_option().to_list() for line in lines)
     return paired(accumulated(lines), changed(rewritten, target, msgspec.json.encode(granted))).map(lambda _: target)
 ```

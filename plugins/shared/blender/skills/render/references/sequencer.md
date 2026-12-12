@@ -33,17 +33,14 @@ Movie strips hold one timeline frame per media frame whatever the scene rate, so
 Cut lists place each source by in frame and length in scene frames, end to end or overlapping by `blend` on alternating channels. `placed` adds each strip with content `first` frames before its slot, then trims its left handle to the slot before the next strip exists and meets no overlap:
 
 ```python
-type Clip = tuple[Path, int, int]
-
-
-def cut(add: Callable[[str, str, int, int], bpy.types.Strip], clips: Sequence[Clip], /, *, start: int, channel: int, blend: int = 0) -> tuple[bpy.types.Strip, ...]:
-    def placed(index: int, clip: Clip, at: int) -> bpy.types.Strip:
-        path, first, length = clip
+def cut(add: Callable[[str, str, int, int], bpy.types.Strip], clips: Sequence[tuple[Path, int, int]], /, *, start: int, channel: int, blend: int = 0) -> tuple[bpy.types.Strip, ...]:
+    def placed(index: int, at: int, path: Path, first: int, length: int) -> bpy.types.Strip:
         strip = add(path.stem, str(path), channel + (index % 2 if blend else 0), at - first)
         strip.left_handle, strip.duration = at, length
         return strip
 
-    return tuple(map(placed, count(), clips, accumulate((length - blend for *_, length in clips), initial=start)))
+    slots = accumulate((length - blend for *_, length in clips), initial=start)
+    return tuple(placed(index, at, *clip) for index, (at, clip) in enumerate(zip(slots, clips, strict=False)))
 ```
 
 `cut(editor.strips.new_movie, clips, start=scene.frame_start, channel=channel, blend=blend)` and `cut(editor.strips.new_sound, clips, start=scene.frame_start, channel=channel + 3, blend=blend)` place picture and sound on one timing, `blend = round(seconds * rate)` for a cross of `seconds`. Each `pairwise` picture pair takes `new_effect(name=..., type="CROSS", channel=channel + 2, frame_start=incoming.left_handle, input1=outgoing, input2=incoming)` above both picture channels. An `add` conforming each strip `new_movie` returns retimes every movie at placement, before its handle writes and while every earlier strip holds keys.

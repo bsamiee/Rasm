@@ -41,7 +41,7 @@ class RunItem(bpy.types.Operator):
     bl_label = "Run Item"
 
     @override
-    def execute(self, context: bpy.types.Context) -> Returns:
+    def execute(self, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
         self.report({"INFO"}, f"Ran in {context.mode}")
         return {"FINISHED"}
 
@@ -76,7 +76,7 @@ def unregister() -> None:
         manager.keyconfigs.update(keep_properties=True)
 ```
 
-`annotated` and `Returns` come from `blender:coding` typing, and `loaded` is a `persistent` `load_post` handler. A raise inside the `with` block leaves the stack unpopped, releasing every earlier acquisition before the raise reaches Blender.
+`annotated` comes from `blender:coding` typing, and `loaded` is a `persistent` `load_post` handler. A raise inside the `with` block leaves the stack unpopped, releasing every earlier acquisition before the raise reaches Blender.
 
 Attachments:
 - `setattr(<host type>, "<id>_<key>", bpy.props.PointerProperty(type=<group>))` attaches a registered group, `delattr` releasing it
@@ -171,7 +171,7 @@ Online Manual lookups call manual map functions returning `(<url prefix>, ((<pat
 Patterns derive from the registered classes, an operator's `bl_idname` and a group's class name each keying one pattern and one anchor:
 
 ```python
-def manual(root: str, classes: Collection[type[Struct]], /) -> tuple[str, tuple[tuple[str, str], ...]]:
+def manual(root: str, classes: Collection[type], /) -> tuple[str, tuple[tuple[str, str], ...]]:
     operators = (cls.bl_idname for cls in classes if issubclass(cls, bpy.types.Operator))
     groups = (cls.__name__.lower() for cls in classes if issubclass(cls, bpy.types.PropertyGroup | bpy.types.AddonPreferences))
     return root, (*((f"bpy.ops.{name}", f"#{name}") for name in operators), *((f"bpy.types.{name}.*", f"#{name}") for name in groups))

@@ -10,7 +10,7 @@ def reflected(self) -> Ramp:
     return copy.replace(self, stops=tuple((1.0 - at, value) for at, value in reversed(self.stops)))
 ```
 
-`ramp.reflected()` returns `Outcome[Ramp]`, an `INVALID` fault where rounding merges distinct stop positions.
+`ramp.reflected()` returns `Result[Ramp, Faults]`, an `INVALID` fault where rounding merges distinct stop positions.
 
 ## [02]-[KEYED_DIFFS]
 
@@ -99,14 +99,14 @@ New entries go first and replace the leading entries within `interval` before th
 ```python
 class Trace(msgspec.Struct, frozen=True, eq=False):
     step: float
-    volts: Samples
+    volts: npt.NDArray[np.float64]
 
     def __post_init__(self) -> None:
         if self.step <= 0.0 or self.volts.ndim != 1 or self.volts.size < 2:
             raise ValueError(f"step {self.step} over shape {self.volts.shape}")
 
     @property
-    def slopes(self) -> Samples:
+    def slopes(self) -> npt.NDArray[np.float64]:
         return np.diff(self.volts) / self.step
 ```
 

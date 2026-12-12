@@ -7,25 +7,22 @@ description: "Use when writing or reviewing a cyclopts app, covering commands, p
 
 ## [01]-[COMMANDS]
 
-Positional-only parameters are arguments, keyword-only ones options, `*args` takes remaining tokens, and docstring `Args` lines give help. Commands share an option through one `type` alias over `Annotated`:
+Positional-only parameters are arguments, keyword-only ones options, `*args` takes remaining tokens, and docstring `Args` lines give help:
 
 ```python
-type Executable = Annotated[ResolvedExistingFile, Parameter(env_var="HOST_PATH")]
-
-
-async def launch(folder: Path, /, *arguments: str, executable: Executable) -> Outcome[int]:
+async def launch(folder: Path, /, *argv: str, executable: Annotated[ResolvedExistingFile, Parameter(env_var="HOST_PATH")]) -> Result[int, Faults]:
     """Run the host executable inside a folder.
 
     Args:
         folder: Folder the host runs in.
-        arguments: Host arguments, after `--` when one opens with `-`.
+        argv: Host arguments, after `--` when one opens with `-`.
         executable: Host executable.
 
     Returns:
         Host exit status, or the `FAILED` fault of a host that never starts.
     """
     try:
-        return Ok((await anyio.run_process((executable, *arguments), cwd=folder, stdout=None, stderr=None, check=False)).returncode)
+        return Ok((await anyio.run_process((executable, *argv), cwd=folder, stdout=None, stderr=None, check=False)).returncode)
     except OSError as error:
         return Error(Fault.of(Reason.FAILED, executable, error))
 ```
@@ -59,10 +56,10 @@ Hints decide coercion, and `Annotated[T, Parameter(...)]` configures one paramet
 |  [10]   | `timedelta`      | Duration strings (`30s`, `1h30m`)                                                                      |
 |  [11]   | `StdioPath`      | `-` reads stdin and writes stdout through every `Path` read and write method, unbound ones included    |
 
-Bounds are `cyclopts.types` aliases or `validators` members. `Parameter` options merge per attribute from inner to outer `Annotated`, and an outer `validator=` or `converter=` replaces the inner one:
+Bounds are `cyclopts.types` names or `validators` members. `Parameter` options merge per attribute from inner to outer `Annotated`, and an outer `validator=` or `converter=` replaces the inner one:
 - `PositiveInt` under `validator=validators.Number(modulo=2)` accepts `-2`, `ExistingPath` under `validator=validators.Path(ext="txt")` a missing file
-- Aliases adding a check restate every check they keep (`validators.Number(gt=0, modulo=2)`)
-- `cyclopts.types` aliases adding `converter=` alone (`ResolvedExistingFile`) keep their inner validator
+- Outer validators restate every check they keep (`validators.Number(gt=0, modulo=2)`)
+- `cyclopts.types` names adding `converter=` alone (`ResolvedExistingFile`) keep their inner validator
 - `annotated_types` and pydantic `Field` bounds on plain parameters apply only while `pydantic` is in `sys.modules`, `msgspec.Meta` bounds never apply
 - Validators run on defaults, `n: PositiveInt = -1` fails an empty command line with `ValidationError`
 - `negative=()` drops `--no-` and `--empty-` flags, `count=True` on an `int` counts `-vvv`, `allow_leading_hyphen=True` takes values opening with `-`
@@ -88,7 +85,7 @@ class Remote(BaseModel, frozen=True):
     port: Annotated[int, Field(ge=1, le=65535)] | None = None
 
 
-def locate(path: str, /, *, remote: Remote) -> Outcome[AnyUrl]:
+def locate(path: str, /, *, remote: Remote) -> Result[AnyUrl, Faults]:
     """Print the address of a server path.
 
     Args:
@@ -158,7 +155,7 @@ def session(*tokens: Annotated[str, Parameter(show=False, allow_leading_hyphen=T
 
 
 @app.command
-def stamp(name: str, /, *, scratch: Annotated[Path, Parameter(parse=False)], now: Annotated[datetime, Parameter(parse=False)]) -> Outcome[Path]:
+def stamp(name: str, /, *, scratch: Annotated[Path, Parameter(parse=False)], at: Annotated[datetime, Parameter(parse=False)]) -> Result[Path, Faults]:
     """Write the start time into a scratch file.
 
     Args:
@@ -167,7 +164,7 @@ def stamp(name: str, /, *, scratch: Annotated[Path, Parameter(parse=False)], now
     Returns:
         Scratch file path, or its `UNWRITABLE` fault.
     """
-    return changed(Path.write_text, scratch / name, now.isoformat())
+    return changed(Path.write_text, scratch / name, at.isoformat())
 ```
 
 `stamp --help` lists `--keep` in its `Session` panel, and `--scratch` is an unknown option. Called app and parse mode decide binding:
@@ -220,7 +217,7 @@ def entries(context: CompletionContext, /) -> dict[str, str]:
             return {}
 
 
-def remove(name: Annotated[str, Parameter(completer=entries)], /, *, root: ResolvedExistingDirectory) -> Outcome[Path]:
+def remove(name: Annotated[str, Parameter(completer=entries)], /, *, root: ResolvedExistingDirectory) -> Result[Path, Faults]:
     """Remove one file under a folder.
 
     Args:
@@ -252,13 +249,13 @@ import sys
 from typing import Final
 
 from cyclopts import App, Parameter, config
-lazy from expression import Error, Ok
+lazy from expression import Error, Ok, Result
 lazy import msgspec
 
-lazy from hosts.faults import Outcome, status
+lazy from hosts.faults import Faults, status
 
 
-def exited(result: Outcome[object] | None, /) -> int:
+def exited(result: Result[object, Faults] | None, /) -> int:
     match result:
         case None:
             return 0

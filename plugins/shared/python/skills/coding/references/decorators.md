@@ -5,15 +5,8 @@
 Decorator factories add one change around a call no package decorator covers. `caught` over `np.errstate` returns what the scope raises as faults naming the body:
 
 ```python
-def caught[**P, T](exception: type[Exception], /, *, reason: StrEnum = Reason.FAILED) -> Callable[[Callable[P, T]], Callable[P, Outcome[T]]]:
-    def decorator(body: Callable[P, T], /) -> Callable[P, Outcome[T]]:
-        @wraps(body)
-        def call(*args: P.args, **kwargs: P.kwargs) -> Outcome[T]:
-            return catch(body, exception=exception)(*args, **kwargs).map_error(partial(Fault.of, reason, call.__qualname__))
-
-        return call
-
-    return decorator
+def caught[**P, T](exception: type[Exception], /, *, reason: StrEnum = Reason.FAILED) -> Callable[[Callable[P, T]], Callable[P, Result[T, Faults]]]:
+    return lambda body: wraps(body)(lambda *args, **kwargs: catch(body, exception=exception)(*args, **kwargs).map_error(partial(Fault.of, reason, shown(body))))
 
 
 @caught(FloatingPointError)
@@ -24,7 +17,7 @@ def normalized(values: npt.NDArray[np.float64], /) -> npt.NDArray[np.float64]:
 
 `normalized(np.zeros(3))` fails with `normalized failed. invalid value encountered in divide`, and `normalized` keeps the body's parameter types:
 - `P` and `T` in a factory's return type alone bind once per decorated function
-- `Callable` declares no `__qualname__`, `call.__qualname__` names the subject, and a method fails as `<Owner>.<method>`
+- `shown(body)` names the subject by its `__qualname__`, so a method fails as `<Owner>.<method>` and its fault pickles
 - Scopes around a call are `@contextmanager` and `@asynccontextmanager` generators applied as `@<scope>()`
 - Each call enters a fresh scope at its first step and leaves it when a decorated generator exhausts or a coroutine returns
 - `np.errstate` scopes a plain `def` alone, and a generator or `async def` body enters it through `with`
@@ -51,7 +44,7 @@ def _(value: Mapping[str, object], /) -> str:
 ```
 
 `rendered(frozendict(rate=Fraction(1, 3), count=2))` returns `rate=0.33, count=2`:
-- Union annotations register each member, a non-class annotation (`Mapping[str, object]`, `type` alias) passes its class or `__value__` to `register`
+- Union annotations register each member, a non-class annotation (`Mapping[str, object]`, `type` union) passes its class or `__value__` to `register`
 - `dispatch(kind)` follows MRO and ABC registration, and `frozendict` reaches the `Mapping` implementation
 - `rendered.dispatch(kind) is not rendered.dispatch(object)` reads a capability from the registrations
 - Implementations in another module register when an eager import loads it, and the dispatcher's module imports none of them
